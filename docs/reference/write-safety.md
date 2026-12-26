@@ -164,9 +164,10 @@ New Kronos must show an In punch for that employee this Pacific month, on or aft
 dates and no later than today. An unreadable nonempty In cell blocks the check even if another punch qualifies.
 A refused date stops live runs. A dry run can preview the displayed hire date or the latest Hire for the
 same employment record in Workforce Job Summary. Each action row must identify its frozen row through
-`aria-labelledby`. Missing or shifted links block the preview. The operator reviews both dates after the
-original search shows no transaction. Diagnostic evidence omits the hire date and comments that contain it.
-The preview checks both dates for duplicates and rechecks the employee, record and position.
+`aria-labelledby`. Missing or shifted links block the preview. The operator reviews the requested date
+and the corrected hire date only after the transaction search clears both. The preview checks both dates
+again before staging and rechecks the employee, record and position. Diagnostic evidence omits the hire
+date and comments that contain it.
 A second rejection stops the preview. A corrected preview cannot be submitted.
 
 Salary Cost Transfer admits only dry runs at planning and Start. The UCPath driver refuses
@@ -184,11 +185,12 @@ fields. Check again leaves an unclear save parked. The operator's Saved answer r
 a fresh matching read and the existing saved-record checks for the draft ID and phase.
 Cancellation preserves the unresolved attempt. Reopening the store cannot authorize a retry.
 
-The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
-`src/rules/work-study/transaction-verdict.ts`. Before Save, the probe reports absence only after a
-complete search finds no row on the effective date or, when supplied, the original requested date.
-Any row on either date makes the result unknown and stops the run before staging. A corrected hire
-date is for dry-run preview only. The driver refuses a target with an original date before clicking Save and Submit.
+Before staging, `src/rules/work-study/prewrite.ts` requires a complete SS Smart HR search for the EID
+with no row on the effective date. For a corrected PayPath work-study preview, it checks both the
+original requested date and the corrected effective date before review and again before staging.
+Any row on a checked date makes the result unknown and stops the run.
+A corrected hire date is for dry-run preview only. The driver refuses a target with an original date
+before clicking Save and Submit. The post-save rule is in `src/rules/work-study/transaction-verdict.ts`.
 After Save and Submit, the commit read-back and verifier check only the effective date. Proof requires
 one filed work-study row and no other row on that date. Multiple work-study rows are ambiguous.
 Another transaction, a Denied, Error or Pushed Back row, or a capped or unreadable search is unknown
