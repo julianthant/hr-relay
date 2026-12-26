@@ -2,8 +2,7 @@ import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "./error-catalog.j
 
 const UNLISTED_STORAGE_FAILURES: ReadonlySet<ErrorCatalogCode> = new Set<ErrorCatalogCode>([
   "WORKBOOK_OPERATION_CONFLICT", "WORKBOOK_METADATA_UNSUPPORTED", "WORKBOOK_REVISION_UNAVAILABLE", "WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE",
-  "WORKBOOK_STORAGE_FAILED", "WORKBOOK_STORAGE_CORRUPT", "WORKBOOK_NOT_FOUND", "WORKBOOK_INVALID", "WORKBOOK_VERSION_CONFLICT",
-  "WORKBOOK_PROVIDER_UNAVAILABLE",
+  "WORKBOOK_STORAGE_FAILED", "WORKBOOK_STORAGE_CORRUPT", "WORKBOOK_NOT_FOUND", "WORKBOOK_INVALID", "WORKBOOK_VERSION_CONFLICT", "WORKBOOK_PROVIDER_UNAVAILABLE",
 ]);
 
 const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
@@ -162,6 +161,7 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   SUBJECT_NOT_RESOLVABLE: "No person matches",
   SUBMIT_REFUSED: "Submission not confirmed",
   TERMINATION_NOT_IN_EFFECT: "Termination not in effect",
+  TERMINATION_POSITION_UNPROVEN: "Job position not verified",
   TERMINATION_RECEIPT_DATE_MISMATCH: "Receipt date differs",
   TERMINATION_RECEIPT_SUBJECT_MISMATCH: "Receipt names another person",
   TERMINATION_RECEIPT_UNUSABLE: "Receipt number unusable",
