@@ -36,18 +36,52 @@ function includedInMetric(row: ActivityPopulationRun, browse: Browse) {
       : ["queued", "running", "cancelling", "blocked", "awaiting-approval", "interrupted"].includes(row.status);
 }
 
-function pageRows(matches: ActivityPopulationRun[], browse: Browse, start: number) {
-  const sort = browse.sort;
-  if (sort === undefined) return matches;
-  matches.sort((a, b) => {
+function populationOrder(population: ActivityPopulationRun[], sort: NonNullable<Browse["sort"]>) {
+  return (left: number, right: number) => {
+    const a = population[left], b = population[right];
     if (sort.column === "duration") {
       if (a.durationMs === null && b.durationMs !== null) return 1;
       if (b.durationMs === null && a.durationMs !== null) return -1;
     }
     const order = sort.column === "name" ? nameOrder.compare(a.title, b.title) : a.durationMs === null || b.durationMs === null ? 0 : a.durationMs - b.durationMs;
-    return (sort.direction === "ascending" ? order : -order) || nameOrder.compare(a.runId, b.runId);
-  });
-  return matches.slice(start, start + 20);
+    return (sort.direction === "ascending" ? order : -order) || nameOrder.compare(a.runId, b.runId) || left - right;
+  };
+}
+
+function retainMatch(heap: number[], index: number, limit: number, compare: ReturnType<typeof populationOrder>) {
+  if (heap.length < limit) {
+    let child = heap.length;
+    while (child > 0) {
+      const parent = Math.floor((child - 1) / 2);
+      if (compare(heap[parent], index) >= 0) break;
+      heap[child] = heap[parent];
+      child = parent;
+    }
+    heap[child] = index;
+    return;
+  }
+  if (compare(index, heap[0]) >= 0) return;
+  let parent = 0;
+  while (parent * 2 + 1 < limit) {
+    let child = parent * 2 + 1;
+    if (child + 1 < limit && compare(heap[child + 1], heap[child]) > 0) child++;
+    if (compare(heap[child], index) <= 0) break;
+    heap[parent] = heap[child];
+    parent = child;
+  }
+  heap[parent] = index;
+}
+
+function pageMatches(population: ActivityPopulationRun[], browse: Browse, start: number) {
+  const matches: number[] = [];
+  const compare = browse.sort && populationOrder(population, browse.sort);
+  return {
+    add(index: number, ordinal: number) {
+      if (compare) retainMatch(matches, index, start + 20, compare);
+      else if (Math.floor(ordinal / 20) === browse.page) matches.push(index);
+    },
+    rows: () => (compare ? matches.sort(compare).slice(start) : matches).map(index => population[index]),
+  };
 }
 
 function matchesSearch(row: ActivityPopulationRun, terms: string[]) {
@@ -69,28 +103,28 @@ function* browseSelection(selection: ActivityPopulationSelection, input: unknown
   const start = browse.page * 20;
   let totalMatches = 0;
   const check = dashboardReadSlice(chunked);
-  const matches: ActivityPopulationRun[] = [];
+  const matches = pageMatches(selection.population, browse, start);
   let workflowAvailable = browse.workflow === undefined, total = 0;
   let selectedRun: ActivityPopulationRun | null = null;
-  for (const row of selection.population) {
+  for (let index = 0; index < selection.population.length; index++) {
+    const row = selection.population[index];
     yield* check();
     if (browse.workflow !== undefined && row.workflowId !== browse.workflow) continue;
     workflowAvailable = true;
     if (!includedInMetric(row, browse)) continue;
     total++;
     if (!matchesSearch(row, terms)) continue;
-    if (browse.sort !== undefined || Math.floor(totalMatches / 20) === browse.page) matches.push(row);
+    matches.add(index, totalMatches);
     totalMatches++;
     if (row.runId === browse.run) selectedRun = row;
   }
   if (!workflowAvailable) throw new ActivityPopulationError("ACTIVITY_POPULATION_WORKFLOW_UNAVAILABLE");
   if (chunked) yield;
-  const rows = pageRows(matches, browse, start);
   if (browse.page > Math.max(0, Math.ceil(totalMatches / 20) - 1)) throw new ActivityPopulationError("ACTIVITY_POPULATION_PAGE_UNAVAILABLE");
   if (browse.run !== undefined && selectedRun === null) throw new ActivityPopulationError("ACTIVITY_POPULATION_RUN_UNAVAILABLE");
   const identity = { from: selection.report.from, to: selection.report.to, token: selection.snapshot.token, browse };
   return ActivityPopulationBrowseResultSchema.parse({ identity: { ...identity, digest: sha256Hex(canonicalJsonStringify(identity)) }, total,
-    totalMatches, start, rows, run: selectedRun });
+    totalMatches, start, rows: matches.rows(), run: selectedRun });
 }
 
 type PopulationInput = {
