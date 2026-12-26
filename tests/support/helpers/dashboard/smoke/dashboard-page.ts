@@ -23,8 +23,8 @@ class DashboardToasts {
 
   async expectOneToast(sentence: string, standing?: string): Promise<void> {
     await expect(this.toasts.filter({ has: this.page.getByText(sentence, { exact: true }) })).toHaveCount(1);
-    if (standing !== undefined) await expect(this.toasts.filter({ hasText: standing })).toHaveCount(1);
-    await expect(this.toasts, "no other toast").toHaveCount(standing === undefined ? 1 : 2);
+    if (standing !== undefined) await expect(this.page.locator(".workspace-notices").getByText(standing, { exact: true })).toHaveCount(1);
+    await expect(this.toasts, "no other toast").toHaveCount(1);
     expect(await noBannedText({ page: this.page } as StateRuleContext), "text an operator must never read").toEqual([]);
   }
 

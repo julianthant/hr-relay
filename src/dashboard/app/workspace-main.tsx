@@ -1,5 +1,5 @@
 import { usePersonPreferences } from "../lib/person-preferences.js";
-import { DelayedSpinner, FailureNotice, Notice } from "../ds/ui.js";
+import { DelayedSpinner, FailureNotice } from "../ds/ui.js";
 import { BulkCommandFeedback } from "../surfaces/queue/queue-toolbar.js";
 import { SessionPanel } from "../surfaces/sessions/session-panel.js";
 import { DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js";
@@ -23,17 +23,15 @@ function WorkspaceNotices({ workspace: { takeover, boot, application, dayView, w
   const day = dayView.state.day;
   const { problem, state } = usePersonPreferences();
   const unsaved = takeover !== "settings" && state !== "failed" && problem;
-  return <>
-    <div className="fixed left-1/2 top-2 z-50 grid -translate-x-1/2 gap-2 rounded-lg bg-background empty:hidden">
-      {unsaved && <FailureNotice form="row" sentence={unsaved} />}
-      {recovery.map(entry => <FailureNotice key={entry.inFlightKey} form="row" sentence={recoveryToastTitle(entry)} />)}
-      {check && <FailureNotice form="row" {...check} />}
-      {application.quitting && <FailureNotice form="row" sentence="Relay quits after runs pause" />}
-      <ConnectionNotices frozenIso={boot.serverClock.now} streamDown={dayView.streamDown} dayFailed={dayView.failed} lifecycleFailed={application.lifecycleFailed} />
-    </div>
+  return <div className="workspace-notices">
+    {unsaved && <FailureNotice form="row" sentence={unsaved} />}
+    {recovery.map(entry => <FailureNotice key={entry.inFlightKey} form="row" sentence={recoveryToastTitle(entry)} />)}
+    {check && <FailureNotice form="row" {...check} />}
+    {application.quitting && <FailureNotice form="row" sentence="Relay quits after runs pause" />}
+    <ConnectionNotices frozenIso={boot.serverClock.now} streamDown={dayView.streamDown} dayFailed={dayView.failed} lifecycleFailed={application.lifecycleFailed} />
     {day.state === "loaded" && stoppedWorkerToasts(day.value, workflow.labelOf)
-      .map(warning => <Notice key={warning.title} sticky tone={warning.tone} title={warning.title} name={warning.name} />)}
-  </>;
+      .map(warning => <FailureNotice key={warning.title} form="row" sentence={warning.title} />)}
+  </div>;
 }
 
 function WorkspaceFeedback({ workspace: { commands, bulk, navigation, openNotification, toast } }: { workspace: Workspace }) {

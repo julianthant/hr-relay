@@ -15,6 +15,29 @@ async function mount(page: Page, story: string) {
 }
 
 for (const width of [1024, 1440]) {
+  test(`the Mac save failure, standing rows and toast stay separate at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await mount(page, "shell/banner/combined");
+    const field = page.locator('[data-settings-path="preferences.notifications.failures"] [role="switch"]');
+    await field.click();
+    const save = page.locator(".settings-save-problem");
+    await expect(save).toHaveText("Settings not saved");
+    const toast = page.locator('[data-slot="toast"]');
+    const rows = page.locator(".workspace-notices > [data-notice]");
+    await expect(rows).toHaveCount(2);
+    const boxes = await Promise.all([toast, save, rows.first(), rows.last()].map(item => item.boundingBox()));
+    for (const [index, box] of boxes.entries()) {
+      const next = boxes[index + 1];
+      expect(box).not.toBeNull();
+      if (box && next) expect(box.y + box.height).toBeLessThanOrEqual(next.y);
+    }
+    const before = await field.boundingBox();
+    await toast.click();
+    await expect(toast).toHaveCount(0);
+    await expect(save).toBeVisible();
+    expect(await field.boundingBox()).toEqual(before);
+  });
+
   test(`hidden sidebar clears the first notice exactly once at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 });
     await mount(page, "notifications/bell-collapsed/deletion");
