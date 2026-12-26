@@ -38,3 +38,17 @@ it("passes reads through untouched once the first screen is shown", async () => 
   startup.expire();
   assert.equal(await settledWithin(read), "pending");
 });
+
+it("expires an inherited notification read without changing the frozen client or expiring writes", async () => {
+  const client = Object.freeze({ notificationSnapshot: pending, assistantHistoryWrite: pending });
+  const first = startupDeadlineClient(client as unknown as DashboardClient);
+  const read = first.client.notificationSnapshot();
+  assert.ok(typeof first.client.assistantHistoryWrite === "function");
+  const write = first.client.assistantHistoryWrite({ operation: "create", conversationId: "00000000-0000-4000-8000-0000000000c2", title: "New chat" });
+  first.end();
+  const next = startupDeadlineClient(client as unknown as DashboardClient, first);
+  next.expire();
+  assert.equal(await settledWithin(read), "rejected");
+  assert.equal(await settledWithin(write), "pending");
+  assert.equal(client.notificationSnapshot, pending);
+});

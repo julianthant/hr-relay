@@ -102,7 +102,7 @@ async function seededOwners() {
       authorityGeneration: database.getMeta().authorityGeneration, searchRuns: input => database.authority.runs.search(input) })) } });
   const lifecycle = new RunRecordService({ database, clock, ids: { uuid: randomUUID }, publishQueued: () => undefined });
   const runDetail = createRunDetailTestWorld().depsOf(w);
-  const notifications = composeNotificationRoutes({ database, clock, lifecycle, descriptors: { resolve: () => subjectDescriptor }, assertCurrent() {},
+  const notifications = composeNotificationRoutes({ database, clock, lifecycle, descriptors: { resolve: () => subjectDescriptor },
     notificationObserver: { status: () => { throw new Error("observer unused by the snapshot"); } } as never,
     notificationTarget: createNotificationTargetQuery({ get: database.authority.notifications.get, read: id => lifecycle.read(id), failure: database.authority.failures.get,
       command: commandId => database.authority.commands.readForNotice(commandId), bulk: () => undefined, descriptors: { resolve: id => DESCRIPTORS.find(descriptor => descriptor.id === id) } }) });
