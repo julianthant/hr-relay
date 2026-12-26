@@ -56,6 +56,16 @@ describe("store query plans", () => {
     expect(unused).toEqual([]);
   });
 
+  it("traces both indexed targets of the save decision lookup", () => {
+    expect(QUERY_INDEXES).toMatchObject({ commands_target_write_attempt_idx: { serves: "commands.listSaveDecisions" } });
+    const lookup = audit.planned.find(statement => statement.sources.includes("traced: commands.listSaveDecisions")
+      && statement.sql.includes("$.target.writeAttemptId"));
+    assert.ok(lookup);
+    for (const key of ["run", "write_attempt"]) {
+      expect(lookup.plan).toContain(`SEARCH commands USING INDEX commands_target_${key}_idx (family=? AND <expr>=?)`);
+    }
+  });
+
   it("uses the status index for one bound unresolved contact lookup", async () => {
     const fixture = await trustWorld();
     try {
