@@ -82,6 +82,22 @@ function failureSubject(taskError: TaskError | undefined, run: ReturnType<typeof
     : { subject: { expected: subjectEvidence(taskError.subject) } };
 }
 
+function failureWriteEvidence(writes: NodeFailureInput["writes"]) {
+  return writes === "unknown"
+    ? { writeState: "unknown", action: { operation: "commit" } }
+    : { writeState: settledWriteState(writes) };
+}
+
+function failureDiagnostic(error: unknown, nodeId: NodeId) {
+  if (!(error instanceof Error)) {
+    return { diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION, summary: `node ${nodeId} threw a non-Error value` };
+  }
+  return {
+    summary: Buffer.from(sanitizeDebugText(error.message)).subarray(0, 32 * 1024).toString("utf8"),
+    debug: failureDebugDetails(error),
+  };
+}
+
 export function buildNodeFailureRecord(input: NodeFailureInput): FailureRecord {
   const run = RunRecordSchema.parse(input.run);
   const occurredAt = IsoInstantSchema.parse(input.occurredAt);
@@ -89,15 +105,12 @@ export function buildNodeFailureRecord(input: NodeFailureInput): FailureRecord {
   const taskId = input.taskId === undefined ? undefined : TaskIdSchema.parse(input.taskId);
   const taskError: TaskError | undefined = input.error instanceof TaskError ? input.error : undefined;
   const code = nodeFailureCode(input.error, taskError);
-  const summary = input.error instanceof Error
-    ? Buffer.from(sanitizeDebugText(input.error.message)).subarray(0, 32 * 1024).toString("utf8")
-    : `node ${nodeId} threw a non-Error value`;
+  const diagnostic = failureDiagnostic(input.error, nodeId);
+  const { summary } = diagnostic;
   const transient = taskError?.transient ?? false;
   const writeAuthorityReason = writeAuthorityReasonFrom(input.error);
   return FailureRecordSchema.parse({
-    ...(input.error instanceof Error
-      ? {}
-      : { diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION }),
+    ...diagnostic,
     failureId: FailureIdSchema.parse(input.failureId),
     fingerprint: deriveFailureFingerprint({
       workflowId: run.envelope.workflow,
@@ -112,12 +125,10 @@ export function buildNodeFailureRecord(input: NodeFailureInput): FailureRecord {
     nodeId,
     ...(taskId === undefined ? {} : { taskId }),
     code,
-    summary,
-    ...(input.error instanceof Error ? { debug: failureDebugDetails(input.error) } : {}),
     transient,
-    writeState: input.writes === "unknown" ? "unknown" : settledWriteState(input.writes),
+    ...failureWriteEvidence(input.writes),
     ...failureSubject(taskError, run),
-causeChain: [{
+    causeChain: [{
       code,
       summary,
       role: "primary",
@@ -198,7 +209,9 @@ export function failureDebugDetails(error: Error) {
   const seen = new Set<unknown>([error]);
   let cause: unknown = error.cause;
   while (cause instanceof Error && !seen.has(cause) && texts.length < 13) {
-    seen.add(cause); texts.push(`${cause.name}: ${cause.stack ?? cause.message}`); cause = cause.cause;
+    seen.add(cause);
+    texts.push(`${cause.name}: ${cause.stack ?? cause.message}`);
+    cause = cause.cause;
   }
   const safe = texts.map(sanitizeDebugText);
   const signInRefusal = signInRefusalFrom(error);

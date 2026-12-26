@@ -11,7 +11,7 @@ import { createTimelineEmitter } from "../../../../src/backend/storage/events/ti
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { CONFIG_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
-import { testRunContinuation, testRunLifecycle, testWorkerPorts } from "../../fixtures/run-lifecycle-fixtures.js";
+import { testRunContinuation, testRunLifecycle, testWorkerLifetime, testWorkerPorts } from "../../fixtures/run-lifecycle-fixtures.js";
 import assert from "node:assert/strict";
 import { createBoundProfileFixture, boundProfileCredentials } from "../admission-fixture.js";
 import { createCommandKernel, type CommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
@@ -224,7 +224,7 @@ function workerResume({ database, clock, profile, stores, sessions, scheduler, i
       ...(flushDiagnostics === undefined ? {} : { flushDiagnostics }),
       ...testWorkerPorts(database, clock, { path: profile.path, descriptor: executionDescriptor, poolIndex: 1 }),
       workflowId: WorkflowIdSchema.parse(executionDescriptor.id),
-      workerId: WorkerIdSchema.parse(`${executionDescriptor.id}-worker-1`),
+      workerId: WorkerIdSchema.parse(testWorkerLifetime(database, executionDescriptor.id, 1).workerId),
       descriptor: executionDescriptor,
       stores,
       authority: database,
