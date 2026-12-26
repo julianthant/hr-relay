@@ -117,6 +117,7 @@ export interface AuthorityDelegationOperations {
 export interface AuthorityWriteReads {
   readRun(runId: string): RunRecord | undefined;
   readonly workerSlot: AuthorityRepositories["workerSlots"]["get"];
+  holdsWriteAnswer(run: RunRecord): boolean;
   authenticDescendantHome(run: RunRecord, homeWorkflow: string): ReturnType<typeof authenticateDescendantHome>;
   assertCurrentExecution(runId: string, claim: RunClaimToken): void;
   readonly getCommand: AuthorityRepositories["commands"]["get"];
@@ -202,6 +203,7 @@ export interface AuthorityConnection {
   readProjectedSettlement(key: string, read: () => RunSettlement | undefined): RunSettlement | undefined;
   readProjectedCommand(key: string, read: () => JournalCommand): JournalCommand;
   readProjectedAudit(key: string, read: () => JournalAudit): JournalAudit;
+  orderedCommands(selection: string): string;
   projectedLifecycleRows(key: string, index?: "run" | "manifest"): readonly LifecycleLookupRow[] | undefined;
   readDelegationInvocations(key: string, read: () => DelegationInvocations): DelegationInvocations;
   readDelegationGroup: Dependencies["authenticateGroup"];

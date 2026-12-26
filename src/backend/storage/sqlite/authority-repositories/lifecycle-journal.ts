@@ -5,6 +5,7 @@ import {
 import { lifecycleCommandId } from "../../../../rules/identity/identifiers.js";
 import { GateIdSchema, PositiveIntSchema, RunIdSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
+import { authorityIntegrityError } from "../authority-errors.js";
 import { sqliteChanges } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { commandFromRow } from "../command-record-row.js";
@@ -39,7 +40,7 @@ function findAuditByCommand(connection: JournalConnection, commandId: string) {
     const index = connection.runQueries.historyOwned() ? "" : " INDEXED BY command_audits_command_idx";
     const rows = connection.prepare(`SELECT * FROM command_audits${index} WHERE command_id = ? ORDER BY id`).all(commandId);
     if (rows.length > 1) {
-      throw new Error(`command ${commandId} has ${String(rows.length)} recorded audits; exactly one outcome may exist`);
+      throw authorityIntegrityError(`command ${commandId} has ${String(rows.length)} recorded audits; exactly one outcome may exist`);
     }
     const row = rows[0];
     if (row === undefined) return undefined;

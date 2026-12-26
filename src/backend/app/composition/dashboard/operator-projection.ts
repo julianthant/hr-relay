@@ -1,6 +1,7 @@
+import { DAMAGED_ENDING } from "../../../../models/dashboard/projection.js";
 import { cancelledSave } from "../../../storage/sqlite/cancelled-save.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
-import { hasUnreadableEnding } from "../../../storage/sqlite/write-answer-authority.js";
+import { hasUnreadableEnding, holdsWriteAnswer, SAVE_ANSWER_HOLD } from "../../../storage/sqlite/write-answer-authority.js";
 import { queueEarlierSave } from "../../../runs/queries/run-detail/failure-retry.js";
 import { aggregateMemberRetryAvailable, batchMemberRetryAvailable, resumeAwaitsRetriedMembers } from "../../../runs/queries/run-retry.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
@@ -36,7 +37,8 @@ function writeFacts(input: Parameters<typeof operatorAuthority>[0]): Pick<Projec
   const { database, descriptors } = input;
   return {
     needsSaveAnswer: run => cancelledSave(database.authority, run) !== undefined,
-    unreadableEnding: run => hasUnreadableEnding(database.authority, run),
+    unreadableEnding: run => hasUnreadableEnding(database.authority, run) ? DAMAGED_ENDING
+      : holdsWriteAnswer(database.authority, run) ? SAVE_ANSWER_HOLD : undefined,
     writeInFlight: runId => database.authority.writeIntents.listByRun(runId).some(intent => intent.status === "attempting"),
     writeUnresolved: runId => hasUnresolvedWrite(database.authority.writeIntents.listByRun(runId)),
     requiresDaySnapshot: queueDaySnapshotRun,

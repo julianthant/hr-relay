@@ -19,9 +19,17 @@ type LookupConnection = Pick<AuthorityConnection, "prepare"> & Readonly<{
   projectionOrder(): LookupOrder | undefined;
 }>;
 
+export function orderedCommands(selection: string, order: LookupOrder): string {
+  return order === "commands" ? `${selection} ORDER BY commands.rowid`
+    : `WITH candidates AS MATERIALIZED (${selection})
+        SELECT candidates.* FROM history_command_order AS position
+        CROSS JOIN candidates ON candidates.id=position.command_id
+        WHERE position.command_id IN (SELECT id FROM candidates)
+        ORDER BY position.source,position.ordinal`;
+}
+
 function readRows(connection: LookupConnection, order: LookupOrder, index: LookupIndex, key: string): readonly LifecycleLookupRow[] {
   const references = `FROM ${RUN_REFERENCES_TABLE} WHERE +table_name='commands'`;
-  // On the history union SQLite prefers the family and table_name indexes to the command ID and run_id indexes.
   const scope = index === "run"
     ? `+family='run-lifecycle' AND id IN (SELECT json_extract(row_key,'$[0]') ${references} AND run_id=?)
         AND ? IN (target_id,json_extract(request_json,'$.request.runId'),json_extract(outcome_json,'$.result.runId'),
@@ -46,12 +54,7 @@ function readRows(connection: LookupConnection, order: LookupOrder, index: Looku
         FROM commands WHERE ${scope} AND json_extract(request_json,'$.operation') IN (
           'create','retry','recover','resume','delegation-retry','worker-transition','transition','terminalize',
           'delegation-refresh','delegation-invocation','delegation-admission')`;
-  const sql = order === "commands" ? `${selection} ORDER BY commands.rowid`
-    : `WITH candidates AS MATERIALIZED (${selection})
-        SELECT candidates.* FROM history_command_order AS position
-        CROSS JOIN candidates ON candidates.id=position.command_id
-        WHERE position.command_id IN (SELECT id FROM candidates)
-        ORDER BY position.source,position.ordinal`;
+  const sql = orderedCommands(selection, order);
   return connection.prepare(sql).all(key, key).map(stored => {
     const { lookup_json, ...row } = LookupRowSchema.parse(stored);
     return { ...LifecycleLookupSchema.parse(JSON.parse(lookup_json)), row };

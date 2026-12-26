@@ -15,6 +15,7 @@ import {
   type CanonicalPauseRequestSchema, CanonicalRenewClaimRequestSchema, type CanonicalSuccessTerminalizeRequestSchema,
   CanonicalTransitionRequestSchema, CanonicalWriteResolutionTransitionRequestSchema,
 } from "../../storage/sqlite/run-store-contracts.js";
+import { holdsWriteAnswer } from "../../storage/sqlite/write-answer-authority.js";
 import { delegatedCandidateEligible } from "./run-claim-admission.js";
 import { journalRun, refused, RunLifecycleRefusedError } from "./run-lifecycle-outcome.js";
 import { terminalDependencyRefusal } from "./run-terminalization.js";
@@ -149,7 +150,7 @@ export class RunRecordService extends RunDelegation {
       if (!this.runtimeMatches(runtimeConfig)) return refused({ reason: "runtime-stale" });
       const slot = repositories.workerSlots.get(workerId);
       if (slot === undefined || slot.retiredAt !== null || slot.workflow !== workflow || slot.paused) return refused({ reason: "none-eligible" });
-      if (journal.state === "replay") return this.#replayClaim(journal, workerId);
+      if (journal.state === "replay") return this.#replayClaim(journal, workerId, repositories);
       const held = repositories.runs.listByWorker(workerId).find((run) => runClaim(run) !== undefined);
       if (held !== undefined) return refused({ reason: "worker-busy", runId: held.envelope.runId });
       const claim = { workflow, workerId, runtimeConfig, configFingerprint: runtimeConfig.configFingerprint, now: this.dependencies.clock.now().toISOString() };
@@ -168,10 +169,10 @@ export class RunRecordService extends RunDelegation {
     });
   }
 
-  #replayClaim(journal: Extract<LifecycleJournalInspection, { state: "replay" }>, workerId: string) {
+  #replayClaim(journal: Extract<LifecycleJournalInspection, { state: "replay" }>, workerId: string, repositories: AuthorityRepositories) {
     const replayed = this.replayRun(journal.result);
     if (replayed.state !== "refused" && "run" in replayed && "workerId" in replayed.run.lifecycle
-      && replayed.run.lifecycle.workerId !== workerId) return refused({ reason: "none-eligible" });
+      && (replayed.run.lifecycle.workerId !== workerId || holdsWriteAnswer(repositories, replayed.run))) return refused({ reason: "none-eligible" });
     return replayed;
   }
 

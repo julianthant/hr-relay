@@ -726,6 +726,13 @@ request. The original parked browser attempt remains immutable. The recheck requ
 settled intent authenticate confirmation history and canonical receipts through the `recovery-probe`
 or `operator-attestation` proof source.
 
+Before a worker claims a queued save, Relay verifies that the latest applied answer belongs to
+that run, save and attempt alone. It checks the command journal in insertion order because
+Check again can leave the run version unchanged. A pause or restart gives an older answer no
+new authority. Missing, damaged, superseded or shared proof blocks the claim and Resume.
+Relay keeps the original evidence and directs the operator to ask support to check the record
+without saving again.
+
 A lost or crashed recheck claim returns claimed, validating, or running execution to `parked-write`; the intent remains parked and its request is cleared. A fresh operator command is required to check again.
 
 `requireWriteResolutionBinding` checks the consumed semantic surface. Exact contract-closure identity is sufficient. When the closure changes, the module checks workflow identity, descriptor version, transaction node, canonical-input schema, re-derived permanent key, and retained binding identity. Missing evidence, schema failure, and key drift remain distinct refusal categories. There is no force or waiver arm. Settling an intent does not re-plan its run onto a changed descriptor.

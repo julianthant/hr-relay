@@ -4,13 +4,14 @@ import { readProjectionRecord, validateExternalQuerySources, withReadSnapshot } 
 import { authorityWrite, publishLogAfterCommit } from "./transaction-scope.js";
 import { bindAuthorityConnection, buildAuthorityRepositories } from "./repository-binding.js";
 import type { AuthorityClaimOperations, AuthorityConnection, AuthorityWriteReads } from "../authority-repositories/connection.js";
-import { createLifecycleCommandLookups } from "../authority-repositories/lifecycle-command-lookups.js";
+import { createLifecycleCommandLookups, orderedCommands } from "../authority-repositories/lifecycle-command-lookups.js";
 import { bindDelegationOperations } from "../authority-repositories/delegation-operations.js";
 import { createRunRows } from "../authority-repositories/run-rows.js";
 import { createWriteIntentRows } from "../authority-repositories/write-intent-rows.js";
 import { createDelegationReadMemo } from "../authority-repositories/delegation-read-memo.js";
 import { updateRunRecord } from "../run-record-row.js";
 import { authenticateDelegationRefresh } from "../delegation-refresh.js";
+import { holdsWriteAnswer } from "../write-answer-authority.js";
 import { authenticateDescendantHome } from "../delegation-authority.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import type { SessionReader } from "./session.js";
@@ -67,6 +68,7 @@ export function bindRowPorts(session: SessionReader<"changePosition" | "changePo
   };
   const writeReads: AuthorityWriteReads = {
     readRun: runId => runRows.read(runId), workerSlot: workerId => session().repositories().workerSlots.get(workerId),
+    holdsWriteAnswer: run => holdsWriteAnswer(session().repositories(), run),
     authenticDescendantHome: (run, homeWorkflow) => authenticateDescendantHome(session().repositories(), run, homeWorkflow),
     assertCurrentExecution: (runId, claim) => { assertCurrentExecution(session().executionProofConnection, runId, claim); },
     getCommand: commandId => session().repositories().commands.get(commandId), getCommandAudit: auditId => session().repositories().commandAudits.get(auditId),
@@ -92,6 +94,7 @@ export function finishRepositoryConnection(session: SessionReader<"admission" | 
       readProjectedSettlement: (key, read) => readProjectionRecord(session().readSnapshotConnection, session().readSnapshotState.projectionRowReads?.settlements, key, read),
       readProjectedCommand: (key, read) => readProjectionRecord(session().readSnapshotConnection, session().readSnapshotState.projectionRowReads?.commands, key, read),
       readProjectedAudit: (key, read) => readProjectionRecord(session().readSnapshotConnection, session().readSnapshotState.projectionRowReads?.audits, key, read),
+      orderedCommands: selection => orderedCommands(selection, session().historyLanes.owner === undefined ? "commands" : "history"),
       projectedLifecycleRows: (key, index) => session().lifecycleLookups.rows(key, index),
       readDelegationInvocations: (key, read) => session().delegationReads.invocations(key, read),
       readDelegationGroup: (manifest) => session().delegationReads.group(manifest),

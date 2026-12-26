@@ -1,6 +1,5 @@
 import { isQueueMember } from "../../../../models/dashboard/queue-parent.js";
-import { DAMAGED_ENDING,
-  QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
+import { QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { referenceComparisonForGate } from "../../../../models/processing/workbooks/reference-fields.js";
 import { operatorFailureLabel } from "../../../../models/failures/failure-labels.js";
@@ -152,7 +151,8 @@ function prepareRow(input: QueueRowInput) {
   const delegationWait = deps.authority.delegationWait?.(queued.runId);
   const operatorWait = read.operatorWait(run);
   const sourceStatus = read.status(run, delegationWait, operatorWait);
-  const damaged = run.lifecycle.state === "queued" && deps.authority.unreadableEnding?.(run) === true;
+  const damageMessage = run.lifecycle.state === "queued" ? deps.authority.unreadableEnding?.(run) : undefined;
+  const damaged = damageMessage !== undefined;
   const status = damaged ? "blocked" : sourceStatus;
   const receipt = read.receipt(run, status);
   const descriptor = deps.descriptors.resolve(queued.workflow);
@@ -169,7 +169,7 @@ function prepareRow(input: QueueRowInput) {
   const pauseControl = damaged ? { state: "unavailable" as const, expectedVersion: run.version } : pauseControlOf(run, descriptor, resumeAwaitsRetries);
   const claim = runClaim(run);
   const interrupt = claim === undefined ? undefined : stepInterruptOf(run, deps.authority.writeInFlight?.(queued.runId) === true);
-  return { state, delegationWait, operatorWait, sourceStatus, damaged, status, receipt, descriptor, warningVerdict, reviewAvailable, recordMembers, members,
+  return { state, delegationWait, operatorWait, sourceStatus, damaged, damageMessage, status, receipt, descriptor, warningVerdict, reviewAvailable, recordMembers, members,
     operation, memberChildIds, failedTerminalMembers, terminalMembers, displayName, pauseControl, resumeAwaitsRetries, claim, interrupt,
     ...failureFacts(input), unresolvedWrite: endedWithUnresolvedWrite(input), notStarting: notStarting(deps.authority, queued.workflow, status) };
 }
@@ -232,7 +232,7 @@ function rowSubtitle(run: RunRecord, { state: { admission }, descriptor, receipt
 }
 
 function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["liveMessage"] {
-  if (row.damaged) return { state: "present", value: DAMAGED_ENDING };
+  if (row.damageMessage !== undefined) return { state: "present", value: row.damageMessage };
   if (row.interrupt?.step === "finish-write") return { state: "present", value: "Finishing the save first" };
   if (row.resumeAwaitsRetries) return { state: "present", value: ERROR_CATALOG.RUN_RESUME_AWAITS_RETRIED_MEMBERS.text };
   if (row.pauseControl.state === "pause-pending") return { state: "present", value: "Restarts this step on Resume" };
@@ -276,7 +276,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   const { descriptor, receipt, displayName, status, operatorWait, reviewAvailable } = row;
   const filingException = status === "done" && row.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined
     && ["failed", "retry-queued", "retrying", "review", "verification", "damaged", "cancelled"].includes(member.filing.state));
-  const line = row.damaged ? DAMAGED_ENDING : cardLine(run, row);
+  const line = row.damageMessage ?? cardLine(run, row);
   return {
     title: read.title(run, receipt),
     displayName,

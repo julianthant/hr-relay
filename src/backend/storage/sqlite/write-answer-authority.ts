@@ -1,8 +1,11 @@
+import { isStoredRecordIntegrityFailure } from "./authority-errors.js";
+import { UnreadableWrite } from "./subject-writes.js";
 import { waitingSave } from "./cancelled-save.js";
+import type { CommandAuditRecord, CommandRequest } from "../../../rules/commands/commands.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { authenticateParkedWriteRecheck, ParkedWriteAuditMismatchError } from "../../../rules/write-safety/parked-resolution.js";
+import { authenticateParkedWriteRecheck, isRunningParkedCheck, ParkedWriteAuditMismatchError } from "../../../rules/write-safety/parked-resolution.js";
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 
@@ -17,6 +20,8 @@ function answerTransitionVersion(repositories: AuthorityRepositories, run: RunRe
   if (audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle" || audit.request.operation !== "transition"
     || audit.result.kind !== "run" || audit.result.runId !== runId || audit.result.appliedVersion !== expectedRunVersion + 1
     || audit.result.appliedVersion > run.version) return;
+  const transition = repositories.lifecycleJournal.getCommand(commandId);
+  if (transition === undefined || canonicalJsonStringify(transition) !== canonicalJsonStringify(audit.request)) return;
   const request = { commandId, runId, startAt, expectedVersion: expectedRunVersion, lifecycle: { state: "queued" },
     writeResolution: { kind: "recheck", commandId: answerId, writeIntentId: intent.writeIntentId, generation: intent.generation,
       writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest } };
@@ -43,6 +48,87 @@ function writeAnswerVersion(repositories: AuthorityRepositories, run: RunRecord,
   if (attempt === undefined || command === undefined) return false;
   authenticateParkedWriteRecheck(intent, attempt, command, audit);
   return { intent, version };
+}
+
+export const SAVE_ANSWER_HOLD = "Relay cannot verify the latest save answer. Ask support to check the record. Do not save again.";
+
+function soleOwner(repositories: AuthorityRepositories, intent: Answered): boolean {
+  const { bindingProof, runId, runAttempt, taskId, currentAttemptId, recheck } = intent;
+  const attempt = repositories.writeAttempts.get(currentAttemptId);
+  if (bindingProof.runId !== runId || bindingProof.attempt !== runAttempt || bindingProof.taskId !== taskId
+    || attempt === undefined || bindingProof.leaseId !== attempt.leaseId) return false;
+  const owners = repositories.writeIntents.listUnresolved().filter(other => other.runId === runId
+    || other.currentAttemptId === currentAttemptId || other.status === "parked" && other.recheck !== undefined
+      && (other.recheck.commandId === recheck.commandId || other.recheck.auditId === recheck.auditId));
+  return owners.length === 1 && owners[0]?.writeIntentId === intent.writeIntentId;
+}
+
+type Check = Extract<CommandRequest, { type: "check-parked-write" }>;
+
+function checkMatches(run: RunRecord, intent: Answered, command: Check, audit: CommandAuditRecord): boolean {
+  const { target, requestedBy, source } = command;
+  const { runId, workflowId, itemId, runAttempt, writeIntentId, generation, currentAttemptId, bindingProofDigest } = intent;
+  const expected = { ...target, runId, workflowId, itemId, runAttempt, traceId: run.envelope.traceId, nodeId: intent.recheck.nodeId,
+    writeIntentId, intentGeneration: generation, writeAttemptId: currentAttemptId, bindingProofDigest, occurrenceKeyDigest: intent.idempotencyKeyDigest };
+  const affected = [{ family: "worker-browser", workerId: target.workerId }, { family: "run", runId }];
+  return requestedBy === "local-operator" && source === "run-detail" && audit.parkedWriteCheck !== undefined
+    && audit.versionChanges.length === 0 && audit.result.state === "applied" && audit.result.commandId === command.commandId
+    && canonicalJsonStringify(audit.result.affectedTargets) === canonicalJsonStringify(affected)
+    && canonicalJsonStringify(target) === canonicalJsonStringify(expected)
+    && target.runVersion <= intent.recheck.expectedRunVersion && target.intentVersion < intent.version;
+}
+
+function answerOrder(run: RunRecord, intent: Answered, command: CommandRequest, audit: CommandAuditRecord) {
+  if (command.family === "worker-browser" && command.type === "check-parked-write") {
+    if (command.target.writeAttemptId !== intent.currentAttemptId && command.target.writeIntentId !== intent.writeIntentId) return "other";
+    return checkMatches(run, intent, command, audit) ? "check" : "invalid";
+  }
+  if (command.family !== "run" || (command.type !== "recheck-write" && command.type !== "resolve-write-absent" && command.type !== "fail-read-back")) return "invalid";
+  if (command.target.runId !== intent.runId) return "invalid";
+  if (command.commandId === intent.recheck.commandId) return "current";
+  if (command.target.expectedVersion >= intent.recheck.expectedRunVersion) return "invalid";
+  return command.target.writeAttemptId === intent.currentAttemptId ? "earlier" : "other";
+}
+
+function latestAnswer(repositories: AuthorityRepositories, run: RunRecord, intent: Answered) {
+  let found = false;
+  for (const { command, audit } of repositories.commands.listSaveDecisions(intent.runId, intent.currentAttemptId)) {
+    if (audit === undefined) {
+      if (!found && command.type === "check-parked-write" && !isRunningParkedCheck(command, intent.currentAttemptId, intent.recheck.requestedAt)) continue;
+      return false;
+    }
+    if (canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)) return false;
+    if (audit.result.state !== "applied") continue;
+    const order = answerOrder(run, intent, command, audit);
+    if (order === "other") continue;
+    if (found || order === "invalid") return false;
+    found = order === "current";
+  }
+  return found;
+}
+
+function provedAnswer(repositories: AuthorityRepositories, run: RunRecord, intent: Parked) {
+  if (intent.recheck === undefined || run.claimGeneration === 0) return false;
+  const answer = writeAnswerVersion(repositories, run, intent.recheck.commandId);
+  return answer !== false && canonicalJsonStringify(answer.intent) === canonicalJsonStringify(intent)
+    && soleOwner(repositories, answer.intent) && latestAnswer(repositories, run, answer.intent);
+}
+
+export function holdsWriteAnswer(repositories: AuthorityRepositories, run: RunRecord): boolean {
+  if (run.lifecycle.state !== "queued" && run.lifecycle.state !== "claimed") return false;
+  try {
+    const saves = repositories.writeIntents.listByRun(run.envelope.runId);
+    const parked = saves.find(intent => intent.status === "parked");
+    if (parked !== undefined) return !provedAnswer(repositories, run, parked);
+    if (run.envelope.startAt === undefined) return false;
+    return repositories.commands.listSaveDecisions(run.envelope.runId).some(({ command, audit }) =>
+      command.family === "run" && (command.type === "recheck-write" || command.type === "resolve-write-absent" || command.type === "fail-read-back")
+      && !saves.some(save => save.writeIntentId === command.target.writeIntentId)
+      && (audit === undefined || audit.result.state === "applied"));
+  } catch (error) {
+    if (error instanceof ParkedWriteAuditMismatchError || error instanceof UnreadableWrite || isStoredRecordIntegrityFailure(error)) return true;
+    throw error;
+  }
 }
 
 export function provesWriteAnswer(repositories: AuthorityRepositories, run: RunRecord): boolean {
