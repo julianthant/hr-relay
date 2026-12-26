@@ -11,7 +11,7 @@ it('keeps the queued-message editor closed when a key arrives between the save a
   const item = { messageId: '00000000-0000-4000-8000-000000000001', message: 'First text', attachments: [] };
   let editor: ReturnType<typeof useQueueEdit> | undefined;
   function Harness() {
-    editor = useQueueEdit([item], { save: async () => true, send: async () => true });
+    editor = useQueueEdit([item], { save: async () => true, send: async () => 'settled' });
     return null;
   }
   const root = createRoot(document.createElement('div'));

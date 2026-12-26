@@ -213,7 +213,6 @@ export const SAFETY_CRITICAL_FILES = [
   "src/backend/runs/commands/command-arms.ts",
   "src/backend/runs/commands/command-replay.ts",
   "src/backend/runs/commands/gate-command.ts",
-  "src/backend/runs/commands/intake-commands.ts",
   "src/backend/runs/commands/notification-commands.ts",
   "src/backend/runs/commands/run-command-context.ts",
   "src/backend/runs/commands/run-lifecycle-commands.ts",

@@ -1,3 +1,4 @@
+import * as queuedSpans from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
@@ -26,7 +27,7 @@ import { StartPlanRecordSchema,derivePlannedInputFingerprint } from "../../../..
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { fixtureDescriptor } from "../../../support/fixtures/descriptor-fixtures.js";
-import { NO_INTAKE_PROJECTIONS,UNSTORED_CONFIG_IDENTITY,UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../../../support/fixtures/intake-kernel-seams.js";
 import { appliedRunIds } from "../../../support/fixtures/operator-command-fixtures.js";
 import {
 NOW,
@@ -66,7 +67,7 @@ async function fixture(ambiguous=false) {
   const lifecycle=new RunRecordService({database,clock,ids:sequentialIdFactory("a"),publishQueued:()=>undefined});
   const unused=()=>{throw new Error("unrequested runtime effect");};
   const kernel=createCommandKernel({authority:database,lifecycle,clock,ids,appVersion:"0.1.0",descriptors,
-    writeResolution:{recheck:unused,resolveAbsent:unused},configIdentity:UNSTORED_CONFIG_IDENTITY,intakeParser:UNWIRED_INTAKE_PARSER,intakeProjections:NO_INTAKE_PROJECTIONS,
+    writeResolution:{recheck:unused,resolveAbsent:unused},configIdentity:UNSTORED_CONFIG_IDENTITY,
     workerRuntime:{pool:unusedWorkerPool(unused)}});
   const planner=createStartPlanService({authority:database,authorityRead:database,descriptors,clock,ids:sequentialIdFactory("b"),
     planTtlMs:600000,configFingerprint:active.configFingerprint,configSnapshotId:active.configSnapshotId,plannedBy:"local-operator"});
@@ -170,7 +171,8 @@ describe("offline missing run.queued recovery", () => {
     }
     assert.equal(appended.pid, process.pid);
     assert.equal(appended.repair.priorCursor, before.at(-1)?.cursor ?? 0);
-    assert.equal(appended.title, f.plan.planned[0]?.title);
+    assert.equal(appended.title, "Run queued");
+    assert.equal(appended.subtitle, undefined);
     const replay=await f.service.repair({ runId:f.run.envelope.runId }, f.issueOperation());
     assert.equal(replay.state,"already-repaired");assert.deepEqual(read(),after);
 
@@ -182,6 +184,22 @@ describe("offline missing run.queued recovery", () => {
       busyTimeoutMs: 500,
     }, f.clock);
     assert.equal(doctor.spanAuthority.state, "reconciled");
+  });
+
+  it.each([false, true])("checks the original planned display on repeat repair, tampered %s", async tampered => {
+    const f = await fixture();
+    const original = queuedSpans.runQueuedSpanEvent;
+    const writer = vi.spyOn(queuedSpans, "runQueuedSpanEvent").mockImplementationOnce(input => ({
+      ...original(input), title: tampered ? "Wrong title" : input.title, ...(input.subtitle === undefined ? {} : { subtitle: input.subtitle }),
+    }));
+    try {
+      assert.equal((await f.service.repair({ runId: f.run.envelope.runId }, f.operation)).state, "repaired");
+    } finally {
+      writer.mockRestore();
+    }
+    const replay = f.service.repair({ runId: f.run.envelope.runId }, f.issueOperation());
+    if (tampered) await assert.rejects(replay, /already has 1 queue root/u);
+    else assert.equal((await replay).state, "already-repaired");
   });
 
   it("replays a committed marked root after its timeline insertion fails", async () => {

@@ -1,3 +1,4 @@
+import { hasPublishedCheckpoint } from "../lifecycle/ocr-review-checkpoints.js";
 import { delegationChildInputFingerprint } from "../../../models/workflow/delegation.js";
 import { valueFreeProtectedData } from "../../../models/write-safety/protected-input.js";
 import { OcrResultSchema } from "../../../models/workflows/ocr/result.js";
@@ -79,10 +80,12 @@ function lookupReviewSeed(repositories: AuthorityRepositories, owner: RunRecord,
   return full.data;
 }
 
-type VerifyPublication = (repositories: AuthorityRepositories, owner: RunRecord, nodeId: string, checkpoint: RunCheckpointRecord) => void;
+export function assertPublishedCheckpoint(repositories: AuthorityRepositories, owner: RunRecord, nodeId: string, checkpoint: RunCheckpointRecord) {
+  if (!hasPublishedCheckpoint(repositories, owner, nodeId, checkpoint)) throw new OcrReviewRefusedError();
+}
 
 function artifactRosterAssociations(repositories: AuthorityRepositories, owner: RunRecord, group: AuthenticatedGroup,
-  { build, seed, assertPublishedCheckpoint }: { build: RunCheckpointRecord; seed: OcrReviewSeed; assertPublishedCheckpoint: VerifyPublication }) {
+  { build, seed }: { build: RunCheckpointRecord; seed: OcrReviewSeed }) {
   const artifactRosterResult = artifactRosterResults.get(build.output.schemaHash);
   if (group.invocation.nodeId !== "lookup-identities" || artifactRosterResult === undefined
     || group.invocation.children.some(child => child.sourceRecordIds !== undefined)) throw new OcrReviewRefusedError();
@@ -102,7 +105,7 @@ function artifactRosterAssociations(repositories: AuthorityRepositories, owner: 
 }
 
 export function readLookup(repositories: AuthorityRepositories, owner: RunRecord, group: AuthenticatedGroup,
-  { family, assertPublishedCheckpoint }: { family: string; assertPublishedCheckpoint: VerifyPublication }) {
+  family: string) {
   const source = originalCheckpoint(repositories,group,"build-review");
   const { checkpoint } = source;
   const seed = lookupReviewSeed(repositories, owner, source);
@@ -110,7 +113,7 @@ export function readLookup(repositories: AuthorityRepositories, owner: RunRecord
   if (group.invocation.target.workflowId !== family) throw new OcrReviewRefusedError();
   const recordIds = new Set(seed.records.map(record => record.recordId));
   const associations = group.invocation.children.some(child => child.sourceRecordIds === undefined)
-    ? artifactRosterAssociations(repositories, owner, group, { build: checkpoint, seed, assertPublishedCheckpoint }) : undefined;
+    ? artifactRosterAssociations(repositories, owner, group, { build: checkpoint, seed }) : undefined;
   const requests = group.children.map((member, index) => {
     const ids = group.invocation.children[index]?.sourceRecordIds ?? associations?.[index]?.recordIds;
     const input = member.child.input.parsed.value;

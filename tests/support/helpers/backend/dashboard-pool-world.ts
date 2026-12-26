@@ -5,7 +5,7 @@ import { createBoundProfileFixture, boundProfileCredentials } from "../admission
 import { composeWorkerPool } from "../../../../src/backend/app/composition/dashboard/compose.js";
 import type { WorkerCliLaunchSpec, WorkerProcessSpawner, WorkerSpawnRequest } from "../../../../src/backend/app/composition/dashboard/worker-process.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
-import { createCommandKernel, type CommandKernel, type CommandKernelDependencies } from "../../../../src/backend/runs/commands/command-kernel.js";
+import { createCommandKernel, type CommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { createDashboardCommandService } from "../../../../src/backend/runs/commands/command-service.js";
 import { createRunWorkerCapacity } from "../../../../src/backend/runs/commands/run-worker-capacity.js";
 import { createStartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
@@ -19,7 +19,7 @@ import { WorkerIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity
 import type { RerunSource } from "../../../../src/models/run/rerun.js";
 import { PreflightAdmissionScopeSchema } from "../../../../src/rules/preflight/preflight-admission.js";
 import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../fixtures/intake-kernel-seams.js";
+
 import { seedSyntheticRuntimeConfig } from "../../fixtures/operator-command-fixtures.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
 import { ManualScheduler } from "../phase1f-executor-harness.js";
@@ -69,7 +69,7 @@ function poolPreflight(database: AuthorityDatabase, holdPreflight?: boolean) {
   return { preflight, workerPreflight };
 }
 
-function poolKernel({ database, lifecycle, clock, workers }: Pick<ControlHarness, "database" | "lifecycle" | "clock" | "workers">, intake?: Pick<CommandKernelDependencies, "intakeParser" | "intakeProjections" | "descriptors">) {
+function poolKernel({ database, lifecycle, clock, workers }: Pick<ControlHarness, "database" | "lifecycle" | "clock" | "workers">) {
   return createCommandKernel({
     lifecycle, appVersion: "0.1.0",
     configIdentity: (() => {
@@ -77,12 +77,11 @@ function poolKernel({ database, lifecycle, clock, workers }: Pick<ControlHarness
       assert.ok(active);
       return { configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId };
     })(),
-    intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+
     authority: { withAuthorityTransaction: work => database.withAuthorityTransaction(work) },
     clock, ids: sequentialIdFactory("b"),
     descriptors: { resolve: workflowId => DESCRIPTORS.find(descriptor => String(descriptor.id) === workflowId) },
     writeResolution: { recheck: () => { throw new Error("unused in this suite"); }, resolveAbsent: () => { throw new Error("unused in this suite"); } },
-    ...intake,
     workerRuntime: { pool: workers.seam },
     settings: { validateRequest: () => undefined, commitPrivate: () => undefined,
       reconcileReplay: () => { throw new Error("worker-pool fixture has no persisted settings replay authority"); },
@@ -92,8 +91,7 @@ function poolKernel({ database, lifecycle, clock, workers }: Pick<ControlHarness
 
 async function openControlHarness(cleanups: (() => Promise<void> | void)[], behavior: Partial<ScriptedWorkerBehavior> = {},
   real?: (lifetime: RuntimeLifetimeLock) => Readonly<{ launch: WorkerCliLaunchSpec; spawn: WorkerProcessSpawner }>,
-  options: Readonly<{ holdPreflight?: boolean; maxWorkers?: number; onStopChannelClosed?: (error: Error) => void;
-    intake?: Pick<CommandKernelDependencies, "intakeParser" | "intakeProjections" | "descriptors"> }> = {}): Promise<ControlHarness> {
+  options: Readonly<{ holdPreflight?: boolean; maxWorkers?: number; onStopChannelClosed?: (error: Error) => void }> = {}): Promise<ControlHarness> {
   const profile = await createBoundProfileFixture(real === undefined ? {} : { sharedMachine: true }), root = profile.stateRoot;
   const clock = manualClock(new Date(NOW));
   const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock, credentials: boundProfileCredentials(profile.admission) });
@@ -124,7 +122,7 @@ async function openControlHarness(cleanups: (() => Promise<void> | void)[], beha
     ...(workerPreflight === undefined ? {} : { preflight: workerPreflight }),
   });
   cleanups.push(async () => { await workers.pool.stopAll("shutdown"); });
-  const kernel = poolKernel({ database, lifecycle, clock, workers }, options.intake);
+  const kernel = poolKernel({ database, lifecycle, clock, workers });
   return { database, admission: profile.admission, profileRoot: join(root, "browsers"), stateRoot: root, lifecycle,
     clock, scheduler, kernel, workers, children, spawnRequests, faults, detachedStartupFailures, startupPending, preflight, settled, changes };
 }

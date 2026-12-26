@@ -92,7 +92,9 @@ export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerpr
   const onLastStage = gates.next === null;
   const stages = visibleStages(currentStage, display);
   const plan = view.shown?.plan ?? null;
-  const planRefusal = onLastStage && plan !== null ? planRefusalNotice(plan.refused, submittedPreviewEntries(input.preview), isRerun, failedCheckSentence(checks) !== undefined) : null;
+  const planRefusal = typeof view.problem === "object"
+    ? { name: `Entry ${view.problem.activeEntry}`, sentence: "is already running, so nothing started", queue: true, prefix: false }
+    : onLastStage && plan !== null ? planRefusalNotice(plan.refused, submittedPreviewEntries(input.preview), isRerun, failedCheckSentence(checks) !== undefined) : null;
   const reasons: Reasons = [blockedReason, stepsBlockedReason, optionsBlockedReason];
   const hint = stageHint(currentStage, onLastStage, reasons, {
     hideInput: input.spreadsheets.compatibilityMissing || input.savedRows.workbookRows.state === "error" || hideInputHint(input),

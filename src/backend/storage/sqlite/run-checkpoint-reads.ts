@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLOutputValue, SQLInputValue } from "node:sqlite";
 import { checkpointLookupKey, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
-import { FingerprintSchema, IsoInstantSchema, ItemIdSchema, PositiveIntSchema, RunIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
+import { FingerprintSchema, IsoInstantSchema, ItemIdSchema, NodeIdSchema, PositiveIntSchema, RunIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 import { checkpointHistoryTable } from "./isolated-history-store.js";
 
@@ -40,6 +40,9 @@ export function createRunCheckpointReads(database: DatabaseSync, decode: DecodeC
     listByAttempt: (workflow, item, node, attempt) => matching(
       "workflow=? AND item_id=? AND node_id=? AND attempt=? ORDER BY claim_generation",
       [WorkflowIdSchema.parse(workflow), ItemIdSchema.parse(item), node, attempt]),
+    listByRunNodeAttempt: ({ workflowId, itemId, runId, nodeId, attempt }) => matching(
+      "workflow=? AND item_id=? AND run_id=? AND node_id=? AND attempt=? ORDER BY claim_generation",
+      [WorkflowIdSchema.parse(workflowId), ItemIdSchema.parse(itemId), RunIdSchema.parse(runId), NodeIdSchema.parse(nodeId), PositiveIntSchema.parse(attempt)]),
     listByRunAttempt: (workflow, item, run, attempt) => matching(
       "workflow=? AND item_id=? AND run_id=? AND attempt=? ORDER BY claim_generation,node_id",
       [WorkflowIdSchema.parse(workflow), ItemIdSchema.parse(item), RunIdSchema.parse(run), PositiveIntSchema.parse(attempt)]),

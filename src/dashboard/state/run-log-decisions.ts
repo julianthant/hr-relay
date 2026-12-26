@@ -30,6 +30,7 @@ function parkedWriteStep(write: ParkedWriteDetailWire, detail: RunDetailWire): P
   const message = write.lastCheck === undefined ? write.parkedMessage
     : formatErrorCatalogFailure(createErrorCatalogFailure(write.lastCheck.code, {})).text;
   const decision: LogDecision = { title: write.decision?.title ?? "Write parked", state: "parked", message,
+    writeKey: `${id}/${write.generation}/${write.runAttempt}`, attempt: write.runAttempt, checkId: write.lastCheck?.commandId,
     ...(write.decision === undefined || detail.header.workflowUnavailable === true ? {} : { served: write.decision }),
     ...(write.decision?.answer === undefined ? {} : { answered: write.decision.answer }) };
   return { step: { id, time, title: "Write parked", system: write.system, entries: [{ kind: "decision", id, time, decision }] }, order, nodeId };

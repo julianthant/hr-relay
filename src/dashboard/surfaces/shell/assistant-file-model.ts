@@ -2,13 +2,14 @@ import { ASSISTANT_FAILURES } from '../../../models/dashboard/assistant.js';
 import { pdfPageCount } from './assistant-pdf-pages.js';
 
 export type FilePreview = Readonly<{ thumbnail?: string; detail: string }>;
-export type FileProblem = Readonly<{ words: string; retry: boolean }>;
+export type FileProblem = Readonly<{ words: string; retry: boolean; missing?: true }>;
 
 const TAIL = 12;
 const THUMBNAIL_PIXELS = 128;
 const PICTURE = /\.(png|jpe?g|webp|gif|heic)$/iu;
 const SHEET = /\.(xls[xm]?|csv|tsv)$/iu;
 const PDF = /\.pdf$/iu;
+export const FILE_MISSING = 'File not found';
 export const FILE_UNREADABLE = 'Could not read the file. Attach it again.';
 const PROBLEMS: ReadonlyMap<string, string> = new Map([
   [ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_UNSUPPORTED, 'Type not supported'],
@@ -68,6 +69,7 @@ export async function filePreview(file: File): Promise<FilePreview> {
 }
 
 export function fileProblem(cause: unknown): FileProblem {
+  if (cause instanceof FileNotSent && cause.message === FILE_MISSING) return { words: FILE_MISSING, retry: false, missing: true };
   const words = cause instanceof Error ? PROBLEMS.get(cause.message) : undefined;
   if (words !== undefined) return { words, retry: false };
   return { words: cause instanceof FileNotSent ? 'Could not upload the file' : 'Could not read the file', retry: true };

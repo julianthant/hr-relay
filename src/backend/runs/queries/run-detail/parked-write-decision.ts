@@ -25,7 +25,8 @@ export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCod
     const text: { title?: string; context?: string } = record === undefined ? {} : parkedWriteText(record, readBack, parked.recordId);
     return withEarlierSave(parked.cancelled ? { ...text, context: ["Save unclear", text.context].filter(Boolean).join(". ") } : text, parked.earlierSave);
   };
-  const transaction = parked.acceptsTransactionId ? { kind: "text" as const, label: "Transaction number", placeholder: "T00000000", pattern: "^T\\d+$" } : undefined;
+  const pattern = parked.taskId === "ucpath/create-termination" ? "^T\\d{6,}$" : "^T\\d+$";
+  const transaction = parked.acceptsTransactionId ? { kind: "text" as const, label: "Transaction number", placeholder: "T00000000", pattern } : undefined;
   const savedHint = savedChoiceHint(saved, record, transaction !== undefined);
   const staysParked = savedHint.hint === SAVED_STAYS_PARKED_HINT;
   const check = find("check-parked-write");
@@ -64,5 +65,5 @@ function parkedWriteText(record: ParkedWriteRecord, readBack: boolean, recordId:
   return readBack
     ? { title: `${record.record[0]?.toUpperCase() ?? ""}${record.record.slice(1)} saved, but the read-back failed`,
       context: `${record.system} accepted the ${record.act.toLowerCase()}; status unreadable. Check ${where}.` }
-    : { title: `Did the ${record.record} save in ${record.system}?`, context: `${record.act} did not confirm. Check ${where}.` };
+    : { title: `Did the ${record.record} save in ${record.system}?`, context: record.context ?? `${record.act} did not confirm. Check ${where}.` };
 }

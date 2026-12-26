@@ -1,3 +1,6 @@
+import { signatureBranch } from "../../models/workflows/oath-signature/result.js";
+import { ReadOathSignaturePlan } from "../../models/workflows/oath-signature/read-signature-plan.js";
+import type { WorkflowPresentationSpec } from "../../workflow-kit/workflow.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../models/workflow/presentation.js";
 import { OathSignatureInputSchema, OathSignatureCanonicalInput, OATH_SIGNATURE_INPUT_PARSER, OATH_SIGNATURE_TYPED_INPUT } from "../../models/workflows/oath-signature/input.js";
 import { defineWorkflow } from "../../workflow-kit/workflow-definition.js";
@@ -6,6 +9,18 @@ import { defineReferenceCheck } from "../../workflow-kit/reference-check.js";
 import { crmWitnessDefinition } from "./steps/crm-witness/step.js";
 import { employmentDefinition } from "./steps/employment/step.js";
 import { signatureSaveDefinition } from "./steps/signature-save/step.js";
+
+const savePreview: NonNullable<WorkflowPresentationSpec<never>["savePreview"]> = (preview, result, read) => {
+  const nodeId = "signature-save";
+  const branch = signatureBranch(preview, result);
+  if (branch?.state === "previewed") return { nodeId, ...branch };
+  if (branch?.state === "skipped") {
+    const plan = ReadOathSignaturePlan.output.safeParse(read("signature-plan"));
+    if (plan.success && plan.data.state === "skipped") return { nodeId, state: "skipped",
+      reason: plan.data.reason === "no-crm-record" ? "No CRM record" : "Oath not signed in CRM" };
+  }
+  return { nodeId, state: "unavailable" };
+};
 
 export const oathSignatureWorkflow = defineWorkflow({
   id: "oath-signature", version: 1, code: "os", label: "Oath Signature", icon: "FileText", category: "documents",
@@ -16,8 +31,9 @@ export const oathSignatureWorkflow = defineWorkflow({
     outputs: { "signature-profile": { eid: "profile.emplId", fullName: "profile.displayedName" } } }),
   surface: { shape: "single" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS,
   role: defineWorkflowRole({ kind: "composition" }),
+  capabilities: { review: false, editData: false, requiresInquiryReceipt: "delegated" },
   identity: { matchKey: input => input.signatureDate === undefined ? `${input.emplId}:crm-witness` : `${input.emplId}:${input.signatureDate}` },
-  presentation: { title: input => input.emplId, subtitle: () => "Oath Signature date" },
+  presentation: { hideSubject: true, savePreview, title: input => input.emplId, subtitle: () => "Oath Signature date" },
   surfaces: { inputRun: { placeholder: "Separate Employee IDs with semicolons", parser: OATH_SIGNATURE_INPUT_PARSER, typedInput: OATH_SIGNATURE_TYPED_INPUT } },
   details: [
     { key: "employee-id", label: "EID", source: { nodeId: "signature-profile", fieldPath: "profile.emplId" }, display: "eid", queue: { order: 1 } },

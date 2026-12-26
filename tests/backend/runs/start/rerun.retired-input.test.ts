@@ -25,7 +25,7 @@ import { HASH_A, NOW, UUID_4 } from "../../../support/fixtures/phase1c-contract-
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { PRE_INITIALS_CANONICAL_INPUT_HASH, PRE_INITIALS_TIMEKEEPER_INITIALS, preInitialsSeparationsRun, preInitialsSignedComment } from "../../../support/fixtures/storage/pre-initials-separations.js";
 import { FINALIZATION_SCOPE_OUTPUTS } from "../../../support/helpers/kuali-finalization-fixtures.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
 import { debugTimelineFixture } from "../../../support/helpers/backend/debug-timeline-fixture.js";
 import { protectedSecretSource } from "../../../support/helpers/protected-secret-source.js";
@@ -281,7 +281,7 @@ describe("Rerun of a retained pre-initials Separations run with a completed Kual
     const kernel = createCommandKernel({ authority: { withAuthorityTransaction: work => work(startRepositories), runLifecycle: { evidenceSchemaHash: reader } },
       lifecycle, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("f"), appVersion: "0.1.0", descriptors: { resolve: () => descriptor },
       configIdentity: { configFingerprint: plan.configFingerprint, configSnapshotId: plan.configSnapshotId },
-      intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+
       writeResolution: { recheck: unexpected, resolveAbsent: unexpected }, workerRuntime: { pool: unusedWorkerPool(unexpected) } });
     readerCalls = 0;
     const result = await kernel.executeStart(StartCommandRequestSchema.parse({ commandId: "99999999-9999-4999-8999-999999999999", requestedAt: NOW,

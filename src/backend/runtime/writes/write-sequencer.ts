@@ -27,6 +27,7 @@ import type { SequencerRuntime } from "./write-runtime.js";
 export { assertMintedMutationCapability as assertSequencerMintedMutationCapability };
 
 export { WriteParkedError };
+export { refuseOpenSubjectWrite } from "./write-sequencer/open-subject-write.js";
 export const cancelledSaveProof = cancelledProofServices();
 
 export class StagedPageDiscardedError extends Error {
@@ -155,7 +156,7 @@ async function invokeFencedCommit(execution: CommitExecution, fence: PreparedFen
   const { runtime: { deps, steps }, plan, lease: [, ownership] } = execution;
   const { preserveTaskFailure, reportDiagnosticFailure, startTaskStep } = steps;
   const { admission, assertProbeFresh } = plan;
-  const { input: { context, commitContract }, identity: { keyDigest }, ready: { expectedVersion: refenceExpectedVersion, absence } } = admission;
+  const { input: { context, commitContract, commitInput }, identity: { system, key, keyDigest }, ready: { expectedVersion: refenceExpectedVersion, absence } } = admission;
   const { intentRecord, attemptRecord } = fence;
   const recordCommitFinish = startTaskStep(context, "commit");
   let fencedRecord: WriteIntentRecord;
@@ -168,6 +169,7 @@ async function invokeFencedCommit(execution: CommitExecution, fence: PreparedFen
     }
     fencedRecord = fenceWrite(deps, {
       context, intentRecord, attemptRecord, refenceExpectedVersion, keyDigest, absence, assertProbeFresh,
+      subjectWrite: { commitContract, commitInput, system, key },
     });
   } catch (error) {
     rethrowIfOwnerLost(error);

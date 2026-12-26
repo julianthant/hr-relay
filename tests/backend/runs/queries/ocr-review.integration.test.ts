@@ -18,7 +18,7 @@ import { verifyOcrReviewEffect } from "../../../../src/dashboard/state/review-wi
 import { correctedOcrRecord } from "../../../../src/dashboard/surfaces/run-detail/review/review-model.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { createOcrReviewWorld } from "../../../support/helpers/backend/ocr-review-world.js";
-import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../../../support/fixtures/intake-kernel-seams.js";
 import { healthyDashboardPreflightReport } from "../../../support/fixtures/preflight-seams.js";
 import { WorkflowBootstrapPrimitiveSchema } from "../../../../src/models/dashboard/bootstrap.js";
 import { ReviewPageSchema } from "../../../../src/models/dashboard/run-detail.js";
@@ -76,7 +76,7 @@ it("projects editable native records, persists corrections/exclusions and freeze
   const publicDescriptors = { resolve: (id: string) => id === "ocr" ? undefined : f.resolve(id) };
   const kernel = createCommandKernel({ authority: f.database, lifecycle: reader, clock: f.clock, ids: { uuid: randomUUID }, appVersion: "0.1.0",
     descriptors: publicDescriptors, readableDescriptors: { resolve: f.resolve }, configIdentity: UNSTORED_CONFIG_IDENTITY,
-    intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS, writeResolution: { recheck: unused, resolveAbsent: unused },
+    writeResolution: { recheck: unused, resolveAbsent: unused },
     workerRuntime: { pool: unusedWorkerPool(unused) } });
   const start = authenticateRootRun(f.database.authority, f.run).command;
   const refused = kernel.execute({ ...start, commandId: randomUUID() });

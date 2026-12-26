@@ -13,9 +13,10 @@ import type { AnyTask, BrowserDriver } from "../../../../workflow-kit/task.js";
 import { descriptorRuntimeNodes } from "../../../../workflow-kit/workflow.js";
 import type { z } from "zod";
 import { rethrowIfOwnerLost } from "../../../runs/lifecycle/run-record-service.js";
-import { unresolvedSaveRefusal, type WriteSequencerContext } from "../../execution/run-execution-write.js";
+import { refuseOpenSubjectWrite } from "./open-subject-write.js";
+import { readEarlierSave, unresolvedSaveRefusal, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
-import { parseMatchingProof, type createTransactionProbe } from "./transaction-probe.js";
+import { parseMatchingProof, type createTransactionProbe, indeterminateProbeError } from "./transaction-probe.js";
 import type { createTransactionTaskSteps } from "./transaction-task-steps.js";
 import { authorityReason } from "./write-failure.js";
 import { requireEarlierSavesSettled, type TransactionSessionHost, type WriteSequencerDependencies } from "./write-sequencer-ports.js";
@@ -94,11 +95,12 @@ function readPreviewState(deps: PreviewDeps, services: PreviewServices, input: P
   const key = IdempotencyKeySchema.parse(keyRaw);
   const keyDigest = deriveIdempotencyKeyDigest(system, key);
   services.requireCurrentPermanentKey({ commitContract, commitInput, system, key, protectedTransaction: hasProtectedTransactionInput(context.run), runId: envelope.runId });
+  refuseOpenSubjectWrite(deps.authority.authority, { commitContract, commitInput, system, key });
   const source = envelope.sourceBound;
   const repeatBindings = source?.protectedBindings ?? retainedRunProtectedBindings(context.run);
   const consent = source?.warnings.filter((warning) => warning.nodeId === node.id && warning.taskId === commitContract.id
     && warning.system === system && warning.businessKeyDigest === keyDigest);
-  const siblings = deps.authority.authority.writeIntents.listByBusinessKey(system, keyDigest);
+  const siblings = readEarlierSave(commitContract.id, () => deps.authority.authority.writeIntents.listByBusinessKey(system, keyDigest));
   const unresolved = siblings.filter((intent) => intent.idempotencyKey !== key
     && intent.status !== "committed" && intent.status !== "observed-present");
   if (unresolved.length > 0) {
@@ -109,7 +111,7 @@ function readPreviewState(deps: PreviewDeps, services: PreviewServices, input: P
       && warning.evidenceDigest === repeatEvidenceDigest(intent, repeatBindings))))) {
     throw new Error("confirmation-required: preview completion evidence changed");
   }
-  const durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
+  const durable = readEarlierSave(commitContract.id, () => deps.authority.authority.writeIntents.findByPermanentKey(system, key));
   return { ...input, completion, proofSchemaHash, outputSchemaHash, keyDigest, source, repeatBindings, consent, durable };
 }
 
@@ -144,7 +146,7 @@ function refuseUnsafePreview(state: PreviewState): void {
     throw new TaskError(state.commitContract.id, "capability-unavailable", "Rerun cannot repeat a one-time transaction. Check the original receipt.");
   }
   if (durable.status === "attempting") {
-    throw new Error(
+    throw unresolvedSaveRefusal({ taskId: state.commitContract.id, runId: state.envelope.runId }, [durable],
       `preview of "${node.id}" found ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} mid-submit under run `
       + `${durable.runId} attempt `
       + `${String(durable.runAttempt)}; a preview may not run recovery, and reporting a settlement `
@@ -208,7 +210,7 @@ async function readPreviewProbe(
     const detail = verdict.state === "ambiguous"
       ? `found ${String(verdict.matches)} matches`
       : "is indeterminate";
-    throw new WriteSafetyAuthorityError(
+    throw indeterminateProbeError(verdict, new WriteSafetyAuthorityError(
       `preview probe for ${commitContract.id} ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} ${detail}; `
       + "the real run would refuse to "
       + "fence or click here, so the preview refuses too rather than staging a page it could not use",
@@ -217,7 +219,7 @@ async function readPreviewProbe(
         "probe",
         verdict,
       ),
-    );
+    ));
   }
   return verdict;
 }

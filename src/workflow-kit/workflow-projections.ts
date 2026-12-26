@@ -1,3 +1,4 @@
+import type { RunPreviewResult, RunResultRecord } from "../models/run/result.js";
 import { z } from "zod";
 import { assertSchemaOffersCollectionPath } from "../models/validation/contract-boundary.js";
 import type { EvidenceSchemaReader } from "../models/storage/evidence-schema-admission.js";
@@ -225,3 +226,9 @@ function assertOperatorFields(id: string, nodes: readonly RuntimeFlowNode[], par
     assertSchemaOffersCollectionPath(node.uses[source.kind], source.fieldPath, `${id}: operator field "${field.label}"`);
   }
 }
+
+type SavePreview = Readonly<{ nodeId: string; state: "previewed"; date?: { label: string; value: string } }>
+  | Readonly<{ nodeId: string; state: "skipped"; reason: string }>
+  | Readonly<{ nodeId: string; state: "unavailable" }>;
+
+export type PreviewPresentation = (preview: RunPreviewResult, result: RunResultRecord, read: (nodeId: string) => unknown) => SavePreview | undefined;

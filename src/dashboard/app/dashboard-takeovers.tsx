@@ -5,7 +5,6 @@ import { preloadable } from "../lib/preloadable.js";
 import { AppearanceSettings } from "../surfaces/settings/general/appearance-settings.js";
 import { SETTINGS_GEAR_ID } from "../surfaces/settings/settings-model.js";
 import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
-import { RUN_START_DOOR_ID } from "./dashboard-app-model.js";
 import type { SettingsExitGuard } from "./navigation/navigation-model.js";
 import { routeWithoutTakeovers, type AppRouteState } from "./navigation/url-state.js";
 import { STARTUP_READ_DEADLINE_MS } from "./startup/first-screen.js";
@@ -17,8 +16,6 @@ const settingsPage = preloadable(() => import("../surfaces/settings/settings.js"
 const activityReport = preloadable(() => import("../surfaces/activity/activity.js").then(module => module.ActivityReport));
 const dailyRecords = preloadable(() => import("../surfaces/spreadsheets/design/daily-records.js").then(module => module.DailyRecords));
 const workflowExplorer = preloadable(() => import("../surfaces/explorer/explorer.js").then(module => module.WorkflowExplorer));
-const intakeWorkspace = preloadable(() => import("../surfaces/intake/intake.js").then(module => module.IntakeWorkspace));
-const IntakeWorkspace = intakeWorkspace.Component;
 const SettingsPage = settingsPage.Component;
 const ActivityReport = activityReport.Component;
 const DailyRecords = dailyRecords.Component;
@@ -89,26 +86,11 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
   </PanelBoundary>;
 }
 
-function IntakeTakeover({ workspace, sessionId }: { workspace: Workspace; sessionId: string }) {
-  const { boot, route, setRoute, closeTakeoverTo, activeLabel, catalog, rows } = workspace;
-  const inputRun = catalog.startWorkflows.find(flow => flow.workflowId === rows.activeWorkflowId)?.inputRun;
-  return <Suspense fallback={<CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS} />}>
-    <IntakeWorkspace
-      workflowLabel={activeLabel}
-      actorId={boot.actor.id}
-      supportsDryRun={inputRun?.state === "present" && inputRun.surface.supportsDryRun === true}
-      sessionId={sessionId}
-      onClose={() => closeTakeoverTo(RUN_START_DOOR_ID, routeWithoutTakeovers(route))}
-      onEnqueued={() => setRoute(routeWithoutTakeovers(route))}
-    />
-  </Suspense>;
-}
-
 export function DashboardTakeovers({ children, ...takeover }: TakeoverProps & Readonly<{ children: ReactNode }>) {
-  const { workspace } = takeover, { route } = workspace;
+  const { workspace } = takeover;
   useEffect(() => {
-    for (const page of [settingsPage, dailyRecords, activityReport, workflowExplorer, intakeWorkspace]) page.preload().catch((error: unknown) => { window.reportError(error); });
+    for (const page of [settingsPage, dailyRecords, activityReport, workflowExplorer]) page.preload().catch((error: unknown) => { window.reportError(error); });
   }, []);
   if (workspace.pageCovered) return <SettingsTakeover {...takeover} />;
-  return workspace.takeover === "intake" && route.intake !== undefined ? <IntakeTakeover workspace={workspace} sessionId={route.intake} /> : children;
+  return children;
 }

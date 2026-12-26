@@ -25,7 +25,7 @@ import type { RunRecord } from "../../../../src/models/run/record.js";
 import { AuthorityDatabase } from "../../helpers/synthetic-database-admission.js";
 import { createStartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
-import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../intake-kernel-seams.js";
 import { NOW } from "../phase1c-contract-fixtures.js";
 import { sequentialIdFactory } from "../phase1f-run-fixtures.js";
 import { ManualScheduler, recordingEmitter, recordingLogger } from "../../helpers/phase1f-executor-harness.js";
@@ -99,7 +99,7 @@ function openHarness({ descriptor, childDescriptors, profile, held, initializeRu
   const preflight = createPreflight?.(clock);
   const kernel = createCommandKernel({ lifecycle, appVersion: "0.1.0", authority: database, clock, ids, descriptors,
     configIdentity: UNSTORED_CONFIG_IDENTITY,
-    intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS, writeResolution: resolution,
+    writeResolution: resolution,
     workerRuntime: {pool:unusedWorkerPool(unused)},
     ...(preflight === undefined ? {} : { preflight }),
     ...(commandNotices === undefined ? {} : { commandNotices }),

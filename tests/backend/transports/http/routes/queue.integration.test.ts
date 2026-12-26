@@ -162,13 +162,12 @@ afterEach(cleanupOriginalFixture);
     const createdRunId = singleAppliedRunId(CommandResultSchema.parse(await json(commandResponse)));
     const created = h.database.authority.runs.get(createdRunId); assert.ok(created);
 
-    // The run.queued event commits with its canonical run.
     const spanLines = readTimelineRecords(h.database.authority.timelineEvents).records.map(timelineSpanLocation);
     assert.equal(spanLines.length, 1);
     assert.match(spanLines[0].text, /"t":"run\.queued"/);
-    assert.match(spanLines[0].text, /"title":"Fixture 10873698"/);
+    assert.match(spanLines[0].text, /"title":"Run queued"/);
+    assert.doesNotMatch(spanLines[0].text, /10873698/u);
 
-    // A replay returns already-applied and emits NO second span.
     const replay = await h.app.request("/api/v1/commands", {
       method: "POST",
       headers: OPERATOR_JSON_HEADERS,
@@ -177,7 +176,6 @@ afterEach(cleanupOriginalFixture);
     assert.equal((await json(replay)).state, "already-applied");
     assert.equal(readTimelineRecords(h.database.authority.timelineEvents).records.length, 1);
 
-    // THE payload serves the row and its counts from one fold.
     const dayResponse = await h.app.request(`/api/v1/dashboard?day=${DAY}`);
     assert.equal(dayResponse.status, 200);
     const day = await json(dayResponse);
@@ -185,7 +183,6 @@ afterEach(cleanupOriginalFixture);
     assert.equal(surfaces.length, 1);
     assert.equal(surfaces[0].runId, created.envelope.runId);
     assert.equal(surfaces[0].status, "queued");
-    // Pipeline comes from the descriptor's runtime nodes, pending until spans arrive.
     assert.equal(surfaces[0].pipeline.length > 0, true);
     assert.equal(surfaces[0].pipeline.every(({ id }) => typeof id === "string"), true);
     assert.deepEqual(day.workflowCounts, [
@@ -193,11 +190,9 @@ afterEach(cleanupOriginalFixture);
     ]);
     assert.deepEqual(day.statusCounts, [{ status: "queued", count: 1 }]);
 
-    // Detail header + note-backed logs slice.
     const runId = created.envelope.runId;
     const detail = await json(await h.app.request(`/api/v1/runs/${runId}`));
     assert.equal((detail.header as { title: string }).title, "Fixture 10873698");
-    // A live read states capture absence explicitly.
     assert.deepEqual(detail.captures, {
       state: "absent", reason: "this run has no indexed diagnostic capture artifacts",
     });
@@ -239,7 +234,6 @@ afterEach(cleanupOriginalFixture);
     ]);
     assert.equal(payload.nextCursor.state, "absent");
 
-    // The SSE hub serves the day the query returns, stamped with the connection's own cursor.
     const currentDay = await json(await h.app.request(`/api/v1/dashboard?day=${DAY}`));
     const connection = await h.hub.connect({ day: DAY });
     const snapshot = connection.initial[1];
@@ -332,7 +326,6 @@ describe("GET /api/v1/dashboard and GET /events/v1 through the composition's nav
     const day = searchPartitionDay(new Date(f.run.envelope.enqueuedAt));
     const built = local().buildDashboardDayWire(day);
     assert.ok(built.queueSurfaces.length > 0, "the fixture's run is on the day");
-    /** The request thread's day, stamped as main stamps the lane's: same members, same order. */
     const expected = (cursor: string) => JSON.stringify({ ...built, projectionGeneration: main.generation(), snapshotCursor: cursor });
     const hub = createDashboardStreamHub({ projection: main,
       backfillGaps: { detected: input => Promise.resolve({ published: false as const, gap: BackfillGapObservationSchema.parse(input) }) } });

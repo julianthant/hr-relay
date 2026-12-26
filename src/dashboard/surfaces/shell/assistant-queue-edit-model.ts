@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { AssistantApprovalMode, AssistantTurnQueue } from "../../../models/dashboard/assistant.js";
-import { useFullAccessAllowed, type ComposerSend, type ComposerValue } from "./composer-model.js";
+import { assistantSetupCommand } from "../assistant/assistant-model.js";
+import { useFullAccessAllowed, type ComposerResult, type ComposerSend, type ComposerValue } from "./composer-model.js";
 
 type Item = AssistantTurnQueue["items"][number];
 type Draft = { item: Item; initialText: string };
@@ -35,16 +36,21 @@ export function useQueueEdit(items: readonly Item[], { save, send }: Ports) {
       written.current = text;
       setHeld(last => last && last.changed !== (text !== last.item.message) ? { ...last, changed: !last.changed } : last);
     },
-    submit: async ({ text, files, model, effort, approvalMode }: ComposerValue): Promise<boolean> => {
-      if (!edit) return false;
+    submit: async ({ text, files, model, effort, approvalMode }: ComposerValue): Promise<ComposerResult> => {
+      if (!edit) return "stopped";
       if (conflict && open?.confirmed !== current.message) {
         setHeld({ ...edit, confirmed: current.message });
-        return false;
+        return "stopped";
       }
       const finish = () => { if (written.current === text) end(); };
-      const settled = current ? await save(current.messageId, text) : await send({ text, files, model, effort, approvalMode }, finish);
-      if (settled) end();
-      return settled;
+      if (current) {
+        if (!await save(current.messageId, text)) return "stopped";
+        end();
+        return "settled";
+      }
+      const result = await send({ text, files, model, effort, approvalMode }, assistantSetupCommand(text) ? undefined : finish);
+      if (result === "settled") end();
+      return result;
     },
   };
 }

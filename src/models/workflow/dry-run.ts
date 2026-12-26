@@ -3,6 +3,8 @@ import { TerminalNotRunReasonSchema } from "../run/lifecycle-vocabulary.js";
 import { NodeIdSchema } from "../../rules/identity/ids.js";
 import { TransactionDryRunPreviewSchema } from "../../rules/write-safety/write-safety-primitives.js";
 
+export const delegationPreview = Symbol("delegationPreview");
+
 export const DRY_RUN_TRANSACTION_NUMBER = "T000000000000";
 export const DRY_RUN_I9_PROFILE_ID = "9999999";
 

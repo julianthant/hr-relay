@@ -120,7 +120,7 @@ The I-9 Check graph has no transaction node. Its dry run reads HR systems and st
 
 The mounted owners live under `src/dashboard/`. The following table preserves each producer's
 required data, transitions, and refusal boundaries. Bootstrap, served day support, Settings,
-Preflight, storage and Intake use typed clients. Fixtures provide data in the design harness.
+Preflight and storage use typed clients. Fixtures provide data in the design harness.
 
 | Surface | Mounted producer and seam | Required data and transition contract |
 | --- | --- | --- |
@@ -145,7 +145,10 @@ facts from the run state already loaded for the row.
 
 `QueueSurfaceWire.cardLine` is an optional short line of at most 42 characters.
 It covers failed runs, waiting runs, and cancelled runs with an unclear save.
-A cancelled run carries “Save unclear” until the save is resolved.
+A cancelled run carries “Save unclear” until the save is resolved. The Queue row carries
+`needsSaveAnswer: true` for an available workflow with one eligible parked save, from cancellation
+through any answer check until settlement. An inconclusive check leaves the flag in place. The Status
+menu and hidden decision count use this flag across the whole day, independently of the card text.
 A cancelled group member with an unresolved save carries `statusLabel` “Save unclear” and keeps
 status `cancelled`. A cancelled filing with an unresolved save is served as `verification`.
 A failed run carries its failure's short title.
@@ -212,11 +215,10 @@ for a workflow. Malformed JSON never selects general readiness.
 | Preflight | `queries/preflight-queries.ts`, `queries/chatgpt-account-queries.ts` | `settings-preflight.ts`: `GET /api/v1/preflight`, `POST /api/v1/preflight/rerun`; explicit diagnostic through the existing `chatgpt-account.ts`: `POST /api/v1/settings/chatgpt-account/test-ocr` |
 | Clear run history | `commands/settings-commands.ts` | `storage.ts`: confirmed `POST /api/v1/storage/run-history/clear`, result-only `POST /api/v1/storage/run-history/result` (never starts an unrecorded command); requires the selected-person `runHistory` service in composition; Clear/result carry the confirmed profile ID and session epoch, admitted before effects and stripped from the internal journal request |
 | Notifications | `queries/notification-queries.ts` | `notifications.ts`: `GET /api/v1/notifications` and `/:notificationId/target` under the notifications path |
-| Analytics | `queries/activity-queries.ts` | `activity.ts`: `GET /api/v1/reports/activity`, `/api/v1/reports/activity/population`, `/api/v1/reports/activity/population/selected`, `/api/v1/reports/activity/population.csv` |
+| Analytics | `queries/activity-queries.ts` | `activity.ts`: `GET /api/v1/reports/activity`, `/api/v1/reports/activity/population`, `/api/v1/reports/activity/population.csv`, `POST /api/v1/reports/activity/population/selected` |
 | Explorer | `queries/explorer-queries.ts` | `explorer.ts`: read-only `GET /api/v1/explorer` |
 | Assistant | `queries/assistant-queries.ts` | `assistant.ts` under `/api/v1/assistant`. Reads models, model preference, history, conversations and activity. Posts respond, queued turns, history operations and conversation attachments. |
 | Spreadsheets | `queries/workbook-library-queries.ts` | `workbooks.ts` serves the catalogue, compatibility, list and current content under `/api/v1/workbooks`, plus import, Clone, Save, mapping and library actions. |
-| Intake | `queries/intake-queries.ts` | `intake.ts`: `GET /api/v1/intake/:sessionId` and `/commands/:commandId` under the session path |
 | Commands | `commands/shared-commands.ts`, `resource-client.ts` (`workerCommandResult`, `startCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId`, `GET /api/v1/start-commands/:commandId` and `GET /api/v1/run-commands/:commandId/resume-result` |
 | Day events | `subscriptions/subscription.ts`, `subscriptions/day-stream-session.ts`, `subscriptions/day-stream-envelopes.ts`, `subscriptions/month-counts.ts`, `subscriptions/day-stream-prestart.ts` | `shell.ts`: `GET /events/v1?topics=dashboard-day:<day>[,run:<runId>]&deferMonthCounts=true` |
 
@@ -233,6 +235,12 @@ the day. The day number is a display label. Queue selection and commands keep ea
 bind the exact run and section revision. `StartPlanWire` binds descriptor/config/input identity,
 accepted options, selected steps, and a plan token. A displayed preview does not certify these
 backend paths are connected to that preview.
+
+### Analytics
+
+`POST /api/v1/reports/activity/population/selected` accepts up to 16 KiB of same-origin loopback JSON.
+The body carries the report dates, snapshot token and optional browse selection. Search text stays out of request URLs, grouping keys and diagnostics.
+The client makes one attempt with a 10-second deadline.
 
 ### Daily records
 

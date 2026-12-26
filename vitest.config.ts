@@ -108,7 +108,6 @@ const sharedConfig = defineConfig({
         "src/backend/runs/commands/command-arms.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runs/commands/command-replay.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runs/commands/gate-command.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
-        "src/backend/runs/commands/intake-commands.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runs/commands/notification-commands.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runs/commands/run-command-context.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,
         "src/backend/runs/commands/run-lifecycle-commands.ts": REBUILD_COVERAGE_FLOORS.safetyCritical,

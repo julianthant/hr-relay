@@ -17,7 +17,9 @@ import type { AuthorityRepositories } from "./authority-repositories.js";
 import type { QueueParent } from "../../../models/dashboard/queue-parent.js";
 import { CancellationSourceSchema, CanonicalCreateRunRequestSchema, CanonicalRequeueRequestSchema, CanonicalWorkerTransitionRequestSchema } from "./run-store-contracts.js";
 import { finishedEmergencyContactFilingClaim } from "./emergency-contact-filing-retry.js";
-import { authenticateOperatorSource, childTerminalSettlement, readChildTerminalSettlement, manualRetryEvidence, readAppliedDelegationResume, resolveDelegationRetry } from "./delegation-retry-lineage.js";
+import {
+  authenticateOperatorSource, childTerminalSettlement, readChildTerminalSettlement, memberSettlement,
+  manualRetryEvidence, readAppliedDelegationResume, resolveDelegationRetry } from "./delegation-retry-lineage.js";
 import { invocationJournalForObservation, readCurrentDelegationManifests, retainedDelegationManifestsFrom } from "./delegation-current-manifests.js";
 import { hasUnreadableEnding, hasWriteAnswerAfterStop } from "./write-answer-authority.js";
 
@@ -28,11 +30,11 @@ type DelegationGroupProof = { parent: RunRecord; invocation: OriginalDelegationP
     terminal: (Exclude<ReturnType<typeof readChildTerminalSettlement>, undefined> & { run: RunRecord }) | undefined;
   })[] };
 type MemoizedProofs<Proof> = Map<string, { manifest: string; proof: Proof }>;
-export type DelegationAuthenticationMemo = { originals: MemoizedProofs<OriginalDelegationProof>; groups: MemoizedProofs<DelegationGroupProof>;
-  roots: Map<string, { run: string; proof: RootRunProof }>; homes: Map<string, string>;
-  parents: Map<string, ReadonlyMap<string, QueueParent>> };
+export type DelegationAuthenticationMemo = { readonly display: boolean; originals: MemoizedProofs<OriginalDelegationProof>; groups: MemoizedProofs<DelegationGroupProof>;
+  roots: Map<string, { run: string; proof: RootRunProof }>; homes: Map<string, string>; parents: Map<string, ReadonlyMap<string, QueueParent>> };
 
-export const newDelegationAuthenticationMemo = (): DelegationAuthenticationMemo => ({ originals: new Map(), groups: new Map(), roots: new Map(), homes: new Map(), parents: new Map() });
+export const newDelegationAuthenticationMemo = (display = false): DelegationAuthenticationMemo => ({
+  display, originals: new Map(), groups: new Map(), roots: new Map(), homes: new Map(), parents: new Map() });
 
 function authenticated<Result>(repositories: AuthorityRepositories, authenticate: (memo: DelegationAuthenticationMemo) => Result): Result {
   const shared = repositories.dependencies.snapshotMemo(repositories);
@@ -172,27 +174,23 @@ function authenticateGroup(repositories: AuthorityRepositories, manifest: Delega
   const { parent, invocation, children: original } = authenticateOriginalGroup(repositories, manifest, scopePath,memo);
   const children = original.map(({ entry, original: child, dependency }) => {
     const effective = resolveDelegationRetry(repositories, manifest, invocation, child, dependency.dependencyId);
-    const retained = dependency.state === "active" ? undefined : dependency.settlement === undefined
-      ? repositories.runResults.getInitialSettlement(effective.child.envelope.runId)
-      : repositories.runResults.getSettlement(effective.child.envelope.runId, dependency.settlement.appliedVersion);
-    const settledRun = retained?.run ?? effective.child;
-    if (dependency.settlement !== undefined && (retained === undefined || settledRun.delegationRefresh?.commandId !== dependency.settlement.commandId)) throw new Error("delegation-dependency-settlement-unavailable");
-    authenticateDelegationRefresh(repositories, settledRun);
-    const terminal = readChildTerminalSettlement(settledRun, () => retained?.result ?? repositories.runResults.get(effective.child.envelope.runId));
+    const { settledRun, terminal, digest, unavailable } = memberSettlement(repositories, effective.child, dependency,
+      memo.display === true && invocation.edgeId === "approved-records");
     if (terminal?.state === "satisfied" && terminal.result.resultSchemaHash !== invocation.target.resultSchemaHash
       && terminal.kind !== "preview") throw new Error("delegation-child-result-schema-mismatch");
-    if (dependency.state !== "active" && terminal?.state !== dependency.state) throw new Error("delegation-dependency-evidence-mismatch");
+    if (dependency.state !== "active" && !unavailable && terminal?.state !== dependency.state) throw new Error("delegation-dependency-evidence-mismatch");
     if (dependency.version !== 1 + 2 * (effective.history.length - 1) + (dependency.state === "active" ? 0 : 1)) throw new Error("delegation-dependency-version-authority-mismatch");
-    if (dependency.state !== "active" && terminal !== undefined) {
+    if (dependency.state !== "active" && digest !== undefined) {
       const settlementId = lifecycleCommandId("delegation-settlement", { dependencyId: dependency.dependencyId,
-        childRunId: effective.child.envelope.runId, childAttempt: effective.child.envelope.attempt, resultDigest: terminal.result.resultDigest, ...(dependency.settlement === undefined ? {} : { settlement: dependency.settlement }) });
+        childRunId: effective.child.envelope.runId, childAttempt: effective.child.envelope.attempt, resultDigest: digest,
+        ...(dependency.settlement === undefined ? {} : { settlement: dependency.settlement }) });
       const settled = repositories.lifecycleJournal.getCommand(settlementId), audit = repositories.lifecycleJournal.findAuditByCommand(settlementId);
       if (settled === undefined || !("kind" in settled) || settled.kind !== "run-lifecycle" || settled.operation !== "delegation-settlement"
         || audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle" || audit.result.kind !== "run"
         || audit.result.runId !== effective.child.envelope.runId || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(settled)) throw new Error("delegation-settlement-authority-unavailable");
       const proof = DelegationSettlementRequestSchema.parse(settled.request);
       if (proof.expectedVersion !== dependency.version - 1 || proof.dependencyId !== dependency.dependencyId || proof.runId !== effective.child.envelope.runId
-        || proof.childAttempt !== effective.child.envelope.attempt || proof.resultDigest !== terminal.result.resultDigest
+        || proof.childAttempt !== effective.child.envelope.attempt || proof.resultDigest !== digest
         || proof.state !== dependency.state || proof.now !== dependency.updatedAt
         || canonicalJsonStringify(proof.settlement ?? null) !== canonicalJsonStringify(dependency.settlement ?? null)) throw new Error("delegation-settlement-binding-mismatch");
     }
@@ -510,7 +508,9 @@ function readQueueParentFacts(repositories: AuthorityRepositories, parent: RunRe
     }
   } else {
     const edges = new Map<string, DependencyRecord>();
-    for (const manifest of manifests) for (const member of groupForProjection(repositories, manifest).children) {
+    const read = (manifest: DelegationManifest) => parent.envelope.dryRun && manifest.edgeId === "approved-records"
+      ? authenticateGroup(repositories, manifest, new Set(), newDelegationAuthenticationMemo(true)) : groupForProjection(repositories, manifest);
+    for (const manifest of manifests) for (const member of read(manifest).children) {
       for (const runId of member.history) edges.set(runId, member.dependency);
     }
     for (const child of children) {

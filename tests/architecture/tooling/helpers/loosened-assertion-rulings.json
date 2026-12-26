@@ -30,12 +30,6 @@
     "ruling": "https://github.com/julianthant/hr-relay/issues/3256#issuecomment-7734169006"
   },
   {
-    "path": "tests/backend/runs/queries/activity-population.integration.test.ts",
-    "title": "selected Analytics population > keeps summary, workflow, population and export readback counts bound to verified receipts",
-    "line": "expect(rows.find(row => row[0] === \"Read back\")).toEqual([\"Read back\", \"1\"]);",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3563#issuecomment-7942100636"
-  },
-  {
     "path": "tests/scripts/bench/speed-profile-store.test.ts",
     "title": "isolates each log push and preserves target history for %s",
     "line": "expect(store.signin?.email).toBe(directory);",
@@ -64,6 +58,18 @@
     "title": "marks an unconfirmed card and identifies each blocking record beside the disabled Approve",
     "line": "expect(markup).toContain(\"Record 1 · Page 3: No UCPath match\");",
     "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
+  },
+  {
+    "path": "tests/dashboard/surfaces/spreadsheets/design/sheets-v2-grid.test.ts",
+    "title": "says that a sheet has no rows yet, and that no rows match only after a search",
+    "line": "expect(host.querySelector('tbody')?.textContent).toBe('No rows yet');",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3841#issuecomment-8082854664"
+  },
+  {
+    "path": "tests/dashboard/surfaces/spreadsheets/design/sheets-v2-grid.test.ts",
+    "title": "says that a sheet has no rows yet, and that no rows match only after a search",
+    "line": "expect(host.querySelector('tbody')?.textContent).toBe('No rows match');",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3841#issuecomment-8082854664"
   },
   {
     "path": "tests/backend/app/composition/dashboard/notification-sources.integration.test.ts",

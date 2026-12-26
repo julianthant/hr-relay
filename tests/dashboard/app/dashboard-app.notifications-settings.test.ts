@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
+import * as search from "../../../src/dashboard/state/search-wiring-adapter.js";
 import { RowRevisionSchema } from "../../../src/models/dashboard/primitives.js";
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
 import { DashboardCommandRequestSchema, NotificationCommandRequestSchema } from "../../../src/rules/commands/commands.js";
@@ -10,7 +11,6 @@ import { notificationTargetRow } from "../../support/fixtures/dashboard/notifica
 import { FIXTURE_IDS } from "../../support/fixtures/dashboard/fixture-queue.js";
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { notificationMounts } from "../../support/helpers/dashboard/notification-mounts.js";
-
 let root: Root | undefined;
 function createHost() {
   const host = document.createElement("div");
@@ -33,7 +33,6 @@ afterEach(async () => {
   vi.restoreAllMocks();
   window.history.replaceState(null, "", "/");
 });
-
 it("retries a notification after browser Back replaces its dirty Settings confirmation and Keep editing", async () => {
   const inbox = notificationMounts(createHost, () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -106,7 +105,6 @@ it("retries a notification after browser Back replaces its dirty Settings confir
   assert.deepEqual(commands, ["notification-read"]);
   assert.deepEqual(go.mock.calls, [[1]]);
 });
-
 it.each(["Keep editing", "Discard changes"])("honors browser Back during the second notification read: %s", async choice => {
   const runId = RunIdSchema.parse(FIXTURE_IDS.failedRun);
   requested.target = { kind: "run", runId, day: FIXTURE_DAY_WIRE.day };
@@ -180,7 +178,6 @@ it.each(["Keep editing", "Discard changes"])("honors browser Back during the sec
     assert.equal(writes, 1);
   }
 });
-
 function changeSection(section: string, cursor: number) {
   const state = { hrDashboardRouteCursor: cursor };
   window.history.replaceState(state, "", `/?day=2026-08-02&settings=${section}`);
@@ -373,4 +370,30 @@ it("returns focus to Notifications when Keep editing closes over a disabled row"
   await act(async () => keep.click());
   await vi.waitFor(() => assert.equal(document.activeElement === panel, true));
   assert.equal(draft.input.value, draft.value);
+});
+
+it.each(["East roster", "Spreadsheets"])("keeps Search and the edited Settings date when leaving for %s is cancelled", async destination => {
+  vi.spyOn(search, "useLibrarySheets").mockReturnValue({ sheets: [{ id: "east", name: "East roster", detail: "July" }] });
+  requested.target = { kind: "run", runId: RunIdSchema.parse(FIXTURE_IDS.failedRun), day: FIXTURE_DAY_WIRE.day };
+  const { draft, bell } = await mountInbox(false, false, "settings");
+  assert(draft);
+  await act(async () => bell.click());
+  const origin = document.querySelector<HTMLButtonElement>('[aria-label="Close settings"]');
+  assert(origin);
+  origin.focus();
+  await act(async () => { origin.dispatchEvent(new KeyboardEvent("keydown", { key: "/", code: "Slash", bubbles: true })); });
+  const sheet = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.includes(destination));
+  assert(sheet);
+  const input = document.activeElement;
+  assert.ok(input && input.matches('[aria-label="Search Relay"]'));
+  await act(async () => sheet.click());
+  const keep = [...document.querySelectorAll("button")].find(el => el.textContent === "Keep editing");
+  assert(keep);
+  await act(async () => keep.click());
+  await vi.waitFor(() => assert.ok(document.activeElement === input));
+  assert.ok(sheet.isConnected && draft.input.isConnected);
+  assert.equal(draft.input.value, draft.value);
+  assert.equal(new URLSearchParams(location.search).get("settings"), "general");
+  await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  await vi.waitFor(() => assert.ok(document.activeElement === origin));
 });

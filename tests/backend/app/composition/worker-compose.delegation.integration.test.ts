@@ -27,7 +27,7 @@ import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { childExecutionModules, childExecutionRoot, childExecutionStores } from "../../../support/fixtures/child-execution-workflows.js";
 import { Plan1Output, plan1Contract } from "../../../support/fixtures/plan1-operation-workflows.js";
-import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../../../support/fixtures/intake-kernel-seams.js";
 import { singleAppliedRunId } from "../../../support/fixtures/operator-command-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { AuthorityDatabase as FixtureDatabase } from "../../../support/helpers/synthetic-database-admission.js";
@@ -113,8 +113,8 @@ it("executes two real children and a nested child with one actual home process a
       } });
     const unused = (): never => { throw new Error("unrequested operator effect"); };
     const kernel = createCommandKernel({ authority: database, lifecycle, clock: systemClock, ids: { uuid: randomUUID },
-      appVersion: "0.1.0", descriptors, configIdentity: UNSTORED_CONFIG_IDENTITY, intakeParser: UNWIRED_INTAKE_PARSER,
-      intakeProjections: NO_INTAKE_PROJECTIONS, writeResolution: { recheck: unused, resolveAbsent: unused },
+      appVersion: "0.1.0", descriptors, configIdentity: UNSTORED_CONFIG_IDENTITY,
+      writeResolution: { recheck: unused, resolveAbsent: unused },
       workerRuntime: { pool: unusedWorkerPool(unused) } });
     const planner = createStartPlanService({ authority: database, authorityRead: database, descriptors, clock: systemClock,
       ids: { uuid: randomUUID }, planTtlMs: 600_000, configFingerprint: active.configFingerprint,

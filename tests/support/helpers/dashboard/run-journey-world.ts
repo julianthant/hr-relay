@@ -93,6 +93,14 @@ function runFilesInTurn() {
   afterAll(() => { endTurn(); });
 }
 
+function clientForWindow(origin: string) {
+  return createDashboardClient({ baseUrl: origin, fetchImpl: (url, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set("origin", origin);
+    return fetch(url, { ...init, headers });
+  } });
+}
+
 async function openJourney(screen: ReturnType<typeof createDashboardAppMount>, cleanups: (() => Promise<void> | void)[], fault?: "fail-run-insert") {
   vi.stubGlobal("IntersectionObserver", class {
     observe() {}
@@ -106,6 +114,13 @@ async function openJourney(screen: ReturnType<typeof createDashboardAppMount>, c
   const waitFor: WaitFor = (read, what) => seen(read, what, async () =>
     `logs read again: ${shown === undefined ? "no run is open" : await rereadLogs(shown.client, shown.runId, shown.day)}\n${diagnostics()}`);
   const relay = { ...dashboard, waitFor, ...screenActions(waitFor), ...journeyRequests(origin),
+    async secondWindow() {
+      const other = createDashboardAppMount();
+      cleanups.push(other.dispose);
+      const client = clientForWindow(origin);
+      await other.mountSurface(client, createElement(DashboardApp));
+      return client;
+    },
     async crashAndRestart() {
       await screen.dispose();
       origin = await dashboard.crashAndRestart();
@@ -122,11 +137,7 @@ async function openJourney(screen: ReturnType<typeof createDashboardAppMount>, c
       await screen.dispose();
       const day = runId === undefined ? systemClock.todayLocal() : dashboard.stored.runDay(runId);
       window.history.replaceState(null, "", `/?day=${day}${runId === undefined ? "" : `&run=${runId}`}`);
-      const client = createDashboardClient({ baseUrl: origin, fetchImpl: (url, init) => {
-        const headers = new Headers(init?.headers);
-        headers.set("origin", origin);
-        return fetch(url, { ...init, headers });
-      } });
+      const client = clientForWindow(origin);
       shown = runId === undefined ? undefined : { client, runId, day };
       await screen.mountSurface(client, createElement(DashboardApp));
       await loadLazyPages();

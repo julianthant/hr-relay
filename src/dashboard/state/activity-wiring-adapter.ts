@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ActivityPopulationBrowseSchema, type ActivityPopulationSelection } from "../../models/dashboard/activity.js";
 import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
+import { sha256Hex } from "../../rules/validation/sha256.js";
 import { systemClock } from "../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import type { WorkflowSourcePolicy } from "../app/workflow-sources.js";
@@ -81,7 +82,8 @@ function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, 
   const { client, enabled } = request;
   const browseKey = canonicalJsonStringify(browse === null ? null : JSON.parse(JSON.stringify(browse)));
   const browseInput = useMemo(() => enabled && browseKey !== "null" ? ActivityPopulationBrowseSchema.safeParse(JSON.parse(browseKey)) : undefined, [enabled, browseKey]);
-  const { resource: browseResource, read: cachedBrowse } = useActivityRead<BrowseResult>(client, `activity-browse:${reset}:${attempt}:${selection?.snapshot.token ?? "none"}:${browseKey}:${canonicalJsonStringify(sources)}`, "defer");
+  const { resource: browseResource, read: cachedBrowse } = useActivityRead<BrowseResult>(client,
+    `activity-browse:${reset}:${attempt}:${selection?.snapshot.token ?? "none"}:${sha256Hex(browseKey)}:${canonicalJsonStringify(sources)}`, "defer");
   const browseRequest = useMemo<BrowseRequest>(() => ({ request, resource, selection, browse: browseKey, sources }), [request, resource, selection, browseKey, sources]);
   const [observed, setObserved] = useState<SettledBrowse>();
   const [refusal, setRefusal] = useState<SettledBrowse>();

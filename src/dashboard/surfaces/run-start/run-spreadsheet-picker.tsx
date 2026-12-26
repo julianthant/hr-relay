@@ -9,7 +9,7 @@ import { RunHeading, RunList, RunListRow } from "../../ds/primitives/run-list.js
 
 export interface SheetWorksheet { readonly sheetId: string; readonly sheetName: string }
 
-export interface PickerOption { readonly libraryId: string; readonly name: string; readonly description?: string; readonly pinned: boolean; readonly disabled: boolean }
+export interface PickerOption { readonly libraryId: string; readonly name: string; readonly description?: string; readonly tooltip?: string; readonly pinned: boolean; readonly disabled: boolean }
 
 const GUIDANCE = "Pinned spreadsheets show here.";
 
@@ -33,7 +33,8 @@ export function SpreadsheetPicker({ label, options, busy, onPick }: {
       </div>
       {needle === "" && found.length > 0 && <DropdownMenuGroup><DropdownMenuLabel>Pinned</DropdownMenuLabel></DropdownMenuGroup>}
       {found.length === 0 && <p className="m-0 p-2 text-body text-ui-muted">{needle === "" ? GUIDANCE : "No spreadsheets match."}</p>}
-      {found.length > 0 && <>{found.map(option => <Tooltip key={option.libraryId} content={option.name} side="right" variant="wrap" whenCut><div role="group" aria-label={option.name}>
+      {found.length > 0 && <>{found.map(option => <Tooltip key={option.libraryId} content={option.tooltip ?? option.name} side="right" variant="wrap" whenCut={!option.tooltip}>
+        <div role="group" aria-label={option.tooltip ?? option.name}>
         <DropdownMenuItem disabled={option.disabled} onClick={() => onPick(option.libraryId)}>
           <DropdownMenuItemCopy title={option.name} description={option.description} />
         </DropdownMenuItem>

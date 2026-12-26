@@ -164,7 +164,6 @@ export type CommandAuditId = z.infer<typeof CommandAuditIdSchema>;
 export type OutboxId = z.infer<typeof OutboxIdSchema>;
 export type WriteIntentId = z.infer<typeof WriteIntentIdSchema>;
 export type WriteAttemptId = z.infer<typeof WriteAttemptIdSchema>;
-export type RowRejectId = z.infer<typeof RowRejectIdSchema>;
 export type SourceColumnId = z.infer<typeof SourceColumnIdSchema>;
 export type IntakeTargetFieldId = z.infer<typeof IntakeTargetFieldIdSchema>;
 export type StableRecordId = z.infer<typeof StableRecordIdSchema>;

@@ -202,6 +202,7 @@ async function refuseDeletion(view: SetupView) {
   await view.click(menuItem('menuitem', 'Delete'));
   await view.click(view.button('Delete spreadsheet'));
   assert.match(pageText(), /Save or close the open draft first/u);
+  assert.match(pageText(), /Runs keep their results/u);
 }
 
 function assertSingleDroppedPost(posts: readonly Post[], initial: OpenedWorkbook) {

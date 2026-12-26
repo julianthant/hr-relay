@@ -9,7 +9,6 @@ import { MANUAL_PAGE_READINGS, UNGROUPED_RECORDS, UNVERIFIED_IDENTITIES, UNVERIF
 import { buildCompletionNodes, buildLookupNodes, buildPageNodes, buildSourcePages } from "./source-pages-nodes.js";
 import { APPROVAL_GROUP, IDENTITY_LOOKUPS_GROUP, OCR_SOURCE_PAGES_STEP, PAGE_READINGS_GROUP, REVIEW_RECORDS_GROUP, SIGNER_LOOKUPS_GROUP } from "./source-pages-review.js";
 
-export { approvedRecordHasEid, buildApprovedOcrRecords } from "./source-pages-approved.js";
 
 export function buildOcr(author: WorkflowAuthor<typeof OcrInputSchema>) {
   const { group, result } = author;

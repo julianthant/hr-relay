@@ -6,6 +6,7 @@ import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { PersonPreferencesContext } from '../../../../src/dashboard/lib/person-preferences.js';
 import { createPersonPreferences } from '../../../../src/dashboard/state/person-preferences-model.js';
 import { worksheetCapture } from '../../../../src/dashboard/state/worksheet-capture.js';
+import { createSessionDraft } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
 import { ComposerInput } from '../../../../src/dashboard/surfaces/shell/composer-input.js';
 import { NEUTRAL_PERSON_PREFERENCES } from '../../../../src/models/config/person-preferences.js';
 import { CommandExecutor, type CommandExecutionScope, type CommandOutcome } from '../../../../src/dashboard/app/commands/command-executor.js';
@@ -24,7 +25,10 @@ async function press(sendShortcut: 'enter' | 'mod-enter', init: KeyboardEventIni
   const root = createRoot(host);
   try {
     await act(async () => root.render(createElement(PersonPreferencesContext.Provider, { value: port },
-      createElement(ComposerInput, { draft: { initialText: 'Hello' }, onSend: async value => { sent.push(value.text); return true; } }))));
+      createElement(ComposerInput, { draft: { initialText: 'Hello' }, onSend: async value => {
+        sent.push(value.text);
+        return 'settled' as const;
+      } }))));
     const textarea = host.querySelector('textarea')!;
     textarea.setSelectionRange(2, 2);
     const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init });
@@ -65,7 +69,7 @@ async function mount(props: { connected?: boolean; accountNoticeShown?: boolean;
   const host = document.createElement('div'); document.body.append(host); mounted = createRoot(host);
   const served = props.connected === false ? { model: { accountNoticeShown: props.accountNoticeShown } } : { model: { preference: servedPreference } };
   await act(async () => mounted?.render(createElement(PersonPreferencesContext.Provider, { value: props.preferences }, createElement(ComposerInput, {
-    draft: { initialText: props.initialText }, onSend: props.onSend ?? (async () => true), ...served
+    draft: { initialText: props.initialText }, onSend: props.onSend ?? (async () => 'settled' as const), ...served
   }))));
   return host;
 }
@@ -73,7 +77,7 @@ it('names the problem of a refused file on its tile and lets it be removed', asy
   const host = document.body.appendChild(document.createElement('div')), refusal = ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_UNSUPPORTED;
   mounted = createRoot(host);
   await act(async () => mounted?.render(createElement(TooltipProvider, null,
-    createElement(ComposerInput, { onSend: async () => true, onAttachFile: async () => { throw new Error(refusal); } }))));
+    createElement(ComposerInput, { onSend: async () => 'settled' as const, onAttachFile: async () => { throw new Error(refusal); } }))));
   const input = host.querySelector<HTMLInputElement>('input[type="file"]');
   Object.defineProperty(input, 'files', { value: [new File(['x'], 'notes.exe')] });
   await act(async () => { input?.dispatchEvent(new Event('change', { bubbles: true })); });
@@ -90,7 +94,7 @@ it('leaves a refused file out quietly and keeps its tile until the message went'
     onAttachFile: async () => { throw new Error(ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_UNSUPPORTED); },
     onSend: async value => {
       marks.push([value.text, value.fileLeftOut]);
-      return goes;
+      return goes ? 'settled' as const : 'stopped' as const;
     } }))));
   const input = host.querySelector<HTMLInputElement>('input[type="file"]');
   Object.defineProperty(input, 'files', { value: [new File(['x'], 'notes.exe')] });
@@ -118,7 +122,7 @@ it('shows the captured rows before Send, sends them and lets the operator remove
     const sent: unknown[] = [];
     const host = await mount({ initialText: 'Check these rows', onSend: async value => {
       sent.push(value.worksheet);
-      return false;
+      return 'stopped' as const;
     } });
     expect(host.querySelector('[data-worksheet-scope]')?.textContent).toMatch(/1 selected row in Roster 1, Fixture roster/u);
     await act(async () => button(host, 'Send message')?.click());
@@ -164,7 +168,10 @@ describe('served composer menus', () => {
     const sent: AssistantApprovalMode[] = [];
     const preferences = createPersonPreferences('preview', { ...NEUTRAL_PERSON_PREFERENCES, assistantFullAccess: true });
     const setFullAccess = (enabled: boolean) => act(async () => { await preferences.change({ 'preferences.assistantFullAccess': { set: enabled } }); });
-    const host = await mount({ preferences, initialText: 'Start a dry run', onSend: value => { sent.push(value.approvalMode); return Promise.resolve(false); } });
+    const host = await mount({ preferences, initialText: 'Start a dry run', onSend: async value => {
+      sent.push(value.approvalMode);
+      return 'stopped' as const;
+    } });
     const send = () => act(async () => {
       host.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     });
@@ -246,7 +253,7 @@ function preferenceServer() {
     const host = document.createElement('div'); document.body.append(host); mounted = createRoot(host);
     const scope: CommandExecutionScope = { actorId: LOCAL_OPERATOR_ACTOR_ID, client, authority: {}, dayRequest: {} };
     const commands = { executor: new CommandExecutor(() => scope), scope, feedback: (value: CommandOutcome) => { feedback.push(value); } };
-    const render = (preference: typeof view.preference) => mounted!.render(createElement(ComposerInput, { onSend: async () => true, model: { preference } }));
+    const render = (preference: typeof view.preference) => mounted!.render(createElement(ComposerInput, { onSend: async () => 'settled' as const, model: { preference } }));
     const controller = createAssistantController(client, { authority: 'selected', commands, preferenceChanged: next => render(next.preference) });
     await act(async () => {
       publishAssistantModelChoice({ preference: view.preference, models: [{ slug: 'gpt-6.1-sol' }, { slug: 'gpt-6.1-terra' }], choose: next => controller.choose(next) });
@@ -311,11 +318,12 @@ describe('composer model menu', () => {
 describe('grouped composer controls', () => {
   it('reads and retains the draft port, reports edits and stops the reply through the submission group', async () => {
     const retained: string[] = [], edits: string[] = [], onStop = vi.fn();
-    const port = { read: () => ({ text: 'Saved draft', files: [] }), retain: (draft: { text: string }) => { retained.push(draft.text); } };
+    const port = createSessionDraft('', text => { retained.push(text); });
+    port.retain({ text: 'Saved draft', files: [] });
     const host = document.createElement('div');
     document.body.append(host);
     mounted = createRoot(host);
-    await act(async () => mounted?.render(createElement(ComposerInput, { onSend: async () => true,
+    await act(async () => mounted?.render(createElement(ComposerInput, { onSend: async () => 'settled' as const,
       draft: { port, onEdit: value => { edits.push(value); } }, submission: { onStop } })));
     const textarea = host.querySelector('textarea')!;
     expect(textarea.value).toBe('Saved draft');

@@ -1,4 +1,4 @@
-import { formatDuration, formatInstantDate } from "../../../lib/date-format.js";
+import { formatDuration } from "../../../lib/date-format.js";
 
 export function elapsedSecondsBetween(fromIso: string, toIso: string): number {
   const from = Date.parse(fromIso);
@@ -28,20 +28,12 @@ export function runTiming(
   return { text: formatDuration(elapsedSecondsBetween(surface.startedAt, nowIso)) };
 }
 
-export function fmtInstantDay(iso: string): string { return formatInstantDate(iso); }
-
-export function pluralize(n: number, noun: string, pluralNoun?: string): string {
+function pluralize(n: number, noun: string, pluralNoun?: string): string {
   return n === 1 ? noun : pluralNoun ?? `${noun}s`;
 }
 
 export function plural(n: number, noun: string, pluralNoun?: string): string {
   return `${n} ${pluralize(n, noun, pluralNoun)}`;
-}
-
-export const SHORT_HASH_PREFIX = 8;
-
-export function shortHash(value: string): string {
-  return value.slice(0, SHORT_HASH_PREFIX);
 }
 
 export function versionTag(version: number): string {

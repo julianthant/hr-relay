@@ -83,6 +83,9 @@ function settledSubmit(released: RunDialogState, event: SubmitSettled, request: 
     case "landed":
       return step(closeState(released), [{ kind: "feedback" }, appliedEffect(released, request, event.reply), { kind: "close-dialog" }]);
     case "rejected": case "conflict": case "confirmation-required":
+      if (event.reply?.state === "rejected" && event.reply.activeEntry !== undefined) {
+        return step({ ...answered(released, request.command.commandId), problem: { activeEntry: event.reply.activeEntry } }, [{ kind: "feedback" }]);
+      }
       return step({ ...answered(released, request.command.commandId), problem: view.feedback.code === "COMMAND_CONFLICT"
         ? "Refresh and review the newer change" : view.feedback.text }, [{ kind: "feedback" }]);
     case "unknown":

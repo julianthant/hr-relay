@@ -1,9 +1,11 @@
+import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
+import { commandResultTitle } from "../../../../../../src/dashboard/surfaces/shared/actions/actions-model.js";
+import { ENTRY } from "./command-notice-stories.js";
 import { useEffect, useState } from "react";
 import { useToasts } from "../../../../../../src/dashboard/ds/primitives/toast-model.js";
 import { AddWorkers } from "../../../../../../src/dashboard/surfaces/sessions/add-workers.js";
 import { ConsoleToggle } from "../../../../../../src/dashboard/surfaces/sessions/session-rail-controls.js";
 import { SessionsView } from "../../../../../../src/dashboard/surfaces/sessions/sessions-view.js";
-import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
 import type { SessionBrowserState, SessionWorker, SessionWorkerState, SessionsViewState } from "../../../../../../src/dashboard/surfaces/sessions/sessions-view-model.js";
 import type { SessionPreviewOperation } from "../../../../../../src/dashboard/surfaces/sessions/session-preview-contract.js";
 import {
@@ -43,12 +45,15 @@ function RaiseErrorStack() {
     if (!mounted) return;
     toast({ tone: "success", title: "Workers added" });
     toast({ tone: "success", title: "Worker removed" });
-    toast({ tone: "danger", title: "Could not cancel: the run already finished" });
+    toast({ tone: "danger", title: "Could not copy link" });
   }, [mounted, toast]);
   return null;
 }
-const errorStack = (theme: "dark" | "light"): Story => ({ title: `An error toast in front of two results, ${theme}`, ready: 'text=/^Could not cancel/', play: page => page.waitForTimeout(600),
-  render: () => <StoryFrame theme={theme}><RaiseErrorStack /><SessionsView data={ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.idle)} open={false} onOpenChange={noop} onControl={noop} workflows={SESSION_STORY_WORKFLOWS} /></StoryFrame> });
+const errorStack = (theme: "dark" | "light"): Story => ({ title: `A failed copy above two results and a changed run, ${theme}`,
+  ready: 'text="Run changed, check it again"', settled: 'text="Could not copy link"', play: page => page.waitForTimeout(600),
+  render: () => <StoryFrame theme={theme}><RaiseErrorStack /><SessionsView data={ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.idle)} open
+    operations={{ [SESSION_WORKER_BY_STATE.running.id]: { ...SESSION_OPERATION_BY_STATE.refused, message: commandResultTitle(ENTRY) } }}
+    onOpenChange={noop} onControl={noop} workflows={SESSION_STORY_WORKFLOWS} /></StoryFrame> });
 const withToast = (title: string, data: SessionsViewState, { open = true, count = 1, play, named = false }: { open?: boolean; count?: number; play?: Story["play"]; named?: boolean } = {}): Story => {
   const base = bar(title, data, { open });
   return { ...base, ready: '[data-ds-toast-state]', ...(play === undefined ? {} : { play }), render: () => <StoryFrame>
@@ -89,7 +94,27 @@ const ADDING: Readonly<Record<string, SessionPreviewOperation>> = { add: { reque
 const DUO_SETUP_REFUSED: SessionWorker = { ...SESSION_WORKER_BY_STATE.idle, state: "failed", action: "Worker setup stopped.",
   elapsed: "0s", browsers: [], browsersNote: ERROR_CATALOG.DUO_READY_CREDENTIAL_REQUIRED.text };
 
+const addDialog = () => <StoryFrame><AddWorkers data={ready(SESSION_WORKER_BY_STATE.running)} workflows={SESSION_STORY_WORKFLOWS} onAdd={noop} onAdded={noop} /></StoryFrame>;
+
 const COMBINATION = {
+  "add-disabled": { title: "The reason Add workers is unavailable", ready: '[role="tooltip"]',
+    render: () => <StoryFrame><div className="flex p-4">
+      <AddWorkers data={{ state: "loading" }} workflows={SESSION_STORY_WORKFLOWS} onAdd={noop} onAdded={noop} />
+    </div></StoryFrame>,
+    play: page => page.getByRole("group", { name: "Sessions are loading" }).hover() },
+  "add-menu": { title: "Choosing a workflow", ready: '[role="listbox"]', render: addDialog,
+    play: async page => {
+      await page.getByRole("button", { name: "Add workers", exact: true }).click();
+      await page.getByRole("combobox", { name: "Workflow" }).click();
+    } },
+  "add-invalid": { title: "An empty worker count disables Add", ready: '[role="dialog"]', render: addDialog,
+    play: async page => {
+      await page.getByRole("button", { name: "Add workers", exact: true }).click();
+      await page.getByRole("spinbutton", { name: "Workers" }).fill("");
+    } },
+  "long-name": bar("Long workflow and person names", ready({ ...SESSION_WORKER_BY_STATE.running,
+    workflow: "North Campus Operations and Maintenance Appointment Review", subject: "Alexandria Montgomery-Rivera and the North Campus scheduling team" })),
+
   closed: bar("The bar collapsed, counts only", ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.idle), { open: false }),
   "running-and-idle": bar("A running worker beside an idle one", ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.idle)),
   empty: bar("No workers yet", ready(), {}, { ready: 'text="No workers yet"' }),
@@ -97,7 +122,7 @@ const COMBINATION = {
   mixed: bar("Cards for busy and idle workers", ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.starting, ...QUIET_IDLE)),
   "all-states": bar("One worker in every state", ready(...Object.values(SESSION_WORKER_BY_STATE))),
   "one-row-light": bar("Five workers in one row, the next card peeking, light", ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.starting, ...QUIET_IDLE), { theme: "light" }),
-  "duo-setup-refused": bar("A worker stopped during Duo setup", ready(DUO_SETUP_REFUSED), { theme: "light" }, { ready: 'text="Duo isn\'t set up. Set it up in Settings."' }),
+  "duo-setup-refused": bar("A worker stopped during Duo setup", ready(DUO_SETUP_REFUSED), { theme: "light" }, { ready: `text="${ERROR_CATALOG.DUO_READY_CREDENTIAL_REQUIRED.text}"` }),
   stale: bar("Counts held from the last day while the next loads, controls locked", { state: "ready", workers: [SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.failed], stale: true }, {}, { ready: '[data-sessions-stale] [role="status"]' }),
   "read-only": bar("A read-only dashboard: controls off", { state: "ready",
     workers: [SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.failed], readOnlyReason: "Sample dashboard is read-only." }),
@@ -106,10 +131,10 @@ const COMBINATION = {
   adding: bar("A worker being added, its Starting card before an idle card", ready(QUIET_IDLE[0]), { operations: ADDING }, { ready: "li[aria-busy]" }),
   removing: bar("An idle card being removed, the status reads Removing", ready(QUIET_IDLE[0]), { operations: { [(QUIET_IDLE[0]).id]: { request: { id: "remove-1", target: (QUIET_IDLE[0]).id, action: "remove" }, state: "pending", message: "Remove requested…" } } }, { ready: 'text="Removing"' }),
   "add-workers": { title: "The Add workers dialog, opened from the sidebar footer", ready: '[role="dialog"]',
-    render: () => <StoryFrame><AddWorkers data={ready(SESSION_WORKER_BY_STATE.running)} workflows={SESSION_STORY_WORKFLOWS} onAdd={noop} onAdded={noop} /></StoryFrame>,
+    render: addDialog,
     play: async page => { await page.getByRole("button", { name: "Add workers", exact: true }).click(); } },
   "add-workers-set": { title: "The Add workers dialog with a second workflow and three workers set", ready: '[role="dialog"]',
-    render: () => <StoryFrame><AddWorkers data={ready(SESSION_WORKER_BY_STATE.running)} workflows={SESSION_STORY_WORKFLOWS} onAdd={noop} onAdded={noop} /></StoryFrame>,
+    render: addDialog,
     play: async page => {
       await page.getByRole("button", { name: "Add workers", exact: true }).click();
       await page.getByRole("combobox", { name: "Workflow" }).click();

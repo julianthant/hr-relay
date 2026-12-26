@@ -41,6 +41,7 @@ async function settleStored(ctx: ControllerContext, request: Outstanding): Promi
   const stored = await ctx.history?.outcome(messageId);
   if (stored === undefined || !live(ctx, request)) return false;
   publishSettled(ctx, { type: 'settle', requestId, message: { ...stored, id: `assistant-${requestId}` } });
+  request.onReceived?.();
   notifyEdit(binding, stored);
   if (hasSession(stored)) await refreshSessions(ctx);
   return true;
@@ -63,6 +64,7 @@ async function complete(ctx: ControllerContext, request: Outstanding, text: stri
   if (!live(ctx, request)) return;
   const { requestId } = request;
   publish(ctx, assistantReducer(ctx.state, { type: "settle", requestId, message: replyLine(requestId, text) }));
+  request.onReceived?.();
 }
 
 async function showPreference(ctx: ControllerContext, request: Outstanding): Promise<void> {
@@ -107,6 +109,10 @@ function turnContext({ staged, screen, subjectRef, worksheet, attachmentsLeftOut
   };
 }
 
+function confirmReceipt(request: Outstanding, conversationId: string, receipt: AssistantM1RespondEnvelope['receipt']) {
+  if (receipt?.conversationId === conversationId && receipt.messageId === request.messageId) request.onReceived?.();
+}
+
 async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: SentTurn): Promise<void> {
   const { prompt: message, approvalMode = 'ask' } = turn;
   const { client, history, conversationId } = ctx;
@@ -117,6 +123,7 @@ async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: Sent
   const { receipt } = envelope;
   if (receipt !== undefined) history?.receipt(receipt);
   if (!live(ctx, request)) return;
+  confirmReceipt(request, conversationId, receipt);
   if (envelope.kind === 'delivery') return readBack(ctx, request, { type: 'settle', requestId, message: replyLine(requestId, ASSISTANT_UNSAVED_REPLY) });
   const { result } = envelope;
   const reply = presentResult(result, requestId);
@@ -142,9 +149,10 @@ function watchProgress(ctx: ControllerContext, request: Outstanding, timer: Prog
   };
 }
 
-async function respond(ctx: ControllerContext, turn: SentTurn, timer: ProgressTimer) {
+async function respond(ctx: ControllerContext, turn: SentTurn, timer: ProgressTimer, action: AssistantAction) {
   const { requestId, prompt, messageId = crypto.randomUUID() } = turn;
-  const request = { requestId, messageId, abort: new AbortController(), binding: ctx.binding };
+  const onReceived = action.type === 'send' ? action.onDispatch?.() : undefined;
+  const request = { requestId, messageId, onReceived, abort: new AbortController(), binding: ctx.binding };
   ctx.outstanding = request;
   const setup = assistantSetupCommand(prompt);
   const stopProgress = setup === 'model' ? undefined : watchProgress(ctx, request, timer);
@@ -187,5 +195,5 @@ export function controllerAction(ctx: ControllerContext, action: AssistantAction
     ? { ...action, messageId: action.messageId ?? crypto.randomUUID(), screen: ctx.screen, subjectRef: ctx.subjectRef, origin: ctx.origin }
     : action));
   const { turn } = ctx.state;
-  if (ctx.state !== previous && turn.state === 'waiting' && (type === 'send' || type === 'retry')) void respond(ctx, turn, timer);
+  if (ctx.state !== previous && turn.state === 'waiting' && (type === 'send' || type === 'retry')) void respond(ctx, turn, timer, action);
 }

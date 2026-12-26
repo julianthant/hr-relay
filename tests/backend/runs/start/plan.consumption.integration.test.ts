@@ -70,7 +70,7 @@ describe("start planning", () => {
     assert.equal(plan.planned.length, 0);
     assert.equal(plan.refused[0].code, "active-run-exists");
     assert.deepEqual(plan.refused[0].rawInput, { emplId: "10873698" });
-    assert.match(plan.refused[0].message, /pl-170000-aaaa/);
+    assert.equal(plan.refused[0].message, "This item already has an active run");
   });
 
   it("refuses an AUTHORED supportsDryRun rather than overwriting it", () => {

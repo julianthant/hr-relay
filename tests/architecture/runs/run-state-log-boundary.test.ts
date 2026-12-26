@@ -19,6 +19,7 @@ const stateReaders = [
   "backend/runs/projections/run-queue-projection/projection-row-evidence.ts",
   "backend/runs/projections/run-queue-projection/projection-row-pipeline.ts",
   "backend/runs/projections/run-queue-projection/projection-row-reads.ts",
+  "backend/runs/projections/run-queue-projection/projection-row-startup.ts",
   "backend/runs/projections/run-queue-projection/projection-rows.ts",
   "backend/runs/projections/run-queue-projection/projection-worker-authority.ts",
   "backend/runs/projections/run-queue-projection/projection-worker-cards.ts",

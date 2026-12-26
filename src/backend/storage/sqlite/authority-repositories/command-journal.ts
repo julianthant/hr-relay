@@ -94,7 +94,9 @@ function assertParentReservesNewIdentities(connection: IdentityConnection, recor
 function assertStoredRequestMatches(connection: IdentityConnection, record: StoredCommand): void {
   const row = connection.prepare("SELECT request_json AS payload_json FROM commands WHERE id = ?").get(record.commandId);
   if (row === undefined || canonicalJsonStringify(JSON.parse(JsonRowSchema.parse(row).payload_json) as unknown) === canonicalJsonStringify(record)) return;
-  if ("family" in record && (record.family === "settings" || record.family === "failure-resolution" || record.family === 'assistant-model-preference' || record.family === "ocr-review")) throw new CommandIdentityConflictError();
+  if ("family" in record && record.family === "intake") throw new CommandIdentityConflictError("Cannot replay a changed spreadsheet request");
+  if ("family" in record && (record.family === "settings" || record.family === "failure-resolution"
+    || record.family === "assistant-model-preference" || record.family === "ocr-review")) throw new CommandIdentityConflictError();
   throw new CommandIdReusedError(record.commandId);
 }
 

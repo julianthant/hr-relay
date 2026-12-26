@@ -1,6 +1,6 @@
-import { Tooltip } from "../../../ds/ui.js";
-import { useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode, type UIEventHandler } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { EmptyState, Tooltip } from "../../../ds/ui.js";
+import { useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react';
+import { ChevronDown, Search } from 'lucide-react';
 import { dsFocus, dsIcon, dsLayer } from '../../../ds/theme/tokens.js';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuTrigger } from '../../../ds/primitives/dropdown-menu.js';
 import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from '../../../ds/primitives/dropdown-menu-selection.js';
@@ -16,6 +16,7 @@ import { keepPanelFocus, MENU, PANEL_ROW, TOOLBAR_TRACKS } from './sheets-v2-men
 import {
   Grey, ReadOnlyColumns, SheetToolbar, V2Button, WorksheetPicker, type CopyControl, type MappingNotice, type SheetSearch, type WorksheetControl,
 } from './sheets-v2-ui.js';
+import { moveCell, selectedRange } from './sheets-v2-keyboard-model.js';
 type Patch = Record<string, string | null>;
 const esc = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const MAX_SCROLL_WIDTH_PX = 16_000_000;
@@ -57,28 +58,29 @@ function GridRow({ grid: { windowed, columns, marked, dataset, viewport, pick, q
     {columns.before > 0 && gap}
     {cellsOf(dataset.rows[i], columns.start, columns.end).map((cell, offset) => {
       const c = columns.start + offset, on = pick.inside(r, c);
-      return <td key={c} onMouseDown={event => {
-        const container = viewport.current;
-        if (event.button === 0 && container?.tabIndex === 0) {
+      return <Tooltip key={c} content={windowed ? cell.text : undefined} whenCut variant="wrap">
+        <td tabIndex={-1} data-cell={`${r}:${c}`} onMouseDown={event => {
+          if (event.button !== 0) return;
           event.preventDefault();
-          container.focus({ preventScroll: true });
-        }
-        pick.down(r, c, event.shiftKey);
-      }} onMouseEnter={() => pick.enter(r, c)}
-        {...windowed && { 'aria-colindex': c + 2, title: cell.text }}
+          viewport.current?.focus({ preventScroll: true });
+          pick.down(r, c, event.shiftKey);
+        }} onMouseEnter={() => pick.enter(r, c)}
+        aria-colindex={windowed ? c + 2 : undefined}
         style={on ? { boxShadow: pick.edge(r, c) } : cell.fill ? { '--sv2-fill': cell.fill } as CSSProperties : undefined}
         data-selected={on || undefined} data-marked={c === marked || undefined} data-fill={cell.fill && !on ? '' : undefined}
-        className={`whitespace-nowrap px-2.5 ${windowed ? `truncate ${line}` : 'py-1'} ${cell.align === 'right' ? 'text-right tabular-nums' : ''}`}><Highlight text={cell.text} query={query} /></td>;
+        className={`whitespace-nowrap px-2.5 ${windowed ? `truncate ${line}` : 'py-1'} ${cell.align === 'right' ? 'text-right tabular-nums' : ''}`}>
+          <Highlight text={cell.text} query={query} /></td></Tooltip>;
     })}
     {columns.after > 0 && gap}
   </tr>;
 }
 function GridTable({ grid }: { grid: GridView }) {
   const { dataset, windowed, rowCount, columnWidth, columns, rows, query } = grid;
+  if (!rowCount) return <EmptyState className="min-h-48" icon={<Search aria-hidden />} title={query ? 'No rows match' : 'No rows yet'} />;
   const columnCount = dataset.headers.length, headers = dataset.headers.slice(columns.start, columns.end);
   const bodyWidth = 1 + headers.length + Number(columns.before > 0) + Number(columns.after > 0);
   return <table aria-label="Worksheet table"
-    {...windowed && { 'aria-rowcount': Math.max(1, rowCount) + 1, 'aria-colcount': columnCount + 1, style: { width: PREVIEW_GUTTER_WIDTH + columnCount * columnWidth } }}
+    {...windowed && { 'aria-rowcount': rowCount + 1, 'aria-colcount': columnCount + 1, style: { width: PREVIEW_GUTTER_WIDTH + columnCount * columnWidth } }}
     className={`sv2-grid select-none ds-text-body ${windowed ? 'min-w-full table-fixed border-separate border-spacing-0' : 'w-full border-collapse'}`}>
     {windowed && <colgroup><col style={{ width: PREVIEW_GUTTER_WIDTH }} />
       {columns.before > 0 && <col style={{ width: columns.before }} />}
@@ -87,9 +89,6 @@ function GridTable({ grid }: { grid: GridView }) {
     </colgroup>}
     <GridHead grid={grid} headers={headers} />
     <tbody>
-      {rowCount === 0 && <tr aria-rowindex={windowed ? 2 : undefined}><td /><td colSpan={Math.max(bodyWidth - 1, 1)} className="px-2.5 py-2 text-ui-muted">
-        <span className={windowed ? 'sticky left-2.5 inline-block whitespace-nowrap' : undefined}>{query ? 'No rows match' : 'No rows yet'}</span>
-      </td></tr>}
       <SpacerRow height={rows.before} columns={bodyWidth} />
       {Array.from({ length: rows.end - rows.start }, (_, offset) => {
         const r = rows.start + offset, i = grid.rowIndex(r);
@@ -99,22 +98,24 @@ function GridTable({ grid }: { grid: GridView }) {
     </tbody>
   </table>;
 }
-function gridViewportProps({ windowed, saved, canMap, onScroll, notice }: { windowed: boolean; saved: boolean; canMap: boolean; onScroll: UIEventHandler<HTMLDivElement>; notice?: MappingNotice }) {
-  const focusable = saved || windowed || !canMap;
-  return {
-    ...focusable && { tabIndex: 0, role: 'region', 'aria-label': 'Worksheet cells', 'aria-description': notice?.readOnly ? notice.reason : undefined },
-    onScroll: windowed ? onScroll : undefined,
-    className: `max-h-[min(70vh,640px)] overflow-auto sv2-card border border-ui-stroke ${windowed ? '[overflow-anchor:none]' : ''} ${focusable ? dsFocus : ''}`,
-  };
+function gridBindings(bound: readonly (readonly [string, string])[] | undefined, workflowMapping: Mapping) {
+  const mapping = bound ? { ...workflowMapping, ...Object.fromEntries(bound) } : workflowMapping;
+  const used = new Set(bound ? bound.map(([, header]) => header) : Object.values(mapping).filter((header): header is string => header !== null));
+  return { mapping, used };
 }
+
+function gridDescription(notice?: MappingNotice) {
+  return notice?.readOnly ? notice.reason : undefined;
+}
+
 export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnFields, onMap, worksheets, copy, notice, headerReview, draft }: {
   fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap?: (patch: Patch) => void;
   worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice; headerReview?: HeaderReview; draft?: { readonly saving?: object }; columnFields?: readonly (string | null)[];
 }) {
-  const saved = draft !== undefined;
-  const bound = useMemo(() => (columnFields ?? (saved ? dataset.layout?.sheet.columnBindings?.map(binding => binding.fieldId) : undefined))
-    ?.flatMap((id, column) => id === null ? [] : [[id, dataset.headers[column]] as const]), [columnFields, dataset, saved]);
-  const mapping = bound ? { ...workflowMapping, ...Object.fromEntries(bound) } : workflowMapping;
+  const bound = useMemo(() => (columnFields ?? (draft ? dataset.layout?.sheet.columnBindings?.map(binding => binding.fieldId) : undefined))
+    ?.flatMap((id, column) => id === null ? [] : [[id, dataset.headers[column]] as const]), [columnFields, dataset, draft]);
+  const bindings = gridBindings(bound, workflowMapping);
+  const { mapping } = bindings;
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
   const matches = useMemo(() => q ? matchingRows(dataset.headers, dataset.rows, q) : undefined, [dataset.headers, dataset.rows, q]);
@@ -127,7 +128,8 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
   const { wrap, onScroll, toTop, toColumn, ...view } = useGridScroll(windowed, columnWidth, { rowCount, columnCount });
   const rowIndex = (index: number) => matches ? matches[index] : index;
   const { toast } = useToasts();
-  const { box, pick, clear } = useCellSelection({ dataset, matches });
+  const selection = useCellSelection({ dataset, matches });
+  const { box, pick, clear } = selection;
   const updateQuery = (value: string) => {
     clear();
     setQuery(value);
@@ -149,7 +151,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
   }}>
     <ColumnsLayout search={{ query, onQuery: updateQuery, onCopy: onMap && box ? () => void copyCells() : undefined }} invalid={headerReview?.invalid} worksheets={worksheets}
       panel={{ fields, dataset, field, copy, notice, saving: draft?.saving !== undefined, competing: headerReview?.competing,
-        bindings: { mapping, used: new Set(bound ? bound.map(([, header]) => header) : Object.values(mapping).filter((header): header is string => header !== null)) },
+        bindings,
         onMap: onMap && ((key, header) => {
           clear();
           toColumn(dataset.headers.indexOf(header ?? ''));
@@ -159,10 +161,14 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
           setField(key);
           toColumn(dataset.headers.indexOf(mapping[key] ?? ''));
         } }}>
-      <div ref={wrap} {...gridViewportProps({ windowed, saved, canMap: Boolean(onMap), onScroll, notice })}>
+      <div ref={wrap} tabIndex={0} role="region" aria-label="Worksheet cells" aria-description={gridDescription(notice)}
+        onScroll={windowed ? onScroll : undefined} onBlur={event => { event.currentTarget.tabIndex = 0; }}
+        onKeyDown={event => moveCell(event, selection, { rowCount, columnCount, columnWidth }, onScroll)}
+        className={`max-h-[min(70vh,640px)] overflow-auto sv2-card border border-ui-stroke ${windowed ? '[overflow-anchor:none]' : ''} ${dsFocus}`}>
         <GridTable grid={{ ...view, dataset, windowed, rowCount, columnWidth, marked, rowIndex, viewport: wrap, pick, query: q, headerReview }} />
       </div>
-    </ColumnsLayout></section>;
+    </ColumnsLayout>
+    <span className="sr-only" aria-live="polite">{selectedRange(box, rowIndex)}</span></section>;
 }
 function SpacerRow({ height, columns }: { height: number; columns: number }) {
   return height > 0 && <tr aria-hidden="true"><td colSpan={columns} className="p-0" style={{ height }} /></tr>;

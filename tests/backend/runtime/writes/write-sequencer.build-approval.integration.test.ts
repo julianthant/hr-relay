@@ -11,7 +11,7 @@ import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js
 import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-authority-reason.js";
 import { TaskError } from "../../../../src/workflow-kit/errors.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import {
   absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID,
@@ -190,7 +190,7 @@ function resolutionKernel(h: WriteHarness, descriptor: AnyWorkflowDescriptor) {
   return createCommandKernel({
     authority: h.database, lifecycle, clock: h.clock, ids: h.ids, appVersion: "1.0.0", descriptors,
     configIdentity: { configSnapshotId: CONFIG_SNAPSHOT.configSnapshotId, configFingerprint: CONFIG_SNAPSHOT.fingerprint },
-    intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+
     workerRuntime: { pool: unusedWorkerPool(unused) },
     writeResolution: createWriteResolutionExecutor({ continuation: runContinuationPort(lifecycle), descriptors, ids: h.ids }),
   });

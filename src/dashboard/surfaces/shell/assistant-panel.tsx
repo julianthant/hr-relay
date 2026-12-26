@@ -1,14 +1,14 @@
-import { assistantHistoryState, assistantSetupCommand } from "../assistant/assistant-model.js";
+import { assistantHistoryState } from "../assistant/assistant-model.js";
 import { AssistantTranscript } from "../assistant/assistant-reply-parts.js";
 import { ASSISTANT_UNSAVED_REPLY } from "../assistant/assistant-transcript-model.js";
 import type { useAssistantController } from "../assistant/assistant-controller-model.js";
-import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowDown, History, Plus, X } from "lucide-react";
 import { AssistantReply, ChatNotice, FileTile, QueueCard } from "./assistant-thread.js";
 import { chatNotice, showsAccountNotice, type OpenSettings } from "./assistant-notices-model.js";
 import { Button, FailureNotice, Skeleton, Tooltip } from '../../ds/ui.js';
 import { READ_ONLY_REASONS } from '../../state/dashboard-access-model.js';
-import type { ComposerDraftPort, ComposerValue } from './composer-model.js';
+import { createSessionDraft, type ComposerDraftPort, type ComposerSend } from './composer-model.js';
 import { ComposerInput, QueuedMessageEditor } from './composer-input.js';
 import { useQueueEdit } from './assistant-queue-edit-model.js';
 import { useAssistantPanel, type AssistantConversationPort, type AssistantPorts } from './assistant-panel-model.js';
@@ -120,7 +120,9 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   history?: AssistantPanelHistory; controls?: AssistantPanelControls;
 }) {
   const loading = historyLoading === true;
-  const model = useAssistantPanel({ conversationPort, served, ports: { onAttachFile, onRegisterSpreadsheet }, onOpenTarget });
+  const [local] = useState(() => draft ?? createSessionDraft(initialText ?? ''));
+  const port = draft ?? local;
+  const model = useAssistantPanel({ conversationPort, draft: port, served, ports: { onAttachFile, onRegisterSpreadsheet }, onOpenTarget });
   const { conversation, transcript, atLatest, busy } = model;
   const { state, queue } = served;
   const { messages, turn, turnQueue } = state;
@@ -131,14 +133,15 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const waiting = replyWaits(state), phase = activityOf(state);
   const sessions = useMemo(() => new Map(state.sessions?.map(view => [view.runId, view])), [state.sessions]);
   useEffect(() => { assistantActivity.report(phase); }, [phase]);
-  const awaitsReply = (text: string) => queue === undefined || assistantSetupCommand(text) !== undefined;
-  const onSend = async (value: ComposerValue, onReceived?: () => void) => {
-    if (served.readOnlyReason !== undefined || model.refuseAttachments(value)) return false;
+  const onSend: ComposerSend = async (value, onReceived) => {
+    if (served.readOnlyReason !== undefined || model.refuseAttachments(value)) return 'stopped';
     onSendMessage?.();
-    return await model.send(value, onReceived) && !awaitsReply(value.text);
+    return model.send(value, onReceived);
   };
   const queueEdit = useQueueEdit(queued, {
-    save: (messageId, message) => !queue || !turnQueue ? Promise.resolve(false) : model.changeQueue(() => queue.editQueued(messageId, message, turnQueue.revision)), send: onSend });
+    save: (messageId, message) => !queue || !turnQueue ? Promise.resolve(false) : model.changeQueue(() => queue.editQueued(messageId, message, turnQueue.revision)),
+    send: (value, received) => port.runSend(() => onSend(value, received)),
+  });
   const { onOpen } = model;
   const { historyFailed, shown: shownMessages, notice } = panelView(served, loading, { historyNotice, error: model.error, onOpenSettings });
   useLayoutEffect(() => {
@@ -147,11 +150,10 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     const shell = panel.current?.closest<HTMLElement>("#hub-shell-assistant");
     if (shell && document.activeElement === shell) focusAssistantPanel(shell);
   }, [conversation, state, transcript, atLatest, notice?.title, queueEdit.edit, shown]);
-  const bare = !historyFailed && messages.length === 0 && queued.length === 0;
   const changedFiles = historyFailed ? [] : conversation.files.filter(file => file.status !== 'Attached');
   const thread = () => <>
     {historyFailed && <ChatUnavailable onRetry={onRetry} />}
-    {bare && <EmptyChat />}
+    {!historyFailed && messages.length === 0 && queued.length === 0 && <EmptyChat />}
     <AssistantTranscript messages={shownMessages} active={waiting} sessions={sessions} currentOrigin={served.currentOrigin} onOpen={onOpen} />
     {changedFiles.length > 0 && <ul className="hub-files" aria-label="Spreadsheets">
       {changedFiles.map(({ id, name, status }) => <FileTile key={id} name={name} preview={{ detail: `${status} spreadsheet` }} />)}
@@ -170,9 +172,9 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     onEdit={queueEdit.change} onSend={queueEdit.submit} onCancel={queueEdit.end}>{card()}</QueuedMessageEditor>;
   const composer = () => <ComposerInput key={conversation.id} autoFocus={queueEdit.returned} onSend={onSend} onAttachFile={onAttachFile && model.attachFile}
     model={{ loading, preference: modelPreference, accountNoticeShown: showsAccountNotice(served) }}
-    draft={{ port: draft, initialText, initialApproval: queueEdit.boxApproval, onEdit: value => served.onAction({ type: 'edit', value }) }}
-    disabled={turn.state === 'unknown' || !served.canCompose} submission={{ onStop: stopReply(served, model), sending: busy, sendDisabled: turn.state === 'waiting', awaitsReply, unsentFile: model.unsentFile,
-      settlementKey: messages.findLast(message => message.role === 'assistant' && (queue === undefined || message.id.startsWith('assistant-')))?.id }}>{card}</ComposerInput>;
+    draft={{ port, initialText, initialApproval: queueEdit.boxApproval, onEdit: value => served.onAction({ type: 'edit', value }) }}
+    disabled={turn.state === 'unknown' || !served.canCompose} submission={{ onStop: stopReply(served, model), sending: busy, sendDisabled: turn.state === 'waiting',
+      unsentFile: model.unsentFile }}>{card}</ComposerInput>;
   return <section ref={panel} id="hub-panel-assistant" className="hub-assistant-panel" role="region" aria-label="Relay assistant" data-source="served" data-turn-active={waiting || undefined}>
     {header()}
     <div className="hub-panel-content">

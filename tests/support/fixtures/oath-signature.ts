@@ -12,12 +12,14 @@ export const OATH_APPROVAL = OcrApprovalReferenceSchema.parse({ sourceRunId: "00
   snapshotId: "00000000-0000-4000-8000-000000000002", revision: 1, digest: "a".repeat(64) });
 export const OATH_PROFILE = oathProfileExample;
 
-export function approvedOathRecord() {
+type SubmittedDate = Readonly<{ state: "read"; raw: string; confidence: number }> | Readonly<{ state: "absent"; reason: "blank" | "illegible" }>;
+
+export function approvedOathRecord(signatureDate: SubmittedDate = { state: "read", raw: "11/01/2026", confidence: 1 }) {
   const sourceSha256 = "b".repeat(64);
   const admitted = admitOcrExtraction({ formType: "oath", source: { kind: "operator", actorId: "local-operator" },
     readAt: "2026-11-01T12:00:00.000Z", sourceSha256, sourcePage: 1, pageKind: "oath", record: { answers: {
       printedName: { state: "read", raw: "Example, Alex", confidence: 1 }, employeeId: { state: "read", raw: "10000001", confidence: 1 },
-      signatureDate: { state: "read", raw: "11/01/2026", confidence: 1 }, employeeSigned: { state: "read", raw: "yes", confidence: 1 },
+      signatureDate, employeeSigned: { state: "read", raw: "yes", confidence: 1 },
       officerSigned: { state: "read", raw: "yes", confidence: 1 },
     } } });
   if (!admitted.admitted || admitted.extraction.record === null) throw new Error("Oath fixture must be admitted");

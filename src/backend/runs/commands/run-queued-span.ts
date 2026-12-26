@@ -7,7 +7,6 @@ import { runSpanPath } from "../../logs/span-emitter.js";
 
 type RunQueuedSpanEvent = Omit<Extract<SpanEventWire, { readonly t: "run.queued" }>, "pid">;
 
-/** The one projection of a committed run identity into its write-once queue-root span. */
 export function runQueuedSpanEvent(input: Readonly<{
   run: RunRecord;
   actorId: ActorId;
@@ -37,8 +36,7 @@ export function runQueuedSpanEvent(input: Readonly<{
     ...(run.envelope.retryOf === undefined ? {} : { retryOf: run.envelope.retryOf }),
     ...(run.envelope.recovery === undefined ? {} : { recovery: run.envelope.recovery }),
     actorId: input.actorId,
-    title: input.title,
-    ...(input.subtitle === undefined ? {} : { subtitle: input.subtitle }),
+    title: "Run queued",
     descriptorVersion: run.envelope.descriptorVersion,
     contractFingerprint: run.envelope.contractFingerprint,
     resolvedInstance: run.envelope.resolvedInstance,

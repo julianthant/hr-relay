@@ -45,12 +45,13 @@ function ChartFrame({ label, days, ticks, top, height, header, footer, tip, rend
   const active = hover ? tip(hover.index) : null;
   return <figure ref={card} aria-label={label} className="ds-chart relative m-0 min-w-0 rounded-[var(--ds-row-radius)] border border-ui-stroke bg-[var(--ds-card-bg)] px-[var(--ds-row-pad-x)] py-4">
     {header}
-    <div ref={plotArea} className="relative ml-9" style={{ height }}>
+    <div ref={plotArea} role="grid" aria-label={label} aria-readonly="true" className="relative ml-9" style={{ height }}>
       {ticks.map(tick => <div key={tick.value} aria-hidden className="pointer-events-none absolute inset-x-0 border-t border-ui-stroke" style={{ top: `${(1 - tick.value / top) * 100}%` }}><span className={`absolute -left-9 -top-2 w-7 text-right ${AXIS}`}>{tick.label}</span></div>)}
       {hover && <span aria-hidden className="ds-chart-guide" style={{ left: `${(hover.index + 0.5) / days.length * 100}%` }} />}
       {renderPlot(hover?.index ?? null)}
-      <div className="absolute inset-0 flex" onKeyDown={move}>
-        {days.map((day, index) => <div key={day.date} tabIndex={index === current ? 0 : -1} role="img" aria-label={`${day.label}: ${tip(index).rows.map(row => `${row.name} ${row.value}`).join(" · ")}`}
+      <div role="row" className="absolute inset-0 flex" onKeyDown={move}>
+        {days.map((day, index) => <div key={day.date} tabIndex={index === current ? 0 : -1} role="gridcell"
+          aria-label={`${day.label}: ${tip(index).rows.map(row => `${row.name} ${row.value}`).join(" · ")}`}
           className="relative h-full min-w-0 flex-1 rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[color:var(--ds-accent)]"
           onPointerEnter={event => show(index, event.currentTarget)} onPointerLeave={() => setHover(null)} onFocus={event => { setCurrent(index); show(index, event.currentTarget); }} onBlur={() => setHover(null)}>
           {index % stride === 0 && <span aria-hidden className={`absolute inset-x-0 top-full mt-2 whitespace-nowrap text-center ${AXIS}`}>{day.label}</span>}

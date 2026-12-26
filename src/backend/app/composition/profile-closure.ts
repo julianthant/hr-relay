@@ -15,9 +15,10 @@ import type { Clock } from "../../../rules/time/clock.js";
 import { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 
 export function composeProfileClosureInventory(input: Readonly<{ admission: RuntimeAdmission; database: AuthorityDatabase; hostFacts: HostConfigFacts; clock: Clock }>) {
-  const prepare = async (admission: RuntimeAdmission, custody: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]> | ReturnType<typeof AuthorityDatabase.stopped.readProfileMaintenanceInventory>, purpose: "logout" | "shutdown") => {
-    if (purpose === "shutdown") assertShutdownResourcesClosed(custody);
-    else assertLogoutResourcesClosed(custody);
+  const prepare = async (admission: RuntimeAdmission,
+    custody: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]> | ReturnType<typeof AuthorityDatabase.stopped.readProfileMaintenanceInventory>,
+    purpose: "logout" | "shutdown") => {
+    if (purpose === "logout") assertLogoutResourcesClosed(custody);
     const settings = "settingsAuthority" in custody ? custody.settingsAuthority.state === "never-initialized" ? initialSettingsFileRecord().settings
       : custody.settingsAuthority.record.saved?.settings ?? custody.settingsAuthority.record.initialization.settings.settings
       : readSettings(input.database.authority).settings;
@@ -26,13 +27,19 @@ export function composeProfileClosureInventory(input: Readonly<{ admission: Runt
     if (admission === input.admission) verifyBrowserClosure(admission, custody, config.paths.browserProfileRoot);
     else await probeRetainedBrowsersClosed({ browserClosure: profileBrowserClosure, admission, custody, config,
       clock: input.clock, signal: new AbortController().signal });
+    if (purpose === "shutdown") await admission.stopped.reclaimBeforeInventory(input.database);
+    else if (admission !== input.admission) await admission.stopped.reclaimBeforeInventory();
     admission.assertReadable();
     enumerateProfileCredentialMembership(admission, custody, config.paths.browserProfileRoot, profileBrowserClosure);
   };
   const prepareCurrent = async (purpose: "logout" | "shutdown"): Promise<void> => {
     input.admission.assertProfileRuntime();
     if (purpose === "shutdown") await closeArtifactWrites(input.admission);
-    const custody = input.database.custody.readProfileResourceCustody();
+    const custody = input.database.withAuthorityReadSnapshot(() => {
+      const facts = input.database.custody.readProfileResourceCustody();
+      if (purpose === "shutdown") assertShutdownResourcesClosed(facts, input.database.authority);
+      return facts;
+    });
     await prepare(input.admission, custody, purpose);
     input.admission.assertProfileRuntime();
     if (canonicalJsonStringify(input.database.custody.readProfileResourceCustody()) !== canonicalJsonStringify(custody)) throw new Error("profile-closure-source-changed");

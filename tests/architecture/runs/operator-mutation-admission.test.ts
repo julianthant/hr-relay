@@ -17,6 +17,7 @@ const ADMITTED_MUTATIONS: Readonly<Record<string, Admission>> = Object.freeze({
   "/api/v1/preflight/rerun": "preflightRerunIngressGuard",
   "/api/v1/exports/xlsx": "operatorMutationIngressGuard",
   "/api/v1/records/daily/export": "operatorMutationIngressGuard",
+  "/api/v1/reports/activity/population/selected": "operatorMutationIngressGuard",
   "/api/v1/records/daily/search": "operatorMutationIngressGuard",
   "/api/v1/exports/search": "operatorMutationIngressGuard",
   "/api/v1/start-plans": "operatorMutationIngressGuard",

@@ -215,7 +215,7 @@ function planEntry(context: StartContext, batch: StartBatch, index: number, rawI
   const matchKey = protectedSubject ? protectedSubjectMatchKey(bindings, canonicalInput) : planning.matchKey(canonicalInput);
   const itemId = deriveItemId(descriptor.id, matchKey);
   if (seenItemIds.has(itemId)) {
-    refuse("active-run-exists", `entry ${String(entry)} repeats ${matchKey}, which is already in this plan`);
+    refuse("active-run-exists", "This item is already in this plan");
     return;
   }
 
@@ -225,7 +225,7 @@ function planEntry(context: StartContext, batch: StartBatch, index: number, rawI
   if (descriptor.enqueue === "reject-active" && blocker !== undefined) {
     const { envelope } = blocker;
     onActiveConflict?.({ itemId: envelope.itemId, runId: envelope.runId });
-    refuse("active-run-exists", `${matchKey} already has an active run (${envelope.traceId})`);
+    refuse("active-run-exists", "This item already has an active run");
     return;
   }
 

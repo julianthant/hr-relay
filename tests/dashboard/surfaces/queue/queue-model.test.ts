@@ -280,7 +280,7 @@ describe("logical item attempt grouping", () => {
     const otherWorkflow = settled({ runId: runId(4), workflowId: "other-workflow", itemId: runId(8), status: "done" });
 
     assert.deepEqual(
-      filterQueueSurfaces([failed, retry, otherItem, otherWorkflow], "failed").map((row) => row.runId),
+      filterQueueSurfaces([failed, retry, otherItem, otherWorkflow], ["failed"]).surfaces.map((row) => row.runId),
       [failed.runId, retry.runId],
     );
   });
@@ -289,7 +289,7 @@ describe("logical item attempt grouping", () => {
     const rows = (["failed", "awaiting-approval", "blocked", "running", "queued", "done", "cancelled"] as const)
       .map((status, index) => (["failed", "done", "cancelled"].includes(status) ? settled : surface)({ runId: runId(index + 1), status }));
     assert.deepEqual(
-      filterQueueSurfaces(rows, "needsYou").map((row) => row.status),
+      filterQueueSurfaces(rows, ["needsYou"]).surfaces.map((row) => row.status),
       ["failed", "awaiting-approval", "blocked"],
     );
   });

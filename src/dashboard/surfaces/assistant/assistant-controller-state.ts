@@ -42,7 +42,7 @@ export function historyFor(history: AssistantHistory, chatId: string): Assistant
   };
 }
 
-export type Outstanding = Readonly<{ requestId: number; messageId: string; abort: AbortController; binding: Binding }>;
+export type Outstanding = Readonly<{ requestId: number; messageId: string; abort: AbortController; binding: Binding; onReceived?: (() => void) | undefined }>;
 
 export interface ControllerContext {
   readonly client: AssistantQueries; readonly history?: AssistantControllerHistory; readonly listeners: Set<() => void>;

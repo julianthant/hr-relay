@@ -34,7 +34,7 @@ function useWrites<Value>(adapter: Adapter, select: (writes: Writes) => Value): 
   return useSyncExternalStore(subscribe, read, read);
 }
 
-export type ImportOutcome = { state: 'added'; name: string } | { state: 'pending' | 'failed'; reason: string };
+export type ImportOutcome = { state: 'added'; name: string } | { state: 'pending' | 'failed'; reason: string; code?: string };
 
 function localImportRefusal(importId: string, document: EditableWorkbook, tags: readonly string[]): string | undefined {
   try {
@@ -61,7 +61,7 @@ export function importWorkbook(adapter: Adapter, importId: string, document: Edi
     if (result.state === 'uncertain') return { state: 'pending', reason: result.message };
     writes.held = undefined;
     if (result.state === 'confirmed') return { state: 'added', name: held.document.name };
-    return { state: 'failed', reason: result.message };
+    return { state: 'failed', reason: result.message, code: result.code };
   })().finally(() => { held.running = undefined; });
   held.running = running;
   return running;
@@ -71,7 +71,6 @@ export function dropImport(adapter: Adapter): void {
   if (!writes || !held || held.running) return;
   writes.held = undefined; void adapter.refreshCatalog();
 }
-export const pendingImportName = (adapter: Adapter): string | undefined => sessions.get(adapter)?.held?.document.name;
 
 export function editMapping(
   adapter: Adapter,

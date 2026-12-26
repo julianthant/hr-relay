@@ -13,7 +13,7 @@ import { useActivityPopulationFocus, useCsvExport, type ActivitySummary, type Ac
 
 const noRuns = (analytics: AnalyticsData) => analytics.running === 0 && analytics.workflows.every(row => finished(row) === 0);
 
-type ActivityPeriod = Readonly<{ range: ActivityDateRange; today: string; onRange: (range: ActivityDateRange) => void }>;
+type ActivityPeriod = Readonly<{ range: ActivityDateRange & { refusal?: string }; today: string; onRange: (range: ActivityDateRange) => void }>;
 type ActivityBrowsing = Readonly<{ selection: ActivityBrowse | null; onSelection: ActivitySelectionHandler; browse?: ActivityDrilldownData | null; owner?: object }>;
 type ReportFocus = ReturnType<typeof useActivityPopulationFocus>["focus"];
 
@@ -26,7 +26,7 @@ function ReportPopulation({ data, range, workflow, held, blocked, browsing, refu
   refused: boolean; attachReport: Ref<HTMLDivElement>; retryAction?: Ref<HTMLButtonElement>; onRetry?: MouseEventHandler<HTMLButtonElement>;
 }) {
   if (data.state === "loading") return <ActivitySkeleton />;
-  if (data.state !== "loaded" && !onRetry) return <p role="alert" className="m-0 text-body text-ui-danger">{data.reason}</p>;
+  if (data.state !== "loaded" && !onRetry) return <FailureNotice form="row" sentence={data.reason} />;
   if (data.state !== "loaded" || refused) return <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="Could not load Analytics"
     {...(onRetry === undefined ? {} : { action: { label: "Retry", onClick: onRetry, ref: retryAction } })} />;
   if (noRuns(data.report.analytics)) return <EmptyState className="min-h-[60vh]" icon={<BarChart3 aria-hidden />} title="No runs in this period" description={held ? analyticsPeriodLabel(data.report.range) : undefined} />;
@@ -114,7 +114,7 @@ export function ActivityView({ data, period, browsing, onExport, onRetry, notice
       period={period} reading={reading} loaded={loaded} held={held} workflow={workflow} onWorkflow={setWorkflow}
       csv={csv} />}
     <ReportNotices exportFailure={csv.error ?? (loaded ? exportNotice : undefined)} notice={messages.notice} />
-    <ReportBody focus={focus} data={data} range={range} workflow={workflow} held={held} pending={pending} blocked={blocked} browsing={browsing}
-      onRetry={onRetry} refresh={{ reason: messages.reason, reading, owner }} />
+    {!range.refusal && <ReportBody focus={focus} data={data} range={range} workflow={workflow} held={held} pending={pending} blocked={blocked} browsing={browsing}
+      onRetry={onRetry} refresh={{ reason: messages.reason, reading, owner }} />}
   </section>;
 }

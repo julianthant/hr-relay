@@ -16,7 +16,7 @@ import { registerQueueRoutes } from "../../../../src/backend/transports/http/rou
 import { DashboardStreamHub } from "../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL } from "../../../../src/models/dashboard/assistant.js";
 import { DashboardDayWireSchema } from "../../../../src/models/dashboard/projection.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+
 import { APP_VERSION, commitFixtureHealthObservation, DAY, DESCRIPTOR_SET_HASH, notificationRecordOf, queuedEventOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { runningWorkerView } from "../../../support/helpers/backend/fake-worker-port.js";
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
@@ -308,7 +308,7 @@ it("shares an unchanged day across a GET and stream connects and refreshes it wh
     descriptors: { resolve: () => undefined }, writeResolution: { recheck: unexpected, resolveAbsent: unexpected },
     workerRuntime: { pool: { admit: unexpected, assertMember: unexpected, start: unexpected, ensure: unexpected,
       stop: unexpected, remove: unexpected, direct: unexpected, browser: unexpected, checkParkedWrite: unexpected } },
-    intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+
   });
   const projection = createOperatorProjection({
     database: w.database,

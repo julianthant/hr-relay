@@ -19,19 +19,22 @@ export const FilingAttemptLinkSchema = LinkedRunWireSchema.extend({
   section: z.literal("logs"), label: z.literal("OnBase Emergency Contact"), attempt: PositiveIntSchema, version: RowRevisionSchema,
 });
 const MemberFilingSchema = z.strictObject({
-  state: z.enum(["queued", "filing", "retry-queued", "retrying", "failed", "review", "verification", "cancelled", "filed", "filed-after-stop", "previewed"]),
+  state: z.enum(["queued", "filing", "retry-queued", "retrying", "failed", "review", "verification", "damaged", "cancelled", "filed", "filed-after-stop", "previewed"]),
   saveLabel: z.enum(["Saved", "Already present", "Save previewed"]).optional(),
   current: FilingAttemptLinkSchema,
 });
 const MemberPresentationFields = {
   title: z.string().min(1), status: QueueStatusSchema,
   statusLabel: z.enum(["Done", "Running", "Reading", "Looking up", "Verified", "Needs lookup", "Needs review", "Ready", "Saved",
-    "Saving", "Previewing", "Previewed", "Not approved", "Failed", "Blocked", "Interrupted", "Cancelled", "Save unclear", "Skipped",
+    "Saving", "Previewing", "Previewed", "Not approved", "Failed", "Blocked", "Interrupted", "Cancelled", "Save unclear", "Skipped", "Save preview unavailable",
     "Done outside Relay"]),
   childRunIds: z.array(RunIdSchema), target: QueueMemberTargetSchema,
 };
 export const QueueRecordMemberSchema = z.strictObject({
-  kind: z.literal("record"), record: DelegatedRecordRefSchema, ...MemberPresentationFields, filing: MemberFilingSchema.optional(),
+  kind: z.literal("record"), record: DelegatedRecordRefSchema,
+  previewState: z.enum(["previewed", "skipped", "unavailable"]).optional(),
+  skipReason: z.enum(["No CRM record", "Oath not signed in CRM"]).optional(),
+  ...MemberPresentationFields, filing: MemberFilingSchema.optional(),
 }).superRefine((member, context) => {
   if (new Set(member.childRunIds).size !== member.childRunIds.length
     || member.filing !== undefined && !member.childRunIds.includes(member.filing.current.runId)

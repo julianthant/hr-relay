@@ -82,9 +82,9 @@ export function useWorkspaceNavigation({ route, setRoute, onPopstateRef, nativeH
       return { ...next, section: target.section, view: { ...next.view, queueMember: queueMemberSelection(member) } };
     }));
   }, [setRoute, day, served, leaveSettings]);
-  const openSettings = useCallback((section = "", settingsTarget?: string): void => {
+  const openSettings = useCallback((section = "", settingsTarget?: string, spreadsheet?: string): void => {
     setRoute(current => ({ ...routeWithoutTakeovers(current), archiveBrowse: current.archiveBrowse, archiveBrowseInvalid: current.archiveBrowseInvalid,
-      settingsFrom: current.settingsFrom, settings: section, settingsTarget, view: sectionView(current, section) }));
+      settingsFrom: current.settingsFrom, settings: section, settingsTarget, view: spreadsheet === undefined ? sectionView(current, section) : { ...current.view, spreadsheet } }));
   }, [setRoute]);
   return { leaveSettings, onSettingsExitGuardChange, popstateRevision, openRunAt, selectRun, openQueueMember, openSettings };
 }

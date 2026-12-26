@@ -1,4 +1,5 @@
 import { UNAVAILABLE_WORKFLOW_ID } from "../../../models/dashboard/projection.js";
+import { privateRunTitle } from "../projections/served-run-projection.js";
 import { readStoredRunTitle } from "./stored-run-read.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { RunDecisionWire } from "../../../models/dashboard/run-decision.js";
@@ -80,7 +81,8 @@ export function detailHeader(facts: DetailFacts, admission: ReturnType<RunDetail
     ...(workflowAvailable ? { workflowId: authority.envelope.workflow } : { workflowId: UNAVAILABLE_WORKFLOW_ID, workflowUnavailable: true }),
     ...(admission === undefined ? {} : { actorId: admission.actorId }),
 
-    title: readStoredRunTitle(storedWorkflow, authority, () => (retainedRunProtectedBindings(authority).length > 0 ? undefined : authority.displayName)
+    title: (deps.canonical && privateRunTitle(authority, workflow => deps.canonical?.descriptors.resolve(workflow), id => deps.authority.getRun(id)))
+      ?? readStoredRunTitle(storedWorkflow, authority, () => (retainedRunProtectedBindings(authority).length > 0 ? undefined : authority.displayName)
       ?? (descriptorView?.titleProjection === undefined ? undefined : deps.projection.queueSurface(runId)?.title)
       ?? resolveSubjectTitle(
         descriptorView?.subjectProjection,

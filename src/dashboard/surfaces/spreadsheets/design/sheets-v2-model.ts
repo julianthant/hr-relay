@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type RefObject, type SetStateAction } from 'react';
 import { useDashboardCommandBinding } from '../../../state/client-context-model.js';
 import type { WorkbookCompatibility, WorkbookLibraryEntry, WorkbookLibrarySyncStatus } from '../../../../models/dashboard/workbook-library.js';
-import { ERROR_CATALOG } from '../../../../models/failures/error-catalog.js';
+import { workbookFailure } from './sheets-v2-sentences.js';
 import { spreadsheetField } from '../../../../models/fields/workbook-fields.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { formatDayTime } from '../../../lib/date-format.js';
@@ -57,12 +57,7 @@ export const sheetOf = ({ libraryId, metadata, state: { origin, pinned, tags }, 
     workflow: source?.workflowLabel, run: source && { id: source.runId, day: source.partitionDay }, sync, updatedAt, version };
 };
 
-const SYNC_WHY = ['WORKBOOK_SYNC_FAILED', 'WORKBOOK_SYNC_NOT_APPLIED', 'WORKBOOK_VERSION_CONFLICT', 'WORKBOOK_METADATA_UNSUPPORTED'] as const;
-export function syncFailureWhy(sheet: Sheet): string | undefined {
-  if (sheet.sync?.lastResult !== 'failed') return undefined;
-  const code = SYNC_WHY.find(known => known === sheet.sync?.lastFailureCode) ?? 'WORKBOOK_SYNC_FAILED';
-  return ERROR_CATALOG[code].text;
-}
+export const syncFailureWhy = ({ sync }: Sheet) => sync?.lastResult === 'failed' ? workbookFailure(sync.lastFailureCode) : undefined;
 
 export const tableOf = (sheet: Sheet): 'Pinned' | 'Spreadsheets' => sheet.pinned ? 'Pinned' : 'Spreadsheets';
 export const newestFirst = (sheets: readonly Sheet[]): readonly Sheet[] => sheets.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));

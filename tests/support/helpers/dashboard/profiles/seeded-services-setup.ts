@@ -4,7 +4,7 @@ import { resolveWriteCommandTarget } from "../../../../../src/backend/runs/comma
 import { readRunPanel } from "../../../../../src/backend/runs/queries/run-detail.js";
 import { UNOBSERVED_BACKFILL_GAP_NOTIFIER } from "../../../fixtures/dashboard-stream-seams.js";
 import { registeredExplorerQueryDeps } from "../../../fixtures/explorer-seams.js";
-import { UNWIRED_INTAKE_SERVICE } from "../../../fixtures/intake-kernel-seams.js";
+
 import { sequentialIdFactory } from "../../../fixtures/phase1f-run-fixtures.js";
 import { healthyDashboardPreflightExecutor } from "../../../fixtures/preflight-seams.js";
 import { healthyDashboardPreflightReport } from "../../../fixtures/preflight-seams.js";
@@ -117,7 +117,7 @@ function appRoutes(input: ServiceInput, product: Product): Omit<DashboardAppDeps
       id: "local-operator",
       label: "Local operator",
     }),
-    intake: UNWIRED_INTAKE_SERVICE,
+
     resolveWriteCommand: request => resolveWriteCommandTarget(request, database.authority),
     commandJournal: database.authority.commands,
     protectedCommandAcceptedAt: () => { throw new Error("seeded BFF has no credential command authority"); },

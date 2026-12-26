@@ -28,7 +28,7 @@ import { ActorIdSchema, FingerprintSchema } from "../../../../src/rules/identity
 import { PreflightAdmissionRefusal, PreflightAdmissionScopeSchema, PreflightObservationChangedError } from "../../../../src/rules/preflight/preflight-admission.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { populatedProtectedRecord, runtimeFixture } from "../../../support/fixtures/preflight/runtime-fixture.js";
 import { testWorkerPorts } from "../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -151,7 +151,7 @@ async function harness(beforeCrmEndpoint?: () => Promise<void>) {
     planTtlMs: 600_000, ...identity, plannedBy: "local-operator", preflight: preflight.admission });
   const unexpected = (): never => { throw new Error("Unexpected unrelated effect"); };
   const kernelDependencies: CommandKernelDependencies = { lifecycle, authority: database, clock, ids: sequentialIdFactory("c"), appVersion: "0.1.0", descriptors,
-    preflight: preflight.admission, configIdentity: identity, intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+    preflight: preflight.admission, configIdentity: identity,
     writeResolution: { recheck: unexpected, resolveAbsent: unexpected },
     workerRuntime: { pool: unusedWorkerPool(unexpected) } };
   const kernel = createCommandKernel(kernelDependencies);
@@ -408,7 +408,6 @@ await _afterEachFixture0();
 }
 });
 }
-
 
 for (const capability of ["dashboard.serve", "executor.run"] as const) it(`the default runtime factory verifies actual credential-owned authority for ${capability}`, async () => {
   const f = await runtimeFixture([capability]);

@@ -3,7 +3,7 @@ import { createCommandKernel } from "../../../../src/backend/runs/commands/comma
 import { createSettingsApplicationExecutor } from "../../../../src/backend/runs/commands/settings-service.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { ASSISTANT_DEFAULT_MODEL, ASSISTANT_DEFAULT_EFFORT, AssistantProposalSnapshotSchema, assistantProposalDigest, type AssistantAcceptedTurn } from "../../../../src/models/dashboard/assistant.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../fixtures/intake-kernel-seams.js";
+
 import { boundProfileAdmission, boundProfileCredentials } from "../admission-fixture.js";
 import { testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
 import assert from "node:assert/strict";
@@ -26,7 +26,7 @@ function assistant(db: AuthorityDatabase, { databasePaths, CLOCK }: AccountingWo
   const dependencies = { authority: db, clock: CLOCK, ids: { uuid: randomUUID }, settings, authorityProfileId: profileId };
   const kernel = createCommandKernel({ ...dependencies, lifecycle: testRunService(db, CLOCK), appVersion: "0.1.0",
     configIdentity: { configSnapshotId: runtime.configSnapshotId, configFingerprint: runtime.configFingerprint },
-    descriptors: { resolve: () => undefined }, intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+    descriptors: { resolve: () => undefined },
     writeResolution: { recheck: unavailable, resolveAbsent: unavailable },
     workerRuntime: { pool: unusedWorkerPool(unavailable) },
     prepareAssistantModelPreference: async () => () => true });

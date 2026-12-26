@@ -202,7 +202,10 @@ it("hydrates mounted Remove after remount, retains it through outage and a faile
     await act(async () => render());
     assert.match(document.body.textContent ?? "", /Removing/); assert.doesNotMatch(document.body.textContent ?? "", /Check outcome/); assert.equal(h.sent.length, 1);
     h.setDay(DashboardDayWireSchema.parse({ ...pendingDay, workerAuthority: { state: "unavailable", reason: "missing member", members: pendingDay.workerAuthority.members }, workerCards: [] }));
-    await act(async () => render()); assert.equal(document.querySelectorAll(WORKER_ENTRY).length, 0); assert.match(document.body.textContent ?? "", /Sessions are unavailable/); assert.doesNotMatch(document.body.textContent ?? "", /missing member/);
+    await act(async () => render());
+    assert.equal(document.querySelectorAll(WORKER_ENTRY).length, 0);
+    assert.match(document.body.textContent ?? "", /Could not load sessions/);
+    assert.doesNotMatch(document.body.textContent ?? "", /missing member/);
     h.setDay(effectOf(pendingDay, original));
     await settled(() => assert.equal(document.querySelectorAll(WORKER_ENTRY).length, 0)); assert.equal(h.sent.length, 1);
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }

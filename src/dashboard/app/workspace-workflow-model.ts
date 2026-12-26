@@ -5,9 +5,8 @@ import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../mode
 import { PROPOSED_STATUS, dsStatusOf } from "../surfaces/shared/status/status-model.js";
 import type { QueueFilterScope } from "../surfaces/queue/queue.js";
 import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
-import { workflowStatusCounts, type StatusBucket } from "../surfaces/shell/shell-model.js";
+import type { StatusBucket } from "../surfaces/shell/shell-model.js";
 import type { RouteSetter } from "./navigation/view-route-model.js";
-import { readWorkflowSource, servesWorkflowRuns } from "./workflow-sources.js";
 import type { WorkspaceCatalog } from "./workspace-catalog-model.js";
 import type { WorkspaceDay } from "./workspace-day-model.js";
 import type { ShowToast } from "./workspace-input.js";
@@ -31,9 +30,9 @@ function workflowLabels(catalog: WorkspaceCatalog["servedWorkflowCatalog"], rows
   return labels;
 }
 
-function useSteadyLabels(labels: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
-  const held = useRef(labels);
-  if (held.current.size !== labels.size || [...labels].some(([id, label]) => held.current.get(id) !== label)) held.current = labels;
+function useSteadyMap<T>(values: ReadonlyMap<string, T>): ReadonlyMap<string, T> {
+  const held = useRef(values);
+  if (held.current !== values && (held.current.size !== values.size || [...values].some(([id, value]) => held.current.get(id) !== value))) held.current = values;
   return held.current;
 }
 
@@ -49,9 +48,9 @@ export function queueFilterScope(filter: readonly StatusBucket[]): QueueFilterSc
 }
 
 export function useWorkspaceWorkflow({ catalog, dayView, rows, setRoute, toast }: WorkflowInput) {
-  const { servedWorkflowCatalog, dataSources } = catalog, { served, shown } = dayView;
-  const { runRows, activeWorkflowId, unavailableScopes, chooseWorkflow } = rows;
-  const labels = useSteadyLabels(useMemo(() => workflowLabels(servedWorkflowCatalog, runRows ?? [], unavailableScopes), [servedWorkflowCatalog, runRows, unavailableScopes]));
+  const { servedWorkflowCatalog } = catalog, { served } = dayView;
+  const { runRows, activeWorkflowId, cards, unavailableScopes, chooseWorkflow } = rows;
+  const labels = useSteadyMap(useMemo(() => workflowLabels(servedWorkflowCatalog, runRows ?? [], unavailableScopes), [servedWorkflowCatalog, runRows, unavailableScopes]));
   const labelOf = useCallback((workflowId: string): string => labels.get(workflowId) ?? workflowId, [labels]);
   const activate = useCallback((id: string): boolean => {
     if (chooseWorkflow(id) || dayNamesWorkflow(served, id)) return true;
@@ -64,10 +63,6 @@ export function useWorkspaceWorkflow({ catalog, dayView, rows, setRoute, toast }
     setRoute(current => ({ ...current, run: undefined, section: undefined, view: { ...current.view, workflow: next } }));
     return true;
   }, [activeWorkflowId, setRoute, activate]);
-  const statusBuckets = useMemo(() => workflowStatusCounts(shown?.workflowCounts ?? [], activeWorkflowId, unavailableScopes), [shown, activeWorkflowId, unavailableScopes]);
-  const servedCounts = useMemo(() => {
-    const childWorkflows = new Set(shown?.queueSurfaces.filter(row => row.parent !== null).map(row => row.workflowId));
-    return shown?.workflowCounts.filter(count => childWorkflows.has(count.workflowId) || servesWorkflowRuns(readWorkflowSource(count.workflowId, dataSources)));
-  }, [shown, dataSources]);
-  return { labelOf, activate, select, statusBuckets, servedCounts };
+  const servedCounts = useSteadyMap(cards.running);
+  return { labelOf, activate, select, servedCounts };
 }

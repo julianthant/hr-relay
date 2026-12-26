@@ -1,5 +1,5 @@
 import { workerSlotFromRow } from "./worker-slots.js";
-import { artifactReferencesIn, deletionArtifactReferenceMatcher } from "./artifact-references.js";
+import { artifactReferencesIn, deletionArtifactReferenceMatcher, managedArtifactCandidates, type ReclaimEvidence } from "./artifact-references.js";
 import { fileStatus } from "../file-identity.js";
 import { SETTINGS_RECORD_CONVERSION_VERSION } from "./settings-record-conversion.js";
 import { existsSync,statSync } from "node:fs";
@@ -352,13 +352,13 @@ export function inspectSpanRunAuthorityReadOnly(path: string, rootsInput: readon
   }
 }
 
-export function readManagedArtifactReferencesFromDatabase(database: DatabaseSync, artifactRoot: string, candidate?: ArtifactRef): readonly ArtifactRef[] {
+export function readManagedArtifactReferencesFromDatabase(database: DatabaseSync, artifactRoot: string, candidate?: ArtifactRef, evidence?: ReclaimEvidence): readonly ArtifactRef[] {
       const references = new Map<string, ArtifactRef>();
       const deletions = database.prepare("SELECT * FROM deleted_runs").all().map(deletedRunFromRow);
-      const retainedCandidates = artifactReferencesIn([
-        ...deletions.flatMap(deletion => deletion.files.filter(file => file.disposition === "retain" || deletion.cleanupState === "pending").map(file => file.ref)),
-        ...(candidate === undefined ? [] : [candidate]),
-      ]);
+      const retainedCandidates = managedArtifactCandidates(
+        deletions.flatMap(deletion => deletion.files.filter(file => file.disposition === "retain" || deletion.cleanupState === "pending").map(file => file.ref)),
+        candidate === undefined ? [] : [candidate], evidence,
+      );
       for (const deletion of deletions) if (deletion.cleanupState === "pending") {
         for (const file of deletion.files) if (file.disposition === "remove") {
           try { fileStatus(join(artifactRoot, `${file.ref.sha256}.artifact`)); }
@@ -369,10 +369,10 @@ export function readManagedArtifactReferencesFromDatabase(database: DatabaseSync
           references.set(file.ref.sha256, file.ref);
         }
       }
-      const retainedBy = new Map<string, ArtifactRef>(retainedCandidates.map(ref => [ref.sha256, ref])), retainedIn = deletionArtifactReferenceMatcher(retainedCandidates);
+      const retainedBy = new Map<string, ArtifactRef>(retainedCandidates.map(ref => [ref.sha256, ref])), retainedIn = deletionArtifactReferenceMatcher(retainedCandidates, evidence?.observeId);
       const visit = (value: unknown): void => {
         for (const digest of retainedIn(value)) { const ref = retainedBy.get(digest); if (ref !== undefined) references.set(digest, ref); }
-        for (const ref of artifactReferencesIn(value)) references.set(ref.sha256, ref);
+        for (const ref of artifactReferencesIn(value, evidence)) references.set(ref.sha256, ref);
       };
       for (const table of AUTHORITY_TABLE_REGISTRY.map(entry => entry.name)) {
         if (table === "deleted_runs") continue;

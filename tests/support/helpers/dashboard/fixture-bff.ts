@@ -5,7 +5,6 @@ import { FIXTURE_COMMAND_RESULTS } from "./mock-world/fixture-day.js";
 import { registerFixtureDetailRoutes } from "./mock-world/fixture-detail-routes.js";
 import { FIXTURE_DIAGNOSTIC_BUNDLE,FIXTURE_DIAGNOSTIC_BUNDLE_MANIFEST,FIXTURE_DIAGNOSTIC_SCREENSHOT_BYTES } from "./mock-world/fixture-diagnostic.js";
 import { registerFixtureExplorerRoutes } from "./mock-world/fixture-explorer-routes.js";
-import { registerFixtureIntakeRoutes } from "./mock-world/fixture-intake-routes.js";
 import { DEFAULT_DASHBOARD_PROFILE } from "./mock-world/fixture-profile.js";
 import { registerFixtureQueueRoutes } from "./mock-world/fixture-queue-routes.js";
 import { FIXTURE_DAY_WIRE,FIXTURE_IDS } from "./mock-world/fixture-queue.js";
@@ -40,7 +39,6 @@ export const {
   registerFixtureActivityRoutes,
   registerFixtureDetailRoutes,
   registerFixtureExplorerRoutes,
-  registerFixtureIntakeRoutes,
   registerFixtureQueueRoutes,
   registerFixtureSettingsRoutes,
   registerFixtureShellRoutes,

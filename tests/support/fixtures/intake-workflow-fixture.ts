@@ -10,7 +10,7 @@ import { FixtureReadReceipt } from "./descriptor-fixtures.js";
 
 export const INTAKE_FIXTURE_WORKFLOW_ID = "intake-fixture";
 
-export const IntakeFixtureInput = z.strictObject({
+const IntakeFixtureInput = z.strictObject({
   emplId: CANONICAL_FIELDS.eid.schema,
   effectiveDate: CANONICAL_FIELDS.effectiveDate.schema,
   department: CANONICAL_FIELDS.department.schema.optional(),
@@ -22,8 +22,7 @@ export const intakeFixtureProjection = defineIntakeProjection(IntakeFixtureInput
   department: CANONICAL_FIELDS.department,
 });
 
-
-export function defineIntakeFixtureDescriptor(options: Readonly<{
+function defineIntakeFixtureDescriptor(options: Readonly<{
   id: string;
   code: string;
   contractFingerprint: string;
@@ -79,13 +78,4 @@ export const intakeFixtureDescriptor: AnyWorkflowDescriptor = defineIntakeFixtur
   code: "if",
   contractFingerprint: "f".repeat(64),
   enqueue: "allow-parallel",
-});
-
-/** One active run per item — the policy an intake fan-out must honour per row. */
-export const INTAKE_SERIAL_WORKFLOW_ID = "intake-fixture-serial";
-export const intakeSerialFixtureDescriptor: AnyWorkflowDescriptor = defineIntakeFixtureDescriptor({
-  id: INTAKE_SERIAL_WORKFLOW_ID,
-  code: "is",
-  contractFingerprint: "e".repeat(64),
-  enqueue: "reject-active",
 });

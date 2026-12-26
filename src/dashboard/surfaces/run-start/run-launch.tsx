@@ -5,7 +5,6 @@ import { runLaunchAppliedToast, type useRunLaunch } from "./run-launch-model.js"
 
 export function RunLaunchHost({ controller, ...props }: Omit<ComponentProps<typeof RunStartDialog>, "open" | "onOpenChange" | "onCloseAutoFocus" | "rerun"> & {
   readonly controller: ReturnType<typeof useRunLaunch>;
-  readonly onOpenIntake?: (workflowId: string, intakeSessionId: string) => void;
 }) {
   const { toast } = useToasts();
   const { rerunSource } = controller;

@@ -20,7 +20,7 @@ import { COMMAND_FAMILY_REGISTRY,CommandRequestSchema,CommandResultSchema } from
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { fixtureDescriptor } from "../../../support/fixtures/descriptor-fixtures.js";
-import { NO_INTAKE_PROJECTIONS,UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+
 import { COMMAND_FIXTURES } from "../../../support/fixtures/phase1c-command-fixtures.js";
 import { HASH_B, NOW, UUID_2, UUID_4 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN,sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
@@ -84,7 +84,6 @@ const CURRENT_COMMAND_FIXTURES: readonly unknown[] = Object.freeze([
   },
 ]);
 
-
 const profileFixtures: Awaited<ReturnType<typeof createBoundProfileFixture>>[] = [];
 const openDatabases: AuthorityDatabase[] = [];
 
@@ -122,8 +121,7 @@ async function createHarness(wrap?: RepositoryWrap): Promise<GuardHarness> {
     lifecycle: new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
     appVersion: "0.1.0",
     configIdentity: database.authority.runtimeConfig.get()!,
-    intakeParser: UNWIRED_INTAKE_PARSER,
-    intakeProjections: NO_INTAKE_PROJECTIONS,
+
     workbookRows: createRunWorkbookService({ database, clock }),
     authority: {
       withAuthorityTransaction: (work) => database.withAuthorityTransaction(
@@ -229,7 +227,12 @@ describe("control-command-single-path", () => {
       if (request.type === "fail-read-back") {
         assert.ok(result.state === "rejected" && result.code === "target-not-found", key);
       }
-      if (result.state === "rejected") {
+      if (request.family === "intake") {
+        assert.deepEqual(result, { state: "rejected", commandId: request.commandId, code: "capability-unavailable",
+          message: "Spreadsheet intake is no longer available" }, key);
+        assert.deepEqual(harness.database.authority.commands.get(request.commandId), request);
+        assert.deepEqual(harness.database.authority.commandAudits.findByCommand(request.commandId)?.result, result);
+      } else if (result.state === "rejected") {
         assert.notEqual(result.code, "capability-unavailable", `${key} must execute`);
       }
     }
@@ -237,7 +240,6 @@ describe("control-command-single-path", () => {
       actions.filter(action => action !== "recover-run").map((action) => `${family}/${action}`));
     assert.deepEqual([...new Set(seen)].sort(), [...registry].sort(), "the fixture corpus must cover every current family/action");
   });
-
 
   it("refuses new Recover commands and reads historical Recover authority", async () => {
     const h = await sourceBoundHarness(failedSourceReadDescriptor, world => sourceBoundReadStores(world, [2]));

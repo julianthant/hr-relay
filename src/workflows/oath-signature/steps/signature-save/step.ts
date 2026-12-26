@@ -9,7 +9,7 @@ import { defineWorkflowStep } from "../../../../workflow-kit/workflow.js";
 import { buildCrmWitness } from "../crm-witness/step.js";
 import { buildEmployment } from "../employment/step.js";
 
-const manual: StepManualDeclaration = { off: "manual", form: { fields: [] }, produces: {}, skips: ["signature-profile", "signature-save"], skipsGatesAndTransactions: true };
+const manual: StepManualDeclaration = { off: "manual", ownStartOnly: true, form: { fields: [] }, produces: {}, skips: ["signature-profile", "signature-save"], skipsGatesAndTransactions: true };
 export const SIGNATURE_SAVE_STEP = Object.freeze({ ...defineWorkflowStep({ key: "signature-save", label: "Save Oath Signature date" }), system: "ucpath" as const,
   manual,
   operatorFields: [{ label: "Employee ID", sources: [{ nodeId: "signature-profile", kind: "output", fieldPath: "profile.emplId" }] }] as const,

@@ -8,7 +8,7 @@ import { bindActivityReadConnection, bindDashboard, bindQueueReadConnection, bin
 import { bindCrashRecoveryConnection, bindExecutionProofConnection, bindRunLifecycle,
   bindStoredTerminalDependencyConnection, bindTerminalizationConnection, bindTerminalResultProof, bindTerminalResultWriter } from "./execution-binding.js";
 import { bindHistory, bindHistoryLaneConnection } from "./history-lanes.js";
-import { assertNativeOpen, bindBackup, bindNativeClosure } from "./native-closure.js";
+import { assertNativeOpen, bindBackup, bindNativeClosure, bindShutdownDiagnostics } from "./native-closure.js";
 import { bindLogout, type LogoutOpens } from "./pending-logout.js";
 import { assertOpenDatabaseBinding, completeNativeOpen } from "./native-open.js";
 import { createNativeRows } from "./native-rows.js";
@@ -96,7 +96,8 @@ export function bindAuthoritySession(opened: OpenedAuthority, settings: Authorit
 export function bindAuthorityFacets(session: AuthoritySession, logout: LogoutOpens) {
   const access = () => session;
   return {
-    changes: bindChanges(access), dashboard: bindDashboard(access), custody: bindCustody(access),
+    changes: bindChanges(access), dashboard: bindDashboard(access),
+    custody: { ...bindCustody(access), reclaimShutdownDiagnostics: bindShutdownDiagnostics(access) },
     runLifecycle: bindRunLifecycle(access), writes: bindWrites(access), logout: bindLogout(access, logout),
     history: bindHistory(access), backup: bindBackup(access),
   } as const;

@@ -15,7 +15,7 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { capturedInstantClock } from "../../../../src/rules/time/clock.js";
 import { TransactionOutcomeSchema, WriteIntentRecordSchema, deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-safety.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+
 import { COMMITTED_OUTCOME, CONFIG_SNAPSHOT, LATER, LATEST, LEDGER_PAYLOAD, NOW, SPAN_OUTBOX_PAYLOAD, UUID_5, UUID_6, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN, sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -246,7 +246,7 @@ export function kernel(f:Awaited<ReturnType<typeof fixture>>,fault?:"audit"|"mis
   const instance=createCommandKernel({authority:f.db,lifecycle,clock:capturedInstantClock(LATER),ids:sequentialIdFactory(),appVersion:"1.0.0",
     descriptors:{resolve:id=>id === f.run.envelope.workflow ? {...separationsDescriptor,id:f.run.envelope.workflow} : undefined},
     configIdentity:{configSnapshotId:CONFIG_SNAPSHOT.configSnapshotId,configFingerprint:CONFIG_SNAPSHOT.fingerprint},
-    intakeParser:UNWIRED_INTAKE_PARSER,intakeProjections:NO_INTAKE_PROJECTIONS,
+
     workerRuntime:{pool:unusedWorkerPool(unused)},
     writeResolution:{recheck:present ? prepare : unused,resolveAbsent:present ? unused : prepare}});
   return {instance,preparations:()=>preparations};

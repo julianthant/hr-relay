@@ -181,8 +181,9 @@ timeline group a `description` and `operatorFields` with fictional examples, and
   `composition` or `chunk-harness`. A harness names its composition and timeline step.
 - Use shared models for parsing, details, identity, presentation and capabilities; examples must
   parse. Scenario IDs are contract metadata, not execution evidence.
-- For spreadsheet intake, use `defineIntakeProjection` with canonical fields from
-  `src/models/fields/registry.ts`; reuse their schema objects.
+- Explorer displays optional `intake` projection metadata. Use `defineIntakeProjection` with the
+  canonical schema objects from `src/models/fields/registry.ts`. A projection does not enable
+  a start option. Declare saved row inputs through the workflow's start surface.
 
 Choose up to three [Queue facts](../reference/workflow-model.md) in `details`. Add
 `queue: { order: 1 }` to the first answer an operator needs, then use 2 and 3. Reuse the field's

@@ -1,6 +1,9 @@
+import { assertSettledLogoutSource } from "../database-identity.js";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { ArtifactRef } from "../../../../models/artifacts/artifacts.js";
 import type { LogoutOperation } from "../../../../models/profiles/profile.js";
+import { ArtifactIdSchema } from "../../../../rules/identity/ids.js";
 import { authorityUpgradeJournalOf } from "../../../../rules/storage/upgrade-journal.js";
 import { systemClock, type Clock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
@@ -88,14 +91,55 @@ export function readUpgradePhases(database: DatabaseSync) {
   return { state: "available" as const, phases };
 }
 
+function publicationReference(database: DatabaseSync, root: string, candidate: ArtifactRef, stages: readonly ArtifactRef[]): boolean | "unresolved" {
+  const ids = new Set([candidate.id, ...stages.map(stage => stage.id)]);
+  const related = (ref: ArtifactRef) => ref.sha256 === candidate.sha256 || ids.has(ref.id);
+  let matched = false;
+  let retained = false;
+  let conflict = false;
+  const references = readManagedArtifactReferencesFromDatabase(database, root, candidate, {
+    stages,
+    observeId(value) {
+      const id = ArtifactIdSchema.parse(value);
+      if (id !== candidate.id && ids.has(id)) conflict = true;
+    },
+    observe(ref, source) {
+      if (!related(ref)) return;
+      if (ref.sha256 !== candidate.sha256 || ref.id !== candidate.id || ref.bytes !== candidate.bytes || ref.mediaType !== candidate.mediaType) conflict = true;
+      else if (source === "stored") matched = true;
+      else retained = true;
+    },
+  });
+  if (conflict) return "unresolved";
+  if (matched) return true;
+  return retained || references.some(related) ? "unresolved" : false;
+}
+
 export function reclaimStoppedDiagnostics(input: StoppedSource & { operation: OfflineMaintenanceOperation }): number {
   const { admission, path, processLockRoot, clock, operation } = input;
   requireStoppedUpgradeSource(admission, path, processLockRoot, clock);
   admission.machine.assertOfflineMaintenance(operation);
+  return reclaimProfileDiagnostics(admission, operation);
+}
+
+export function reclaimDatabaseDiagnostics(database: DatabaseSync, admission: RuntimeAdmission, operation: OfflineMaintenanceOperation) {
+  return reclaimDiagnosticStages(admission, (ref, stages) => publicationReference(database, admission.artifactRoot, ref, stages), operation);
+}
+
+export function reclaimProfileDiagnostics(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, expected?: LogoutOperation | string) {
+  const path = join(admission.stateRoot, "state.db");
+  admission.checks.assertExclusive();
   return withAuthorityDatabaseReadOnly(admission, path, database => {
-    const inspection = inspectNormalAuthority(database), binding = admission.profileBinding;
+    if (typeof expected === "object") assertSettledLogoutSource(path, expected);
+    const version = admission.upgrade.profileMaintenanceSchemaVersion();
+    const inspection = version === CURRENT_AUTHORITY_SCHEMA_VERSION ? inspectNormalAuthority(database) : inspectNativeAuthority(database, version);
+    const fingerprint = typeof expected === "string" ? expected : expected?.settlement?.after;
+    if (expected !== undefined && inspection.authorityContentFingerprint !== fingerprint) {
+      throw new Error(typeof expected === "string" ? "profile-stopped-upgrade-source-changed" : "profile-logout-completion-source-changed");
+    }
+    const binding = admission.profileBinding;
     if (inspection.installationId !== binding.installationId || inspection.profileId !== binding.profileId) throw new Error("profile-maintenance-binding-mismatch");
-    return reclaimDiagnosticStages(admission, ref => readManagedArtifactReferencesFromDatabase(database, admission.artifactRoot, ref).some(reference => reference.id === ref.id || reference.sha256 === ref.sha256), operation);
+    return reclaimDatabaseDiagnostics(database, admission, operation);
   });
 }
 

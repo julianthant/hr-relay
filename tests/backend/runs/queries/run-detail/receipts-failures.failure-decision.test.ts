@@ -25,7 +25,7 @@ function corrected(prefill?: string) {
 
 const earlierRun = { runId: RunIdSchema.parse("00000000-0000-4000-8000-000000000009"), day: LocalDateSchema.parse("2026-11-07") };
 const waiting = { sentence: "An earlier run may already have saved this record.", state: "waiting" as const, run: earlierRun };
-const EARLIER = { waiting, ended: { ...waiting, state: "ended" as const, system: "UCPath" } };
+const EARLIER = { waiting, ended: { ...waiting, state: "ended" as const, next: "Check and finish it in UCPath. Relay cannot save this record again." } };
 
 describe("failureDecision", () => {
   it.each([

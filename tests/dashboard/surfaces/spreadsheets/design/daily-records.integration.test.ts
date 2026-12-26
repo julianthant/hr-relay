@@ -468,11 +468,11 @@ it("shows the normal failure when the follow-up read fails", () =>
     assert.match(alertText(host) ?? "", /^Could not load records/u);
   }));
 
-it("stops saying that there are no records when reading Today again fails", async () => {
+it.each(["empty", "records"] as const)("hides the %s snapshot and export choices on Today retry", async prior => {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   const { client } = sheetsStoryServer();
-  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query, "empty"));
+  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query, prior));
   const button = (label: string) => [...host.querySelectorAll("button")].filter(element => element.textContent?.trim() === label);
   const exportReason = () => host.querySelector('[role="group"][aria-label="No records yet"]');
   setupRecordsDom();
@@ -481,16 +481,29 @@ it("stops saying that there are no records when reading Today again fails", asyn
       children: createElement(ServedClockContext.Provider, { value: createServedClock("2026-12-21T20:00:00Z") },
         createElement(TooltipProvider, null, createElement(DailyRecords))),
     })));
-    await vi.waitFor(() => assert.match(host.textContent ?? "", /No records yet/u));
-    assert.ok(exportReason());
+    await vi.waitFor(() => assert.match(host.textContent ?? "", prior === "empty" ? /No records yet/u : /101 records/u));
+    assert.equal(Boolean(exportReason()), prior === "empty");
     dailyRecords.mockRejectedValueOnce(new Error("read failed"));
     await chooseRecordDates(host, "Today");
     await vi.waitFor(() => assert.match(alertText(host) ?? "", /^Could not load records/u));
     assert.doesNotMatch(host.textContent ?? "", /No records yet/u);
     assert.ok(exportReason() === null);
     assert.equal(button("Retry").length, 1);
-    dailyRecords.mockImplementationOnce(async query => dailyRecordsFixture(query));
+    const retry = Promise.withResolvers<void>();
+    dailyRecords.mockImplementationOnce(async query => {
+      await retry.promise;
+      return dailyRecordsFixture(query);
+    });
     await act(async () => button("Retry")[0]?.click());
+    assert.ok(host.querySelector('[aria-label="Loading records"]'));
+    assert.doesNotMatch(host.textContent ?? "", /No records yet/u);
+    assert.ok(exportReason() === null);
+    assert.ok(host.querySelector('[aria-label="Daily record worksheet"]') === null);
+    assert.ok(button("Export")[0]?.disabled);
+    assert.ok(button("Export")[0]?.closest('[aria-label="Wait for records to load"]'));
+    await act(async () => button("Export")[0]?.click());
+    assert.ok(document.querySelector('[aria-label="Export records"]') === null);
+    await act(async () => retry.resolve());
     await vi.waitFor(() => assert.match(host.textContent ?? "", /101 records/u));
     assert.ok(alertText(host) === undefined);
   } finally {

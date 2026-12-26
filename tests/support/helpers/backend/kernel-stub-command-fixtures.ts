@@ -9,7 +9,7 @@ import {
 } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../fixtures/intake-kernel-seams.js";
+
 import { seedSyntheticRuntimeConfig } from "../../fixtures/operator-command-fixtures.js";
 import { NOW } from "../../fixtures/phase1c-contract-fixtures.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
@@ -75,8 +75,7 @@ export function createKernelStubCommandFixtures(input: {
       lifecycle: new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: options.publishQueued ?? (() => {}) }),
       appVersion: "0.1.0",
       configIdentity,
-      intakeParser: UNWIRED_INTAKE_PARSER,
-      intakeProjections: NO_INTAKE_PROJECTIONS,
+
       authority: { withAuthorityTransaction: (work) => database.withAuthorityTransaction(work) },
       clock,
       ids: sequentialIdFactory("d"),

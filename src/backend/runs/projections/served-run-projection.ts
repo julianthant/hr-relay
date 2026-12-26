@@ -1,3 +1,4 @@
+import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { z } from "zod";
 import type { RunRecord } from "../../../models/run/record.js";
 import { RerunValuesSnapshotSchema } from "../../../models/dashboard/rerun-values.js";
@@ -12,6 +13,24 @@ import { isOnboardingI9LookupDelegation, ONBOARDING_I9_LOOKUP_EDGE_ID } from "..
 import { RedactedFieldSchema } from "../../../rules/redaction/redaction.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { createCanaryEvidenceRedactor, hasProtectedWorkbookReference } from "../start/protected-input.js";
+
+export function privateRunTitle(run: RunRecord, resolve: (workflow: string) => AnyWorkflowDescriptor | undefined, getRun: (id: string) => RunRecord | undefined) {
+  const descriptor = resolve(run.envelope.workflow);
+  let current: RunRecord | undefined = run;
+  const seen = new Set<string>();
+  while (current !== undefined) {
+    const { workflow, parent, runId } = current.envelope;
+    if (seen.has(runId)) throw new Error("cyclic-run-parent");
+    seen.add(runId);
+    if (resolve(workflow)?.presentation?.hideSubject) {
+      const label = descriptor?.label ?? "Run";
+      return run.runNumber === undefined ? label : `${label} ${run.runNumber}`;
+    }
+    if (parent === undefined) return undefined;
+    current = getRun(parent.runId);
+  }
+  return descriptor?.label;
+}
 
 const WITHHELD = "Protected test subject";
 export const PROTECTED_DISPLAY_NAME_REASON = "the operator's display name is withheld because this run carries protected input";

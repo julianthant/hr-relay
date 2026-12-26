@@ -7,7 +7,6 @@ import { CHATGPT_OCR_MODEL, createChatGptOcrPageTest } from "../../../processing
 import { createWorkerCommandResultQuery } from "../../../runs/queries/worker-command-result.js";
 import { createResumeCommandResultQuery } from "../../../runs/queries/resume-command-result.js";
 import { createStartCommandResultQuery } from "../../../runs/queries/start-command-result.js";
-import { createIntakeCommandResultQuery } from "../../../runs/queries/intake-command-result.js";
 import { createPreflightReportService } from "../../../runtime/preflight/report-service.js";
 import { startDashboardHttpServer, type DashboardHttpServer } from "../../../transports/http/http-server.js";
 import { createSoloRequestIdentityCheckpoint } from "../../../transports/http/request-identity.js";
@@ -53,7 +52,6 @@ function accountRoutes(ctx: Http) {
 
 function commandResultRoutes({ database, descriptors, commands }: Pick<Http, "database" | "descriptors" | "commands">) {
   return {
-    intakeCommandResult: createIntakeCommandResultQuery(database),
     workerCommandResult: createWorkerCommandResultQuery(database, descriptors),
     resumeCommandResult: createResumeCommandResultQuery(database),
     startCommandResult: createStartCommandResultQuery(database, descriptors, commands.heldStart),
@@ -62,7 +60,7 @@ function commandResultRoutes({ database, descriptors, commands }: Pick<Http, "da
 
 export function dashboardApp(ctx: Http) {
   const { shell, projection, runDetailDeps, dataQueries, trustReads, commands, composedAssistant, database, samples, protectedSettingsAuthority, assertCurrent, startPlans,
-    applicationLifecycle, intake, ocrSources, workbookLibrary, workbookReadPosition, settingsBoundary, context, admission, repoRoot, stateRoot, backupDirectory, clock,
+    applicationLifecycle, ocrSources, workbookLibrary, workbookReadPosition, settingsBoundary, context, admission, repoRoot, stateRoot, backupDirectory, clock,
     backupServiceState, runHistory, confirmedHistoryCommand, explorerBoundary, activity, activityPopulation } = ctx;
   const app = createDashboardApp({
     ...accountRoutes(ctx),
@@ -92,7 +90,6 @@ export function dashboardApp(ctx: Http) {
     },
     startPlans,
     applicationLifecycle,
-    intake,
     ocr: ocrSources,
     ...commandResultRoutes(ctx),
     workbooks: { library: workbookLibrary, workflows: shell.bootstrap.modules.map(module => module.descriptor),

@@ -10,7 +10,6 @@ import { AssistantHistoryRefusal } from '../../../../src/backend/storage/sqlite/
 import type { AssistantQueries } from '../../../../src/dashboard/client/index.js';
 import { createAssistantController, useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { historyFor } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-state.js';
-import { AssistantFilesRecalled } from '../../../../src/dashboard/surfaces/assistant/assistant-turn-queue-model.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import { ASSISTANT_UNKNOWN_NOTICE } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
 import {
@@ -209,9 +208,11 @@ it('refuses the message sent after its files were read again when the earlier on
   const { repository } = server;
   const sent: Enqueue[] = [];
   const served = answerClient(server, sent);
-  let lost = true;
+  let attempt = 0;
   const client = { ...served, async assistantChangeTurn(operation) {
-    if (!lost) return served.assistantChangeTurn(operation);
+    attempt++;
+    if (attempt === 2) return { state: 'refused', code: 'ASSISTANT_ATTACHMENT_UNAVAILABLE' } as const;
+    if (attempt > 2) return served.assistantChangeTurn(operation);
     assert.ok(operation.operation === 'enqueue');
     sent.push(operation);
     throw new TypeError('lost request');
@@ -223,8 +224,7 @@ it('refuses the message sent after its files were read again when the earlier on
   const send = { revision: controller.displayedRevision(), spreadsheets: [], checked: {} };
   try {
     await assert.rejects(() => controller.enqueue('File this', 'ask', [], { ...send, attachmentsLeftOut: true }), { message: ASSISTANT_UNKNOWN_NOTICE });
-    lost = false;
-    await assert.rejects(() => controller.enqueue('File this', 'ask', [], { ...send, attachmentsLeftOut: true, filesRecalled: true }), AssistantFilesRecalled);
+    await assert.rejects(() => controller.enqueue('File this', 'ask', [], send), { code: 'ASSISTANT_ATTACHMENT_UNAVAILABLE' });
     assert.equal(sent.length, 1);
     const earlier = sent[0];
     assert.ok(earlier);

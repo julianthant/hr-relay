@@ -10,6 +10,7 @@ import {
 } from './composer-model.js';
 import { readAssistantAttachment, type AssistantPorts, type UnsentFile } from './assistant-panel-model.js';
 import { useAssistantModelChoice } from './assistant-approval-model.js';
+import { FILE_MISSING } from './assistant-file-model.js';
 import { FileTile } from './assistant-thread.js';
 import type { QueueEdit } from './assistant-queue-edit-model.js';
 import './composer-input.css';
@@ -46,7 +47,7 @@ export function CapturedRows() {
 
 type ComposerDraftControls = { port?: ComposerDraftPort; initialText?: string; initialApproval?: AssistantApprovalMode; onEdit?: (value: string) => void };
 type ComposerModelControls = { loading?: boolean; preference?: AssistantModelPreferenceView['preference']; accountNoticeShown?: boolean };
-type ComposerSubmitControls = { onStop?: () => void; sending?: boolean; sendDisabled?: boolean; settlementKey?: string; awaitsReply?: (text: string) => boolean; unsentFile?: UnsentFile | undefined };
+type ComposerSubmitControls = { onStop?: () => void; sending?: boolean; sendDisabled?: boolean; unsentFile?: UnsentFile | undefined };
 const NO_DRAFT: ComposerDraftControls = {};
 const NO_MODEL: ComposerModelControls = {};
 const NO_SUBMISSION: ComposerSubmitControls = {};
@@ -93,13 +94,12 @@ type QueuedEditorProps = {
   edit: QueueEdit; disabled: boolean; children: ReactNode;
   onEdit: (text: string) => void; onSend: ComposerSend; onCancel: () => void;
 };
-const settlesAtOnce = () => false;
 const leftQueue = (files: readonly string[]) => files.length === 0
   ? 'Original already left the queue.'
   : `Original already left the queue. ${files.join(', ')} ${files.length === 1 ? 'is' : 'are'} not attached.`;
 
 export function QueuedMessageEditor({ edit: { item, queued, initialText, conflict }, disabled, onEdit, onSend, onCancel, children }: QueuedEditorProps) {
-  const composer = useComposer({ onSend, initialText, awaitsReply: settlesAtOnce });
+  const composer = useComposer({ onSend, initialText });
   const empty = !composer.text.trim();
   const send = () => { if (!disabled && !empty) void composer.send(); };
   return <div className="hub-composer-wrap" onKeyDown={event => {
@@ -129,7 +129,8 @@ function AttachedFiles({ composer: { files, setFiles }, attachments: { pending, 
 }) {
   if (files.length + pending.length === 0) return null;
   return <ul className="hub-files" aria-label="Attached files">
-    {files.map(({ id, name, preview, stage }) => <FileTile key={id} name={name} preview={preview} disabled={sending} problem={unsentFile?.id === id ? unsentFile.words : undefined}
+    {files.map(({ id, name, preview, stage, missing }) => <FileTile key={id} name={name} preview={preview} disabled={sending}
+      problem={missing ? FILE_MISSING : unsentFile?.id === id ? unsentFile.words : undefined}
       note={stage?.state === 'spreadsheet' ? 'Added to Spreadsheets only' : undefined} onRemove={() => setFiles(current => current.filter(file => file.id !== id))} />)}
     {pending.map(({ id, source, problem }) => <FileTile key={id} name={source.name} reading={problem === undefined} problem={problem?.words}
       onRetry={problem?.retry ? () => { void attach(source, id); } : undefined} onRemove={problem && (() => drop(id))} />)}
@@ -139,15 +140,16 @@ function AttachedFiles({ composer: { files, setFiles }, attachments: { pending, 
 export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, children,
   draft: { port, initialText = '', initialApproval, onEdit } = NO_DRAFT, model: { loading: modelLoading, preference: modelPreference, accountNoticeShown } = NO_MODEL,
   submission = NO_SUBMISSION }: ComposerInputProps) {
-  const { onStop, sendDisabled, settlementKey, awaitsReply } = submission;
+  const { onStop, sendDisabled } = submission;
   const fullAccessAllowed = useFullAccessAllowed();
-  const composer = useComposer({ onSend, initialText, initialApproval, draft: port, settlementKey, awaitsReply, fullAccessAllowed });
+  const composer = useComposer({ onSend, initialText, initialApproval, draft: port, fullAccessAllowed });
   const { text, fileInput, approvalMode } = composer;
   const choice = useAssistantModelChoice();
   const [picked, setPicked] = usePickedModel(modelPreference);
   const attachments = useAttachments(composer, onAttachFile ?? readAssistantAttachment), { attaching, attach, dropFailed } = attachments;
   const empty = !text.trim(), stop = onStop !== undefined && empty;
-  const blocked = disabled || submission.sending || sendDisabled || attaching || picked !== undefined;
+  const missing = composer.files.some(file => file.missing);
+  const blocked = disabled || submission.sending || sendDisabled || attaching || picked !== undefined || missing;
   const send = () => {
     if (blocked || empty) return;
     void composer.send(dropFailed);

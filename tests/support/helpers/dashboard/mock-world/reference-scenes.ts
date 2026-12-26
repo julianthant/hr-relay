@@ -27,15 +27,13 @@ for (const viewport of MOCK_VIEWPORTS) {
           await gotoAppState(page, server().baseUrl, state.route);
 
           if (
-            state.route.intake !== undefined
-            || state.route.explore !== undefined
+            state.route.explore !== undefined
             || state.route.archive !== undefined
             || state.route.activity !== undefined
             || state.route.settings !== undefined
           ) await dismissWorkflowWindow(page);
           await assertThemeApplied(page, theme satisfies MockTheme);
           await page.waitForTimeout(120);
-
 
           await assertShellGeometry(page, `${state.id} @ ${viewport.name} ${theme.name}`);
 

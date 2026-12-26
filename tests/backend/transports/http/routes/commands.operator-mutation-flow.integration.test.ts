@@ -6,10 +6,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach,describe,it } from "vitest";
 import { deriveBulkChildCommandId } from "../../../../../src/backend/runs/commands/command-service.js";
-import type { IntakeService } from "../../../../../src/backend/runs/commands/intake-service.js";
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
 import { SETTINGS_SCHEMA_HASH,deriveSettingsPatchFingerprint } from "../../../../../src/models/config/settings.js";
-import { UNWIRED_INTAKE_SERVICE } from "../../../../support/fixtures/intake-kernel-seams.js";
 import { UUID_4 } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { DAY } from "../../../../support/helpers/backend/dashboard-harness.js";
 
@@ -73,21 +71,19 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
   });
 
   it("serializes concurrent acceptance of one command id around the server clock", async () => {
-    let firstPrepareReached: (() => void) | undefined;
-    const firstPrepare = new Promise<void>((resolve) => {
-      firstPrepareReached = resolve;
+    let firstSubmitReached: (() => void) | undefined;
+    const firstSubmit = new Promise<void>((resolve) => {
+      firstSubmitReached = resolve;
     });
-    let prepares = 0;
-    const intake: IntakeService = {
-      ...UNWIRED_INTAKE_SERVICE,
-      async prepare(): Promise<void> {
-        prepares += 1;
-        if (prepares !== 1) return;
-        firstPrepareReached?.();
+    let submissions = 0;
+    const h = await harness({
+      async beforeSubmit(): Promise<void> {
+        submissions += 1;
+        if (submissions !== 1) return;
+        firstSubmitReached?.();
         await new Promise<void>((resolve) => setImmediate(resolve));
       },
-    };
-    const h = await harness({ intake });
+    });
     const commandId = "9e8d7c6b-5a49-4382-9170-2f3e4d5c6b75";
     const acceptedAt = h.clock.now().toISOString();
     const patch = { "browser.headless": { set: false } } as const;
@@ -111,7 +107,7 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
       body: JSON.stringify(command),
     });
     const first = request();
-    await firstPrepare;
+    await firstSubmit;
     h.clock.advanceWall(1_000);
 
     const responses = await Promise.all([first, request()]);
@@ -489,7 +485,6 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     assert.equal((concurrentNew[0].payload.results as Record<string, unknown>[])[0].replayed, false);
     assert.equal((concurrentNew[1].payload.results as Record<string, unknown>[])[0].replayed, true);
 
-
     const runE = await startRun("10873702", "1a000000-0000-4000-8000-000000000006");
     const runF = await startRun("10873703", "1a000000-0000-4000-8000-000000000007");
     const failureBody = { ...envelope, commandId: "1a000000-0000-4000-8000-00000000000e", bulkCommandId: "1a000000-0000-4000-8000-00000000000e", targets: [runD, runE, runF].map((runId) => ({ runId, expectedVersion: versionOf(runId) })) };
@@ -580,7 +575,6 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     assert.deepEqual(fault.failures, [children[1], children[1]]);
     assert.deepEqual(failureBody.targets.map(({ runId }) => versionOf(runId)), failureBody.targets.map(({ expectedVersion }) => expectedVersion + 1));
   });
-
 
 });
 

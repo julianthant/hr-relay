@@ -114,7 +114,7 @@ export function historyApi(store: HistoryStore) {
     retain: (id: string, state: AssistantState) => saveDraft(store, id, state.draft, conversations.get(id)?.composer ?? ''),
     draft: (id: string) => ({
       read: () => conversations.get(id)?.composer ?? '',
-      retain: (text: string) => saveDraft(store, id, conversations.get(id)?.draft ?? '', text),
+      retain: (text: string, settled = false) => saveDraft(store, id, settled ? conversations.get(id)?.draft ?? '' : text, text),
     }),
     unsaved: () => flagUnsaved(store),
   };

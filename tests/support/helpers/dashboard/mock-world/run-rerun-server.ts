@@ -98,7 +98,7 @@ function launchDashboard(h: LaunchHarness, catalog: FrontendBootstrapWire | unde
     workflows: catalog?.workflows ?? [{ id: h.descriptor.id, code: h.descriptor.code, label: h.descriptor.label, icon: h.descriptor.icon, categoryId: h.descriptor.category,
       descriptorFingerprint: h.descriptor.contractFingerprint, availability: { state: "available" }, role: h.workflow.role,
       start: { readiness: { scope: "workbook-sources", state: "ready" }, enqueue: h.workflow.enqueue, version: h.workflow.version, steps: h.workflow.steps,
-        inputRun: h.descriptor.surfaces.inputRun, spreadsheetIntake: false, requiredWorkbookFields: [...h.descriptor.requiredWorkbookFields] } }],
+        inputRun: h.descriptor.surfaces.inputRun, requiredWorkbookFields: [...h.descriptor.requiredWorkbookFields] } }],
   });
   const fixtures = createFixtureBff({ profile: { bootstrap, descriptorHash, day: snapshot() } });
   return { stateRoot, day, descriptorHash, projection, snapshot, fixtures };

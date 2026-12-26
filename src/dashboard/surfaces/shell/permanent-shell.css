@@ -36,22 +36,18 @@
 .workflow-rail h3 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0 8px 6px; color: var(--ds-fg-muted); font-size: 14px; font-weight: 400; }
 .workflow-rail button { display: flex; width: 100%; height: 32px; align-items: center; gap: 8px; padding: 0 8px 0 30px; border: 0; border-radius: 10px; color: var(--ds-sidebar-fg); font-size: var(--ds-text-ui); font-weight: 400; text-align: left; cursor: pointer; }
 .workflow-rail button:hover { background: var(--ds-surface-3); }
-.workflow-rail button[aria-current="page"] { background: var(--ds-surface-selected); }
-.workflow-rail-initials { display: inline-flex; width: 20px; flex-shrink: 0; justify-content: center; font-size: 11px; font-weight: 600; letter-spacing: 0; line-height: 1; }
+.workflow-rail button[aria-current="page"] { position: relative; background: var(--ds-surface-selected); }
+.workflow-rail button[aria-current="page"]::before { content: ""; position: absolute; left: 0; width: 3px; height: 14px; border-radius: 2px; background: var(--ds-accent); }
 
-.dashboard-shell:not([data-settings-takeover="true"]):has(.workspace-rail[data-collapsed]) { --shell-rail-width: 56px; }
+.dashboard-shell:not([data-settings-takeover="true"]):has(.workspace-rail[data-collapsed]) { --shell-rail-width: 0px; }
+.workspace-rail[data-collapsed] { width: var(--ds-w-queue-column); height: 56px; left: var(--ds-space-cozy); flex-direction: row; justify-content: space-between; align-items: center; background: transparent; border: 0; }
+.workspace-rail[data-collapsed] :is(h2, .workspace-rail-body) { display: none; }
+.workspace-rail[data-collapsed] .workspace-rail-header { height: 100%; padding: 0; background: transparent; }
+.workspace-rail[data-collapsed] .workspace-rail-footer { padding: 0; }
+.workspace-rail[data-collapsed] .workspace-rail-icons { padding: 0; margin: 0; border: 0; gap: 8px; }
+.workspace-rail[data-collapsed] ~ main > :first-child:not(.dashboard-panel-columns):not(:has(.dashboard-panel-columns)) { margin-top: 56px; }
+.workspace-rail[data-collapsed] ~ main > :first-child .dashboard-queue-column { margin-top: calc(56px - var(--ds-space-cozy)); }
 .workspace-rail-actions { display: flex; flex-shrink: 0; align-items: center; gap: var(--ds-space-base); }
-.workspace-rail[data-collapsed] .workspace-rail-header { height: auto; flex-direction: column; justify-content: flex-start; gap: 4px; padding: 16px 0 8px; }
-.workspace-rail[data-collapsed] .workspace-rail-header h2 { display: none; }
-.workspace-rail[data-collapsed] .workspace-rail-actions { flex-direction: column; gap: 4px; }
-.workflow-rail[data-collapsed] { padding: 8px 0 16px; align-items: center; }
-.workflow-rail[data-collapsed] .workflow-rail-groups { gap: 18px; align-items: center; width: 100%; padding: 6px 0 0; overflow-x: visible; }
-.workflow-rail[data-collapsed] .workflow-rail-group { gap: 0; align-items: center; }
-.workflow-rail[data-collapsed] li + li { margin-top: 4px; }
-.workflow-rail[data-collapsed] button { position: relative; background: color-mix(in srgb, var(--ds-fg) 5%, transparent); width: 28px; height: 28px; justify-content: center; gap: 0; padding: 0; border-radius: 8px; color: var(--ui-secondary); }
-.workflow-rail[data-collapsed] button:hover { background: var(--ds-surface-3); color: var(--ui-primary); }
-.workflow-rail[data-collapsed] button[aria-current="page"] { color: var(--ui-primary); }
-.workflow-rail[data-collapsed] button[aria-current="page"]::before { content: ""; position: absolute; left: -9px; width: 3px; height: 14px; border-radius: 2px; background: var(--ds-accent); }
 
 .dashboard-panel-columns { display: grid; height: 100%; min-height: 0; grid-template-columns: var(--ds-w-queue-column) minmax(0,1fr); gap: var(--ds-space-cozy); padding: var(--ds-space-cozy); background: var(--ui-canvas); }
 .dashboard-queue-column, .dashboard-log-column { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -86,13 +82,10 @@
 .workspace-rail-icon-group { display: flex; align-items: center; gap: 4px; }
 .workspace-rail-icons button { width: 26px; height: 26px; min-width: 26px; border-radius: 8px; }
 .workspace-rail-icons button svg { width: 15px; height: 15px; }
-.workspace-rail[data-collapsed] .workspace-rail-icons { flex-direction: column; gap: 4px; }
-.workspace-rail[data-collapsed] .workspace-rail-icon-group { flex-direction: column; gap: 4px; }
 .workflow-rail-item { position: relative; }
 .workflow-rail .workflow-rail-start { position: absolute; top: 50%; right: 4px; display: inline-flex; width: 24px; height: 24px; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ui-primary); opacity: 0; transform: translateY(-50%); cursor: pointer; }
 .workflow-rail-item:hover .workflow-rail-start, .workflow-rail .workflow-rail-item:has(:focus-visible) .workflow-rail-start { opacity: 1; }
 .workflow-rail .workflow-rail-start:hover { background: var(--ds-surface-3); }
-.workflow-rail[data-collapsed] .workflow-rail .workflow-rail-start { display: none; }
 
 .queue-header { display: flex; flex-shrink: 0; align-items: center; gap: 8px; height: 44px; margin-top: -1px; padding: 0 12px 0 16px; }
 .queue-header-title { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 500; }
@@ -100,6 +93,8 @@
 .queue-header-actions { display: flex; flex-shrink: 0; margin-left: auto; align-items: center; gap: 6px; }
 .queue-header-actions button > svg, .queue-header-actions button span > svg { width: 16px; height: 16px; }
 .queue-header-actions button { width: 28px; height: 28px; background: transparent; box-shadow: none; }
+.queue-header-actions[data-filtered] { min-width: 140px; justify-content: flex-end; }
+.queue-header-actions .queue-decisions { width: auto; padding: 0 2px; border-radius: 6px; color: var(--ui-secondary); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .queue-header-actions button:hover, .queue-header-actions button[data-popup-open], .queue-header-actions button[aria-expanded="true"] { background: var(--ui-hover); }
 .queue-options-badge { position: absolute; top: -7px; right: -8px; display: inline-flex; min-width: 14px; height: 14px; align-items: center; justify-content: center; padding: 0 4px; border-radius: 9999px; background: var(--ds-switch-on); color: var(--ds-on-signal); font-size: 10px; font-weight: 600; line-height: 1; }
 .queue-row-end { display: inline-flex; flex-shrink: 0; min-width: 52px; justify-content: flex-end; }

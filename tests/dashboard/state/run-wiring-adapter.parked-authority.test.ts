@@ -15,9 +15,7 @@ import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fix
 import { UcpathReadTransactionFindings } from "../../../src/models/systems/ucpath/read-transaction-findings.js";
 import { authorityHarness } from "../../support/helpers/dashboard/run-wiring-harness.js";
 import { RUN, AT, NOTE, selectionAt, detailAt, native, logs } from "../../support/fixtures/dashboard/run-wiring-authority-fixtures.js";
-
 const harness = authorityHarness(RUN, AT);
-
 function withParkedDecision(write: ReturnType<typeof ParkedWriteDetailWireSchema.parse>) {
   return ParkedWriteDetailWireSchema.parse({ ...write, decision: parkedWriteDecision({ taskId: write.taskId, parkedCode: write.parkedCode, readBack: false, acceptsTransactionId: write.acceptsTransactionId }, write.actions) });
 }
@@ -55,7 +53,6 @@ function parkedClient(selected: LogSelection, sent: DashboardCommandRequest[], o
   } as unknown as DashboardClient;
   return { client, setWrite: (next: typeof write, revision = version) => { write = withParkedDecision(next); version = revision; } };
 }
-
 describe("served parked-write Logs decisions", () => {
   it("withholds execution callbacks for an unavailable workflow even with cached parked choices", async () => {
     const current = selectionAt(3), sent: DashboardCommandRequest[] = [];
@@ -66,10 +63,9 @@ describe("served parked-write Logs decisions", () => {
     await h.render(selected);
     assert.equal(h.state?.state, "loaded");
     assert.equal(h.state?.onDecision, undefined);
-    assert.equal(h.state?.onUcpathDecision, undefined);
+    assert.equal(Object.hasOwn(h.state ?? {}, "onUcpathDecision"), false);
     assert.deepEqual(sent, []);
   });
-
   function findingsWrite() {
     const write = parkedAt();
     const recheck = write.actions.find(action => action.kind === "command" && action.command === "recheck-write");
@@ -80,33 +76,42 @@ describe("served parked-write Logs decisions", () => {
       writeIntentId: write.writeIntentId, intentVersion: 2, intentGeneration: write.generation,
       writeAttemptId: recheck.writeTarget.writeAttemptId, bindingProofDigest: recheck.writeTarget.bindingProofDigest,
       occurrenceKeyDigest: recheck.writeTarget.occurrenceKeyDigest });
-    return ParkedWriteDetailWireSchema.parse({ ...write, taskId: "ucpath/create-termination", check: { state: "available", target },
+    return withParkedDecision(ParkedWriteDetailWireSchema.parse({ ...write, taskId: "ucpath/create-termination", check: { state: "available", target },
       actions: [...write.actions, { ...recheck, key: "check-parked-write", command: "check-parked-write", checkTarget: target }],
       ucpathFindings: { state: "found", findings: UcpathReadTransactionFindings.example,
-        selectorVerification: "pending-live-verification", authoritative: false, matches: [] } });
+        selectorVerification: "pending-live-verification", authoritative: false, matches: [] } }));
   }
-
+  function checkOf(write: ReturnType<typeof findingsWrite>) {
+    const check = write.decision?.options.find(option => option.id === "check-again");
+    assert.ok(check);
+    return check;
+  }
   it("projects retained findings at the exact parked Logs step", async () => {
     const selected = selectionAt(3), write = findingsWrite();
     const fixture = parkedClient(selected, [], { write });
     const snapshot = await readRunLogs(fixture.client, selected, new AbortController().signal);
     const projection = projectRunLogs(snapshot, fixture.client);
     assert.ok(projection.steps.some(step => step.id === write.writeIntentId));
-    assert.deepEqual(projection.ucpathFindings, { stepId: write.writeIntentId, attemptLabel: "Attempt 1",
+    const entry = projection.steps.find(step => step.id === write.writeIntentId)?.entries[0];
+    assert.ok(entry?.kind === "decision");
+    assert.equal(entry.decision.attempt, 1);
+    assert.equal(entry.decision.writeKey, `${write.writeIntentId}/${write.generation}/1`);
+    assert.deepEqual(projection.ucpathFindings, { stepId: write.writeIntentId,
       presentation: { state: "found", complete: true, authoritative: false, rows: [] } });
   });
-
   for (const transactionNumber of [undefined, "T123456"]) it(`confirms the findings recheck with its original targets (${transactionNumber})`, async () => {
     const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirmations: (() => void)[] = [];
     const write = findingsWrite(), fixture = parkedClient(selected, sent, { write });
     const h = await harness(fixture.client, (_pending, send) => confirmations.push(send)); await h.render(selected);
-    await act(async () => h.state?.onUcpathDecision?.({ kind: "check-again", ...(transactionNumber === undefined ? {} : { transactionNumber }) }));
+    const option = transactionNumber === undefined ? checkOf(write) : savedOf(write);
+    await act(async () => h.state?.onDecision?.(write.writeIntentId, option, transactionNumber === undefined ? {} : { text: ` ${transactionNumber} ` }));
     assert.equal(sent.length, 0); assert.equal(confirmations.length, 1);
     await act(async () => confirmations[0]());
     assert.equal(sent.length, 1);
     const request = sent[0];
     if (transactionNumber === undefined) {
       assert.ok(request.family === "worker-browser" && request.type === "check-parked-write");
+      assert.equal(Object.hasOwn(request, "payload"), false);
       assert.ok(write.check?.state === "available"); assert.deepEqual(request.target, write.check.target);
       return;
     }
@@ -117,29 +122,48 @@ describe("served parked-write Logs decisions", () => {
     assert.deepEqual(request.target, { runId: RUN, expectedVersion: 3, ...target });
     assert.deepEqual(request.payload, { occurrenceKeyDigest, choice: "saved", ...(transactionNumber === undefined ? {} : { transactionId: transactionNumber }) });
   });
-
   it("refuses findings submitted/absent decisions and invalid typed IDs while selector authority is pending", async () => {
     const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirmations: (() => void)[] = [];
     const h = await harness(parkedClient(selected, sent, { write: findingsWrite() }).client, (_pending, send) => confirmations.push(send));
     await h.render(selected);
-    await act(async () => h.state?.onUcpathDecision?.({ kind: "submitted", transactionNumber: "T123456" }));
-    await act(async () => h.state?.onUcpathDecision?.({ kind: "not-submitted" }));
-    await act(async () => h.state?.onUcpathDecision?.({ kind: "check-again", transactionNumber: "invalid" }));
+    const write = findingsWrite(), saved = savedOf(write);
+    await act(async () => h.state?.onDecision?.(write.writeIntentId, { ...saved, id: "submitted" }, SAVED));
+    await act(async () => h.state?.onDecision?.(write.writeIntentId, { ...saved, id: "not-submitted" }, {}));
+    await act(async () => h.state?.onDecision?.(write.writeIntentId, saved, { text: "invalid" }));
     assert.equal(confirmations.length, 0); assert.equal(sent.length, 0);
   });
-
-  it("disables table commands without an admitted idle-worker check", async () => {
-    const selected = selectionAt(3), write = findingsWrite();
-    const unavailable = ParkedWriteDetailWireSchema.parse({ ...write, check: { state: "unavailable", code: "PARKED_CHECK_UNAVAILABLE" },
+  function withoutIdleWorker(write: ReturnType<typeof findingsWrite>) {
+    return withParkedDecision({ ...write, check: { state: "unavailable", code: "PARKED_CHECK_UNAVAILABLE" },
       actions: write.actions.filter(action => action.kind !== "command" || action.command !== "check-parked-write") });
-    const h = await harness(parkedClient(selected, [], { write: unavailable }).client); await h.render(selected);
-    assert.equal(h.state?.onUcpathDecision, undefined);
+  }
+  it("disables table commands without an admitted idle-worker check", async () => {
+    const selected = selectionAt(3), write = findingsWrite(), sent: DashboardCommandRequest[] = [];
+    const h = await harness(parkedClient(selected, sent, { write: withoutIdleWorker(write) }).client, () => assert.fail("no check offered"));
+    await h.render(selected);
+    await act(async () => h.state?.onDecision?.(write.writeIntentId, checkOf(write), {}));
+    assert.deepEqual(sent, []);
+    assert.equal(Object.hasOwn(h.state ?? {}, "onUcpathDecision"), false);
   });
-
-  it("refuses a held confirmation after its worker lifetime changes", async () => {
+  async function heldQuestion() {
     const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirmations: (() => void)[] = [], write = findingsWrite();
     const fixture = parkedClient(selected, sent, { write }), h = await harness(fixture.client, (_pending, send) => confirmations.push(send));
-    await h.render(selected); await act(async () => h.state?.onUcpathDecision?.({ kind: "check-again" }));
+    await h.render(selected);
+    return { sent, confirmations, write, fixture, h };
+  }
+  it("drops a held number after a new check at the same write version", async () => {
+    const { sent, confirmations, write, fixture, h } = await heldQuestion();
+    await act(async () => h.state?.onDecision?.(write.writeIntentId, savedOf(write), SAVED));
+    assert.ok(write.check?.state === "available");
+    fixture.setWrite(ParkedWriteDetailWireSchema.parse({ ...write, lastCheck: { commandId: NOTE, requestedBy: "local-operator", target: write.check.target,
+      observedAt: AT, held: true, evidenceDigest: "a".repeat(64), ...unseen("unknown", "PARKED_CHECK_UNKNOWN") } }));
+    await h.serve();
+    await h.render(selectionAt(3));
+    await act(async () => confirmations[0]());
+    assert.deepEqual(sent, []);
+  });
+  it("refuses a held confirmation after its worker lifetime changes", async () => {
+    const { sent, confirmations, write, fixture, h } = await heldQuestion();
+    await act(async () => h.state?.onDecision?.(write.writeIntentId, checkOf(write), {}));
     assert.ok(write.check?.state === "available");
     const target = { ...write.check.target, lifetimeId: "bbbbbbbb-0002-4000-8000-000200000000" };
     fixture.setWrite(ParkedWriteDetailWireSchema.parse({ ...write, check: { state: "available", target },
@@ -147,24 +171,23 @@ describe("served parked-write Logs decisions", () => {
     await h.serve(); await h.render(selectionAt(3)); await act(async () => confirmations[0]());
     assert.equal(sent.length, 0); assert.equal(h.outcomes.at(-1)?.kind, "refused");
   });
-
   it("allows another held check after a settled result serves a new worker target", async () => {
-    const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirmations: (() => void)[] = [], write = findingsWrite();
-    const fixture = parkedClient(selected, sent, { write }), h = await harness(fixture.client, (_pending, send) => confirmations.push(send));
-    await h.render(selected); await act(async () => h.state?.onUcpathDecision?.({ kind: "check-again" }));
+    const { sent, confirmations, write, fixture, h } = await heldQuestion();
+    await act(async () => h.state?.onDecision?.(write.writeIntentId, checkOf(write), {}));
     await act(async () => confirmations[0]()); assert.equal(h.state?.command?.state, "settled");
     assert.ok(write.check?.state === "available");
     const target = { ...write.check.target, expectedVersion: 3, lifetimeId: "bbbbbbbb-0002-4000-8000-000200000000" };
     fixture.setWrite(ParkedWriteDetailWireSchema.parse({ ...write, check: { state: "available", target },
       actions: write.actions.map(action => action.kind === "command" && action.command === "check-parked-write" ? { ...action, checkTarget: target } : action) }));
-    await h.serve(); await h.render(selectionAt(3)); assert.ok(h.state?.onUcpathDecision);
-    await act(async () => h.state?.onUcpathDecision?.({ kind: "check-again" }));
+    await h.serve();
+    await h.render(selectionAt(3));
+    assert.ok(h.state?.onDecision);
+    await act(async () => h.state?.onDecision?.(write.writeIntentId, checkOf(write), {}));
     assert.equal(confirmations.length, 2); await act(async () => confirmations[1]());
     assert.equal(sent.length, 2); assert.notEqual(sent[0].commandId, sent[1].commandId);
     assert.ok(sent[1].family === "worker-browser" && sent[1].type === "check-parked-write");
     assert.equal(sent[1].target.lifetimeId, "bbbbbbbb-0002-4000-8000-000200000000");
   });
-
   for (const changed of [false, true]) it(`restores an uncertain held check and replays only its original occurrence (${changed})`, async () => {
     const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirmations: (() => void)[] = [], write = findingsWrite();
     let replay = false;
@@ -177,24 +200,23 @@ describe("served parked-write Logs decisions", () => {
         affectedTargets: [{ family: "run", runId: RUN }, { family: "worker-browser", workerId: request.target.workerId }] });
     } });
     const h = await harness(fixture.client, (_pending, send) => confirmations.push(send)); await h.serve(); await h.render(selected);
-    await act(async () => h.state?.onUcpathDecision?.({ kind: "check-again" })); await act(async () => confirmations[0]());
+    await act(async () => h.state?.onDecision?.(write.writeIntentId, checkOf(write), {}));
+    await act(async () => confirmations[0]());
     assert.equal(h.state?.command?.state, "uncertain");
-    fixture.setWrite(ParkedWriteDetailWireSchema.parse({ ...write, generation: changed ? 2 : 1,
-      check: { state: "unavailable", code: "PARKED_CHECK_UNAVAILABLE" },
-      actions: write.actions.filter(action => action.kind !== "command" || action.command !== "check-parked-write")
-        .map(action => action.kind === "command" ? { ...action, writeTarget: { ...action.writeTarget, intentGeneration: changed ? 2 : 1 } } : action) }));
+    const unavailable = withoutIdleWorker(write);
+    fixture.setWrite(ParkedWriteDetailWireSchema.parse({ ...unavailable, generation: changed ? 2 : 1,
+      actions: unavailable.actions.map(action => action.kind === "command" ? { ...action, writeTarget: { ...action.writeTarget, intentGeneration: changed ? 2 : 1 } } : action) }));
     await h.serve(); await h.render(selected, 1); assert.equal(h.state?.command?.state, "uncertain");
     replay = true; await act(async () => h.state?.replay?.());
     assert.equal(sent.length, changed ? 1 : 2);
     if (changed) assert.equal(h.outcomes.at(-1)?.kind, "refused");
     else { assert.deepEqual(sent[1], sent[0]); assert.equal(h.state?.command?.state, "settled"); }
   });
-
   it("refuses the findings confirmation after the original write target changes", async () => {
     const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirmations: (() => void)[] = [];
     const write = findingsWrite(), fixture = parkedClient(selected, sent, { write });
     const h = await harness(fixture.client, (_pending, send) => confirmations.push(send)); await h.render(selected);
-    await act(async () => h.state?.onUcpathDecision?.({ kind: "check-again", transactionNumber: "T123456" }));
+    await act(async () => h.state?.onDecision?.(write.writeIntentId, savedOf(write), SAVED));
     const checkTarget = write.check?.state === "available" ? { ...write.check.target, intentGeneration: 2 } : undefined;
     fixture.setWrite(ParkedWriteDetailWireSchema.parse({ ...write, generation: 2,
       check: { state: "available", target: checkTarget }, actions: write.actions.map(action => action.kind === "command"
@@ -202,11 +224,10 @@ describe("served parked-write Logs decisions", () => {
     await h.serve(); await h.render(selectionAt(3)); await act(async () => confirmations[0]());
     assert.equal(sent.length, 0); assert.equal(h.outcomes.at(-1)?.kind, "refused");
   });
-
   for (const [acceptsId, choice, answer, verb, transactionId] of [
     [true, "saved", { text: " T123456 " }, "recheck-write", "T123456"],
     [true, "not-saved", {}, "resolve-write-absent", undefined],
-    [false, "saved", {}, "recheck-write", undefined],
+    [false, "saved", SAVED, "recheck-write", undefined],
     [false, "not-saved", {}, "resolve-write-absent", undefined],
   ] as const) it(`confirms and dispatches ${verb} (${acceptsId}, ${choice}, ${transactionId})`, async () => {
     const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirmations: { pending: PendingCommand; send: () => void }[] = [];
@@ -232,7 +253,6 @@ describe("served parked-write Logs decisions", () => {
     assert.equal(h.state?.command?.state, "settled"); assert.equal(h.refreshed, 0);
     assert.equal(h.state?.command?.feedback, "Answer sent.");
   });
-
   it("sends nothing for Saved without its transaction number when the system issues one", async () => {
     const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirmations: (() => void)[] = [];
     const write = parkedAt(3, true);
@@ -242,7 +262,6 @@ describe("served parked-write Logs decisions", () => {
     await act(async () => h.state?.onDecision?.(write.writeIntentId, saved, { text: "123456" }));
     assert.equal(confirmations.length, 0); assert.equal(sent.length, 0);
   });
-
   for (const change of ["version", "generation", "intent", "attempt"] as const) it(`refuses confirmation after the parked ${change} changes`, async () => {
     const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirmations: (() => void)[] = [];
     const write = parkedAt(); const fixture = parkedClient(selected, sent);
@@ -258,7 +277,6 @@ describe("served parked-write Logs decisions", () => {
     await act(async () => confirmations[0]());
     assert.equal(sent.length, 0); assert.equal(h.outcomes.at(-1)?.kind, "refused");
   });
-
   for (const { result, facts, toasts } of [
     { result: "rejected", facts: { code: "invalid-state" }, toasts: ["refused", "refused"] },
     { result: "conflict", facts: { currentVersion: 4 }, toasts: ["refused", "conflict"] },
@@ -281,7 +299,6 @@ describe("served parked-write Logs decisions", () => {
     assert.equal(h.state?.command?.state, "refused"); assert.ok(h.state?.command?.feedback); assert.ok(h.state?.onDecision);
     await act(async () => h.state?.onDecision?.(write.writeIntentId, action, SAVED)); assert.equal(confirms.length, 2);
   });
-
   it("keeps a refused answer's sentence in a toast after the run moves on", async () => {
     const selected = selectionAt(3);
     const sent: DashboardCommandRequest[] = [];
@@ -301,7 +318,6 @@ describe("served parked-write Logs decisions", () => {
     assert.equal(h.state?.command, undefined);
     assert.deepEqual(h.outcomes.map(outcome => "feedback" in outcome && outcome.feedback.text), [sentence]);
   });
-
   it.each([
     { check: unseen("unknown", "PARKED_CHECK_UNKNOWN"), says: "Checked. Still unclear." },
     { check: unseen("unavailable", "PARKED_CHECK_UNAVAILABLE"), says: "This held write cannot be checked right now. It stays held." },
@@ -312,14 +328,14 @@ describe("served parked-write Logs decisions", () => {
   ])("says what a finished check found, never that it saved ($check.code)", async ({ check, says }) => {
     const selected = selectionAt(3);
     const confirms: (() => void)[] = [];
-    const h = await harness(parkedClient(selected, [], { write: findingsWrite(), check }).client, (_pending, send) => confirms.push(send));
+    const write = findingsWrite();
+    const h = await harness(parkedClient(selected, [], { write, check }).client, (_pending, send) => confirms.push(send));
     await h.render(selected);
-    await act(async () => h.state?.onUcpathDecision?.({ kind: "check-again" }));
+    await act(async () => h.state?.onDecision?.(write.writeIntentId, checkOf(write), {}));
     await act(async () => confirms[0]());
     assert.equal(h.state?.command?.state, "settled");
     assert.equal(h.state?.command?.feedback, says);
   });
-
   it("restores uncertainty after remount, replays the exact request and settles on matching readback", async () => {
     const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirms: (() => void)[] = [];
     let replay = false;
@@ -337,7 +353,6 @@ describe("served parked-write Logs decisions", () => {
     replay = true; await act(async () => h.state?.replay?.());
     assert.equal(sent.length, 2); assert.deepEqual(sent[1], sent[0]); assert.equal(h.state?.command?.state, "settled"); assert.equal(h.refreshed, 0);
   });
-
   it("retains an uncertain attempt but refuses to replay it after a new intent generation", async () => {
     const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirms: (() => void)[] = [];
     const fixture = parkedClient(selected, sent, { execute: async () => { throw new Error("reply lost"); } });
@@ -350,7 +365,6 @@ describe("served parked-write Logs decisions", () => {
     await act(async () => h.state?.replay?.());
     assert.equal(sent.length, 1); assert.equal(h.state?.command?.state, "uncertain"); assert.equal(h.outcomes.at(-1)?.kind, "refused");
   });
-
   it("offers the next parked decision after an accepted recheck returns with new authority", async () => {
     const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirms: (() => void)[] = [];
     const fixture = parkedClient(selected, sent);
@@ -362,7 +376,6 @@ describe("served parked-write Logs decisions", () => {
     await act(async () => h.state?.onDecision?.(write.writeIntentId, savedOf(parkedAt(4)), SAVED));
     await act(async () => confirms[1]()); assert.equal(sent.length, 2); assert.notEqual(sent[0].commandId, sent[1].commandId);
   });
-
   it("sends nothing without the served confirmation port", async () => {
     const selected = selectionAt(3), sent: DashboardCommandRequest[] = [];
     const h = await harness(parkedClient(selected, sent).client); await h.render(selected);
@@ -370,7 +383,6 @@ describe("served parked-write Logs decisions", () => {
     assert.equal(sent.length, 0);
   });
 });
-
 describe("a panel that arrives before its day admits", () => {
   it("offers no parked-write answer or UCPath check until the day is admitted", async () => {
     const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirmations: (() => void)[] = [];
@@ -378,7 +390,8 @@ describe("a panel that arrives before its day admits", () => {
     const h = await harness(parkedClient(selected, sent, { write }).client, (_pending, send) => confirmations.push(send));
     h.day = { state: "loading" }; await h.render(selected);
     assert.equal(h.state?.state, "loaded");
-    assert.equal(h.state?.onDecision, undefined); assert.equal(h.state?.onUcpathDecision, undefined);
+    assert.equal(h.state?.onDecision, undefined);
+    assert.equal(Object.hasOwn(h.state ?? {}, "onUcpathDecision"), false);
     h.day = { state: "loaded", value: FIXTURE_DAY_WIRE }; await h.render(selected);
     assert.ok(h.state?.onDecision);
     await act(async () => h.state?.onDecision?.(write.writeIntentId, write.decision!.options.find(({ id }) => id === "not-saved")!, {}));

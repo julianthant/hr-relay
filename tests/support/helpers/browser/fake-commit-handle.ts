@@ -5,9 +5,21 @@ export async function waitForFixturePageClose(event: "close", options: { signal:
   await once(new EventTarget(), event, { signal });
 }
 
-// Fake pages use synchronous trusted input. The headless integration tests exercise Chromium's input queue.
+type CommitClick = Pick<Event, "isTrusted" | "preventDefault" | "stopImmediatePropagation"> & { composedPath(): unknown[] };
+
 export function fakeCommitHandle(click: () => Promise<void>) {
-  const view = Object.assign(new EventTarget(), { setTimeout, clearTimeout });
+  const events = new EventTarget();
+  const view = {
+    setTimeout, clearTimeout,
+    addEventListener(type: string, listen: (event: CommitClick) => void, options: AddEventListenerOptions) {
+      events.addEventListener(type, event => listen({
+        isTrusted: true,
+        composedPath: () => [element, view],
+        preventDefault: () => event.preventDefault(),
+        stopImmediatePropagation: () => event.stopImmediatePropagation(),
+      }), options);
+    },
+  };
   const element = { ownerDocument: { defaultView: view } };
   return {
     evaluate: async <T>(read: (node: typeof element) => T) => read(element),
@@ -18,11 +30,7 @@ export function fakeCommitHandle(click: () => Promise<void>) {
     async click({ signal }: { signal: AbortSignal }) {
       signal.throwIfAborted();
       const event = new Event("click", { cancelable: true });
-      Object.defineProperties(event, {
-        isTrusted: { value: true },
-        composedPath: { value: () => [element, view] },
-      });
-      if (view.dispatchEvent(event)) await click();
+      if (events.dispatchEvent(event)) await click();
     },
     dispose: async () => {},
   };

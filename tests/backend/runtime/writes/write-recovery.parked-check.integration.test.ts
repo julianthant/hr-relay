@@ -41,7 +41,7 @@ import type { RunBrowserScreenshotCapture } from "../../../../src/workflow-kit/d
 import type { BrowserSessionId } from "../../../../src/rules/identity/ids.js";
 import type { Clock } from "../../../../src/rules/time/clock.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+
 import { UUID_1, UUID_2, UUID_5, UUID_6, UUID_7, UUID_8 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import {
   WRITE_FIXTURE_NOW, WRITE_FIXTURE_FINGERPRINT, WRITE_FIXTURE_OBSERVATION, WRITE_FIXTURE_STAGED_STATE,
@@ -330,7 +330,7 @@ describe("held-only parked write checks", () => {
       authorityInstallationId: identity.installationId, authorityProfileId: identity.profileId, workflowSources: { separations: "served" },
       configIdentity: { configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId },
       descriptors: { resolve: id => id === descriptor.id ? descriptor : undefined },
-      intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+
       writeResolution: { recheck: unused, resolveAbsent: unused },
       workerRuntime: { pool: { admit: async () => undefined,
         assertMember: member => { assert.deepEqual(member, { workerId, lifetimeId: UUID_1, expectedVersion: 1 }); return "running"; },

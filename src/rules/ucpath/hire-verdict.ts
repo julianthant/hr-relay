@@ -1,9 +1,10 @@
 import { UcpathHireQuerySchema, UcpathHireScanSchema, UcpathHireVerdictSchema, UcpathHireProofSchema, ucpathHireKey, ucpathHireSearchDigest,
   type UcpathHireQuery, type UcpathHireFinding, type UcpathHireScan } from "../../models/ui/ucpath-hire.js";
+import { UNREVIEWED_TRANSACTION } from "../../models/task/competing-write.js";
+import { normalizedHireName as name, otherHireTransactions } from "./hire-person.js";
 import { deriveIdempotencyKeyDigest } from "../write-safety/write-safety.js";
 import { redactedEvidenceId } from "../redaction/redaction.js";
 
-const name = (value: string) => value.trim().replace(/\s+/gu, " ").toLowerCase();
 export function ucpathHireVerdict(raw: UcpathHireQuery, read: UcpathHireScan) {
   const input = UcpathHireQuerySchema.parse({ mode: raw.mode, employee: raw.employee, expectedName: raw.expectedName, emplId: raw.emplId }), scan = UcpathHireScanSchema.parse(read);
   const key = ucpathHireKey(input), queryDigest = scan.queryDigest;
@@ -16,6 +17,8 @@ export function ucpathHireVerdict(raw: UcpathHireQuery, read: UcpathHireScan) {
   if (rows.length > 1) return UcpathHireVerdictSchema.parse({ state: "ambiguous", matches: rows.length, observedAt: scan.observedAt, queryDigest,
     evidence: rows.map(row => `observation:${redactedEvidenceId("ucpath-hire-match", [row.transactionId, scan.observedAt])}`) });
   const row = rows[0];
+  if (row === undefined && otherHireTransactions(input, input.emplId === null ? [] : [input.emplId], scan)
+    .some(other => raw.reviewedTransactionIds?.includes(other.transactionId) !== true)) return unknown(UNREVIEWED_TRANSACTION);
   if (row === undefined) return UcpathHireVerdictSchema.parse({ state: "absent", evidence: {
     idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", key), source: "ucpath.hire.transactions", sourceState: "ucpath.hire.transactions-read",
     observedAt: scan.observedAt, queryDigest, evidenceRef: `observation:${redactedEvidenceId("ucpath-hire-absence", [key, scan.observedAt])}`,

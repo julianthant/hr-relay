@@ -2,12 +2,14 @@ import "../../../storage/sqlite/dashboard-background-read-worker.js";
 import { runReadLaneWorker } from "../../../storage/sqlite/dashboard-read-lane-worker.js";
 import { registerRunView } from "../../../storage/sqlite/read-model/run-views.js";
 
-registerRunView(async () => {
+async function loadRunDetail() {
   const detail = await import("./run-detail.js");
   const { cancelledAnswerAudit } = await import("../../../runs/commands/command-kernel.js");
   detail.bindCancelledAnswerAudit(cancelledAnswerAudit);
-  return detail.createRunDetailView;
-});
+  return detail;
+}
+
+registerRunView(async () => (await loadRunDetail()).createRunDetailView);
 
 const taskRegistry = new URL("../../registries/task-registry.js", import.meta.url).href;
 const navigation = new Map<string, () => Promise<unknown>>([
@@ -17,7 +19,7 @@ const navigation = new Map<string, () => Promise<unknown>>([
 const activityModule = import.meta.resolve("./activity.js");
 navigation.set(activityModule, () => import("./activity.js"));
 navigation.set(import.meta.resolve("./queue.js"), () => import("./queue.js"));
-navigation.set(import.meta.resolve("./run-detail.js"), () => import("./run-detail.js"));
+navigation.set(import.meta.resolve("./run-detail.js"), loadRunDetail);
 navigation.set(import.meta.resolve("./settings.js"), () => import("./settings.js"));
 
 const search = new Map<string, () => Promise<unknown>>([

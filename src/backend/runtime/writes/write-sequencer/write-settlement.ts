@@ -8,7 +8,7 @@ import { TransactionOutcomeSchema } from "../../../../rules/write-safety/write-s
 import { taskImplFingerprint } from "../../../../workflow-kit/fingerprints.js";
 import { lifecycleCommandId, refuseStoppedRun, requireLifecycleApplied } from "../../../runs/lifecycle/run-record-service.js";
 import { transactionCheckpointProvenance } from "../../../runs/provenance/task-provenance.js";
-import { WriteParkedError, type WriteSequencerContext } from "../../execution/run-execution-write.js";
+import { readEarlierSave, WriteParkedError, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { flushSettlementDiagnostics } from "../../execution/settlement-diagnostics.js";
 import type { createTransactionTaskSteps } from "./transaction-task-steps.js";
 import {
@@ -115,7 +115,7 @@ function recordAlreadyPresent(
         );
       }
     }
-    const publication = reusedIntentId === undefined ? undefined : repositories.writeIntents.getPublication(reusedIntentId);
+    const publication = reusedIntentId === undefined ? undefined : readEarlierSave(commitContract.id, () => repositories.writeIntents.getPublication(reusedIntentId));
     if (reusedIntentId !== undefined && publication === undefined) throw new Error(`reused write ${reusedIntentId} has no confirmation publication`);
     repositories.runCheckpoints.insert(buildAlreadyPresentCheckpoint(input, now, publication));
     const current = repositories.runs.get(envelope.runId);

@@ -24,10 +24,10 @@ export type DecisionDeclaration = Readonly<{
 const cancelRun: DeclaredOption = { id: "cancel-run", label: "Cancel run", send: { via: "row-action", command: "cancel" } };
 const annotate = { via: "command", family: "failure-resolution", type: "annotate-failure" } as const;
 export const SAVED_ANSWER_HINT = "Relay checks for a match and records confirmation.";
-export const SAVED_STAYS_PARKED_HINT = "Relay cannot confirm this one. It stays parked.";
+export const SAVED_STAYS_PARKED_HINT = "Saved leaves the save unresolved";
 export const BATCH_STOPPED_HINT = "Files nothing; the batch was stopped.";
 const checkAgain: DeclaredOption = { id: "check-again", label: "Check again", hint: "Files nothing.", send: { via: "action", command: "check-parked-write" } };
-export const MARK_READ_BACK_FAILED: DeclaredOption = { id: "mark-as-failed", label: "Mark as failed", hint: "Ends the run. The save stays unresolved.",
+export const MARK_READ_BACK_FAILED: DeclaredOption = { id: "mark-as-failed", label: "Mark as failed", hint: "Ends the run without resolving the save",
   send: { via: "action", command: "fail-read-back" } };
 const parkedWrite: readonly DeclaredOption[] = [
   checkAgain,
@@ -37,7 +37,8 @@ const parkedWrite: readonly DeclaredOption[] = [
 ];
 export const withdrawnFileAgainLabel = (system: string): string => `Withdrawn in ${system}, file again`;
 
-export type ParkedWriteRecord = Readonly<{ record: string; system: string; act: "Submit" | "Save" | "Import"; check: string; again: string; savedStaysParked?: true;
+export type ParkedWriteRecord = Readonly<{ record: string; system: string; act: "Submit" | "Save" | "Import"; check: string; again: string; savedStaysParked?: true; byHand?: string;
+  context?: string;
   id?: Readonly<{ segment: number; prefix?: string; where: (id: string) => string }> }>;
 export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> = Object.freeze({
   "ucpath/create-termination": { record: "termination", system: "UCPath", act: "Submit", check: "Smart HR Transactions", again: "file it again",
@@ -46,11 +47,14 @@ export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> =
     id: { segment: 1, where: id => `Smart HR Transactions for ${id}` } },
   "ucpath/submit-paypath-work-study": { record: "work-study transaction", system: "UCPath", act: "Submit", savedStaysParked: true, check: "Smart HR Transactions", again: "file it again",
     id: { segment: 1, where: id => `Smart HR Transactions for ${id}` } },
-  "ucpath/create-hire": { record: "hire", system: "UCPath", act: "Submit", check: "Smart HR Transactions", again: "file it again" },
+  "ucpath/create-hire": { record: "hire", system: "UCPath", act: "Submit", check: "Smart HR Transactions", again: "file it again",
+    byHand: "Check both people in UCPath. If they differ, file the intended hire there." },
   "ucpath/save-emergency-contact": { record: "emergency contact", system: "UCPath", act: "Save", check: "the employee's emergency contacts", again: "save it again" },
   "ucpath/save-oath-signature": { record: "Oath Signature date", system: "UCPath", act: "Save", check: "the employee's Oath Signature in Person Profile", again: "save it again" },
   "kuali/save-separation-finalization": { record: "separation document", system: "Kuali", act: "Save", check: "the separation document", again: "save it again",
     id: { segment: 0, prefix: "kuali:", where: id => `document ${id} in Kuali` } },
+  "servicenow/submit-inquiry": { record: "HR inquiry", system: "ServiceNow", act: "Submit", savedStaysParked: true, check: "the saved inquiry and its attached PDF",
+    context: "Check the inquiry and its PDF in ServiceNow", again: "submit it again" },
   "i9/create-profile": { record: "I-9 profile", system: "I-9", act: "Save", check: "the employee's I-9 profile", again: "save it again" },
   "i9/create-remote-record": { record: "remote I-9 record", system: "I-9", act: "Submit", check: "the employee's I-9 records", again: "submit it again" },
   "onbase/upload-import": { record: "document", system: "OnBase", act: "Import", check: "the employee's documents", again: "import it again" },
@@ -58,7 +62,17 @@ export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> =
 
 export const savedRecordSystem = (taskId: string): string => PARKED_WRITE_RECORDS[taskId]?.system ?? "the target system";
 
+export const manualFinish = (taskId: string, reviewSavedHire = false): string => {
+  const system = savedRecordSystem(taskId), saved = PARKED_WRITE_RECORDS[taskId];
+  if (saved?.byHand === undefined) return `Check and finish it in ${system}. Relay cannot save this record again.`;
+  return reviewSavedHire ? "File by hand only if this is a different hire and no earlier save is still open."
+    : `${saved.byHand} If they match, file only a missing hire.`;
+};
+
 export const finishByHand = (system: string): string => `Finish this record in ${system}, then choose ${MARK_READ_BACK_FAILED.label}.`;
+
+export const otherTransactionHoldMessage = (taskId: string): string =>
+  `${savedRecordSystem(taskId)} shows another transaction for this person. Check it, then choose ${MARK_READ_BACK_FAILED.label}.`;
 
 export function notSavedHoldMessage(taskId: string, unproved: "earlier-read" | "earlier-results" | "new-save" | "earlier-save"): string {
   const system = savedRecordSystem(taskId);

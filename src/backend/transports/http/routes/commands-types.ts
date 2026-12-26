@@ -4,7 +4,6 @@ import type { CommandRequest, CommandResult, GateArmAnswerRequest, IdentityGateA
 import type { createWorkerCommandResultQuery } from "../../../runs/queries/worker-command-result.js";
 import type { createResumeCommandResultQuery } from "../../../runs/queries/resume-command-result.js";
 import type { createStartCommandResultQuery } from "../../../runs/queries/start-command-result.js";
-import type { IntakeService } from "../../../runs/commands/intake-service.js";
 
 export interface CommandsRouteDeps {
   readonly clock: import("../../../../rules/time/clock.js").Clock;
@@ -13,7 +12,6 @@ export interface CommandsRouteDeps {
   readonly commandJournal: { get(commandId: string): CommandRequest | undefined };
   readonly bulkCommandAcceptances: BulkCommandAcceptanceAuthority;
   readonly protectedCommandAcceptedAt: (commandId: string) => string | undefined;
-  readonly intake: Pick<IntakeService, "prepare">;
   readonly resolveIdentityGateAnswer: (answer: IdentityGateAnswerRequest, journaled: CommandRequest | undefined) => IdentityGateAnswerResolution;
   readonly resolveSavedWriteAnswer?: (answer: SavedWriteAnswerRequest, journaled: CommandRequest | undefined) => IdentityGateAnswerResolution;
   readonly resolveGateArmAnswer: (answer: GateArmAnswerRequest, journaled: CommandRequest | undefined) => IdentityGateAnswerResolution;

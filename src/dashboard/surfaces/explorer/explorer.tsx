@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { TriangleAlert } from "lucide-react";
+import { TriangleAlert, Workflow } from "lucide-react";
 import { useViewState } from "../../app/navigation/view-route-model.js";
 import type { DashboardClient } from "../../client/index.js";
 import { EmptyState, FailureNotice } from "../../ds/ui.js";
@@ -47,7 +47,7 @@ export function WorkflowExplorer({ catalog, client, startingWorkflow }: { catalo
   if (known?.resource !== resource) setKnown({ resource, workflows: wire, generation: generation + 1 });
   else if (wire !== known.workflows) setKnown({ resource, workflows: wire, generation });
   if (workflowId === undefined) return <ExplorerPage workflows={workflows} onWorkflow={setWorkflowId}>
-    <EmptyState title="No workflows to show" />
+    <EmptyState className="min-h-[calc(100vh-14rem)]" icon={<Workflow aria-hidden />} title="No workflows to show" />
   </ExplorerPage>;
   return <ExplorerPage workflowId={workflowId} workflows={workflows} onWorkflow={setWorkflowId}>
     <ExplorerDefinition id={JSON.stringify([generation, workflowId, version])} read={read} onWorkflow={setWorkflowId} />

@@ -12,7 +12,7 @@ import type { WriteIntentRecord } from "../../../../src/rules/write-safety/write
 import type { Clock } from "../../../../src/rules/time/clock.js";
 import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { testRunService, testRunContinuation } from "../../fixtures/run-lifecycle-fixtures.js";
-import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../../fixtures/intake-kernel-seams.js";
 import { unusedWorkerPool } from "./unused-worker-pool.js";
 
 type OathResolutionTarget = { database: AuthorityDatabase; clock: Clock; parked: RunRecord; descriptor: AnyWorkflowDescriptor;
@@ -28,8 +28,8 @@ export function requestOathResolution(input: OathResolutionTarget, answer: OathA
   const ids = { uuid: randomUUID };
   const kernel = createCommandKernel({
     authority: database, lifecycle: testRunService(database, clock), clock, ids, appVersion: "0.1.0",
-    descriptors, configIdentity: UNSTORED_CONFIG_IDENTITY, intakeParser: UNWIRED_INTAKE_PARSER,
-    intakeProjections: NO_INTAKE_PROJECTIONS, workerRuntime: { pool: unusedWorkerPool() },
+    descriptors, configIdentity: UNSTORED_CONFIG_IDENTITY,
+    workerRuntime: { pool: unusedWorkerPool() },
     writeResolution: createWriteResolutionExecutor({ ids, descriptors, continuation: testRunContinuation(database, clock) }),
   });
   return kernel.execute({ commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,

@@ -2,12 +2,13 @@ import { catalogedError } from '../../../models/failures/cataloged-error.js';
 import type { useAssistantController } from '../assistant/assistant-controller-model.js';
 import { AssistantTurnDeliveryUnknown } from '../assistant/assistant-turn-queue-model.js';
 import { FileNotSent, fileProblem } from './assistant-file-model.js';
+import type { ComposerDraftPort, ComposerResult } from './composer-model.js';
 import type { UnsentFile } from './assistant-panel-model.js';
 
-export type SendProgress = { requested: boolean; dispatched: boolean };
+export type SendProgress = { requested: boolean; result: ComposerResult };
 type SendResult = Readonly<{ failure: unknown; progress: SendProgress; shown: boolean; current: boolean }>;
 type SendNotices = Readonly<{ notSent: (reason?: string) => void; notSentClosed: () => void }>;
-type SendReport = SendNotices & Readonly<{ setError: (sentence: string) => void; setUnsentFile: (file: UnsentFile) => void }>;
+type SendReport = SendNotices & Readonly<{ draft?: ComposerDraftPort; setError: (sentence: string) => void; setUnsentFile: (file: UnsentFile) => void }>;
 
 const SOLVED_BY_SEND: ReadonlySet<string | undefined> = new Set(['ASSISTANT_CONVERSATION_STALE', 'ASSISTANT_ATTACHMENT_UNAVAILABLE']);
 
@@ -31,13 +32,19 @@ export function sendNotices(toast: ReturnType<typeof useAssistantController>['to
   };
 }
 
-export function reportSend({ failure, progress, shown, current }: SendResult, { notSent, notSentClosed, setError, setUnsentFile }: SendReport): void {
-  if (failure instanceof AssistantTurnDeliveryUnknown) {
+export function reportSend({ failure, progress, shown, current }: SendResult, { notSent, notSentClosed, setError, setUnsentFile, draft }: SendReport): void {
+  if (failure instanceof FileNotSent) {
+    const problem = fileProblem(failure);
+    if (problem.missing && draft) {
+      const value = draft.read();
+      const files = value.files.map(file => file.id === failure.fileId ? { ...file, missing: true as const } : file);
+      draft.retain({ ...value, files });
+    } else if (current) setUnsentFile({ id: failure.fileId, ...problem });
+    if (current) notSent();
+    else notSentClosed();
+  } else if (failure instanceof AssistantTurnDeliveryUnknown) {
     if (shown) setError(failureSentence(failure));
   } else if (!current) {
     if (!progress.requested || catalogedError(failure) !== undefined) notSentClosed();
-  } else if (failure instanceof FileNotSent) {
-    setUnsentFile({ id: failure.fileId, ...fileProblem(failure) });
-    notSent();
   } else if (failure !== undefined) notSent(unsentReason(failure));
 }

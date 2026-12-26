@@ -14,7 +14,7 @@ import type { AuthorityRepositories } from "../../../storage/sqlite/authority-re
 import { checkEarlierSaves, type EarlierSaveRepositories } from "../../../storage/sqlite/earlier-save.js";
 import { RunContinuationRefusedError } from "../../../storage/sqlite/run-continuation.js";
 import type { AtomicWriteCommitReport, SequencedWriteCommitStep } from "../../../storage/sqlite/write-commit-contracts.js";
-import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
+import { readEarlierSave, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { MonotonicDeadlineScheduler } from "../../scheduling/deadline-scheduler.js";
 
 export type WriteSequencerRepositories = Omit<AuthorityRepositories, "runs"> & {
@@ -77,8 +77,8 @@ export interface WriteSequencerDependencies {
 }
 
 export function requireEarlierSavesSettled(repositories: EarlierSaveRepositories, { run, node }: Pick<WriteSequencerContext, "run" | "node">): void {
-  const check = checkEarlierSaves(repositories, run);
   const taskId = node.commit.uses.id;
+  const check = readEarlierSave(taskId, () => checkEarlierSaves(repositories, run));
   if (check.state === "unresolved") {
     throw new TaskError(taskId, "EARLIER_SAVE_UNRESOLVED", "An earlier save is still unresolved.", { earlierWriteIntentId: check.save.writeIntentId });
   }

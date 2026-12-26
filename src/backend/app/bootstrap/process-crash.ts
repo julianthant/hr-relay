@@ -106,7 +106,8 @@ function rejectionDetails(error: unknown): { message: string; stack?: string } {
     for (const cause of causes) {
       const hasCode = cause.code !== "INTERNAL_FAILURE" && reportableCode(cause.code);
       const type = errorTypes.has(cause.name) ? cause.name : "Error";
-      const label = hasCode ? cause.code : type;
+      const inventory = cause.name === "ProfileInventoryRefused" && inventoryReasons.has(cause.reason);
+      const label = inventory ? cause.reason : hasCode ? cause.code : type;
       labels.push(label);
       appendFrames(cause.stack, label, frames);
     }

@@ -1,3 +1,5 @@
+import { createServicenowDriver } from "../../systems/servicenow/driver/interpreter.js";
+import { servicenowLoginRecipe, verifyServicenowAuthenticatedApplication } from "../../systems/servicenow/login.js";
 import { createOnbaseDriver } from "../../systems/onbase/driver/interpreter.js";
 import { onbaseLoginRecipe, verifyOnbaseAuthenticatedApplication } from "../../systems/onbase/login.js";
 import { onbaseSession } from "../../systems/onbase/session.js";
@@ -34,8 +36,9 @@ export interface BrowserSystemBinding {
 
 export type BrowserSystemBindings = Readonly<Partial<Record<BrowserSystemId, BrowserSystemBinding>>>;
 
-// Missing system bindings refuse; an unimplemented driver is never a fallback.
 export const BROWSER_SYSTEM_BINDINGS: BrowserSystemBindings = Object.freeze({
+  servicenow: Object.freeze({ system: "servicenow", createDriver: createServicenowDriver,
+    login: servicenowLoginRecipe, verifyAuthenticated: verifyServicenowAuthenticatedApplication }),
   [onbaseSession.system]: Object.freeze({ system: onbaseSession.system, exclusive: onbaseSession.exclusive,
     createDriver: (page: Page, clock: Clock, assertCurrent: () => void): BrowserDriver => createOnbaseDriver(assertCurrent, page, clock),
     login: onbaseLoginRecipe, verifyAuthenticated: verifyOnbaseAuthenticatedApplication,

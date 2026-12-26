@@ -13,6 +13,7 @@ import { MOCK_WORKFLOW_COMPOSITION } from "../../support/helpers/dashboard/mock-
 import {
   APP_BOOTSTRAP_WITH_INPUT,
   appClient,
+  appClientWithHistory,
   createDashboardAppMount,
 } from "../../support/helpers/dashboard/dashboard-app-mount.js";
 
@@ -28,9 +29,9 @@ async function mountTakeover(label: string, children: ReactNode[]): Promise<void
   await mount(createElement(TakeoverFrame, { label, children }));
 }
 
-async function mountDashboard(search: string): Promise<void> {
+async function mountDashboard(search: string, client = appClient()): Promise<void> {
   window.history.replaceState(null, "", `/${search}`);
-  await mountSurface(appClient(), createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION,
+  await mountSurface(client, createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION,
     previewPreferences: createPersonPreferences("preview", NEUTRAL_PERSON_PREFERENCES) }));
   await act(async () => {
     await Promise.resolve();
@@ -211,14 +212,16 @@ describe("the two remaining takeovers use the shared focus boundary (UF-FU-1)", 
 describe("closing a route-backed takeover restores its toolbar door", () => {
   afterEach(dispose);
 
-  it("returns intake focus to Start a run after the route unmounts", async () => {
-    await mountDashboard("?intake=e1f2a3b4-0000-4000-8000-000000000001");
-    await press(buttonNamed("Close"));
+  it("opens Queue directly for a retired intake address", async () => {
+    await mountDashboard("?intake=e1f2a3b4-0000-4000-8000-000000000001", appClientWithHistory());
+    assert.ok(document.querySelector('[aria-label="Spreadsheet intake"]') === null);
 
     const door = document.getElementById(RUN_START_DOOR_ID);
     assert.ok(door instanceof HTMLButtonElement, "the toolbar Start run door is missing");
     assert.equal(door.getAttribute("aria-label"), "Start run");
-    assert.equal(document.activeElement === door, true);
+    assert.ok(document.querySelector(".dashboard-queue-column"));
+    const alert = document.querySelector('[role="alert"]');
+    assert.ok(alert === null, alert?.textContent ?? "Unexpected alert");
     assert.equal(
       [...document.querySelectorAll("button")].find(
         (button) => button.textContent?.trim() === "Import spreadsheet",

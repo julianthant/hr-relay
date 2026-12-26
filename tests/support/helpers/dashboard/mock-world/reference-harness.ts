@@ -53,19 +53,13 @@ get storageServer() { if (storageServer === undefined) throw new Error("storageS
 get seeded() { if (seeded === undefined) throw new Error("seeded was not started for this reference spec"); return seeded; }};
 }
 
-
-// Dismiss the floating panel before interacting with the intake workspace it overlaps.
 export async function dismissWorkflowWindow(page: import("@playwright/test").Page): Promise<void> {
   const viewport = page.viewportSize();
   if (viewport === null) throw new Error("the mock lane always sets a viewport before navigating");
-  // Horizontally centred so it lands in the header's empty middle at every
-  // reference viewport — at 1024 the trailing controls reach x≈900.
   await page.mouse.click(viewport.width / 2, 100);
   await page.waitForTimeout(120);
 }
 
-
-// Dismiss on the queue, where y=100 is a live control; takeover chrome has no queue bands.
 export async function dismissWorkflowWindowOverQueue(page: import("@playwright/test").Page): Promise<void> {
   const filters = page.getByRole("group", { name: "Filter the queue by status" });
   const pressedBefore = await filters.getByRole("button", { pressed: true }).allInnerTexts();
@@ -81,8 +75,6 @@ export async function dismissWorkflowWindowOverQueue(page: import("@playwright/t
   ).toEqual(pressedBefore);
 }
 
-
-/** A page that logged an uncaught error did not render the state under test. */
 export function failOnPageErrors(page: import("@playwright/test").Page): string[] {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));

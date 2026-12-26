@@ -67,7 +67,7 @@ const FACETS = {
     "assertFixedLayoutDatabase", "assertProfileRestoreOwner", "assertStoppedIncompleteProfileInventory",
     "assertStoppedProfile", "assertStoppedRestoreProjection", "fixedLayoutActivation",
     "forStoppedFlatBackup", "forStoppedIncompleteProfileInventory", "forStoppedMaintenance",
-    "readIncompleteProfileRegistration", "readStoppedControlCredentialInventorySource", "reclassifyIncompleteProfileAsDraft",
+    "readIncompleteProfileRegistration", "readStoppedControlCredentialInventorySource", "reclaimBeforeInventory", "reclassifyIncompleteProfileAsDraft",
     "startCleanFlatStore", "stoppedRestoreProjection", "stoppedStagedAuthority",
     "upgradeBrowserRoots",
   ],

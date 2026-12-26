@@ -202,6 +202,7 @@ afterEach(_afterEachFixture0);
     ] });
     assert.equal(duplicate.planned.length, 1);
     assert.equal(duplicate.refused[0].code, "active-run-exists");
+    assert.equal(duplicate.refused[0].message, "This item is already in this plan");
     for (const ordinal of [0, 100, 1.5]) assert.equal(read(ordinal).refused[0].code, "input-invalid");
   });
 });

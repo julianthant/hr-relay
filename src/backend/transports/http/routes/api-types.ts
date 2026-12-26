@@ -8,7 +8,6 @@ import type { NotificationWire } from "../../../../models/dashboard/notification
 import type { SettingsRouteDeps } from "./settings-types.js";
 import type { StorageRouteDeps } from "./storage-types.js";
 import type { ExplorerRouteDeps } from "./explorer-types.js";
-import type { IntakeRouteDeps } from "./intake-types.js";
 import type { CommandsRouteDeps } from "./commands-types.js";
 import type { RunDetailRouteDeps } from "./run-detail-types.js";
 import type { composeDataQueries } from "../../../app/composition/dashboard/data.js";
@@ -24,7 +23,7 @@ import type { RequestIdentityCheckpoint } from "../request-identity.js";
 import type { OcrRouteDeps } from "./ocr.js";
 
 export interface DashboardAppDeps extends
-  OcrRouteDeps, ChatGptAccountRouteDeps, WorkbooksRouteDeps, TrustRouteDeps, ShellRouteDeps, SettingsRouteDeps, StorageRouteDeps, ExplorerRouteDeps, IntakeRouteDeps, RunDetailRouteDeps,
+  OcrRouteDeps, ChatGptAccountRouteDeps, WorkbooksRouteDeps, TrustRouteDeps, ShellRouteDeps, SettingsRouteDeps, StorageRouteDeps, ExplorerRouteDeps, RunDetailRouteDeps,
   Pick<CommandsRouteDeps, "workerCommandResult" | "resumeCommandResult" | "startCommandResult" | "resolveWriteCommand" | "refuseSampleCommand"> {
   readonly debugReportRunReader?: Pick<RunRecordService, "read">;
   readonly notifications?: {

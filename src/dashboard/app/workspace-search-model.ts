@@ -27,14 +27,18 @@ export function useWorkspaceSearch({ commandScope: { client, epoch }, catalog: {
     : { ...served, sheets, sheetsUnavailable: unavailable }, [harnessSearch, harness, served, sheets, unavailable]);
 }
 
-export function useSearchActions({ openStart }: WorkspaceLaunch, { openSettings }: WorkspaceNavigation, openNotification: ReturnType<typeof useNotificationOpening>) {
-  const onSearchAction = useCallback((action: PaletteAction) => {
+export function useSearchActions({ openStart }: WorkspaceLaunch, { openSettings, leaveSettings }: WorkspaceNavigation, openNotification: ReturnType<typeof useNotificationOpening>) {
+  const onSearchAction = useCallback((action: PaletteAction, spreadsheet?: string, close?: () => void) => {
+    if (action === "spreadsheets") return leaveSettings(() => {
+      close?.();
+      openSettings("spreadsheets", undefined, spreadsheet);
+    });
     if (action === "start") openStart();
     else if (action === "settings") openSettings();
     else openSettings(action === "analytics" ? "activity" : action);
-  }, [openStart, openSettings]);
+  }, [openStart, openSettings, leaveSettings]);
   const onSearch = useCallback((result: NavbarSearchResult, opened: () => void, refused: (message: string) => void) => {
-    if (!result.destination) { refused("This run is unavailable. Refresh search and try again."); return; }
+    if (!result.destination) return refused("Cannot open this run");
     openNotification(result.destination, opened, refused);
   }, [openNotification]);
   return { onSearchAction, onSearch };

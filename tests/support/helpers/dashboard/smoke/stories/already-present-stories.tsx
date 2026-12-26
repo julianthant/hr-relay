@@ -34,6 +34,7 @@ const FILING_PEOPLE = {
   failed: { title: "Sample, Emerson", ...SAVED },
   review: { title: "Demo, Finley", ...SAVING },
   verification: { title: "Example, Gray", ...SAVED },
+  damaged: { title: "Sample, Robin", ...SAVED },
   cancelled: { title: "Sample, Harper", ...SAVED },
   filed: { title: "Demo, Indigo", ...SAVED },
   "filed-after-stop": { title: "Example, Jordan", ...SAVED },
@@ -47,7 +48,8 @@ function batch(people: readonly Person[], status: "done" | "running", overrides:
   const base = queueStoryRow(status, 60);
   const records = people.map((person, index) => {
     const save = uuid(61 + index * 2), filed = uuid(62 + index * 2);
-    const current = { ...link, runId: filed, workflowId: "onbase", label: "OnBase Emergency Contact", status: "done", attempt: 1, version: 5 };
+    const current = { ...link, runId: filed, workflowId: "onbase", label: "OnBase Emergency Contact",
+      status: person.filing.state === "damaged" ? "blocked" : "done", attempt: 1, version: 5 };
     return { kind: "record", record: { runId: base.runId, recordId: `${(index + 1).toString(16).repeat(64)}#emergency-contact#1` }, title: person.title,
       status: person.status, statusLabel: person.statusLabel, childRunIds: [save, filed],
       target: { ...link, runId: save, workflowId: "emergency-contact-member", label: LABEL, status: person.status },

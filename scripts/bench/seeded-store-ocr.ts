@@ -53,7 +53,7 @@ function start(database: AuthorityDatabase, lifecycle: RunRecordService, submiss
     selectedStepKeys: descriptor.timeline.map(step => step.key) });
   assert.equal(plan.planned.length, 1, JSON.stringify(plan.refused));
   const kernel = createCommandKernel({ ...common, lifecycle, configIdentity, appVersion: "0.1.0",
-    intakeParser: { parse: refuse }, intakeProjections: { resolve: refuse }, writeResolution: { recheck: refuse, resolveAbsent: refuse },
+    writeResolution: { recheck: refuse, resolveAbsent: refuse },
     workerRuntime: { pool: { admit: refuse, assertMember: refuse, start: refuse, ensure: refuse, stop: refuse,
       remove: refuse, direct: refuse, browser: refuse, checkParkedWrite: refuse } } });
   const result = kernel.execute({ commandId: randomUUID(), family: "start", type: "start-run", source: "dashboard", requestedBy, requestedAt: now(),

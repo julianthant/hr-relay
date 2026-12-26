@@ -69,7 +69,7 @@ function seedSteps(context: ReturnType<typeof seedContext>) {
   const gate = runtimeNodes.find(node => node.kind === "gate" && node.resolvedBy === "operator");
   const spanless = new Set<string>(runtimeNodes.filter(node => node.kind === "gate" || node.kind === "child-run").map(node => node.id));
   const timelineNodes = projectRunTimeline(workflow).flatMap(category => category.nodes);
-  const steps = timelineNodes.filter(node => !spanless.has(node.id));
+  const steps = timelineNodes.filter(node => !spanless.has(node.id) && (workflow.id !== "oath-upload" || node.id !== "submit-inquiry"));
   const writeNode = live === undefined || state !== "needs-review" ? undefined
     : runtimeNodes.find(node => node.kind === "transaction" && node.commit.uses.id === parkedTaskId);
   const writeStep = steps.findIndex(node => node.id === writeNode?.id);

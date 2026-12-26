@@ -1,11 +1,14 @@
 import { z } from "zod";
-import { ActivityPopulationRangeSchema, ActivityPopulationTokenSchema, ActivityPopulationBrowseSchema, ActivityPopulationSelectedRequestSchema, ActivityPopulationSelectionSchema, ActivityPopulationSelectedReadSchema } from "../../../../models/dashboard/activity.js";
+import { ActivityPopulationRangeSchema, ActivityPopulationTokenSchema, ActivityPopulationSelectedRequestSchema,
+  ActivityPopulationSelectionSchema, ActivityPopulationSelectedReadSchema } from "../../../../models/dashboard/activity.js";
 import { ActivityPopulationError } from "../../../runs/queries/activity-population.js";
 import { ActivitySnapshotError } from "../../../runs/queries/activity-selection.js";
 import { DashboardReadFailedError } from "../../../runs/commands/refusals.js";
 import { AuthoritySnapshotChangedError } from "../../../storage/sqlite/authority-errors.js";
 import { selectionDownload } from "../../../runs/exports/selection-download.js";
 
+import { operatorMutationIngressGuard } from "./operator-mutation-ingress.js";
+import { readBoundedUpload } from "./bounded-upload.js";
 import type { DashboardApp } from "./api-types.js";
 import type { ActivityRouteDeps } from "./activity-types.js";
 
@@ -25,6 +28,23 @@ function populationFailure(error: unknown): never {
 
 const laneJson = (body: string) => new Response(body, { headers: { "content-type": "application/json" } });
 
+async function selectedRequest(request: Request) {
+  const invalid = new ActivityPopulationError("ACTIVITY_POPULATION_BROWSE_INVALID");
+  if (new URL(request.url).search) throw invalid;
+  const bytes = await readBoundedUpload(request.body, 16 * 1024);
+  if (!bytes) throw invalid;
+  let body: unknown;
+  try { body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
+  catch { throw invalid; }
+  const parsed = ActivityPopulationSelectedRequestSchema.safeParse(body);
+  if (parsed.success) return parsed.data;
+  const issues = parsed.error.issues;
+  if (issues.some(({ path, code }) => path[0] === "from" || path[0] === "to" || (!path.length && code === "custom")))
+    throw new ActivityPopulationError("ACTIVITY_POPULATION_RANGE_INVALID");
+  if (issues.some(({ path }) => path[0] === "snapshot")) throw new ActivitySnapshotError("ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED");
+  throw invalid;
+}
+
 export function registerActivityRoutes(app: DashboardApp, deps: ActivityRouteDeps): void {
   app.get("/api/v1/reports/activity", async (c) => {
     const parameters=[...new URL(c.req.url).searchParams];
@@ -43,23 +63,10 @@ export function registerActivityRoutes(app: DashboardApp, deps: ActivityRouteDep
     } catch (error) { populationFailure(error); }
   });
 
-  app.get("/api/v1/reports/activity/population/selected", async (c) => {
+  app.post("/api/v1/reports/activity/population/selected", operatorMutationIngressGuard, async c => {
     try {
-      const parameters = populationParameters(c.req.url);
-      const range = ActivityPopulationRangeSchema.safeParse({ from: parameters.from, to: parameters.to });
-      if (!range.success) throw new ActivityPopulationError("ACTIVITY_POPULATION_RANGE_INVALID");
-      const token = ActivityPopulationTokenSchema.safeParse(parameters.snapshot);
-      if (!token.success) throw new ActivitySnapshotError("ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED");
-      let browse: unknown;
-      if (parameters.browse !== undefined) {
-        try { browse = JSON.parse(parameters.browse); }
-        catch { throw new ActivityPopulationError("ACTIVITY_POPULATION_BROWSE_INVALID"); }
-        if (!ActivityPopulationBrowseSchema.safeParse(browse).success) throw new ActivityPopulationError("ACTIVITY_POPULATION_BROWSE_INVALID");
-      }
-      const parsed = z.strictObject({ from: z.string(), to: z.string(), snapshot: z.string(), browse: z.string().optional() }).safeParse(parameters);
-      if (!parsed.success) throw new ActivityPopulationError("ACTIVITY_POPULATION_BROWSE_INVALID");
-      const request = ActivityPopulationSelectedRequestSchema.parse({ ...range.data, snapshot: token.data, ...(browse === undefined ? {} : { browse }) });
-      const read = await deps.activityPopulation.readSelected(range.data, request.snapshot, request.browse);
+      const { from, to, snapshot, browse } = await selectedRequest(c.req.raw);
+      const read = await deps.activityPopulation.readSelected({ from, to }, snapshot, browse);
       return typeof read === "string" ? laneJson(read) : c.json(ActivityPopulationSelectedReadSchema.parse(read));
     } catch (error) { populationFailure(error); }
   });

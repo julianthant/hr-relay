@@ -1,3 +1,5 @@
+import { authenticateDelegationGroup, newDelegationAuthenticationMemo } from "../../storage/sqlite/delegation-authority.js";
+import { savePreviewOf } from "./run-logs-dry-run.js";
 import { OcrApprovalReferenceSchema } from "../../../models/workflows/ocr/result.js";
 import { QueueRecordMembersSchema, UNAVAILABLE_WORKFLOW_LABEL, type QueueRecordMembers } from "../../../models/dashboard/projection.js";
 import { ocrSnapshotDigest } from "../../../models/ocr/review.js";
@@ -7,14 +9,38 @@ import type { AuthorityRepositories } from "../../storage/sqlite/authority-repos
 import { readOcrReviewAuthority, readOcrSnapshotsAuthority } from "../lifecycle/ocr-review-authority.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
-import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { descriptorRuntimeNodes, workflowDryRunSupport, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { readMemberFiling } from "./emergency-contact-filing-presentation.js";
-import { retainedField, originalCheckpoint, type AuthenticatedGroup } from "./ocr-record-source.js";
+import { assertPublishedCheckpoint, retainedField, originalCheckpoint, type AuthenticatedGroup } from "./ocr-record-source.js";
 import { runLink, runStatus, isStoppedMember, stoppedMemberLabels } from "./ocr-record-rows.js";
 import { cancelledUnresolvedSave } from "./cancelled-save-fact.js";
 
 type WorkflowResolver = (workflowId: string) => AnyWorkflowDescriptor | undefined;
+const displayHosts = new WeakMap<ReturnType<typeof newDelegationAuthenticationMemo>, Map<string, AuthorityRepositories>>();
+
+export function displayHostMembers(repositories: AuthorityRepositories, host: RunRecord | undefined): AuthorityRepositories {
+  if (!host?.envelope.dryRun) return repositories;
+  const hostId = host.envelope.runId;
+  const snapshot = repositories.dependencies.snapshotMemo(repositories);
+  if (snapshot === undefined) return hostDisplay(repositories, hostId);
+  const hosts = displayHosts.get(snapshot) ?? new Map<string, AuthorityRepositories>();
+  const cached = hosts.get(hostId);
+  if (cached !== undefined) return cached;
+  const display = hostDisplay(repositories, hostId);
+  hosts.set(hostId, display);
+  displayHosts.set(snapshot, hosts);
+  return display;
+}
+
+function hostDisplay(repositories: AuthorityRepositories, hostId: string): AuthorityRepositories {
+  const { dependencies } = repositories;
+  const memo = newDelegationAuthenticationMemo(true);
+  const authenticateGroup: typeof dependencies.authenticateGroup = manifest => manifest.parentRunId === hostId
+    ? authenticateDelegationGroup(repositories, manifest, new Set(), memo) : dependencies.authenticateGroup(manifest);
+  return { ...repositories, dependencies: { ...dependencies, authenticateGroup,
+    groups: (id, selection) => dependencies.groups(id, selection, id === hostId ? memo : undefined) } };
+}
+
 function heldMemberChild(repositories: AuthorityRepositories, member: RunRecord) {
   if (member.lifecycle.state === "terminal") return undefined;
   for (const { group } of repositories.dependencies.groups(member.envelope.runId)) for (const child of group.children) {
@@ -43,7 +69,6 @@ type ApprovalContext = {
   repositories: AuthorityRepositories;
   reader: Pick<RunRecordService, "read">;
   resolve: WorkflowResolver;
-  assertPublishedCheckpoint: (repositories: AuthorityRepositories, owner: RunRecord, nodeId: string, checkpoint: RunCheckpointRecord) => void;
 };
 
 function approvalSnapshot({ repositories, reader }: ApprovalContext, approval: unknown) {
@@ -56,7 +81,7 @@ function approvalSnapshot({ repositories, reader }: ApprovalContext, approval: u
   return snapshot;
 }
 
-function approvalBindings({ repositories, assertPublishedCheckpoint }: ApprovalContext, parent: RunRecord,
+function approvalBindings({ repositories }: ApprovalContext, parent: RunRecord,
   snapshot: ReturnType<typeof approvalSnapshot>, approval: unknown) {
   const groups = repositories.dependencies.groups(parent.envelope.runId)
     .filter(({ group }) => group.invocation.nodeId === "members" && group.invocation.edgeId === "approved-records");
@@ -137,8 +162,18 @@ function approvedRow({ repositories, resolve }: ApprovalContext, row: RecordRow,
         id => resolve(id)?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
   }
   const { child, descriptor, status, statusLabel } = memberPresentation(repositories, member, resolve);
-  return { ...row, filing: filing?.filing, childRunIds, status: status === "done" || isStoppedMember(status) ? status : "running", statusLabel,
+  return { ...row, filing: filing?.filing, childRunIds, status: status === "done" || isStoppedMember(status) ? status : "running",
+    statusLabel, ...memberPreview(repositories, status === "done" ? descriptor : undefined, member.terminal),
     target: { ...runLink(repositories, child, () => descriptor?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
+}
+
+function memberPreview(repositories: AuthorityRepositories, descriptor: ReturnType<WorkflowResolver>, terminal: Member["terminal"]) {
+  if (terminal === undefined && descriptor?.presentation?.savePreview) return { previewState: "unavailable" };
+  if (terminal?.state !== "satisfied" || terminal.kind !== "preview") return {};
+  const save = savePreviewOf(repositories, descriptor, terminal);
+  if (save?.state === "skipped") return { previewState: save.state, statusLabel: "Skipped", skipReason: save.reason };
+  if (save?.state === "unavailable") return { previewState: save.state, statusLabel: "Save preview unavailable" };
+  return { previewState: "previewed" };
 }
 
 function memberPresentation(repositories: AuthorityRepositories, member: Member, resolve: WorkflowResolver) {
@@ -146,13 +181,16 @@ function memberPresentation(repositories: AuthorityRepositories, member: Member,
   const exactDescriptor = descriptor?.version === child.envelope.descriptorVersion
     && descriptor.contractFingerprint === child.envelope.contractFingerprint;
   const support = exactDescriptor ? workflowDryRunSupport(descriptor) : undefined;
-  const readOnly = support?.state === "unsupported" && support.reason === "no-transaction-node";
   const status = runStatus(repositories, child);
   const terminal = member.terminal;
-  if (status === "done" && terminal?.state !== "satisfied") throw new OcrReviewRefusedError();
+  if (status === "done" && terminal?.state !== "satisfied") {
+    if (!child.envelope.dryRun || !descriptor?.presentation?.savePreview) throw new OcrReviewRefusedError();
+    return { child, descriptor, status, statusLabel: "Save preview unavailable" };
+  }
   const omittedWrite = terminal?.state === "satisfied" && terminal.kind === "ordinary" && exactDescriptor
     && omittedMemberWrite(child, descriptor, resolve);
   const statusLabel = () => {
+    const readOnly = support?.state === "unsupported" && support.reason === "no-transaction-node";
     if (cancelledUnresolvedSave(repositories, child)) return "Save unclear";
     if (isStoppedMember(status)) return stoppedMemberLabels[status];
     if (terminal?.state === "satisfied") {

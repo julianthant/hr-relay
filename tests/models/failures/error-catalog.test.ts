@@ -89,7 +89,7 @@ describe("error catalog", () => {
     const resolved = resolveErrorCatalogFailure({ code: "DELEGATION_OUTCOME_POLICY_UNSATISFIED", parameters: {}, summary: "delegation-outcome-policy-unsatisfied" }, "http-response");
     assert.equal(resolved.state, "resolved");
     if (resolved.state !== "resolved") throw new Error("delegation policy catalog unresolved");
-    assert.equal(resolved.text, "A step this run needs did not finish. Open it for why.");
+    assert.equal(resolved.text, "A required result is unavailable");
   });
 
   it("maps the HTTP internal failure code without exposing its native cause", () => {

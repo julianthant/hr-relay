@@ -12,7 +12,7 @@ import { PreflightRunnerTimeoutError } from "../../../../../src/models/preflight
 import { workerPoolMember } from "../../../../../src/models/run/worker-slot.js";
 import { PREFLIGHT_CHECKS } from "../../../../../src/models/runtime/runtime-dependencies.js";
 import { PreflightAdmissionRefusal, PreflightAdmissionScopeSchema } from "../../../../../src/rules/preflight/preflight-admission.js";
-import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../../../support/fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../../../../support/fixtures/intake-kernel-seams.js";
 import { testWorkerLifetime } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { scriptedWorkerSpawner, type ScriptedWorkerChild } from "../../../../support/helpers/backend/fake-worker-port.js";
 import { createOcrReviewWorld } from "../../../../support/helpers/backend/ocr-review-world.js";
@@ -49,7 +49,7 @@ function capacityFixture(f: Fixture) {
   const unexpected = (): never => assert.fail("unrequested fixture effect");
   const kernel = createCommandKernel({ authority: database, lifecycle: canonical.lifecycle, clock, ids: { uuid: randomUUID },
     appVersion: "0.1.0", descriptors: { resolve: f.resolve }, configIdentity: UNSTORED_CONFIG_IDENTITY,
-    intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+
     writeResolution: { recheck: unexpected, resolveAbsent: unexpected }, workerRuntime: { pool: workers.seam } });
   const capacity = createRunWorkerCapacity({ kernel, authority: database.authority, clock, nextRosterSize: workers.nextRosterSize,
     ensureRunning: workers.ensureRunning, own: work => { detached.push(work); workers.own(work); },

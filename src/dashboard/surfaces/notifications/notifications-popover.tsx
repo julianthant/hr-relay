@@ -88,7 +88,7 @@ const SHOW_OPTIONS = [{ value: "all", label: "All" }, { value: "unread", label: 
 function NoticeListState({ state, filtered, empty }: Readonly<{ state: NotificationsState; filtered: boolean; empty: boolean }>) {
   if (state.state === "loading") return <LoadingRegion label="Loading notifications"><div aria-hidden className="notice-loading">{[0, 1, 2, 3].map(index => <Skeleton key={index} className="h-14" />)}</div></LoadingRegion>;
   if (state.state === "unavailable") return <EmptyState className="notice-empty" icon={<TriangleAlert aria-hidden />}
-    title={<span role="alert">Could not load notifications</span>} description={state.reason} />;
+    title={<span role="alert">Could not load notifications</span>} />;
   if (!empty) return null;
   return <EmptyState className="notice-empty" icon={<Bell aria-hidden className={dsIcon.lg} />} title={filtered ? "No unread notifications" : "No notifications"} />;
 }

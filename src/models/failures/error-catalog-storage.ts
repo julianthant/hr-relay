@@ -77,7 +77,7 @@ export const STORAGE_ERRORS = Object.freeze({
     EmptyParametersSchema,
   ),
   WORKBOOK_INTAKE_SOURCE_CONFLICT: catalogEntry(
-    "An active intake uses this file from another source. Finish it first.",
+    "The file came from a different source than the one recorded for this import.",
     EmptyParametersSchema,
   ),
   WORKBOOK_OPERATION_CONFLICT: catalogEntry("This workbook operation was already used with different input.", EmptyParametersSchema),

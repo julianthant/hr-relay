@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, it, vi } from 'vitest';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
-import type { ComposerDraft } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
+import { createSessionDraft } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
 import { PersonPreferencesContext } from '../../../../src/dashboard/lib/person-preferences.js';
 import { createPersonPreferences } from '../../../../src/dashboard/state/person-preferences-model.js';
 import { NEUTRAL_PERSON_PREFERENCES } from '../../../../src/models/config/person-preferences.js';
@@ -31,14 +31,6 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-function memoryDraft(initial: ComposerDraft) {
-  let held = initial;
-  return {
-    read: () => held,
-    retain(next: ComposerDraft) { held = next; },
-  };
-}
-
 async function mountQueue(historyNotice?: string) {
   const editQueued = vi.fn(async (_messageId: string, _message: string, _revision: number) => {});
   const removeQueued = vi.fn(async (_messageId: string) => {});
@@ -46,7 +38,7 @@ async function mountQueue(historyNotice?: string) {
   const enqueue = vi.fn(async (_message: string, _approvalMode: string) => {});
   const preferences = createPersonPreferences('preview', { ...NEUTRAL_PERSON_PREFERENCES, assistantFullAccess: true });
   const allowFullAccess = (enabled: boolean) => act(async () => { await preferences.change({ 'preferences.assistantFullAccess': { set: enabled } }); });
-  const draft = memoryDraft({ text: 'Not sent yet', files: [] });
+  const draft = createSessionDraft('Not sent yet');
   function Harness({ items }: { items: AssistantTurnQueue['items'] }) {
     const served = useAssistantController(client, 'profile', { shellMounted: false });
     return createElement(AssistantPanel, { conversationPort, draft, history: { notice: historyNotice, modelPreference: { slug: 'gpt-6.1-sol', effort: 'medium' } }, served: {

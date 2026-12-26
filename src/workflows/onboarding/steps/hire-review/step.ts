@@ -40,6 +40,7 @@ export function buildHireWrites(author: WorkflowAuthor<typeof OnboardingInput>, 
 
 const HIRE_WRITE_NODE_PURPOSES = [
   { nodeId: "hire-findings", purpose: "Read complete UCPath transaction findings before approving any external write." },
+  { nodeId: "other-hires", purpose: "Find the person's other UCPath hire transactions for the review." },
   { nodeId: ONBOARDING_WRITE_REVIEW_GATE, purpose: "Have the operator review findings and choose a new hire or a confirmed or operator-chosen existing EID." },
   { nodeId: "write-plan", purpose: "Refuse incomplete or conflicting evidence and bind the chosen path to this roster row." },
   { nodeId: "i9-route", purpose: "Run I-9 writes only for the reviewed new-hire path." },

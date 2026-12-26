@@ -7,6 +7,7 @@ import { QueueStatusSchema, type WorkerMemberBasisSchema } from "./queue-fields.
 import { QueueBaseFields, QueueSurfaceWireSchema } from "./queue-surface.js";
 import { UnavailableWorkerCardWireSchema, WorkerCardWireSchema, WorkerPoolWireSchema, requireUnique } from "./worker-card.js";
 
+export const DAMAGED_ENDING = "Mark as failed record is damaged";
 export const DayCountWireSchema = z.strictObject({ day: LocalDateSchema, count: z.number().int().nonnegative() });
 export const StatusCountWireSchema = z.strictObject({ status: QueueStatusSchema, count: z.number().int().nonnegative() });
 export const WorkflowCountWireSchema = z.strictObject({

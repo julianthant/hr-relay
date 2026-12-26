@@ -144,7 +144,7 @@ WORKFLOW_ID: typeof FixtureIdentityTypes.WORKFLOW_ID;
         steps: lookupSteps(),
         inputRun: lookupInput(),
 
-        readiness: { scope: "workbook-sources", state: "ready" }, spreadsheetIntake: personLookupModule.intake !== undefined, requiredWorkbookFields: [...personLookupModule.descriptor.requiredWorkbookFields],
+        readiness: { scope: "workbook-sources", state: "ready" }, requiredWorkbookFields: [...personLookupModule.descriptor.requiredWorkbookFields],
       },
     }],
   });

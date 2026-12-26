@@ -49,7 +49,7 @@ Only authored needs create boundaries. `browser-session:close` and `browser-sess
 boundaries; `browser-session:reset` leaves the browser span open.
 
 `BROWSER_SYSTEM_BINDINGS` in `src/backend/runtime/browser/system-bindings.ts` binds `ucpath`,
-`crm`, `i9`, `onbase`, `kuali`, and `new-kronos` to drivers, login recipes, and authenticated-application verifiers.
+`crm`, `i9`, `onbase`, `kuali`, `new-kronos`, and `servicenow` to drivers, login recipes, and authenticated-application verifiers.
 The factory refuses an absent binding before browser launch. OnBase additionally acquires the
 durable identity-session lease for its configured application directory and normalized account.
 The identity is stored as a hash. A held lease has no expiry or worker-death takeover; waiters are
@@ -508,8 +508,8 @@ escalation policy, then observes owned child exits. Failure to observe exit is a
 After workers and commands stop, the dashboard closes evidence writes for the profile and waits
 for them before checking file custody. These waits share the existing shutdown limits.
 A second hard link still blocks the custody check. When the profile file walk refuses an unsafe
-entry, the shutdown log names the check and file kind, such as `unsafe-link-count-evidence`.
-It omits the entry name, path, owner and observed values.
+entry, the shutdown log and the unhandled rejection record name the check and file kind, such as `unsafe-link-count-evidence`.
+Both omit the entry name, path, owner and observed values.
 Run recovery follows an observed child exit once the worker's shared-browser tabs are proved
 closed, even if log reconciliation fails. A tab closure failure holds the worker's runs and leases.
 Either failure still refuses custody. On uncertain dashboard shutdown, Relay reports the named refusal

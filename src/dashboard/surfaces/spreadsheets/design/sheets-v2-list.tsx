@@ -8,6 +8,7 @@ import { type Sheet, stamp } from './sheets-v2-model.js';
 import { PinButton, SheetMenu, SyncStatus, TagMenu, TagsFit, V2Button, type MenuAction } from './sheets-v2-ui.js';
 
 export interface RowActions {
+  pending?: (sheet: Sheet) => ReactNode;
   open: (id: string) => void; menu: (id: string, action: MenuAction) => void; logs: (sheet: Sheet) => void;
   tags: (id: string, tags: readonly string[]) => void; bank: readonly string[]; readOnly?: boolean;
 }
@@ -27,6 +28,7 @@ function SourceCell({ sheet, readOnly }: { sheet: Sheet; readOnly?: boolean }) {
 
 export function SheetRow({ sheet, actions }: { sheet: Sheet; actions: RowActions }) {
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
+  const pending = actions.pending?.(sheet);
   return <li data-sheet={sheet.id} tabIndex={0} aria-label={sheet.name} onClick={() => actions.open(sheet.id)}
     onKeyDown={event => {
       if (event.key === 'Enter' && event.target === event.currentTarget) {
@@ -41,7 +43,8 @@ export function SheetRow({ sheet, actions }: { sheet: Sheet; actions: RowActions
           onClick={event => { stop(event); actions.logs(sheet); }}>{sheet.name}</button> : sheet.name}</div></Tooltip>
       <div className="sv2-row-desc truncate tabular-nums text-ui-muted"><span>Updated {stamp(sheet.updatedAt)}</span></div>
     </div>
-    <TagsFit sheet={sheet} after={!actions.readOnly && <TagMenu name={sheet.name} tags={sheet.tags} bank={actions.bank} onChange={tags => actions.tags(sheet.id, tags)} />} />
+    {pending ? <div onClick={stop}>{pending}</div>
+      : <TagsFit sheet={sheet} after={!actions.readOnly && <TagMenu name={sheet.name} tags={sheet.tags} bank={actions.bank} onChange={tags => actions.tags(sheet.id, tags)} />} />}
     <div className="min-w-0 text-ui-muted"><SourceCell sheet={sheet} readOnly={actions.readOnly} /></div>
     {!actions.readOnly && <div className="flex justify-end" onClick={stop}>
       <PinButton sheet={sheet} onClick={() => actions.menu(sheet.id, 'pin')} />

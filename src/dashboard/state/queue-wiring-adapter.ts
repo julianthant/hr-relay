@@ -19,6 +19,8 @@ interface QueueScope {
 
 type QueueWiringInput = Readonly<{
   allRows: readonly QueueSurfaceWire[] | undefined;
+  cards?: Parameters<typeof filterQueueSurfaces>[2];
+  starts?: DashboardDayWire["failedStarts"];
   attemptHistory?: DashboardDayWire["attemptHistory"];
   rows: readonly QueueSurfaceWire[];
   activeWorkflowId: string;
@@ -53,8 +55,7 @@ function scopeCandidates(allRows: readonly QueueSurfaceWire[], { rows, activeWor
   const visibleIds = new Set(visible.map(surface => surface.runId));
   const candidates = metadata === undefined && batches.size === 0 ? [...visible, ...allRows.filter(surface => !visibleIds.has(surface.runId))] : allRows;
   const shown = (surface: QueueSurfaceWire): boolean => inBatch(surface) || (metadata === undefined ? visibleIds.has(surface.runId) : items.has(queueItemKey(surface)));
-  const roots = candidates.filter(surface => shown(surface) && (surface.workflowId === activeWorkflowId
-    || surface.workflowUnavailable === true && isQueueTopLevel(surface)));
+  const roots = candidates.filter(surface => isQueueTopLevel(surface) && shown(surface) && (surface.workflowId === activeWorkflowId || surface.workflowUnavailable === true));
   const mayFollow = (surface: QueueSurfaceWire): boolean => metadata !== undefined || surface.workflowId !== activeWorkflowId || visibleIds.has(surface.runId) || inBatch(surface);
   return { candidates, roots, mayFollow };
 }
@@ -125,7 +126,8 @@ function useQueueHandlers(input: QueueWiringInput): QueueHandlers {
 export function useQueueWiring(input: QueueWiringInput) {
   const { activeWorkflowId, selectedRunId, selectedMember, openWells, now, sort } = input;
   const dayRuns = useDayRuns(input);
-  const surfaces = useMemo(() => filterQueueSurfaces(dayRuns, input.filter), [dayRuns, input.filter]);
+  const { surfaces, counts, hidden, failedStarts } = useMemo(() => filterQueueSurfaces(dayRuns, input.filter, input.cards, input.starts),
+    [dayRuns, input.filter, input.cards, input.starts]);
   const queueHandlers = useQueueHandlers(input);
 
   const outcomes = useMemo((): ReadonlyMap<string, QueueBusinessOutcome> => new Map(
@@ -148,5 +150,5 @@ export function useQueueWiring(input: QueueWiringInput) {
   );
 
   const actionsOf = useCallback((surface: QueueSurfaceWire): readonly ActionDescriptorWire[] => surface.actions, []);
-  return { surfaces, outcomes, viewState, sortNowIso, queueHandlers, actionsOf };
+  return { surfaces, counts, hidden, failedStarts, outcomes, viewState, sortNowIso, queueHandlers, actionsOf };
 }

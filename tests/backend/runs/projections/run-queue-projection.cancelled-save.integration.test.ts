@@ -19,10 +19,10 @@ const selectedStepKeys = projectStartSteps(workflowModuleOf("emergency-contact")
 const signal = () => new AbortController().signal;
 type World = Awaited<ReturnType<typeof world.startWithSteps>>;
 
-function projectionOf(f: World) {
+function projectionOf(f: World, available = true) {
   const projection = createOperatorProjection({ database: f.database, reader: f.canonical.lifecycle,
     stateRoot: f.admission.stateRoot, clock: f.clock, appVersion: "0.1.0", descriptorSetHash: FingerprintSchema.parse("a".repeat(64)),
-    ledger: createTransactionHistory(f.database.authority), descriptors: { resolve: f.resolve } });
+    ledger: createTransactionHistory(f.database.authority), descriptors: { resolve: available ? f.resolve : () => undefined } });
   projection.rebuildFromTimeline();
   return projection;
 }
@@ -66,6 +66,11 @@ it("serves Save unclear on a cancelled member row and on its group entry", async
   assert.ok(row);
   assert.equal(row.status, "cancelled");
   assert.equal(row.cardLine, "Save unclear");
+  assert.equal(row.needsSaveAnswer, true);
+  const retained = projectionOf(f, false).queueSurface(cancelled.envelope.runId);
+  assert.equal(retained?.workflowUnavailable, true);
+  assert.equal(retained?.cardLine, "Save unclear");
+  assert.equal(retained?.needsSaveAnswer, undefined);
   const member = recordMember(parentRow(f, projection), cancelled.envelope.runId);
   assert.equal(member.status, "cancelled");
   assert.equal(member.statusLabel, "Save unclear");

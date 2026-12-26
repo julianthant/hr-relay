@@ -11,11 +11,11 @@ import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js"
 import { SAVED_BUILD_CHANGED_MESSAGE } from "../../../../rules/write-safety/parked-resolution.js";
 import { deriveIdempotencyKeyDigest, IdempotencyKeySchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
-import { savedRecordSystem } from "../../../runs/decisions/decision-catalog.js";
 import { readRunCheckpoint } from "../../../storage/sqlite/run-continuation.js";
 import { currentBuildId } from "../../build-id.js";
 import { RunCancellationRequestedError } from "../../execution/run-execution-outcome.js";
-import { requestedParkedWriteRecheck, unresolvedSaveRefusal, type WriteSequencerContext } from "../../execution/run-execution-write.js";
+import { refuseOpenSubjectWrite, refuseStoredAbsence } from "./open-subject-write.js";
+import { requestedParkedWriteRecheck, readEarlierSave, unresolvedSaveRefusal, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { decideDurableIntent } from "../../policies/durable-intent.js";
 import type { recoverOwnIntent } from "./inline-write-recovery.js";
 import { validateSettledCheckpoint, type createSettledWriteReuse } from "./settled-write-reuse.js";
@@ -62,7 +62,7 @@ export function requireCurrentPermanentKey(deps: Pick<AdmissionDeps, "authority"
       );
     }
     seen.add(key);
-    const intent = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
+    const intent = readEarlierSave(commitContract.id, () => deps.authority.authority.writeIntents.findByPermanentKey(system, key));
     if (intent === undefined) continue;
     const digest = deriveIdempotencyKeyDigest(system, key);
     throw unresolvedSaveRefusal({ taskId: commitContract.id, runId }, [intent],
@@ -118,7 +118,7 @@ function parkedResolution(deps: AdmissionDeps, { run, node, commitContract }: Re
 
 function readAdmission(deps: AdmissionDeps, input: RealTransaction) {
   const { node, commitContract, envelope } = input;
-  const storedCheckpoint = readRunCheckpoint(deps.authority.authority, envelope, String(node.id));
+  const storedCheckpoint = readEarlierSave(commitContract.id, () => readRunCheckpoint(deps.authority.authority, envelope, String(node.id)));
   const sourceBound = envelope.continuation !== undefined && storedCheckpoint !== undefined && storedCheckpoint.runId !== envelope.runId
     ? undefined : envelope.sourceBound;
   const replaysCommittedOutcome = storedCheckpoint !== undefined && (sourceBound === undefined || storedCheckpoint.runId === envelope.runId);
@@ -171,7 +171,7 @@ type PermanentWriteKey = ReturnType<typeof derivePermanentWriteKey>;
 function assertOccurrenceConsent(deps: ReplayDeps, input: ReplayBinding, identity: PermanentWriteKey): void {
   const { sourceBound, envelope } = input;
   const { system, businessKeyDigest, key, consent, repeatBindings } = identity;
-  const siblings = deps.authority.authority.writeIntents.listByBusinessKey(system, businessKeyDigest);
+  const siblings = readEarlierSave(input.commitContract.id, () => deps.authority.authority.writeIntents.listByBusinessKey(system, businessKeyDigest));
   const unresolved = siblings.filter((intent) => intent.idempotencyKey !== key && intent.status !== "committed" && intent.status !== "observed-present");
   if (unresolved.length > 0) {
     throw unresolvedSaveRefusal({ taskId: input.commitContract.id, runId: envelope.runId }, unresolved, "business key has an unresolved write occurrence");
@@ -195,7 +195,7 @@ function refuseBlockingIntent(
   const { keyDigest } = identity;
   if (decision.kind === "refuse-foreign") {
     const existing = decision.record;
-    throw new Error(
+    throw unresolvedSaveRefusal({ taskId: input.commitContract.id, runId: input.envelope.runId }, [existing],
       `another run (${existing.runId} attempt ${String(existing.runAttempt)}) is mid-submit for `
       + `${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} — refusing to double-fence`,
     );
@@ -227,25 +227,16 @@ export function validateReviewWrite(
 function requireNoDriftedUnresolvedAttempt(deps: AdmissionDeps, input: Admission, keyDigest: string) {
   const { envelope, node } = input;
   const path = `${envelope.traceId}/${node.id}/prepare`;
-  const drifted = deps.authority.authority.writeIntents.listByRun(envelope.runId).some(intent =>
+  const drifted = readEarlierSave(input.commitContract.id, () => deps.authority.authority.writeIntents.listByRun(envelope.runId)).some(intent =>
     (intent.status === "attempting" || intent.status === "parked") && intent.runAttempt === envelope.attempt
     && intent.bindingProof.afterPrepareSpanPath === path && intent.idempotencyKeyDigest !== keyDigest);
   if (drifted) throw new Error("The transaction target changed after its original attempt. Resolve the existing write before continuing.");
 }
 
-function refuseStoredAbsence({ node, commitContract }: Admission, durable: WriteIntentRecord | undefined): void {
-  if (durable?.status !== "retryable") return;
-  const policy = commitContract.writeSafety.idempotency.recoveryAbsence;
-  if (policy.kind === "unprovable") throw new Error(policy.reason);
-  if (node.onAbsence !== "stay-parked") return;
-  const system = savedRecordSystem(commitContract.id);
-  throw new Error(`An earlier save of this record in ${system} had an unclear result, so Relay will not submit it again. Check ${system}.`);
-}
-
 async function decideExistingWrite(deps: AdmissionDeps, ports: AdmissionPorts, input: Admission, identity: PermanentWriteKey) {
   const { context, commitContract, commitInput, prepareInput, envelope, recheck, savedAnswer, absenceOperator } = input;
   const { system, key, keyDigest } = identity;
-  const durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
+  const durable = readEarlierSave(commitContract.id, () => deps.authority.authority.writeIntents.findByPermanentKey(system, key));
   refuseStoredAbsence(input, durable);
   if (recheck !== undefined) {
     if (durable?.status !== "parked" || durable.writeIntentId !== recheck.intent.writeIntentId || durable.version !== recheck.intent.version) {
@@ -378,6 +369,7 @@ export async function admitTransaction(deps: AdmissionDeps, ports: AdmissionPort
       savedAnswer, ...(absenceOperator === undefined ? {} : { absenceOperator }) }));
   }
   requireNoDriftedUnresolvedAttempt(deps, input, keyDigest);
+  if (replay === undefined && recheck === undefined) refuseOpenSubjectWrite(deps.authority.authority, { commitContract, commitInput, system, key, owner: envelope });
   assertOccurrenceConsent(deps, input, identity);
   if (replay !== undefined) {
     return completed(await ports.settledWriteReuse.replaySettledCheckpoint({

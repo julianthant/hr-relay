@@ -31,7 +31,6 @@ export interface RunStartWorkflow {
   readonly inputRun:
     | { readonly state: "present"; readonly surface: InputRunSurface }
     | { readonly state: "absent"; readonly reason: string };
-  readonly spreadsheetIntake: boolean;
   readonly requiredWorkbookFields: readonly string[];
   readonly workbookReference?: Readonly<{ id: string; keyFieldId: string; mode: "keys" | "all"; writableFields: readonly string[] }>;
   readonly workbookCheck?: Readonly<{ id: string; keyFieldId: string }>;

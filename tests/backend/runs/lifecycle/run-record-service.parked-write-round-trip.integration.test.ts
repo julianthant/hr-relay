@@ -1,4 +1,6 @@
 import { assertCredentialCopyResourcesClosed, assertLogoutResourcesClosed, assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
+import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
+import { cancelParkedSave } from "../../../support/helpers/backend/cancelled-save-harness.js";
 import { parkedSection } from "../../../support/helpers/backend/parked-write-section.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
@@ -213,6 +215,25 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
     const section = parkedSection(harness);
     assert.equal(section.native?.eventId, parks[1]?.eventId);
     assert.deepEqual(section.decision?.options.map(option => option.id), ["saved", "not-saved", "mark-as-failed"]);
+  });
+
+  it("retains the exact operator-cancelled save at shutdown without releasing it for logout or copy", async () => {
+    const harness = await roundTrip();
+    await harness.park();
+    const { database } = harness;
+    const run = cancelParkedSave(harness, WRITE_FIXTURE_RUN_ID);
+    const intent = parkedIntent(database);
+    assert.ok(intent.status === "parked");
+    const facts = database.custody.readProfileResourceCustody();
+    assert.doesNotThrow(() => assertShutdownResourcesClosed(facts, database.authority));
+    assert.throws(() => assertShutdownResourcesClosed(facts), /profile-shutdown-custody-unproved/u);
+    const stale = { ...facts, runs: [{ ...run, version: PositiveIntSchema.parse(run.version + 1) }] };
+    assert.throws(() => assertShutdownResourcesClosed(stale, database.authority), /profile-shutdown-custody-unproved/u);
+    const changed = { ...facts, writeIntents: [{ ...intent, generation: PositiveIntSchema.parse(intent.generation + 1) }] };
+    assert.throws(() => assertShutdownResourcesClosed(changed, database.authority), /profile-shutdown-custody-unproved/u);
+    assert.throws(() => assertLogoutResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
+    assert.throws(() => assertCredentialCopyResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
+    assert.deepEqual(parkedIntent(database), intent);
   });
 
   it("ends a read-back failure without reading or filing and retains the fenced write", async () => {

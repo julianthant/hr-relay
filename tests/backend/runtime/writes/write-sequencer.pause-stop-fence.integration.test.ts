@@ -11,7 +11,7 @@ import { runClaim } from "../../../../src/models/run/record.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 import { recordBrowserAction } from "../../../../src/backend/systems/browser-shared/action-notes.js";
 import { recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
-import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../../../support/fixtures/intake-kernel-seams.js";
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
 import { testRunLifecycle, testRunService, testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { absentProbeEvidence, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
@@ -46,7 +46,7 @@ function stopKernel(h: Harness) {
   const unused = (): never => { throw new Error("unrequested worker effect"); };
   return createCommandKernel({ authority: h.database, lifecycle: testRunService(h.database, h.clock), clock: h.clock, ids: h.ids,
     appVersion: "0.1.0", descriptors: { resolve: workflow => workflow === String(WRITE_FIXTURE_WORKFLOW_ID) ? writeFixtureDescriptor : undefined },
-    configIdentity: UNSTORED_CONFIG_IDENTITY, intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+    configIdentity: UNSTORED_CONFIG_IDENTITY,
     writeResolution: { recheck: unused, resolveAbsent: unused },
     workerRuntime: { pool: { ...unusedWorkerPool(unused), admit: async () => undefined, assertMember: () => "running", start: async () => undefined, stop: async () => undefined } } });
 }

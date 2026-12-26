@@ -66,10 +66,10 @@ export function previewPdfRun(surface: UploadRunSurface, draft: PdfRunDraft | nu
   if (draft === null || draft.files.length === 0) return { entries: [], submissions: [], problem: null };
   const picked = pickedLaunchValues(surface, draft, picks);
   const unpicked = unpickedPdfRunField(surface, picks) !== null;
-  if ("documentField" in input) return { entries: draft.files.map((file, index) => ({ index, sourceText: file.source.fileName })), problem: null,
+  if ("documentField" in input) return { entries: draft.files.map((_, index) => ({ index, sourceText: `PDF ${index + 1}` })), problem: null,
     submissions: unpicked ? [] : draft.files.map(({ source, readingId }) => JsonValueSchema.parse({ ...(draft.input ?? input.fixed), ...picked,
       [input.documentField]: source.artifact, [input.fileNameField]: source.fileName, [input.readingIdField]: readingId })) };
-  return { entries: [{ index: 0, sourceText: draft.files.map(file => file.source.fileName).join(", ") }], problem: null,
+  return { entries: [{ index: 0, sourceText: draft.files.length === 1 ? "PDF 1" : "These PDFs" }], problem: null,
     submissions: unpicked ? [] : [JsonValueSchema.parse({
       ...draft.input, ...picked, [input.documentsField]: draft.files.map(({ source, readingId, original }) => ({ reading: { kind: "subscription" }, ...original, document: source.artifact, fileName: source.fileName, readingId })),
       [input.asOfField]: draft.asOf, [input.reviewerField]: draft.reviewer,

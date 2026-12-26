@@ -5,6 +5,7 @@ import {
   ArtifactIdSchema,
   BrowserSessionIdSchema,
   BrowserSystemIdSchema,
+  DateOnlySchema,
   DiagnosticBundleIdSchema,
   IsoInstantSchema,
   NodeIdSchema,
@@ -40,7 +41,6 @@ export const NoteWireSchema = z.strictObject({
   screenshot: z.strictObject({ bundleId: DiagnosticBundleIdSchema, artifactId: ArtifactIdSchema, sessionId: BrowserSessionIdSchema }).optional(),
 });
 
-/** Notes and spans share one sequenced log; notes retain their own wire arm. */
 const LogRowBase = {
   native: NativeRunEventWireSchema.optional(),
   logId: NoteIdSchema,
@@ -67,7 +67,6 @@ export const ObservedLogRowWireSchema = z.strictObject({
   ...LogSpanIdentityWireSchema.shape,
   producer: LogProducerWireSchema,
   points: z.array(ObservedDataPointWireSchema).min(1),
-  /* A field carries its observed value, or `unread` when the node's read failed before observing it. */
   displayFields: z.array(z.union([
     z.strictObject({ direction: ObservedDataDirectionSchema, label: z.string().min(1), value: z.string().min(1),
       causal: z.strictObject({ declaration: z.string().min(1), origin: DataObservationOriginSchema }).optional() }),
@@ -99,16 +98,16 @@ export const LogRowWireSchema = z.discriminatedUnion("kind", [
 ]);
 export type LogRowWire = z.infer<typeof LogRowWireSchema>;
 
-/** Immutable combined-log snapshot plus the next zero-based row offset. */
 export const LogPageCursorSchema = z.string()
   .regex(/^lc:[0-9a-f]{64}:[1-9]\d*$/, "log cursor must be lc:<snapshot digest>:<positive offset>")
   .brand<"LogPageCursor">();
 
 export const DryRunPreviewWireSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("pending") }),
-  z.strictObject({ state: z.literal("unavailable"), reason: z.enum(["preview-authority-unavailable", "preview-not-completed", "preview-result-unreadable"]) }),
+  z.strictObject({ state: z.literal("unavailable"), reason: z.enum(["preview-authority-unavailable", "preview-not-completed", "preview-result-unreadable", "save-preview-unavailable"]) }),
   z.strictObject({ state: z.literal("available"), coverage: z.enum(["full", "partial"]), stages: z.array(z.strictObject({
     id: NodeIdSchema, label: z.string().min(1), state: z.enum(["exercised", "unavailable", "skipped"]), detail: z.string().min(1),
+    proposedDate: z.strictObject({ label: z.string().min(1), value: DateOnlySchema }).optional(),
     submitNotClicked: z.literal(true).optional(),
     sample: z.strictObject({ label: z.literal("dry-run sample"), value: z.string().min(1) }).optional(),
   })) }),
@@ -125,12 +124,9 @@ export type RunLogSearchResponse = z.output<typeof RunLogSearchResponseSchema>;
 export const NotePageSchema = z.strictObject({
   runId: RunIdSchema,
   dryRunPreview: DryRunPreviewWireSchema.optional(),
-    /* The one combined page; optional only so a frozen archive written before observed-log rows existed remains readable, and `notes` stays as an exact compatibility mirror. */
   rows: z.array(LogRowWireSchema).optional(),
   notes: z.array(NoteWireSchema),
   nextCursor: z.discriminatedUnion("state", [
-    // `ProjectionCursorSchema` is retained only for archived note pages written
-    // before immutable combined-log snapshots. Live queries emit `lc:`.
     z.strictObject({ state: z.literal("present"), value: z.union([LogPageCursorSchema, ProjectionCursorSchema]) }),
     z.strictObject({ state: z.literal("absent"), reason: z.literal("end-of-page") }),
   ]),

@@ -35,7 +35,7 @@ export function reviewBeforeWriteDecision(deps: RunDetailQueryDeps, authority: R
   const review = hireReviewFacts(deps, authority);
   return review === undefined ? undefined
     : hireReviewDecision(review.mode, review.match, review.plan.employee, {
-      arms, gateId, expectedVersion: authority.version,
+      arms, gateId, expectedVersion: authority.version, transactions: review.transactions,
       protectedRoster: hasProtectedWorkbookReference(retainedRunProtectedBindings(authority)),
     });
 }

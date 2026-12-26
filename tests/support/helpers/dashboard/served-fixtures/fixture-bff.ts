@@ -10,7 +10,6 @@ import { assertServedBundle } from "./bundle.js";
 import { registerFixtureActivityRoutes } from "./fixture-activity-routes.js";
 import { registerFixtureDetailRoutes } from "./fixture-detail-routes.js";
 import { registerFixtureExplorerRoutes } from "./fixture-explorer-routes.js";
-import { registerFixtureIntakeRoutes } from "./fixture-intake-routes.js";
 import { registerFixtureQueueRoutes } from "./fixture-queue-routes.js";
 import { registerFixtureSettingsRoutes } from "./fixture-settings-routes.js";
 import { registerFixtureShellRoutes } from "./fixture-shell-routes.js";
@@ -40,7 +39,6 @@ export const {
   registerFixtureActivityRoutes,
   registerFixtureDetailRoutes,
   registerFixtureExplorerRoutes,
-  registerFixtureIntakeRoutes,
   registerFixtureQueueRoutes,
   registerFixtureSettingsRoutes,
   registerFixtureShellRoutes,

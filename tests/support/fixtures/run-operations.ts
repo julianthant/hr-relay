@@ -9,7 +9,7 @@ import { failureStatus } from "../../../src/backend/transports/http/routes/failu
 import type { DashboardApp } from "../../../src/backend/transports/http/routes/api-types.js";
 import { personLookupDescriptor } from "../helpers/registered-workflows.js";
 import { sequentialIdFactory } from "./phase1f-run-fixtures.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "./intake-kernel-seams.js";
+
 import { populatedProtectedRecord } from "./preflight/runtime-fixture.js";
 import type { servedPreflightRuntime } from "./preflight/served-runtime.js";
 import { createItemAttemptHistoryQuery } from "../../../src/backend/runs/queries/item-attempt-history.js";
@@ -41,7 +41,7 @@ export function installRunOperationsRoutes(app: DashboardApp, setup: Awaited<Ret
   const unexpected = (): never => { throw new Error("Unexpected external effect in run operations proof"); };
   const kernel = createCommandKernel({ lifecycle, authority: database, clock, ids, appVersion: "0.1.0", descriptors,
     preflight: runtime.admission, configIdentity: identity,
-    intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+
     writeResolution: { recheck: unexpected, resolveAbsent: unexpected },
     workerRuntime: { pool: unusedWorkerPool(unexpected) } });
   const queueApp: DashboardApp = new Hono();

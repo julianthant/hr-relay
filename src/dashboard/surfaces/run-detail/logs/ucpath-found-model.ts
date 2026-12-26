@@ -14,10 +14,7 @@ export interface FoundUcpathTransaction {
 export type UcpathFoundPresentation =
   | { state: "loading" | "checking" | "unavailable" }
   | { state: "found"; complete: boolean; authoritative: boolean; rows: readonly FoundUcpathTransaction[] };
-export type UcpathFoundDecision =
-  | { kind: "submitted"; transactionNumber: string }
-  | { kind: "not-submitted" }
-  | { kind: "check-again"; transactionNumber?: string };
+export const exactVerified = (candidate: FoundUcpathTransaction) => candidate.match === "exact" && candidate.detailVerified;
 
 class UcpathFindingsIdentityError extends Error {
   readonly code = "LOGS_IDENTITY_REFUSED";

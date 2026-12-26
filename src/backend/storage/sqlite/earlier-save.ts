@@ -9,7 +9,7 @@ export type EarlierSaveRepositories = Readonly<{
 }>;
 type UnresolvedSave = ReturnType<EarlierSaveRepositories["writeIntents"]["listUnresolved"]>[number];
 type BrokenChain = "source-deleted" | "chain-unavailable";
-type EarlierSaveCheck = Readonly<{ state: "clear" | BrokenChain } | { state: "unresolved"; save: UnresolvedSave }>;
+type EarlierSaveCheck = Readonly<{ state: "clear" | BrokenChain } | { state: "unresolved"; save: UnresolvedSave; saves: readonly UnresolvedSave[] }>;
 
 type Item = Readonly<{ workflow: string; itemId: string }>;
 type Family = Readonly<{ lineage: ReadonlySet<string>; items: ReadonlyMap<string, Item> }>;
@@ -140,10 +140,10 @@ function sharesItemUnderOneRoot(own: Family, saved: Family): boolean {
   return [...saved.items].some(([runId, item]) => saved.lineage.has(runId) && !own.lineage.has(runId) && ownItems.has(itemKey(item)));
 }
 
-function findSave(stored: StoredRuns, own: Family, unresolved: readonly UnresolvedSave[]): UnresolvedSave | undefined {
-  if (unresolved.length === 0) return undefined;
+function matchingSaves(stored: StoredRuns, own: Family, unresolved: readonly UnresolvedSave[]): readonly UnresolvedSave[] {
+  if (unresolved.length === 0) return [];
   const ownItems = itemsThroughLinks(stored, own);
-  return unresolved.find(save => {
+  return unresolved.filter(save => {
     const saved = saveFamily(stored, save);
     if ([...saved.lineage].some(runId => own.lineage.has(runId))) return sharesItemUnderOneRoot(own, saved);
     return [...itemsThroughLinks(stored, saved)].some(item => ownItems.has(item));
@@ -155,8 +155,9 @@ export function earlierSaveChecker(repositories: EarlierSaveRepositories) {
   return (run: RunRecord): EarlierSaveCheck => {
     stored.remember(run);
     const own = ownFamily(stored, run);
-    const save = findSave(stored, own, repositories.writeIntents.listUnresolved());
-    return save === undefined ? { state: own.broken ?? "clear" } : { state: "unresolved", save };
+    const saves = matchingSaves(stored, own, repositories.writeIntents.listUnresolved());
+    const save = saves.find(other => other.status === "attempting") ?? saves[0];
+    return save === undefined ? { state: own.broken ?? "clear" } : { state: "unresolved", save, saves };
   };
 }
 

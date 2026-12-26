@@ -43,7 +43,7 @@ function padToWidth(rows: readonly (readonly string[])[]): string[][] {
   });
 }
 
-export type SpreadsheetGridResult =
+type SpreadsheetGridResult =
   | Readonly<{ state: "parsed"; sheets: readonly string[]; sheet: string; grid: readonly (readonly string[])[] }>
   | Readonly<{ state: "refused"; code: "unreadable-file" | "unknown-sheet" | "empty-sheet"; message: string }>;
 

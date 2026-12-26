@@ -103,15 +103,17 @@ function faultReports(ctx: Startup) {
 
 export type DashboardStartup = Reads & ReturnType<typeof historyCommands> & ReturnType<typeof faultReports>;
 
-function safety(ctx: SupervisedDashboard, artifacts: ReturnType<typeof prepareArtifacts>["artifacts"], artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>) {
+function safety(ctx: SupervisedDashboard, artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>) {
   const { admission, database, lifecycle, history, reader, stateRoot, projection, workerMembers, readLanes, logWriter, startupCleanups, requiredClosure, assertCurrent, machineAdmission } = ctx;
-  const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ admission, database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, waitForRunLogs: logWriter.waitForRunLogs, timeline: openMainThreadTimelineLog(history.authority.timelineEvents, stateRoot, admission.profileBinding, close => startupCleanups.push(requiredClosure(close))),
+  const { trustReads, runDetailDeps } = composeWriteSafety({ admission, database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifactReader, readLanes,
+    waitForRunLogs: logWriter.waitForRunLogs,
+    timeline: openMainThreadTimelineLog(history.authority.timelineEvents, stateRoot, admission.profileBinding, close => startupCleanups.push(requiredClosure(close))),
     operatorName: () => {
       assertCurrent();
       const row = machineAdmission.readProfileRegistry().profiles.find(person => person.profileId === admission.profileBinding.profileId);
       return row?.registration.workspace ? undefined : readAdmittedProfileIdentity(machineAdmission, admission)?.displayName;
     } });
-  return { intakeParser, intakeProjections, trustReads, runDetailDeps };
+  return { trustReads, runDetailDeps };
 }
 
 function dashboardShell(ctx: DashboardServices) {
@@ -199,7 +201,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   await artifacts.ready;
   const artifactReader = createServerVerifiedArtifactReader({ admission });
   await artifactReader.ready;
-  const ready = { ...supervised, ...control, ...preparedArtifacts, artifactReader, ...safety(supervised, artifacts, artifactReader) };
+  const ready = { ...supervised, ...control, ...preparedArtifacts, artifactReader, ...safety(supervised, artifactReader) };
   const commands = dashboardCommands(ready, {
     assistant: () => services.composedAssistant, surface: () => mounted.assistantSurface,
     workbooks: () => services.workbookLibrary, ocr: () => services.ocrSources,

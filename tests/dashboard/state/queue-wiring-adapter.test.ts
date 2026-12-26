@@ -191,6 +191,9 @@ it("keeps cross-workflow inline children within the caller's admitted parent sco
     assert.deepEqual(wiring.surfaces, [parent, child]);
     const absentParent = await mounted.draw({ rows: [] });
     assert.deepEqual(absentParent.surfaces, []);
+    const childWorkflow = await mounted.draw({ rows: [parent, child, linked], activeWorkflowId: child.workflowId });
+    assert.deepEqual(childWorkflow.surfaces, [linked]);
+    assert.equal(childWorkflow.counts.get("all"), 1);
   } finally { await mounted.close(); }
 });
 

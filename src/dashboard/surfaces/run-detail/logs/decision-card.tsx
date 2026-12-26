@@ -6,7 +6,7 @@ import { cn } from "../../../lib/class-names.js";
 import { QuestionCard } from "../../shared/steps/page-card.js";
 
 type DecisionAnswered = Readonly<{ outcome: string; kind: "done" | "retry" | "rejected" | "cancelled"; time: string; by?: string; evidenceHref?: string }>;
-export type DecisionChoiceOption = Readonly<{ value: string; label: string; hint?: string }>;
+export type DecisionChoiceOption = Readonly<{ value: string; label: string; description?: string }>;
 
 const answeredGlyph = {
   done: <Check aria-hidden className="size-4 shrink-0 text-ui-positive" />,
@@ -21,14 +21,15 @@ export function RunLink({ href, label }: { href: string; label: string }) {
 
 const answeredLine = (answered: DecisionAnswered) => <p className={cn("m-0 flex gap-2 text-body text-ui-secondary", answered.evidenceHref ? "items-start [&>svg]:mt-0.5" : "items-center")} data-answered={answered.kind}>
   {answeredGlyph[answered.kind]}
-  <span><span className="font-medium text-ui-primary">{answered.outcome}</span> · <span className="tabular-nums">{answered.time}</span>{answered.by && <> · {answered.by}</>}
+  <span className="min-w-0 break-words"><span className="font-medium text-ui-primary">{answered.outcome}</span>
+    <span className="whitespace-nowrap tabular-nums"> · {answered.time}</span>{answered.by && <> · {answered.by}</>}
     {answered.evidenceHref && <RunLink href={answered.evidenceHref} label="Check in UCPath" />}
   </span>
 </p>;
 
 type DecisionCardProps = {
   title: string; heading?: string; context?: string; failed?: boolean;
-  confirm?: Readonly<{ label?: string; disabled?: boolean; none?: boolean; extra?: ReactNode }>;
+  confirm?: Readonly<{ label?: string; transaction?: boolean; pending?: boolean; disabled?: boolean; none?: boolean; extra?: ReactNode }>;
   answered?: DecisionAnswered; preview?: boolean;
   onConfirm?: () => void; onCancel?: () => void; children?: ReactNode;
 };
@@ -43,7 +44,10 @@ export function DecisionCard({ title, heading = title, context, failed, confirm 
     <QuestionCard title={heading} failed={failed} context={context}>
       {children}
       {answered ? answeredLine(answered) : !preview && <div className="flex flex-wrap items-start gap-2">
-        {!none && <Button type="submit" variant="primary" disabled={disabled}>{label}</Button>}
+        {!none && <Button type="submit" variant="primary" disabled={disabled} loading={confirm.pending}
+          className={confirm.transaction ? "w-40 px-2" : undefined}>
+          {confirm.transaction ? <span className={confirm.pending ? "sr-only" : undefined}>{label}</span> : label}
+        </Button>}
         {onCancel && <Button type="button" variant="secondary" onClick={onCancel}>Cancel run</Button>}
         {extra}
       </div>}
@@ -51,12 +55,14 @@ export function DecisionCard({ title, heading = title, context, failed, confirm 
   </form>;
 }
 
-export function DecisionChoice({ label, options, value, onChange, disabled }: {
-  label: string; options: readonly DecisionChoiceOption[]; value: string | undefined; onChange: (value: string) => void; disabled?: boolean;
+export function DecisionChoice({ label, options, selected, onChange, disabled }: {
+  label: string; options: readonly DecisionChoiceOption[]; selected?: { id: string; label: string; hint?: string }; onChange?: (value: string) => void; disabled?: boolean;
 }) {
-  const selected = options.find(option => option.value === value);
   return <div className="flex w-80 max-w-full flex-col gap-1 self-start">
-    <ChoicePicker label={label} value={value} disabled={disabled} onChange={onChange} options={options.map(option => ({ value: option.value, label: option.label, description: option.hint }))} />
+    {onChange ? <ChoicePicker label={label} value={selected?.id} disabled={disabled} onChange={onChange} options={options} /> : <>
+      <span className="ds-text-meta font-medium text-ui-secondary">{label}</span>
+      <span className="flex h-[var(--ds-row-control-h)] items-center text-body">{selected?.label}</span>
+    </>}
     {selected?.hint && <p className="m-0 text-caption text-ui-muted">{selected.hint}</p>}
   </div>;
 }

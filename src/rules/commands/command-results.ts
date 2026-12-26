@@ -162,7 +162,8 @@ export const CommandResultSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("pending"), commandId: CommandIdSchema }),
   z.strictObject({ state: z.literal("confirmation-required"), commandId: CommandIdSchema, warningDigest: FingerprintSchema, message: z.string().min(1) }),
   z.strictObject({ state: z.literal("conflict"), commandId: CommandIdSchema, currentVersion: NonNegativeIntSchema, message: z.string().min(1) }),
-  z.strictObject({ state: z.literal("rejected"), commandId: CommandIdSchema, code: CommandRejectionCodeSchema, message: z.string().min(1) }),
+  z.strictObject({ state: z.literal("rejected"), commandId: CommandIdSchema, code: CommandRejectionCodeSchema, message: z.string().min(1),
+    activeEntry: PositiveIntSchema.optional() }),
 ]).superRefine((result, context) => {
   if (result.state !== "applied" && result.state !== "already-applied") return;
   const affectsSettings = result.affectedTargets.some((target) => target.family === "settings");

@@ -9,18 +9,10 @@ export interface WorkflowNavigationEntry {
   readonly id: string; readonly label: string; readonly categoryId: string; readonly role: WorkflowModuleRole; readonly icon: IconName;
 }
 
-/** A workflow's mark in the rail: the first letters of its first two words, or the first two letters of a single word. */
-export function workflowInitials(label: string): string {
-  const words = label.split(/[^\p{L}\p{N}]+/u).filter(word => word !== "");
-  const letters = words.length > 1 ? words.slice(0, 2).map(word => word[0]).join("") : (words[0] ?? label).slice(0, 2);
-  return letters.toUpperCase();
-}
-
 const CATEGORY_ICONS: Readonly<Record<string, LucideIcon>> = {
   Lookup: Search, Separations: UserMinus, Onboarding: UserPlus, "Work-Study": ClipboardCheck, Documents: FileText, Timekeeping: CalendarClock,
 };
 
-/** The icon on a category heading in the rail; a category without one reads with a folder. */
 export function categoryIcon(label: string): LucideIcon {
   return CATEGORY_ICONS[label] ?? Folder;
 }
@@ -29,7 +21,6 @@ const CATEGORY_ORDER = ["Lookup", "Separations", "Onboarding", "Work-Study", "Pa
 
 const WORKFLOW_ORDER: readonly string[] = Object.keys(WORKFLOW_SOURCES);
 
-/** The one place a workflow's position is decided: the order the dashboard workflow sources declare. A workflow they do not list follows the listed ones, in the order given. */
 function workflowPosition(id: string): number {
   const index = WORKFLOW_ORDER.indexOf(id);
   return index < 0 ? WORKFLOW_ORDER.length : index;
@@ -51,7 +42,6 @@ function subscribeNarrow(notify: () => void): () => void {
 }
 const isNarrow = () => typeof window.matchMedia === "function" && window.matchMedia(NARROW_QUERY).matches;
 
-/** The rail starts collapsed below 1200px window width and expanded above it. The toggle overrides that at any width; the choice holds until the width crosses 1200px again. */
 export function useRailCollapsed(): readonly [boolean, (next: boolean) => void] {
   const narrow = useSyncExternalStore(subscribeNarrow, isNarrow, () => false);
   const [state, setState] = useState<{ readonly narrow: boolean; readonly choice: boolean | undefined }>({ narrow, choice: undefined });
