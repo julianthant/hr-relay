@@ -1,4 +1,5 @@
 import { LAUNCHER_STOP_MS, reportIncompleteStop } from "../../src/backend/app/bootstrap/stop-limit.js";
+import { checkedLocalAppData, ownedNodeArgs, stopDevelopmentChild } from "./windows-launch.js";
 import { forceLauncherStop } from "./launcher-stop.js";
 import { runSeededDashboard, type SeededRequest } from "./seeded.js";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -10,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   DEVELOPMENT_DEBUG_MIRROR_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, SEEDED_LAUNCH_ENV, readRuntimeProfile, RUNTIME_PROFILE_ENV,
-  readDisposableProfileWorkspace, windowsLocalApplicationData, workerBootstrapEnvironment,
+  readDisposableProfileWorkspace, workerBootstrapEnvironment,
 } from "../../src/models/config/secrets.js";
 import { DASHBOARD_LAUNCH_NONCE_ENV, DashboardLaunchNonceSchema } from "../../src/backend/transports/http/frontend-owner.js";
 import { backendEntry, workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
@@ -24,14 +25,12 @@ import { CopyDuoScreensSchema, type CopyDuoScreen } from "../../src/models/profi
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const STARTUP_PROGRESS_MS = 30_000;
-
 interface Managed {
   readonly name: string;
   readonly child: ChildProcess;
   closed: boolean;
   signalSent?: NodeJS.Signals;
 }
-
 export interface DashboardLauncherOptions {
   readonly mode?: "dashboard" | "backend" | "web";
   readonly profile?: RuntimeProfile;
@@ -52,7 +51,6 @@ function backendCommand(profile: RuntimeProfile, copySignin: DashboardLauncherOp
     ...(copySignin.fixtureWorkspace === undefined ? [] : [copySignin.fixtureWorkspace]),
     ...(copySignin.skipQueuedRestore ? ["--skip-queued-restore"] : [])];
 }
-
 function seededChildEnvironment(options: DashboardLauncherOptions): NodeJS.ProcessEnv | undefined {
   if (options.seeded === undefined) return undefined;
   const seeded = validateSeededLaunch(defineSeededLaunch(options.seeded));
@@ -61,9 +59,8 @@ function seededChildEnvironment(options: DashboardLauncherOptions): NodeJS.Proce
   }
   return { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: options.profile ?? "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
     [SEEDED_LAUNCH_ENV]: JSON.stringify(seeded),
-    ...(process.platform === "win32" ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) };
+    ...(process.platform === "win32" ? { LOCALAPPDATA: checkedLocalAppData() } : {}) };
 }
-
 export async function launchDashboard(options: DashboardLauncherOptions): Promise<number> {
   if (options.mode === "web" || options.profile === undefined) return runDevDashboard(options);
   const ports = options.branch?.binding ?? runtimeProfiles[options.profile];
@@ -82,6 +79,7 @@ function launchConfig(options: DashboardLauncherOptions) {
   const seededEnvironment = seededChildEnvironment(options);
   const mode = options.mode ?? "dashboard";
   const profile = options.profile ?? readRuntimeProfile();
+  if (process.platform === "win32" && profile !== "production" && !seededEnvironment) checkedLocalAppData();
   const copySignin = options.copySignin;
   if (copySignin !== undefined && (profile !== "staging" && profile !== "development" || mode !== "dashboard")) {
     throw new Error("copy-signin-profile-refused");
@@ -182,14 +180,16 @@ class DashboardSession {
     this.stopProgress();
     for (const item of this.managed) {
       const { child, closed } = item;
-      if (!closed && child.exitCode === null && child.signalCode === null && child.kill(signal)) item.signalSent = signal;
+      if (closed || child.exitCode !== null || child.signalCode !== null) continue;
+      if (stopDevelopmentChild(child, signal, item.name === "bff" && this.config.profile !== "production")) item.signalSent = signal;
     }
     this.completeIfClosed();
   }
 
   private launch(name: string, args: readonly string[], { ipc = false, command = process.execPath } = {}): ChildProcess {
     const { childEnvironment, writeError } = this.config;
-    const child = spawn(command, args, {
+    const owned = command === process.execPath && this.config.profile !== "production";
+    const child = spawn(command, owned ? ownedNodeArgs(args) : args, {
       cwd: repositoryRoot,
       stdio: ipc ? ["inherit", "inherit", "inherit", "ipc"] : "inherit",
       env: childEnvironment,

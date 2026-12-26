@@ -205,7 +205,7 @@ Scenario declarations in workflow contracts supply graph metadata. The configure
 | `npm run test:coverage` | `vitest run --coverage --project unit --project integration --project architecture`. The staging-to-main release check uses shard reports instead of this package command. |
 | `npm run test:perf` | `vitest run --project perf --passWithNoTests=false`. |
 | `npm run test:watch` | Interactive `vitest` on unit, integration, architecture and perf. |
-| `npm run perf:dashboard` | `TZ=UTC tsx tests/perf/dashboard-benchmark.ts`. |
+| `npm run perf:dashboard` | `node --import ./tests/perf/dashboard-utc.ts --import tsx tests/perf/dashboard-benchmark.ts`. |
 
 Package scripts pass extra arguments through to Vitest.
 `scripts/test/project-policy.ts` rejects empty, duplicate, orphaned, and multiply owned listings;

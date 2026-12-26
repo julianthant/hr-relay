@@ -67,6 +67,7 @@ describe("CI file selection", () => {
       "tests/electron/forced-stop.windows-native.integration.test.ts",
       "tests/scripts/build/windows-runtime.windows-native.integration.test.ts",
       "tests/scripts/dev/relay.windows-native.integration.test.ts",
+      "tests/scripts/profiles/headless-copy-signin.windows-native.integration.test.ts",
     ]);
   });
 
