@@ -90,6 +90,7 @@ async function completePendingLogout(
       const { probeStoppedProfileBrowsersClosed, enumerateProfileCredentialMembership } = await import("../../maintenance/profile-inventory.js");
       assertLogoutResourcesClosed(readInventory(admission));
       await probeStoppedProfileBrowsersClosed(admission, clock, profileBrowserClosure);
+      await admission.stopped.reclaimBeforeInventory();
       const facts = readInventory(admission);
       assertLogoutResourcesClosed(facts);
       const settings = facts.settingsAuthority.state === "never-initialized" ? initialSettingsFileRecord().settings

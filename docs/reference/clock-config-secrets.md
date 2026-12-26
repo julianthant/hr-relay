@@ -970,8 +970,15 @@ digest-only evidence or conflicting attachment keeps every stage for that digest
 count and raises the capacity warning. Cleanup can still remove unrelated orphans. When cleanup
 retains a published artifact, it verifies the stored ID, digest, byte length and media type, syncs
 the file and directory, then rechecks the file before unlinking each redundant stage.
-Supported registered person schemas also
-upgrade automatically before dashboard runtime admission.
+Shutdown, logout settlement and applied profile upgrades check for abandoned diagnostic stages
+before the strict file inventory. Cleanup requires exclusive maintenance and no active writers.
+An ordinary stage can lose both names only when it and the publication are the only two links
+to the same verified file and no reference or pin protects it. Relay removes the publication
+first and syncs the directory. If interrupted, the next cleanup can still identify the stage,
+verify that the publication is absent and check its references again before removing it.
+Upgrade plans leave the files untouched.
+
+Supported registered person schemas also upgrade automatically before dashboard runtime admission.
 `upgradeReadyProfileStorage` separately handles an already READY, saved profile bound to supported schema 8, 9, 10, 11 or 12.
 It acquires the actual machine workspace's restore admission before privately issuing a stopped
 purpose from that same exclusive machine and registered runtime claim. Issuance verifies native

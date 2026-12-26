@@ -94,6 +94,7 @@ function publicationReference(database: DatabaseSync, root: string, candidate: A
   const ids = new Set([candidate.id, ...stages.map(stage => stage.id)]);
   const related = (ref: ArtifactRef) => ref.sha256 === candidate.sha256 || ids.has(ref.id);
   let matched = false;
+  let retained = false;
   let conflict = false;
   const references = readManagedArtifactReferencesFromDatabase(database, root, candidate, {
     stages,
@@ -105,19 +106,28 @@ function publicationReference(database: DatabaseSync, root: string, candidate: A
       if (!related(ref)) return;
       if (ref.sha256 !== candidate.sha256 || ref.id !== candidate.id || ref.bytes !== candidate.bytes || ref.mediaType !== candidate.mediaType) conflict = true;
       else if (source === "stored") matched = true;
+      else retained = true;
     },
   });
   if (conflict) return "unresolved";
   if (matched) return true;
-  return references.some(related) ? "unresolved" : false;
+  return retained || references.some(related) ? "unresolved" : false;
 }
 
 export function reclaimStoppedDiagnostics(input: StoppedSource & { operation: OfflineMaintenanceOperation }): number {
   const { admission, path, processLockRoot, clock, operation } = input;
   requireStoppedUpgradeSource(admission, path, processLockRoot, clock);
   admission.machine.assertOfflineMaintenance(operation);
+  return reclaimProfileDiagnostics(admission, operation);
+}
+
+export function reclaimProfileDiagnostics(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation) {
+  const path = join(admission.stateRoot, "state.db");
+  admission.checks.assertExclusive();
   return withAuthorityDatabaseReadOnly(admission, path, database => {
-    const inspection = inspectNormalAuthority(database), binding = admission.profileBinding;
+    const version = admission.upgrade.profileMaintenanceSchemaVersion();
+    const inspection = version === CURRENT_AUTHORITY_SCHEMA_VERSION ? inspectNormalAuthority(database) : inspectNativeAuthority(database, version);
+    const binding = admission.profileBinding;
     if (inspection.installationId !== binding.installationId || inspection.profileId !== binding.profileId) throw new Error("profile-maintenance-binding-mismatch");
     return reclaimDiagnosticStages(admission, (ref, stages) => publicationReference(database, admission.artifactRoot, ref, stages), operation);
   });

@@ -26,6 +26,7 @@ export function composeProfileClosureInventory(input: Readonly<{ admission: Runt
     if (admission === input.admission) verifyBrowserClosure(admission, custody, config.paths.browserProfileRoot);
     else await probeRetainedBrowsersClosed({ browserClosure: profileBrowserClosure, admission, custody, config,
       clock: input.clock, signal: new AbortController().signal });
+    if (purpose === "shutdown" || admission !== input.admission) await admission.stopped.reclaimBeforeInventory();
     admission.assertReadable();
     enumerateProfileCredentialMembership(admission, custody, config.paths.browserProfileRoot, profileBrowserClosure);
   };

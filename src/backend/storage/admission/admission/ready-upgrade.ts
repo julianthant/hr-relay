@@ -24,15 +24,15 @@ import { captureProfileAccess, type ProfileAccess } from "./profile-access.js";
 import { settingsUpgradeMembers } from "./settings-upgrade.js";
 
 type Purpose = ReadyProfileUpgrade["purpose"];
-type ReadyArgs = { browserClosure: ProfileBrowserClosure; profileId: string; restore: OfflineMaintenanceOperation; clock: Clock; hostFacts: HostConfigFacts };
-type ReadyInput = Readonly<{ browserClosure: ProfileBrowserClosure; profileId: string | undefined; restore: OfflineMaintenanceOperation | undefined;
+type ReadyArgs = { plan?: boolean; browserClosure: ProfileBrowserClosure; profileId: string; restore: OfflineMaintenanceOperation; clock: Clock; hostFacts: HostConfigFacts };
+type ReadyInput = Readonly<{ plan: boolean; browserClosure: ProfileBrowserClosure; profileId: string | undefined; restore: OfflineMaintenanceOperation | undefined;
   clock: Clock | undefined; hostFacts: HostConfigFacts | undefined; purpose: Purpose }>;
 type ReadySource = Readonly<{ lease: ExclusiveInstallationLease; claim: ProfileAccess | undefined; workspace: string; processLockRoot: string;
   restore: OfflineMaintenanceOperation; root: string; artifacts: string; path: string; id: string; binding: ProfileDatabaseBinding; schemaVersion: MaintenanceAuthoritySchemaVersion;
   ancestry: Map<string, DirectoryIdentity>; physical: Stats | BigIntStats; capture: ReadyProfileUpgrade["capture"]; clock: Clock; hostFacts: HostConfigFacts }>;
 type Qualification = ReadyProfileUpgrade["qualification"];
 type Inspection = Readonly<{ admission: RuntimeAdmission; source: ReadySource; purpose: Purpose; browserClosure: ProfileBrowserClosure; assertHeld: () => void;
-  qualification: Qualification }>;
+  plan: boolean; qualification: Qualification }>;
 
 type StoppedProfileUpgrade = {
   (): RuntimeAdmission;
@@ -54,7 +54,7 @@ function conversionUpgrade(self: RuntimeAdmission): RuntimeAdmission {
 
 function readyInput(args: ReadyArgs, purpose: Purpose): ReadyInput {
   const { browserClosure, profileId, restore, clock, hostFacts } = args;
-  return { browserClosure, profileId, restore, clock, hostFacts, purpose };
+  return { browserClosure, profileId, restore, clock, hostFacts, purpose, plan: args.plan ?? false };
 }
 
 function stoppedProfileUpgrade(self: RuntimeAdmission, issue: IssueAdmission): StoppedProfileUpgrade {
@@ -128,6 +128,7 @@ async function qualifyReadySource(self: RuntimeAdmission, inspection: Inspection
   const { readStoppedProfileUpgradeInventory, readStoppedProfileLayoutInventory, probeStoppedProfileBrowsersClosed } = await import("../../maintenance/profile-inventory.js");
   assertUnpublishedSource();
   await probeStoppedProfileBrowsersClosed(admission, clock, browserClosure);
+  if (!inspection.plan && purpose !== "layout") await admission.stopped.reclaimBeforeInventory();
   (purpose === "layout" ? readStoppedProfileLayoutInventory : readStoppedProfileUpgradeInventory)({ machine: self, admission, clock, hostFacts, browserClosure });
   const after = AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission, path: source.path, processLockRoot: source.processLockRoot, clock });
   if (before.schemaVersion !== source.schemaVersion || before.authorityGeneration !== after.authorityGeneration
@@ -146,7 +147,7 @@ async function readyStoppedProfileUpgrade(self: RuntimeAdmission, issue: IssueAd
     locator: recordOf(self).locator, binding: source.binding, profileParent: self,
     readyUpgrade: { purpose: input.purpose, sourcePath: source.path, processLockRoot: source.processLockRoot, sourceSchemaVersion: source.schemaVersion, qualification, capture: source.capture } });
   try {
-    await qualifyReadySource(self, { admission, source, purpose: input.purpose, browserClosure: input.browserClosure, assertHeld, qualification });
+    await qualifyReadySource(self, { admission, source, purpose: input.purpose, plan: input.plan, browserClosure: input.browserClosure, assertHeld, qualification });
     return admission;
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) {
