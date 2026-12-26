@@ -1,3 +1,4 @@
+import { readFenceTree } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync, StatementSync } from "node:sqlite";
@@ -5,7 +6,6 @@ import { it, vi } from "vitest";
 import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { inspectStoppedStore, requireStoreWitness, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
-import { captureRestoreWriteFenceProof } from "../../../../src/backend/storage/sqlite/restore-write-fences.js";
 import { deriveBulkChildCommand } from "../../../../src/rules/commands/command-groups.js";
 import { BulkRunCommandRequestSchema, deriveBulkRunCommandFingerprint } from "../../../../src/rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
@@ -88,7 +88,7 @@ async function countReads(work: () => unknown) {
     const count = (start: string) => executed.filter(sql => sql.startsWith(start)).length;
     return {
       runProofs: count('SELECT * FROM runs ORDER BY "id" LIMIT 256'),
-      writeSummaries: count("SELECT id, status, generation, run_id, payload_json FROM write_intents ORDER BY"),
+      writeSummaries: count("SELECT * FROM write_intents ORDER BY"),
       bulkParents: count("SELECT request_json AS payload_json FROM commands WHERE family = 'bulk-parent'"),
       admissions: count("SELECT id AS commandId,"),
     };
@@ -99,7 +99,7 @@ async function countReads(work: () => unknown) {
 
 function assertFullProof(store: ReturnType<typeof storeOwner>, path: string) {
   using raw = new DatabaseSync(path, { readOnly: true });
-  using proof = captureRestoreWriteFenceProof(read => read(raw));
+  const proof = readFenceTree(raw);
   assert.equal(requireStoreWitness(store).fences, proof.digest);
   return proof.digest;
 }
@@ -164,7 +164,7 @@ it("keeps the save proof and the reserved ids right from the first save through 
     assert.notEqual(beforeStop, beforeRollback);
 
     const lifecycle = lifecycleOf(fixture);
-    assert.deepEqual(await countReads(() => stop(fixture, lifecycle)), { runProofs: 1, writeSummaries: 0, bulkParents: 1, admissions: 2 });
+    assert.deepEqual(await countReads(() => stop(fixture, lifecycle)), { runProofs: 0, writeSummaries: 0, bulkParents: 1, admissions: 2 });
     assert.deepEqual(pausedRuns(database), OPEN.map(uuidOf));
     assert.notEqual(assertFullProof(store, path), beforeStop);
     database.close();

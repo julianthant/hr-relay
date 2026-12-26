@@ -1,3 +1,4 @@
+import { readFenceTree, trackFenceRows } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
 import assert from "node:assert/strict";
 import { readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +8,6 @@ import { it } from "vitest";
 import {
   captureRestoreWriteFenceProof,
   readRestoreWriteFences,
-  advanceRestoreFenceDigest,
   readUnresolvedRestoreWrites,
 } from "../../../../src/backend/storage/sqlite/restore-write-fences.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
@@ -31,7 +31,10 @@ function countedRows(database: DatabaseSync) {
       const table = / FROM (\w+)/u.exec(sql)?.[1] ?? "";
       return {
         all: (...values: (string | number)[]) => statement.all(...values),
-        get: (...values: (string | number)[]) => statement.get(...values),
+        get(...values: (string | number)[]) {
+          if (values.length) rows.set(table, (rows.get(table) ?? 0) + 1);
+          return statement.get(...values);
+        },
         columns: () => statement.columns(),
         *iterate(...values: (string | number)[]) {
           for (const row of statement.iterate(...values)) {
@@ -283,50 +286,49 @@ it("preserves the exact digest and a late parked write across text and numeric k
   assert.throws(() => proof.assertPreservedBy(db), /restore-would-weaken-write-evidence/u);
 });
 
-it("keeps the full restore digest across protected changes and rollback without rescanning unchanged tables", () => {
+it("keeps the committed tree across rollback, replacement, cascades and key changes", () => {
   using db = authority();
   retainEvidence(db);
-  const statements: string[] = [];
-  const source = {
-    prepare(sql: string) {
-      statements.push(sql);
-      return db.prepare(sql);
-    },
-  };
-  let prior = advanceRestoreFenceDigest(source, new Set());
-  assert.equal(prior.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
+  db.exec(`CREATE UNIQUE INDEX unique_batch ON run_batches(payload_json);
+    DROP TABLE run_requests;
+    CREATE TABLE run_requests(id TEXT PRIMARY KEY REFERENCES run_batches(id) ON UPDATE CASCADE ON DELETE CASCADE) STRICT;
+    INSERT INTO run_batches VALUES ('first','{}');
+    INSERT INTO run_requests VALUES ('first')`);
+  let prior = readFenceTree(db);
   for (const [sql, rollback] of [
+    ["UPDATE run_batches SET id='second'", false],
+    ["DELETE FROM run_batches", true],
+    ["INSERT OR REPLACE INTO run_batches VALUES ('third','{}')", false],
     ["INSERT INTO run_results VALUES ('new','{}')", false],
     ["UPDATE run_results SET payload_json='[1]' WHERE id='new'", false],
     ["DELETE FROM run_results", true],
     ["DELETE FROM run_results WHERE id='run'", false],
+    ["DELETE FROM deleted_runs", false],
   ] as const) {
     db.exec("BEGIN IMMEDIATE");
+    const finish = trackFenceRows(db, prior);
     db.exec(sql);
-    statements.length = 0;
-    const next = advanceRestoreFenceDigest(source, new Set(["run_results"]), prior);
-    assert.ok(!statements.some(statement => statement.startsWith("SELECT * FROM commands ")));
+    const next = finish();
     assert.notEqual(next.digest, prior.digest);
-    assert.equal(next.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
+    assert.equal(next.digest, readFenceTree(db).digest);
     db.exec(rollback ? "ROLLBACK" : "COMMIT");
     if (!rollback) prior = next;
+    assert.equal(prior.digest, readFenceTree(db).digest);
     using proof = capture(db);
-    assert.equal(prior.digest, proof.digest);
+    assert.equal(proof.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
   }
-  db.exec("DELETE FROM deleted_runs");
-  const empty = advanceRestoreFenceDigest(source, new Set(["deleted_runs"]), prior);
-  assert.equal(empty.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
 });
 
 it("preserves the indexed digest when a protected table exceeds the in-memory budget", () => {
   using db = authority();
   retainEvidence(db);
   db.prepare("INSERT INTO run_batches VALUES (?,?)").run("large", "x".repeat(4 * 1024 * 1024));
-  const before = advanceRestoreFenceDigest(db, new Set());
-  assert.equal(before.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
+  const before = readFenceTree(db);
+  const finish = trackFenceRows(db, before);
   db.exec("DELETE FROM run_results");
-  const after = advanceRestoreFenceDigest(db, new Set(["run_results"]), before);
-  assert.equal(after.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
+  const after = finish();
+  assert.notEqual(after.digest, before.digest);
+  assert.equal(after.digest, readFenceTree(db).digest);
 });
 
 it.each([
@@ -338,10 +340,12 @@ it.each([
   const insert = db.prepare("INSERT INTO run_checkpoints VALUES (?,?)");
   for (let row = 0; row < count; row++) insert.run(`checkpoint-${row}`, text);
   const { rows, source } = countedRows(db);
-  const { digest } = advanceRestoreFenceDigest(source, new Set());
+  const { digest } = readFenceTree(source);
   assert.equal(rows.get("run_checkpoints"), count);
   assert.equal(rows.get("commands"), 2);
-  assert.equal(digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
+  assert.equal(digest, readFenceTree(db).digest);
+  using proof = capture(db);
+  assert.equal(proof.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
 });
 
 function retainWrites(db: DatabaseSync) {
@@ -352,25 +356,26 @@ function retainWrites(db: DatabaseSync) {
     attempt.writeAttemptId, attempt.writeIntentId, attempt.generation, attempt.runId, JSON.stringify(attempt));
 }
 
-it("reads only the runs again for a second save that changes one run", () => {
+it.each([3, 550])("reads one changed run among %i retained runs", count => {
   using db = authority();
   retainEvidence(db);
   retainWrites(db);
   const insert = db.prepare("INSERT INTO runs VALUES (?,'queued',?)");
-  for (const id of ["one", "two", "three"]) insert.run(id, JSON.stringify({ lifecycle: { state: "queued" } }));
+  for (let id = 0; id < count; id++) insert.run(String(id), JSON.stringify({ lifecycle: { state: "queued" } }));
   const { rows, source } = countedRows(db);
-  const first = advanceRestoreFenceDigest(source, new Set());
+  const first = readFenceTree(source);
   for (const table of ["write_intents", "write_attempts", "timeline_events", "runs"]) assert.ok(rows.has(table), table);
-  db.prepare("UPDATE runs SET state='parked-write', lifecycle_json=? WHERE id='two'")
+  const finish = trackFenceRows(db, first);
+  db.prepare("UPDATE runs SET state='parked-write', lifecycle_json=? WHERE id='2'")
     .run(JSON.stringify({ lifecycle: { state: "parked-write", writeIntentId: UUID_5 } }));
   rows.clear();
-  const second = advanceRestoreFenceDigest(source, new Set(["runs"]), first);
-  assert.deepEqual(Object.fromEntries(rows), { runs: 6, deleted_runs: 1 });
+  const second = finish(source);
+  assert.deepEqual(Object.fromEntries(rows), { runs: 1 });
   assert.notEqual(second.digest, first.digest);
-  assert.equal(second.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
+  assert.equal(second.digest, readFenceTree(db).digest);
 });
 
-it("reads an unchanged large table once for a second save and follows it across the in-memory budget", () => {
+it("skips unchanged large rows and reads only deleted or reinserted keys", () => {
   using db = authority();
   retainEvidence(db);
   db.prepare("INSERT INTO runs VALUES ('run','queued',?)").run(JSON.stringify({ lifecycle: { state: "queued" } }));
@@ -379,37 +384,37 @@ it("reads an unchanged large table once for a second save and follows it across 
     for (let row = from; row < 6; row++) insert.run(`checkpoint-${row}`, "x".repeat(1024 * 1024));
   };
   const { rows, source } = countedRows(db);
-  let prior: ReturnType<typeof advanceRestoreFenceDigest> | undefined;
-  const save = (changed: readonly string[], checkpointReads: number | undefined) => {
+  fill(0);
+  let prior = readFenceTree(source);
+  assert.equal(rows.get("run_checkpoints"), 6);
+  const save = (change: () => void, checkpointReads: number | undefined) => {
+    const finish = trackFenceRows(db, prior);
+    change();
     rows.clear();
-    prior = advanceRestoreFenceDigest(source, new Set(changed), prior);
+    prior = finish(source);
     assert.equal(rows.get("run_checkpoints"), checkpointReads);
-    assert.equal(prior.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
+    assert.equal(prior.digest, readFenceTree(db).digest);
   };
   const changeRun = (state: string) => {
     db.prepare("UPDATE runs SET state=?, lifecycle_json=?").run(state, JSON.stringify({ lifecycle: { state } }));
   };
-  fill(0);
-  save([], 6);
-  changeRun("running");
-  save(["runs"], 6);
-  db.exec("DELETE FROM run_checkpoints WHERE id>='checkpoint-3'");
-  save(["run_checkpoints"], 3);
-  changeRun("queued");
-  save(["runs"], undefined);
-  fill(3);
-  save(["run_checkpoints"], 6);
+  save(() => changeRun("running"), undefined);
+  save(() => db.exec("DELETE FROM run_checkpoints WHERE id>='checkpoint-3'"), 3);
+  save(() => changeRun("queued"), undefined);
+  save(() => fill(3), 3);
 });
 
 it("follows a change in every table that decides what the digest protects", () => {
   using db = authority();
   holdLease(db);
-  let prior = advanceRestoreFenceDigest(db, new Set());
+  let prior = readFenceTree(db);
   const follow = (table: string, change: () => void) => {
+    const finish = trackFenceRows(db, prior);
     change();
-    const next = advanceRestoreFenceDigest(db, new Set([table]), prior);
+    const next = finish();
     using proof = capture(db);
-    assert.equal(next.digest, proof.digest, table);
+    assert.equal(proof.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))), table);
+    assert.equal(next.digest, readFenceTree(db).digest, table);
     assert.notEqual(next.digest, prior.digest, table);
     prior = next;
   };

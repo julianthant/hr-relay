@@ -1,3 +1,4 @@
+import { readFenceTree } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { existsSync, fstatSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
@@ -5,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
-import { assertConversionStoreWitness, assertReadableStore, bindConversionStoreWitness, commitWithStoreWitness, requireStoreWitness, StoreWitnessRefused, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
+import { assertConversionStoreWitness, assertReadableStore, bindConversionStoreWitness, commitWithStoreWitness, inspectStoppedStore, requireStoreWitness, StoreWitnessRefused, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import * as privatePath from "../../../../src/backend/storage/private-path.js";
 import { readMetaRow } from "../../../../src/backend/storage/sqlite/authority-connection.js";
 import { changeLogHighWater } from "../../../../src/backend/storage/sqlite/authority-change-admission.js";
@@ -235,7 +236,7 @@ it("reads the summary again after a second writer changed a table the first writ
         UPDATE database_states SET authority_generation=authority_generation+1,search_state='invalid',search_generation=NULL WHERE id=1`);
       const delta = { cursor, high: changeLogHighWater(database), dataVersion, tables: new Set(tables) };
       commitWithStoreWitness({ admission, database, path, delta }, () => { database.exec("COMMIT"); });
-      using proof = captureRestoreWriteFenceProof(read => read(database));
+      const proof = readFenceTree(database);
       assert.equal(requireStoreWitness(store, path).fences, proof.digest);
       return proof.digest;
     };
@@ -245,5 +246,46 @@ it("reads the summary again after a second writer changed a table the first writ
     const changed = save(second, ["artifacts"], generated("second-writer"));
     assert.notEqual(changed, empty);
     assert.equal(save(first, ["runs"], "SELECT 1"), changed);
+  } finally { await fixture.close(); }
+});
+
+it("authenticates the predecessor on a synthetic store before upgrading once and refusing replay", async () => {
+  const fixture = await createBoundProfileFixture({ sharedMachine: true });
+  try {
+    const { admission, path } = fixture;
+    const store = storeOwner(admission, admission.profileBinding.profileId);
+    const files = witnessFiles(store), key = readFileSync(files.seal);
+    const image = requireStoreWitness(store, path);
+    const legacy = () => {
+      using database = new DatabaseSync(path, { readOnly: true });
+      using proof = captureRestoreWriteFenceProof(read => read(database));
+      return { ...image, version: 1, fences: proof.digest };
+    };
+    const publish = (role: "pin" | "witness", value: unknown) => {
+      const mac = createHmac("sha256", key).update(`relay:stopped-store:${role}:v1\0`).update(canonicalJsonStringify(value)).digest("hex");
+      writeFileSync(files[role], canonicalJsonStringify({ value, mac }));
+    };
+    const predecessor = legacy();
+    const replay = (value: typeof predecessor) => {
+      publish("pin", { current: value });
+      publish("witness", value);
+    };
+    writeFileSync(files.enrolled, image.profileId);
+    for (const changed of [{ fences: "a".repeat(64) }, { generation: image.generation + 1 }]) {
+      replay({ ...predecessor, ...changed });
+      const paths = [files.pin, files.witness, files.enrolled, path], before = evidenceBytes(paths);
+      assert.throws(() => inspectStoppedStore(store, "enroll"), witnessRefusal("generation"));
+      assert.deepEqual(evidenceBytes(paths), before);
+    }
+    replay(predecessor);
+    inspectStoppedStore(store, "enroll");
+    const current = requireStoreWitness(store, path);
+    assert.equal(current.version, 2);
+    assert.equal(current.fences, image.fences);
+    assert.notEqual(current.publication, image.publication);
+    inspectStoppedStore(store, "enroll");
+    assert.deepEqual(requireStoreWitness(store, path), current);
+    replay(predecessor);
+    assert.throws(() => inspectStoppedStore(store, "enroll"), witnessRefusal("enrollment"));
   } finally { await fixture.close(); }
 });
