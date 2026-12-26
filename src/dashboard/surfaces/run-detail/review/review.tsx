@@ -5,13 +5,12 @@ import { useDashboardClient, useDashboardCommandBinding } from "../../../state/c
 import { useOcrReviewEditor } from "../../../state/review-wiring-adapter.js";
 import type { LogSelection } from "../logs/log-selection-model.js";
 import { Badge, BareButton, Button, EmptyState, FailureNotice } from "../../../ds/ui.js";
-import { toastSentence } from "../../../ds/primitives/toast-model.js";
 import { dsFocus } from "../../../ds/theme/tokens.js";
 import { LogSkeleton } from "../../shared/loading/loading.js";
 import { cn } from "../../../lib/class-names.js";
 import { useProgressiveCount } from "./review-progressive.js";
 import { ocrReviewCards } from "./review-model.js";
-import { approvalSummary, reviewActions, type OcrEditor } from "./review-approval-model.js";
+import { approvalSummary, reviewActions, reviewMessage, reviewStatus, type OcrEditor } from "./review-approval-model.js";
 import { refocusRecord, useReviewFocus } from "./review-focus-model.js";
 import { ReviewRecordCard } from "./review-record-card.js";
 import { ReviewSourcePreview } from "./review-source-preview.js";
@@ -33,17 +32,22 @@ export function ReviewNotice({ feedback, check, reload, repairRecordId, state, r
   "feedback" | "check" | "reload" | "repairRecordId" | "state" | "reread">>) {
   const failed = state === "failed";
   const recover = check ?? reload ?? (failed ? reread : undefined);
-  const message = failed ? "Could not refresh review" : feedback;
-  const label = check ? "Check result" : reload ? "Discard local changes" : "Retry";
-  return <div className="min-h-12 shrink-0">
-    {message === "Pending" ? <span role="status" className="sr-only">Pending</span> : message &&
-      <FailureNotice form="row" sentence={toastSentence(message, recover ? message : "Could not save the review")}
+  const status = reviewStatus(state, reload);
+  const message = reviewMessage(feedback, failed && !status);
+  const label = check ? "Check result" : reload ? "Discard changes" : "Retry";
+  const badge = status && <Badge role="status" tone="neutral" className="absolute right-14 top-4">{status}</Badge>;
+  if (!message) return badge;
+  if (message === "Pending") return <>{badge}<span role="status" className="sr-only">Pending</span></>;
+  return <>{badge}<div data-review-notice="" className={cn("absolute left-6 top-9 -translate-y-1/2 md:left-60",
+    status ? "right-40" : "right-16")}>
+      <FailureNotice form="row" className="max-md:px-2 max-md:py-1 [&_span]:block [&_span]:max-h-10 [&_span]:overflow-y-auto"
+        sentence={message}
         {...(recover && { action: { label, onClick: event => {
           const region = event.currentTarget.closest<HTMLElement>("[data-notice]")?.parentElement?.parentElement ?? null;
           recover();
           if (repairRecordId !== undefined) refocusRecord(region, repairRecordId);
-        } } })} />}
-  </div>;
+        } } })} />
+  </div></>;
 }
 
 export function RunReview({ selection, focus }: { selection: LogSelection; focus?: DelegatedRecordRef }) {
@@ -58,14 +62,14 @@ export function RunReview({ selection, focus }: { selection: LogSelection; focus
   if (cards === undefined) return resource.state === "failed" ? <ReviewReadFailed refusal={resource.refusal} onReread={resource.reread} /> : <LogSkeleton />;
   const { discarded } = resource;
   const approval = approvalSummary(resource.page?.ocr, resource.includes);
+  const readOnly = resource.readOnly || discarded;
   return <>
     <ReviewNotice {...resource} />
-    <RecordReview runId={selection.row.runId} subject={selection.row.title} readOnly={resource.readOnly || discarded} discarded={discarded}
+    <RecordReview runId={selection.row.runId} subject={selection.row.title} readOnly={readOnly} discarded={discarded}
       cards={cards.map(card => ({ ...card, selectionHeld: Boolean(resource.check || resource.repairRecordId), approvalError: approval.contactBlockers.get(card.record.id),
         disposition: resource.readOnly ? card.disposition : discarded ? { label: "Discarded", tone: "neutral" } : undefined }))}
       disabled={resource.disabled} actionsDisabled={resource.actionsDisabled} focusId={focus?.recordId}
       approval={approval} actions={reviewActions(resource, cards, resource.page?.ocr)} />
-    {resource.state === "loading" && <Badge tone="neutral" className="absolute right-14 top-4">Refreshing</Badge>}
   </>;
 }
 
@@ -130,8 +134,7 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, appro
     event.preventDefault();
     restore();
     focus.refocus();
-  }} className={cn("-mx-[var(--ds-dialog-pad)] -mb-[var(--ds-dialog-body-pb)] mt-3 flex min-h-0 min-w-0 flex-1 flex-col border-t border-ui-stroke text-ui-primary",
-    "first:-mt-[var(--ds-dialog-body-pt)] first:border-t-0")}>
+  }} className="-mx-[var(--ds-dialog-pad)] -mb-[var(--ds-dialog-body-pb)] -mt-[var(--ds-dialog-body-pt)] flex min-h-0 min-w-0 flex-1 flex-col text-ui-primary">
     {fullscreen && <ReviewSourcePreview key={`full:${fullscreen.record.id}`} recordId={`${runId}:${fullscreen.record.id}`}
       subject={subject} pages={fullscreen.pages} recordPage={fullscreen.record.page}
       fullscreen onFullscreenChange={() => focus.setFullscreen(undefined)}

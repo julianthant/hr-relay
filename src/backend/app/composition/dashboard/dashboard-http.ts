@@ -127,10 +127,10 @@ export function recoverWatches(ctx: Mounted) {
   return reconcileWatches;
 }
 
-export async function listen(ctx: Mounted) {
+export async function listen(ctx: Mounted, onResponseFinished: () => void) {
   const { input, clock, debugEvents, app, reportDashboardTransferFault, custody, startupCleanups, requiredClosure, dashboardPreflightRunners } = ctx;
   const startHttpServer = input.httpServerStarter ?? startDashboardHttpServer;
-  const observation = { clock, debugEvents };
+  const observation = { clock, debugEvents, onResponseFinished };
   const server: DashboardHttpServer = input.applicationTransport === undefined ? await startHttpServer({
     app,
     port: input.backendPortOverride ?? input.isolation.backendPort,

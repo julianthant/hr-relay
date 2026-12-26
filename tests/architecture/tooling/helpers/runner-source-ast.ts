@@ -45,7 +45,7 @@ export function unwrapped(expression: ts.Expression): ts.Expression {
   return expression;
 }
 
-export function staticSpecifierResolver(source: ts.SourceFile): (expression: ts.Expression) => string | undefined {
+export function staticSpecifierResolver(source?: ts.SourceFile): (expression: ts.Expression) => string | undefined {
   const specifiers = new Map<string, ReadonlySet<string>>();
   const staticSpecifier = (raw: ts.Expression): string | undefined => {
     const expression = unwrapped(raw);
@@ -63,6 +63,7 @@ export function staticSpecifierResolver(source: ts.SourceFile): (expression: ts.
     return undefined;
   };
 
+  if (!source) return staticSpecifier;
   const addSpecifier = (name: ts.Identifier, expression: ts.Expression): boolean => {
     const value = staticSpecifier(expression);
     if (value === undefined) return false;

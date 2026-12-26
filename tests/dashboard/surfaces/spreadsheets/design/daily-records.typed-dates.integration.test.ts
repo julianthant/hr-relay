@@ -199,3 +199,24 @@ it("reads an End day typed after one press there while the Start calendar is ope
     await typeFocusedDate(["2", "0", "Enter"]);
     assert.deepEqual(reads().slice(2), ["2026-12-15..2026-12-20"]);
   }));
+
+it("uses the refusal day when opening two days ahead without a previous read", () =>
+  withServerDay("2026-12-23", "2026-12-21", async ({ host, reads, press }) => {
+    assert.deepEqual(reads(), ["2026-12-23..2026-12-23", "2026-12-21..2026-12-21"]);
+    await press();
+    assert.deepEqual(reads().slice(2), ["2026-12-21..2026-12-21"]);
+    assert.equal(alertText(host), undefined);
+  }));
+
+it("returns to the clock day at midnight and follows the server rollover during Today", () =>
+  withServerDay("2026-12-22", "2026-12-21", async ({ host, reads, midnight, server, hold, press }) => {
+    await midnight("2026-12-23");
+    const answer = hold();
+    await press();
+    assert.deepEqual(reads().slice(2), ["2026-12-23..2026-12-23"]);
+    server("2026-12-22");
+    await answer();
+    assert.deepEqual(reads().slice(2), ["2026-12-23..2026-12-23", "2026-12-22..2026-12-22"]);
+    assert.ok(host.querySelector('button[aria-label="Today Dates"]'));
+    assert.equal(alertText(host), undefined);
+  }));

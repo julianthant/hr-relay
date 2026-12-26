@@ -1050,9 +1050,15 @@ to a storage worker. The worker inherits the runtime listener and waits for perm
 admitting the selected profile. Cancellation before permission stops the worker immediately.
 If cancellation arrives during admission, the dashboard waits for the worker to release the
 witness lock and report readiness, then sends only a cancellation. The dashboard verifies
-child closure in either case. If the worker exits after the grant without proving readiness,
-the observer retains the unproved admission release, refuses further health writes and fails
-shutdown even when the child process has closed. The error's causes carry the worker's exit code
+child closure in either case. The worker checks that the active person matches the grant.
+If the worker exits during admission, the observer keeps the failure. On the next regular
+health pass it can start one replacement only after proving that the child closed and
+the witness lock is free. It never removes a lock left behind. Under a newly acquired lock
+it checks enrollment, the authenticated witness, the absence of a pending transition and
+the live generation and schema before marking the failure proved. Only a successful health pass
+allows another recovery. A timeout, failed closure, missing proof or second consecutive
+admission exit blocks health writes and leaves shutdown uncertain.
+The error's causes carry the worker's exit code
 or signal and up to 16 bounded cause tokens from the worker, without messages, paths or record data.
 The worker writes on its own connection. Other dashboard writes can acquire the SQLite write lock first.
 The observer waits for witness settlement and worker closure before advancing its sample.

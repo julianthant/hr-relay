@@ -146,7 +146,7 @@ function jsonEntries(entries: Entries, path: string, value: unknown) {
   } else if (path.endsWith("/kept-comments.json")) {
     const rows = z.array(z.object({ path: z.string(), text: z.string() })).parse(value);
     for (const row of rows) pin(entries, [row.path, row.text]);
-  } else if (/(?:baseline|ceilings|exceptions|allowlist|untwinned-sources)\.json$/u.test(path)) {
+  } else if (/(?:baseline|ceilings|exceptions|allowlist|untwinned-sources|lazy-import-cycles)\.json$/u.test(path)) {
     flatten(entries, [], value);
   }
 }
