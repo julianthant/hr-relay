@@ -1,6 +1,7 @@
-import { git } from "./development-ratchet.js";
+import { git, trackedTypeScriptSourcesAt } from "./development-ratchet.js";
 import { rulings } from "./exception-entries.js";
 import { auditCatchGrowth, auditGrowth, auditModuleGrowth, auditShapeDelta, listRulingFiles } from "./exception-growth.js";
+import { cycleInventory, measuredLazyCycles } from "./ratchet-imports.js";
 import { changedTypeScriptFiles } from "./touched-file-comments.js";
 
 function addedLines(base: string, path: string, readGit: typeof git) {
@@ -27,6 +28,29 @@ function listViolations(lists: Parameters<typeof listRulingFiles>[0]) {
 function prefetchChangedBlobs(base: string, readGit: typeof git) {
   const sources = ["src", "scripts", "tests", "electron"].flatMap(root => [root + "/*.ts", root + "/*.tsx"]);
   readGit(["diff", "--numstat", "--no-renames", "--diff-filter=MDT", base, "HEAD", "--", ...sources, "tests/architecture/*.json"]);
+}
+
+function previousInventory(path: string, base: string, readGit: typeof git) {
+  const exists = readGit(["ls-tree", "--name-only", base, "--", path]).length > 0;
+  const previous = exists ? readGit(["show", base + ":" + path]).toString() : "";
+  if (path !== "tests/architecture/tooling/helpers/lazy-import-cycles.json") return previous;
+  const pins = exists ? cycleInventory.parse(JSON.parse(previous)) : measuredLazyCycles(trackedTypeScriptSourcesAt(base, ["src"], readGit));
+  const fields = readGit(["diff", "--relative=src", "--find-renames", "--diff-filter=R", "--name-status", "-z", base, "HEAD", "--", "src/"])
+    .toString().split("\0");
+  const moves = new Map<string, string>();
+  for (let i = 0; i < fields.length - 1; i += 3) {
+    moves.set(fields[i + 1], fields[i + 2]);
+  }
+  if (!moves.size) return JSON.stringify(pins);
+  for (const sources of Object.values(pins)) {
+    for (const [source, targets] of Object.entries(sources)) {
+      delete sources[source];
+      sources[moves.get(source) ?? source] = Object.fromEntries(
+        Object.entries(targets).map(([target, count]) => [moves.get(target) ?? target, count]),
+      );
+    }
+  }
+  return JSON.stringify(pins);
 }
 
 export function exceptionDelta(base: string, read: (path: string) => string, readGit = git) {
@@ -56,7 +80,7 @@ export function exceptionDelta(base: string, read: (path: string) => string, rea
   const json = readGit(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", base, "HEAD", "--", "tests/architecture"])
     .toString().split("\0").filter(path => path.endsWith(".json") && path !== ledger);
   for (const path of json) {
-    const old = readGit(["ls-tree", "--name-only", base, "--", path]).length ? before(path) : "";
+    const old = previousInventory(path, base, readGit);
     const errors = path === helpers + "module-interfaces.json"
       ? auditModuleGrowth(old, read(path), { targets: survivingTargets(base, readGit), delta }, permits)
       : auditGrowth(path, old, read(path), permits);

@@ -3,18 +3,12 @@ import { taskId } from "../../../rules/identity/ids.js";
 import { defineTaskContract } from "../../task/task-contract.js";
 import { WorkbookIdSchema } from "../../dashboard/workbooks.js";
 import { WorkbookRefusalSchema } from "./read-result.js";
+import { REFERENCE_CHECK_ID } from "./reference-identity.js";
+export { REFERENCE_CHECK_ID, REFERENCE_LOOKUP_NODE, REFERENCE_FIELDS_PREFIX, referenceReviewId, referenceComparisonForGate } from "./reference-identity.js";
 
-export const REFERENCE_CHECK_ID = "reference-check";
-export const REFERENCE_LOOKUP_NODE = "reference-person-lookup";
-export const REFERENCE_FIELDS_PREFIX = "reference-fields-";
 export const ReferenceKeyFieldSchema = z.enum(["eid", "email"]);
 export const EMPLOYEE_REFERENCE_CHECK = Object.freeze({ id: REFERENCE_CHECK_ID, keyFieldId: "eid" });
 export const ReferenceReviewSchema = z.strictObject({ decision: z.literal("continue") });
-const REVIEW_PREFIX = "reference-field-review";
-export function referenceReviewId(suffix: string): string { return `${REVIEW_PREFIX}-${suffix}`; }
-export function referenceComparisonForGate(gateId: string): string | undefined {
-  return gateId.startsWith(`${REVIEW_PREFIX}-`) ? `${REFERENCE_FIELDS_PREFIX}${gateId.slice(REVIEW_PREFIX.length + 1)}` : undefined;
-}
 const text = z.string().min(1);
 const FieldSchema = z.strictObject({ field: text, value: text });
 const ReferenceRowSchema = z.strictObject({ row: z.number().int().positive(), values: z.array(FieldSchema.extend({ value: z.string() })) });

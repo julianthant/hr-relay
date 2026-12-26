@@ -12,7 +12,7 @@ import { searchPartitionDay } from "../../../../src/models/dashboard/search-cale
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { createEmergencyContactRetryWorld } from "../../../support/helpers/backend/emergency-contact-retry-world.js";
 import { answerParkedSave } from "../../../support/helpers/backend/parked-save-answer.js";
-import { editStoredProof } from "../../../support/helpers/backend/stored-proof-edit.js";
+import { editOpenStore, editStoredProof, shiftAuditedVersion } from "../../../support/helpers/backend/stored-proof-edit.js";
 import { createDashboardAppMount } from "../../../support/helpers/dashboard/dashboard-app-mount.js";
 import { buttonsIn } from "../../../support/helpers/dashboard/run-journey-world.js";
 import { emergencyContactModule } from "../../../support/helpers/registered-workflows.js";
@@ -52,7 +52,10 @@ async function showFiling(f: Awaited<ReturnType<typeof world.startWithSteps>>, r
   return { row, card, heading, parent, member, word, selected: () => selected, child: projection.queueSurface(runId) };
 }
 
-it.each([1, 2])("shows a damaged Mark as failed filing under Needs you instead of Waiting without offering Cancel or Retry with %i approved contacts", async count => {
+it.each([
+  [1, "missing"], [2, "missing"], [1, "wrong version"], [2, "wrong version"],
+  [1, "damaged audit"], [2, "damaged audit"],
+] as const)("shows damage under Needs you without Cancel or Retry for %i contacts and a %s answer link", async (count, damage) => {
   const f = await world.startWithSteps({ selectedStepKeys: emergencyContactModule.descriptor.timeline.map(step => step.key) }, { singleContact: count === 1 });
   f.filing.next.page.lostClick = true;
   await f.canonical.execute(f.parentRun, new AbortController().signal);
@@ -72,9 +75,20 @@ it.each([1, 2])("shows a damaged Mark as failed filing under Needs you instead o
   assert.ok(buttonsIn(intact.heading).some(button => button.getAttribute("aria-label") === "Cancel run"));
   const cancel = { ...f.runCommand("retry", f.current()), type: "cancel" as const };
   await screen.dispose();
-  {
+  if (damage === "damaged audit") {
+    const intent = database.authority.writeIntents.get(writeIntentId);
+    assert.ok(intent?.status === "parked" && intent.recheck !== undefined);
+    const { commandId } = intent.recheck;
+    editOpenStore(DatabaseSync, { database, profile: { path: f.path } }, raw => shiftAuditedVersion(raw, commandId, -1));
+  } else {
     using raw = new DatabaseSync(f.path);
-    editStoredProof(raw, undefined, "UPDATE write_intents SET payload_json=json_remove(payload_json,'$.recheck') WHERE id=?", [writeIntentId]);
+    if (damage === "missing") {
+      editStoredProof(raw, undefined, "UPDATE write_intents SET payload_json=json_remove(payload_json,'$.recheck') WHERE id=?", [writeIntentId]);
+    } else {
+      editStoredProof(raw, undefined,
+        "UPDATE write_intents SET payload_json=json_set(payload_json,'$.recheck.expectedRunVersion',json_extract(payload_json,'$.recheck.expectedRunVersion')+1) WHERE id=?",
+        [writeIntentId]);
+    }
   }
   const { row, card, heading, parent, member, word, selected, child } = await showFiling(f, runId);
   assert.ok(child);

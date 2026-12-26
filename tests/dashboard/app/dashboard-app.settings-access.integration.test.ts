@@ -148,7 +148,8 @@ it("keeps General and Account controls read-only from keyboard navigation in a s
   for (const removed of ["Edit name", "Edit initials", "Edit username", "Change Relay password"]) {
     assert.equal(settingsContent().querySelector(`[aria-label="${removed}"]`) === null, true);
   }
-  for (const label of ["Edit timekeeper name", "Edit timekeeper initials", "Edit UCSD username", "Edit UCSD password", "Set up again", "Rename Smoke security key", "Remove Smoke security key", "Erase Relay data"]) {
+  for (const label of ["Edit timekeeper name", "Edit timekeeper initials", "Edit UCSD username", "Edit UCSD password", "Set up again",
+    "Rename Smoke security key", "Remove Smoke security key", "Erase"]) {
     const action = button(label);
     assert.ok(action.disabled, label);
     await activate(action);
@@ -178,7 +179,7 @@ it("leaves settings locked until environment recovery admits installed actions",
   assert.ok(notice);
   assertAccessNotice(true);
   assert.ok(button("Edit timekeeper name").disabled);
-  assert.ok(button("Erase Relay data").disabled);
+  assert.ok(button("Erase").disabled);
   assert.ok(document.querySelector('[role="dialog"]') === null, "no account action dialog opens");
   assert.deepEqual(effects, []);
   assert.equal(popup.mock.calls.length, 0);

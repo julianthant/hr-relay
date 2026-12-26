@@ -1,3 +1,7 @@
+import { composeDashboardTimeline } from "../../../../src/backend/app/composition/dashboard/timeline.js";
+import type { StartupCleanup } from "../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
+import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
+import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -171,6 +175,42 @@ it("keeps a requeued run's remaining shared bytes when a later due bundle is pur
   } finally {
     vi.restoreAllMocks();
     peer?.close();
+    await fixture.dispose();
+  }
+});
+
+it("refuses the row purge after a peer requeues before the third lock", async () => {
+  const { fixture, capture, path } = await setup();
+  const { database, world: { clock, projection } } = fixture;
+  const startupCleanups: StartupCleanup[] = [];
+  let peer: ReturnType<typeof peerRequeue> | undefined;
+  try {
+    const run = fixture.create(854);
+    const bundle = await capture(run.envelope.runId);
+    peer = peerRequeue(fixture, run.envelope.runId);
+    fixture.cancel(run, 855);
+    clock.advanceWall(31 * DAY_MS);
+    const first = Promise.withResolvers<void>();
+    const loggingRepository = database.authority.timelineEvents;
+    await composeDashboardTimeline({ database, clock, projection, startupCleanups, admission: fixture.profile.admission,
+      lifecycle: fixture.service, loggingRepository, firstResponse: first.promise,
+      debugEvents: createDebugEventWriter({ repository: loggingRepository, clock, build: "test" }) });
+    const purge = vi.spyOn(fixture.service, "purge");
+    peer.beforeLock(3);
+    first.resolve();
+    await first.promise;
+    assert.equal(existsSync(path(bundle)), false);
+    assert.equal(database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "queued");
+    assert.equal(database.authority.diagnosticBundles.get(bundle.bundleId)?.availability?.state, "purged");
+    assert.equal(database.authority.diagnosticBundles.listAttachments(bundle.bundleId).length, 1);
+    assert.equal(purge.mock.calls.length, 0);
+    const command = lifecycleCommandId("diagnostic-retention", { bundleId: bundle.bundleId, sweptAt: clock.now().toISOString() });
+    assert.equal(database.authority.lifecycleJournal.getCommand(command), undefined);
+    assert.equal(database.authority.lifecycleJournal.findAuditByCommand(command), undefined);
+  } finally {
+    vi.restoreAllMocks();
+    peer?.close();
+    for (const cleanup of startupCleanups.reverse()) await cleanup();
     await fixture.dispose();
   }
 });

@@ -1,4 +1,4 @@
-import { runClaim } from "../../../../models/run/record.js";
+import { runClaim, type RunRecord } from "../../../../models/run/record.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import type { AuthorityDatabase } from "../authority-database.js";
 import type { createModelBodyCache } from "./body-cache.js";
@@ -56,6 +56,39 @@ function notificationRead(replica: ViewHost, key: NotificationKey, counts: strin
   } };
 }
 
+const startupPages = new WeakMap<ModelEntities, {
+  seq: number;
+  offset: number;
+  rows: Iterator<{ run: RunRecord }>;
+}>();
+
+function startupResult(runs: readonly RunRecord[], offset: number, total?: number) {
+  const end = offset + runs.length;
+  return { runs, next: runs.length < STARTUP_PAGE_SIZE || end === total ? null : end };
+}
+
+function startupPage({ database, history, cursor }: ViewHost, entities: ModelEntities, offset: number) {
+  if (database !== history) {
+    const runs = history.authority.runs.listPage({ offset, limit: STARTUP_PAGE_SIZE });
+    return startupResult(runs, offset);
+  }
+  if (cursor === undefined) throw new Error("dashboard-model-position-unavailable");
+  const held = startupPages.get(entities);
+  const resume = held?.seq === cursor.seq && held.offset === offset;
+  const rows = resume ? held.rows : entities.runs.values();
+  const end = Math.min(offset + STARTUP_PAGE_SIZE, entities.runs.size);
+  const runs = [];
+  for (let index = resume ? offset : 0; index < end; index++) {
+    const row = rows.next();
+    if (row.done) throw new Error("dashboard-model-startup-page-incomplete");
+    if (index >= offset) runs.push(row.value.run);
+  }
+  const page = startupResult(runs, offset, entities.runs.size);
+  if (page.next === null) startupPages.delete(entities);
+  else startupPages.set(entities, { seq: cursor.seq, offset: page.next, rows });
+  return page;
+}
+
 function modelView(replica: ViewHost, entities: ModelEntities, key: ViewKey, { counts, checkClosing }: { counts: string; checkClosing: () => void }) {
   if (notificationKey(key)) {
     const view = replica.notifications;
@@ -64,13 +97,7 @@ function modelView(replica: ViewHost, entities: ModelEntities, key: ViewKey, { c
     return view.render(entities, replica.database, replica.history, read);
   }
   if (key === "lifecycle") return lifecycleFacts(entities, replica.database.authority, checkClosing);
-  if (key.startsWith("startup:")) {
-    const offset = Number(key.slice("startup:".length));
-    const runs = replica.database === replica.history
-      ? [...entities.runs.values()].slice(offset, offset + STARTUP_PAGE_SIZE).map(row => row.run)
-      : replica.history.authority.runs.listPage({ offset, limit: STARTUP_PAGE_SIZE });
-    return { runs, next: runs.length < STARTUP_PAGE_SIZE ? null : offset + STARTUP_PAGE_SIZE };
-  }
+  if (key.startsWith("startup:")) return startupPage(replica, entities, Number(key.slice("startup:".length)));
   const id = runKey(key);
   if (id !== undefined) return renderRun(replica, entities, key, id);
   throw new Error("dashboard-model-view-unknown");

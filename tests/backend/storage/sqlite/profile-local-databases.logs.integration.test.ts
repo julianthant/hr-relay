@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { it } from "vitest";
+import { DatabaseSync, StatementSync } from "node:sqlite";
+import { it, vi } from "vitest";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
 import { LogMutationSchema, type LogMutation } from "../../../../src/backend/storage/events/log-mutations.js";
 import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
@@ -267,6 +267,35 @@ it("hands log rows only to the log files, which assign their cursors and prune t
         logs.apply(published);
         assert.deepEqual(reader.page({ after: since }).map(record => record.payload.kind === "note" ? record.payload.note.message : undefined),
           ["Later worker publication"]);
+        using rows = vi.spyOn(StatementSync.prototype, "all");
+        assert.deepEqual(reader.searchStepNotes("V").map(row => row.cursor), [1]);
+        assert.equal(rows.mock.results.flatMap(result => result.type === "return" ? result.value : []).length, 1);
+        published.length = 0;
+        ["Éclair", "Unrelated", "École"].forEach(message => {
+          note.emitNote({ workflow: "person-lookup", address: { workerId: "person-lookup-worker-1", spanPath: "worker" }, level: "step", message });
+        });
+        logs.apply(published);
+        rows.mockClear();
+        const short = reader.searchStepNotes(" ÉC ");
+        assert.deepEqual(short.map(row => row.cursor), [4, 6]);
+        assert.equal(rows.mock.results.flatMap(result => result.type === "return" ? result.value : []).length, 2);
+        assert.deepEqual(reader.searchStepNotes("%"), []);
+        assert.throws(() => reader.searchStepNotes("a".repeat(257)));
+        published.length = 0;
+        const append = (message: string) => note.emitNote({
+          workflow: "person-lookup", address: { workerId: "person-lookup-worker-1", spanPath: "worker" }, level: "step", message,
+        });
+        assert.throws(() => append(""), /message/u);
+        append("50%");
+        append("step_name");
+        append("prefix\0QZ");
+        logs.apply(published);
+        using raw = new DatabaseSync(join(stateRoot, "timeline.db"));
+        const empty = raw.prepare("UPDATE timeline_events SET payload_json=json_set(payload_json,'$.payload.note.message','') WHERE cursor=5");
+        assert.equal(empty.run().changes, 1);
+        assert.deepEqual(reader.searchStepNotes("%").map(row => row.cursor), [7]);
+        assert.deepEqual(reader.searchStepNotes("_").map(row => row.cursor), [8]);
+        assert.deepEqual(reader.searchStepNotes("qz").map(row => row.cursor), [9]);
       } finally { reader.close(); }
       published.length = 0;
       repository.pruneLogs({ timelineBefore: "2099-01-01", debugBefore: "2099-01-01" });

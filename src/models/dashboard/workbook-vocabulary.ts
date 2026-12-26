@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+export const WorkbookRowSubjectSchema = z.enum(["person", "record"]);
+export const WorkbookRowResolutionReasonSchema = z.enum(["row-missing", "row-ambiguous"]);
+
 export const WorkbookReceiptStateSchema = z.enum(["applied", "resolve-required", "refused"]);
 
 export const WorkbookIdSchema = z.string().min(1);

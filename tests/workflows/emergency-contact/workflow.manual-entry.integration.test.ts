@@ -4,6 +4,7 @@ import { afterEach, it } from "vitest";
 import { childWorkflowModuleOf, DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import { readOcrReviewAuthority } from "../../../src/backend/runs/lifecycle/ocr-review-authority.js";
 import { RunRecordService } from "../../../src/backend/runs/lifecycle/run-record-service.js";
+import { readQueueRecordMembers } from "../../../src/backend/runs/queries/ocr-record-members.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
 import { createDeterministicContactPersistence } from "../../../src/backend/systems/ucpath/driver/contact-fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
@@ -70,6 +71,23 @@ it("retains a failed reading without switching to manual-entry review", async ()
   assert.deepEqual(review.seed.review.pages, [{ sourcePage: 1, disposition: "record" }, { sourcePage: 2, disposition: "failed" }]);
   assert.equal(review.seed.review.accounting.outcomes.length, 2);
   assert.deepEqual(f.pageReads.toSorted(), [1, 2]);
+});
+
+it("links a manually entered Queue record to its review without an OCR page run", async () => {
+  const f = await world.fixture({ coordinator: true, extractWithOcr: false, onbaseFiling: "skip" });
+  const { runId } = f.run.envelope;
+  const repositories = f.database.authority;
+  assert.equal(f.canonical.kernel.execute({ commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator",
+    source: "dashboard", family: "ocr-review", type: "add-ocr-record", target: { runId, expectedRevision: 1 },
+    payload: { pages: [{ pageKind: "emergency-contact", sourcePage: 1 }] } }).state, "applied");
+  const record = repositories.ocrReviews.latest(runId)?.records[0];
+  assert.ok(record);
+  const members = f.database.withAuthorityReadSnapshot(() => readQueueRecordMembers({ repositories, reader: f.canonical.lifecycle },
+    f.parentRun, repositories.runs.listChildren(f.parentRun.envelope.runId), f.resolve));
+  const ref = { runId, recordId: record.recordId };
+  assert.equal(members?.members.length, 1);
+  assert.deepEqual(members.runIds, []);
+  assert.partialDeepStrictEqual(members.members[0], { kind: "record", record: ref, childRunIds: [], target: { runId, section: "review", record: ref } });
 });
 
 it("keeps hand-entered records after refused Retry at the gate and a database restart", async () => {

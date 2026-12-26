@@ -28,3 +28,15 @@ export function reviewActions(resource: OcrEditor, cards: readonly RecordReviewC
     onRestore: resource.readOnly ? undefined : resource.restore,
   };
 }
+
+export function reviewStatus(state: OcrEditor["state"] | undefined, reload: OcrEditor["reload"]) {
+  if (state === "loading") return "Refreshing";
+  return state === "failed" && reload ? "Refresh failed" : undefined;
+}
+
+export function reviewMessage(feedback: string | undefined, failed: boolean) {
+  const text = feedback?.replace(/\.$/u, "");
+  if (!failed) return text;
+  if (!text || text === "Pending") return "Could not refresh review";
+  return `${text === "Not confirmed yet" ? "Save unclear" : text} · Could not refresh review`;
+}

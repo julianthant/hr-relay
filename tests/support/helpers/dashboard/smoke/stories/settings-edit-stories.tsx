@@ -72,7 +72,7 @@ export const EDIT_STORIES = {
     await page.getByRole("button", { name: "Edit timekeeper name" }).hover();
   }),
   "disabled-delete": edit("Erasing unavailable", { section: "account" }, '[role="tooltip"]', async page => {
-    await page.getByRole("button", { name: "Erase Relay data" }).hover();
+    await page.getByRole("button", { name: "Erase" }).hover();
   }),
   "date-menu": edit("Choosing a job end date", { section: "general" }, '[role="dialog"][data-slot="calendar-popover"]', async page => {
     await page.locator('[data-settings-path$="jobEndDate"] button').first().click();

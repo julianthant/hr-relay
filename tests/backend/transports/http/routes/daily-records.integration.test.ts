@@ -67,6 +67,14 @@ it("exports all matching retained days through the profile read host with no vis
       });
       const before = f.db.getMeta();
       const visible = await getRecords(app);
+      const future = await app.request("/api/v1/records/daily/search", {
+        method: "POST", headers: OPERATOR_JSON_HEADERS,
+        body: JSON.stringify({ month: "2099-01", from: "2099-01-01", to: "2099-01-01", search: "synthetic" }),
+      });
+      expect(future.status).toBe(409);
+      expect(await future.json()).toEqual({
+        state: "error", code: "SECTION_UNAVAILABLE", retryable: false, message: `Daily records are available through ${visible.today}`,
+      });
       expect(visible.rows).toHaveLength(100);
       expect(visible.totals.records).toBe(101);
       expect(visible.workflows).toContainEqual(expect.objectContaining({

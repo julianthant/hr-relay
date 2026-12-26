@@ -1,12 +1,12 @@
 import { z } from "zod";
 import { WORKSHEET_ROW_CHOICE_GATE } from "../processing/workbooks/reference-choice.js";
 import { CRM_DOCUMENT_ROW_CHOICE_GATE_ID } from "../workflows/crm-doc-download/read-document-rows.js";
-import { referenceComparisonForGate } from "../processing/workbooks/reference-fields.js";
+import { referenceComparisonForGate } from "../processing/workbooks/reference-identity.js";
 import { gateDecisionEntries } from "./gate-decision-entries.js";
 import { GateIdSchema, WorkflowIdSchema, NodeIdSchema } from "../../rules/identity/ids.js";
 import { EvidenceLeafPathSchema } from "./evidence-field.js";
 import { OcrApprovalReferenceSchema } from "../workflows/ocr/result.js";
-import { OperatorGateResolutionSchema } from "../workflow/gates.js";
+import { GateDecisionOutcomeSchema } from "./receipt-vocabulary.js";
 
 export const SNAPSHOT_APPROVAL_DECISIONS = Object.freeze([
   Object.freeze({ workflowId: WorkflowIdSchema.parse("ocr"), gateId: GateIdSchema.parse("approve-records"), result: OcrApprovalReferenceSchema }),
@@ -16,9 +16,7 @@ export function findSnapshotApprovalDecision(workflowId: string, gateId: string)
   return SNAPSHOT_APPROVAL_DECISIONS.find(declaration => declaration.workflowId === workflowId && declaration.gateId === gateId);
 }
 
-export const GateDecisionOutcomeSchema = z.enum([
-  "taken", "not-taken", "blocked", ...OperatorGateResolutionSchema.options,
-]);
+export { GateDecisionOutcomeSchema };
 export type GateDecisionOutcome = z.infer<typeof GateDecisionOutcomeSchema>;
 
 export const GateDecisionArmSchema = z.strictObject({
@@ -29,7 +27,8 @@ export const GateDecisionArmSchema = z.strictObject({
   hint: z.string().min(1).optional(),
   rejectReason: z.string().min(1).optional(),
 }).superRefine((arm, context) => {
-  if ((arm.outcome === "rejected") !== (arm.rejectReason !== undefined)) context.addIssue({ code: "custom", path: ["rejectReason"], message: "a rejected arm, and only a rejected arm, declares its recorded reason" });
+  if ((arm.outcome === "rejected") !== (arm.rejectReason !== undefined)) context.addIssue({ code: "custom", path: ["rejectReason"],
+    message: "a rejected arm, and only a rejected arm, declares its recorded reason" });
 });
 
 export const GateResolutionPolicySchema = z.union([

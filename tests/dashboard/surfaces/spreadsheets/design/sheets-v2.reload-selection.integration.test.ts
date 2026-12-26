@@ -99,6 +99,19 @@ it.each([
     await act(async () => preview.dispatchEvent(shortcut));
     assert.equal(shortcut.defaultPrevented, false);
     assert.equal(write.mock.calls.length, 0);
+    if (reorder) {
+      for (const [key, shiftKey] of [['ArrowDown', false], ['ArrowRight', true]] as const) {
+        await act(async () => {
+          document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }));
+        });
+      }
+      const selected = preview.querySelectorAll('[data-selected="true"]');
+      assert.equal(selected.length, 2);
+      assert.ok(selected[0] === cell());
+      assert.ok(selected[1] === document.activeElement);
+      assert.equal(selected[1].getAttribute('data-cell'), '0:1');
+      assert.equal(host.querySelector('section[aria-label="Preview"] [aria-live="polite"]')?.textContent, 'A1 to B1 selected');
+    }
     assert.equal(save.mock.calls.length, 1);
   } finally {
     await act(async () => root.unmount());
