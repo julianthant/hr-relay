@@ -502,7 +502,9 @@ Rerun prefills safe source identity fields in Values, using the declared input p
 values and identities that no longer satisfy the current input stay uncopied. Interrupted Rerun
 uses the source run's retained input and workbook references. Ordinary Rerun preselects the source
 spreadsheet and worksheets when they are still available. The operator inspects them in Steps and
-confirms a new capture of their current content. Ordinary Onboarding Rerun keeps the source input
+confirms a new capture of their current content. Standalone OCR Rerun requires the original saved
+roster version in both the catalog and every selected worksheet’s compatibility record. If that
+version is missing or has changed, use Start run. Ordinary Onboarding Rerun keeps the source input
 identity. Its
 [trusted input projection](workflow-model.md#56-recovery-and-rerun) removes server-owned roster data.
 

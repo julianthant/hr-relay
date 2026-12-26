@@ -157,11 +157,19 @@ export function useRunStartWorkbookRows(options: RunStartWorkbookRowsOptions, op
 
 type RunStartSpreadsheets = ReturnType<typeof useRunStartSpreadsheets>;
 
-function referenceGone({ workbookReference, referenceId, worksheetSources }: RunStartSpreadsheets, referenceSelections: launchDraft.LaunchDraft["referenceSelections"]): boolean {
-  if (workbookReference === undefined) return false;
-  const reference = referenceId === undefined ? undefined : referenceSelections[referenceId];
-  if (reference === undefined) return true;
-  return !reference.sheetIds.every(sheetId => worksheetSources.some(source => source.libraryId === reference.libraryId && source.sheetId === sheetId));
+function referenceIssue({ referenceId, worksheetSources, rosterChoice, library }: RunStartSpreadsheets,
+  selections: launchDraft.LaunchDraft["referenceSelections"], snapshot: RerunValuesSnapshot | null) {
+  if (referenceId === undefined) return null;
+  const selection = selections[referenceId];
+  if (!rosterChoice || snapshot === null) {
+    return selection?.sheetIds.every(sheetId => worksheetSources.some(source =>
+      source.libraryId === selection.libraryId && source.sheetId === sheetId)) ? null : "reference";
+  }
+  const saved = (snapshot.spreadsheets ?? []).filter(pick => pick.typeId === referenceId);
+  const entry = localLibraries(library.catalog).find(item => item.libraryId === selection?.libraryId);
+  if (!selection || !entry || !rowSheetsServed(selection, entry.version, worksheetSources)) return "roster";
+  return saved.length === selection.sheetIds.length && saved.every(pick => pick.libraryId === entry.libraryId
+    && pick.version === entry.version && selection.sheetIds.includes(pick.sheetId)) ? null : "roster";
 }
 
 function checkPicksChanged({ checkSelections, workbookCheck }: RunStartSpreadsheets, snapshot: RerunValuesSnapshot | null): boolean {
@@ -185,7 +193,8 @@ export function runStartSpreadsheetReadiness(
   const usesSpreadsheets = !retained && usesWorkbook(spreadsheets);
   const spreadsheetsError = isRerun && usesSpreadsheets && (Boolean(library.catalogError) || compatibilityMissing);
   const spreadsheetsReading = usesSpreadsheets && !spreadsheetsError && libraryReading(library);
-  const spreadsheetGone = usesSpreadsheets && !spreadsheetsReading && !spreadsheetsError
-    && (referenceGone(spreadsheets, referenceSelections) || checkPicksChanged(spreadsheets, snapshot));
-  return { spreadsheetsError, spreadsheetsReading, spreadsheetGone, referencesUnavailable: !retained && referencesBlocked(spreadsheets) };
+  const settled = usesSpreadsheets && !spreadsheetsReading && !spreadsheetsError;
+  const issue = settled ? referenceIssue(spreadsheets, referenceSelections, snapshot) : null;
+  const spreadsheetGone = issue !== null || settled && checkPicksChanged(spreadsheets, snapshot);
+  return { spreadsheetsError, spreadsheetsReading, spreadsheetGone, rosterGone: issue === "roster", referencesUnavailable: !retained && referencesBlocked(spreadsheets) };
 }
