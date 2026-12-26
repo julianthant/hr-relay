@@ -8,6 +8,7 @@ import { it, vi } from "vitest";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { assertConversionStoreWitness, assertReadableStore, beginStoreWitness, bindConversionStoreWitness, commitWithStoreWitness, inspectStartupStore, inspectStoppedStore, requireStoreWitness, StoreWitnessRefused, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import * as privatePath from "../../../../src/backend/storage/private-path.js";
+import { authorityContentFingerprint } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { readMetaRow } from "../../../../src/backend/storage/sqlite/authority-connection.js";
 import { changeLogHighWater } from "../../../../src/backend/storage/sqlite/authority-change-admission.js";
 import { captureRestoreWriteFenceProof } from "../../../../src/backend/storage/sqlite/restore-write-fences.js";
@@ -281,8 +282,12 @@ it.each(["current", "schema 56"])("authenticates the predecessor on %s before up
       writeFileSync(files[role], canonicalJsonStringify({ value, mac }));
     };
     const predecessor = legacy();
+    const fingerprint = () => {
+      using database = new DatabaseSync(path, { readOnly: true });
+      return authorityContentFingerprint(database);
+    };
     const startup = () => withOfflineMaintenanceSync(fixture.machine, () => inspectStartupStore(fixture.machine, image.profileId, {
-      schemaVersion: predecessor.schemaVersion, authorityGeneration: predecessor.generation, authorityContentFingerprint: "b".repeat(64),
+      schemaVersion: predecessor.schemaVersion, authorityGeneration: predecessor.generation, authorityContentFingerprint: fingerprint(),
     }));
     const replay = (value: typeof predecessor) => {
       publish("pin", { current: value });
@@ -296,6 +301,30 @@ it.each(["current", "schema 56"])("authenticates the predecessor on %s before up
       assert.deepEqual(evidenceBytes(paths), before);
     }
     replay(predecessor);
+    if (schema === "schema 56") {
+      const upgrade = { schemaVersion: predecessor.schemaVersion, generation: predecessor.generation, fingerprint: fingerprint() };
+      const pending = { ...predecessor, schemaVersion: image.schemaVersion, publication: randomUUID() };
+      for (const fault of ["fingerprint", "fences"]) {
+        const current = fault === "fences" ? { ...predecessor, fences: "c".repeat(64) } : predecessor;
+        publish("witness", current);
+        publish("pin", { current, pending, upgrade: fault === "fingerprint" ? { ...upgrade, fingerprint: "a".repeat(64) } : upgrade });
+        const paths = [files.pin, files.witness, files.enrolled, path], before = evidenceBytes(paths);
+        assert.throws(startup, witnessRefusal(fault === "fingerprint" ? "upgrade-source" : "unproved"));
+        assert.deepEqual(evidenceBytes(paths), before);
+      }
+      publish("witness", predecessor);
+      publish("pin", { current: predecessor, pending, upgrade });
+      startup();
+      const converted = requireStoreWitness(store, path);
+      assert.equal(converted.version, 2);
+      assert.equal(converted.fences, expected);
+      using database = new DatabaseSync(path);
+      database.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; BEGIN IMMEDIATE");
+      commitWithStoreWitness({ admission, database, path, upgrade }, () => database.exec("COMMIT"));
+      assert.notEqual(requireStoreWitness(store, path).publication, converted.publication);
+      writeFileSync(files.enrolled, image.profileId);
+      replay(predecessor);
+    }
     const replace = privatePath.replacePrivateFile, stop = new Error("interrupted format upgrade");
     const hook = vi.spyOn(privatePath, "replacePrivateFile").mockImplementation((stage, target) => {
       replace(stage, target);

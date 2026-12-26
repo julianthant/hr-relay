@@ -218,12 +218,8 @@ export function inspectStoppedStore(store: Store, mode: "enroll" | "stop" | "res
   publish(paths, "pin", { current: previous, pending: observed });
   settle(paths, observed, previous);
 }
-function upgradePrior(store: Store, paths: Files, source: UpgradeSource) {
-  const pin = read(paths, "pin", Pin);
-  if (!pin) {
-    assertUnenrolled(paths);
-    return null;
-  }
+function upgradePrior(store: Store, paths: Files, source: UpgradeSource, pin = read(paths, "pin", Pin)) {
+  if (!pin) { assertUnenrolled(paths); return null; }
   if (!pin.pending) return current(store, paths);
   assertOwner(store, pin.pending);
   if (!pin.upgrade || !same(pin.upgrade, source)) throw new StoreWitnessRefused("upgrade-source");
@@ -241,7 +237,12 @@ export function inspectStartupStore(machine: RuntimeAdmission, profileId: string
   if (inspection.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION) return inspectStoppedStore(store, "enroll");
   const paths = files(store), pin = read(paths, "pin", Pin);
   if (pin?.current?.version === 1 && !pin.upgrade && (!pin.pending || pin.pending.version === 2)) return inspectStoppedStore(store, "enroll");
-  upgradePrior(store, paths, { schemaVersion: inspection.schemaVersion, generation: inspection.authorityGeneration, fingerprint: inspection.authorityContentFingerprint });
+  const source = { schemaVersion: inspection.schemaVersion, generation: inspection.authorityGeneration, fingerprint: inspection.authorityContentFingerprint };
+  const prior = upgradePrior(store, paths, source, pin);
+  if (prior?.version !== 1) return;
+  if (prior.schemaVersion !== source.schemaVersion || prior.generation !== source.generation || pin?.replaced
+    || pin?.pending?.version !== 1 || pin.pending.epoch !== prior.epoch || pin.pending.schemaVersion <= prior.schemaVersion) throw new StoreWitnessRefused("transition");
+  inspectStoppedStore(store, "enroll");
 }
 type Writer = Readonly<{ admission: RuntimeAdmission; database: Source; path: string }>;
 type Commit = Writer & Readonly<{ upgrade?: UpgradeSource; capture?: ReturnType<typeof prepareFenceCommit> | undefined; high?: number | undefined }>;
@@ -250,8 +251,7 @@ function enrolledWriter({ admission, path }: Writer) {
     && admission.readInstallationContext() !== undefined;
 }
 export function beginStoreWitness(input: Writer, cursor: number, dataVersion: number) {
-  if (enrolledWriter(input)) return prepareFenceCommit(input.database, cursor, dataVersion);
-  return undefined;
+  return enrolledWriter(input) ? prepareFenceCommit(input.database, cursor, dataVersion) : undefined;
 }
 function witnessVolumes(input: Commit, paths: Files) {
   if (process.platform !== "darwin") return { wal: undefined, machineSync: undefined };
