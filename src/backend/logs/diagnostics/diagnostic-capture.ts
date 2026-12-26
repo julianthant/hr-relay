@@ -107,12 +107,14 @@ function settleCommitted(dependencies: DiagnosticCaptureDependencies, owner: Pre
     if (stored === undefined) throw new Error("diagnostic-commit-owner-missing");
     owner.settled = stored;
   } catch (error) {
+    const failures = [error];
     try {
       dispose(owner.stages, false);
     } catch (cleanup) {
-      throw new AggregateError([error, cleanup], "diagnostic-capture-settlement-failed", { cause: error });
+      failures.push(cleanup);
     }
-    throw error;
+    if (failures.length === 1) throw error;
+    throw new AggregateError(failures, "diagnostic-capture-settlement-failed", { cause: error });
   }
   dispose(owner.stages, false);
 }
