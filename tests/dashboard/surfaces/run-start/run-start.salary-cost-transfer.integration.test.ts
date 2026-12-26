@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act } from "react";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { launchWorkflows, type RerunLaunchSource } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { parseWorkflows } from "../../../../src/dashboard/surfaces/shell/shell-model.js";
 import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
@@ -64,6 +64,15 @@ it("cancels incomplete transfer input, reopens, reruns a preview and refuses the
   const wrong = await preview(relay);
   await relay.ends(wrong, "failed");
   assert.ok(relay.stored.failures().some(failure => failure.runId === wrong && failure.nodeId === "preview"));
+  const { inbox, notice } = await vi.waitFor(async () => {
+    const inbox = await relay.client.notificationSnapshot();
+    const notice = inbox.find(row => row.kind === "notification" && row.trigger === "failed" && row.link?.kind === "failure" && row.link.runId === wrong);
+    assert.ok(notice?.kind === "notification");
+    return { inbox, notice };
+  }, { timeout: 10_000 });
+  assert.equal(notice.context.state, "workflow-only");
+  assert.match(notice.context.workflow, /^Salary Cost Transfer/u);
+  assert.doesNotMatch(JSON.stringify(inbox), /10000001|00012345/u);
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);
 }, 120_000);

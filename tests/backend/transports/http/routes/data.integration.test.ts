@@ -79,7 +79,7 @@ it("applies declared Salary Cost Transfer masks to served Context Data and Logs"
   const queued = logWorld.queuedEventOf(w, { seed: 93, workflow: descriptor.id, descriptor });
   const { runId, traceId, attempt, workflow } = queued;
   const at = w.clock.now().toISOString();
-  const job = UcpathReadJobSummary.example;
+  const job = { ...UcpathReadJobSummary.example, displayedName: "Zia" };
   const payroll = ReadSctPayroll.example;
   const { receipt } = SubmitSct.example;
   for (const { nodeId, taskId, direction, fields } of [
@@ -123,6 +123,8 @@ it("applies declared Salary Cost Transfer masks to served Context Data and Logs"
   assert.equal(context.payload.runId, runId);
   const fields = context.payload.observations?.flatMap(row => row.points.flatMap(point => point.values));
   assert.ok(fields);
+  assert.deepEqual(fields.find(field => field.key === "displayedName"),
+    { key: "displayedName", state: "redacted", classification: "direct-identifier", transform: "drop" });
   assert.deepEqual(fields.find(field => field.key === "request.emplId"),
     { key: "request.emplId", state: "transformed", classification: "direct-identifier", transform: "last4", value: payroll.request.emplId.slice(-4) });
   assert.deepEqual(fields.find(field => field.key === "rows"),
@@ -139,7 +141,7 @@ it("applies declared Salary Cost Transfer masks to served Context Data and Logs"
   const jobRow = logs.payload.rows?.find(row => row.kind === "observed" && row.producer.nodeId === "job");
   assert.ok(jobRow?.kind === "observed");
   assert.deepEqual(jobRow.displayFields?.map(field => [field.label, "value" in field ? field.value : undefined]),
-    [["Employee", job.displayedName.slice(-4)]]);
+    [["Employee", "Redacted"]]);
   const row = logs.payload.rows?.find(row => row.kind === "observed" && row.producer.nodeId === "payroll");
   assert.ok(row?.kind === "observed");
   assert.deepEqual(row.displayFields?.map(field => [field.label, "value" in field ? field.value : undefined]),

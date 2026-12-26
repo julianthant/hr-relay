@@ -38,6 +38,25 @@ async function fixture(options?: DriverOptions, remote = sctRemote()) {
   };
   return { h, run, events, remote };
 }
+it.each([
+  ["readJobSummary", "job", "Job Summary"],
+  ["readSalaryCostTransferPayroll", "payroll", "Payroll lookup"],
+] as const)("keeps a %s timeout out of the stored transfer failure", async (method, nodeId, label) => {
+  const { driver } = sctDriver();
+  const timeout = async () => {
+    throw new Error("Timeout waiting for locator 00012345 for employee 10000001 Zia");
+  };
+  const h = await world.fixture(descriptor, sessionFactoryHarness({ ucpath: () => ({ ...driver, [method]: timeout }) }));
+  const run = await h.execute(h.start(SCT_INPUT_EXAMPLE, [], true));
+  expect(run.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
+  const failures = h.database.authority.failures.listByRun(run.envelope.runId);
+  expect(failures).toHaveLength(1);
+  expect(failures[0]).toMatchObject({ nodeId, code: "UNEXPECTED_PAGE_STATE", debug: { causes: [] } });
+  expect(failures[0].summary).toContain(label);
+  expect(JSON.stringify(failures)).not.toMatch(/00012345|10000001|Zia|Timeout waiting for locator/u);
+  expect(h.database.authority.writeIntents.listByRun(run.envelope.runId)).toEqual([]);
+});
+
 it("salary-cost-transfer/preview — selects payroll without probing or creating a draft", async () => {
   const f = await fixture();
   const result = await f.run(true);

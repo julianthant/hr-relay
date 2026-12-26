@@ -87,6 +87,12 @@ it("masks payroll values on the settled receipt route and preserves the verified
   const submit = served.actions.find(action => action.taskId === SubmitSct.id)?.proved;
   const retained = stored.actions.find(action => action.taskId === SubmitSct.id)?.proved;
   assert.ok(submit && retained);
+  assert.doesNotMatch(JSON.stringify(served), /Zia/u);
+  for (const key of ["validation.run.draft.displayedName", "validation.run.draft.selection.expectedName"]) {
+    assert.deepEqual(submit.values.find(field => field.key === key),
+      { key, classification: "direct-identifier", state: "redacted", transform: "drop" });
+    assert.ok(retained.values.some(field => field.key === key && field.state === "allowed" && field.value === "Zia"));
+  }
   const groups = "validation.run.groups";
   const comments = "validation.comments";
   const choices = "validation.choices";
