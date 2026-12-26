@@ -360,8 +360,7 @@ describe("Separations composition with a reference spreadsheet", () => {
     assert.deepEqual(c.nodeSpans(run, REFERENCE_GATE), [["skipped", "condition-false"]]);
     assert.deepEqual(c.checkLines(run), ["People, row 3: Employee ID matches", "People, row 3: Legal name matches"]);
   });
-
-  it.each([false, true])("verifies the manual receipt with identity typed %s and sends no UCPath write", async typed => {
+  async function manualReceipt(typed: boolean) {
     const c = await composition();
     c.ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Approved", startDate: "06/22/2026", displayedName: COMPOSITION_UCPATH_NAME });
     c.ucpath.employmentRecords.push({
@@ -376,8 +375,9 @@ describe("Separations composition with a reference spreadsheet", () => {
     for (const skipped of ["pending-set", "clear-pending", "file-termination"]) assert.deepEqual(c.nodeSpans(run, skipped), [["skipped", "step-omitted"]], skipped);
     const receipt = c.database.authority.runCheckpoints.listByItem(separationsDescriptor.id, run.envelope.itemId).find(record => record.nodeId === "receipt");
     assert.equal((receipt?.output.value as { effectiveDate?: string } | undefined)?.effectiveDate, "06/22/2026", "the receipt carries the typed filing date, not the plan's 06/20/2026");
-  });
-
+  }
+  it("sends no UCPath write when its form actions were done by hand, and records the typed receipt", () => manualReceipt(false));
+  it("verifies a manual receipt after manual identity before the only Kuali save", () => manualReceipt(true));
   it("reruns a filed termination whose pending sweep was done by hand, warning of the filed write", async () => {
     const c = await composition();
     const omissions = [...OMIT_KRONOS, { step: "pending-termination", facts: {} }];
