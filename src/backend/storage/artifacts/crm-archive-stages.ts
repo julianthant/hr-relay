@@ -78,15 +78,15 @@ function removeClaimed(path: string, directory: string, expected: {
   }
 }
 
-function assertNoStageClaims(lock: string, outboxId: string) {
+function assertNoUnresolvedStages(lock: string, outboxId: string) {
   const prefix = `.relay-${outboxId}-`;
-  if (readdirSync(dirname(lock)).some(name => name.startsWith(prefix) && /^\d+\.tmp\.claim-/u.test(name.slice(prefix.length)))) {
+  if (readdirSync(dirname(lock)).some(name => name.startsWith(prefix) && /^\d+\.tmp(?:$|\.claim-)/u.test(name.slice(prefix.length)))) {
     throw new Error("named-file-output-stage-claim-unresolved");
   }
 }
 
 export function releaseCrmArchiveLock(lock: string, identity: { dev: number | bigint; ino: number | bigint }, bytes: Buffer, outboxId: string) {
-  const check = () => assertNoStageClaims(lock, outboxId);
+  const check = () => assertNoUnresolvedStages(lock, outboxId);
   check();
   withClaim(lock, directory => {
     removeClaimed(lock, directory, { identity: { device: identity.dev, inode: identity.ino }, links: 1, bytes, check, changed: "artifact-sink-lock-custody-changed" });
@@ -192,7 +192,7 @@ export function reclaimCrmArchiveStages(root: string, row: ArtifactOutboxStorage
       throw new AggregateError([...failures, error], String(error), { cause: error });
     }
     if (failures.length) throw new AggregateError(failures, String(failures[0]), { cause: failures[0] });
-    const verify = () => assertNoStageClaims(lock, row.outboxId);
+    const verify = () => assertNoUnresolvedStages(lock, row.outboxId);
     verify();
     removeClaimed(lock, claim, { identity: owner.identity, links: 1, bytes: owner.bytes, check: verify, changed: "named-file-output-lock-owner-changed" });
   });
