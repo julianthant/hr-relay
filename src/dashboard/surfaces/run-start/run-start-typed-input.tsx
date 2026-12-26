@@ -88,12 +88,13 @@ function inputFields(surface: InputRunSurface, mode: TypedMode, preview: RunInpu
   return { inputError, inputErrorId, inputLabel, dates };
 }
 
-export function TypedInput({ surface, workflowId, text, onText, preview, inputRef, draft = {}, locked = false, onValue, rows }: {
+export function TypedInput({ surface, workflowId, text, onText, preview, inputRef, footerErrorId, draft = {}, locked = false, onValue, rows }: {
   surface: InputRunSurface;
   workflowId: string;
   text: string;
   onText: (next: string) => void;
   preview: RunInputPreview;
+  footerErrorId?: string | undefined;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
   draft?: TypedInputDraft;
   locked?: boolean;
@@ -127,9 +128,9 @@ export function TypedInput({ surface, workflowId, text, onText, preview, inputRe
     {rows === undefined
       ? <RunSection title="Input">
         <Textarea key={workflowId} ref={inputRef} autoFocus rows={4} value={text} disabled={locked} aria-label={inputLabel}
-          aria-invalid={inputErrorId !== undefined || undefined} aria-describedby={inputErrorId}
+          aria-invalid={inputErrorId !== undefined || undefined} aria-describedby={footerErrorId ?? inputErrorId}
           placeholder={typedPlaceholder(surface, mode, inputLabel)} onChange={event => onText(event.target.value)} onBlur={normalize} />
-        <div className="-mt-1 h-[42px]">{inputError !== null && <div id={inputErrorId}><FailureNotice form="row" sentence={inputError.replace(/\.$/u, "")} /></div>}</div>
+        {inputError !== null && !footerErrorId && <div id={inputErrorId}><FailureNotice form="row" sentence={inputError.replace(/\.$/u, "")} /></div>}
       </RunSection>
       : <>{rows.input}{preview.problem !== null && !rows.ownNotice && <FailureNotice form="row" sentence={preview.problem} />}</>}
     {rows === undefined && <ParsedInput preview={preview} editable={editableParser !== undefined} locked={locked} onRemove={removeEntry} />}
