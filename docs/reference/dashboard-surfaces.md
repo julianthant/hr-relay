@@ -688,6 +688,10 @@ Action admission checks the connected ChatGPT account and the active workspace.
 
 Chat titles, drafts and settled replies use the profile-scoped history service. Imported browser transcripts display historical text and carry no executable authority. Attached spreadsheets use the typed attachment route and expose structure to the model without sending cell values. Supported spreadsheet actions include import, updating named versions and download. An attached PDF can prepare a supported document workflow proposal for typed confirmation.
 
+The operator can edit, steer or remove a waiting message. Steer interrupts model generation, lets a running
+tool finish and keeps the messages in order. A yes, a retry and an approved start finish separately.
+If the original leaves the queue during an edit, sending the new text uses Ask.
+
 The composer provides model, effort and approval controls. The model and effort picker saves through the same preference command as the text setup command. Supported dry runs can start in Full access when the active profile permits it. Run and spreadsheet proposals that require confirmation wait for an explicit typed answer. Started sessions can be opened in Queue and Logs or cancelled with Stop.
 
 Dashboard help uses the existing `describe_workflow` read tool. A served workflow ID returns exact
@@ -1246,8 +1250,9 @@ Turning Full access on or off sets every waiting message to Ask in the same tran
 answer keeps Full access only while it stays on. `authorization.ts` compares settings revisions, so two other saves
 between two checks also end it.
 
-`start_session` uses a durable claim and the canonical start command. It permits transaction-free reads and supported
-dry runs when the turn and profile allow Full access. The chat links each started run
+`start_session` uses a durable claim and the canonical start command. Transaction-free reads can continue under Ask
+after Full access ends. Supported dry runs require Full access through dispatch. When a message joins
+an answer, Relay checks the resolved workflow and entries to avoid starting the same request twice. The chat links each started run
 and shows no live state. A Separations tracker cross-check reads up to 200 rows from the current spreadsheet and starts up to 20
 UCPath checks at a time. Relay compares EID, name and termination date locally. It lists differences and separately
 lists rows missing from UCPath. The workbook stays read-only. The chat shows only that Relay works on the reply. Stop requests
