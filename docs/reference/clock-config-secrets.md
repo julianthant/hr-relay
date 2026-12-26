@@ -967,7 +967,12 @@ SQLite transaction, then applies the required migrations. The settled record car
 and canonical plan digest.
 The record's `backup_digest` matches the backup SHA-256. A failed migration rolls back its database
 changes. For pending diagnostic stages it reclaims through `diagnostic-maintenance` and verifies
-unchanged authority generation and content fingerprint. Supported registered person schemas also
+unchanged authority generation and content fingerprint. A missing referenced publication,
+digest-only evidence or conflicting attachment keeps every stage for that digest in the retained
+count and raises the capacity warning. Cleanup can still remove unrelated orphans. When cleanup
+retains a published artifact, it verifies the stored ID, digest, byte length and media type, syncs
+the file and directory, then rechecks the file before unlinking each redundant stage.
+Supported registered person schemas also
 upgrade automatically before dashboard runtime admission.
 `upgradeReadyProfileStorage` separately handles an already READY, saved profile bound to supported schema 8, 9, 10, 11 or 12.
 It acquires the actual machine workspace's restore admission before privately issuing a stopped
