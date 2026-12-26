@@ -170,6 +170,9 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
       [31, "query command unavailable"], [32, "parent command unavailable"], [33, "same-user command visible on refresh"],
       [34, "same-user Node command unavailable"], [35, "same-user console host command unavailable"],
       [36, "native command query"], [37, "process handle close"], [38, "process identity changed"],
+      [41, "process owners"], [42, "missing observer or Relay"], [43, "mapped regions"], [44, "missing process start"], [45, "mapped file"],
+      [46, "missing process owner"], [47, "region type"], [48, "mapped name"], [49, "address walk"],
+      [50, "process query access"], [51, "initial process identity"], [52, "final process identity"], [53, "process release"],
     ]);
     try {
       run(() => undefined);
@@ -516,7 +519,7 @@ foreach ($p in @($listed) + (Get-CimInstance`);
     assert.throws(() => run(() => assert.fail()), /windows-root-changed/u);
   });
 
-  it.each([0, 1, 23, 31, 32, 33, 34, 35])("refuses incomplete process output without disclosing the root at exit %i", async status => {
+  it.each([0, 1, 23, 31, 32, 33, 34, 35, 41, 42, 43, 44])("refuses incomplete process output without disclosing the root at exit %i", async status => {
     await using resources = new AsyncDisposableStack();
     const { file, run, lifetime } = await setup(resources);
     const calls = vi.spyOn(profileProcessQuery, "spawnSync");

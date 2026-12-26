@@ -19,14 +19,17 @@ function requireProof(value: unknown): asserts value {
   if (!value) throw new CustodyError("unproved");
 }
 
-function checkCommands(root: string): void {
+function hasMappedView(root: string, volume: string): boolean {
+  const script = `$relayPid = ${process.pid}\n$volume = '${volume}'\n${processScript}`;
   const result = profileProcessQuery.spawnSync("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", processScript], {
+    ["-NoProfile", "-NonInteractive", "-Command", script], {
       input: Buffer.from(root).toString("base64"), encoding: "utf8", timeout: 10_000, windowsHide: true,
     });
   requireProof(result.error === undefined && result.signal === null && result.stderr === "");
   if (result.status === 27 && result.stdout === "") throw new CustodyError("command");
+  if (result.status === 45 && result.stdout === "") return true;
   requireProof(result.status === 0 && result.stdout === "clear");
+  return false;
 }
 
 function restartManager(native: Native) {
@@ -71,6 +74,7 @@ function rootChecks({ kernel }: Native) {
       const targets = device.toString("utf16le", 0, length * 2);
       const end = targets.indexOf("\0");
       requireProof(end > 0 && /^\\Device\\HarddiskVolume[0-9]+$/iu.test(targets.slice(0, end)));
+      return targets.slice(0, end);
     },
     streams(path: string, directory: boolean) {
       const data = Buffer.alloc(600);
@@ -116,7 +120,7 @@ function inventory(native: Native, root: string, checks: ReturnType<typeof rootC
     if (!shared.directory) files.push(path);
     else for (const name of readdirSync(path).sort()) visit(join(path, name), false);
   }
-  checks.drive(root);
+  const volume = checks.drive(root);
   requireProof(resolve(root) === root && realpathSync.native(root) === root);
   const parents: string[] = [];
   for (let path = dirname(root); ; path = dirname(path)) {
@@ -125,7 +129,7 @@ function inventory(native: Native, root: string, checks: ReturnType<typeof rootC
   }
   for (const parent of parents.reverse()) visit(parent, true);
   visit(root, false);
-  return { entries, files, busy };
+  return { entries, files, busy, volume };
 }
 
 function census(root: string) {
@@ -136,12 +140,12 @@ function census(root: string) {
   return () => {
     let clear = false;
     for (let attempt = 0; attempt < 5; attempt++) {
-      const { entries, files, busy } = inventory(native, root, checks);
+      const { entries, files, busy, volume } = inventory(native, root, checks);
       baseline ??= entries;
       if (baseline.size !== entries.size) throw new CustodyError("changed");
       for (const [path, id] of entries) if (baseline.get(path) !== id) throw new CustodyError("changed");
-      checkCommands(root);
-      const available = !busy && !hasUsers(files);
+      const mapped = hasMappedView(root, volume);
+      const available = !busy && !mapped && !hasUsers(files);
       if (clear && available) return;
       clear = available;
     }
