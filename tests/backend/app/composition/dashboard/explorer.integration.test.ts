@@ -34,7 +34,8 @@ it("refuses a read page without a row example when the Explorer catalog is first
 
 it("builds the Explorer catalog on its first read and serves that one document across registrations and sends no body for its ETag", async () => {
   const clock = clockAtStart();
-  const expected = READABLE_WORKFLOW_MODULES.filter(({ descriptor }) => runtimeProfile === "development" || !/^work-study(?:-|$)/u.test(descriptor.id));
+  const expected = READABLE_WORKFLOW_MODULES.filter(({ descriptor }) => runtimeProfile === "development" || !/^work-study(?:-|$)/u.test(descriptor.id)
+    && descriptor.id !== "onbase-import" && descriptor.id !== "comp-update");
   const build = vi.spyOn(reviewSpec, "buildExplorerReviewSpec");
   try {
     const app: DashboardApp = new Hono();

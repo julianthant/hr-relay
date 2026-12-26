@@ -18,6 +18,10 @@ export const READABLE_WORKFLOW_MODULES = Object.freeze([...WORKFLOW_MODULES, ...
 export const DASHBOARD_CATALOG_MODULES = Object.freeze(READABLE_WORKFLOW_MODULES.filter(module => WORKFLOW_MODULES.some(publicModule => publicModule === module)
   || module.descriptor.capabilities?.review === true));
 
+export function listsWorkStudy(id: string, profile: RuntimeProfile) {
+  return profile === "development" || (id !== "work-study" && !id.startsWith("work-study-"));
+}
+
 export function listedWorkflowModules(modules: readonly WorkflowModule[], profile: RuntimeProfile) {
-  return profile === "development" ? modules : Object.freeze(modules.filter(({ descriptor }) => descriptor.id !== "work-study" && !descriptor.id.startsWith("work-study-")));
+  return profile === "development" ? modules : Object.freeze(modules.filter(({ descriptor }) => listsWorkStudy(descriptor.id, profile)));
 }

@@ -1,3 +1,4 @@
+import { launchRefusal } from "../../../src/backend/runs/start/launch-modes.js";
 import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
 import { listedWorkflow } from "../../../src/backend/app/composition/dashboard/shell-reads.js";
 import { assertWorkflowStart } from "../../../src/backend/runs/start/preflight-scope.js";
@@ -40,8 +41,19 @@ it("refuses live Compensation Update before planning while admitting dry runs", 
   const { descriptor } = compileWorkflow(compensationWorkflow);
   vi.stubEnv(RUNTIME_PROFILE_ENV, "development");
   assert.equal(listedWorkflow(descriptor, "development"), true);
+  assert.equal(launchRefusal(descriptor, true), undefined);
+  assert.equal(launchRefusal(descriptor, false), "Compensation Update requires a dry run");
   assert.equal(listedWorkflow(descriptor, "staging"), false);
   assert.equal(listedWorkflow(descriptor, "production"), false);
   assert.throws(() => assertWorkflowStart(descriptor, false, undefined), /Compensation Update requires a dry run/u);
   assert.doesNotThrow(() => assertWorkflowStart(descriptor, true, undefined));
+});
+
+it.each(["staging", "production"])("holds both compensation modes before launch input resolution on %s", profile => {
+  vi.stubEnv(RUNTIME_PROFILE_ENV, profile);
+  const { descriptor } = compileWorkflow(compensationWorkflow);
+  const inputs = () => assert.fail("A profile hold must precede input resolution");
+  for (const dryRun of [true, false]) {
+    assert.equal(launchRefusal(descriptor, dryRun, { inputs }), "Compensation Update is only available in development");
+  }
 });

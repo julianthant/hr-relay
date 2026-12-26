@@ -1,17 +1,10 @@
-import { inquiryHold } from "./launch-modes.js";
+import { inquiryHold, workflowProfileHold } from "./launch-modes.js";
 import type { InquiryReceiptReader } from "../../systems/servicenow/driver-declaration.js";
 import { descriptorRuntimeNodes, workflowDelegatedDescriptor, workflowProjections, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { PreflightAdmissionScopeSchema, PreflightAdmissionRefusal, type PreflightAdmissionScope } from "../../../rules/preflight/preflight-admission.js";
 import { RuntimeCapabilitySchema, type RuntimeCapability } from "../../../models/preflight/preflight-contract.js";
 import type { InstanceSelection } from "../../../models/run/envelope.js";
-import { readRuntimeProfile } from "../../../models/config/secrets.js";
 import { resolveInstances } from "./plan.js";
-
-export function workflowProfileHold(descriptor: AnyWorkflowDescriptor, dryRun: boolean, profile?: ReturnType<typeof readRuntimeProfile>) {
-  if (!descriptor.surfaces.inputRun?.dryRunOnly) return;
-  if ((profile ?? readRuntimeProfile()) !== "development") return `${descriptor.label} is only available in development`;
-  if (!dryRun) return `${descriptor.label} requires a dry run`;
-}
 
 export function workflowPreflightScope(descriptor: AnyWorkflowDescriptor, input: Readonly<{
   configSnapshotId: string; configFingerprint: string; descriptorFingerprint?: string;
@@ -55,9 +48,8 @@ function addRuntimeCapabilities(capabilities: Set<RuntimeCapability>, descriptor
 }
 
 export function assertWorkflowStart(descriptor: AnyWorkflowDescriptor, dryRun: boolean, reader: InquiryReceiptReader | undefined): void {
-  if (!dryRun && descriptor.capabilities?.dryRunOnly) throw new PreflightAdmissionRefusal("blocked", `${descriptor.label} requires a dry run`);
   const hold = workflowProfileHold(descriptor, dryRun) ?? inquiryHold(descriptor, dryRun, reader);
   if (hold !== undefined) throw new PreflightAdmissionRefusal("blocked", hold);
 }
 
-export { inquiryHold } from "./launch-modes.js";
+export { inquiryHold, workflowProfileHold } from "./launch-modes.js";

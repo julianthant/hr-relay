@@ -1,3 +1,4 @@
+import { readRuntimeProfile } from "../../../models/config/secrets.js";
 import type { InquiryReceiptReader } from "../../systems/servicenow/driver-declaration.js";
 import { RerunRefusedError } from "./rerun-source.js";
 import { workflowDefinitionOf, type AnyWorkflowDefinition } from "../../../workflow-kit/workflow-definition.js";
@@ -51,6 +52,12 @@ function graphModes(descriptor: AnyWorkflowDescriptor): LaunchModes {
       ...(skip === undefined ? {} : { liveInputMode: skip.mode }) };
 }
 
+export function workflowProfileHold(descriptor: AnyWorkflowDescriptor, dryRun: boolean, profile?: ReturnType<typeof readRuntimeProfile>) {
+  const restricted = descriptor.surfaces.inputRun?.dryRunOnly;
+  if (restricted && (profile ?? readRuntimeProfile()) !== "development") return `${descriptor.label} is only available in development`;
+  if (!dryRun && (restricted || descriptor.capabilities?.dryRunOnly)) return `${descriptor.label} requires a dry run`;
+}
+
 export function inquiryHold(descriptor: AnyWorkflowDescriptor, dryRun: boolean, reader: InquiryReceiptReader | undefined, delegated = false) {
   const requirement = descriptor.capabilities?.requiresInquiryReceipt;
   if (!dryRun && reader === undefined && (requirement === "always" || (requirement === "delegated" && delegated))) {
@@ -94,6 +101,8 @@ function matchesMode(inputs: readonly unknown[], mode: string): boolean {
 type LaunchBlock = { code: "capability-unavailable" | "dry-run-unsupported"; message: string };
 
 function launchBlock(descriptor: AnyWorkflowDescriptor, dryRun: boolean, context: LaunchContext): LaunchBlock | undefined {
+  const hold = workflowProfileHold(descriptor, dryRun);
+  if (hold !== undefined) return { code: "capability-unavailable", message: hold };
   const modes = launchModes(descriptor, context);
   const { inputs = [], delegated } = context;
   if (modes.state === "unverified") return { code: "capability-unavailable", message: modes.reason };

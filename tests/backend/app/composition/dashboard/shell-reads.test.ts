@@ -11,6 +11,7 @@ function descriptor(id: string) {
 }
 
 it.each(["development", "staging", "production"] as const)("limits the independent PDF filing list entry on %s", profile => {
+  assert.equal(listedWorkflow(descriptor("work-study"), profile), profile === "development");
   assert.equal(listedWorkflow(descriptor("onbase-import"), profile), profile === "development");
   assert.equal(listedWorkflow(descriptor("onbase-lookup"), profile), true);
   assert.equal(listedWorkflow(descriptor("emergency-contact"), profile), true);
