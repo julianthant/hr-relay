@@ -14,7 +14,7 @@ import {
 export { deriveWorkforceJobRow, pairJobSummaryGrid, pickRowInEffect } from "./workforce-job-grid.js";
 
 export interface JobSummaryGridRow {
-  readonly gridIndex: number;
+  readonly frozen: readonly string[];
   readonly emplRecord: string;
   readonly effectiveDate: string;
   readonly seq: number;
@@ -83,9 +83,8 @@ function addDetail({ gridRows, names, emplId }: JobDetails, detail: WorkforceJob
     return UcpathJobSummaryReadSchema.parse({ state: "subject-mismatch", expectedEid: emplId, observedEid: observed.data });
   }
   names.add(detail.displayedName);
-  const seen = new Set(gridRows.map(({ emplRecord }) => emplRecord));
   for (const row of pairJobSummaryGrid(detail.workLocation, detail.jobInformation)) {
-    if (!seen.has(row.emplRecord)) gridRows.push(row);
+    gridRows.push(row);
   }
   return undefined;
 }
@@ -136,11 +135,10 @@ function effectiveJobRows(
   const records = [...new Set(gridRows.map(({ emplRecord }) => emplRecord))];
   return records.map((record, rowIndex) => {
     const status = statusByRecord.get(record);
-    return deriveWorkforceJobRow(
-      pickRowInEffect(gridRows.filter(({ emplRecord }) => emplRecord === record), asOf),
-      status === undefined ? STATUS_NOT_SHOWN : { state: "present", value: status },
-      rowIndex,
-    );
+    const picked = pickRowInEffect(gridRows.filter(({ emplRecord }) => emplRecord === record), asOf);
+    if (status === undefined) return deriveWorkforceJobRow(picked, STATUS_NOT_SHOWN, rowIndex);
+    return deriveWorkforceJobRow(picked, asOf === undefined ? { state: "present", value: status }
+      : { state: "absent", reason: "Search Payroll Status does not establish HR status on the requested date" }, rowIndex);
   });
 }
 

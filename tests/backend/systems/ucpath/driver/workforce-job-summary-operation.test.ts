@@ -115,11 +115,19 @@ describe("pickRowInEffect", () => {
     assert.equal(picked.jobInformation[1], "STDT 2");
   });
 
-  it("picks the later grid row when date and sequence match, regardless of input order", () => {
+  it("refuses different winning jobs in either order and accepts identical duplicates", () => {
     const tie = gridsFor("0", { dates: ["03/29/2026", "03/29/2026"], titles: ["STDT 2", "STDT 3"], endDates: ["", ""], seqs: ["1", "1"] });
     const tiedRows = pairJobSummaryGrid(tie.workLocation, tie.jobInformation);
-    assert.equal(pickRowInEffect(tiedRows, undefined).jobInformation[1], "STDT 3");
-    assert.equal(pickRowInEffect([...tiedRows].reverse(), undefined).jobInformation[1], "STDT 3");
+    assert.throws(() => pickRowInEffect(tiedRows, undefined), /conflicting/u);
+    assert.throws(() => pickRowInEffect([...tiedRows].reverse(), undefined), /conflicting/u);
+    const [first] = tiedRows;
+    assert.ok(first);
+    const asOf = LocalDateSchema.parse("2026-03-29");
+    const duplicate = structuredClone(first);
+    assert.deepEqual(pickRowInEffect([first, duplicate], asOf).workLocation, first.workLocation);
+    assert.throws(() => pickRowInEffect([first, { ...duplicate, workLocation: location("40000009", "STDT 2") }], asOf), /conflicting/u);
+    const later = { ...first, seq: 2 };
+    assert.equal(pickRowInEffect([...tiedRows, later], asOf), later);
   });
 });
 
@@ -219,9 +227,10 @@ describe("readWorkforceJobSummaryWithPagePort", () => {
     assert.ok(read.state === "read");
     assert.equal(read.summary.displayedName, NAME);
     assert.deepEqual(read.summary.renderContext, { entry: "drilled-from-grid", searchResultRows: 2, employmentInstances: "already-complete" });
+    const unknown = { state: "absent", reason: "Search Payroll Status does not establish HR status on the requested date" };
     assert.deepEqual(read.summary.jobRows.map((row) => [row.rowIndex, row.emplRecord, row.hrStatus, row.jobTitle, row.effectiveDate]), [
-      [0, "0", ACTIVE, { state: "present", value: "STDT 3" }, { state: "present", value: "06/12/2026" }],
-      [1, "1", { state: "present", value: "Terminated" }, { state: "present", value: "STDT 2" }, { state: "present", value: "09/01/2025" }],
+      [0, "0", unknown, { state: "present", value: "STDT 3" }, { state: "present", value: "06/12/2026" }],
+      [1, "1", unknown, { state: "present", value: "STDT 2" }, { state: "present", value: "09/01/2025" }],
     ]);
     assert.equal(read.summary.rowCount, 2);
   });

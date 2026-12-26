@@ -69,7 +69,10 @@ it("carries a manually selected inactive record without calling it active", () =
   assert.equal(selected?.positionNumber, "40012345");
   assert.equal(filingJob(jobSummary([jobRow(), jobRow({ rowIndex: 1 })]), EID, employment), undefined);
   const blank = { state: "absent", reason: "blank" } as const;
-  for (const key of ["positionNumber", "deptId", "jobCode", "hrStatus"]) {
+  const withoutStatus = filingJob(jobSummary([jobRow({ hrStatus: blank })]), EID, employment);
+  assert.equal(withoutStatus?.typedJob.hrStatus, "Not shown");
+  assert.equal(withoutStatus?.positionNumber, "40012345");
+  for (const key of ["positionNumber", "deptId", "jobCode"]) {
     assert.equal(filingJob(jobSummary([jobRow({ [key]: blank })]), EID, employment), undefined, key);
   }
 });

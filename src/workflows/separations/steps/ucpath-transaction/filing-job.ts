@@ -14,9 +14,9 @@ export function filingJob(summary: UcpathJobSummary | undefined, emplId: string,
   if (rows.length !== 1 || row === undefined || row.positionNumber.state !== "present" || !/^\d{7,8}$/u.test(row.positionNumber.value)) return undefined;
   if (row.jobCode.state !== "present" || row.jobCode.value !== employment.payrollTitleCode) return undefined;
   if (employment.deptId.state !== "present" || row.deptId.state !== "present" || row.deptId.value !== employment.deptId.value) return undefined;
-  if (row.hrStatus.state !== "present" || row.hrStatus.value.trim() === "") return undefined;
+  const hrStatus = row.hrStatus.state === "present" ? row.hrStatus.value : "Not shown";
   return {
     positionNumber: row.positionNumber.value,
-    typedJob: { payrollTitleCode: row.jobCode.value, departmentCode: row.deptId.value, hrStatus: row.hrStatus.value },
+    typedJob: { payrollTitleCode: row.jobCode.value, departmentCode: row.deptId.value, hrStatus },
   };
 }

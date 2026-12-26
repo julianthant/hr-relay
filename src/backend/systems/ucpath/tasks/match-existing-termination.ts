@@ -15,7 +15,7 @@ function matchesPosition(read: UcpathJobSummaryRead, target: UcpathTerminationTa
   const typed = target.typedJob;
   return typed === undefined || (row.jobCode.state === "present" && row.jobCode.value === typed.payrollTitleCode
     && row.deptId.state === "present" && row.deptId.value === typed.departmentCode
-    && row.hrStatus.state === "present" && row.hrStatus.value === typed.hrStatus);
+    && (row.hrStatus.state === "present" ? row.hrStatus.value : "Not shown") === typed.hrStatus);
 }
 
 export const matchExistingTerminationTask = defineTask(ucpathDriver, UcpathMatchExistingTermination, {
