@@ -49,22 +49,27 @@ function renderControl(item: ReviewField, record: ReviewRecordView, disabled: bo
 
 const problemText = ({ problem }: ReviewField) => problem === undefined ? undefined : <span className="text-caption text-ui-warning">{problem}</span>;
 
+function fieldLabel(item: ReviewField, original: RecordReviewCard["original"]) {
+  const prior = original?.fields.find(field => field.key === item.key);
+  return <span className="inline-flex flex-wrap items-center gap-x-2">{item.label}
+    {prior && prior.value !== item.value && <span className="text-caption font-normal text-ui-info">Edited</span>}
+  </span>;
+}
+
 function renderField(item: ReviewField, card: RecordReviewCard, flags: ReviewCardFlags, onEdit: EditField) {
   const { record, original } = card;
   const { readOnly, disabled } = flags;
-  if (readOnly || item.readOnly || (disabled && heldChoice(card, item))) return <dl className="m-0 min-w-0">
-    <dt className="text-caption text-ui-muted">{item.label}</dt>
-    <dd className="m-0 mt-1 whitespace-pre-wrap break-words text-body">{readOnlyText(item)}</dd>
+  const fixed = readOnly || item.readOnly;
+  const label = fixed ? item.label : fieldLabel(item, original);
+  if (fixed || (disabled && heldChoice(card, item))) return <dl className="m-0 min-w-0">
+    <dt className={fixed ? "text-caption text-ui-muted" : "ds-field-label ds-text-meta font-medium text-ui-secondary"}>{label}</dt>
+    <dd className={cn("m-0 whitespace-pre-wrap break-words",
+      fixed ? "mt-1 text-body" : "ds-text-ui mt-[var(--ds-space-tight)] flex min-h-[var(--ds-h-md)] items-center pl-[11px]")}>{readOnlyText(item)}</dd>
     {item.problem !== undefined && <dd className="m-0 mt-1">{problemText(item)}</dd>}
   </dl>;
   if (item.kind === "boolean") return <Checkbox disabled={disabled} label={item.label} description={problemText(item)}
     checked={item.value === "true" ? true : item.value === "false" ? false : "indeterminate"} onCheckedChange={value => onEdit(item.key, String(value === true))} />;
-  const prior = original?.fields.find(field => field.key === item.key);
-  const changed = prior !== undefined && prior.value !== item.value;
-  return <Field description={problemText(item) ?? item.description}
-    label={<span className="inline-flex flex-wrap items-center gap-x-2">{item.label}
-      {changed && original && <span className="text-caption font-normal text-ui-info">Edited</span>}
-    </span>}>
+  return <Field description={problemText(item) ?? item.description} label={label}>
     {renderControl(item, record, disabled, onEdit)}
   </Field>;
 }

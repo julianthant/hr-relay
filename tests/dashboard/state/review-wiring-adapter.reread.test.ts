@@ -79,6 +79,29 @@ it("keeps the shown review and an unconfirmed edit on Check result after a faile
   assert.equal(h.commands.length, 1);
 });
 
+it("marks only the changed relationship while a save reply is lost", async () => {
+  const h = editorWorld(true, false);
+  const host = await mountEditorHost(h, target => (root = createRoot(target)));
+  const relationship = host.querySelector<HTMLButtonElement>('button[aria-label="Relationship"]');
+  assert.ok(relationship);
+  await act(async () => relationship.click());
+  const sibling = document.querySelector<HTMLElement>('[data-slot="select-content"][data-open] [role="option"][data-value="Sibling"]');
+  assert.ok(sibling);
+  await act(async () => {
+    sibling.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+    sibling.click();
+    await vi.advanceTimersByTimeAsync(30);
+  });
+  await saveEdits();
+  assert.ok(button(host, "Check result"));
+  const labels = [...host.querySelectorAll("dt")].filter(label => label.textContent?.startsWith("Relationship"));
+  assert.deepEqual(labels.map(label => [label.textContent, label.nextElementSibling?.textContent]), [
+    ["RelationshipEdited", "Sibling"],
+    ["Relationship", "Spouse"],
+  ]);
+  assert.equal(h.commands.length, 1);
+});
+
 it("names a deleted run and offers no Retry", async () => {
   const h = editorWorld();
   vi.spyOn(h.client, "runSection").mockRejectedValue(new DashboardClientError({ kind: "http", status: 404, code: "TARGET_NOT_FOUND", message: "fixture" }));
