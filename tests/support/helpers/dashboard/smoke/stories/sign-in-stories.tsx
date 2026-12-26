@@ -90,7 +90,7 @@ const METHOD = {
   pending: scene("Waiting for Duo to add the security key", { step: "duo", draft: duoDraft("pending") }, "Waiting for Duo to add Security key"),
   complete: scene("Security key added", { step: "duo", draft: duoDraft("complete") }),
   unknown: scene("Security key attempt not confirmed", { step: "duo", draft: duoDraft("unknown") },
-    "In Duo, remove any device you do not recognize, then start over"),
+    "In Duo, remove any device you do not recognize, then start over."),
 } satisfies Record<MethodState, Story>;
 
 const withBrowser = (browser: ProfileOnboardingBrowser) => ({ step: "duo", draft: duoDraft("idle", browser) }) as const satisfies SignInScene;
@@ -126,7 +126,7 @@ const uncertainSwitch = "The Duo switch may not have finished. If the profile st
 const SETUP = {
   "not-started": scene("Setup window, nothing started", { setup: "fast", draft: duoDraft("idle") }),
   "key-pending": scene("Setup window waiting for the security key", { setup: "fast", draft: duoDraft("pending") }),
-  "still-waiting": scene("Setup window waiting longer than usual", { setup: "fast", draft: duoDraft("pending"), wait: 10_000 }, "Still waiting for Duo"),
+  "still-waiting": scene("Setup window waiting longer than usual", { setup: "fast", draft: duoDraft("pending"), wait: 10_000 }, "Still waiting for Duo."),
   "key-complete": scene("Setup window with the security key added", { setup: "fast", draft: duoDraft("complete") }),
   "key-failed": scene("Setup window with the key not confirmed", { setup: "fast", draft: duoDraft("unknown") }),
   "duo-page": scene("Setup window on the Duo page", { setup: "duo", draft: duoDraft("pending") }),
