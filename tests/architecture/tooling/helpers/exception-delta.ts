@@ -1,6 +1,7 @@
-import { git } from "./development-ratchet.js";
+import { git, trackedTypeScriptSourcesAt } from "./development-ratchet.js";
 import { rulings } from "./exception-entries.js";
 import { auditCatchGrowth, auditGrowth, auditModuleGrowth, auditShapeDelta, listRulingFiles } from "./exception-growth.js";
+import { measuredLazyCycles } from "./ratchet-imports.js";
 import { changedTypeScriptFiles } from "./touched-file-comments.js";
 
 function addedLines(base: string, path: string, readGit: typeof git) {
@@ -27,6 +28,12 @@ function listViolations(lists: Parameters<typeof listRulingFiles>[0]) {
 function prefetchChangedBlobs(base: string, readGit: typeof git) {
   const sources = ["src", "scripts", "tests", "electron"].flatMap(root => [root + "/*.ts", root + "/*.tsx"]);
   readGit(["diff", "--numstat", "--no-renames", "--diff-filter=MDT", base, "HEAD", "--", ...sources, "tests/architecture/*.json"]);
+}
+
+function previousInventory(path: string, base: string, readGit: typeof git) {
+  if (readGit(["ls-tree", "--name-only", base, "--", path]).length) return readGit(["show", base + ":" + path]).toString();
+  if (path !== "tests/architecture/tooling/helpers/lazy-import-cycles.json") return "";
+  return JSON.stringify(measuredLazyCycles(trackedTypeScriptSourcesAt(base, ["src"], readGit)));
 }
 
 export function exceptionDelta(base: string, read: (path: string) => string, readGit = git) {
@@ -56,7 +63,7 @@ export function exceptionDelta(base: string, read: (path: string) => string, rea
   const json = readGit(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", base, "HEAD", "--", "tests/architecture"])
     .toString().split("\0").filter(path => path.endsWith(".json") && path !== ledger);
   for (const path of json) {
-    const old = readGit(["ls-tree", "--name-only", base, "--", path]).length ? before(path) : "";
+    const old = previousInventory(path, base, readGit);
     const errors = path === helpers + "module-interfaces.json"
       ? auditModuleGrowth(old, read(path), { targets: survivingTargets(base, readGit), delta }, permits)
       : auditGrowth(path, old, read(path), permits);

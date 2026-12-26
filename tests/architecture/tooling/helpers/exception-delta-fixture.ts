@@ -23,10 +23,17 @@ export function fixedExceptionDelta() {
     readGit(["init", "-q"]);
     write(helpers + "exception-rulings.json", "[]");
     write(helpers + "shape-baseline.json", '{"rule":{"file":1}}');
+    write("src/load.ts", 'export const load = () => import("./old.js");');
+    write("src/old.tsx", 'export { load } from "./load.js";');
     write("src/removed.ts", moved);
     write("src/changed.ts", "keep(); existing();");
     commit();
     rmSync(join(cwd, "src/removed.ts"));
+    write("src/load.ts", 'export const load = () => [import("./old.js"), import("./new.js")];');
+    write("src/new.ts", 'export { load } from "./load.js";');
+    write(helpers + "lazy-import-cycles.json", JSON.stringify({
+      storage: {}, dashboard: {}, other: { "load.ts": { "old.tsx": 1, "new.ts": 1 } },
+    }));
     write("src/added.ts", moved + "\nthird(); fourth();");
     write("src/changed.ts", "keep(); existing();\n" + moved);
     write(helpers + "shape-baseline.json", '{"rule":{"file":2}}');

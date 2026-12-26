@@ -638,6 +638,7 @@ For additions to top-level or exported arrays and sets under `tests/architecture
 file path, `Ruling:` and the issue-comment URL together on one line in the PR body.
 The architecture check enforces these declarations when it receives `PR_BODY`. Without it,
 the check prints the files needing a ruling. Reviewers verify the linked decisions.
+The Development workflow has no push trigger yet for `landing/**` batches.
 The guard also rejects new fixture re-exports, joined statements and
 lines over 200 columns excluding literal content. After matching unchanged findings within
 each file, it pairs each removed joined statement or long line with one identical addition
@@ -921,10 +922,32 @@ and its own violating scratch fixture. The scanners are not separate inventory g
 | `wait-for-timeout-allowlist` | `src/backend/systems`, `src/backend/processing`, `src/workflows` | `waitForTimeout` calls. |
 | `inline-selectors-workflows` | The preceding roots, paths containing `/tasks/` | Raw page/locator operations or types inside tasks. Driver recipe anchors own the separate driver selector boundary. |
 | `evaluate-named-fn` | Systems, processing, workflows | Named functions passed to `evaluate` or `evaluateAll`. |
-| `import-cycles` | `src` | Runtime import cycles. Erased type imports are excluded; value, mixed-value, side-effect imports and exports remain covered. |
+| `import-cycles` | `src` | Static and lazy runtime import cycles. Include values, mixed-value declarations, side effects and re-exports. Exclude erased types. |
 | `control-layering` | `src` | Lower-to-higher imports against its current layer classification, including type imports; backend imports from workflow files outside `tasks/` and from the dashboard; dashboard imports from the backend; cross-workflow imports except the listed parent-to-child delegations. |
 | `code-conventions` | `src` | Disallowed default exports, filenames, non-dashboard TSX, console calls, and raw control bytes. |
 | `frontend-tailwind-compliance` | `src/dashboard` | Palette literals, raw hex colors, arbitrary z-index, motion without reduced-motion handling, and images without alt text. `#245d9e` and `#ffffff` are allowed only in `src/dashboard/surfaces/shell/app-logo.ts`: they are the Baton app icon's fixed plate and white glyph. Any other hex there, or either color in another dashboard file, still fails. |
+
+The cycle check rejects every static cycle. For each executable `import()` with a relative
+string literal or a template without substitutions, it looks for a runtime path back to
+the caller. A new cyclic call reports a shortest return path.
+
+The [lazy cycle inventory](../../tests/architecture/tooling/helpers/lazy-import-cycles.json)
+records the exact number of cyclic calls by owner, importer and lazy target. Paths start
+under `src/`. The importer assigns ownership to storage (`backend/storage/`), dashboard
+(`dashboard/`) or other. An existing count can never rise. A new pair requires an
+operator decision recorded in the exception ledger. When the development merge base has
+no inventory, the check measures the allowed pairs and counts from that commit’s source
+graph. Otherwise it uses that commit’s inventory. When a call stops participating in a
+cycle, lower its count or remove the entry at zero. Stale entries fail. The inventory
+cannot authorize static cycles.
+
+Type imports, type exports and `typeof import()` stay in the layering check only.
+
+Resolution uses an existing relative path, a `.js` to `.ts` or `.tsx` substitution, or
+`index.ts` under the relative path. Only scanned source files enter the graph. The check
+does not evaluate variables, concatenation, interpolated templates, aliases, packages,
+loader hooks or CommonJS `require`. It does not infer extensionless file names or resolve
+query strings and fragments.
 
 The catch scanner's reviewed exceptions live in
 `tests/architecture/tooling/helpers/reviewed-catch-defaults.ts`. Each file keeps its reviewed reason

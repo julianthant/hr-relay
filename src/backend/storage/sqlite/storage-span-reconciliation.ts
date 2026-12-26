@@ -13,7 +13,7 @@ import { type SpanAuthorityReadSnapshot, type SpanAuthorityRunRoot } from "./rec
 import { TimelineRecordError } from "./timeline-repository.js";
 import { bindErrorOrigin } from "../../../models/failures/error-origins.js";
 import { visitTimelineLogSpans } from "./profile-local-databases.js";
-import type { AuthorityIdentityRead, AuthorityReadIdentity, ReadinessSnapshotRequest } from "./storage-doctor-worker.js";
+import type { AuthorityIdentityRead, AuthorityReadIdentity, ReadinessSnapshotRequest } from "./storage-doctor-client.js";
 import { spanAuthorityFold } from "./span-stream-validation.js";
 
 export const STORAGE_HEALTH_CAUSE_RULES = deepFreeze([

@@ -67,7 +67,6 @@ describe("exception growth", () => {
     assert.ok(auditGrowth(shape, after, '{"rule":{"new":2}}', [{ ...permit, count: 2 }]).length);
     assert.throws(() => auditGrowth(shape, before, after, [{ ...permit, ruling: ruling + "/fake" }]));
   });
-
   it.each([
     ["kept-comments.json", '[{"path":"a.ts","text":"old"}]', '[{"path":"a.ts","text":"new"}]'],
     ["source-size-ceilings.json", '{"files":{"a":401}}', '{"files":{"b":401}}'],
@@ -83,8 +82,17 @@ describe("exception growth", () => {
     assert.deepEqual(fixedExceptionDelta(), [
       "src/added.ts: joined statements third(); fourth();",
       "src/changed.ts: joined statements first(); second();",
+      helpers + 'lazy-import-cycles.json: ["other","load.ts","new.ts"] 0 -> 1 requires a ruling',
       shape + ': ["rule","file"] 1 -> 2 exceeds an absolute ceiling',
     ]);
+  });
+  it("rejects new or increased cyclic imports even when the checked inventory changes too", () => {
+    const file = helpers + "lazy-import-cycles.json";
+    const pins = (count: number) => JSON.stringify({ storage: { a: { b: count } }, dashboard: {}, other: {} });
+    assert.equal(auditGrowth(file, "", pins(1), []).length, 1);
+    assert.equal(auditGrowth(file, pins(1), pins(2), []).length, 1);
+    assert.match(auditGrowth(file, pins(1), pins(2), [{ path: file, key: ["storage", "a", "b"], count: 2, ruling }]).join(" "), /absolute ceiling/u);
+    assert.deepEqual(auditGrowth(file, pins(1), "{}", []), []);
   });
   it("matches deleted shape findings once across the merge-base delta", () => {
     const before = "first(); second();\nconst sum = " + "other + ".repeat(30) + "last;";
@@ -112,7 +120,6 @@ describe("exception growth", () => {
       sql + ': ["added.ts","tables","extra"] 0 -> 1 requires a ruling',
     ]);
   });
-
   it.each([
     ["untwinned-sources.json", '{"A":"covered"}', '{"A":"covered","B":"covered"}', '{"B":"covered"}'],
     ["dashboard-presentation-file-set.json", '["a"]', '["a","b"]', '["b"]'],
@@ -153,7 +160,6 @@ describe("exception growth", () => {
     assert.deepEqual(auditGrowth(file, two, one, []), []);
     assert.throws(() => auditGrowth(file, one, source("unknown()"), []));
   });
-
   it("checks reviewed catch fingerprints and counts independently", () => {
     const file = helpers + "reviewed-catch-defaults.ts";
     const source = (sha256: string, occurrences: number) => "export const REVIEWED_CATCH_DEFAULTS = " +
@@ -162,7 +168,6 @@ describe("exception growth", () => {
     assert.equal(auditGrowth(file, source("a", 1), source("a", 2), []).length, 1);
     assert.deepEqual(auditGrowth(file, source("a", 2), source("a", 1), []), []);
   });
-
   it("matches a reviewed catch repin to its source once at the same count", () => {
     const file = helpers + "reviewed-catch-defaults.ts";
     const original = "try { work(); } catch { return false; }";
@@ -182,7 +187,6 @@ describe("exception growth", () => {
     delta[1].after = "try { different(); } catch { return false; }";
     assert.equal(audit(register(row("new.ts", delta[1].after))).length, 1);
   });
-
   it.each([
     ["try", "try { read(); } catch { failClosed(); return true; }"],
     ["promise", "read().catch(() => { failClosed(); return true; })"],
@@ -193,7 +197,6 @@ describe("exception growth", () => {
     }
     assert.deepEqual(audit([{ path: "extra.ts", text: original.replace("failClosed();", "failClosed( );") }]), []);
   });
-
   it.each([
     ["try", "try { readA(); } catch { log(); return false; }", "try { readB(); } catch { log(); return true; }"],
     ["promise", "readA().catch(() => { log(); return false; })", "readB().catch(() => { log(); return true; })"],
@@ -211,7 +214,6 @@ describe("exception growth", () => {
       assert.deepEqual(audit([exact, extra]), expected);
     }
   });
-
   it.each([
     ["promise", "refresh().catch(() => undefined)", "refresh().catch( () => undefined )", "undefined"],
     ["try", "try { return read(); } catch { return false; }", "try { return read(); } catch { /* moved */ return false; }", "false"],
@@ -221,7 +223,6 @@ describe("exception growth", () => {
     const text = formatted.replace(value, "true");
     assert.deepEqual(audit([{ path: "extra.ts", text }]), [catchError(kind, text)]);
   });
-
   it("requires a fresh link when an assertion ruling changes identity", () => {
     const file = helpers + "loosened-assertion-rulings.json";
     const row = (line: string, link = ruling) => JSON.stringify([{ path: "a", title: "t", line, ruling: link }]);
@@ -231,7 +232,6 @@ describe("exception growth", () => {
     assert.deepEqual(auditGrowth(file, row("a"), "[]", []), []);
     assert.throws(() => auditGrowth(file, "[]", row("a", "invalid"), []));
   });
-
   it("transfers private access only with the removed import of that target", () => {
     const target = "src/private.ts";
     const manifest = (...privateImporters: string[]) => JSON.stringify({ frozenReexportFiles: [],

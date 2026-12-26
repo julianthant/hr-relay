@@ -340,6 +340,30 @@ describe("reviewed architecture guard manifest", () => {
     assertRejected(outer, reviewed([pin(inner, "try")]));
   });
 
+  it.each(["backend/storage", "dashboard"])("identifies the lazy edge owner in %s", owner => {
+    const root = join(tmpdir(), `relay-lazy-cycle-${process.pid}-${Date.now()}`);
+    try {
+      writeFixture(root, `src/${owner}/load.ts`, 'export const load = () => import("./view.js");');
+      writeFixture(root, `src/${owner}/view.tsx`, 'export type Load = typeof import("./load.js");');
+      assert.deepEqual(auditRebuildRatchetArm("import-cycles", root).violations, []);
+      writeFixture(root, `src/${owner}/view.tsx`, 'export { load } from "./entry";');
+      writeFixture(root, `src/${owner}/entry/index.ts`, 'export { load } from "../load.js";');
+      assert.deepEqual(auditRebuildRatchetArm("import-cycles", root).violations, [
+        `lazy import cycle: ${owner}/load.ts -> ${owner}/view.tsx -> ${owner}/entry/index.ts -> ${owner}/load.ts`,
+      ]);
+      assert.equal(inventory.rebuildRatchetActivation.lazyImportCycles, "tests/architecture/tooling/helpers/lazy-import-cycles.json");
+      const key = owner === "dashboard" ? "dashboard" : "storage";
+      const pins = { storage: {}, dashboard: {}, other: {}, [key]: { [`${owner}/load.ts`]: { [`${owner}/view.tsx`]: 1 } } };
+      const audit = () => auditRebuildRatchetArm("import-cycles", root, [], pins).violations;
+      assert.deepEqual(audit(), []);
+      writeFixture(root, `src/${owner}/load.ts`, 'export const load = () => [import("./view.js"), import("./view.js")];');
+      assert.match(audit().join("\n"), /lazy import cycle/u);
+      writeFixture(root, `src/${owner}/load.ts`, 'export type Load = typeof import("./view.js");');
+      assert.match(audit().join("\n"), /stale lazy import cycle/u);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   it("distinguishes erased type dependencies from runtime cycles without relaxing layering", runtimeCycles);
   it("rejects source files without a classified root", unclassifiedRoots);
   it("classifies backend responsibilities and refuses lower-to-higher imports", backendLayers);
