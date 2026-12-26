@@ -127,13 +127,13 @@ export function createDashboardAppMount() {
     unobserve(): void {}
     disconnect(): void {}
   });
-  let mounted: Root | undefined;
+  let mounted: { root: Root; host: HTMLElement } | undefined;
 
   async function mount(children: ReactNode): Promise<void> {
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
-    mounted = root;
+    mounted = { root, host };
     await act(async () => root.render(children));
   }
 
@@ -142,10 +142,12 @@ export function createDashboardAppMount() {
   }
 
   async function dispose(): Promise<void> {
-    const root = mounted;
+    const current = mounted;
     mounted = undefined;
-    if (root !== undefined) await act(async () => root.unmount());
-    document.body.replaceChildren();
+    if (current !== undefined) {
+      await act(async () => current.root.unmount());
+      current.host.remove();
+    }
     window.history.replaceState(null, "", "/");
   }
 
