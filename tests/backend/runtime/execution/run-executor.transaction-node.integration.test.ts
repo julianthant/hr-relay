@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { withTriggersDropped } from "../../../support/fixtures/storage/predecessor-worker-custody.js";
 import { afterEach, it } from "vitest";
 import { RunLifecycleRefusedError, RunRecordService, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
@@ -34,7 +36,7 @@ function enqueueWrite(h: Harness): void {
   h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
 }
 
-function executeNext(h: Harness, writeSequencer: Sequencer = h.sequencer, taskNotes?: RunExecutorDependencies["taskNotes"]) {
+function executeNext(h: Harness, writeSequencer: Sequencer = h.sequencer, taskNotes?: RunExecutorDependencies["taskNotes"], logger = recordingLogger()) {
   const { database, clock, world, manager } = h;
   const { workerId } = testWorkerLifetime(database, WRITE_FIXTURE_WORKFLOW_ID, 1);
   const claimed = database.authority.runs.claimNext({ workflow: WRITE_FIXTURE_WORKFLOW_ID, workerId, now: clock.now().toISOString() });
@@ -44,7 +46,7 @@ function executeNext(h: Harness, writeSequencer: Sequencer = h.sequencer, taskNo
   const deps: RunExecutorDependencies = {
     lifecycle: testRunLifecycle(database, clock), descriptor: writeFixtureDescriptor, stores: buildWriteFixtureRegistry(world),
     authority: database, sessions: manager, emitter: h.emitter.emitter, clock, ids: h.ids, scheduler: h.scheduler,
-    taskDeadlineMs: 60_000, log: recordingLogger().log, writeSequencer,
+    taskDeadlineMs: 60_000, log: logger.log, writeSequencer,
     ...(taskNotes === undefined ? {} : { taskNotes }),
   };
   const claim = { workerId, claimGeneration: run.claimGeneration };
@@ -80,7 +82,7 @@ it.each(["equal", "different"] as const)("requires a durable checkpoint with %s 
   }
 });
 
-it("refuses a continuation with different bindings before calling the sequencer again", async () => {
+async function queueSuccessor(mode: "drift" | "source-bound" | "continuation") {
   const h = await harness();
   enqueueWrite(h);
   assert.equal((await executeNext(h, divergentSettlement(h))).state, "failed");
@@ -90,7 +92,7 @@ it("refuses a continuation with different bindings before calling the sequencer 
   assert.ok(source);
   const continuation = captureRunContinuation(authority, source);
   assert.deepEqual(continuation.checkpoints.map(checkpoint => checkpoint.nodeId), [WRITE_FIXTURE_NODE_ID]);
-  const changedInput = { eid: WRITE_FIXTURE_MOVED_EID };
+  const changedInput = { eid: mode === "drift" ? WRITE_FIXTURE_MOVED_EID : WRITE_FIXTURE_EID };
   const lifecycle = new RunRecordService({ database: h.database, clock: h.clock, ids: { uuid: randomUUID }, publishQueued: () => {} });
   const successor = requireLifecycleApplied(lifecycle.create({
     commandId: randomUUID(), code: writeFixtureDescriptor.code, matchKey, workflow: WRITE_FIXTURE_WORKFLOW_ID,
@@ -98,8 +100,40 @@ it("refuses a continuation with different bindings before calling the sequencer 
     configFingerprint: source.envelope.configFingerprint, configSnapshotId: source.envelope.configSnapshotId,
     resolvedInstance: source.envelope.resolvedInstance, priority: source.envelope.priority, shape: "single", dryRun: false,
     input: { ...source.input, raw: changedInput, parsed: { ...source.input.parsed, value: changedInput } },
-    retryOf: source.envelope.runId, continuation, runtimeConfig: selectRunRuntime(authority),
+    retryOf: source.envelope.runId, runtimeConfig: selectRunRuntime(authority),
+    ...(mode === "source-bound" ? { sourceBound: {
+      source: { runId: source.envelope.runId, expectedVersion: source.version, intent: "rerun" as const, selectedStepKeys: [WRITE_FIXTURE_NODE_ID] },
+      warnings: [], warningDigest: "a".repeat(64), confirmationCommandId: randomUUID(),
+    } } : { continuation }),
   }));
+  return { h, authority, source, successor };
+}
+
+it.each(["source-bound", "continuation"] as const)("keeps a damaged foreign checkpoint private on a %s start", async mode => {
+  const { h, authority, source, successor } = await queueSuccessor(mode);
+  const secret = "invented-private-checkpoint-quill";
+  const attempt = mode === "source-bound" ? successor.envelope.attempt : source.envelope.attempt;
+  using raw = new DatabaseSync(h.authorityPath);
+  withTriggersDropped(raw, ["run_checkpoints"], () => {
+    const update = raw.prepare("UPDATE run_checkpoints SET attempt=?, payload_json=json_set(payload_json, ?, 1) WHERE run_id=? AND node_id=?");
+    assert.equal(update.run(attempt, `$."${secret}"`, source.envelope.runId, WRITE_FIXTURE_NODE_ID).changes, 1);
+  });
+  const logger = recordingLogger();
+  const outcome = await executeNext(h, h.sequencer, undefined, logger);
+  assert.ok(outcome.state === "failed", JSON.stringify(outcome));
+  assert.equal(outcome.runId, successor.envelope.runId);
+  const failure = authority.failures.get(outcome.failureId);
+  assert.ok(failure);
+  assert.equal(failure.code, "EARLIER_SAVE_UNREADABLE");
+  assert.equal(failure.summary, `[${WriteFixtureCommit.id}] EARLIER_SAVE_UNREADABLE: Relay could not read an earlier save. Ask support to check it.`);
+  assert.deepEqual(failure.debug?.causes, []);
+  assert.equal(JSON.stringify([failure, logger.entries(), h.emitter.events()]).includes(secret), false);
+  assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+  assert.deepEqual(authority.writeIntents.listByRun(successor.envelope.runId), []);
+});
+
+it("refuses a continuation with different bindings before calling the sequencer again", async () => {
+  const { h, authority, successor } = await queueSuccessor("drift");
   const eventsBefore = [...h.world.events];
   const intentsBefore = authority.writeIntents.listByRun(WRITE_FIXTURE_RUN_ID);
   const executeTransaction = async (): Promise<never> => assert.fail("the mismatched run reached the write sequencer");

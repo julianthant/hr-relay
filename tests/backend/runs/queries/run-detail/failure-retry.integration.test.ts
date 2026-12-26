@@ -210,7 +210,9 @@ it.each([
     const output = served(h, runId);
     assert.equal(output.retry, undefined);
     assert.match(output.decision?.context ?? "", /Ask support/u);
-    assert.equal(JSON.stringify([failure, h.logs(), h.spans(), output]).includes(secret), false);
+    const published = JSON.stringify([failure, h.logs(), h.spans(), output]);
+    assert.equal(published.includes(secret), false);
+    assert.doesNotMatch(published, /write_intents-row-created_at-mismatch/u);
     assert.deepEqual(h.world.events, []);
   } finally {
     setCreatedAt(fence.intent.createdAt);

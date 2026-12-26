@@ -139,7 +139,9 @@ it.each(["write_attempts", "run_checkpoints"])("keeps private text from damaged 
   assert.equal(earlier?.state, "unavailable");
   assert.equal(earlier?.run?.runId, first.envelope.runId);
   assert.equal(earlierSaveBlocksRetry(earlier), true);
-  assert.equal(JSON.stringify([failure, earlier, h.logs()]).includes(secret), false);
+  const published = JSON.stringify([failure, earlier, h.logs()]);
+  assert.equal(published.includes(secret), false);
+  assert.doesNotMatch(published, /write_attempts-row-created_at-mismatch/u);
   assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 1);
 });
 
