@@ -37,12 +37,13 @@ function ShortcutForm({ title, chords, error, readOnly, onEdit, onSave, close }:
   const next = draft.filter(Boolean);
   const problem = !saving && !sameChords(opened, chords) && !sameChords(next, chords) ? "Shortcut changed in another window" : error;
   const submit = async () => {
+    if (saving) return;
     setSaving(true);
     try { await onSave(next); } finally { setSaving(false); }
   };
   return <>
     <DialogBody>
-      <div className="min-h-9">{problem && <FailureNotice form="row" sentence={problem} />}</div>
+      <div className="h-11">{problem && <FailureNotice form="row" sentence={problem} />}</div>
       {draft.map((chord, index) => <ShortcutField key={index} name={`${title} shortcut ${index + 1}`} chord={chord} disabled={saving} autoFocus={index === 0} onChange={pressed => {
         setDraft(draft.with(index, pressed));
         onEdit();
@@ -50,7 +51,7 @@ function ShortcutForm({ title, chords, error, readOnly, onEdit, onSave, close }:
     </DialogBody>
     <DialogFooter>
       <Button variant="secondary" onClick={close}>Cancel</Button>
-      <Button variant="primary" disabled={readOnly || saving || !!problem || sameChords(next, opened)} onClick={submit}>Save</Button>
+      <Button variant="primary" aria-disabled={saving || undefined} disabled={!saving && (readOnly || !!problem || sameChords(next, opened))} onClick={submit}>Save</Button>
     </DialogFooter>
   </>;
 }
@@ -71,15 +72,15 @@ export function KeyboardSection({ onSaved }: { onSaved?: SettingsSaveListener })
     setError('');
     setEditing(null);
   };
-  const commit = async (value: ShortcutPreferences): Promise<boolean | "recovered" | "refused"> => {
+  const commit = async (value: ShortcutPreferences, action?: ShortcutAction): Promise<boolean | "recovered" | "refused"> => {
     setError('');
-    try { return await saveShortcutPreferences(value); } catch (caught) {
+    try { return await saveShortcutPreferences(value, action); } catch (caught) {
       if (!(caught instanceof ShortcutRefusedError)) throw caught;
       setError(caught.sentence.includes("already assigned") ? "Shortcut already assigned" : caught.sentence.replace(/\.$/u, ""));
       return "refused";
     }
   };
-  const bind = (id: ShortcutAction, chords: readonly string[]) => commit({ ...preferences, bindings: { ...preferences.bindings, [id]: [...chords] } });
+  const bind = (id: ShortcutAction, chords: readonly string[]) => commit({ ...preferences, bindings: { ...preferences.bindings, [id]: [...chords] } }, id);
   const save = async ({ id, title }: typeof SHORTCUT_ACTIONS[number], chords: readonly string[]) => {
     const saved = await bind(id, chords);
     if (saved === false || saved === "refused") return;

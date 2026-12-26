@@ -18,7 +18,7 @@
 .hub-onboarding .auth-layout { position:relative; width:var(--form-width); max-width:100%; }
 .hub-onboarding .stack { display:flex; flex-direction:column; gap:var(--ds-space-section); min-width:0; }
 .hub-onboarding .readiness { color:var(--ui-secondary); font-size:var(--ds-text-body); line-height:1.5; }
-.hub-onboarding :is(.form-error,.window-state[role=alert]) {
+.hub-onboarding .form-error {
   color:var(--ui-primary);
   border:1px solid var(--ui-stroke);
   border-radius:8px;
@@ -32,9 +32,6 @@
 .hub-onboarding .method-list>li+li { border-top:1px solid var(--ui-stroke); }
 .hub-onboarding .method-name { display:inline-flex; align-items:center; gap:var(--ds-space-base); font-weight:500; color:var(--ui-primary); }
 .hub-onboarding .method-list .duo-method-pill { border:0; background:none; padding:0; }
-.hub-onboarding .window-state { display:flex; gap:var(--ds-space-cozy); }
-.hub-onboarding .window-state>.icon { margin-top:var(--ds-space-hair); }
-.hub-onboarding .window-state strong { font-weight:500; }
 .hub-onboarding .actions { display:flex; align-items:center; justify-content:flex-end; gap:var(--ds-space-base); }
 .hub-onboarding .ready-list { list-style:none; padding:0; display:flex; flex-direction:column; gap:var(--ds-space-cozy); }
 .hub-onboarding .ready-list li { display:flex; align-items:center; gap:var(--ds-space-base); }

@@ -349,3 +349,37 @@ describe("Assistant connection row", () => {
     assert.match(document.querySelector('[role="dialog"], [role="alertdialog"]')?.textContent ?? "", /This copy cannot renew the expired session\./u);
   });
 });
+
+it("only reads status on Retry after losing sign-in and its readback", async () => {
+  let starts = 0, reads = 0;
+  const port = createServedChatGptAccountPort({
+    chatGptAccount: async () => {
+      reads++;
+      if (reads === 2 || reads === 3) throw new Error("offline");
+      return chatGptStatusFixture({ state: "signed-out" });
+    },
+    startChatGptSignIn: async () => {
+      starts++;
+      throw new Error("lost");
+    },
+    checkChatGptAccount: async () => { throw new Error("unexpected"); },
+    completeChatGptSignIn: async () => { throw new Error("unexpected"); },
+    cancelChatGptSignIn: async () => { throw new Error("unexpected"); },
+    signOutChatGpt: async () => { throw new Error("unexpected"); },
+    testChatGptOcr: async () => { throw new Error("unexpected"); },
+  }, { open: () => ({ navigate() {}, close() {} }) });
+  try {
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root?.render(createElement(ChatGptAccountSettings, { port })));
+    for (const label of ["Connect", "Retry", "Retry"]) {
+      const button = [...host.querySelectorAll("button")].find(node => nameOf(node) === label);
+      assert.ok(button);
+      await act(async () => button.click());
+    }
+    assert.equal(reads, 4);
+    assert.equal(starts, 1);
+    assert.equal(port.getSnapshot().state, "signed-out");
+  } finally { port.dispose(); }
+});

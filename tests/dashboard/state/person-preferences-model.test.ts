@@ -247,3 +247,20 @@ it("keeps only sample workflow selection local and refuses other preference writ
   assert.equal(owner.snapshot().value.sendShortcut, NEUTRAL_PERSON_PREFERENCES.sendShortcut);
   assert.equal(owner.snapshot().readOnlyReason, "Sample dashboard is read-only.");
 });
+
+it("keeps a competing preference while another save waits for its row", async () => {
+  const w = world();
+  const a = w.select("A", true);
+  await ready(a.owner);
+  const first = a.owner.change({ "preferences.animations": { set: false } });
+  const second = a.owner.change({ "preferences.sendShortcut": { set: "enter" } });
+  await vi.waitFor(() => assert.equal(w.people.get("A")?.revision, 2));
+  const row = fixtureSettingsDocument({ preferences: { animations: false, sendShortcut: "mod-enter" } }, 3);
+  a.stream.rows.apply([{ model: "settings", key: "editable", value: { state: "available", value: row } }]);
+  await first;
+  assert.equal(await second, false);
+  assert.equal(w.writes(), 1);
+  assert.equal(a.owner.snapshot().value.sendShortcut, "mod-enter");
+  assert.equal(a.owner.snapshot().problem, "Settings changed in another window");
+  a.close();
+});

@@ -141,6 +141,11 @@ it("the served consent dialog closes when its displayed attempt is replaced", as
     const add = [...host.querySelectorAll("button")].find(button => button.textContent === "Add this device"); assert.ok(add);
     await act(async () => add.click());
     assert.ok(document.querySelector('[role="dialog"]'));
+    const cancel = [...document.querySelectorAll("button")].find(button => button.textContent === "Cancel");
+    assert.ok(cancel);
+    await act(async () => cancel.click());
+    await vi.waitFor(() => assert.ok(document.activeElement === add));
+    await act(async () => add.click());
     const confirm = () => [...document.querySelectorAll("button")].find(button => button.textContent === "Device added");
     assert.equal(confirm()?.disabled, true);
     await act(async () => confirm()?.click());
@@ -167,7 +172,9 @@ it("unknown enrollment copy directs checking Duo before starting that method ove
     assert.equal(host.querySelector("h1")?.textContent, "Set up Duo");
     assert.match(host.textContent ?? "", /Security keyNot confirmed/);
     assert.doesNotMatch(host.textContent ?? "", /outcome unknown|Needs review|may already have been added/);
-    assert.match(host.textContent ?? "", /Remove unfamiliar devices, then restart setup in Relay/);
+    assert.equal(host.querySelector(".heading p")?.textContent, "Could not read the setup status, retrying");
+    await act(async () => root.render(createElement(Onboarding, { step: "duo", onDashboard() {}, port: { ...port, unavailable: false } })));
+    assert.equal(host.querySelector(".heading p")?.textContent, "Remove unfamiliar devices, then restart setup in Relay");
     assert.doesNotMatch(host.textContent ?? "", /Security key is next|Start with a security key|then add a security key|Security key not added/);
     for (const state of ["pending", "unavailable"] as const) {
       const currentPort = { ...port, unavailable: false, onboarding: { ...onboarding, methods: { ...onboarding.methods, key: { ...onboarding.methods.key, state } } } };
@@ -196,7 +203,7 @@ it("both served setup pages keep method outcomes visible without offering anothe
       const row = host.querySelector(".method-list li"); assert.ok(row);
       assert.equal(row.querySelector(".method-status")?.textContent, label);
       const steps = { idle: "In Duo, open Other options, then Manage devices", pending: "Add the matching device in Duo",
-        complete: "Go back to Relay to finish", unknown: "Check Manage devices in Duo", unavailable: "Return to Relay to check setup" };
+        complete: "Go back to Relay to finish", unknown: "Remove unfamiliar devices, then restart setup in Relay", unavailable: "Return to Relay to check setup" };
       assert.equal(host.querySelector(".heading p")?.textContent, steps[state]);
       assert.doesNotMatch(host.textContent ?? "", /Not added|Needs review|outcome unknown/);
       assert.match(host.querySelector(".sr-only")?.textContent ?? "", /Security key: /);
@@ -260,10 +267,10 @@ it("opening the setup browser spins the button and keeps the same next step", as
     await act(async () => root.render(createElement(Onboarding, { step: "duo", onDashboard() {}, port })));
     const before = instruction();
     assert.equal(before, "In Duo, open Other options, then Manage devices");
-    assert.equal(host.querySelector(".window-state strong")?.textContent, "Setup window is open");
+    assert.equal(host.querySelectorAll(".heading p").length, 1);
     assert.equal(show()?.getAttribute("aria-busy"), null);
     await act(async () => show()!.click());
-    assert.equal(instruction(), undefined);
+    assert.equal(instruction(), "Opening setup window…");
     assert.equal(show()?.getAttribute("aria-busy"), "true");
     assert.equal(show()?.disabled, true);
     assert.ok(show()?.querySelector("svg"));
@@ -291,7 +298,7 @@ it("points to Show window after it fails instead of offering portal instructions
     await act(async () => root.render(createElement(Onboarding, { step: "duo", port, onDashboard() {} })));
     await act(async () => host.querySelector<HTMLButtonElement>(".actions button:last-child")?.click());
     assert.ok(host.querySelector(".heading p")?.textContent === "Select Show window to try again");
-    assert.equal(host.querySelector('[role="alert"]')?.textContent, "Could not show the setup window");
+    assert.equal(host.querySelector('[role="alert"]')?.textContent, "Select Show window to try again");
     assert.doesNotMatch(host.textContent ?? "", /Other options/u);
   } finally { await act(async () => root.unmount()); }
 });
@@ -301,7 +308,7 @@ it("a Duo attempt says what it waits for and adds Still waiting after ten second
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   const pending = (attemptId: string) => ({ ...idleMethod, state: "pending" as const, attemptId });
   const render = (attemptId: string) => act(async () => root.render(createElement(Onboarding, { step: "duo", onDashboard() {}, port: duoPort(duoDraft(pending(attemptId))) })));
-  const line = () => host.querySelector(".window-state strong")?.textContent;
+  const line = () => host.querySelector(".heading p")?.textContent;
   try {
     await render("00000000-0000-4000-8000-000000000003");
     assert.equal(line(), "Waiting for Duo to add Security key");
@@ -321,9 +328,9 @@ it("opening the setup window says so and adds Still opening after ten seconds", 
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   try {
     await act(async () => root.render(createElement(Onboarding, { step: "duo", onDashboard() {}, port: duoPort(duoDraft(idleMethod, { state: "opening", generation: 1 })) })));
-    assert.equal(host.querySelector(".window-state strong")?.textContent, "Opening setup window…");
+    assert.equal(host.querySelector(".heading p")?.textContent, "Opening setup window…");
     await act(async () => { vi.advanceTimersByTime(10_000); });
-    assert.equal(host.querySelector(".window-state strong")?.textContent, "Still opening setup window…");
+    assert.equal(host.querySelector(".heading p")?.textContent, "Still opening setup window…");
   } finally { vi.useRealTimers(); await act(async () => root.unmount()); host.remove(); }
 });
 

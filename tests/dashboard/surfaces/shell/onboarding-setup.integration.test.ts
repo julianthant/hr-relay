@@ -131,3 +131,23 @@ it.each(["open", "refused"])("releases Reopen focus ownership on unmount before 
     late.resolve(opened);
   }
 });
+
+it("holds a lost start until a fresh setup read and blocks cancellation during dispatch", async () => {
+  const active = draft({ state: "open", generation: 1 });
+  const pending = Promise.withResolvers<never>();
+  let starts = 0;
+  const f = await mount(active, { start: () => {
+    starts++;
+    return pending.promise;
+  } });
+  try {
+    await act(async () => f.button("Add this device")?.click());
+    assert.equal(f.button("Cancel setup")?.disabled, true);
+    await act(async () => pending.reject(new Error("offline")));
+    assert.equal(f.button("Add this device")?.disabled, true);
+    assert.equal(f.host.querySelectorAll(".heading p").length, 1);
+    await f.read({ ...active });
+    assert.equal(f.button("Add this device")?.disabled, false);
+    assert.equal(starts, 1);
+  } finally { await f.close(); }
+});

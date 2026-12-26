@@ -53,7 +53,7 @@ it("shows what the automatic switch is waiting for and keeps cancellation availa
   const feedback = "Switches when current work is done";
   const f = await mount(draft({ key: done }, "ready"), { reenrolSwitch: { waiting: true, switching: false, feedback } });
   try {
-    assert.equal(f.host.querySelector(".setup-footer [role=status]")?.textContent, feedback);
+    assert.equal(f.host.querySelector(".heading [role=status]")?.textContent, feedback);
     assert.equal(f.button("Use new key")?.disabled, true);
     assert.equal(f.button("Cancel setup")?.disabled, false);
   } finally { await f.close(); }

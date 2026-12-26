@@ -33,7 +33,7 @@ async function play(page: Page, scene: SignInScene): Promise<void> {
   if (scene.confirm === true) await page.getByRole("button", { name: "Add this device" }).click();
   if (scene.confirm === true || scene.press?.length === 1 && scene.press[0] === "Cancel setup") return;
   await page.locator('[role="dialog"]').waitFor({ state: "hidden" });
-  if (scene.noReply && scene.press?.[0] !== "Show window") {
+  if (scene.noReply && !scene.setup && scene.press?.[0] !== "Show window") {
     await page.locator('[role="alert"] :focus').waitFor();
     return;
   }
@@ -119,12 +119,15 @@ const ACTION = {
   "opening-dashboard": scene("Go to dashboard sent, waiting for an answer", { step: "ready", draft: duoDraft("complete"), press: ["Go to dashboard"] }, "Opening dashboard…"),
 } satisfies Record<InFlight, Story>;
 
-type SetupWindow = "not-started" | "key-pending" | "still-waiting" | "key-complete" | "key-failed" | "duo-page" | "duo-confirm"
+type SetupWindow = "start-lost" | "start-pending" | "not-started" | "key-pending" | "still-waiting" | "key-complete" | "key-failed" | "duo-page" | "duo-confirm"
   | "reenrol-switching" | "reenrol-waiting" | "reenrol-uncertain" | "reenrol-cancelling"
   | "first-key-interrupted" | "first-key-cancelling" | "first-key-cancellation-unverified" | "key-unavailable" | "read-failed" | "device-observed" | "single-run" | "cancel-unknown";
 const busySwitch = "Switches when current work is done";
 const uncertainSwitch = operatorFailureSentence("PROFILE_DUO_REENROL_UNCERTAIN");
 const SETUP = {
+  "start-pending": scene("Waiting for a method", { setup: "fast", reenrol: true, draft: duoDraft("idle"), press: ["Add this device"] }, "Stop"),
+  "start-lost": scene("No reply to Add this device", { setup: "fast", reenrol: true, noReply: true, draft: duoDraft("idle"),
+    press: ["Add this device"] }, "Check the setup status before continuing"),
   "not-started": scene("Setup window, nothing started", { setup: "fast", draft: duoDraft("idle") }),
   "key-pending": scene("Setup window waiting for the security key", { setup: "fast", draft: duoDraft("pending") }),
   "still-waiting": scene("Setup window waiting longer than usual", { setup: "fast", draft: duoDraft("pending"), wait: 10_000 }, "Still waiting for Duo"),

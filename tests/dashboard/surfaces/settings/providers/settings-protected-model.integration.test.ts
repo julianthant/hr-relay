@@ -257,3 +257,14 @@ it("cancels the stalled credential read and recovers the lost save on the next r
     assert.deepEqual(h.problems, []);
   } finally { vi.useRealTimers(); }
 });
+
+it("clears a credential without claiming refusal or resending when no read succeeds", async () => {
+  const h = await mountRecovery(async () => { throw new Error("offline"); });
+  await act(async () => h.controller().update("ucpathPassword", "synthetic-password"));
+  await h.action(() => h.controller().submit());
+  await unlocked(h);
+  assert.deepEqual(h.problems, ["Could not confirm the save"]);
+  assert.equal(h.controller().dirtyCount, 0);
+  await h.action(() => h.controller().submit());
+  assert.equal(h.sent.length, 1);
+});

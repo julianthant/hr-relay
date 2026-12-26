@@ -109,3 +109,20 @@ export function useDuoKeyList(port: DuoKeysPort | undefined) {
   };
   return { queued, list, setList, currentOwner, refresh, unclear: unclearKeys.size > 0, setUnclear };
 }
+
+export function useSetupStart(begin: ((present: () => boolean) => Promise<string | undefined>) | undefined) {
+  const [opening, setOpening] = useState(false);
+  const [failure, report] = useState<string>();
+  const start = async (present: () => boolean) => {
+    if (!begin || !present() || opening) return;
+    report(undefined);
+    setOpening(true);
+    try {
+      const message = await begin(present);
+      if (present() && message) report(toastSentence(message, "Could not open Duo setup"));
+    } finally {
+      setOpening(false);
+    }
+  };
+  return { opening, failure, start };
+}

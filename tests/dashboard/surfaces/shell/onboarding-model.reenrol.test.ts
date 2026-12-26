@@ -114,10 +114,7 @@ it.each(["settles", "settles after a transition wait", "cancels", "loses the com
     "/api/v1/profile/duo/reenrol/cancel": () => Response.json(active),
   });
   const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-  try {
-    await act(() => f.reenrol().begin());
-    await tick();
-    assert.equal(commits, 0);
+  async function requestSwitch() {
     if (outcome === "settles after a transition wait") {
       await act(async () => { await assert.rejects(f.reenrol().port!.complete(), { code: "PROFILE_TRANSITION_BLOCKED" }); });
       assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true);
@@ -126,6 +123,12 @@ it.each(["settles", "settles after a transition wait", "cancels", "loses the com
       await act(async () => { await assert.rejects(f.reenrol().port!.complete(), { code: busy.code }); });
       assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /^Switches when current work is done$/u);
     }
+  }
+  try {
+    await act(() => f.reenrol().begin());
+    await tick();
+    assert.equal(commits, 0);
+    await requestSwitch();
     current = draft;
     await tick();
     assert.equal(commits, 1);
@@ -296,4 +299,18 @@ it("shows the terminal refusal of a retried cancellation after its busy wait and
     assert.equal(asked, 2);
     assert.equal(f.reenrol().port?.onboarding?.operationId, operationId);
   } finally { await f.close(); vi.useRealTimers(); }
+});
+
+it("reads status instead of beginning again after a lost setup reply", async () => {
+  const f = await fixture({
+    "/api/v1/profile/duo/reenrol/begin": () => { throw new Error("offline"); },
+    "/api/v1/profile/state": () => { throw new Error("offline"); },
+  });
+  try {
+    await act(() => f.reenrol().begin());
+    await act(() => f.reenrol().begin());
+    assert.equal(f.calls.filter(call => call.path.endsWith("/begin")).length, 1);
+    assert.ok(f.calls.some(call => call.path.endsWith("/state")));
+    assert.equal(f.reenrol().port, undefined);
+  } finally { await f.close(); }
 });

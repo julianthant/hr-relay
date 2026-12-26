@@ -55,7 +55,7 @@ async function mount(answers: Record<string, ReadAnswer>, ceremony: Record<strin
 }
 
 function assertHeld(host: HTMLElement) {
-  const alert = host.querySelector(".hub-duo-setup footer [role=alert]");
+  const alert = host.querySelector(".hub-duo-setup .heading [role=alert]");
   assert.equal(alert?.textContent, "Duo setup uncertain, reload to check Account");
   assert.equal(document.activeElement === alert?.firstElementChild, true);
   assert.equal(button(host, "Use this key").disabled, true);

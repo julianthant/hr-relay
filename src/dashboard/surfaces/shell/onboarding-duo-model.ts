@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { PROFILE_ONBOARDING_STATE } from "../../../models/profiles/public-profile.js";
 import type { ProfileOnboardingMethod, PublicProfileState } from "../../../models/profiles/public-profile.js";
 import { DashboardClientError } from "../../client/errors.js";
-import { profileFailureSentence, reenrolFailure, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
-import { errorCode, failedState, sameDraft } from "./onboarding-profile-state.js";
+import { type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
+import { sameDraft } from "./onboarding-profile-state.js";
 
 const DUO_STILL_WAITING_MS = 10_000;
 
@@ -43,29 +43,35 @@ function confirmationMatches(port: ServedOnboardingPort | undefined, method: Pro
 
 type SetupAction = "portal" | "setup";
 
-function refusedHttp(error: unknown): boolean {
+export function refusedHttp(error: unknown): boolean {
   if (!(error instanceof DashboardClientError) || error.kind !== "http") return false;
   const { status } = error;
-  return status !== undefined && status >= 400 && status < 500;
+  return status !== undefined && status >= 400 && status < 500 && status !== 408
+    && error.code !== "COMMAND_OUTCOME_UNCERTAIN" && error.code !== "PROFILE_DUO_REENROL_UNCERTAIN";
 }
 
-function actionFailure(action: SetupAction, result?: PublicProfileState, error?: unknown): string {
-  if (action === "setup") return "Relay could not confirm the Duo setup action. Check the setup status before continuing.";
-  const failure = result && failedState(result) ? result : undefined;
-  const code = failure?.code ?? errorCode(error);
-  const refused = code !== undefined && code !== "COMMAND_OUTCOME_UNCERTAIN" && (failure?.state === "refused" || refusedHttp(error));
-  const outcome = refused ? "Relay could not open Duo." : "Relay could not confirm that Duo opened.";
-  const reason = failure ? profileFailureSentence(failure) : code === undefined ? "Check the setup browser before continuing." : reenrolFailure(error);
-  return `${outcome} ${reason}`;
+function actionFailure(action: SetupAction, refused = false): string {
+  if (action === "setup") return refused ? "Could not add the device, try again" : "Check the setup status before continuing";
+  return refused ? "Could not open Duo, wait for Relay to finish" : "Check the setup browser before opening Duo again";
 }
 
 function useSetupRequests(port: ServedOnboardingPort | undefined) {
   const [pending, setPending] = useState<SetupAction>();
   const [failure, setFailure] = useState<string>();
+  const [held, hold] = useState<ServedOnboardingPort>();
+  const latest = useRef(port);
+  latest.current = port;
+  const running = useRef(false);
   const generation = useRef(0);
+  const waiting = held && (port?.unavailable || (held.readRevision ?? held.onboarding) === (port?.readRevision ?? port?.onboarding));
+  if (held && !waiting) {
+    hold(undefined);
+    setFailure(undefined);
+  }
   useEffect(() => {
     const lifetime = generation;
     generation.current++;
+    running.current = false;
     setPending(undefined);
     setFailure(undefined);
     return () => {
@@ -73,24 +79,32 @@ function useSetupRequests(port: ServedOnboardingPort | undefined) {
     };
   }, [port?.onboarding?.operationId, port?.onboarding?.profileId, port?.authorityScope]);
   const run = async (action: () => Promise<PublicProfileState>, kind: SetupAction = "setup") => {
-    if (pending || !port) return;
+    if (running.current || waiting || !port) return;
+    running.current = true;
     const request = ++generation.current;
     setPending(kind);
     setFailure(undefined);
+    const fail = (refused: boolean) => {
+      if (!refused && kind === "setup") hold(latest.current);
+      setFailure(actionFailure(kind, refused));
+    };
     try {
       const result = await action();
       if (request === generation.current) {
         const draft = port.onboarding;
-        if (!draft || !sameDraft(result, draft)) setFailure(actionFailure(kind, result));
+        if (!draft || !sameDraft(result, draft)) fail(result.state === "refused" && result.code !== "COMMAND_OUTCOME_UNCERTAIN");
         return result;
       }
     } catch (error) {
-      if (request === generation.current) setFailure(actionFailure(kind, undefined, error));
+      if (request === generation.current) fail(refusedHttp(error));
     } finally {
-      if (request === generation.current) setPending(undefined);
+      if (request === generation.current) {
+        running.current = false;
+        setPending(undefined);
+      }
     }
   };
-  return { pending, failure, setFailure, generation, run };
+  return { pending: waiting ? "setup" as const : pending, failure, setFailure, generation, run, current: latest };
 }
 
 type SetupRun = (action: () => Promise<PublicProfileState>) => Promise<PublicProfileState | undefined>;
@@ -108,10 +122,8 @@ async function startAttempt(latest: ServedOnboardingPort | undefined, selected: 
 
 export function useServedDuoSetup(port?: ServedOnboardingPort) {
   const method = "key";
-  const { pending, failure, setFailure, generation, run } = useSetupRequests(port);
+  const { pending, failure, setFailure, generation, run, current } = useSetupRequests(port);
   const draft = port?.onboarding, attempt = draft?.methods[method], state = attempt?.state;
-  const current = useRef(port);
-  current.current = port;
   const matchesConfirmation = (scope: DuoConfirmationScope): boolean => confirmationMatches(current.current, method, generation.current, scope);
   return { methods: { key: draft?.methods.key.state === "complete" },
     connected: draft !== undefined && !port?.unavailable, pending, failure, listening: pending === "setup" || state === "pending",

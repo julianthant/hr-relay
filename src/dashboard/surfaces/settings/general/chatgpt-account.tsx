@@ -19,6 +19,7 @@ type Failure = readonly [sentence: string, retry: () => void, named?: boolean];
 function accountFailure(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, { error, disconnectError, disconnect, signIn }: AccountActions, held: boolean): Failure | undefined {
   const refresh = () => { void port.refresh?.(); };
   if (disconnectError !== undefined) return [disconnectError, disconnect, true];
+  if (port.getResource?.().state === "uncertain") return ["Could not check ChatGPT", refresh, true];
   const checkFailed = account.state === "unavailable" && account.account === undefined && port.getResource?.().state !== "refused";
   if (error !== undefined) return [error, signIn, checkFailed];
   if (account.state !== "unavailable") return undefined;

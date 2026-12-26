@@ -70,11 +70,9 @@ export async function runOrdinarySave(
   if (commandSaveState(outcome).state !== "unconfirmed") return;
   if (joinFailure !== undefined) {
     executor.resolve(command.commandId, false, scope);
-    if (isLive()) {
-      acceptHeldRow();
-      failed(true, true);
-    }
-    return;
+    if (!isLive()) return;
+    acceptHeldRow();
+    return failed(true, true);
   }
   if (isLive()) checking();
   const served = await readBack<EditableSettingsWire | undefined>(signal => executor.isCurrentAuthority(scope) ? refresh(false, signal) : Promise.resolve(undefined),
@@ -83,9 +81,7 @@ export async function runOrdinarySave(
   const landed = served !== undefined && confirms(served);
   executor.resolve(command.commandId, landed, scope);
   if (!isLive()) return;
-  if (landed) {
-    accept(served);
-    settle();
-  }
-  else failed(false, served === undefined);
+  if (!landed) return failed(false, served === undefined);
+  accept(served);
+  settle();
 }

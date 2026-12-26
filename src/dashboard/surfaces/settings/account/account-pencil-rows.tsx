@@ -1,6 +1,6 @@
 import { Pencil } from "lucide-react";
 import { useContext, useRef, useState, type ComponentType, type FormEvent } from "react";
-import { Button, Dialog, DialogBody, DialogContent, DialogFooter, Field, IconButton, Input, ResultRow, Tooltip } from "../../../ds/ui.js";
+import { Button, Dialog, DialogBody, DialogContent, DialogFooter, FailureNotice, Field, IconButton, Input, ResultRow, Tooltip } from "../../../ds/ui.js";
 import { DashboardAccessContext } from "../../../state/client-context-model.js";
 import { dsIcon } from "../../../ds/theme/tokens.js";
 
@@ -53,13 +53,15 @@ export function EditTextDialog({ label, value, close, onSave }: { label: string;
     setProblem(refusal);
   };
   return <form onSubmit={event => { void submit(event); }} className="flex min-h-0 flex-col">
-    <DialogBody><Field label={label} error={problem}><Input autoFocus readOnly={saving} aria-label={label} autoComplete="off" spellCheck={false} value={draft} onChange={event => {
+    <DialogBody>
+      <div className="h-11">{problem && <FailureNotice form="row" sentence={problem.replace(/\.$/u, "")} />}</div>
+      <Field label={label}><Input autoFocus readOnly={saving} aria-label={label} aria-invalid={!!problem} autoComplete="off" spellCheck={false} value={draft} onChange={event => {
       setDraft(event.target.value);
       setProblem(undefined);
     }} /></Field></DialogBody>
     <DialogFooter>
       <Button type="button" variant="secondary" onClick={close}>Cancel</Button>
-      <Button type="submit" variant="primary" disabled={next === "" || next === value || saving}>Save</Button>
+      <Button type="submit" variant="primary" aria-disabled={saving || undefined} disabled={next === "" || next === value}>Save</Button>
     </DialogFooter>
   </form>;
 }

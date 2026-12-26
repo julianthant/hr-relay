@@ -181,14 +181,24 @@ describe("real mounted dashboard through the typed mock transport", () => {
     } });
     await act(async () => { h.settingsRow(authority.read()); });
     assert.equal(preferences.snapshot().state, "ready");
+    const animations = !preferences.snapshot().value.animations;
     let saving: ReturnType<typeof preferences.change> | undefined;
-    await act(async () => { saving = preferences.change({ "preferences.animations": { set: !preferences.snapshot().value.animations } }); });
+    await act(async () => { saving = preferences.change({ "preferences.animations": { set: animations } }); });
     await settle();
     assert.equal(commands, 1); assert.equal(preferences.snapshot().state, "saving");
     await h.stop();
     assert.equal(preferences.snapshot().state, "ready", "the stop ends the wait, not its bound");
     assert.equal(await saving, false);
     assert.equal(preferences.snapshot().problem, "Could not confirm the save");
+    const notices = () => [...document.querySelectorAll("[data-notice]")].filter(row => row.textContent === "Could not confirm the save");
+    assert.equal(notices().length, 1);
+    assert.equal(liveToasts().length, 0);
+    const settings = h.host.querySelector<HTMLButtonElement>('button[aria-label="Settings"]');
+    assert.ok(settings);
+    await act(async () => settings.click());
+    await vi.waitFor(() => assert.equal(preferences.snapshot().problem, undefined));
+    assert.equal(preferences.snapshot().value.animations, animations);
+    assert.equal(notices().length, 0);
     assert.equal(liveToasts().length, 0);
   });
 

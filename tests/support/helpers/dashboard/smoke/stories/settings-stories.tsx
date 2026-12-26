@@ -19,7 +19,7 @@ type SearchState = "no-shortcuts" | "results" | "none" | "reading" | "unavailabl
 type DialogName = "edit-timekeeper-name" | "edit-timekeeper-name-refused"
   | "edit-credential" | "disconnect-chatgpt" | "delete-account" | "discard-changes" | "edit-shortcut" | "edit-shortcut-two-keys" | "edit-shortcut-refused";
 
-type AccountAction = "first-duo-refused" | "timekeeper-name-not-saved" | "duo-not-opened" | "duo-key-removed" | "duo-key-not-removed";
+type AccountAction = "setup-unknown" | "first-setup-unknown" | "sign-in-unknown" | "first-duo-refused" | "timekeeper-name-not-saved" | "duo-not-opened" | "duo-key-removed" | "duo-key-not-removed";
 type Notice = "sample" | "read-only-failed-read" | "environment-loading" | "restart-required" | "opened-for-check" | "setting-unavailable";
 
 interface Scene {
@@ -223,6 +223,10 @@ const DIALOG = {
 const ACTION = {
   "timekeeper-name-not-saved": onAccount("A name change whose answer was lost", then(click("Edit timekeeper name"), type("Timekeeper name", "Jordan Q Lee"), click("Save")),
     'text="Could not confirm the save"', { host: { account: { details: { state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" } } } }),
+  "setup-unknown": scene("No reply to Set up again", { section: "account", host: { account: { checkingStart: true } }, story: { ready: 'button[aria-label="Retry"]' } }),
+  "first-setup-unknown": scene("No reply to Set up Duo", { section: "account", server: { credentials: "saved" },
+    host: { account: { firstDuo: true, checkingStart: true } }, story: { ready: 'button[aria-label="Retry"]' } }),
+  "sign-in-unknown": chatGpt("No reply to Connect", { state: "unavailable", message: "Could not check ChatGPT", account: { state: "signed-out" } }, 'text="Could not check ChatGPT"'),
   "first-duo-refused": onAccount("First Duo setup refused", click("Set up Duo"), 'text="Setup is busy"',
     { server: { credentials: "saved" }, host: { account: { firstDuo: true, duo: "Setup is busy. Try later." } } }),
   "duo-not-opened": onAccount("Duo setup could not be opened", click("Set up again"), 'text=/Could not open Duo setup/', { host: { account: { duo: "Could not open Duo setup" } } }),

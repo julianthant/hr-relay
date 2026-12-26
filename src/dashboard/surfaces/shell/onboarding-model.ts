@@ -66,10 +66,9 @@ export const duoNextStep = {
   idle: "In Duo, open Other options, then Manage devices",
   pending: "Add the matching device in Duo",
   complete: "Go back to Relay to finish",
-  unknown: "Check Manage devices in Duo",
+  unknown: "Remove unfamiliar devices, then restart setup in Relay",
   unavailable: "Return to Relay to check setup",
 } as const;
-export const duoRecovery = "Remove unfamiliar devices, then restart setup in Relay";
 export function duoMethodPresentation(state: keyof typeof duoMethodLabels) {
   const failed = state === "unknown" || state === "unavailable";
   return {

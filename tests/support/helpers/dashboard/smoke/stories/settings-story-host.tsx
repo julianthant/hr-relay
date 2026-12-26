@@ -45,7 +45,9 @@ export function ToastProviderBridge({ children }: { children: (save: Required<No
   return <>{children({ onSaved: notice => toast({ tone: "success", ...notice }), onSaveProblem: problem => toast(problem) })}</>;
 }
 export function chatGptPort(snapshot: ChatGptAccountSnapshot, assistantAccess?: AssistantAccessView): ChatGptAccountPort {
-  return { mode: "preview", getSnapshot: () => snapshot, getAssistantAccess: () => assistantAccess,
+  return { mode: "preview", getSnapshot: () => snapshot,
+    ...(snapshot.state === "unavailable" && snapshot.account?.state === "signed-out"
+      ? { getResource: () => ({ state: "uncertain" as const, code: "CHATGPT_AUTH_UNAVAILABLE" as const, account: snapshot.account }) } : {}), getAssistantAccess: () => assistantAccess,
     chooseAssistantAccess: () => Promise.reject(new Error("story-choice-unconfirmed")),
     changeAssistantKey: ({ action }) => Promise.reject(new DashboardClientError({ kind: "http", message: "story-key-refused", status: 422,
       code: action === "save" ? "CHATGPT_KEY_REFUSED" : "CHATGPT_KEY_NOT_REMOVED" })),
@@ -63,6 +65,7 @@ export interface AccountStub {
   readonly pending?: boolean;
   readonly details?: ProfileDetailsChangeResult;
   readonly duo?: string;
+  readonly checkingStart?: boolean;
   readonly duoKeys?: DuoKeysSnapshot["keys"] | "loading" | "unavailable";
   readonly duoChange?: DuoKeyChangeResult;
 }
@@ -73,7 +76,7 @@ export function accountPageStub(stub: AccountStub = {}): AccountPage {
   const keys = stub.duoKeys ?? [DUO_WORK_KEY];
   let snapshot: DuoKeysSnapshot = { revision: 1, keys: typeof keys === "string" ? [] : keys };
   return {
-    values: stub.values ?? ACCOUNT, duoNotSetUp: stub.firstDuo === true,
+    values: stub.values ?? ACCOUNT, checkingStart: stub.checkingStart, duoNotSetUp: stub.firstDuo === true,
     details: () => stub.pending ? new Promise(() => undefined) : Promise.resolve(stub.details ?? { state: "changed", account: ACCOUNT }),
     onDuoSetup: () => Promise.resolve(stub.duo),
     duoKeys: {

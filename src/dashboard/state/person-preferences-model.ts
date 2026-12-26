@@ -7,7 +7,7 @@ import { SettingsCommandRequestSchema } from "../../rules/commands/commands.js";
 import type { DashboardClient } from "../client/index.js";
 import type { PersonPreferencesPort, PersonPreferencesState } from "../lib/person-preferences.js";
 import { keepNewerProtected, ordinaryReadbackState, checkedSettingsResult, settingsSaveFailure } from "../surfaces/settings/editor/settings-attempt-model.js";
-import { ordinaryReadbackConfirms } from "../surfaces/settings/editor/settings-draft-model.js";
+import { ordinaryReadbackConfirms, settingsChanged, settingsLeaves } from "../surfaces/settings/editor/settings-draft-model.js";
 import { orderedSave } from "../surfaces/settings/editor/settings-editor-save.js";
 import { readBack } from "../app/commands/command-readback.js";
 import { READ_ONLY_REASONS } from "./dashboard-access-model.js";
@@ -170,9 +170,16 @@ export function createPersonPreferences(mode: keyof typeof OPENING_STATE, previe
       if (!Object.keys(patch).every(path => path.startsWith("preferences."))) throw new Error("person-preferences-path-invalid");
       if (mode === "sample" && !Object.keys(patch).every(path => path === "preferences.selectedWorkflowId")) return false;
       if (mode !== "preview" && mode !== "sample") {
-        const active = model.connection;
-        if (!active) return false;
-        return orderedSave(active.binding.executor, async () => model.connection === active && savePreferences(model, patch));
+        const { connection: active, document } = model;
+        if (!active || !document) return false;
+        return orderedSave(active.binding.executor, async () => {
+          if (model.connection !== active || !model.document) return false;
+          if (document !== model.document && settingsChanged(settingsLeaves(document), model.document, patch)) {
+            publishPreferences(model, { ...model.state, problem: "Settings changed in another window" });
+            return false;
+          }
+          return savePreferences(model, patch);
+        });
       }
       publishPreferences(model, { value: patched(model.state.value, patch), state: "ready", readOnlyReason });
       return true;

@@ -259,7 +259,7 @@ it.each(["empty", "saved"] as const)("uses fresh credential facts for first Duo 
   const client = createDashboardClient({ baseUrl: "http://relay.story.test", fetchImpl: async (url) => {
     assert.equal(new URL(url).pathname, "/api/v1/settings/editable");
     if (++reads === 1) throw new TypeError("synthetic settings read failure");
-    return retry.promise;
+    return reads === 2 ? retry.promise : story.fetchImpl("http://relay.story.test/api/v1/settings/editable");
   } });
   const dom = await mountSettingsPage(client, "account", {
     accountPage: { values: {}, duoNotSetUp: true, onDuoSetup: begin, details: async () => { throw new Error("unexpected change"); } },
@@ -281,6 +281,7 @@ it.each(["empty", "saved"] as const)("uses fresh credential facts for first Duo 
   assert.equal(setup()?.disabled, credentials === "empty");
   assert.equal(missing.test(duo()?.textContent ?? ""), credentials === "empty");
   await act(async () => setup()?.click());
+  assert.equal(reads, credentials === "saved" ? 3 : 2);
   assert.equal(begin.mock.calls.length, credentials === "saved" ? 1 : 0);
   assert.equal(duo()?.querySelector('[role="alert"]')?.textContent, credentials === "saved" ? "Setup is busy" : undefined);
 });

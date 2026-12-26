@@ -96,6 +96,37 @@ describe("Settings > General groups", () => {
     assert.equal(leafValue(h.authority, "preferences.assistantFullAccess"), true);
     assert.deepEqual(h.problems, []);
   });
+  it.each(["discard", "keep", "conflict"])("checks a waiting date draft before dispatch on %s", async choice => {
+    const h = await setup(true);
+    const pending = Promise.withResolvers<void>();
+    const path = "annualDates.FY2027.jobEndDate";
+    const toggle = h.host.querySelector<HTMLInputElement>('[data-settings-path="assistant.fullAccess"] input');
+    assert.ok(toggle);
+    h.ports.execute = async request => {
+      const result = h.authority.execute(request);
+      await pending.promise;
+      return result;
+    };
+    await settingsAction(() => toggle.click());
+    await settingsAction(() => h.controller().update(path, "6/29/2027", true));
+    await settingsAction(() => h.controller().setDiscardChecking(true));
+    await settingsAction(() => {
+      if (choice === "discard") h.controller().discard();
+      h.controller().setDiscardChecking(false);
+      if (choice === "conflict") {
+        h.authority.apply({ [path]: { set: "6/28/2027" } });
+        h.ports.deliver();
+      }
+    });
+    assert.equal(h.commands.length, 1);
+    await settingsAction(() => pending.resolve());
+    assert.equal(h.commands.length, choice === "keep" ? 2 : 1);
+    assert.equal(h.controller().dirtyCount, choice === "conflict" ? 1 : 0);
+    if (choice === "conflict") {
+      assert.equal(leafValue(h.authority, path), "6/28/2027");
+      assert.equal(h.controller().save.state, "conflict");
+    }
+  });
   it("finds the ChatGPT card and Full access through the page's search", async () => {
     const h = await setup();
     const document = h.authority.read();

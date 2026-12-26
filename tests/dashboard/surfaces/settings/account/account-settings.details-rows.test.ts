@@ -122,7 +122,7 @@ describe("Settings > Account details rows", () => {
     await settle();
     assert.ok(dialog(), "dialog stays open");
     assert.equal(input(field.row).value, "!!");
-    assert.equal(dialog()?.querySelector('[role="alert"]')?.textContent, ERROR_CATALOG.PROFILE_INITIALS_REFUSED.text);
+    assert.equal(dialog()?.querySelector('[role="alert"]')?.textContent, ERROR_CATALOG.PROFILE_INITIALS_REFUSED.text.replace(/\.$/u, ""));
     assert.equal(dialogButton("Save").disabled, false);
     await typeInto(field.row, "AB");
     assert.equal(dialog()?.querySelector('[role="alert"]') === null, true);
@@ -196,13 +196,13 @@ describe("Settings > Account details rows", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("reads a lost reply back and keeps the old timekeeper name and reports one failure when the change did not land", async () => {
-    await mount(async () => { throw new Error("offline"); }, async () => account());
+  it.each(["Casey Morgan Park", "Jamie River"])("shows the readback name %s and reports one failure after a lost reply", async timekeeper => {
+    await mount(async () => { throw new Error("offline"); }, async () => account({ timekeeper }));
     await click("Edit timekeeper name");
     await typeInto("Timekeeper name", "Sam Rivera");
     await press("Save");
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 2700)); });
-    assert.match(text(), /Timekeeper nameCasey Morgan Park/u);
+    assert.ok(text().includes(`Timekeeper name${timekeeper}`));
     assert.deepEqual(saveProblem.report.mock.calls, [[{ key: "account-details-Timekeeper name", tone: "danger", title: "Timekeeper name not saved" }]]);
     assert.doesNotMatch(text(), new RegExp(ERROR_CATALOG.COMMAND_OUTCOME_UNCERTAIN.text.slice(0, 30), "u"));
   });

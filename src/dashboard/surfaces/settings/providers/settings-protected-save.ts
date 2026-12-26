@@ -60,11 +60,11 @@ export function codedState(state: "refused" | "unconfirmed", code: "PROTECTED_SE
 }
 
 export function createProtectedSaver(binding: DashboardCommandBinding | undefined, input: ProtectedInput, [live, pending, readingBack]: SaveRefs, [setSave, clearDraft, markFailed]: SaveSetters) {
-  const release = (landed: boolean, names: readonly string[]): void => {
+  const release = (landed: boolean, names: readonly string[], unknown = false): void => {
     pending.current = undefined;
     setSave({ state: "idle" });
     if (landed) clearDraft(names);
-    else input.onSaveProblem?.({ ...settingsSaveFailure(), title: "Credentials weren't saved" });
+    if (!landed) input.onSaveProblem?.(unknown ? settingsSaveFailure(true) : { ...settingsSaveFailure(), title: "Credentials weren't saved" });
   };
   const settleUnknown = (attempt: ProtectedReadbackAttempt): void => {
     if (readingBack.current === attempt.commandId) return;
@@ -78,7 +78,7 @@ export function createProtectedSaver(binding: DashboardCommandBinding | undefine
       if (document !== undefined) input.acceptReadback(document);
       const names = Object.keys(attempt.payload.entries);
       if (!landed) clearDraft(names);
-      release(landed, names);
+      release(landed, names, document?.protectedSettings.state !== "available");
     });
   };
   const announce = (names: readonly string[], next: SettingsSaveState, document: EditableSettingsWire | undefined): void => {

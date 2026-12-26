@@ -54,7 +54,7 @@ for (const source of ["show", "poll", "initial", "initial-network"] as const) it
       assert.equal(button("Reopen").disabled, false);
       await act(async () => button("Reopen").click());
       assert.ok(calls.includes("/api/v1/profile/onboarding/duo/reopen"));
-      assert.match(host.textContent ?? "", /Setup window is open/);
+      assert.match(host.textContent ?? "", /In Duo, open Other options, then Manage devices/);
     }
     assert.doesNotMatch(host.textContent ?? "", /Current profile authority is unavailable/);
   } finally { await act(async () => root.unmount()); vi.useRealTimers(); host.remove(); window.history.replaceState(null, "", previous); }

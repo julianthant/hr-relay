@@ -136,7 +136,9 @@ it.each(['Cancel', 'Escape'])('drops the changes on %s and returns to the pencil
 
 it('locks the submitted shortcut and keeps focus while a save has no answer yet', async () => {
   const port = createPersonPreferences('preview');
+  const sent: string[][] = [];
   const { host, done } = await mountKeyboard([], { ...port, change: async patch => {
+    sent.push(Object.keys(patch));
     await port.change(patch);
     return new Promise<boolean>(() => undefined);
   } });
@@ -146,7 +148,10 @@ it('locks the submitted shortcut and keeps focus while a save has no answer yet'
     dialogButton('Save').focus();
     await click(dialogButton('Save'));
     expect(port.snapshot().value.shortcuts.bindings.next).toEqual(['x', 'ArrowDown']);
-    expect(dialogButton('Save').disabled).toBe(true);
+    expect(dialogButton('Save').getAttribute('aria-disabled')).toBe('true');
+    expect(dialogButton('Save').disabled).toBe(false);
+    await click(dialogButton('Save'));
+    expect(sent).toEqual([['preferences.shortcuts.bindings.next']]);
     expect(byLabel(document.body, 'Remove Next run shortcut 2').disabled).toBe(true);
     await press(keyFields()[1], { key: 'y' });
     expect(keyFields().map(field => field.value)).toEqual(['x', '↓']);

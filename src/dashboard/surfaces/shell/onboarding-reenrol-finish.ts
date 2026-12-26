@@ -11,7 +11,7 @@ export type ReenrolScope = {
   account: Account | undefined; settle: ((value: Account) => void) | undefined;
   client: DashboardClient; operationId: string | undefined; profileId: string | undefined; cancelOnly: boolean;
   pending: "duo-switch" | "duo-cancel" | undefined; closing: boolean; status: "open" | "settled" | "held";
-  revision: number; inFlightSteps: number; counts: ProfileBusyCounts | undefined;
+  checkStart?: boolean; revision: number; inFlightSteps: number; counts: ProfileBusyCounts | undefined;
 };
 export type SwitchState = { held?: boolean; scope: ReenrolScope; feedback?: string | undefined; switching: boolean; waiting: boolean };
 export type Finish = (action: "complete" | "cancel", automatic?: boolean) => Promise<PublicProfileState>;
@@ -79,7 +79,7 @@ function allowsFinish(scope: ReenrolScope, action: Parameters<Finish>[0], automa
 export function useReenrolFinish(scope: ReenrolScope, current: () => boolean, { setDraft, setSwitchState }: ReenrolView) {
   return useCallback<Finish>(async (action, automatic = false) => {
     const { client, operationId } = scope;
-    if (operationId === undefined || !current() || scope.closing) throw scopeReplaced();
+    if (operationId === undefined || !current() || scope.closing || scope.inFlightSteps > 0) throw scopeReplaced();
     if (!allowsFinish(scope, action, automatic)) throw scopeReplaced();
     const complete = action === "complete";
     const operation = complete ? "duo-switch" : "duo-cancel";

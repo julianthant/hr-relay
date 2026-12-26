@@ -107,8 +107,8 @@ it.each(["open", "refused", "lost"])("opens the first Duo browser explicitly and
     assert.equal(button("Open Duo").disabled, false);
     assert.equal([...app.host.querySelectorAll("button")].some(node => node.textContent === "Reopen"), false);
     if (outcome !== "open") {
-      assert.equal(alert(), outcome === "refused" ? "Relay could not open Duo. Wait for Relay to finish the current operation."
-        : "Relay could not confirm that Duo opened. Check the setup browser before continuing.");
+      assert.equal(alert(), outcome === "refused" ? "Could not open Duo, wait for Relay to finish"
+        : "Check the setup browser before opening Duo again");
       assert.equal(button("Use this key").disabled, true);
       return;
     }
@@ -134,7 +134,7 @@ it.each(["commit", "cancel", "refused", "changed", "lost", "epoch"])("binds firs
     await click("Set up Duo");
     assert.equal(document.activeElement?.textContent, "Set up Duo");
     assert.deepEqual(app.calls, [["begin", {}]]);
-    assert.ok(!app.host.querySelector(".hub-duo-setup .heading p"));
+    assert.equal(app.host.querySelector(".hub-duo-setup .heading p")?.textContent, "Select Use this key to finish");
     const cancel = outcome === "cancel";
     await click(cancel ? "Cancel setup" : "Use this key");
     assert.deepEqual(app.calls, [["begin", {}], [cancel ? "cancel" : "commit", { operationId }]]);
@@ -358,7 +358,7 @@ it.each(["interrupted", "interrupted-busy", "interrupted-closure", "interrupted-
       await click("Set up Duo");
       const heading = app.host.querySelector(".hub-duo-setup h1");
       assert.equal(heading?.textContent, "Interrupted Duo setup");
-      assert.ok(!app.host.querySelector(".hub-duo-setup .heading p"));
+      assert.equal(app.host.querySelector(".hub-duo-setup .heading p")?.textContent, "Cancel setup to return to Account");
       assert.equal(document.activeElement === heading, true);
       assert.deepEqual([...app.host.querySelectorAll(".hub-duo-setup button")].map(control => control.textContent), ["Cancel setup"]);
       await act(async () => {

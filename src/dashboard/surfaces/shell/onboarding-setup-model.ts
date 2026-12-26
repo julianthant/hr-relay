@@ -1,9 +1,14 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { reenrolFailure, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
-import type { useServedDuoSetup } from "./onboarding-duo-model.js";
+import { useStillWaiting, type useServedDuoSetup } from "./onboarding-duo-model.js";
 import { sameDraft } from "./onboarding-profile-state.js";
 
 type Setup = ReturnType<typeof useServedDuoSetup>;
+
+export function useAttemptWait(setup: Setup, draft: ServedOnboardingPort["onboarding"]) {
+  const attempt = setup.listening ? draft?.methods.key.attemptId ?? "key" : undefined;
+  return useStillWaiting(attempt === undefined ? undefined : `${draft?.operationId}:${attempt}`);
+}
 
 export function useCloseReenrol(port: ServedOnboardingPort) {
   const [closing, setClosing] = useState<"complete" | "cancel">();
@@ -78,8 +83,22 @@ export function useReopen(port: ServedOnboardingPort) {
 
 export function useConfirmation(setup: Setup) {
   const [confirmation, setConfirmation] = useState<DuoConfirmationScope>();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const show = (scope: DuoConfirmationScope, button: HTMLButtonElement) => {
+    trigger.current = button;
+    setConfirmation(scope);
+  };
+  const restore = (event: Event) => {
+    event.preventDefault();
+    const button = trigger.current;
+    const heading = document.querySelector<HTMLElement>("#setup-main h1");
+    (button?.isConnected && !button.disabled ? button : heading)?.focus();
+  };
   const confirming = confirmation !== undefined && setup.matchesConfirmation(confirmation);
-  if (confirmation !== undefined && !confirming) setConfirmation(undefined);
+  if (confirmation !== undefined && !confirming) {
+    trigger.current = null;
+    setConfirmation(undefined);
+  }
   const dismiss = () => {
     if (confirmation !== undefined) setup.dismissConfirmation(confirmation);
     setConfirmation(undefined);
@@ -88,5 +107,5 @@ export function useConfirmation(setup: Setup) {
     if (confirmation !== undefined) setup.confirm(confirmation);
     dismiss();
   };
-  return { confirming, setConfirmation, dismiss, confirm, enabled: confirming && setup.observed };
+  return { confirming, show, restore, dismiss, confirm, enabled: confirming && setup.observed };
 }
