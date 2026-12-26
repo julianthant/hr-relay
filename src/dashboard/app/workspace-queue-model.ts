@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useQueueWiring } from "../state/queue-wiring-adapter.js";
 import { groupChoices, shownGrouping } from "../surfaces/queue/queue-grouping-model.js";
-import { attentionQueueKeys, queueKeyboardEntries, visibleQueueKeys } from "../surfaces/queue/queue-keyboard-model.js";
+import { queueKeyboardOrder } from "../surfaces/queue/queue-keyboard-model.js";
 import { memberTarget } from "../surfaces/queue/queue-members-fold-model.js";
 import { queueMemberKey } from "../surfaces/queue/queue-members-model.js";
 import { useGlobalKeys } from "./navigation/global-keys.js";
@@ -48,7 +48,7 @@ export function useWorkspaceQueue({ route, dayView, rows, navigation, launch }: 
   });
   const groups = useMemo(() => groupChoices(surfaces), [surfaces]);
   const group = shownGrouping(queueView.group, groups);
-  const entries = useMemo(() => new Map(queueKeyboardEntries(surfaces, sort, sortNowIso, { order, group }).map(entry => [entry.key, entry])), [surfaces, sort, sortNowIso, order, group]);
+  const { entries, visibleKeys, attentionKeys } = useMemo(() => queueKeyboardOrder(surfaces, sort, sortNowIso, { order, group }), [surfaces, sort, sortNowIso, order, group]);
   const [keyMoves, setKeyMoves] = useState(0);
   const onSelectQueueKey = useCallback((key: string) => {
     setKeyMoves(count => count + 1);
@@ -57,8 +57,6 @@ export function useWorkspaceQueue({ route, dayView, rows, navigation, launch }: 
     if (entry.kind === "record") openQueueMember(memberTarget(entry.member));
     else selectRun(entry.runId);
   }, [entries, openQueueMember, selectRun]);
-  const visibleKeys = useMemo(() => visibleQueueKeys(surfaces, sort, sortNowIso, { order, group }), [surfaces, sort, sortNowIso, order, group]);
-  const attentionKeys = useMemo(() => attentionQueueKeys(surfaces, sort, sortNowIso, { order, group }), [surfaces, sort, sortNowIso, order, group]);
   useGlobalKeys({
     queueVisible: activeTakeover(route) === "none" && dayView.served !== undefined, onStartRun: launch.openStart,
     visibleQueueKeys: visibleKeys, attentionQueueKeys: attentionKeys,

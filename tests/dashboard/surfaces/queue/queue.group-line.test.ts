@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { QueueSurfaceWireSchema } from "../../../../src/models/dashboard/projection.js";
 import { filterQueueSurfaces, queueCards, QUEUE_STATUS_FILTER_GROUPS } from "../../../../src/dashboard/surfaces/queue/queue-filter-model.js";
+import { attentionQueueKeys } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import { group, NOW, run, uuid, queueSectionsHost } from "../../../support/helpers/dashboard/queue-sections-fixtures.js";
 
 const { host, render } = queueSectionsHost();
@@ -35,6 +36,7 @@ it("counts a refused Start once beside a completed group when both failure filte
   await render(surfaces, { listing: { failedStarts, filter: { kind: "status", word: "failed" } } });
   assert.equal(host.querySelectorAll('[data-queue-mark="failed"]').length, 1);
   assert.match(host.textContent ?? "", /Sky Example/u);
+  assert.ok(host.querySelector("[data-demo-row-title]")?.classList.contains("truncate"));
 });
 
 it("finds an unloaded failed group under Failed and Needs you or failed only once", () => {
@@ -51,11 +53,40 @@ it("counts a partial result as ended without claiming both people succeeded", as
   assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "2 of 2 ended");
 });
 
+it("keeps an unanswered save in keyboard attention until answered without changing the cancellation", async () => {
+  const cancelled = run(1, "Ann", "cancelled");
+  const pending = run(1, "Ann", "cancelled", { needsSaveAnswer: true, cardLine: "Save unclear" });
+  await render([pending]);
+  assert.equal(host.querySelector("[data-queue-band]")?.textContent, "Needs you1");
+  assert.deepEqual(attentionQueueKeys([pending]), [pending.runId]);
+  assert.deepEqual(filterQueueSurfaces([pending], ["cancelled"]).surfaces, [pending]);
+  await render([cancelled]);
+  assert.equal(host.querySelector("[data-queue-band]")?.textContent, "Cancelled1");
+  assert.deepEqual(attentionQueueKeys([cancelled]), []);
+});
+
+it("shows the person with an unanswered save even in a folded cancelled group", async () => {
+  const [parent, first, second] = group(20, "August", "cancelled", [["Ann", "done"], ["Ben", "cancelled"]]);
+  const pending = QueueSurfaceWireSchema.parse({ ...second, needsSaveAnswer: true, cardLine: "Save unclear" });
+  await render([parent, first, pending]);
+  assert.equal(host.querySelector("[data-queue-band]")?.textContent, "Needs you1");
+  assert.equal(host.querySelector("tbody")?.textContent, "BenUnclear save");
+  assert.deepEqual(attentionQueueKeys([parent, first, pending]), [pending.runId]);
+});
+
 const session = { state: "present", itemScope: "session", sessionId: uuid(90), presentation: { layout: "batch", groupInQueue: true, version: 1, startedAt: NOW } };
+
+it("keeps the running count when a batch also needs a save answer", async () => {
+  const rows = [run(12, "Ann", "running", { session }), run(13, "Ben", "cancelled", { session, needsSaveAnswer: true, cardLine: "Save unclear" })];
+  await render(rows);
+  assert.equal(host.querySelector("[data-queue-band]")?.textContent, "Needs you1");
+  assert.equal(queueCards(rows).running.get(rows[0].workflowId), 1);
+});
 
 it.each([false, true])("explains a closed batch once when the first save also needs an answer=%s", async first => {
   const save = { session, needsSaveAnswer: true, cardLine: "Save unclear" };
   await render([run(12, "Ann", "cancelled", first ? save : { session }), run(13, "Ben", "cancelled", save)]);
+  assert.equal(host.querySelector("[data-queue-band]")?.textContent, "Needs you1");
   const line = host.querySelector("[data-queue-line]");
   assert.equal(line?.textContent, "Save unclear · 2 of 2 ended · 2 cancelled");
   assert.equal(line?.getAttribute("data-hover-label"), line?.textContent);

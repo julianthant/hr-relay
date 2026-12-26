@@ -75,7 +75,7 @@ async function checkCancelledQueue(scope: ParentNode, relay: Awaited<ReturnType<
   assert.ok(!row());
   await act(async () => { button.click(); });
   await relay.waitFor(() => row()?.textContent?.includes("Save unclear") || undefined, "the filtered save in the second Queue");
-  assert.equal(scope.querySelector('[data-queue-band="cancelled"]')?.textContent, "Cancelled1");
+  assert.equal(scope.querySelector('[data-queue-band="attention"]')?.textContent, "Needs you1");
   assert.ok(!hidden());
 }
 

@@ -32,6 +32,16 @@ function byStatus<Row extends QueueSortRow>(rows: readonly Row[], sort: QueueSor
   return statusGroups(rows, { sort, order, nowIso }, row => rowBand(row));
 }
 
+it("places each card once across all six status headings", () => {
+  const rows = FIXTURE_DAY_WIRE.queueSurfaces;
+  const placed: QueueSurfaceWire[] = [];
+  statusGroups(rows, { sort: "attention", order: "newest", nowIso: NOW }, row => {
+    placed.push(row);
+    return rowBand(row);
+  });
+  assert.deepEqual(placed, rows);
+});
+
 describe('Relay presentation models', () => {
   it('orders a drawn Attention band by the chosen order alone, whatever the statuses in it', () => {
     const [base] = FIXTURE_DAY_WIRE.queueSurfaces;

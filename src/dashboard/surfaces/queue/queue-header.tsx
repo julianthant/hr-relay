@@ -10,12 +10,10 @@ import {
 } from "../../ds/primitives/dropdown-menu.js";
 import { DropdownMenuCheckboxItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "../../ds/primitives/dropdown-menu-selection.js";
 import type { GroupChoice, QueueGrouping } from "./queue-grouping-model.js";
-import { QUEUE_SORTS, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
+import { QUEUE_SORTS as ORDERS, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
 import type { StatusBucket } from "../shell/shell-model.js";
 import { nonDefaultOptionCount, QUEUE_STATUS_FILTER_GROUPS, queueStatusFilterLabel, shownStatuses, statusFilterValue, toggleQueueFilter } from "./queue-filter-model.js";
 import { formatMonthDay } from "../../lib/date-format.js";
-
-const ORDERS = QUEUE_SORTS.filter(entry => entry.key !== "attention");
 
 function calendarDay(day: string, today: string) {
   try { return parseDate(day); } catch { return parseDate(today); }

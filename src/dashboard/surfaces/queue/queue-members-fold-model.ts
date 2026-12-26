@@ -52,13 +52,18 @@ export function cardTitle(surface: QueueSurfaceWire, solo: QueueMemberLine | und
   return solo === undefined ? queueRowTitle(surface) : queueMemberPresentation(solo, selectedRunId).title;
 }
 
+function unanswered(line: QueueMemberLine): boolean {
+  return line.kind === "run" && line.item.representative.needsSaveAnswer === true;
+}
+
 function unclearSave(line: QueueMemberLine): boolean {
+  if (unanswered(line)) return true;
   if (dsStatusOf(memberLineStatus(line)) !== "parked") return false;
   return line.kind === "run" || queueMemberStatus(line.member).label === line.member.statusLabel;
 }
 
 function waitsForOperator(line: QueueMemberLine): boolean {
-  return ["waiting", "parked"].includes(dsStatusOf(memberLineStatus(line)));
+  return unanswered(line) || ["waiting", "parked"].includes(dsStatusOf(memberLineStatus(line)));
 }
 
 function failedMember(line: QueueMemberLine): boolean {
