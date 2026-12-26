@@ -2,9 +2,12 @@ import { QUEUE_NOT_STARTING_NO_WORKER, type QueueSurfaceWire } from "../../../..
 import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
 import type { WorkerSlotRecord } from "../../../../models/run/worker-slot.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
-import type { QueueProjectionReadDeps } from "./projection-types.js";
 
-type StartupAuthority = Pick<QueueProjectionReadDeps["authority"], "listWorkerSlots" | "workerMembers" | "workerStartupPending">;
+type StartupAuthority = {
+  listWorkerSlots?(): readonly WorkerSlotRecord[];
+  workerMembers?(): readonly WorkerMemberView[];
+  workerStartupPending?(workflowId: string): boolean;
+};
 
 function missingLiveWorker(
   authority: Pick<StartupAuthority, "workerStartupPending">, workflowId: string,

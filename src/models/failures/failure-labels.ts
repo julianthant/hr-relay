@@ -189,7 +189,6 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   WRITE_BUILD_CHANGED: "Relay updated after approval",
   WRITE_NOT_STARTED: "New save not started",
 };
-
 export function isUnlistedStorageFailure(code: string): boolean {
   const registered = ErrorCatalogCodeSchema.safeParse(code);
   return registered.success && UNLISTED_STORAGE_FAILURES.has(registered.data);
