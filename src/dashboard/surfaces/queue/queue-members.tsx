@@ -9,7 +9,7 @@ import { plural } from "../shared/status/format.js";
 import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.js";
 import { CutTitleButton } from "./queue-focus.js";
 import { QueueAttemptSelector, RunLinks } from "./queue-chips.js";
-import { allMembersKey, groupPhase, memberFactLabel, memberRun, memberTarget, memberWord, recordOf, shownMembers, type MembersFold } from "./queue-members-fold-model.js";
+import { allMembersKey, groupPhase, hasDamagedFiling, memberFactLabel, memberRun, memberTarget, memberWord, recordOf, shownMembers, type MembersFold } from "./queue-members-fold-model.js";
 import {
   canViewAllMembers, NO_ACTIONS, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup, type QueueActionsOf, type QueueMemberLine,
 } from "./queue-members-model.js";
@@ -97,7 +97,7 @@ function RecordMemberLine({ line, runs, actionsOf, factColumn, groupWaits, workf
   const selected = state.selectedMember !== undefined && queueMemberKey(state.selectedMember) === line.key;
   const run = memberRun(line, runs);
   return <MemberLine line={line} view={queueMemberPresentation(line, undefined, workflowLabel, run)} run={run} factColumn={factColumn} groupWaits={groupWaits}
-    selected={selected} links={NO_LINKS} actionsOf={actionsOf} handlers={handlers}
+    selected={selected} links={NO_LINKS} actionsOf={hasDamagedFiling(line) ? NO_ACTIONS : actionsOf} handlers={handlers}
     onSelect={handlers.onOpenMember === undefined ? undefined : () => handlers.onOpenMember?.(memberTarget(line.member))} />;
 }
 

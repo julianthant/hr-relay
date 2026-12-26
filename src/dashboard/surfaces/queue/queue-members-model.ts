@@ -1,5 +1,5 @@
 import { Pause } from "lucide-react";
-import { isTerminalQueueStatus, type QueueMemberSelection, type QueueRecordMember } from "../../../models/dashboard/projection.js";
+import { DAMAGED_ENDING, isTerminalQueueStatus, type QueueMemberSelection, type QueueRecordMember } from "../../../models/dashboard/projection.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
@@ -66,15 +66,18 @@ type MemberStatus = Readonly<{ status: QueueSurfaceWire["status"]; label: string
 
 const FILING_TROUBLE: Partial<Record<MemberFiling["state"], MemberStatus>> = {
   failed: { label: "Failed", status: "failed" },
+  damaged: { label: DAMAGED_ENDING, status: "blocked" },
   review: { label: "Needs review", status: "awaiting-approval", warning: "waiting" },
   verification: { label: "Needs review", status: "blocked", warning: "parked" },
   cancelled: { label: "Stopped", status: "blocked", warning: "cancelling" },
 };
+const WAITING = { label: "Waiting", status: "queued" } as const;
+const RUNNING = { label: "Running", status: "running" } as const;
 const FILING_PROGRESS: Partial<Record<MemberFiling["state"], MemberStatus>> = {
-  queued: { label: "Waiting", status: "queued" },
-  filing: { label: "Running", status: "running" },
-  "retry-queued": { label: "Waiting", status: "queued" },
-  retrying: { label: "Running", status: "running" },
+  queued: WAITING,
+  filing: RUNNING,
+  "retry-queued": WAITING,
+  retrying: RUNNING,
 };
 const SETTLED_SAVE: Partial<Record<QueueRecordMember["statusLabel"], string>> = {
   Saved: "Saved", Previewed: "Previewed", Done: "Done", "Done outside Relay": "Done",

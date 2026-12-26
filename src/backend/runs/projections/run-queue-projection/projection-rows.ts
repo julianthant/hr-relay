@@ -1,5 +1,6 @@
 import { isQueueMember } from "../../../../models/dashboard/queue-parent.js";
-import { QUEUE_NOT_STARTING_NO_WORKER, QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
+import { DAMAGED_ENDING, QUEUE_NOT_STARTING_NO_WORKER,
+  QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
 import { ERROR_CATALOG, operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
 import { referenceComparisonForGate } from "../../../../models/processing/workbooks/reference-fields.js";
 import { operatorFailureLabel } from "../../../../models/failures/failure-labels.js";
@@ -36,7 +37,6 @@ type QueueRowInput = Readonly<{
 }>;
 type RowStatus = QueueSurfaceWire["status"];
 const MEMBER_PREVIEW_LIMIT = 3;
-const DAMAGED_ENDING = "Mark as failed record is damaged";
 const GATE_CARD_LINES: ReadonlyMap<string, string> = new Map([
   ["approve-records", "Approve the records"],
   ["hire-review", "Review the hire"],
@@ -308,7 +308,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   const { run, read } = input;
   const { descriptor, receipt, displayName, status, operatorWait, reviewAvailable } = row;
   const filingException = status === "done" && row.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined
-    && ["failed", "retry-queued", "retrying", "review", "verification", "cancelled"].includes(member.filing.state));
+    && ["failed", "retry-queued", "retrying", "review", "verification", "damaged", "cancelled"].includes(member.filing.state));
   const line = row.damaged ? DAMAGED_ENDING : cardLine(run, row);
   return {
     title: read.title(run, receipt),
@@ -345,7 +345,7 @@ function aggregateRetry({ run, deps }: QueueRowInput, blocked: boolean): boolean
   return !blocked && run.envelope.parent?.edgeId !== "onbase-filing" && deps.authority.aggregateMemberRetryAvailable?.(run) === true;
 }
 
-function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, damaged, unresolvedWrite }: PreparedRow) {
+function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, damaged, recordMembers, unresolvedWrite }: PreparedRow) {
   const { run, deps } = input;
   return queueRowActions(descriptor === undefined
     ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
@@ -357,7 +357,7 @@ function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, stat
     rowRevision: run.version,
     dryRun: run.envelope.dryRun,
     isChild: run.envelope.parent !== undefined,
-    damaged,
+    damaged, recordMembers,
     parkedWrite: run.lifecycle.state === "parked-write",
     unresolvedWrite,
     writeInFlight: hasWriteInFlight(input),
