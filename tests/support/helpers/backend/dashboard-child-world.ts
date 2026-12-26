@@ -17,7 +17,7 @@ export interface RealChildRecord {
 }
 
 export function journeyPreload(fault: string) {
-  if (fault === "hire-journey") return ["--import", join(process.cwd(), "tests/support/processes/onboarding-journey-preload.ts")];
+  if (fault === "hire-journey") return ["--import", new URL("../../onboarding-journey-preload.ts", import.meta.url).href];
   if (fault === "pay-rule-journey") return ["--import", new URL("../../pay-rule-journey-preload.ts", import.meta.url).href];
   return [];
 }

@@ -26,6 +26,12 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/backend/journey-worker-controls.ts` | Lets a journey hold the UCPath person search, make a sign-in wait for a Duo push, or start a worker with Duo not set up. |
 | `helpers/onboarding-journey-sessions.ts` | Fake CRM, UCPath and I-9 sessions for Onboarding journeys. |
 | `helpers/onboarding-journey-data.ts` | Synthetic hire email and the two possible matches used by Onboarding journeys. |
+| `onboarding-journey-preload.ts` | Loads the synthetic I-9 contract in the hire journey’s dashboard and worker processes. |
+| `fixtures/onboarding-remote.ts` | Enables the remote record creation task for fake I-9 sessions. |
+| `fixtures/onboarding-module.ts` | Binds the synthetic I-9 store and contract to the Onboarding workflow. |
+| `fixtures/historical-run.ts` | Seeds a run in the authority database from a validated run request. |
+| `fixtures/process-eid.ts` | Supplies roster rows, workbook references and UCPath lookup results for Process EID. |
+| `fixtures/process-eid-page.ts` | Builds synthetic UCPath search pages for Process EID, including delayed and conflicting results. |
 | `helpers/checkout-git.ts` | Initializes temporary Git repositories for checkout binding and profile copy tests. |
 | `helpers/chatgpt-status-fixture.ts` | Parses synthetic account states into the strict ChatGPT status envelope shared by dashboard tests. |
 | `helpers/predecessor-profile-credentials.ts` | Captures disposable profile credential custody and installs predecessor fixture bytes after closure; credential authentication runs only in the explicit installer callback. |
