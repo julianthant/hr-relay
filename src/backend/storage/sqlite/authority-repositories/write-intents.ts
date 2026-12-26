@@ -284,11 +284,11 @@ function createWriteIntentRepository(connection: WriteIntentConnection): WriteRe
     [BrowserSystemIdSchema.parse(system), ...(taskId === undefined ? [] : [TaskIdSchema.parse(taskId)])],
     { protectRead: settlement !== "settled", useStatusIndex: settlement === "unresolved" && taskId !== undefined }),
     listByRun: (runId: string) => listWriteIntents(connection, "json_extract(payload_json, '$.runId') = ?", [RunIdSchema.parse(runId)]),
+    listForShutdown: () => listWriteIntents(connection, "status IN ('attempting', 'parked', 'retryable')", [], { protectRead: true }),
     listUnresolved: () => listUnresolved(connection),
     countDryRunEvidenceByRun: (runId: string) => countDryRunEvidenceByRun(connection, runId),
   });
 }
-
 export function createWriteRepositories(connection: WriteIntentConnection): WriteRepositories {
   return {
     writeIntents: createWriteIntentRepository(connection),

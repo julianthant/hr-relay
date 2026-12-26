@@ -6,6 +6,7 @@ import { authenticateParkedWriteRecheck, confirmsSavedWrite, ParkedWriteAuditMis
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 
+type Answers = ReturnType<AuthorityRepositories["commands"]["listRunWriteAnswers"]>;
 type Parked = Extract<WriteIntentRecord, { status: "parked" }>;
 type Answered = Parked & { recheck: NonNullable<Parked["recheck"]> };
 
@@ -60,8 +61,8 @@ export function linkedFailure(repositories: AuthorityRepositories, intent: Write
   return command?.family === "run" && command.type === "fail-read-back" ? command : undefined;
 }
 
-function assertNoUnlinkedFailure(repositories: AuthorityRepositories, run: RunRecord, intent: Parked): void {
-  for (const command of repositories.commands.listRunWriteAnswers(intent.runId)) {
+function assertNoUnlinkedFailure(repositories: AuthorityRepositories, run: RunRecord, intent: Parked, answers: Answers): void {
+  for (const command of answers) {
     if (command.family === "run" && command.type === "fail-read-back" && command.target.writeIntentId === intent.writeIntentId
       && command.target.intentGeneration === intent.generation && command.target.writeAttemptId === intent.currentAttemptId) {
       writeAnswerVersion(repositories, run, command.commandId, "missing");
@@ -69,14 +70,16 @@ function assertNoUnlinkedFailure(repositories: AuthorityRepositories, run: RunRe
   }
 }
 
-export function recordedFailure(repositories: AuthorityRepositories, run: RunRecord) {
+export function recordedFailure(repositories: AuthorityRepositories, run: RunRecord, answers?: Answers) {
   const { state } = run.lifecycle;
   if ((state !== "queued" && state !== "claimed") || run.claimGeneration === 0 || run.cancelRequested === true) return undefined;
   const parked = repositories.writeIntents.listByRun(run.envelope.runId).filter(intent => intent.status === "parked");
   const [intent] = parked;
   const command = intent === undefined ? undefined : linkedFailure(repositories, intent);
   if (parked.length !== 1 || command === undefined) {
-    for (const save of parked) assertNoUnlinkedFailure(repositories, run, save);
+    if (parked.length === 0) return undefined;
+    const commands = answers ?? repositories.commands.listRunWriteAnswers(run.envelope.runId);
+    for (const save of parked) assertNoUnlinkedFailure(repositories, run, save, commands);
     return undefined;
   }
   const answer = writeAnswerVersion(repositories, run, command.commandId);
@@ -101,8 +104,8 @@ export function hasUnreadableEnding(repositories: AuthorityRepositories, run: Ru
   return readWriteAudit(() => recordedFailure(repositories, run)).state === "audit-mismatch";
 }
 
-function linkedShutdownAnswer(repositories: AuthorityRepositories, run: RunRecord) {
-  const failure = recordedFailure(repositories, run);
+function linkedShutdownAnswer(repositories: AuthorityRepositories, run: RunRecord, answers: Answers) {
+  const failure = recordedFailure(repositories, run, answers);
   if (failure !== undefined) return failure.intent;
   if (run.lifecycle.state !== "queued" || run.claimGeneration === 0 || run.cancelRequested === true) return undefined;
   const unresolved = repositories.writeIntents.listByRun(run.envelope.runId)
@@ -115,32 +118,44 @@ function linkedShutdownAnswer(repositories: AuthorityRepositories, run: RunRecor
   return answer !== false && canonicalJsonStringify(answer.intent) === canonicalJsonStringify(intent) ? answer.intent : undefined;
 }
 
-function latestAnswer(repositories: AuthorityRepositories, intent: Answered): boolean {
+function latestAnswer(repositories: AuthorityRepositories, intent: Answered, answers: Answers): boolean {
   const { commandId, expectedRunVersion } = intent.recheck;
-  for (const command of repositories.commands.listRunWriteAnswers(intent.runId)) {
+  for (const command of answers) {
     if (command.family !== "run" || !("writeAttemptId" in command.target) || command.target.writeAttemptId !== intent.currentAttemptId
       || command.commandId === commandId || command.target.expectedVersion < expectedRunVersion) continue;
     const audit = repositories.commandAudits.findByCommand(command.commandId);
-    if (audit === undefined || audit.result.state === "applied") return false;
+    if (audit === undefined || (audit.result.state !== "rejected" && audit.result.state !== "conflict")
+      || audit.result.commandId !== command.commandId || audit.versionChanges.length !== 0 || audit.affectedDependencyIds.length !== 0
+      || !repositories.commands.matchesRefusal(command.commandId, audit)) return false;
   }
   return true;
 }
 
-export function shutdownAnswer(repositories: AuthorityRepositories, run: RunRecord, writes?: readonly WriteIntentRecord[]) {
-  const answer = linkedShutdownAnswer(repositories, run);
-  if (answer === undefined || !latestAnswer(repositories, answer)) return undefined;
-  const others = writes ?? repositories.writeIntents.listUnresolved();
-  if (others.some(intent => intent.status !== "committed" && intent.status !== "observed-present"
-    && intent.currentAttemptId === answer.currentAttemptId && intent.writeIntentId !== answer.writeIntentId)) return undefined;
+export function unresolvedAttemptCounts(writes: readonly WriteIntentRecord[]): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const intent of writes) {
+    if (intent.status === "committed" || intent.status === "observed-present") continue;
+    const id = intent.currentAttemptId;
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  return counts;
+}
+
+export function shutdownAnswer(repositories: AuthorityRepositories, run: RunRecord, counts: ReadonlyMap<string, number>) {
+  if (run.lifecycle.state !== "queued" && run.lifecycle.state !== "claimed") return undefined;
+  const answers = repositories.commands.listRunWriteAnswers(run.envelope.runId);
+  const answer = linkedShutdownAnswer(repositories, run, answers);
+  if (answer === undefined || counts.get(answer.currentAttemptId) !== 1 || !latestAnswer(repositories, answer, answers)) return undefined;
   return answer;
 }
 
 export function recordedEndingWriteAttempts(repositories: AuthorityRepositories, writeIntents: readonly WriteIntentRecord[], unreadable: Set<string>) {
+  const counts = unresolvedAttemptCounts(writeIntents);
   return writeIntents.flatMap(intent => {
     if (intent.status !== "parked") return [];
     const run = repositories.runs.get(intent.runId);
     if (run === undefined) return [];
-    const proof = readWriteAudit(() => shutdownAnswer(repositories, run, writeIntents));
+    const proof = readWriteAudit(() => shutdownAnswer(repositories, run, counts));
     if (proof.state === "audit-mismatch") {
       unreadable.add(intent.runId);
       return [];

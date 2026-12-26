@@ -70,9 +70,7 @@ type ImmutableRepository<RecordValue> = Readonly<{
   get(recordKey: string): RecordValue | undefined;
 }>;
 
-type ReadRepository<RecordValue> = Readonly<{
-  get(recordKey: string): RecordValue | undefined;
-}>;
+type ReadRepository<RecordValue> = Readonly<{ get(recordKey: string): RecordValue | undefined }>;
 
 type CommandNoticeRead = Readonly<{
   request: z.infer<typeof CommandRequestSchema>;
@@ -84,6 +82,7 @@ type CommandRepository = Readonly<{
   insert(input: unknown, parentCommandId?: string): ImmutableInsertResult<z.infer<typeof CommandRequestSchema>>;
   acceptBulk(input: unknown): ImmutableInsertResult<z.infer<typeof BulkRunCommandAcceptanceRecordSchema>>;
   getBulk(commandId: string): z.infer<typeof BulkRunCommandAcceptanceRecordSchema> | undefined;
+  matchesRefusal(commandId: string, audit: z.infer<typeof CommandAuditRecordSchema>): boolean;
   matchesGateApproval(gate: OperatorGateResultRecord): boolean;
   readForNotice(commandId: string): CommandNoticeRead | undefined;
   listBulkChildren(bulkCommandId: string): readonly CommandNoticeRead[];
@@ -183,6 +182,7 @@ type WriteIntentRepository = Readonly<{
   get(writeIntentId: string): z.infer<typeof WriteIntentRecordSchema> | undefined;
   findByPermanentKey(system: unknown, idempotencyKey: unknown): z.infer<typeof WriteIntentRecordSchema> | undefined;
   listByRun(runId: string): readonly z.infer<typeof WriteIntentRecordSchema>[];
+  listForShutdown(): readonly WriteIntentRecord[];
   listUnresolved(): readonly Extract<WriteIntentRecord, { status: "attempting" | "parked" }>[];
   countDryRunEvidenceByRun(runId: string): z.infer<typeof DryRunWriteSafetyCountsSchema>;
 }>;

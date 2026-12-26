@@ -280,6 +280,10 @@ export function createCommandJournalRepositories(connection: CommandConnection):
       parentId: (commandId: string) => readParentId(connection, commandId),
       acceptBulk: (input: unknown) => acceptBulk(connection, input),
       getBulk: (commandId: string) => getBulk(connection, commandId),
+      matchesRefusal: (id: string, audit: z.infer<typeof CommandAuditRecordSchema>) => {
+        const row = z.object({ state: CommandRowStateSchema, outcome_json: z.string().nullable() }).parse(connection.readCommandRow(id));
+        return row.state === "refused" && row.outcome_json === canonicalJsonStringify(audit);
+      },
       matchesGateApproval: (gate: OperatorGateResultRecord) => matchesGateApproval(connection, gate),
       readForNotice: (commandId: string) => readForNotice(connection, commandId),
       listBulkChildren: (bulkCommandId: string) => listBulkChildren(connection, bulkCommandId),

@@ -711,9 +711,12 @@ until Resume; a run Relay paused for closing resumes at the next start only to c
 crash before the ending commits leaves the run queued with the ending recorded. Between the command and the
 claim, a clean close accepts a paused run with Mark as failed, Saved or Not saved only when the command,
 its audit, the queued transition and the original attempt prove the exact answer on the current save.
-At close and startup, the answer must be the unique latest applied answer for that run and attempt.
-Check again supersedes earlier answers but cannot authorize a close. If two unresolved saves refer to
-the same attempt, Relay refuses to close and leaves both runs paused at startup.
+To close or automatically resume a run paused for shutdown, Relay checks the latest answer for that
+run and attempt. A competing answer at the same or a later run version blocks that check unless its
+audit matches the stored command outcome and proves a refusal or conflict. Check again supersedes
+earlier answers but cannot authorize a close. If another attempting, parked or retryable save names
+the same attempt, Relay refuses to close and leaves the answered run paused at startup.
+These checks do not cover manual Resume or a run that was still queued when Relay stopped.
 Mark as failed ends the run. Saved and Not saved keep their usual read and recovery rules.
 If the Mark as failed audit fails authentication, Relay refuses to open the store. The start failure names the
 run only when the audit's request and its saved write name the same run. When the damage appears while the store

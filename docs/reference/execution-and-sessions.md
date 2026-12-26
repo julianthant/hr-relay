@@ -194,6 +194,7 @@ delegation Resume stay paused. A run with a parked write resumes here only with 
 Parked writes and unfinished submission attempts retain their
 intents and evidence. A resumed dry run keeps its dry-run setting.
 An already resumed run stays queued if Relay starts again before a worker claims it.
+That run skips the automatic Resume check, as does a run resumed manually.
 
 ### 3.1 Dispatch and fairness
 
