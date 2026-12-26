@@ -91,6 +91,7 @@ describe.skipIf(process.platform !== "win32")("Windows development copies", () =
     const copy = () => runProfileCopy({
       profile, repository, copyPath, targetWorkspace, sourceWorkspace: join(local, "Relay"), acquire: () => acquireRuntimeLifetimeLock(0),
     });
+    vi.stubEnv("Node_Options", "--require=missing-relay-preload");
     expect(await copy()).toContain(targetWorkspace);
     expect(await copy()).toContain(copyPath);
     expect(resolveCheckoutProfile(copyPath)).toEqual({ profile });
@@ -162,7 +163,8 @@ describe.skipIf(process.platform !== "win32")("Windows development copies", () =
       vi.useRealTimers();
       stage("stop deadline expired");
       expect(await stopping).toBe(false);
-      stage("waiting for forced backend exit");
+      expect(backend.child.exitCode ?? backend.child.signalCode).not.toBeNull();
+      stage("checking forced backend exit");
       expect(await backend.closed).toBe(false);
       expect(existsSync(join(local, ".tracker", "data", "stop-incomplete"))).toBe(true);
     } finally {
