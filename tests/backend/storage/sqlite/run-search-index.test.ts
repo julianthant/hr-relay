@@ -6,6 +6,7 @@ import { LATER, UUID_1, UUID_3, UUID_4 } from "../../../support/fixtures/phase1c
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { ActorIdSchema } from "../../../../src/rules/identity/ids.js";
 import { TimelineEventRecordSchema } from "../../../../src/models/events/timeline.js";
+import { copySeedCheckpointRow } from "../../../../src/backend/storage/sqlite/copy-history-seed-checkpoints.js";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach,describe,expect,it,vi } from "vitest";
 import { z } from "zod";
@@ -40,9 +41,10 @@ function fixture(registered = true, fullText = false) {
   if (fullText) db.exec(`PRAGMA user_version=${String(CURRENT_AUTHORITY_SCHEMA_VERSION)}`);
   const index = createRunSearchIndex(db); index.installTracking();
   if (registered) index.register([{ workflow: QUEUED_RUN.envelope.workflow, version: 1, contractFingerprint: QUEUED_RUN.envelope.contractFingerprint, subjectProjection: null }], QUEUED_RUN.createdAt);
-  const add = (sequence: number, date: string) => {
+  const add = (sequence: number, date: string, workflow = QUEUED_RUN.envelope.workflow) => {
     const row = runRecordColumns(RunRecordSchema.parse({ ...QUEUED_RUN,
-      envelope: { ...QUEUED_RUN.envelope, runId: `10000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`, itemId: `20000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`, enqueuedAt: date },
+      envelope: { ...QUEUED_RUN.envelope, workflow, runId: `10000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`,
+        itemId: `20000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`, enqueuedAt: date },
       createdAt: date, updatedAt: date }));
     db.prepare(`INSERT INTO runs (${Object.keys(row).join(",")}) VALUES (${Object.keys(row).map(() => "?").join(",")})`).run(...Object.values(row));
     return row.id;
@@ -55,6 +57,34 @@ function fixture(registered = true, fullText = false) {
 }
 const query = { q: "", scope: "all", facets: {}, limit: 1 };
 describe("native one-row search", () => {
+  it("registers only verified Separations subjects when two runs have no declaration", () => {
+    const f = fixture(false, true);
+    const now = QUEUED_RUN.createdAt;
+    const { contractFingerprint, descriptorVersion } = QUEUED_RUN.envelope;
+    const addSubject = (sequence: number, displayedName: string) => {
+      const id = f.add(sequence, now, "separations");
+      const { envelope } = runRecordFromRow(f.db.prepare("SELECT * FROM runs WHERE id=?").get(id));
+      const row = copySeedCheckpointRow({ workflowId: envelope.workflow, itemId: envelope.itemId, runId: id,
+        nodeId: "job-summary", attempt: envelope.attempt, claimGeneration: 1, descriptorVersion, contractFingerprint,
+        implFingerprint: contractFingerprint, provenance: [], writtenAt: now,
+        output: { schemaHash: contractFingerprint, value: { displayedName } } }, envelope);
+      f.db.prepare(`INSERT INTO run_checkpoints (${Object.keys(row).join(",")}) VALUES (${Object.keys(row).map(() => "?").join(",")})`).run(...Object.values(row));
+      return id;
+    };
+    const damaged = addSubject(1, "Alex Fictional");
+    const healthy = addSubject(2, "Jo Fictional");
+    f.publish();
+    expect(f.db.prepare("SELECT run_id FROM run_search WHERE declaration_json IS NULL").all()).toHaveLength(2);
+    f.db.exec("DROP TRIGGER run_checkpoints_immutable");
+    expect(f.db.prepare("UPDATE run_checkpoints SET payload_json=replace(payload_json,'Alex','Alec') WHERE run_id=?").run(damaged).changes).toBe(1);
+    expect(f.index.register([{ workflow: "separations", version: descriptorVersion, contractFingerprint,
+      subjectProjection: { nodeId: "job-summary", fieldPath: "displayedName" } }], now)).toBe(2);
+    const subject = (id: string) => f.db.prepare("SELECT subject, json_extract(metadata_json,'$.metadata.subject.reason') AS reason FROM run_search WHERE run_id=?").get(id);
+    expect(subject(damaged)).toEqual({ subject: null, reason: "subject-unavailable" });
+    expect(subject(healthy)).toEqual({ subject: "jo fictional", reason: null });
+    expect(f.index.search({ ...query, q: "fictional", scope: "subject" }, 1).rows.map(row => row.record.envelope.runId)).toEqual([healthy]);
+  });
+
   it("reuses a run lookup within coverage validation and reads corruption on a later pass", () => {
     const f = fixture(true, true);
     f.add(1, "2026-10-01T12:00:00.000Z");

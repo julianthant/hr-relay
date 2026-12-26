@@ -61,22 +61,20 @@ export function retainedUcpathFindings(deps: RunDetailQueryDeps, run: RunRecord,
     || Number(identity.claimGeneration) !== Number(run.claimGeneration)
     || result.probeTaskId !== UcpathReadTransactionFindings.id || result.provenance !== "system-probe" || result.state !== "unknown";
   const mismatched = () => commandMismatch() || runMismatch() || intentMismatch() || identityMismatch();
-  if (mismatched()
-    || evidence?.schemaHash !== deriveSchemaHash(UcpathReadTransactionFindings.output, "output")
+  if (mismatched() || evidence === undefined
     || result.evidenceDigest !== sha256Hex(canonicalJsonStringify({ target, state: result.state, code: result.code, evidence, findingsIdentity: identity }))) {
     throw new LogIdentityRefusedError("UCPATH_FINDINGS_EVIDENCE_MISMATCH");
   }
   verifyActivity(canonical.database, identity.activityId, target, result.observedAt);
-  const parsed = UcpathTransactionFindingsReadSchema.safeParse(evidence.value);
-  if (!parsed.success) throw new LogIdentityRefusedError("UCPATH_FINDINGS_PAYLOAD_INVALID");
   const { node } = requireWriteResolutionBinding({ arm: "recovery-probe", descriptor, run, intent, repositories: canonical.database.authority });
   if (node.id !== target.nodeId) throw new LogIdentityRefusedError("UCPATH_FINDINGS_NODE_MISMATCH");
-  const detail = projectUcpathFindings(parsed.data, rebuildCommitInput(canonical.database.authority, descriptor, node, { run, intent }));
-  return currentFindings(identity.implFingerprint, detail);
-}
-
-function currentFindings(implFingerprint: string, detail: UcpathFindingsDetail): UcpathFindingsDetail {
-  return implFingerprint === taskImplFingerprint(UcpathReadTransactionFindings) ? detail : { state: "unavailable" };
+  if (identity.implFingerprint !== taskImplFingerprint(UcpathReadTransactionFindings)) return { state: "unavailable" };
+  if (evidence.schemaHash !== deriveSchemaHash(UcpathReadTransactionFindings.output, "output")) {
+    throw new LogIdentityRefusedError("UCPATH_FINDINGS_EVIDENCE_MISMATCH");
+  }
+  const parsed = UcpathTransactionFindingsReadSchema.safeParse(evidence.value);
+  if (!parsed.success) throw new LogIdentityRefusedError("UCPATH_FINDINGS_PAYLOAD_INVALID");
+  return projectUcpathFindings(parsed.data, rebuildCommitInput(canonical.database.authority, descriptor, node, { run, intent }));
 }
 
 type Check = NonNullable<CommandAuditRecord["parkedWriteCheck"]>;
