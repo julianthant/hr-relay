@@ -202,7 +202,7 @@ it("shows the previous day after sleep across midnight until the server answers"
   } finally { laptop.end(); }
 });
 
-it("publishes the pending date check on wake and holds it on a failed read", async () => {
+it("publishes the pending date check on wake and clears it on a failed read", async () => {
   const reply = Promise.withResolvers<string>();
   const laptop = sleepingLaptop(() => reply.promise);
   const seen: string[] = [];
