@@ -34,8 +34,21 @@ function fieldMessage(labels: readonly Field[]) {
   return `UCPath shows this contact with a different ${list}${next}`;
 }
 
+function contactSuffix(name: string) {
+  const match = /(, ?| )(jr|sr|ii|iii|iv|v)\.?$/u.exec(name);
+  if (!match) return;
+  const base = name.slice(0, match.index).trimEnd();
+  if (match[2] === "v" && (!match[1]?.startsWith(",") || !/\S[ ,]+\S/u.test(base))) return;
+  return { base, suffix: match[2] };
+}
+
 export function sameContactName(left: string, right: string) {
-  return matchesExactPersonName(left, right) || normalizedName(left).normalize("NFC") === normalizedName(right).normalize("NFC");
+  const a = normalizedName(left).normalize("NFC");
+  const b = normalizedName(right).normalize("NFC");
+  if (a === b || matchesExactPersonName(left, right)) return true;
+  const first = contactSuffix(a);
+  const second = contactSuffix(b);
+  return first !== undefined && second !== undefined && first.suffix === second.suffix && matchesExactPersonName(first.base, second.base);
 }
 
 export function contactDifference(plan: UcpathContactPlan, contacts: UcpathContactSet) {

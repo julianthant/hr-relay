@@ -153,7 +153,10 @@ Before staging and again inside the fence transaction, Relay checks attempting a
 saves. A different key still blocks the same employee and contact. The hold and the explanation
 use the exact person-name rule (`matchesExactPersonName`). Case, extra spaces, equivalent Unicode
 spellings, family-name-first comma order and periods after initials do not distinguish contacts.
-Accents still matter. If no plan from the earlier attempt matches its key at the fence, Relay blocks the new
+Relay also compares matching suffixes separately from the rest of the name. Jr, Sr, II, III and IV
+may have a preceding comma or a final period. Relay treats V as a suffix only after a comma
+on both names with at least two preceding words. Otherwise the original comparison still applies.
+Accents and different or missing suffixes still matter. If no plan from the earlier attempt matches its key at the fence, Relay blocks the new
 approval for any employee. Mark as failed leaves the save parked. A settled save releases this
 hold. The normal contact plan still refuses conflicting details already present in UCPath.
 When the saved set differs, the decision names only the changed fields or describes a missing,

@@ -335,6 +335,7 @@ it("waits for a queued check and offers Answer again after an unclear read", asy
   const { f, options, runId, original } = await unclearSave("save-before");
   const second = await approveAgain(f, options);
   await queueAnswer(f, runId);
+  assert.equal(f.database.authority.runs.get(runId)?.lifecycle.state, "queued");
   assert.equal(await expectRefusal(f, second, original), "Wait for the earlier contact save to finish");
   await f.execution.execute(f.run, world.SIGNAL);
   expectStillParked(f, original, "inline-recovery-absent", 0);
@@ -352,7 +353,7 @@ it("links a corrected phone to the answerable save on a cancelled run", async ()
   const second = await approveAgain(f, options);
   assert.equal(await expectRefusal(f, second, original), "Answer the earlier contact save before trying again");
   await queueAnswer(f, runId);
-  assert.ok((await parkedDecision(f, runId)).answer);
+  assert.equal((await parkedDecision(f, runId)).answer?.optionId, "saved");
   assert.equal(await expectRefusal(f, second, original), "Wait for the earlier contact save to finish");
   assert.equal(f.database.authority.writeIntents.get(original.writeIntentId)?.status, "parked");
 });
