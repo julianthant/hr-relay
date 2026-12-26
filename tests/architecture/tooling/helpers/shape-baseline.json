@@ -172,7 +172,7 @@
     "src/dashboard/ds/theme/theme.ts": 1,
     "src/dashboard/lib/code-loading.tsx": 1,
     "src/dashboard/state/activity-wiring-adapter.ts": 4,
-    "src/dashboard/state/application-lifecycle-model.ts": 2,
+    "src/dashboard/state/application-lifecycle-model.ts": 1,
     "src/dashboard/state/client-context.tsx": 1,
     "src/dashboard/state/explorer-wiring-adapter.ts": 2,
     "src/dashboard/state/inbox-wiring-adapter.ts": 1,
