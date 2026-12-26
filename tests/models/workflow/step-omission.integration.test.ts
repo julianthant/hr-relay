@@ -98,7 +98,7 @@ describe("separations: every step can be switched off", () => {
 
     const ucpath = plan("ucpath-transaction", RECEIPT);
     assert.deepEqual(ucpath.refusals, []);
-    assert.deepEqual([...ucpath.omitted.keys()], ["file-termination"]);
+    assert.deepEqual([...ucpath.omitted.keys()], ["filing-job", "file-termination"]);
     assert.deepEqual([...ucpath.asserted.keys()], ["receipt"]);
 
     const finalization = plan("kuali-finalization", {});
