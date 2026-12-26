@@ -147,7 +147,7 @@ export function createRunLaunchService(client: Pick<DashboardClient, "rerunValue
   identity?: { uuid(): string; now(): string }) {
   const preview = (input: unknown) => previewPlan(client, actorId, input);
   return Object.freeze({
-    openRerun: (input: unknown) => client.rerunValues(input), prefill: prefillRerun, preview,
+    openRerun: (input: unknown) => client.rerunValues(input), preview,
     previewWarnings: (input: unknown) => client.previewRerunWarnings(input),
     acknowledge(input: unknown, proposed: unknown) {
       const request = StartPlanRequestSchema.parse(input);
