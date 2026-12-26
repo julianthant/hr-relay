@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { CrmReadOnboardingResults } from "../../../../models/systems/crm/read-onboarding-results.js";
+import { CrmVerifyOnboardingRecord } from "../../../../models/systems/crm/verify-onboarding-record.js";
 import { CrmDiscoveryOutputSchema } from "../../../../models/systems/crm/search-onboarding-records.js";
 import { SearchPersonOrg } from "../../../../models/systems/ucpath/search-person-org.js";
 import type { StepManualDeclaration } from "../../../../models/workflow/step-omission.js";
@@ -193,10 +195,10 @@ export function buildActiveStatus(author: WorkflowAuthor<typeof PersonLookupInpu
   const recovery = task(recoveryNode, [identity, selectedRecord, crmResults], ({ outputs }) => {
     const resolved = requireFact(outputs["crm-identity"], "crm-identity", "recoveryEid");
     const failure = recoveryFailure(resolved, outputs["crm-selected-record"]);
-    if (failure !== undefined) throw new TaskError(SearchPersonOrg.id, failure.code, failure.reason);
+    if (failure !== undefined) throw new TaskError(CrmVerifyOnboardingRecord.id, failure.code, failure.reason);
     const emplId = requireFact(resolved.recoveryEid, "crm-identity", "recoveryEid");
     if (resolved.unselectedCrmRecords !== null && !outputs["crm-results"]?.records.some(record => record.emplId === emplId)) {
-      throw new TaskError(SearchPersonOrg.id, "PERSON_LOOKUP_CRM_RESULTS_CHANGED", "CRM results changed before capture.");
+      throw new TaskError(CrmReadOnboardingResults.id, "PERSON_LOOKUP_CRM_RESULTS_CHANGED", "CRM results changed before capture.");
     }
     return { kind: "by-eid" as const, emplId };
   });
