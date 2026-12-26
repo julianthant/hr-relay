@@ -12,7 +12,7 @@ import { searchPartitionDay } from "../../../../src/models/dashboard/search-cale
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { createEmergencyContactRetryWorld } from "../../../support/helpers/backend/emergency-contact-retry-world.js";
 import { answerParkedSave } from "../../../support/helpers/backend/parked-save-answer.js";
-import { editStoredProof } from "../../../support/helpers/backend/stored-proof-edit.js";
+import { editStoredProof, shiftAuditedVersion } from "../../../support/helpers/backend/stored-proof-edit.js";
 import { createDashboardAppMount } from "../../../support/helpers/dashboard/dashboard-app-mount.js";
 import { buttonsIn } from "../../../support/helpers/dashboard/run-journey-world.js";
 import { emergencyContactModule } from "../../../support/helpers/registered-workflows.js";
@@ -52,7 +52,9 @@ async function showFiling(f: Awaited<ReturnType<typeof world.startWithSteps>>, r
   return { row, card, heading, parent, member, word, selected: () => selected, child: projection.queueSurface(runId) };
 }
 
-it.each([1, 2])("shows a damaged Mark as failed filing under Needs you instead of Waiting without offering Cancel or Retry with %i approved contacts", async count => {
+it.each([
+  [1, "missing"], [2, "missing"], [1, "wrong version"], [2, "wrong version"],
+] as const)("shows damage under Needs you without Cancel or Retry for %i contacts and a %s answer link", async (count, damage) => {
   const f = await world.startWithSteps({ selectedStepKeys: emergencyContactModule.descriptor.timeline.map(step => step.key) }, { singleContact: count === 1 });
   f.filing.next.page.lostClick = true;
   await f.canonical.execute(f.parentRun, new AbortController().signal);
@@ -74,7 +76,13 @@ it.each([1, 2])("shows a damaged Mark as failed filing under Needs you instead o
   await screen.dispose();
   {
     using raw = new DatabaseSync(f.path);
-    editStoredProof(raw, undefined, "UPDATE write_intents SET payload_json=json_remove(payload_json,'$.recheck') WHERE id=?", [writeIntentId]);
+    if (damage === "missing") {
+      editStoredProof(raw, undefined, "UPDATE write_intents SET payload_json=json_remove(payload_json,'$.recheck') WHERE id=?", [writeIntentId]);
+    } else {
+      const intent = database.authority.writeIntents.get(writeIntentId);
+      assert.ok(intent?.status === "parked" && intent.recheck !== undefined);
+      shiftAuditedVersion(raw, intent.recheck.commandId, -1);
+    }
   }
   const { row, card, heading, parent, member, word, selected, child } = await showFiling(f, runId);
   assert.ok(child);
