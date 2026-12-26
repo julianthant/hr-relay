@@ -26,8 +26,8 @@ it("preserves the pending termination and UCPath transaction step contracts", ()
     },
     {
       key: "ucpath-transaction",
-      nodeIds: ["file-termination", "receipt"],
-      entries: [{ id: "file-termination", kind: "transaction" }, { id: "receipt", kind: "task" }],
+      nodeIds: ["filing-job", "file-termination", "receipt"],
+      entries: [{ id: "filing-job", kind: "task" }, { id: "file-termination", kind: "transaction" }, { id: "receipt", kind: "task" }],
       gates: [],
       manualFieldKeys: ["transactionNumber", "approvalStatus", "effectiveDate"],
     },

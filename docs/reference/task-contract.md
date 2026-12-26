@@ -374,7 +374,9 @@ The pending check keeps its transaction key, probe and verifier for stored recei
 holds pending terminations for review. The filing probe repeats the check even when the operator
 skips the pending step. An unfamiliar Pending or Pushed Back action stops filing on any date.
 Before staging a new filing, the probe reads Job Summary as of the termination effective date
-and checks the approved employee, record and position. Manual selection retains the observed job status.
+and checks the approved employee, record and position. For typed identity, the filing step first
+binds the position and HR status from one effective-date record matching the typed title and
+department codes. The probe checks those facts again before preparing the form.
 After submission, the verifier checks the saved filing independently.
 `driver/transaction-findings-operation.ts` binds the server-returned employee ID and name on each
 result row to that row's stable transaction ID, then verifies the ID and name on its detail page.

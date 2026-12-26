@@ -137,7 +137,10 @@ a transaction number and prior Task 1 values.
 The employee search clears other criteria and verifies the employee ID and Equals before Search
 and after each return from detail. A complete empty search proves absence. Filing also requires
 a fresh Job Summary read for the employee and selected record on the termination effective date.
-The position must match the one approved during automatic or manual identity review.
+Automatic identity requires the same position on the separation and termination dates.
+Manual identity skips Job Summary and leaves the position and status unconfirmed. Before filing,
+one row for the typed employee and record must match the typed payroll title and department codes.
+Relay retains its position and HR status and checks them again with both codes before staging.
 The filing probe holds Pending and Pushed Back actions on any date unless UCPath identifies a
 hire, rehire or transfer. A readable different date needs no transaction job drill-in. An unreadable
 date or an unknown action on the requested date stops filing. A same-date termination needs one

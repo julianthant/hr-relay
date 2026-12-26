@@ -47,7 +47,7 @@ it("pins the whole receipt for a verified write", () => {
   });
 
   assert.equal(receipt.actions.find(action => action.kind === "commit")?.writeState, "verified");
-  assertWholeReceipt(receipt, "15f075f110456b1b3e2a880d13df4292a7155251d72b2bffd9a93549fc7b4c65");
+  assertWholeReceipt(receipt, "2f26e1b2158c58eb845375dbb4909181aa73d63aa70e89335f45f0f4a59efdaa");
 });
 
 it("pins the whole receipt for an operator-approved gate", () => {
@@ -57,7 +57,7 @@ it("pins the whole receipt for an operator-approved gate", () => {
   });
 
   assert.equal(receipt.decisions.find(decision => decision.kind === "gate")?.outcome, "approved");
-  assertWholeReceipt(receipt, "ffd1247844952453281d5d10908cad0012ff272775b543193c0ea648debb4344");
+  assertWholeReceipt(receipt, "407b742bb58630f71035e27ceaf994912bcf4d01d6aad850ee4ebb0ebd2a551f");
 });
 
 it("pins the whole receipt for an operator-asserted node", async () => {
@@ -131,7 +131,7 @@ it("pins the whole receipt when a declared obligation finds a mismatch", () => {
   const obligation = receipt.verification.find(row => row.obligation === "write.timekeeper-matches-request");
   assert.equal(obligation?.verdict, "ambiguous");
   assert.equal(receipt.result, "partial");
-  assertWholeReceipt(receipt, "56eee42a862e3594bc5044049efb733590a47624e0505aa78834ebf679e2f520");
+  assertWholeReceipt(receipt, "b7b0b40a1a2650373300c9fc3c8b336bf41cce470b69c2d25e0ab39e14de8401");
 });
 
 it("refuses a malformed stored run before reading other evidence or inserting a receipt", () => {

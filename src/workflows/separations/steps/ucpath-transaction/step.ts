@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { UcpathReadJobSummary } from "../../../../models/systems/ucpath/read-job-summary.js";
+import { filingDate, filingJob } from "./filing-job.js";
 import { UcpathCreateTermination } from "../../../../models/systems/ucpath/create-termination.js";
 import {
   UcpathDeletePendingTerminations,
@@ -77,6 +79,12 @@ export const clearPendingNode = pendingTerminationEntries.transaction(SWEEP_NODE
   probeToFenceMaxMs: 90_000,
 });
 
+const filingJobNode = ucpathTransactionEntries.task("filing-job", UcpathReadJobSummary, {
+  label: "Job on the termination date",
+  replay: "always-rerun",
+  when: { kind: "is-absent", of: { from: "node", nodeId: "employment", path: "positionNumber" } },
+});
+
 export const fileTerminationNode = ucpathTransactionEntries.transaction(TERMINATION_NODE, {
   label: "File Termination",
   prepare: UcpathStageTermination,
@@ -129,7 +137,8 @@ export const UCPATH_TRANSACTION_OMISSION: StepManualDeclaration = {
       });
     },
   },
-  skips: [TERMINATION_NODE],
+  skips: ["filing-job", TERMINATION_NODE],
+  orderOnlyReaders: ["filing-presence"],
   skipsGatesAndTransactions: true,
   refine: (facts) => KualiTransactionNumberSchema.safeParse(facts["transactionNumber"]).success ? []
     : [{ field: "transactionNumber", message: "Enter T followed by 6–12 digits." }],
@@ -194,12 +203,19 @@ export function buildTermination(author: Author, { extraction, jobs, timecard, i
   const { task, transaction, group } = author;
   const { terminationType } = extraction, { employment } = jobs, { dates } = timecard, { approval } = identity;
   const { pendingSet, clearPending } = authorPendingSweep(author, approval, employment, dates);
-  const terminationDependencies = [approval, terminationType, employment, dates, clearPending] as const;
-  const terminationTarget = ({ outputs }: WorkflowEntryScope<typeof SeparationsCanonicalInput, typeof terminationDependencies>) => ({
+  const job = task(filingJobNode, [approval, employment, dates], ({ outputs }) => ({
+    emplId: outputs["approval"].approved.emplId,
+    asOf: filingDate(outputs["dates"].terminationEffectiveDate),
+    forTermination: true as const,
+  }));
+  const terminationDependencies = [approval, terminationType, employment, dates, clearPending, job] as const;
+  const terminationTarget = ({ outputs, asserted }: WorkflowEntryScope<typeof SeparationsCanonicalInput, typeof terminationDependencies>) => ({
     emplId: outputs["approval"].approved.emplId,
     expectedName: outputs["approval"].approved.ucpathName,
     emplRecord: outputs["employment"].emplRecord,
-    positionNumber: outputs["employment"].positionNumber,
+    ...(asserted?.includes("employment") === true
+      ? filingJob(outputs["filing-job"], outputs["approval"].approved.emplId, outputs["employment"])
+      : { positionNumber: outputs["employment"].positionNumber }),
     effectiveDate: outputs["dates"].terminationEffectiveDate,
     template: outputs["termination-type"].template,
     reasonCode: outputs["termination-type"].reasonCode,
@@ -218,10 +234,10 @@ export function buildTermination(author: Author, { extraction, jobs, timecard, i
     expectedEffectiveDate: outputs["dates"].terminationEffectiveDate,
   }));
   return {
-    receipt, clearPending, fileTermination,
+    receipt, clearPending, fileTermination, job,
     steps: [
       [group(PENDING_TERMINATION_STEP, { ...PENDING_TERMINATION_DISPLAY, manual: PENDING_TERMINATION_OMISSION }), [pendingSet, clearPending]],
-      [group(UCPATH_TRANSACTION_STEP, { ...UCPATH_TRANSACTION_DISPLAY, manual: UCPATH_TRANSACTION_OMISSION }), [fileTermination, receipt]],
+      [group(UCPATH_TRANSACTION_STEP, { ...UCPATH_TRANSACTION_DISPLAY, manual: UCPATH_TRANSACTION_OMISSION }), [job, fileTermination, receipt]],
     ] as const
   };
 }

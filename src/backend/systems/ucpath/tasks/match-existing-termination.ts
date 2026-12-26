@@ -10,8 +10,12 @@ import { firstDisagreeingName, ucpathTerminationVerdict } from "../termination-v
 function matchesPosition(read: UcpathJobSummaryRead, target: UcpathTerminationTarget) {
   if (read.state !== "read" || read.summary.emplId !== target.emplId) return false;
   const rows = read.summary.jobRows.filter(row => row.emplRecord === target.emplRecord);
-  const position = rows[0]?.positionNumber;
-  return rows.length === 1 && position?.state === "present" && position.value === target.positionNumber;
+  const [row] = rows;
+  if (rows.length !== 1 || row?.positionNumber.state !== "present" || row.positionNumber.value !== target.positionNumber) return false;
+  const typed = target.typedJob;
+  return typed === undefined || (row.jobCode.state === "present" && row.jobCode.value === typed.payrollTitleCode
+    && row.deptId.state === "present" && row.deptId.value === typed.departmentCode
+    && row.hrStatus.state === "present" && row.hrStatus.value === typed.hrStatus);
 }
 
 export const matchExistingTerminationTask = defineTask(ucpathDriver, UcpathMatchExistingTermination, {

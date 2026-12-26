@@ -89,6 +89,9 @@ export const UcpathTerminationTargetSchema = z.strictObject({
   expectedName: z.string().min(1),
   emplRecord: z.string().min(1),
   positionNumber: z.string().regex(/^\d{7,8}$/u).optional(),
+  typedJob: z.strictObject({
+    payrollTitleCode: z.string().min(1), departmentCode: z.string().min(1), hrStatus: z.string().min(1),
+  }).optional(),
   effectiveDate: UcpathUsDateSchema,
   template: UcpathTerminationTemplateSchema,
   reasonCode: UcpathActionReasonSchema,

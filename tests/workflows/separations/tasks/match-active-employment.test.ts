@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { matchActiveEmploymentTask } from "../../../../src/workflows/separations/tasks/match-active-employment.js";
 
+import { filingJob } from "../../../../src/workflows/separations/steps/ucpath-transaction/filing-job.js";
 import { IDENTITY_CHECK_OMISSION } from "../../../../src/workflows/separations/steps/identity-check/step.js";
 import { MatchActiveEmploymentOutputSchema } from "../../../../src/models/workflows/separations/match-active-employment.js";
 
@@ -59,8 +60,16 @@ it("carries a manually selected inactive record without calling it active", () =
   const summary = jobSummary([jobRow({ hrStatus: cell("Terminated") })]);
   const produce = IDENTITY_CHECK_OMISSION.produces["employment"];
   assert.ok(produce);
-  const output = produce({ facts, scope: { input: {}, outputs: { "job-summary": summary } }, assertedAt: NOW });
+  const output = produce({ facts, scope: { input: {}, outputs: {} }, assertedAt: NOW });
   const employment = MatchActiveEmploymentOutputSchema.parse(output);
-  assert.equal(employment.hrStatus, "Terminated");
-  assert.equal(employment.positionNumber, "40012345");
+  assert.equal(employment.hrStatus, "Not shown");
+  assert.equal(employment.positionNumber, undefined);
+  const selected = filingJob(summary, EID, employment);
+  assert.equal(selected?.typedJob.hrStatus, "Terminated");
+  assert.equal(selected?.positionNumber, "40012345");
+  assert.equal(filingJob(jobSummary([jobRow(), jobRow({ rowIndex: 1 })]), EID, employment), undefined);
+  const blank = { state: "absent", reason: "blank" } as const;
+  for (const key of ["positionNumber", "deptId", "jobCode", "hrStatus"]) {
+    assert.equal(filingJob(jobSummary([jobRow({ [key]: blank })]), EID, employment), undefined, key);
+  }
 });

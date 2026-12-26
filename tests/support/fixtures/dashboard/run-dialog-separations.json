@@ -4,7 +4,7 @@
   "label": "Separations",
   "icon": "ShieldCheck",
   "categoryId": "separation",
-  "descriptorFingerprint": "bb9c51e0fff8331cd08b8cfe818f834da9ba1cb539bfc268964d55c4eb72436d",
+  "descriptorFingerprint": "5b036f6f9c0034bdce55074254300fd8792d87cc2a90293d04431353fb5e84b9",
   "availability": {
     "state": "available"
   },
@@ -125,8 +125,41 @@
           "ucpath"
         ],
         "control": {
-          "state": "required",
-          "reason": "This workflow requires every node in this step."
+          "state": "omittable",
+          "form": {
+            "fields": [
+              {
+                "key": "emplId",
+                "label": "Employee ID",
+                "kind": "eid"
+              },
+              {
+                "key": "emplRecord",
+                "label": "Empl record",
+                "help": "The active job's record number, e.g. 0.",
+                "kind": "text"
+              },
+              {
+                "key": "department",
+                "label": "Department",
+                "help": "The Kuali option: code - name.",
+                "kind": "text"
+              },
+              {
+                "key": "payrollTitleCode",
+                "label": "Title code",
+                "kind": "text"
+              },
+              {
+                "key": "payrollTitle",
+                "label": "Title",
+                "kind": "text"
+              }
+            ]
+          },
+          "forces": [
+            "identity-review"
+          ]
         }
       },
       {
@@ -336,8 +369,7 @@
         "key": "identity-check",
         "label": "Verify employee identity",
         "includedByDefault": true,
-        "kind": "locked-manual",
-        "lockReason": "approval",
+        "kind": "switch",
         "members": [
           {
             "step": "identity-check"
@@ -381,7 +413,9 @@
               }
             ]
           },
-          "forces": []
+          "forces": [
+            "identity-review"
+          ]
         }
       },
       {

@@ -131,6 +131,13 @@ export const UCPATH_TRANSACTION_DISPLAY = {
             source: { origin: "UCPath employment", detail: "Check the employee record selected from the active job.", chain: [] }
           },
           {
+            id: "termination-details-position",
+            example: "40012345",
+            label: "Position number",
+            transactionFields: [{ nodeId: "file-termination", kind: "input", fieldPath: "positionNumber" }],
+            source: { origin: "UCPath Job Summary", detail: "Confirm the selected record’s position on the termination effective date.", chain: [] }
+          },
+          {
             id: "termination-details-action-reason",
             example: "Resignation",
             label: "Action reason",

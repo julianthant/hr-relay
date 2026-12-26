@@ -161,6 +161,7 @@ describe("workflow definition public equivalence characterization", () => {
           },
           {
             key: "ucpath-transaction", label: "UCPath transaction", nodes: [
+              { id: "filing-job", label: "Job on the termination date" },
               { id: "file-termination", label: "File Termination" }, { id: "receipt", label: "Termination Receipt" },
             ]
           },
@@ -316,14 +317,16 @@ describe("workflow definition public equivalence characterization", () => {
         ...referenceStages[4].graph,
         { id: "pending-set", kind: "task", dependsOn: ["approval", "reference-field-review-approval"] },
         { id: "clear-pending", kind: "transaction", dependsOn: ["approval", "pending-set", "employment", "dates"], dryRun: "stop-after-prepare" },
-        { id: "file-termination", kind: "transaction", dependsOn: ["approval", "termination-type", "employment", "dates", "clear-pending"], dryRun: "stop-after-prepare" },
+        { id: "filing-job", kind: "task", dependsOn: ["approval", "employment", "dates"],
+          when: { kind: "is-absent", of: { from: "node", nodeId: "employment", path: "positionNumber" } } },
+        { id: "file-termination", kind: "transaction", dependsOn: ["approval", "termination-type", "employment", "dates", "clear-pending", "filing-job"], dryRun: "stop-after-prepare" },
         { id: "receipt", kind: "task", dependsOn: ["approval", "dates", "file-termination"] },
-        { id: "filing-presence", kind: "task", dependsOn: ["receipt", "employment", "dates", "reference-field-review-approval"] },
+        { id: "filing-presence", kind: "task", dependsOn: ["receipt", "employment", "dates", "filing-job", "reference-field-review-approval"] },
         { id: "finalize-kuali", kind: "transaction", dependsOn: ["approval", "resolve-action", "document", "plan", "employment", "department-option", "dates", "receipt", "filing-presence"], dryRun: "stop-after-prepare" },
       ],
       omissions: {
         kronos: { asserted: [{ node: "dates", step: "kronos-timecard" }], omitted: [["timecard-search", "kronos-timecard"], ["timecard", "kronos-timecard"]], refusals: [] },
-        ucpath: { asserted: [{ node: "receipt", step: "ucpath-transaction" }], omitted: [["file-termination", "ucpath-transaction"]], refusals: [] },
+        ucpath: { asserted: [{ node: "receipt", step: "ucpath-transaction" }], omitted: [["filing-job", "ucpath-transaction"], ["file-termination", "ucpath-transaction"]], refusals: [] },
         kuali: { asserted: [], omitted: [["filing-presence", "kuali-finalization"], ["finalize-kuali", "kuali-finalization"]], refusals: [] },
       },
       steps: [
@@ -351,6 +354,7 @@ describe("workflow definition public equivalence characterization", () => {
         { key: "clear-pending/prepare", nodeId: "clear-pending", label: "Check Pending Terminations — prepare",
           kind: "prepare", taskId: "ucpath/stage-pending-termination-sweep", conditional: false },
         { key: "clear-pending/commit", nodeId: "clear-pending", label: "Check Pending Terminations — commit", kind: "commit", taskId: "ucpath/delete-pending-terminations", conditional: false },
+        { key: "filing-job", nodeId: "filing-job", label: "Job on the termination date", kind: "task", taskId: "ucpath/read-job-summary", conditional: true },
         { key: "file-termination/prepare", nodeId: "file-termination", label: "File Termination — prepare", kind: "prepare", taskId: "ucpath/stage-termination", conditional: false },
         { key: "file-termination/commit", nodeId: "file-termination", label: "File Termination — commit", kind: "commit", taskId: "ucpath/create-termination", conditional: false },
         { key: "receipt", nodeId: "receipt", label: "Termination Receipt", kind: "task", taskId: "workflow:separations/verify-termination-receipt", conditional: false },
@@ -368,7 +372,7 @@ describe("workflow definition public equivalence characterization", () => {
         "ucpath/read-job-summary", "workbooks/read-reference-fields", "workflow:separations/match-active-employment", "workflow:separations/match-department-option",
         "new-kronos/search-employee", "new-kronos/read-separation-timecard", "workflow:separations/read-separation-dates",
         "workflow:separations/match-identity", "workflow:separations/verify-identity-approval", "workbooks/read-reference-fields", "ucpath/read-pending-termination-set",
-        "ucpath/stage-pending-termination-sweep", "ucpath/delete-pending-terminations", "ucpath/stage-termination",
+        "ucpath/stage-pending-termination-sweep", "ucpath/delete-pending-terminations", "ucpath/read-job-summary", "ucpath/stage-termination",
         "ucpath/create-termination", "workflow:separations/verify-termination-receipt", "ucpath/verify-termination-filing-present",
         "kuali/stage-separation-finalization", "kuali/save-separation-finalization",
       ],

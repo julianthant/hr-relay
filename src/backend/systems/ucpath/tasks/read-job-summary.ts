@@ -10,12 +10,18 @@ export const readJobSummaryTask = defineTask(ucpathDriver, UcpathReadJobSummary,
   sessions: [{ system: "ucpath", access: "read", session: "reuse-worker" }],
   retry: { attempts: 2, backoffMs: 2_000, retryOn: "transient" },
   async run({ input, ctx }) {
-    const read = await ctx.driver.readJobSummary(input);
+    const { forTermination, ...query } = input;
+    const read = await ctx.driver.readJobSummary(query).catch((error: unknown) => {
+      if (!forTermination || ctx.signal.aborted) throw error;
+      return ctx.fail("termination-position-unproven", "Check the position for the selected UCPath job.", { cause: error });
+    });
+    if (forTermination && (read.state !== "read" || read.summary.emplId !== input.emplId)) {
+      return ctx.fail("termination-position-unproven", "Check the position for the selected UCPath job.");
+    }
 
     if (read.state === "employee-not-found") {
       return ctx.fail(
         "employee-not-found",
-        // The ID may be one the operator typed, so these lines name only its last four digits.
         `UCPath Workforce Job Summary has no record for EID ${maskedEid(read.emplId)} `
         + `(the page rendered ${JSON.stringify(read.observedMarker)}). This is UCPath's own answer, not `
         + "a timeout: a search that times out throws instead.",

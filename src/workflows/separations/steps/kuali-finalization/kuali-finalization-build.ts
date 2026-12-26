@@ -9,6 +9,7 @@ import type { SeparationsCanonicalInput, SeparationsInput } from "../../workflow
 import type { buildIdentity, readJobs } from "../identity-check/step.js";
 import type { buildTimecard } from "../kronos-timecard/step.js";
 import type { buildExtraction } from "../kuali-extraction/step.js";
+import { filingJob } from "../ucpath-transaction/filing-job.js";
 import type { buildTermination } from "../ucpath-transaction/step.js";
 import { KUALI_FINALIZATION_DISPLAY } from "./kuali-finalization-display.js";
 import {
@@ -50,11 +51,13 @@ function existingComments(comments: { state: "present"; value: string } | { stat
   return comments.state === "present" ? comments.value : "";
 }
 
-function filingPresenceEntry({ task }: Author, receipt: Termination["receipt"], employment: Jobs["employment"], dates: Timecard["dates"]) {
-  return task(filingPresenceNode, [receipt, employment, dates], ({ outputs }) => ({
+function filingPresenceEntry({ task }: Author, { receipt, job }: Termination, employment: Jobs["employment"], dates: Timecard["dates"]) {
+  return task(filingPresenceNode, [receipt, employment, dates, job], ({ outputs, asserted }) => ({
     ...outputs["receipt"],
     expectedEmplRecord: outputs["employment"].emplRecord,
-    positionNumber: outputs["employment"].positionNumber,
+    positionNumber: asserted?.includes("employment") === true
+      ? filingJob(outputs["filing-job"], outputs["receipt"].emplId, outputs["employment"])?.positionNumber
+      : outputs["employment"].positionNumber,
     initiatorComments: outputs["dates"].terminationComments,
   }));
 }
@@ -110,7 +113,7 @@ export function buildFinalization(author: Author, { extraction, jobs, timecard, 
   const { transaction, group } = author;
   const { action, document, plan } = extraction, { employment, departmentOption } = jobs;
   const { dates } = timecard, { approval } = identity, { receipt } = termination;
-  const filingPresence = filingPresenceEntry(author, receipt, employment, dates);
+  const filingPresence = filingPresenceEntry(author, termination, employment, dates);
   const dependencies: FinalizationDependencies = [approval, action, document, plan, employment, departmentOption, dates, receipt, filingPresence];
   const finalizeKuali = transaction(finalizeKualiNode, dependencies, {
     prepareBind: scope => finalizationTarget(scope, scope.outputs[FILING_PRESENCE_NODE].transactionId),

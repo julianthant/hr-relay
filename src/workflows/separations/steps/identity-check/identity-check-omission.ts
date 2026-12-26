@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { ReadJobSummaryOutputSchema } from "../../../../models/systems/ucpath/read-job-summary.js";
 import { MatchActiveEmploymentOutputSchema } from "../../../../models/workflows/separations/match-active-employment.js";
 import { ReadSeparationPlanOutputSchema } from "../../../../models/workflows/separations/read-separation-plan.js";
 import { SeparationsMatchSeparationSubject } from "../../../../models/workflows/separations/match-separation-subject.js";
@@ -41,20 +40,14 @@ export const IDENTITY_CHECK_OMISSION: StepManualDeclaration = {
       const typed = IdentityCheckFactsSchema.parse(facts);
       return { emplId: typed.emplId, emplIdSource: "operator-entered", searchedEmployeeId: typed.emplId, candidateCount: 1 };
     },
-    [EMPLOYMENT_NODE]: ({ facts, scope }) => {
+    [EMPLOYMENT_NODE]: ({ facts }) => {
       const typed = IdentityCheckFactsSchema.parse(facts);
       const department = typedDepartment(typed);
-      const summary = ReadJobSummaryOutputSchema.parse(scope.outputs[JOB_SUMMARY_NODE]);
-      const rows = summary.jobRows.filter(row => row.emplRecord === typed.emplRecord);
-      const selected = summary.emplId === typed.emplId && rows.length === 1 ? rows[0] : undefined;
-      const position = selected?.positionNumber;
       return {
-        ...(position?.state === "present" ? { positionNumber: position.value } : {}),
-        rowIndex: selected?.rowIndex ?? 0, emplRecord: typed.emplRecord, businessUnit: SEPARATION_BUSINESS_UNIT,
-        hrStatus: selected?.hrStatus.state === "present" ? selected.hrStatus.value : "Not shown",
+        rowIndex: 0, emplRecord: typed.emplRecord, hrStatus: "Not shown", businessUnit: SEPARATION_BUSINESS_UNIT,
         deptId: { state: "present", value: department.code }, department: { state: "present", value: department.description },
         payrollTitleCode: typed.payrollTitleCode, payrollTitle: typed.payrollTitle,
-        effectiveDate: selected?.effectiveDate ?? { state: "absent", reason: "No unique record" }, rowCount: summary.rowCount,
+        effectiveDate: { state: "absent", reason: "typed by the operator" }, rowCount: 1,
       };
     },
     [DEPARTMENT_NODE]: ({ facts }) => {
@@ -66,7 +59,7 @@ export const IDENTITY_CHECK_OMISSION: StepManualDeclaration = {
       };
     },
   },
-  skips: [NAME_SEARCH_NODE],
+  skips: [NAME_SEARCH_NODE, JOB_SUMMARY_NODE],
   refine: (facts) => {
     const option = typeof facts["department"] === "string" ? facts["department"] : "";
     return kualiDepartmentOptionCode(option) === "" || kualiDepartmentOptionDescription(option) === "" ? [{ field: "department", message: "Enter code - name." }] : [];
