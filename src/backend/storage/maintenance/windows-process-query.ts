@@ -76,6 +76,117 @@ public static class CommandReader {
             if (!CloseHandle(handle)) Fail("CloseHandle", Marshal.GetLastWin32Error());
         }
     }
+    public static int Stage = 41;
+    [DllImport("wtsapi32.dll", ExactSpelling=true)]
+    static extern bool WTSEnumerateProcessesW(IntPtr server, int reserved, int version, out IntPtr entries, out int count);
+    [DllImport("wtsapi32.dll")]
+    static extern void WTSFreeMemory(IntPtr entries);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern UIntPtr VirtualQueryEx(IntPtr process, IntPtr address, out Page page, UIntPtr size);
+    [DllImport("kernel32.dll")]
+    static extern void GetSystemInfo(out SystemInfo info);
+    [StructLayout(LayoutKind.Explicit, Size=48)]
+    struct SystemInfo {
+        [FieldOffset(16)] public IntPtr Maximum;
+    }
+
+    [DllImport("api-ms-win-core-memory-l1-1-4.dll", SetLastError=true)]
+    static extern bool QueryVirtualMemoryInformation(IntPtr process, IntPtr address, int kind, out Region region, UIntPtr size, out UIntPtr returned);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    static extern int K32GetMappedFileNameW(IntPtr process, IntPtr address, System.Text.StringBuilder name, int capacity);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Page {
+        public IntPtr Address, Allocation;
+        public uint Protection;
+        public UIntPtr Size;
+        public uint State, Access, Type;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Region {
+        public IntPtr Allocation;
+        public uint Protection, Flags;
+        public UIntPtr Size, Commit;
+    }
+
+    public static uint[] Owners(string user) {
+        IntPtr entries;
+        int count;
+        if (IntPtr.Size != 8 || !WTSEnumerateProcessesW(IntPtr.Zero, 0, 1, out entries, out count)) throw new InvalidOperationException();
+        try {
+            var owners = new System.Collections.Generic.List<uint>();
+            for (int i = 0; i < count; i++) {
+                IntPtr entry = IntPtr.Add(entries, checked(i * 24));
+                uint id = unchecked((uint)Marshal.ReadInt32(entry, 4));
+                if (id <= 4) continue;
+                IntPtr sid = Marshal.ReadIntPtr(entry, 16);
+                Stage = 46;
+                if (sid == IntPtr.Zero) throw new InvalidOperationException();
+                if (new System.Security.Principal.SecurityIdentifier(sid).Value == user) owners.Add(id);
+            }
+            return owners.ToArray();
+        } finally {
+            WTSFreeMemory(entries);
+        }
+    }
+
+    static bool FileView(IntPtr handle, Page page, string root, System.Text.StringBuilder name) {
+        Region region;
+        UIntPtr returned;
+        UIntPtr size = new UIntPtr(32);
+        Stage = 47;
+        if (!QueryVirtualMemoryInformation(handle, page.Address, 0, out region, size, out returned) ||
+            returned != size || region.Allocation != page.Allocation) throw new InvalidOperationException();
+        if ((region.Flags & 6) == 0) {
+            if ((region.Flags & 8) == 0 || page.Type != 0x40000) throw new InvalidOperationException();
+            return false;
+        }
+        Stage = 48;
+        int length = K32GetMappedFileNameW(handle, page.Address, name, name.Capacity);
+        if (length <= 0 || length >= name.Capacity || length != name.Length) throw new InvalidOperationException();
+        return name.ToString().StartsWith(root, StringComparison.OrdinalIgnoreCase);
+    }
+
+    static bool Scan(IntPtr handle, string root) {
+        var name = new System.Text.StringBuilder(32768);
+        SystemInfo info;
+        GetSystemInfo(out info);
+        long maximum = info.Maximum.ToInt64();
+        if (maximum < 0x7fff0000) throw new InvalidOperationException();
+        IntPtr previous = new IntPtr(-1);
+        long address = 0;
+        UIntPtr size = new UIntPtr(48);
+        while (address <= maximum) {
+            Page page;
+            Stage = 49;
+            UIntPtr read = VirtualQueryEx(handle, new IntPtr(address), out page, size);
+            if (read != size || page.Address.ToInt64() != address || page.Size == UIntPtr.Zero) throw new InvalidOperationException();
+            if (page.Type == 0x40000 || page.Type == 0x1000000) {
+                if (page.Allocation != previous && FileView(handle, page, root, name)) return true;
+                previous = page.Allocation;
+            } else if (page.State != 0x10000 && page.Type != 0x20000) throw new InvalidOperationException();
+            address = checked(address + (long)page.Size.ToUInt64());
+        }
+        return false;
+    }
+
+    public static bool Mapped(uint id, long expected, string root) {
+        Stage = 50;
+        IntPtr handle = OpenProcess(0x400, false, id);
+        if (handle == IntPtr.Zero) throw new InvalidOperationException();
+        try {
+            Stage = 51;
+            long start, end;
+            if (!SameProcess(handle, id, expected, out start)) throw new InvalidOperationException();
+            bool mapped = Scan(handle, root);
+            Stage = 52;
+            if (!SameProcess(handle, id, expected, out end) || start != end) throw new InvalidOperationException();
+            return mapped;
+        } finally {
+            if (!CloseHandle(handle)) { Stage = 53; throw new InvalidOperationException(); }
+        }
+    }
 }
 '@
 }
@@ -94,6 +205,7 @@ $stage = 30
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if (!$user) { exit 30 }
 $seen = $false
+$starts = @{}
 $stage = 16
 foreach ($p in (Get-CimInstance Win32_Process -Property ProcessId,CommandLine,Name,SessionId,CreationDate)) {
   if (!$p.Name) { exit 17 }
@@ -136,10 +248,22 @@ foreach ($p in (Get-CimInstance Win32_Process -Property ProcessId,CommandLine,Na
       if ($fresh.Count -ne 1 -or $fresh[0].ProcessId -ne $PID) { exit 25 }
     }
   }
+  if ($p.CreationDate) { $starts[[uint32]$p.ProcessId] = $p.CreationDate.ToFileTimeUtc() }
   $stage = 26
   if ($command -and $command.Replace('/', '\').IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0) { exit 27 }
 }
 if (!$seen) { exit 28 }
+$stage = 41
+if (!("CommandReader" -as [type])) { Initialize-CommandReader }
+try { $owners = [CommandReader]::Owners($user) } catch { exit ([CommandReader]::Stage) }
+if ($owners -notcontains $PID -or $owners -notcontains $relayPid) { exit 42 }
+$stage = 43
+$prefix = $volume + $root.Substring(2) + '\'
+foreach ($id in $owners) {
+  if (!$starts.ContainsKey($id)) { exit 44 }
+  try { $mapped = [CommandReader]::Mapped($id, $starts[$id], $prefix) } catch { exit ([CommandReader]::Stage) }
+  if ($mapped) { exit 45 }
+}
 $stage = 29
 [Console]::Write("clear")
 `;

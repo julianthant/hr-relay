@@ -585,13 +585,19 @@ against new visitors or authorize a later write.
 | Programs | `ps` reports command lines. A root match refuses. | A match in any visible `Win32_Process` command line refuses, ignoring case and slash direction. The query receives the root on standard input. |
 | Other accounts and elevated programs | Relay checks what `ps` and `lsof` expose. Missing arguments alone do not invalidate a named process. | For a missing command above PID 4, Relay queries the process with limited rights and checks its ID and creation time before and after the read. An identity mismatch refuses. For a still-hidden command in the current session, Relay requires a different owner SID or proof that the process exited. File and folder checks apply across accounts and sessions. |
 | Open files and folders | `lsof` names open files and directories under the root. | A zero-share read probes each file and directory. Restart Manager also checks files. Restart Manager cannot check directories. The access rights below define which holders must block the step. |
-| Mapped files | A mapped name reported by `lsof` refuses. | The native tests require refusal with only a read-only view of a database or its shared memory file left. A successful sharing probe alone cannot prove that the view is gone. |
+| Mapped files | A mapped name reported by `lsof` refuses. | Relay checks file-backed views in the current user’s processes, including Relay itself. A view under the root breaks the clear streak even after both handles close. |
 | Links and changes | The root must be canonical. Linked descendants refuse. Maintenance also checks its planned membership. | Each pass compares names, NTFS volume and file IDs, including ancestors. Reparse points, extra file links, duplicate identities, replacements and membership changes refuse. |
 | Repeated checks | Relay repeats the census at operation boundaries and gives unresolved descriptor owners up to five reads. | Before and after the step and at each requested check, two consecutive clear passes must agree within five tries. A sharing conflict or listed holder breaks the streak. Other query failures refuse. |
 
 When a process exits during a command query, Relay checks the process ID and creation time on the
 same handle before accepting its exit status. An identity check or handle close that fails blocks
 the operation.
+
+The Windows probe matches process owners from [Windows Terminal Services](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsenumerateprocessesw)
+to process IDs and creation times. It uses [VirtualQueryEx](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualqueryex)
+to walk memory regions and [GetMappedFileName](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getmappedfilenamew)
+to compare file names with the root’s device path. It reads no process memory and requests no file
+changes. An inaccessible same-user process or an uncertain region blocks the check.
 
 If Windows CI enters the callback with either read-only view still mapped, the Windows custody proof stays unavailable.
 

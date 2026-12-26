@@ -25,12 +25,17 @@ function npmArchives() {
   const match = /^cache=(.+)\r?\noffline=(true|false)$/u.exec(config);
   if (!match) throw new Error("windows-package-cache-unavailable");
   const load = createRequire(import.meta.url);
-  const pacote: unknown = load(join(dirname(process.execPath), "node_modules/npm/node_modules/pacote"));
+  const modules = join(dirname(process.execPath), "node_modules/npm/node_modules");
+  const pacote: unknown = load(join(modules, "pacote"));
+  const cacheApi: unknown = load(join(modules, "cacache"));
+  const { get } = z.object({ get: z.custom<{ byDigest(cache: string, integrity: string): Promise<Buffer> }>(
+    value => typeof value === "function" && typeof Reflect.get(value, "byDigest") === "function",
+  ) }).parse(cacheApi);
   const api = z.object({
     tarball: z.custom<(url: string, options: object) => Promise<Buffer>>(value => typeof value === "function"),
     extract: z.custom<(file: string, folder: string, options: object) => Promise<unknown>>(value => typeof value === "function"),
   }).parse(pacote);
-  return { ...api, cache: join(match[1], "_cacache"), offline: match[2] === "true" };
+  return { ...api, get, cache: join(match[1], "_cacache"), offline: match[2] === "true" };
 }
 
 async function stageArchive(npm: ReturnType<typeof npmArchives>, runtime: string, path: string, entry: unknown) {
@@ -38,7 +43,8 @@ async function stageArchive(npm: ReturnType<typeof npmArchives>, runtime: string
   try {
     const { version, integrity, resolved } = archiveSchema.parse(entry);
     const options = { ignoreScripts: true, integrity };
-    const bytes = await npm.tarball(resolved, { ...options, cache: npm.cache, offline: npm.offline, preferOffline: true, replaceRegistryHost: "never" });
+    const bytes = npm.offline ? await npm.get.byDigest(npm.cache, integrity)
+      : await npm.tarball(resolved, { ...options, cache: npm.cache, preferOffline: true, replaceRegistryHost: "never" });
     if ("sha512-" + createHash("sha512").update(bytes).digest("base64") !== integrity) throw new Error("archive-digest-mismatch");
     const file = join(scratch, "archive.tgz");
     const folder = join(scratch, "package");

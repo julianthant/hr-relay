@@ -10,6 +10,8 @@ import { createBrowserRoots } from "../../../../src/backend/storage/browser-root
 import { profileProcessQuery } from "../../../../src/backend/storage/maintenance/process-closure.js";
 import { proveWindowsProfileClosed } from "../../../../src/backend/storage/maintenance/profile-inventory.js";
 import { createPrivateDirectory } from "../../../../src/backend/storage/private-path.js";
+import { loadNative } from "../../../../src/backend/storage/windows-native-path.js";
+import { holdMappedView } from "../../../support/helpers/windows-private-path-fixture.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { BrowserProfileStillClosingError } from "../../../../src/workflow-kit/session.js";
 import { createBrowserSessionFactoryFixtures } from "../../../support/helpers/browser/session-factory-fixtures.js";
@@ -136,6 +138,16 @@ describe.skipIf(process.platform !== "win32")("stopped Windows profile closure",
     const probe = vi.fn(async () => undefined);
     await assert.rejects(run(probe), { message: mode === "command" ? "windows-root-command" : "windows-root-busy" });
     assert.equal(probe.mock.calls.length, 0);
+  });
+
+  it("refuses a view left mapped after both handles close during the browser probe", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { run, file } = await setup(resources);
+    const probe = vi.fn(async () => {
+      resources.defer(holdMappedView(loadNative().kernel, file));
+    });
+    await assert.rejects(run(probe), { message: "windows-root-busy" });
+    assert.equal(probe.mock.calls.length, 1);
   });
 
   it("refuses a browser without a recorded end", async () => {

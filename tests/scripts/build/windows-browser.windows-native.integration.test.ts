@@ -11,9 +11,21 @@ import { captureNode } from "../../support/helpers/owned-child.js";
 import { ownJobs, workerReply } from "../../support/helpers/windows-job-request.js";
 import { createWindowsPrivateFixture } from "../../support/helpers/windows-private-path-fixture.js";
 
-function stagePlaywright(script: string, runtime: string, cache?: string) {
+async function stagePlaywright(script: string, runtime: string, cache?: string) {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (/^npm_config_offline$/iu.test(key) || (cache && /^npm_config_cache$/iu.test(key))) delete env[key];
+  }
+  env.npm_config_offline = "true";
+  if (cache) {
+    env.npm_config_cache = cache;
+    const cli = join(dirname(process.execPath), "node_modules/npm/bin/npm-cli.js");
+    const cwd = resolve(dirname(script), "../..");
+    const { stdout } = await captureNode([cli, "config", "get", "cache", "offline"], { cwd, env, timeoutMs: 120_000 });
+    assert.ok(stdout.trim().replaceAll("\r", "") === `cache=${cache}\noffline=true`, "Offline staging requires the empty cache");
+  }
   return captureNode(["--import", "tsx", script, runtime, "playwright"], {
-    env: { ...process.env, npm_config_offline: "true", ...(cache ? { npm_config_cache: cache } : {}) },
+    env,
     timeoutMs: 120_000,
   });
 }
@@ -44,7 +56,12 @@ it.skipIf(process.platform !== "win32")("stages only verified Playwright archive
     assert.equal(existsSync(join(staged, "extra.js")), false);
     const refused = join(fixture.root, "refused");
     mkdirSync(refused);
-    await assert.rejects(stagePlaywright(script, refused, join(fixture.root, "empty-cache")), /windows-package-integrity/u);
+    const emptyCache = join(fixture.root, "empty-cache");
+    mkdirSync(emptyCache);
+    await assert.rejects(stagePlaywright(script, refused, emptyCache), {
+      code: 1, stderr: /windows-package-integrity: node_modules\/playwright[\s\S]*ENOENT/u,
+    });
+    assert.equal(existsSync(join(refused, "node_modules")), false);
     for (const integrity of [undefined, "sha512-" + Buffer.alloc(64).toString("base64"), lock.packages["node_modules/playwright-core"].integrity]) {
       const altered = structuredClone(lock);
       Object.assign(altered.packages["node_modules/playwright"], { integrity });

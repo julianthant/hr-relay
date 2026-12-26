@@ -61,6 +61,7 @@ function rootChecks({ kernel }: Native) {
       const targets = device.toString("utf16le", 0, length * 2);
       const end = targets.indexOf("\0");
       requireProof(end > 0 && /^\\Device\\HarddiskVolume[0-9]+$/iu.test(targets.slice(0, end)));
+      return targets.slice(0, end);
     },
     streams(path: string, directory: boolean) {
       const data = Buffer.alloc(600);
@@ -106,7 +107,7 @@ function inventory(native: Native, root: string, checks: ReturnType<typeof rootC
     if (!shared.directory) files.push(path);
     else for (const name of readdirSync(path).sort()) visit(join(path, name), false);
   }
-  checks.drive(root);
+  const volume = checks.drive(root);
   requireProof(resolve(root) === root && realpathSync.native(root) === root);
   const parents: string[] = [];
   for (let path = dirname(root); ; path = dirname(path)) {
@@ -115,7 +116,7 @@ function inventory(native: Native, root: string, checks: ReturnType<typeof rootC
   }
   for (const parent of parents.reverse()) visit(parent, true);
   visit(root, false);
-  return { entries, files, busy };
+  return { entries, files, busy, volume };
 }
 
 function pinEntries(native: Native, entries: Map<string, string>, pins: DisposableStack) {
@@ -132,13 +133,13 @@ function census(root: string) {
   return (pins?: DisposableStack) => {
     let clear = false;
     for (let attempt = 0; attempt < 5; attempt++) {
-      const { entries, files, busy } = inventory(native, root, checks);
+      const { entries, files, busy, volume } = inventory(native, root, checks);
       baseline ??= entries;
       if (baseline.size !== entries.size) throw new CustodyError("changed");
       for (const [path, id] of entries) if (baseline.get(path) !== id) throw new CustodyError("changed");
-      const commands = windowsCommandState(root);
-      if (commands !== "clear") throw new CustodyError(commands);
-      const available = !busy && !hasUsers(files);
+      const state = windowsCommandState(root, volume);
+      if (state === "command" || state === "unproved") throw new CustodyError(state);
+      const available = !busy && state === "clear" && !hasUsers(files);
       if (clear && available) {
         if (pins) pinEntries(native, entries, pins);
         return;

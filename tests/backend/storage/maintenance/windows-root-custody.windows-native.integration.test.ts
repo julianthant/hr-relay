@@ -12,7 +12,7 @@ import { withWindowsRootCustody } from "../../../../src/backend/storage/maintena
 import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import * as windowsPath from "../../../../src/backend/storage/windows-native-path.js";
 import { startOwnedChild } from "../../../support/helpers/owned-child.js";
-import { createWindowsPrivateFixture } from "../../../support/helpers/windows-private-path-fixture.js";
+import { createWindowsPrivateFixture, holdMappedView } from "../../../support/helpers/windows-private-path-fixture.js";
 
 const holder = String.raw`
 const assert = require("node:assert/strict")
@@ -170,6 +170,9 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
       [31, "query command unavailable"], [32, "parent command unavailable"], [33, "same-user command visible on refresh"],
       [34, "same-user Node command unavailable"], [35, "same-user console host command unavailable"],
       [36, "native command query"], [37, "process handle close"], [38, "process identity changed"],
+      [41, "process owners"], [42, "missing observer or Relay"], [43, "mapped regions"], [44, "missing process start"], [45, "mapped file"],
+      [46, "missing process owner"], [47, "region type"], [48, "mapped name"], [49, "address walk"],
+      [50, "process query access"], [51, "initial process identity"], [52, "final process identity"], [53, "process release"],
     ]);
     try {
       run(() => undefined);
@@ -299,6 +302,26 @@ foreach ($p in @($listed) + (Get-CimInstance`);
     assert.equal(calls.mock.calls.length, mode === "command" ? 1 : 5);
     lifetime.assertRuntimeAvailable();
     await visitor.stop();
+    run(step);
+    assert.equal(step.mock.calls.length, 1);
+  });
+
+  it("blocks a view held by Relay after both handles close without changing the file", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { file, run } = await setup(resources);
+    const { kernel } = windowsPath.loadNative();
+    const original = readFileSync(file);
+    const release = holdMappedView(kernel, file);
+    const before = statSync(file, { bigint: true });
+    const step = vi.fn(() => undefined);
+    try {
+      assert.throws(() => run(step), { message: "windows-root-busy" });
+      assert.equal(step.mock.calls.length, 0);
+      assert.deepEqual(statSync(file, { bigint: true }), before);
+      assert.deepEqual(readFileSync(file), original);
+    } finally {
+      release();
+    }
     run(step);
     assert.equal(step.mock.calls.length, 1);
   });
@@ -485,7 +508,7 @@ foreach ($p in @($listed) + (Get-CimInstance`);
     assert.throws(() => run(() => assert.fail()), /windows-root-changed/u);
   });
 
-  it.each([0, 1, 23, 31, 32, 33, 34, 35])("refuses incomplete process output without disclosing the root at exit %i", async status => {
+  it.each([0, 1, 23, 31, 32, 33, 34, 35, 41, 42, 43, 44])("refuses incomplete process output without disclosing the root at exit %i", async status => {
     await using resources = new AsyncDisposableStack();
     const { file, run, lifetime } = await setup(resources);
     const calls = vi.spyOn(profileProcessQuery, "spawnSync");
