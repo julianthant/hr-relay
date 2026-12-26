@@ -301,12 +301,13 @@ describe("what a rerun keeps of its source", () => {
 
   it("never runs live when the workflow has no dry run any more", async () => {
     assert.ok(descriptor?.surfaces.inputRun);
-    const { dialog, plans } = await openOneClick({}, { source: dry, workflow: { ...typed, launchModes: { state: "live" as const, supportsDryRun: false },
-      inputRun: { state: "present", surface: { ...descriptor.surfaces.inputRun, supportsDryRun: false } } } });
+    const { dialog, plans, commands, previews } = await openOneClick({}, { source: dry, workflow: { ...typed, launchModes: { state: "live" as const, supportsDryRun: false },
+      inputRun: { state: "present", surface: { ...descriptor.surfaces.inputRun, supportsDryRun: true } } } });
     await settleLong();
     assert.match(dialog.text(), /Dry run is unavailable, use Start run for a live run/u);
     assert.equal(dialog.disabled("Start run"), true);
     assert.deepEqual(plans, []);
+    assert.deepEqual([commands, previews], [[], []]);
   });
 
   it("offers no Dry run switch", async () => {

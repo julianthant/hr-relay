@@ -140,11 +140,16 @@ describe("a task that throws", () => {
       database, clock, ids: sequentialIdFactory("a"), publishQueued: publish,
       admitQueuedRun: () => preflight.assertReady(scope) });
     await preflight.prepare(scope, SIGNAL);
-    const next = service.create(CreateRunRequestSchema.parse({
+    const request = CreateRunRequestSchema.parse({
       ...start, dryRun: false, configSnapshotId, configFingerprint, contractFingerprint,
       commandId: "99999999-9999-4999-8999-999999999999", code: "pl", matchKey: "next-fixture",
       runtimeConfig: selectRunRuntime(database.authority), input: claimed.run.input,
-    }));
+    });
+    const denied = service.create({ ...request, dryRun: true });
+    assert.equal(denied.state, "refused");
+    assert.equal(denied.refusal.reason, "policy-refused");
+    assert.match(denied.refusal.message ?? "", /has no transaction node/u);
+    const next = service.create(request);
     assert.equal(next.state, "applied");
     const ends = h.emitter.events().flatMap(event => event.t === "span.ended" && "runId" in event
       && event.runId === runId && event.outcome === "failed" ? [event.kind] : []);

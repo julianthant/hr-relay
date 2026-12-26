@@ -49,7 +49,7 @@ it("shows the Dry run switch without a helper sentence", async () => {
   const typed = {
     ...base,
     launchModes: { state: "live" as const, supportsDryRun: true },
-    inputRun: { state: "present" as const, surface: { ...base.inputRun.surface, supportsDryRun: true } },
+    inputRun: { state: "present" as const, surface: { ...base.inputRun.surface, supportsDryRun: false } },
   };
   const dialog = await openDialog(stubClient({}), {
     workflows: SEPARATIONS_WORKFLOWS.map(workflow => workflow.workflowId === typed.workflowId ? typed : workflow),
