@@ -21,12 +21,13 @@ import { admitTransaction, validateReviewWrite } from "./write-sequencer/transac
 import { executeTransactionPreview } from "./write-sequencer/transaction-preview.js";
 import { aggregateSecondaryFailure, authorityReason, PostFenceWriteFailure, requireSuccessfulCommit, unprovedTransactionLease } from "./write-sequencer/write-failure.js";
 import type { TransactionDryRunPreview } from "../../../rules/write-safety/write-safety-primitives.js";
-import { createSequencerRuntime, systemOf } from "./write-runtime.js";
+import { cancelledProofServices, createSequencerRuntime, systemOf } from "./write-runtime.js";
 import type { SequencerRuntime } from "./write-runtime.js";
 
 export { assertMintedMutationCapability as assertSequencerMintedMutationCapability };
 
 export { WriteParkedError };
+export const cancelledSaveProof = cancelledProofServices();
 
 export class StagedPageDiscardedError extends Error {
   constructor(message: string) {

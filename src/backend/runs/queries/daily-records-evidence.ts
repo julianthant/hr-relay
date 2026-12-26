@@ -21,6 +21,7 @@ type Evidence = {
   checkpoints: Pick<AuthorityRepositories["runCheckpoints"], "listByRunAttempt">;
   records: WorkflowRecords;
   verifiedIdentity?: (eid: string) => boolean;
+  unresolvedSave?: boolean;
 };
 
 function admittedResult(run: RunRecord, result: RunResultRecord | undefined) {
@@ -50,10 +51,21 @@ function assertEvidenceIdentity(run: RunRecord, evidence: Pick<RunEvidenceReceip
   }
 }
 
-function lifecycleOutcome(run: RunRecord, failure: FailureRecord | undefined): DailyRecord["outcome"] {
+function unresolvedCancelled(run: RunRecord, unresolvedSave: boolean) {
+  const { lifecycle } = run;
+  return lifecycle.state === "terminal" && lifecycle.outcome === "cancelled" && unresolvedSave;
+}
+
+function unknownLifecycle(run: RunRecord, failure: FailureRecord | undefined, unresolvedSave: boolean) {
+  const { lifecycle } = run;
+  if (lifecycle.state === "parked-write" || failure?.writeState === "unknown" || failure?.writeState === "attempting") return true;
+  return unresolvedCancelled(run, unresolvedSave);
+}
+
+function lifecycleOutcome(run: RunRecord, failure: FailureRecord | undefined, unresolvedSave: boolean): DailyRecord["outcome"] {
   if (failure !== undefined) assertEvidenceIdentity(run, failure);
   const { lifecycle, envelope } = run;
-  if (lifecycle.state === "parked-write" || failure?.writeState === "unknown" || failure?.writeState === "attempting") return "unknown";
+  if (unknownLifecycle(run, failure, unresolvedSave)) return "unknown";
   if (lifecycle.state !== "terminal") return "pending";
   if (lifecycle.outcome === "failed") return "failed";
   if (lifecycle.outcome === "cancelled") return "cancelled";
@@ -111,7 +123,7 @@ function recordActions(receipt: RunEvidenceReceipt | undefined, outcome: DailyRe
 export function dailyRecordRows(run: RunRecord, evidence: Evidence): DailyRecord[] {
   const { runId, itemId, attempt, parent, retryOf, enqueuedAt } = run.envelope;
   const receipt = admittedReceipt(run, evidence.receipt);
-  const lifecycle = lifecycleOutcome(run, evidence.failure);
+  const lifecycle = lifecycleOutcome(run, evidence.failure, evidence.unresolvedSave === true);
   const outcome = lifecycle === "completed" && receipt?.result === "partial" ? "unknown" : lifecycle;
   const { records } = evidence;
   const declaration = records.of(run.envelope.workflow);
