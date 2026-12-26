@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import * as jobsApi from "../../../src/backend/runtime/windows-job.js";
+import { settleWorkerExit } from "../../../src/backend/runtime/workers/worker-pool-settlement.js";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +14,7 @@ import { spawnWorkerProcess } from "../../../src/backend/app/composition/dashboa
 import { createWorkerPool } from "../../../src/backend/runtime/workers/worker-pool.js";
 import { createTimeoutDeadlineScheduler } from "../../../src/backend/runtime/scheduling/timeout-deadline-scheduler.js";
 import { member } from "../../support/helpers/backend/worker-pool-world.js";
-import { jobRequest, profileId, startJobFixture } from "../../support/helpers/windows-job-request.js";
+import { jobRequest, ownJobs, profileId, startJobFixture, workerReply } from "../../support/helpers/windows-job-request.js";
 
 function alive(pid: number) {
   try {
@@ -32,7 +34,7 @@ function descendants(root: string) {
 }
 
 async function gone(pids: number[]) {
-  await expect.poll(() => pids.filter(alive), { timeout: 10_000 }).toEqual([]);
+  await expect.poll(() => pids.filter(alive), { timeout: 7_000 }).toEqual([]);
 }
 
 describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
@@ -50,16 +52,18 @@ describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
 
   it.each(["cooperate", "ignore"])("drains before ending the tree when workers %s", async mode => {
     const root = mkdtempSync(join(tmpdir(), "relay job "));
-    const worker = spawnWorkerProcess(jobRequest(root, mode));
-    const { child } = worker;
-    const sibling = spawnWorkerProcess(jobRequest(root, "idle"));
-    const unrelated = await startJobFixture();
-    const forces: string[] = [];
+    const jobs = ownJobs();
     try {
+      const unrelated = await startJobFixture();
+      jobs.add(unrelated.stop);
+      const worker = jobs.start(root, mode);
+      const { child } = worker;
+      const sibling = jobs.start(root, "idle");
+      const forces: string[] = [];
       const pool = createWorkerPool({
         clock: systemClock, scheduler: createTimeoutDeadlineScheduler(systemClock), platform: process.platform,
         ids: { uuid: randomUUID }, profileId, sessionGeneration: 3, settleExit: () => undefined,
-        timeouts: { gracefulMs: 2_000 },
+        timeouts: { readyMs: 8_000, gracefulMs: 2_000, settlementMs: 2_000 },
         spawn: () => ({
           pid: child.pid,
           send(message, callback) { child.send(message, callback); },
@@ -74,7 +78,7 @@ describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
           onWorkerMessage(listener) { child.on("message", listener); },
         }),
       });
-      const [view] = await Promise.all([pool.start(member), once(sibling.child, "message")]);
+      const [view] = await Promise.all([pool.start(member), workerReply(sibling.child)]);
       const pids = descendants(root);
       Object.defineProperty(child, "pid", { value: unrelated.child.pid });
       const exit = await pool.stop({ workerId: member.workerId, lifetimeId: view.lifetimeId, expectedVersion: view.version }, "shutdown");
@@ -87,23 +91,67 @@ describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
         assert.ok(other.pid && alive(other.pid));
       }
     } finally {
-      worker.kill(undefined);
-      sibling.kill(undefined);
-      await unrelated.stop();
+      await jobs.stop();
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it("ends the worker, its first child and sandboxed Edge when the backend dies", async () => {
-    const root = mkdtempSync(join(tmpdir(), "relay crash "));
-    const backend = await startJobFixture(root);
+  it("holds settlement after a failed job close and retries without losing exit", async () => {
+    const jobs = ownJobs();
+    const job = jobsApi.createWindowsJob();
+    const factory = vi.spyOn(jobsApi, "createWindowsJob").mockReturnValueOnce(job);
     try {
-      const pids = descendants(root);
-      assert.equal(pids.length, 3);
+      const worker = jobs.start(tmpdir(), "idle");
+      assert.equal(await workerReply(worker.child), "ready");
+      const close = vi.spyOn(job, "close").mockImplementationOnce(() => { throw new Error("close failed"); });
+      const exit = once(worker.child, "exit", { signal: AbortSignal.timeout(2_000) });
+      assert.ok(worker.child.kill("SIGKILL"));
+      await exit;
+      const fact = { code: 1, signal: null, at: systemClock.now().toISOString(), outcome: "crashed" } as const;
+      const settled = vi.fn();
+      const port = { reconcileExit: async () => { worker.reconcileExit?.(); } };
+      assert.equal((await settleWorkerExit(fact, port, settled)).state, "failed");
+      assert.equal(settled.mock.calls.length, 0);
+      assert.equal((await settleWorkerExit(fact, port, settled)).state, "settled");
+      assert.equal(settled.mock.calls.length, 1);
+      assert.equal(close.mock.calls.length, 2);
+    } finally {
+      factory.mockRestore();
+      await jobs.stop();
+      job.close();
+    }
+  });
+
+  it("ends a worker blocked before the preload can run", async () => {
+    const root = mkdtempSync(join(tmpdir(), "relay stall "));
+    const jobs = ownJobs();
+    try {
+      writeFileSync(join(root, "stall.cjs"), 'process.send("blocked");\nAtomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);');
+      const worker = jobs.start(root, "stalled");
+      assert.equal(await workerReply(worker.child), "blocked");
+      const exit = once(worker.child, "exit", { signal: AbortSignal.timeout(2_000) });
+      assert.equal(worker.kill(undefined), true);
+      await exit;
+    } finally {
+      await jobs.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["backend", "before-ready", "shared"])("ends the whole tree on hard backend loss during %s", async mode => {
+    const root = mkdtempSync(join(tmpdir(), "relay crash "));
+    const jobs = ownJobs();
+    try {
+      writeFileSync(join(root, "stall.cjs"), "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);");
+      const backend = await startJobFixture(root, mode);
+      jobs.add(backend.stop);
+      const pids = mode === "before-ready" ? [Number(readFileSync(join(root, "stalled"), "utf8"))] : descendants(root);
+      if (mode === "backend") assert.equal(pids.length, 3);
+      assert.ok(pids.every(alive));
       await backend.stop();
       await gone(pids);
     } finally {
-      await backend.stop();
+      await jobs.stop();
       rmSync(root, { recursive: true, force: true });
     }
   });
