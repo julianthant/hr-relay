@@ -1,9 +1,10 @@
+import { FileText } from "lucide-react";
 import { useMemo, type KeyboardEvent } from "react";
 import type { DelegatedRecordRef } from "../../../../models/workflow/delegated-record.js";
 import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { useOcrReviewEditor } from "../../../state/review-wiring-adapter.js";
 import type { LogSelection } from "../logs/log-selection-model.js";
-import { Badge, BareButton, Button, Notice, FailureNotice } from "../../../ds/ui.js";
+import { Badge, BareButton, Button, EmptyState, FailureNotice } from "../../../ds/ui.js";
 import { toastSentence } from "../../../ds/primitives/toast-model.js";
 import { dsFocus } from "../../../ds/theme/tokens.js";
 import { LogSkeleton } from "../../shared/loading/loading.js";
@@ -32,7 +33,7 @@ function renderNotices(resource: OcrEditor) {
   const recover = resource.check ?? resource.reload, { repairRecordId } = resource;
   return <>
     {resource.state === "failed" && <ReviewReadFailed refusal={resource.refusal} onReread={resource.reread} />}
-    {resource.feedback && recover === undefined && <Notice tone="warning" title={toastSentence(resource.feedback, "Could not save the review")} />}
+    {resource.feedback && recover === undefined && <FailureNotice form="row" sentence={toastSentence(resource.feedback, "Could not save the review")} />}
     {resource.feedback && recover !== undefined && <FailureNotice form="row" sentence={toastSentence(resource.feedback, resource.feedback)} action={{
       label: resource.check ? "Check result" : "Discard local changes", onClick: event => {
         const region = event.currentTarget.closest<HTMLElement>("[data-notice]")?.parentElement ?? null;
@@ -50,7 +51,7 @@ export function RunReview({ selection, focus }: { selection: LogSelection; focus
   const missing = focus !== undefined && cards !== undefined
     && (focus.runId !== selection.row.runId || !cards.some(card => card.record.id === focus.recordId));
   if (resource.page !== undefined && resource.page.ocr === undefined) return <ReviewUnavailable />;
-  if (missing) return <FailureNotice empty sentence="Record unavailable in this review." />;
+  if (missing) return <FailureNotice empty sentence="Record unavailable in this review" />;
   if (cards === undefined) return resource.state === "failed" ? <ReviewReadFailed refusal={resource.refusal} onReread={resource.reread} /> : <LogSkeleton />;
   const { discarded } = resource;
   const approval = approvalSummary(resource.page?.ocr, resource.includes);
@@ -134,7 +135,7 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, appro
       onPageChange={reviewPageChange(fullscreen.record, readOnly, onChange)} />}
     <div ref={focus.body} aria-label="Record review cards" tabIndex={0} className={cn("relative min-h-0 min-w-0 flex-1 scroll-pb-4 scroll-pt-24 divide-y divide-ui-stroke overflow-y-auto [container-type:size]", dsFocus, "-outline-offset-2", fullscreen && "hidden")}>
       {records.length === 0
-        ? <div role="status" className="flex h-full items-center justify-center text-body text-ui-muted">No records extracted</div>
+        ? <div role="status" className="h-full"><EmptyState className="h-full" icon={<FileText aria-hidden />} title="No records extracted" /></div>
         : cards.slice(0, shown).map((card, index) => <ReviewRecordCard key={card.record.id} runId={runId} subject={subject} card={card} position={index + 1} flags={flags}
           onFocus={() => focus.trackFocus(card.record.id)} onFullscreen={() => focus.setFullscreen(card.record.id)}
           onEdit={(key, value) => onEditField?.(card.record.id, key, value)} onChange={onChange} />)}

@@ -7,7 +7,7 @@ import type { RunDecisionType } from "../../../../../../src/models/dashboard/run
 import { QueueMemberTargetSchema, type QueueStatusSchema } from "../../../../../../src/models/dashboard/projection.js";
 import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
 import { ErrorCodeSchema, IsoInstantSchema, StableRecordIdSchema } from "../../../../../../src/rules/identity/ids.js";
-import { Button, Notice } from "../../../../../../src/dashboard/ds/ui.js";
+import { FailureNotice } from "../../../../../../src/dashboard/ds/ui.js";
 import { LogActionButton, LogHeaderButton } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-action-button.js";
 import { RunStateChips, StartedByLine } from "../../../../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
 import { LogFeedPadding, LogSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
@@ -35,7 +35,6 @@ import { DECISION_READY, noop, panel, READY } from "./run-panel-host.js";
 import { FOUND } from "./run-found-stories.js";
 import { MEMBER } from "./run-member-stories.js";
 import { StoryFrame } from "./story-frame.js";
-
 type QueueStatus = z.infer<typeof QueueStatusSchema>;
 type WriteState = z.infer<typeof WriteStateSchema>;
 type NoteTone = NonNullable<Extract<LogEntry, { kind: "note" }>["tone"]> | "plain";
@@ -46,17 +45,14 @@ type CaptureProblem = "load-error" | "dimension-mismatch" | "unavailable";
 type LogsResource = "loading" | "refreshing" | "refresh-failed" | "refresh-failed-empty" | "answer-unclear" | "captures-missing" | "answers-withheld" | "not-starting" | "load-failed" | "unavailable" | "empty" | "needs-duo" | "claimed";
 type ReviewCase = keyof typeof REVIEW_CARDS;
 type DryRunState = DryRunPreviewStage["state"];
-
 const reading = logTimelineSample("reading");
 const readingSteps = separationLogs.slice(0, 6);
-
 const exampleStory = (title: string, id: string): Story => {
   const { steps, timeline } = exampleScenario(id);
   return panel(title, { steps, timeline, initialStepId: steps.at(-1)?.id }, DECISION_READY);
 };
 const decisionStory = (title: string, value: LogDecision, timeline = logTimelineSample("waiting")): Story =>
   panel(title, { steps: decisionSteps("run-decision-entry", value), timeline, initialStepId: "run-decision" }, DECISION_READY);
-
 const header = (status: QueueStatus, n: number): Story => panel(`Header of a ${status} run`, { steps: readingSteps, timeline: reading,
   status: <RunStateChips row={queueStoryRow(status, 30 + n, status === "cancelled" ? { cancelledBy: "operator" } : {})} /> });
 const HEADER = {
@@ -64,7 +60,6 @@ const HEADER = {
   "awaiting-approval": header("awaiting-approval", 4), done: header("done", 5), failed: header("failed", 6), cancelled: header("cancelled", 7), partial: header("partial", 8),
   interrupted: header("interrupted", 9),
 } satisfies Record<QueueStatus, Story>;
-
 const headerRun = (title: string, play: (page: Page) => Promise<void>, ready: string): Story => ({
   ...panel(title, { steps: readingSteps, timeline: reading, status: <RunStateChips row={queueStoryRow("done", 40)} />, rerun: { label: "Rerun", run: noop } }), play, ready });
 const search = (text?: string) => async (page: Page): Promise<void> => {
@@ -91,7 +86,6 @@ const LOG_HEADER = {
     rerun: { label: "Rerun", run: noop }, operator: "Alexandria Montgomery-Rivera of the Office of Academic Personnel Operations" }) },
   "menu-open": headerRun("The ⋯ menu open", async page => { await page.getByRole("button", { name: "More actions" }).press("Enter"); }, "[role='menu']"),
 } satisfies Record<string, Story>;
-
 const PAUSE = {
   "pause-pending": panel("A run asked to pause at the next step", { steps: readingSteps, timeline: pauseTimeline(reading, "pause-pending") }),
   paused: panel("A paused run", { steps: readingSteps, timeline: pauseTimeline(reading, "paused") }),
@@ -240,10 +234,10 @@ const preview = (state: DryRunState): Story => {
 const DRY_RUN = { exercised: preview("exercised"), "not-clicked": preview("not-clicked"), done: preview("done"), unavailable: preview("unavailable"), skipped: preview("skipped") } satisfies Record<DryRunState, Story>;
 
 const reviewStory = (title: string, cards: RecordReviewProps["cards"],
-  { approvalError, notice, settled = false }: { approvalError?: string; notice?: string; settled?: boolean } = {}): Story => ({
+  { approvalError, notice, check, settled = false }: { approvalError?: string; notice?: string; check?: boolean; settled?: boolean } = {}): Story => ({
   title, ready: "section[aria-label='OCR records']",
   render: () => <StoryFrame><ReviewDialog open onOpenChange={noop} subject="Emergency Contact">
-    {notice && <><Notice tone="warning" title={notice} /><Button variant="secondary" className="self-start" onClick={noop}>Discard local changes</Button></>}
+    {notice && <FailureNotice form="row" sentence={notice} action={{ label: check ? "Check result" : "Discard local changes", onClick: noop }} />}
     <RecordReview runId="run-1" subject="Alex Morgan" cards={cards.map(card => ({ ...card, selectionHeld: notice !== undefined }))} readOnly={settled} discarded={false} actionsDisabled={notice !== undefined}
       approval={{ selectedCount: cards.filter(card => card.approvalError === undefined).length, error: approvalError }}
       actions={settled ? { onEditField: noop, onCommit: noop, onChange: noop } : { onApprove: noop, onDiscard: noop, onEditField: noop, onCommit: noop, onChange: noop }} />
@@ -253,7 +247,7 @@ const REVIEW = {
   "employee-address": reviewStory("A contact using the employee address", REVIEW_CARDS["employee-address"]),
   "separate-address": reviewStory("A contact with a separate address", REVIEW_CARDS["separate-address"]),
   "address-conflict": reviewStory("A contact address that disagrees with the form", REVIEW_CARDS["address-conflict"]),
-  "address-repair": reviewStory("A contact address repair waiting for a mode", REVIEW_CARDS["address-repair"], { notice: "Record 1: Select the contact address mode." }),
+  "address-repair": reviewStory("A contact address repair waiting for a mode", REVIEW_CARDS["address-repair"], { notice: "Choose how to enter the address for record 1" }),
   ready: reviewStory("Records ready to approve", REVIEW_CARDS.ready),
   unconfirmed: reviewStory("A record whose person is not confirmed", REVIEW_CARDS.unconfirmed, { approvalError: "Resolve the selected records before approval." }),
   "needs-review": reviewStory("A record with a field that needs review", REVIEW_CARDS["needs-review"], { approvalError: "Resolve the selected records before approval." }),
@@ -262,8 +256,12 @@ const REVIEW = {
   approved: reviewStory("Records already approved", REVIEW_CARDS.approved, { settled: true }),
   empty: reviewStory("A review with no records", REVIEW_CARDS.empty),
 } satisfies Record<ReviewCase, Story>;
-
 const REVIEW_NOTICE = {
+  fullscreen: { ...reviewStory("Source page at full size", REVIEW_CARDS.ready),
+    play: page => page.getByRole("button", { name: "Full screen", exact: true }).click() },
+  "check-result": reviewStory("Review waiting for confirmation", REVIEW_CARDS.ready, { notice: "Could not confirm the changes", check: true }),
+  loading: { title: "Reading records", slowFetch: { region: '[role="dialog"]' },
+    render: () => <StoryFrame><ReviewDialog open onOpenChange={noop} subject="Emergency Contact"><LogSkeleton /></ReviewDialog></StoryFrame> },
   unavailable: {
     title: "Review records that could not be read", ready: '[role="alert"]',
     render: () => <StoryFrame><DashboardClientProvider client={createDashboardClient({ baseUrl: "http://relay.story.test", fetchImpl: () => Promise.reject(new Error("offline")) })}>
@@ -272,7 +270,7 @@ const REVIEW_NOTICE = {
     expects: [{ pattern: /offline|Failed to fetch|relay\.story\.test/u, reason: "the story's client fails every read on purpose" }],
   },
   "record-unavailable": {
-    title: "A review that no longer holds the opened record", ready: 'text="Record unavailable in this review."',
+    title: "A review that no longer holds the opened record", ready: 'text="Record unavailable in this review"',
     render: () => {
       const selection = { row: queueStoryRow("running", 50, { workflowId: "ocr", parent: null, panelKind: "review", availableSections: ["logs", "review"] }), workflowLabel: "OCR" };
       const detail = RunDetailWireSchema.parse({ runId: selection.row.runId, rowRevision: selection.row.rowRevision, panelKind: "review",
@@ -286,7 +284,7 @@ const REVIEW_NOTICE = {
       </DashboardClientProvider></StoryFrame>;
     },
   },
-} satisfies Record<"unavailable" | "record-unavailable", Story>;
+} satisfies Record<"fullscreen" | "check-result" | "loading" | "unavailable" | "record-unavailable", Story>;
 
 const TIMELINE = {
   "hover-card": panel("A running step with substeps, and a step with none", { steps: readingSteps, timeline: reading.map((stage, index) => index === 4 ? { ...stage, substeps: [] } : stage) }),
