@@ -72,6 +72,7 @@ export const QueueBaseFields = {
     z.strictObject({ state: z.literal("present"), kind: z.literal("duo"), system: BrowserSystemIdSchema, since: IsoInstantSchema }),
     z.strictObject({ state: z.literal("absent") }),
   ]),
+  needsSaveAnswer: z.literal(true).optional(),
   cancelledBy: z.enum(["operator", "logout", "stale-queue", "sign-in-hold"]).optional(),
   outcome: QueueBusinessOutcomeSchema.optional(),
   liveMessage: z.discriminatedUnion("state", [

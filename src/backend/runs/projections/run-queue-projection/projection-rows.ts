@@ -25,7 +25,7 @@ import { RunReplayResultError } from "../run-state-presentation.js";
 
 type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "resumeAwaitsRetriedMembers"
   | "delegationWait" | "earlierSave" | "getFailure" | "getRunBatch" | "listCheckpoints" | "listGateResults" | "readReplayEvent" | "readRunResult" | "listWorkerSlots" | "recordMembers"
-  | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "unreadableEnding" | "writeInFlight" | "writeUnresolved">;
+  | "needsSaveAnswer" | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "unreadableEnding" | "writeInFlight" | "writeUnresolved">;
 
 type QueueRowInput = Readonly<{
   run: RunRecord;
@@ -316,6 +316,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
     operatorWait,
     ...(row.notStarting === undefined ? {} : { notStarting: row.notStarting }),
     ...(status === "cancelled" ? { cancelledBy: cancelledBy(run) } : {}),
+    ...(row.unresolvedWrite && status === "cancelled" && input.deps.authority.needsSaveAnswer?.(run) ? { needsSaveAnswer: true } : {}),
     liveMessage: rowMessage(input, row),
     ...(line === undefined ? {} : { cardLine: line }),
     ...rowChecklist(input, row),

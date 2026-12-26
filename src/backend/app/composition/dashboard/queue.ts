@@ -55,7 +55,7 @@ function replicaProjection(history: AuthorityDatabase, stateRoot: string, state:
     publishQueued: () => { throw new Error("read-lane-write-refused"); }, resolveDescriptor: publicWorkflowDescriptor });
   const summaries = { ...composeQueueSummaries(history), activity: () => { throw new Error("read-lane-activity-unserved"); } };
   const source = { read: reader.read.bind(reader), list: reader.list.bind(reader), withRunTreeSnapshot: reader.withRunTreeSnapshot.bind(reader), summaries };
-  const authority = operatorAuthority({ database: history, reader, descriptors: readableDescriptors,
+  const authority = operatorAuthority({ database: history, clock, reader, descriptors: readableDescriptors,
     workerMembers: () => state.facts.workers, workerStartupPending: workflowId => state.facts.startupPending.includes(workflowId),
     samples: {
       slots: () => state.facts.sampleSessions?.map(({ slot }) => slot) ?? [],

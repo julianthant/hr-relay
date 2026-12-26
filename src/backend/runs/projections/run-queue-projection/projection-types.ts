@@ -58,6 +58,7 @@ export interface QueueProjectionReadDeps {
     heldDuoLeases?(workerId: string): readonly { system: BrowserSystemId; since: IsoInstant }[];
     unreadableEnding?(run: RunRecord): boolean;
     writeInFlight?(runId: string): boolean;
+    needsSaveAnswer?(run: RunRecord): boolean;
     writeUnresolved?(runId: string): boolean;
     changeKey?(): number | undefined;
     workerTablesKey?(): number | undefined;

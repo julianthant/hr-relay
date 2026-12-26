@@ -1,3 +1,6 @@
+import { systemClock } from "../../../../rules/time/clock.js";
+import { cancelledAnswerAudit } from "../../../runs/commands/command-kernel.js";
+import { needsSaveAnswer } from "../../../runs/queries/cancelled-save-fact.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
 import { hasUnreadableEnding } from "../../../storage/sqlite/write-answer-authority.js";
 import { earlierSaveBlocksRetry, earlierSaveOf } from "../../../runs/queries/run-detail/failure-retry.js";
@@ -31,9 +34,10 @@ function assistantRunLookup(database: AuthorityDatabase) {
 }
 
 function writeFacts(input: Parameters<typeof operatorAuthority>[0]): Pick<ProjectionAuthority,
-  "unreadableEnding" | "writeInFlight" | "writeUnresolved" | "requiresDaySnapshot" | "earlierSave" | "batchMemberRetryAvailable" | "aggregateMemberRetryAvailable"> {
+  "needsSaveAnswer" | "unreadableEnding" | "writeInFlight" | "writeUnresolved" | "requiresDaySnapshot" | "earlierSave" | "batchMemberRetryAvailable" | "aggregateMemberRetryAvailable"> {
   const { database, descriptors } = input;
   return {
+    needsSaveAnswer: run => needsSaveAnswer({ repositories: database.authority, auditFor: cancelledAnswerAudit }, run, (input.clock ?? systemClock).now().toISOString()),
     unreadableEnding: run => hasUnreadableEnding(database.authority, run),
     writeInFlight: runId => database.authority.writeIntents.listByRun(runId).some(intent => intent.status === "attempting"),
     writeUnresolved: runId => hasUnresolvedWrite(database.authority.writeIntents.listByRun(runId)),
@@ -61,7 +65,7 @@ function failedStarts(database: AuthorityDatabase, day: string) {
   });
 }
 
-export function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot">;
+export function operatorAuthority(input: Readonly<{ clock?: ProjectionInput["clock"]; database: AuthorityDatabase; reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot">;
   descriptors: ProjectionInput["descriptors"]; workerMembers?: () => readonly WorkerMemberView[]; workerStartupPending?: (workflowId: string) => boolean;
   samples?: Pick<CopySamples, "slots" | "leases"> }>): ProjectionAuthority {
   const { database, descriptors } = input;
@@ -128,7 +132,7 @@ export function createOperatorQueueProjection(input: OperatorProjectionInput & {
     ledger,
     reader: input.reader,
     queueCapabilities: workflowQueueCapabilities,
-    authority: operatorAuthority({ database, reader: input.reader, descriptors,
+    authority: operatorAuthority({ database, clock, reader: input.reader, descriptors,
       ...(input.workerMembers === undefined ? {} : { workerMembers: input.workerMembers }),
       ...(input.workerStartupPending === undefined ? {} : { workerStartupPending: input.workerStartupPending }),
       ...(input.samples === undefined ? {} : { samples: input.samples }) }),
