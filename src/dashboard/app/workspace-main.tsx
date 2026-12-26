@@ -1,5 +1,5 @@
 import { usePersonPreferences } from "../lib/person-preferences.js";
-import { DelayedSpinner, FailureNotice } from "../ds/ui.js";
+import { DelayedSpinner, FailureNotice, Notice } from "../ds/ui.js";
 import { BulkCommandFeedback } from "../surfaces/queue/queue-toolbar.js";
 import { SessionPanel } from "../surfaces/sessions/session-panel.js";
 import { DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js";
@@ -30,7 +30,7 @@ function WorkspaceNotices({ workspace: { takeover, boot, application, dayView, w
     {application.quitting && <FailureNotice form="row" sentence="Relay quits after runs pause" />}
     <ConnectionNotices frozenIso={boot.serverClock.now} streamDown={dayView.streamDown} dayFailed={dayView.failed} lifecycleFailed={application.lifecycleFailed} />
     {day.state === "loaded" && stoppedWorkerToasts(day.value, workflow.labelOf)
-      .map(warning => <FailureNotice key={warning.title} form="row" sentence={warning.title} />)}
+      .map(warning => <Notice key={warning.title} tone={warning.tone} title={warning.title} name={warning.name} sticky />)}
   </div>;
 }
 
