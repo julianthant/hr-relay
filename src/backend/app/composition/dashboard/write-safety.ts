@@ -8,6 +8,7 @@ import { createContentAddressedArtifactWriter } from "../../../storage/artifacts
 import { createServerVerifiedArtifactReader } from "../../../storage/artifacts/server-verified-artifact-reader.js";
 import { INTAKE_PROJECTIONS } from "../../registries/workflow-registry.js";
 import type { createOperatorProjection } from "./queue.js";
+import { cancelledAnswerAudit } from "../../../runs/commands/command-kernel.js";
 import { createOperatorRunDetail, detailDescriptors, runDetailLane } from "./run-detail.js";
 import type { DashboardRuntimeResources } from "./runtime-resources.js";
 import { createTrustReadDependencies, resolveDashboardRunReceipt } from "./trust.js";
@@ -58,8 +59,13 @@ export function composeWriteSafety(input: Pick<DashboardRuntimeResources, "admis
     },
   };
   const { timeline } = input;
-  const runDetailDeps = createOperatorRunDetail({ stateRoot, projection, database: history, ...(timeline === undefined ? {} : { timeline }), workerMembers, operatorName, runReader: reader, canonical: { reader, database: history, descriptors: detailDescriptors }, trust: detailTrust,
-    captures: { ...historicalReads.captures, withReadProof: read => admission.machine.withDashboardReadProof(read) } });
+  const runDetailDeps = createOperatorRunDetail({
+    stateRoot, projection, database: history, ...(timeline === undefined ? {} : { timeline }),
+    workerMembers, operatorName, runReader: reader,
+    canonical: { reader, database: history, descriptors: detailDescriptors },
+    trust: detailTrust, cancelledAnswerAudit,
+    captures: { ...historicalReads.captures, withReadProof: read => admission.machine.withDashboardReadProof(read) },
+  });
   if (input.readLanes !== undefined) bindRunDetailReadLane(runDetailDeps, input.readLanes, runDetailLane, input.waitForRunLogs);
 
   return { intakeParser, intakeProjections, trustReads, runDetailDeps };

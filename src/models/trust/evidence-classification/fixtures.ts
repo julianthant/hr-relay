@@ -8,9 +8,6 @@ export const fixtureRows: readonly unknown[] = deepFreeze([
     scope: taskOutput("workflow:wiring-projection/read-archive"), path, classification: "direct-identifier", transform: "drop",
   })),
   ...open(taskOutput("workflow:wiring-projection/read-archive"), "archive.artifact.sha256", "archive.artifact.bytes", "archive.artifact.mediaType"),
-
-  /* The write-sequencer's sealed transaction fixture exercises every role
-     through the same declaration refusal as production; it has no bypass. */
   ...person(taskOutput("ucpath/read-write-fixture-probe"), "eid"),
   ...open(taskOutput("ucpath/read-write-fixture-probe"), "state"),
   {

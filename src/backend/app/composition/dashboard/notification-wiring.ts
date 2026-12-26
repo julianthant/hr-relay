@@ -92,6 +92,7 @@ export function createProjectionDependencies({ database, lifecycle, descriptors 
       person: (record: ServedNotificationRecord) => notificationPersonKey(record, read), source, descriptors,
       linkedRunId: (record: ServedNotificationRecord) => notificationDisplayRunId(record, command), revision, standing: notificationStandingSources({
       runs: { get: id => database.authority.runs.get(id) },
+      writeIntents: { listByRun: id => database.authority.writeIntents.listByRun(id) },
       notificationPublications: { latest: source },
       notificationHealth: { get: concern => database.authority.notificationHealth.get(concern) },
       commands: { readForNotice: id => database.authority.commands.readForNotice(id) },

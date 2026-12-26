@@ -111,7 +111,11 @@ function parkedFixture({ readBack = false, held = false, updated = false, stale,
     canonical: { descriptors: { resolve: () => held || updated ? descriptorOver(held, updated) : descriptor }, database: { authority: {
       runs: { listByWorker: (id: string) => read("runs", live.rows.filter(row => runClaim(row)?.workerId === id)),
         get: () => read("runs", stale === "run" ? { ...run, version: run.version + 1 } : run),
-        listByItem: () => read("runs", [run]) },
+        listByItem: () => read("runs", [run]),
+        listStartedFrom: () => read("runs", live.rows.flatMap(row => {
+          const sourceRunId = row.envelope.sourceBound?.source.runId ?? row.envelope.retryOf;
+          return sourceRunId === undefined ? [] : [{ sourceRunId, workflow: row.envelope.workflow, itemId: row.envelope.itemId }];
+        })) },
       deletedRuns: { listByItem: () => read("deleted_runs", []) },
       writeIntents: { get: () => read("write_intents", stale === "intent" ? { ...intent, version: intent.version + 1 } : intent),
         listUnresolved: () => read("write_intents", [intent]) },

@@ -29,7 +29,7 @@ it.each(["failed", "interrupted"] as const)("serves only the Rerun dialog for a 
     navigate: { kind: "rerun", expectedVersion: 3 }, intent: "primary", placement: ["footer", "menu", "data"] }]);
 });
 
-it("withholds cancellation and retry while an UNKNOWN write is parked", async () => {
+it("offers cancellation and withholds retry while an UNKNOWN write is parked", async () => {
   const w = await world({ descriptors: { resolve: () => personLookupDescriptor } });
   queuedEventOf(w, { seed: 1, descriptor: personLookupDescriptor,
     lifecycle: { state: "parked-write", writeIntentId: uuidOf(91), intentGeneration: 1,
@@ -37,7 +37,7 @@ it("withholds cancellation and retry while an UNKNOWN write is parked", async ()
   const row = w.projection.queueSurface(uuidOf(1));
   assert.ok(row);
   assert.equal(row.status, "blocked");
-  assert.deepEqual(row.actions.map(action => action.key), ["rename"]);
+  assert.deepEqual(row.actions.map(action => action.key), ["cancel", "rename"]);
   assert.equal(row.pauseControl?.command, undefined);
 });
 
@@ -53,12 +53,14 @@ it.each(["failed", "cancelled"] as const)("offers Rerun and withholds Delete on 
     return w.projection.queueSurface(uuidOf(1))?.actions.map(action => action.key);
   };
   assert.deepEqual(offered(), ["rerun", "rename"]);
+  if (outcome === "cancelled") assert.equal(w.projection.queueSurface(uuidOf(1))?.cardLine, "Save unclear");
   let attempting = true;
   Object.assign(w.authority, { writeInFlight: (runId: string) => attempting && runId === uuidOf(1) });
   assert.deepEqual(offered(), ["rename"]);
   attempting = false;
   unresolved = false;
   assert.deepEqual(offered(), ["rerun", "rename", "delete"]);
+  if (outcome === "cancelled") assert.equal(w.projection.queueSurface(uuidOf(1))?.cardLine, undefined);
 });
 
 it("serves Resume in a paused run's footer with its current revision", async () => {

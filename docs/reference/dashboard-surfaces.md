@@ -381,7 +381,7 @@ needs the exact ID. Any other result keeps the write parked. Check again never s
 The Saved choice for an ineligible contract says that Relay cannot confirm it and that it stays parked.
 A write parked by an earlier build also stays parked. Logs shows every answered decision from
 `settledSaveDecisions` in settlement order with who answered, when and the served hint. See
-[attempt attribution](write-safety.md#attempt-attribution). When the server's `acceptsTransactionId`
+[attempt attribution](write-safety.md#attempt-attribution), including a cancelled run’s later answer. When the server's `acceptsTransactionId`
 (the completion-contract predicate the runtime probe uses) is true, Saved requires the transaction
 number and sends it with the recheck. Not saved composes `resolve-write-absent`
 and is not offered for a step that declares `onAbsence: "stay-parked"`. When a cascading
@@ -389,7 +389,15 @@ ancestor is stopped, the choice reads only "Not saved" and says that it files no
 write from the operator's statement alone. Every choice uses its served command confirmation and
 binds the run version, intent, generation, write attempt, binding proof digest and occurrence key
 digest. Superseded choices refuse before dispatch.
-Mark as failed is the last choice on every waiting save and is never recommended. It sends
+
+Cancel run ends a run waiting for a save answer. The cancelled row carries “Save unclear” in
+`cardLine` until the save is settled. A cancelled group member with an unresolved save carries
+`statusLabel` “Save unclear” and stays `cancelled`. A cancelled filing with an unresolved save is
+served as `verification`, the same filing state as a parked Import. Logs keep the question beside
+the cancellation. Answering it never restarts the run. The [save rules](write-safety.md#attempt-attribution)
+govern later runs.
+
+Mark as failed is the last choice while the run is open and is never recommended. It sends
 `fail-read-back`, and its confirmation says that Relay cannot save the record again and names the system
 in which to finish it. It is not served while a worker holds the run or an answer is queued.
 A failure after a write the run settled offers Mark as failed, which sends `annotate-failure`
@@ -444,8 +452,8 @@ problem, including when two worksheets share a row label, and the remaining vali
 The final Start stage repeats the skipped count with each skipped row's label and reason after the plan notices.
 The Start request attaches each physical row to its owning worksheet. `typedInput.initialMode: null` leaves the mode unchosen
 until the operator selects one. Fresh Onboarding uses saved rows and one common **New hire** or **Rehire**
-choice, with no fresh text-entry alternative. [Run reference planning](frontend-backend-integration.md#run-reference-and-output-plans)
-owns entry admission, partial refusals and independent run creation.
+choice, with no fresh text-entry alternative. [Run reference planning](frontend-backend-integration.md#run-reference-and-output-plans) owns
+entry admission, partial refusals and independent run creation. A cancelled run’s save answer does not start a new run.
 
 The Start run text editor links a refusal to the field and marks it invalid until the entry is
 corrected or removed. Employee ID and Kuali document number guidance comes from the declared
@@ -1168,8 +1176,8 @@ operator service surface.
 
 The mounted component set and the approved mock define presentation. Wiring changes producers,
 view-model inputs, ports, hooks, and callbacks while keeping the rendered mock case identical.
-[The wiring contract](frontend-backend-integration.md#current-frontend-wiring-checklist) names each
-surface's required identity, persistence, transitions, and acceptance checks. Shared
+[The wiring contract](frontend-backend-integration.md#current-frontend-wiring-checklist) names each surface's required identity, persistence, transitions, and acceptance checks.
+Logs keep a cancelled run’s save question. Shared
 [design rules](../../DESIGN.md) and [state gallery](../../src/dashboard/MOCKS.md)
 own composition and visual checks.
 
@@ -1179,8 +1187,8 @@ unavailable, refused, and uncertain states never turn into fixture success. Serv
 fall back to mocks. Read-only navigation cannot approve, submit, repair, or retry an unknown write.
 
 Backend policy owners are [workflow model](workflow-model.md), [task contract](task-contract.md),
-[data intake and Edit Data](data-intake-and-edit-data.md), [write safety](write-safety.md),
-[execution and sessions](execution-and-sessions.md), [operator trust](operator-trust.md), and
+[data intake and Edit Data](data-intake-and-edit-data.md), [write safety](write-safety.md) including Cancel of a waiting save,
+[execution and sessions](execution-and-sessions.md) including a cancelled run that stays cancelled, [operator trust](operator-trust.md), and
 [clock, configuration, and secrets](clock-config-secrets.md). Their schemas and services own durable
 state; the dashboard renders the admitted projection and exact command result.
 
@@ -1411,7 +1419,7 @@ closure, refused erasure and incomplete startup conversion require quitting Rela
 reopening. If Relay reports multiple local workspace records, the operator can ask support to check
 which one to open.
 
-Interrupted legacy setup is handled by [startup recovery](frontend-backend-integration.md#workspace-startup-and-legacy-setup-recovery).
+Interrupted legacy setup is handled by [startup recovery](frontend-backend-integration.md#workspace-startup-and-legacy-setup-recovery). A cancelled run’s parked save stays answerable in Logs.
 In Account, **Set up Duo** requires a confirmed protected read of both UCSD fields. The installed
 provider cannot verify the UCSD identity for first-key registration, so Relay refuses enrollment.
 The operator can save and check the UCSD fields, cancel setup, and check Duo status in Account.

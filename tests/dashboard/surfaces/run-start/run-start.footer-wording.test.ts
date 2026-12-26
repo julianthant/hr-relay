@@ -63,6 +63,7 @@ describe("Run dialog footer and priority wording", () => {
     await dialog.press("Start run");
     const row = document.querySelector('[role="alert"][data-notice]');
     assert.equal(row?.querySelector('[tabindex="0"].truncate')?.textContent, name);
+    assert.equal(row?.querySelector('[role="group"][tabindex="0"]')?.getAttribute("aria-label"), name);
     assert.equal(row?.textContent, code === "input-invalid" ? reason + name : name + reason);
     assert.ok(row?.querySelector("button") === null);
     assert.equal(dialog.disabled("Start run"), true);

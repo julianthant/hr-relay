@@ -114,7 +114,7 @@ export function rebuildCommitInput(
       if (policy.retiredKeys.some(rule => matchesFencedKey(deriveKey(rule.key), node, intent))) {
         throw new UnprovedRetiredTargetError();
       }
-      if (run.lifecycle.state === "parked-write" && !matchesRunConfirmation(run, node, intent)) {
+      if ((run.lifecycle.state === "parked-write" || run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled") && !matchesRunConfirmation(run, node, intent)) {
         throw new WriteCommitInputRebuildError("key-drift", "parked-confirmation-binding-moved");
       }
     }
@@ -138,7 +138,7 @@ export function rebuildPrepareInput(repositories: RebuildRepositories, descripto
   return node.prepare.uses.input.parse(node.prepare.bind(scope));
 }
 
-function rebuildScope(
+export function rebuildScope(
   repositories: RebuildRepositories,
   descriptor: AnyWorkflowDescriptor,
   node: TransactionRuntimeNode,

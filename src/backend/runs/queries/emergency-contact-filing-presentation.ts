@@ -15,6 +15,7 @@ import { ocrChildRetryAvailable } from "../lifecycle/ocr-review-authority.js";
 import { earlierSaveBlocksRetry, memberEarlierSave } from "./run-detail/failure-retry.js";
 import { aggregateMemberRetryAvailable } from "./run-retry.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
+import { cancelledUnresolvedSave } from "./cancelled-save-fact.js";
 
 type Repositories = AuthorityRepositories;
 type Group = ReturnType<Repositories["dependencies"]["groups"]>[number]["group"];
@@ -68,7 +69,8 @@ function filingState(repositories: Repositories, slot: Group["children"][number]
     case "terminal":
       if (child.lifecycle.outcome === "done") return completedFilingState(repositories, slot);
       if (filedDespiteStop(repositories, child)) return "filed-after-stop";
-      return child.lifecycle.outcome === "failed" || child.lifecycle.outcome === "interrupted" ? "failed" : "cancelled";
+      if (child.lifecycle.outcome === "failed" || child.lifecycle.outcome === "interrupted") return "failed";
+      return cancelledUnresolvedSave(repositories, child) ? "verification" : "cancelled";
     default: return history.length > 1 ? "retrying" : "filing";
   }
 }
