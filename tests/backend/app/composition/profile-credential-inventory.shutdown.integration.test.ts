@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import fs, { linkSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import { PassThrough } from "node:stream";
+import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
+import { createProfileSessionPorts } from "../../../../src/backend/profiles/profile-session.js";
+import { reconcileStoppedLogout } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
+import { LogoutOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { it, vi } from "vitest";
@@ -311,6 +317,96 @@ it.each(["both names", "interrupted removal"])("repairs %s before a stopped prof
       restore.release();
     }
   } finally {
+    await pair.close();
+  }
+});
+
+it.each(["old process", "unsupported maintenance"])("keeps both screenshot names after startup with %s", async scenario => {
+  const pair = await abandonedScreenshot();
+  const marker = join(pair.f.workspace, rebuildRuntimeIsolation.processLockRoot, "old-process");
+  try {
+    if (scenario === "old process") writeFileSync(marker, "fixture", { mode: 0o600 });
+    else vi.spyOn(os, "platform").mockReturnValue("win32");
+    syncBuiltinESMExports();
+    const code = scenario === "old process" ? "RUNTIME_OLD_BUILD_ARTIFACTS" : "STORAGE_MAINTENANCE_CUSTODY_UNAVAILABLE";
+    await assert.rejects(pair.inventory.prepareShutdown(), { code });
+    assert.equal(lstatSync(pair.stage).nlink, 2);
+    assert.equal(lstatSync(pair.final).ino, lstatSync(pair.stage).ino);
+  } finally {
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+    if (fs.existsSync(marker)) unlinkSync(marker);
+    await pair.close();
+  }
+});
+
+it("stops without maintenance or waiting for another admission's unpublished stream", async () => {
+  const { f, context, inventory } = await shutdownFixture();
+  const other = f.machine.profiles.admitProfile(f.admission.profileBinding.profileId);
+  const stream = new PassThrough();
+  const put = createContentAddressedArtifactWriter({ admission: other }).put(stream, { mediaType: "text/plain" });
+  const platform = vi.spyOn(os, "platform").mockReturnValue("win32");
+  try {
+    syncBuiltinESMExports();
+    await inventory.prepareShutdown();
+    assert.deepEqual(fs.readdirSync(other.artifactRoot), []);
+  } finally {
+    platform.mockRestore();
+    syncBuiltinESMExports();
+    stream.end("fixture");
+    await put;
+    other.release();
+    await context.account.close();
+    context.database.close();
+    await f.close();
+  }
+});
+
+async function settleScreenshotLogout(pair: Awaited<ReturnType<typeof abandonedScreenshot>>) {
+  const { machine } = pair.f;
+  const { database } = pair.context;
+  const { session, settlement } = createProfileSessionPorts({
+    machineRoot: machine.stateRoot, admission: machine, activity: { hasUnquiescedWork: () => false },
+    prepareLogout: () => ({ source: database.logout.capturePendingLogoutSource(), intentFailed(error): never { throw error; } }),
+  });
+  try {
+    const active = session.openInstallationPerson({ at: "2026-10-21T12:00:00.000Z" });
+    assert.equal(active.state, "active");
+    const result = settlement.beginErasure(active.token, { at: "2026-10-21T12:01:00.000Z" });
+    assert.equal(result.state, "cancelling");
+    const path = join(machine.stateRoot, "machine", "operations", `${result.operationId}.json`);
+    const operation = LogoutOperationSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+    return await database.logout.settlePendingLogout(machine, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
+  } finally {
+    session.close();
+  }
+}
+
+it.each(["shutdown", "logout"])("keeps both screenshot names when an older profile replaces the database before %s repair", async scenario => {
+  const pair = await abandonedScreenshot();
+  const { path, workspace } = pair.f;
+  const files = ["", "-wal", "-shm"].map(suffix => ({
+    current: path + suffix, older: join(workspace, "older.db" + suffix), saved: join(workspace, "saved.db" + suffix),
+  }));
+  let stopped: Awaited<ReturnType<typeof settleScreenshotLogout>> | undefined;
+  try {
+    for (const file of files) if (fs.existsSync(file.current)) fs.copyFileSync(file.current, file.older);
+    const page = OcrPageInputSchema.parse({ ...sourceFixture(1).inputs[0], image: pair.ref });
+    pair.context.database.authority.ocrExtractions.insert(donePage(page).output);
+    if (scenario === "logout") stopped = await settleScreenshotLogout(pair);
+    for (const file of files) {
+      if (fs.existsSync(file.current)) fs.renameSync(file.current, file.saved);
+      if (fs.existsSync(file.older)) fs.renameSync(file.older, file.current);
+    }
+    const repair = stopped === undefined ? pair.inventory.prepareShutdown() : stopped.admission.stopped.reclaimBeforeInventory();
+    await assert.rejects(repair, /source-changed/u);
+    assert.equal(lstatSync(pair.stage).nlink, 2);
+    assert.equal(lstatSync(pair.final).ino, lstatSync(pair.stage).ino);
+  } finally {
+    for (const file of files) {
+      if (fs.existsSync(file.saved)) fs.renameSync(file.saved, file.current);
+    }
+    stopped?.dispose();
     await pair.close();
   }
 });
