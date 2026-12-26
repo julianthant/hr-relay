@@ -120,8 +120,9 @@ it("shows only hidden decisions on arrival and day change and opens them without
   await act(async () => {
     const url = new URL(location.href);
     url.searchParams.set("day", previous.day);
-    window.history.pushState(null, "", url);
-    window.dispatchEvent(new PopStateEvent("popstate"));
+    const state = { hrDashboardRouteCursor: 1 };
+    window.history.pushState(state, "", url);
+    window.dispatchEvent(new PopStateEvent("popstate", { state }));
   });
   await vi.waitFor(() => assert.equal(hidden()?.textContent, "2 need you"));
   await act(async () => hidden()?.click());
