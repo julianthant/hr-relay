@@ -39,7 +39,7 @@ async function fixture(record: boolean | readonly number[], partial = false, sav
   const sample = submittedPage(sourceFixture(1).inputs[0], "Example, Alex").record;
   assert.ok(sample);
   const context = await prepareReview(world, {
-    parent, subscriptionModel: CHATGPT_OCR_MODEL, ocrProviderAvailable: () => true, ...(partial ? { failSubscriptionPageOnce: 2 } : {}),
+    parent, subscriptionModel: CHATGPT_OCR_MODEL, ocrProviderAvailable: () => true, ...(partial ? { disconnectSubscriptionPageOnce: 2 } : {}),
     ...(savedRoster ? { rosterSheets: "agreeing" } : {}),
     ...(onSpan === undefined ? {} : { onSpan }),
     ...(typeof record === "boolean" ? {} : { recordPages: record }),
@@ -308,7 +308,7 @@ async function failedBlankSibling() {
   const { extraction } = OcrPageReadingSchema.parse(original.result.value);
   assert.equal(extraction.pageKind, "blank");
   assert.equal(extraction.record, null);
-  assert.equal(ocrCalls(), 2);
+  assert.equal(ocrCalls(), 1);
   assert.equal(ocrChildRetryAvailable(authority, canonical.lifecycle, failedPage, resolve), false);
   return { context, signal, failed, child, blank, failedPage, original };
 }
@@ -440,7 +440,7 @@ it("retries the public Standalone OCR run when the successful page was blank and
   assert.deepEqual(authority.runResults.get(blank.envelope.runId), original);
   assert.deepEqual(authority.ocrReviews.snapshots(recovered.envelope.runId), []);
   correctWithoutApproval(context, finished);
-  assert.equal(ocrCalls(), 3, "Retry must read the failed page once and retain the successful blank reading");
+  assert.equal(ocrCalls(), 2, "Retry must read the failed page once and retain the successful blank reading");
 });
 it("standalone-ocr/page-recovery — retains successful pages and refreshes Records only from the current failed page replacement", async () => {
   const context = await fixture(true, true);
@@ -479,7 +479,7 @@ it("standalone-ocr/page-recovery — retains successful pages and refreshes Reco
   assert.equal(current.revision, original.revision + 1);
   assert.deepEqual(current.seed.review.accounting.outcomes[0], original.seed.review.accounting.outcomes[0]);
   assert.deepEqual(current.seed.review.pages.map(page => page.disposition), ["record", "record"]);
-  assert.equal(ocrCalls(), 3);
+  assert.equal(ocrCalls(), 2);
   assert.deepEqual(authority.ocrReviews.snapshots(child.envelope.runId), []);
   const refreshed = authority.runs.get(child.envelope.runId);
   assert.ok(refreshed?.lifecycle.state === "terminal" && refreshed.lifecycle.outcome === "done");

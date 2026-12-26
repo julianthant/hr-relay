@@ -28,10 +28,12 @@ import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
 
-async function fixture(options: { partial?: boolean; subscriptionModel?: string; onSubscriptionRead?: () => void } = {}) {
+async function fixture(options: { matchingFailure?: boolean; partial?: boolean; subscriptionModel?: string; onSubscriptionRead?: () => void } = {}) {
   const parent = workflowModuleOf("standalone-ocr");
   const context = await prepareReview(world, { parent, ocrProviderAvailable: () => true,
-    failSubscriptionPageOnce: options.partial ? 2 : 1, subscriptionModel: options.subscriptionModel ?? CHATGPT_OCR_MODEL,
+    ...(options.matchingFailure ? { failSubscriptionPageOnce: options.partial ? 2 : 1 }
+      : options.onSubscriptionRead === undefined ? { disconnectSubscriptionPageOnce: options.partial ? 2 : 1 } : {}),
+    subscriptionModel: options.subscriptionModel ?? CHATGPT_OCR_MODEL,
     ...(options.onSubscriptionRead === undefined ? {} : { onSubscriptionRead: options.onSubscriptionRead }) });
   const { canonical, sources, artifacts, rendered } = context;
   const upload = await sources.upload({ actorId: LOCAL_OPERATOR_ACTOR_ID, fileName: "sample.pdf",
@@ -155,6 +157,17 @@ function refusesUnconfirmed(f: Fixture) {
   assert.equal(f.ocrCalls(), 1);
 }
 
+it("refuses identical disconnected prose returned after the adapter received the page", async () => {
+  const f = await fixture({ matchingFailure: true });
+  await settleSource(f, "failed");
+  const [page] = f.database.authority.runs.listByWorkflow("ocr-page");
+  assert.ok(page?.lifecycle.state === "terminal" && page.lifecycle.failureId);
+  const failure = f.database.authority.failures.get(page.lifecycle.failureId);
+  assert.ok(failure && failure.code === "PROVIDER_UNAVAILABLE");
+  assert.match(failure.summary, /OCR provider not connected$/u);
+  refusesUnconfirmed(f);
+});
+
 it("refuses Retry after a provider invocation loses its response", async () => {
   const f = await fixture({ onSubscriptionRead: () => { throw new Error("Synthetic lost response"); } });
   await settleSource(f, "failed");
@@ -221,24 +234,24 @@ it("rejects Retry after the PDF payload changes under identical upload metadata"
   const { artifact } = f.upload;
   const stored = f.database.authority.ocrReviews.source(artifact.id);
   assert.ok(stored);
-  assert.equal(f.ocrCalls(), 2);
+  assert.equal(f.ocrCalls(), 1);
   writeFileSync(join(f.admission.artifactRoot, `${artifact.sha256}.artifact`),
     JSON.stringify({ ref: artifact, payloadBase64: Buffer.alloc(artifact.bytes, 65).toString("base64") }));
   assert.partialDeepStrictEqual(f.canonical.kernel.execute(command(f, source, "retry")),
     { state: "rejected", code: "invalid-state", message: "Could not verify the original PDF" });
   assert.deepEqual(f.database.authority.ocrReviews.source(artifact.id), stored);
   assert.deepEqual(attempts(f), [source]);
-  assert.equal(f.ocrCalls(), 2);
+  assert.equal(f.ocrCalls(), 1);
 });
 
 it("refuses an otherwise intact reading from a different worker model", async () => {
   const f = await fixture({ partial: true, subscriptionModel: "previous-test-model" });
   const source = await settleSource(f, "failed");
-  assert.equal(f.ocrCalls(), 2);
+  assert.equal(f.ocrCalls(), 1);
   assert.partialDeepStrictEqual(f.canonical.kernel.execute(command(f, source, "retry")),
     { state: "rejected", code: "invalid-state", message: "Page 1 has no confirmed reading · Rerun" });
   assert.deepEqual(attempts(f), [source]);
-  assert.equal(f.ocrCalls(), 2);
+  assert.equal(f.ocrCalls(), 1);
 });
 
 it.each(["provenance", "origins", "observed time"] as const)("rejects damaged extract %s with unchanged output and publication", async damage => {
@@ -256,5 +269,5 @@ it.each(["provenance", "origins", "observed time"] as const)("rejects damaged ex
       }) } };
   assert.partialDeepStrictEqual(standaloneOcrRetryRefusal(damaged, source, f.resolve),
     { reason: "illegal-transition", message: "Page 1 has no confirmed reading · Rerun" });
-  assert.equal(f.ocrCalls(), 2);
+  assert.equal(f.ocrCalls(), 1);
 });

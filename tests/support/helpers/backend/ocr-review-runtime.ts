@@ -1,3 +1,4 @@
+import { OcrPageWorkflowInputSchema } from "../../../../src/models/workflows/ocr-page/input.js";
 import { createRunWorkbookService } from "../../../../src/backend/runs/workbooks.js";
 import { createWorkbookLibraryAdapter } from "../../../../src/backend/processing/providers/workbook-library-adapter.js";
 import { ocrModule } from "../registered-workflows.js";
@@ -64,6 +65,7 @@ export type ReviewOptions = Readonly<{ actorId?: string; onbaseFiling?: "file" |
   failManualPageOnce?: number; earlierWriteIntentId?: string; stopAfterPageFailure?: boolean; ocrProviderAvailable?: () => boolean;
   subscriptionAnswers?: NonNullable<SubmittedExtraction["record"]>["answers"] | undefined;
   failSubscriptionPageOnce?: number;
+  disconnectSubscriptionPageOnce?: number;
   subscriptionModel?: string;
   onSubscriptionRead?: () => void;
   signerLookup?: Readonly<{ firstNames: readonly string[]; failOnce?: string }>;
@@ -223,13 +225,22 @@ function reviewProvider({ clock, options }: OpenReview) {
     return ProviderAdapterOutcomeSchema.parse({ response: { state: "produced", value: { schemaHash: OCR_EXTRACTION_RESPONSE_HASH, value } },
       evidence: { summary: "Synthetic blank page", capturedAt: value.readAt } });
   } };
-  return { provider, ocrCalls: () => ocrCalls };
+  let disconnected = false;
+  function adapter(run: RunRecord) {
+    if (!disconnected && options.disconnectSubscriptionPageOnce !== undefined && run.envelope.workflow === "ocr-page"
+      && OcrPageWorkflowInputSchema.parse(run.input.parsed.value).page.sourcePage === options.disconnectSubscriptionPageOnce) {
+      disconnected = true;
+      return {};
+    }
+    return { "ocr.extract": provider };
+  }
+  return { adapter, ocrCalls: () => ocrCalls };
 }
 
 export async function prepareReview(world: World, options: ReviewOptions) {
   const opened = await openReview(world, options);
   const { root, ocrRoot, coordinator, member, harness, database, path, clock } = opened;
-  const { provider, ocrCalls } = reviewProvider(opened);
+  const { adapter, ocrCalls } = reviewProvider(opened);
   const storage = await reviewStorage(opened);
   const { workbooks, runWorkbooks, admission, artifacts, artifactReader } = storage;
   const resolve = (id: string) => id === root.descriptor.id ? root.descriptor : id === "ocr" ? ocrRoot.descriptor
@@ -248,7 +259,7 @@ export async function prepareReview(world: World, options: ReviewOptions) {
       resources: (reader, run) => { const claim = runClaim(run); assert.ok(claim); const descriptor = resolve(run.envelope.workflow); assert.ok(descriptor);
       const needsPlanEvidence = notes !== undefined && descriptorRuntimeNodes(descriptor).some(node => node.kind === "transaction");
       return { ...(!needsPlanEvidence ? {} : { taskNotes: notes }), providers: { configSnapshots: database.authority.configSnapshots,
-      idFactory: { next: () => randomUUID() }, adapters: { "ocr.extract": provider, ...(options.checks === undefined ? {} : { "workbooks.library": createWorkbookLibraryAdapter({ repository: database.authority.workbooks, runId: run.envelope.runId, clock,
+      idFactory: { next: () => randomUUID() }, adapters: { ...adapter(run), ...(options.checks === undefined ? {} : { "workbooks.library": createWorkbookLibraryAdapter({ repository: database.authority.workbooks, runId: run.envelope.runId, clock,
         references: { runId: run.envelope.runId, write: () => { throw new Error("the reference check must not write a reference"); }, readFields: command => runWorkbooks.readReferenceFields(run, command) } }) }),
         "ocr.approved-snapshot": createOcrApprovedSnapshotAdapter({clock,
         reader: options.approvedReader === undefined
