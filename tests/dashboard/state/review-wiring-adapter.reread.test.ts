@@ -63,6 +63,10 @@ it("keeps the shown review and an unconfirmed edit on Check result after a faile
   assert.ok(button(host, "Check result"));
   assert.equal(nameInput(host)?.value, "Retained Edit");
   assert.equal(nameInput(host)?.disabled, true);
+  assert.equal(host.querySelectorAll('[aria-label="Record selection"] [role="checkbox"]').length, 0);
+  assert.equal(host.querySelectorAll('[aria-haspopup="listbox"]').length, 0);
+  assert.match(host.textContent ?? "", /Record 1 · Selected/u);
+  assert.equal(host.querySelector<HTMLElement>('[data-ocr-review-heading][role="heading"]')?.tabIndex, 0);
   const before = reads.count;
   reads.failing = false;
   await act(async () => button(host, "Check result").click());

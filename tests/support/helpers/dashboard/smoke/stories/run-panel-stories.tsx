@@ -223,11 +223,10 @@ const reviewStory = (title: string, cards: RecordReviewProps["cards"],
   function ReviewExample() {
     const [feedback, setFeedback] = useState(notice);
     const recover = () => setFeedback(undefined);
-    const held = Boolean(feedback && !check);
     const shown = notice && !feedback && !check ? REVIEW_CARDS["employee-address"] : cards;
     return <StoryFrame><ReviewDialog open onOpenChange={noop} subject="Emergency Contact">
       <ReviewNotice state={stale && feedback ? "failed" : "loaded"} feedback={feedback} {...(check ? { check: recover } : { reload: recover })} />
-      <RecordReview runId="run-1" subject="Alex Morgan" cards={shown.map(card => ({ ...card, selectionHeld: held }))} readOnly={settled}
+      <RecordReview runId="run-1" subject="Alex Morgan" cards={shown.map(card => ({ ...card, selectionHeld: Boolean(feedback) }))} readOnly={settled}
         discarded={false} disabled={Boolean(check && feedback)} actionsDisabled={Boolean(feedback)}
         approval={{ selectedCount: shown.filter(card => card.approvalError === undefined).length, error: approvalError }}
         actions={{ onEditField: noop, onCommit: noop, onChange: noop, ...(!settled && { onApprove: noop, onDiscard: noop }) }} />
