@@ -10,7 +10,6 @@ import { createDashboardClient, type DashboardClient } from '../../../../../src/
 import { DashboardAccessContext } from '../../../../../src/dashboard/state/client-context-model.js';
 import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
 import { disposeHttpRouteHarness, harness } from '../../../../support/helpers/backend/http-route-harness.js';
-
 const wiring = vi.hoisted(() => ({ live: false, adapter: {} as Record<string, ReturnType<typeof vi.fn>>,
   catalog: [] as unknown[], loading: false, error: undefined as string | undefined, pending: [] as string[],
   draft: undefined as { document: EditableWorkbook; opened?: { workbook: EditableWorkbook }; phase?: 'saved' } | undefined,
@@ -30,7 +29,6 @@ vi.mock('../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js', asyn
 });
 vi.mock('../../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-import-client.js', () => ({ importSpreadsheetInWorker: () => wiring.read() }));
 const { SheetsV2 } = await import('../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js');
-
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 let root: Root | undefined;
 let host: HTMLElement;
@@ -51,7 +49,6 @@ const render = (client?: DashboardClient, access: 'installed' | 'sample' | 'unav
   root?.render(client ? createElement(DashboardClientProvider, { client, children: page }) : page);
 });
 const click = (element: Element | null | undefined) => { assert.ok(element); return act(async () => { (element as HTMLElement).click(); }); };
-
 it('keeps the toolbar in place while the list is first read, with hidden placeholders and no guessed spreadsheet', async () => {
   wiring.loading = true; await render();
   const frame = host.querySelector('[role="status"][aria-busy="true"][aria-label="Loading spreadsheets"]');
@@ -62,7 +59,6 @@ it('keeps the toolbar in place while the list is first read, with hidden placeho
   assert.ok(button('Import'));
   assert.equal(host.querySelector('li[data-sheet]') === null, true);
 });
-
 it('shows an opening sheet\'s heading at once and a loading frame only where its grid will be', async () => {
   await render();
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
@@ -75,7 +71,6 @@ it('shows an opening sheet\'s heading at once and a loading frame only where its
   assert.ok(frame.querySelector('.ds-toolbar-row [data-slot="skeleton"]'), 'the search keeps its place');
   assert.ok(frame.querySelector('.sv2-card [data-slot="skeleton"]'));
 });
-
 it('keeps the opened sheet\'s heading mounted, focus included, when its workbook arrives', async () => {
   await render();
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
@@ -91,7 +86,6 @@ it('keeps the opened sheet\'s heading mounted, focus included, when its workbook
   assert.equal(host.querySelector('button[aria-label="Unpin Roster.xlsx"]') === pin, true, 'the same heading node');
   assert.equal(document.activeElement === pin, true);
 });
-
 const pick = async (name: string) => {
   const input = host.querySelector<HTMLInputElement>('input[type="file"]');
   assert.ok(input);
@@ -317,7 +311,7 @@ it('saves the prepared workbook and tags with one Add to library write and repla
   const request = WorkbookLocalImportRequestSchema.parse(writes[0].body);
   assert.ok(request.importId);
   assert.deepEqual(request.tags, ['Quarterly']);
-  await vi.waitFor(() => assert.match(document.body.textContent ?? '', /Not confirmed yet, choose Add to library to check August/u));
+  await vi.waitFor(() => assert.match(document.body.textContent ?? '', /Choose Add to library to check the save/u));
   const [saved] = await client.workbookCatalog();
   assert.ok(saved);
   assert.deepEqual(saved.state.tags, ['Quarterly']);
@@ -331,7 +325,7 @@ it('saves the prepared workbook and tags with one Add to library write and repla
   assert.deepEqual(writes[1], writes[0]);
   assert.deepEqual((await client.workbookCatalog()).map(entry => [entry.libraryId, entry.state.tags]), [[saved.libraryId, ['Quarterly']]]);
   await vi.waitFor(() => assert.match(host.querySelector('li[aria-label="August"]')?.textContent ?? '', /Quarterly/u));
-  await vi.waitFor(() => assert.match(document.body.textContent ?? '', /Added August/u));
+  await vi.waitFor(() => assert.equal(document.querySelector('[data-slot="toast-title"]')?.textContent, 'Spreadsheet imported'));
 });
 
 it('opens a picked file as a draft page whose grid waits for the read, with Add to library off until then', async () => {
@@ -518,7 +512,8 @@ it('locks Discard while Add saves, and adds the next file as itself after an unc
   assert.equal(button('Discard')?.disabled, true, 'a discarded draft cannot still join the library');
   assert.equal(button('Spreadsheets')?.disabled, true, 'nor leave through the Spreadsheets link');
   await act(async () => { release({ state: 'uncertain', message: 'lost' }); });
-  assert.match(document.body.textContent ?? '', /Not confirmed yet, choose Add to library to check A/u);
+  assert.match(document.body.textContent ?? '', /Choose Add to library to check the save/u);
+  assert.ok(document.querySelector('[data-slot="toast-title"]') === null);
   await click(button('Discard'));
   assert.equal(wiring.adapter.refreshCatalog.mock.calls.length, 1);
   await pick('B.csv');
@@ -526,8 +521,7 @@ it('locks Discard while Add saves, and adds the next file as itself after an unc
   await act(async () => { release({ state: 'confirmed' }); });
   assert.deepEqual(wiring.adapter.importLocal.mock.calls.map(([, document]) => (document as EditableWorkbook).name), ['A', 'B']);
   assert.notEqual(wiring.adapter.importLocal.mock.calls[0][0], wiring.adapter.importLocal.mock.calls[1][0]);
-  assert.match(document.body.textContent ?? '', /Added B/u);
-  assert.doesNotMatch(document.body.textContent ?? '', /Added A/u);
+  assert.equal(document.querySelector('[data-slot="toast-title"]')?.textContent, 'Spreadsheet imported');
 });
 
 it('retains an unconfirmed import when reopened and adds the next file after Discard', async () => {
@@ -544,7 +538,7 @@ it('retains an unconfirmed import when reopened and adds the next file after Dis
   await pick('B.csv');
   await click(button('Add to library'));
   assert.deepEqual(wiring.adapter.importLocal.mock.calls.map(([, document]) => (document as EditableWorkbook).name), ['A', 'B']);
-  assert.match(document.body.textContent ?? '', /Added B/u);
+  assert.equal(document.querySelector('[data-slot="toast-title"]')?.textContent, 'Spreadsheet imported');
 });
 
 it('shows a failure notice with one Retry button when the list cannot be read', async () => {
@@ -556,12 +550,20 @@ it('shows a failure notice with one Retry button when the list cannot be read', 
   assert.equal(wiring.adapter.refreshCatalog.mock.calls.length, 1);
 });
 
-it('titles a failed sync as a sync', async () => {
-  wiring.adapter.changeLibrary = vi.fn(async () => ({ state: 'refused', code: 'WORKBOOK_STORAGE_FAILED', message: 'No' }));
+it.each([
+  [undefined, 'Could not sync the spreadsheet'], ['WORKBOOK_STORAGE_FAILED', 'Could not sync the spreadsheet'],
+  ['WORKBOOK_SYNC_IMPORT_FAILED', 'Choose a supported workbook'], ['WORKBOOK_METADATA_UNSUPPORTED', 'Save as plain values, then sync'],
+  ['WORKBOOK_VERSION_CONFLICT', 'Workbook changed, sync again'], ['WORKBOOK_SYNC_LAYOUT_CHANGED', 'Restore the columns, then sync'],
+  ['WORKBOOK_SYNC_CONTEXT_CHANGED', 'Settings changed, sync again'], ['WORKBOOK_SYNC_LINK_REQUIRED', 'Choose a direct workbook link'],
+  ['WORKBOOK_SYNC_NOT_APPLIED', 'Changes not applied, sync again'], ['SHAREPOINT_SIGN_IN_FAILED', 'Sign in to SharePoint, then sync'],
+  ['SHAREPOINT_LINK_UNSUPPORTED', 'Choose a direct workbook link'], ['SHAREPOINT_DOWNLOAD_FAILED', 'Download failed, sync again'],
+  ['SHAREPOINT_DOWNLOAD_TOO_LARGE', 'The workbook is too large'],
+])('shows the name-free sync remedy for %s', async (code, sentence) => {
+  wiring.adapter.changeLibrary = vi.fn(async () => ({ state: 'refused', code, message: 'No' }));
   await render();
   await click(host.querySelector('button[aria-label="Actions for Roster.xlsx"]'));
   await click([...document.body.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.trim() === 'Sync now'));
-  assert.match(document.body.textContent ?? '', /Could not sync Roster\.xlsx/);
+  assert.equal(document.querySelector('[data-slot="toast-title"]')?.textContent, sentence);
   assert.doesNotMatch(document.body.textContent ?? '', /Could not save the change/);
 });
 

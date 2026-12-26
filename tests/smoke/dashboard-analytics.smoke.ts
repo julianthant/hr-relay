@@ -1,4 +1,3 @@
-/** Analytics smoke: focus after navigation draws no ring, and frames of the drilldown and of a run that cannot load. */
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
@@ -33,14 +32,13 @@ for (const viewport of DESKTOP_VIEWPORTS) {
   });
 }
 
-// On the real backend this drilldown read a stale report snapshot (409) in CI, so its frames stay on the hand-built world.
 for (const viewport of DESKTOP_VIEWPORTS) {
   test.describe(`analytics drilldown at ${String(viewport.width)}x${String(viewport.height)}`, () => {
     test.use({ viewport, scenario: "live-lifecycle" });
 
     test("frames: the drilldown and a run that cannot load", async ({ dashboard, failures, page }) => {
       failures.allow(SEEDED_PREFERENCE_WRITE, "the seeded backend cannot save the chosen workflow");
-      failures.allow(/^http 500: GET .*\/reports\/activity\/population\/selected/, "the run detail read is refused to show the failure frame");
+      failures.allow(/^http 500: POST .*\/reports\/activity\/population\/selected/, "the run detail read is refused to show the failure frame");
       failures.allow(/^console: Failed to load resource/, "the refused run detail read");
       mkdirSync(FRAMES, { recursive: true });
       await dashboard.open();
@@ -51,7 +49,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
       await expect(list.getByRole("table")).toBeVisible();
       await page.screenshot({ path: join(FRAMES, `drilldown-${String(viewport.width)}.png`), animations: "disabled" });
       await page.route("**/reports/activity/population/selected*", route => {
-        if (decodeURIComponent(route.request().url()).includes('"run"')) return route.fulfill({ status: 500, contentType: "application/json", body: "{}" });
+        if (route.request().postData()?.includes('"run"')) return route.fulfill({ status: 500, contentType: "application/json", body: "{}" });
         return route.continue();
       });
       await list.getByRole("link", { name: /^Open logs for/ }).first().click();

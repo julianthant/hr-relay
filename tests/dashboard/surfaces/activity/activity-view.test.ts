@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, it, vi } from 'vitest';
+import { ViewNavigationContext, type ViewRoute } from "../../../../src/dashboard/app/navigation/view-route-model.js";
 import { ActivityReport } from '../../../../src/dashboard/surfaces/activity/activity.js';
 import { ActivityView } from '../../../../src/dashboard/surfaces/activity/activity-view.js';
 import { activityRangeValue, type ActivityDateRange } from '../../../../src/dashboard/surfaces/activity/activity-model.js';
@@ -113,6 +114,7 @@ it('draws the Runs chart and the Workflows table', async () => {
   await render(withAssistant([1], [1]));
   assert(figure('Runs') > 0);
   assert(document.querySelector('figure[aria-label="Runs per day"]'));
+  assert(document.querySelector('[role="grid"][aria-label="Runs per day"] [role="row"] [role="gridcell"][tabindex="0"]'));
   assert(document.querySelector('table[aria-label="Workflows"]'));
 });
 
@@ -149,11 +151,12 @@ it('heads Analytics with its title alone and shows Needs attention in amber', as
   assert.equal(attention.querySelector('[role="img"]')?.getAttribute('aria-label'), dsStatusAccessibleName('parked'));
 });
 
-it('a bad range keeps the period control and never echoes the raw value', async () => {
+it.each(['not-a-range', '2026-09-20..2026-09-21..not-a-range'])('a bad range %s keeps the period control and never echoes the raw value', async range => {
   await render();
-  await act(async () => root?.render(createElement(ActivityReport, { useReport: useActivitySampleReport, today: ACTIVITY_SAMPLE_TODAY, range: 'not-a-range', onRange() {} })));
+  await act(async () => root?.render(createElement(ActivityReport, { useReport: useActivitySampleReport, today: ACTIVITY_SAMPLE_TODAY, range, onRange() {} })));
   assert.doesNotMatch(document.body.textContent, /not-a-range/);
-  assert.match(document.body.textContent, /Choose a valid date range\./);
+  assert.equal(document.querySelector('[role="status"]')?.textContent, 'Choose both dates');
+  assert.doesNotMatch(document.body.textContent, /Choose a valid date range/u);
   assert(document.querySelector('button[aria-label="Custom date Dates"]'));
 });
 
@@ -273,4 +276,35 @@ it("keeps the Runs heading available on keyboard retry and leaves subsequent foc
   assert.equal(document.activeElement === outside, true);
   assert.equal(host.querySelector('[aria-label="Analytics runs"] h2') === heading, true);
   assert.ok(host.querySelector('[aria-label="Search runs"]'));
+});
+
+it("keeps typed search out of navigation and restores it on Back from Logs", async () => {
+  await render();
+  const update = vi.fn<(patch: Partial<ViewRoute>) => void>();
+  const list = { metric: "completed", page: 0 } as const;
+  const show = (activityBrowse: ViewRoute["activityBrowse"]) => act(async () => {
+    const value = { view: { activityBrowse }, start: false, setStart() {}, update };
+    root?.render(createElement(ViewNavigationContext.Provider, { value }, createElement(ActivityReport, {
+      useReport: useActivitySampleReport, today: ACTIVITY_SAMPLE_TODAY, range: activityRangeValue(ACTIVITY_SAMPLE_RANGE), onRange() {},
+    })));
+  });
+  await show(list);
+  const search = () => document.querySelector<HTMLInputElement>('input[aria-label="Search runs"]');
+  const input = search();
+  assert.ok(input);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "Jordan");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  assert.equal(search()?.value, "Jordan");
+  const link = document.querySelector<HTMLAnchorElement>('a[aria-label^="Open logs for Jordan"]');
+  assert.ok(link);
+  await act(async () => link.click());
+  const logs = update.mock.lastCall?.[0].activityBrowse;
+  assert.ok(logs?.run);
+  assert.doesNotMatch(JSON.stringify(update.mock.calls), /Jordan|query/u);
+  await show(logs);
+  assert.ok(search() === null);
+  await show(list);
+  assert.equal(search()?.value, "Jordan");
 });
