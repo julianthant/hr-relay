@@ -179,10 +179,12 @@ export function queueMemberPresentation(line: QueueMemberLine, selectedRunId?: s
   return line.kind === "record" ? recordPresentation(line, workflowLabel, run) : runPresentation(line, selectedRunId, workflowLabel);
 }
 
-export function queueMemberRollup(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): OperationSurfaceWire["memberRollup"] & { cancelled?: number; interrupted?: number } {
+export function queueMemberRollup(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf):
+  OperationSurfaceWire["memberRollup"] & { cancelled?: number; interrupted?: number; partial?: boolean } {
   const statuses = queueMemberLines(surface, members, membersOf).map(memberLineStatus);
   if (!("kind" in surface) && surface.recordMembers === undefined && statuses.length !== surface.memberRollup.total) return surface.memberRollup;
   return { total: statuses.length, terminal: statuses.filter(status => isTerminalQueueStatus(status)).length,
+    partial: statuses.includes("partial"),
     failed: statuses.filter(status => status === "failed").length,
     interrupted: statuses.filter(status => status === "interrupted").length,
     cancelled: statuses.filter(status => status === "cancelled").length };

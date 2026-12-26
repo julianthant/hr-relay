@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { act, createElement, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { TooltipProvider } from "@radix-ui/react-tooltip";
-import { afterEach, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { RailSearch } from "../../../../../src/dashboard/surfaces/shell/search/navbar-view.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -37,11 +37,27 @@ it("puts the filter tabs after the results, gives workflows their rail icon and 
   const actions: string[] = [];
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(RailSearch, { data: { today: "2026-08-03", counts: {}, results: [] }, workflows: [{ id: "separations", label: "Separations", icon: "UserMinus" }], startKey: "R", onAction: action => actions.push(action), onWorkflow: () => {}, onResult: () => {} }))));
+  const search = createElement(RailSearch, {
+    data: { today: "2026-08-03", counts: {}, results: [] }, workflows: [{ id: "separations", label: "Separations", icon: "UserMinus" }], startKey: "R",
+    onAction: (action, _key, close) => {
+      actions.push(action);
+      close?.();
+    },
+    onWorkflow: () => {}, onResult: () => {},
+  });
+  await act(async () => root?.render(createElement(TooltipProvider, null, search)));
   await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Search"]')!.click());
   const palette = document.querySelector(".search-palette")!;
-  const order = [...palette.querySelector("[cmdk-root]")!.children].filter(child => !child.hasAttribute("cmdk-label")).map(child => child.querySelector("[cmdk-input]") ? "input" : child.classList.contains("search-palette-chips") ? "tabs" : "list");
-  assert.deepEqual(order, ["input", "list", "tabs"]);
+  const order = [...palette.querySelector("[cmdk-root]")!.children].filter(child => !child.hasAttribute("cmdk-label")).map(child => {
+    if (child.querySelector("[cmdk-input]")) return "input";
+    if (child.matches(".search-palette-feedback")) return "feedback";
+    if (child.matches('[role="listbox"]')) return "list";
+    if (child.matches(".search-palette-chips")) return "tabs";
+    return "unknown";
+  });
+  assert.deepEqual(order, ["input", "feedback", "list", "tabs"]);
+  assert.equal(palette.querySelectorAll('[role="listbox"]').length, 1);
+  assert.equal(palette.querySelector(".search-palette-feedback")?.textContent, "");
   const rows = [...palette.querySelectorAll(".search-palette-row")];
   assert.deepEqual(rows.slice(0, 6).map(row => row.textContent), ["Start a runR", "Spreadsheets", "Records", "Explorer", "Analytics", "Settings"]);
   assert.equal(palette.querySelector(".search-palette-key") === null, true);
@@ -53,6 +69,22 @@ it("puts the filter tabs after the results, gives workflows their rail icon and 
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Search"]')!.click());
   }
   assert.deepEqual(actions, ["spreadsheets", "records", "explorer", "analytics"]);
+});
+
+it("opens the selected spreadsheet by its library key", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  const onAction = vi.fn((_action: string, _key?: string, close?: () => void) => close?.());
+  const sheets = [{ id: "roster-east", name: "East roster", detail: "July" }];
+  const data = { today: "2026-08-03", counts: {}, results: [], sheets };
+  const search = createElement(RailSearch, { data, workflows: [], onAction, onWorkflow: () => {}, onResult: () => {} });
+  await act(async () => root?.render(createElement(TooltipProvider, null, search)));
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Search"]')!.click());
+  const result = [...document.querySelectorAll<HTMLElement>(".search-palette-row")].find(row => row.textContent === "East rosterJuly");
+  assert.ok(result);
+  await act(async () => result.click());
+  expect(onAction.mock.calls).toStrictEqual([["spreadsheets", "roster-east", expect.any(Function)]]);
+  assert.ok(document.querySelector(".search-palette") === null);
 });
 
 const run = (n: number) => ({ id: `run-${n}`, subject: `Subject ${n}`, workflow: "Person Lookup", day: "2026-08-03", state: "Done", status: "verifiedDone" as const });
@@ -201,11 +233,20 @@ it("only shows pending run reads on filters that include runs", async () => {
 it("reports each failed source without passing off unavailable results as empty", async () => {
   await openSearch({ unavailable: "Search unavailable.", sheetsUnavailable: "Library unavailable." });
   const notices = () => [...document.querySelectorAll('[role="dialog"] [role="status"]')].map(el => el.textContent).join(" ");
-  assert.equal(notices(), "Search unavailable. Library unavailable.");
-  await act(async () => filterButton("Spreadsheets").click());
-  assert.equal(notices(), "Library unavailable.");
-  await act(async () => filterButton("Runs").click());
-  assert.equal(notices(), "Search unavailable.");
+  assert.equal(notices(), "Could not load runs or spreadsheets");
+  const field = document.querySelector('[role="combobox"]');
+  const select = async (label: string) => {
+    const button = filterButton(label);
+    await act(async () => {
+      button.focus();
+      button.click();
+    });
+    assert.ok(document.activeElement === field);
+  };
+  await select("Spreadsheets");
+  assert.equal(notices(), "Could not load spreadsheets");
+  await select("Runs");
+  assert.equal(notices(), "Could not load runs");
   await act(async () => filterButton("Workflows").click());
   assert.equal(notices(), "No matches");
 });

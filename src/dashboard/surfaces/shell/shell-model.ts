@@ -9,7 +9,7 @@ WorkflowCountWireSchema
 import { usePersonPreferences } from "../../lib/person-preferences.js";
 import { NEEDS_YOU_STATUSES, type QueueStatus } from "../shared/status/status-model.js";
 
-export type WorkflowCountWire = z.infer<typeof WorkflowCountWireSchema>;
+export type WorkflowCountWire = Omit<z.infer<typeof WorkflowCountWireSchema>, "workflowId"> & { workflowId: string };
 
 export type StatusCountWire = z.infer<typeof StatusCountWireSchema>;
 
@@ -53,17 +53,8 @@ export function statusCount(counts: readonly StatusCountWire[], status: QueueSta
 export function workflowStatusCounts(
   counts: readonly WorkflowCountWire[],
   workflowId: string,
-  additionalWorkflows?: ReadonlySet<string>,
 ): readonly StatusCountWire[] {
-  if (additionalWorkflows === undefined || additionalWorkflows.size === 0) {
-    return counts.find((entry) => entry.workflowId === workflowId)?.statusCounts ?? [];
-  }
-  const totals = new Map<StatusCountWire["status"], number>();
-  for (const entry of counts) {
-    if (entry.workflowId !== workflowId && !additionalWorkflows.has(entry.workflowId)) continue;
-    for (const { status, count } of entry.statusCounts) totals.set(status, (totals.get(status) ?? 0) + count);
-  }
-  return [...totals].map(([status, count]) => ({ status, count }));
+  return counts.find(entry => entry.workflowId === workflowId)?.statusCounts ?? [];
 }
 
 export function activeCount(counts: readonly StatusCountWire[]): number {

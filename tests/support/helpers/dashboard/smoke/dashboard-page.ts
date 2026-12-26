@@ -78,6 +78,8 @@ export class DashboardPage extends DashboardToasts {
   }
 
   async openWorkflow(label: string): Promise<void> {
+    const expand = this.page.getByRole("button", { name: "Expand sidebar" });
+    if (await expand.isVisible()) await expand.click();
     await this.workflows.getByRole("button", { name: label, exact: true }).click();
     await expect(this.pageHeading(`${label} queue`)).toBeVisible();
   }
