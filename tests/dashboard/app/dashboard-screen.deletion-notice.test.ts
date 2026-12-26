@@ -15,7 +15,7 @@ Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} di
 afterEach(() => { window.history.replaceState(null, "", "/"); });
 
 const noticeId = "00000000-0000-4000-8000-000000000003";
-const sentence = "Could not delete account · disk full", detail = "· Sign back in to Assistant · ChatGPT may still list Relay";
+const sentence = "Could not delete account · disk full", detail = "· Reconnect Assistant · ChatGPT may still list Relay";
 
 async function mount(dismiss: () => Response) {
   const { app } = createFixtureBff(), dismissals: unknown[] = [];

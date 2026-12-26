@@ -11,7 +11,7 @@ const ASSISTANT: Record<PublicAccountDeletionNotice["assistant"], string | undef
   "not-needed": undefined,
   local: "· Sign back in to Assistant",
   confirmed: "· Sign back in to Assistant",
-  unconfirmed: "· Sign back in to Assistant · ChatGPT may still list Relay",
+  unconfirmed: "· Reconnect Assistant · ChatGPT may still list Relay",
 };
 
 export function deletionNoticeText({ reason, assistant }: PublicAccountDeletionNotice): Readonly<{ sentence: string; detail?: string }> {

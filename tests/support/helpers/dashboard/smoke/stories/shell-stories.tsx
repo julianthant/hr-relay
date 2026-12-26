@@ -189,7 +189,7 @@ const TOGGLE = {
 function searchScene(title: string, data: keyof typeof SEARCH_STORY_DATA, play: NonNullable<Story["play"]>, ready = 'input[aria-label="Search Relay"]'): Story {
   return { title, ready, play, render: () => <StoryFrame>
     <aside className="workspace-rail"><div className="workspace-rail-header"><div className="workspace-rail-actions">
-      <RailSearch data={SEARCH_STORY_DATA[data]} workflows={SEARCH_STORY_WORKFLOWS} startKey="N" onAction={noop} onWorkflow={noop}
+      <RailSearch data={SEARCH_STORY_DATA[data]} workflows={SEARCH_STORY_WORKFLOWS} startKey="N" onAction={(_action, _sheet, close) => close?.()} onWorkflow={noop}
         onResult={(_run, _opened, refuse) => refuse("Could not open this run")} />
     </div></div></aside></StoryFrame> };
 }

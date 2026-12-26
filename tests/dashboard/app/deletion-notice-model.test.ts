@@ -3,7 +3,7 @@ import { it } from "vitest";
 import { deletionNoticeText } from "../../../src/dashboard/app/deletion-notice-model.js";
 
 it.each([
-  ["storage-full", "unconfirmed", { sentence: "Could not delete account · disk full", detail: "· Sign back in to Assistant · ChatGPT may still list Relay" }],
+  ["storage-full", "unconfirmed", { sentence: "Could not delete account · disk full", detail: "· Reconnect Assistant · ChatGPT may still list Relay" }],
   ["file-unavailable", "confirmed", { sentence: "Could not delete account · file unavailable", detail: "· Sign back in to Assistant" }],
   ["work-unfinished", "local", { sentence: "Could not delete account · work unfinished", detail: "· Sign back in to Assistant" }],
   ["check-failed", "not-needed", { sentence: "Could not delete account · check failed" }],
