@@ -196,7 +196,23 @@ async function checkHealthExit(fault: string) {
   const lock = join(store.control, `stopped-store-${current.profileId}.lock`);
   const pin = join(store.control, `stopped-store-${current.profileId}.pin`);
   const original = readFileSync(pin);
+  const hasPendingPin = ["pending", "pending-free"].includes(fault);
   const removed: string[] = [];
+  function disturbWitness() {
+    if (hasPendingPin) {
+      const key = readFileSync(join(store.stateRoot, "machine", "authority-seal-key"));
+      const value = { current, pending: { ...current, publication: randomUUID() } };
+      const mac = createHmac("sha256", key).update("relay:stopped-store:pin:v1\0").update(canonicalJsonStringify(value)).digest("hex");
+      writeFileSync(pin, canonicalJsonStringify({ value, mac }));
+    }
+    if (["missing", "unenrolled"].includes(fault)) {
+      const image = join(store.stateRoot, "machine", `stopped-store-${current.profileId}.json`);
+      for (const path of [pin, image, join(store.control, `stopped-store-${current.profileId}.enrolled`)]) {
+        renameSync(path, path + ".held");
+        removed.push(path);
+      }
+    }
+  }
   const controller = new AbortController();
   const observe = notificationHealth.createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox,
     signal: controller.signal, read: async () => ({ freeBytes: fault === "reply" ? 2 ** 31 : 0, walBytes: 0, failedBackups: [], leaseExpired: false }) });
@@ -223,21 +239,9 @@ async function checkHealthExit(fault: string) {
     expect(write).toHaveBeenCalledOnce();
     expect(f.inbox.list("local-operator")).toEqual([]);
     expect(f.db.authority.notificationHealth.get("disk-space")).toBeUndefined();
-    if (fault === "pending" || fault === "pending-free") {
-      const key = readFileSync(join(store.stateRoot, "machine", "authority-seal-key"));
-      const value = { current, pending: { ...current, publication: randomUUID() } };
-      const mac = createHmac("sha256", key).update("relay:stopped-store:pin:v1\0").update(canonicalJsonStringify(value)).digest("hex");
-      writeFileSync(pin, canonicalJsonStringify({ value, mac }));
-    }
-    if (fault === "missing" || fault === "unenrolled") {
-      const image = join(store.stateRoot, "machine", `stopped-store-${current.profileId}.json`);
-      for (const path of [pin, image, join(store.control, `stopped-store-${current.profileId}.enrolled`)]) {
-        renameSync(path, path + ".held");
-        removed.push(path);
-      }
-    }
+    disturbWitness();
     if (fault !== "repeated") loader.mockRestore();
-    if (fault !== "free" && fault !== "prepared") {
+    if (!["free", "prepared"].includes(fault)) {
       const before = ["pending-free", "unenrolled", "repeated"].includes(fault) ? undefined : readFileSync(lock);
       await expect(observe()).rejects.toThrow("authority-source-closure-unproved");
       await expect(observe()).rejects.toThrow("authority-source-closure-unproved");
@@ -261,7 +265,7 @@ async function checkHealthExit(fault: string) {
     controller.abort();
     if (existsSync(lock)) unlinkSync(lock);
     for (const path of removed) renameSync(path + ".held", path);
-    if (fault === "pending" || fault === "pending-free") writeFileSync(pin, original);
+    if (hasPendingPin) writeFileSync(pin, original);
     await f.close();
   }
 }
