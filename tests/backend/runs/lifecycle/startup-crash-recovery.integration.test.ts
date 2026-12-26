@@ -389,7 +389,30 @@ it.each(["missing rename audit", "duplicate crash owner"] as const)("keeps inter
   assertUnprovedPark(f, evidence, claim.workerId, claimOtherRun(f));
 });
 
-function assertUnprovedPark(f: Fixture, { parked, intent, attempt }: Awaited<ReturnType<typeof earlierCrash>>,
+it("preserves an attempt with a mismatched creation time and continues cleanup", async () => {
+  const f = await world.interruptedFixture();
+  const evidence = await earlierCrash(f);
+  const { currentAttemptId } = evidence.intent;
+  using raw = new DatabaseSync(join(f.root, "state.db"));
+  f.clock.advanceWall(1000);
+  const createdAt = f.clock.now().toISOString();
+  assert.notEqual(createdAt, evidence.attempt.recordedAt);
+  editStoredProof(raw, "write_attempts_immutable", "UPDATE write_attempts SET created_at=? WHERE id=?", [createdAt, currentAttemptId]);
+  const read = () => raw.prepare("SELECT * FROM write_attempts WHERE id=?").get(currentAttemptId);
+  const damaged = read();
+  assert.equal(damaged?.created_at, createdAt);
+  assert.throws(() => f.database.authority.writeAttempts.get(currentAttemptId), /write_attempts-row-created_at-mismatch/u);
+  assertUnprovedStartup(f, evidence, f.recoveryRequest.claim.workerId, claimOtherRun(f));
+  assert.deepEqual(read(), damaged);
+});
+
+function assertUnprovedPark(f: Fixture, evidence: Awaited<ReturnType<typeof earlierCrash>>,
+  workerId: string, other: ReturnType<typeof claimOtherRun>) {
+  assertUnprovedStartup(f, evidence, workerId, other);
+  assert.deepEqual(f.database.authority.writeAttempts.get(evidence.intent.currentAttemptId), evidence.attempt);
+}
+
+function assertUnprovedStartup(f: Fixture, { parked, intent }: Awaited<ReturnType<typeof earlierCrash>>,
   workerId: string, other: ReturnType<typeof claimOtherRun>) {
   const { authority } = f.database;
   const { runId } = parked.envelope;
@@ -408,7 +431,6 @@ function assertUnprovedPark(f: Fixture, { parked, intent, attempt }: Awaited<Ret
   assert.deepEqual(authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID), notes);
   assert.deepEqual(authority.runs.get(runId), parked);
   assert.deepEqual(authority.writeIntents.get(intent.writeIntentId), intent);
-  assert.deepEqual(authority.writeAttempts.get(intent.currentAttemptId), attempt);
   assert.deepEqual(authority.timelineEvents.page({ runId }), events);
 }
 
