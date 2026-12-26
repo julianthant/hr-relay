@@ -139,14 +139,17 @@ export function reclaimShutdownDiagnostics(
   return reclaimDiagnosticStages(admission, (ref, stages) => publicationReference(database, admission.artifactRoot, ref, stages), operation);
 }
 
-export function reclaimProfileDiagnostics(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, logout?: LogoutOperation) {
+export function reclaimProfileDiagnostics(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, expected?: LogoutOperation | string) {
   const path = join(admission.stateRoot, "state.db");
   admission.checks.assertExclusive();
   return withAuthorityDatabaseReadOnly(admission, path, database => {
-    if (logout !== undefined) assertSettledLogoutSource(path, logout);
+    if (typeof expected === "object") assertSettledLogoutSource(path, expected);
     const version = admission.upgrade.profileMaintenanceSchemaVersion();
     const inspection = version === CURRENT_AUTHORITY_SCHEMA_VERSION ? inspectNormalAuthority(database) : inspectNativeAuthority(database, version);
-    if (logout !== undefined && inspection.authorityContentFingerprint !== logout.settlement?.after) throw new Error("profile-logout-completion-source-changed");
+    const fingerprint = typeof expected === "string" ? expected : expected?.settlement?.after;
+    if (expected !== undefined && inspection.authorityContentFingerprint !== fingerprint) {
+      throw new Error(typeof expected === "string" ? "profile-stopped-upgrade-source-changed" : "profile-logout-completion-source-changed");
+    }
     const binding = admission.profileBinding;
     if (inspection.installationId !== binding.installationId || inspection.profileId !== binding.profileId) throw new Error("profile-maintenance-binding-mismatch");
     return reclaimDiagnosticStages(admission, (ref, stages) => publicationReference(database, admission.artifactRoot, ref, stages), operation);

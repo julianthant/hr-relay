@@ -113,7 +113,7 @@ function prepareClosure(state: ClosureState, profileId: string): void {
       const lifetime = machine.lifetime;
       if (!(lifetime instanceof RuntimeLifetimeLock)) throw new Error("profile-logout-controller-required");
       await lifetime.awaitOwnedChildrenClosed();
-      await closeArtifactWrites(entry.admission);
+      await closeArtifactWrites(entry.admission, "logout");
       if (entry.logoutDrain?.state !== "ready") throw new Error("profile-logout-drain-unproved");
       const operation = pendingLogout(state, profileId, entry);
       const stopped = await entry.context!.database.logout.settlePendingLogout(machine, operation, pendingLogoutServices);

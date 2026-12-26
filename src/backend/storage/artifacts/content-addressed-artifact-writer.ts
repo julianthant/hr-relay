@@ -139,10 +139,13 @@ function beginWrite(admission: RuntimeAdmission) {
   };
 }
 
-export async function closeArtifactWrites(admission: RuntimeAdmission) {
+export async function closeArtifactWrites(admission: RuntimeAdmission, purpose: "shutdown" | "logout" = "shutdown") {
   closedWriters.add(admission);
   const pending = activeWrites.get(admission.artifactRoot);
-  if (pending !== undefined) await Promise.all([...pending].filter(([, owner]) => owner === admission).map(([write]) => write));
+  if (pending === undefined) return;
+  const owned = [...pending].filter(([, owner]) => owner === admission);
+  if (purpose === "logout" && owned.length > 0) throw new Error("diagnostic-stage-writers-active");
+  await Promise.all(owned.map(([write]) => write));
 }
 
 export function createContentAddressedArtifactWriter(

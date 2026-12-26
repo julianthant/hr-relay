@@ -118,26 +118,27 @@ function readStoppedControlCredentialInventorySource(self: RuntimeAdmission, cla
   return r.stoppedControlInventory.source;
 }
 
-function repairOwner(self: RuntimeAdmission, path: string, database?: LiveDatabase) {
+function repairOwner(self: RuntimeAdmission, path: string, source?: LiveDatabase | string) {
   const r = recordOf(self);
   if (r.scope === "profile") {
     self.assertProfileRuntime();
-    if (database === undefined) throw new Error("diagnostic-stage-live-source-required");
-    return { database, held: undefined, logout: undefined };
+    if (source === undefined || typeof source === "string") throw new Error("diagnostic-stage-live-source-required");
+    return { database: source, held: undefined, expected: undefined };
   }
   if (r.scope === "profile-pending-logout-inventory") {
     const logout = self.logout.assertPendingLogoutSettlementDatabase(path);
     if (logout.settlement?.phase !== "done") throw new Error("profile-logout-settlement-incomplete");
     const held = r.stoppedLogout?.restore;
     if (held === undefined) throw new Error("profile-logout-settlement-required");
-    return { held, logout, database: undefined };
+    return { held, expected: logout, database: undefined };
   }
   if (r.readyUpgrade === undefined || r.profileParent === undefined) throw new Error("diagnostic-stage-profile-required");
   self.upgrade.assertReadyStoppedProfileUpgradeOwner(r.profileParent);
-  return { held: self.machine.maintenanceOperation(), database: undefined, logout: undefined };
+  if (typeof source !== "string") throw new Error("profile-stopped-upgrade-source-changed");
+  return { held: self.machine.maintenanceOperation(), database: undefined, expected: source };
 }
 
-async function reclaimBeforeInventory(self: RuntimeAdmission, issue: IssueAdmission, live?: LiveDatabase): Promise<void> {
+async function reclaimBeforeInventory(self: RuntimeAdmission, issue: IssueAdmission, source?: LiveDatabase | string): Promise<void> {
   const r = recordOf(self);
   self.checks.assertStorageRootsSafe();
   if (!readdirSync(r.artifactRoot).some(name => name.endsWith(".diagnostic.tmp"))) return;
@@ -145,7 +146,7 @@ async function reclaimBeforeInventory(self: RuntimeAdmission, issue: IssueAdmiss
   const context = self.readInstallationContext(), lifetime = self.lifetime;
   if (context === undefined || !(lifetime instanceof RuntimeLifetimeLock)) throw new Error("diagnostic-stage-controller-required");
   const path = join(r.stateRoot, "state.db");
-  const { held, database, logout } = repairOwner(self, path, live);
+  const { held, database, expected } = repairOwner(self, path, source);
   const schemaVersion = self.upgrade.profileMaintenanceSchemaVersion();
   if (!isOpenableAuthoritySchemaVersion(schemaVersion)) throw new Error("diagnostic-stage-schema-unavailable");
   const operation = held ?? lifetime.beginOfflineMaintenance(context.workspace);
@@ -164,7 +165,7 @@ async function reclaimBeforeInventory(self: RuntimeAdmission, issue: IssueAdmiss
     try {
       recordOf(admission).repairSchemaVersion = schemaVersion;
       if (database !== undefined) database.custody.reclaimShutdownDiagnostics(self, admission, operation);
-      else AuthorityDatabase.stopped.reclaimProfileDiagnostics(admission, operation, logout);
+      else AuthorityDatabase.stopped.reclaimProfileDiagnostics(admission, operation, expected);
     } finally { admission.release(); }
   } finally {
     if (held === undefined) operation.release();
@@ -175,7 +176,7 @@ export type AdmissionStopped = ReturnType<typeof createStopped>;
 
 export function createStopped(self: RuntimeAdmission, issue: IssueAdmission) {
   const stopped = {
-    reclaimBeforeInventory: (live?: LiveDatabase) => reclaimBeforeInventory(self, issue, live),
+    reclaimBeforeInventory: (source?: LiveDatabase | string) => reclaimBeforeInventory(self, issue, source),
     forStoppedMaintenance: (operation: OfflineMaintenanceOperation) => forStoppedMaintenance(self, issue, operation),
     assertStoppedProfile: (operation: OfflineMaintenanceOperation) => { assertStoppedProfile(self, operation); },
     assertProfileRestoreOwner: (path: string) => { assertProfileRestoreOwner(self, path); },
