@@ -1,3 +1,4 @@
+import type { RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
 import { composeWorkflowModule, type AnyWorkflowDefinition, type WorkflowModule } from "../../../workflow-kit/workflow-definition.js";
 import { taskStoreRegistry } from "./task-registry.js";
 import { compileRegisteredWorkflow } from "./workflow-descriptors.js";
@@ -16,3 +17,7 @@ export const CHILD_ONLY_WORKFLOW_MODULES: readonly WorkflowModule[] = Object.fre
 export const READABLE_WORKFLOW_MODULES = Object.freeze([...WORKFLOW_MODULES, ...CHILD_ONLY_WORKFLOW_MODULES]);
 export const DASHBOARD_CATALOG_MODULES = Object.freeze(READABLE_WORKFLOW_MODULES.filter(module => WORKFLOW_MODULES.some(publicModule => publicModule === module)
   || module.descriptor.capabilities?.review === true));
+
+export function listedWorkflowModules(modules: readonly WorkflowModule[], profile: RuntimeProfile) {
+  return profile === "development" ? modules : Object.freeze(modules.filter(({ descriptor }) => descriptor.id !== "work-study" && !descriptor.id.startsWith("work-study-")));
+}

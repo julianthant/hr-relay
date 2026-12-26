@@ -1,3 +1,4 @@
+import { workStudyJourneyDrivers } from "../fixtures/work-study-drivers.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -94,6 +95,7 @@ try {
       : undefined;
     const sessions = compensation?.sessions ?? (args[0] === "separations"
       ? sessionFactoryHarness({ kuali: () => createSeparationsSessionDrivers(systemClock).kualiDriver(), ucpath: separationsUcpath })
+      : args[0] === "work-study" ? sessionFactoryHarness(workStudyJourneyDrivers(failing()))
       : args[0] === "onboarding" ? onboardingJourneySessions(systemClock)
       : args[0] === "onbase-import" ? sessionFactoryHarness({ onbase: filingSession, ucpath, crm: healthyCrmDriver })
       : args[0] === "kronos-pay-rule" ? sessionFactoryHarness({ "new-kronos": () => payRuleJourneyDriver(barrier) })

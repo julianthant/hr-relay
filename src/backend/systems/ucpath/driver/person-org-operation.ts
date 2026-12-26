@@ -74,7 +74,7 @@ function employeeStatus(hrStatus: string): UcpathCandidate["employeeStatus"] {
   return "unknown";
 }
 
-function candidatesFromDetail(detail: PersonOrgDetail, expectedLastName: string, retainAssignments?: true): readonly UcpathCandidate[] {
+function candidatesFromDetail(detail: PersonOrgDetail, expectedLastName: string, retainAssignments?: true | "work-study"): readonly UcpathCandidate[] {
   const assignments = detail.instances.flatMap(({ cells, dates }) =>
     cells.map(row => ({ ...deriveAssignmentDetailsFromCells(row), dates })));
   const rows = retainAssignments
@@ -84,6 +84,7 @@ function candidatesFromDetail(detail: PersonOrgDetail, expectedLastName: string,
   return rows.map(({ dates, ...assignment }) => UcpathCandidateSchema.parse({
     emplId: detail.observedEid,
     name,
+    ...(retainAssignments === "work-study" ? { emplRecord: assignment.emplRecord, positionNumber: assignment.positionNumber } : {}),
     department: assignment.department,
     jobTitle: assignment.jobCodeDescription,
     employeeStatus: employeeStatus(assignment.hrStatus),
@@ -136,7 +137,7 @@ interface SearchContext {
   assertCurrent: () => void;
   pagePort: PersonOrgPagePort;
   input: z.output<typeof SearchPersonOrgInputSchema>;
-  retainAssignments?: true | undefined;
+  retainAssignments?: true | "work-study" | undefined;
 }
 
 async function candidatesFromGrid(
@@ -242,7 +243,7 @@ export async function searchPersonOrgWithPagePort(
   assertCurrent: () => void,
   pagePort: PersonOrgPagePort,
   inputValue: z.output<typeof SearchPersonOrgInputSchema>,
-  retainAssignments?: true,
+  retainAssignments?: true | "work-study",
 ): Promise<SearchPersonOrgOutput> {
   const input = SearchPersonOrgInputSchema.parse(inputValue);
   if (input.kind === "by-eid") return searchByEid({ assertCurrent, pagePort, input, retainAssignments });
@@ -322,7 +323,7 @@ export async function searchPersonOrgOnPage(
   assertCurrent: () => void,
   page: Page,
   input: z.output<typeof SearchPersonOrgInputSchema>,
-  retainAssignments?: true,
+  retainAssignments?: true | "work-study",
 ): Promise<SearchPersonOrgOutput> {
   const result = await searchPersonOrgWithPagePort(assertCurrent, createPlaywrightPersonOrgPage(assertCurrent, page, classifyPersonOrgSearchOutcome), input, retainAssignments);
   assertCurrent();

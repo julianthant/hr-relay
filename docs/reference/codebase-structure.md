@@ -466,6 +466,11 @@ live in the adjacent oath files.
 `src/rules/comp-update/` evaluates employment history, timecards and exact receipts. The UCPath
 and New Kronos drivers own the corresponding `compensation-*.ts` browser reads.
 
+`src/rules/work-study/eligibility.ts` checks active employment, date evidence and New Kronos In punches.
+The UCPath and New Kronos tasks are `read-work-study-assignment.ts` and `read-work-study-clock-in.ts`.
+`src/backend/systems/ucpath/driver/work-study-history.ts` matches Hire rows by employment record.
+`src/backend/runs/queries/run-detail/work-study-date-review.ts` binds the dry-run decision to the assignment and both dates.
+
 `src/workflows/work-study/` opens UCPath PayPath Actions for one Employee ID, plans the work-study
 transaction (effective date, reason JRL, pool F, matching comments) and files it through one stop-after-prepare
 Save transaction; the plan rule lives in `src/rules/work-study/plan.ts` and the duplicate and receipt verdict over

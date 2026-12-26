@@ -1,6 +1,6 @@
 # New Kronos store
 
-This store owns employee search, separation timecards and pay rules in People. Keep browser
+This store owns employee search, separation, compensation and Work-Study timecards and pay rules in People. Keep browser
 operations in `driver/` and bind tasks to the store's declaration. Use separate visits for search
 and the timecard. Keep page-dependent operations together so a task never assumes an open editor.
 
@@ -18,6 +18,8 @@ and the timecard. Keep page-dependent operations together so a task never assume
   bounds may cause refusal; none permits a partial answer.
 - Bind columns by unique header names from the data container, not by ordinal or pinned-column
   headers. Refuse ambiguous controls and header/cell count disagreement.
+- Keep In punches distinct from Out punches. Work-Study needs a verified In punch on the matched
+  timecard in the current Pacific month, on or after both the hire and effective dates through today.
 - Return unknown pay codes explicitly; do not drop or classify them by guess. Locator fallbacks,
   range entry, session proof, and top-level/frame search contexts require their recorded live proof.
 - Prove replacement on a prefilled range field as well as an empty one; synchronous DOM writes alone do not prove framework settlement.

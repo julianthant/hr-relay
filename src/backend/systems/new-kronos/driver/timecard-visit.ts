@@ -69,7 +69,7 @@ const setRangeField = async (visit: KronosVisit, id: ElementId, value: string, l
   assertCurrent();
 };
 
-const readPeriodLabel = async (visit: KronosVisit): Promise<string> => {
+export const readPeriodLabel = async (visit: KronosVisit): Promise<string> => {
   const { assertCurrent, clock, page } = visit;
   assertCurrent();
   const label = await exactlyOne(assertCurrent, clock, page, NEW_KRONOS_TIMECARD_PERIOD_LABEL);

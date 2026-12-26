@@ -12,7 +12,7 @@ import { taskStoreRegistry } from "../../../src/backend/app/registries/task-regi
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
 import { createWriteSequencer } from "../../../src/backend/runtime/writes/write-sequencer.js";
 import { createTimelineEmitter } from "../../../src/backend/storage/events/timeline-emitter.js";
-import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
+import { workStudyDrivers } from "../../support/fixtures/work-study-drivers.js";
 import { deterministicPayPathOperations } from "../../../src/backend/systems/ucpath/driver/paypath-fake.js";
 import { createWorkbookLibraryService } from "../../../src/backend/workbooks/workbook-library-service.js";
 import { AssistantAcceptedTurnSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
@@ -267,7 +267,7 @@ it("blocks Work Study completed between proposal and yes while its receipt is ab
     pageStateId: "ucpath.paypath.position-data-ready", observedAt: clock.now().toISOString(), emplId: input.emplId, displayedName: "Lee, Jordan",
     position: { effectiveDate: "07/01/2026", positionChangeReason: "", positionPool: "", positionNumber: "40012345" },
   }) });
-  const sessions = await sessionManagerFor(sessionFactoryHarness({ ucpath: () => ({ ...createDeterministicUcpathPersonOrgDriver(), ...payPath }) }), clock);
+  const sessions = await sessionManagerFor(sessionFactoryHarness(workStudyDrivers(payPath)), clock);
   const deps = { lifecycle: testRunLifecycle(database, clock), stores: taskStoreRegistry, authority: database, sessions,
     emitter: createTimelineEmitter({ repository: database.authority.timelineEvents, clock }), clock, ids: { uuid: randomUUID },
     scheduler: new ManualScheduler(clock), taskDeadlineMs: 60_000, log: recordingLogger().log };

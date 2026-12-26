@@ -1,4 +1,5 @@
 import { readCompensationWorkHistoryTask } from "./tasks/read-compensation-work-history.js";
+import { readWorkStudyClockInTask } from "./tasks/read-work-study-clock-in.js";
 import { defineBrowserStore } from "../../../workflow-kit/task-registry.js";
 import { newKronosDriver } from "./driver-declaration.js";
 import { newKronosSession } from "./session-provider.js";
@@ -12,6 +13,7 @@ import { verifyPayRuleTask } from "./tasks/verify-pay-rule.js";
 
 export const newKronosStore = defineBrowserStore("new-kronos", newKronosDriver, newKronosSession, {
   readCompensationWorkHistory: readCompensationWorkHistoryTask,
+  readWorkStudyClockIn: readWorkStudyClockInTask,
   searchEmployee: searchEmployeeTask,
   readSeparationTimecard: readSeparationTimecardTask,
   readPayRuleHistory: readPayRuleHistoryTask,

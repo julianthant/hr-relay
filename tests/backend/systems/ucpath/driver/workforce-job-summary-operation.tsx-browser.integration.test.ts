@@ -95,3 +95,57 @@ describe("Workforce Job Summary read in a real browser", () => {
     });
   });
 });
+
+it("refuses ambiguous panes, frozen links and Action cells when reading Work-Study history", () => {
+  const html = jobSummaryPage(false).replace("</body>", `
+    <button role="tab" id="general">General</button>
+    <span>1 of 1</span>
+    <script>
+      document.getElementById("general").onclick = () => {
+        const left = document.getElementById("tdgblWF_JOB_SUMM$0");
+        left.rows[0].id = "frozen";
+        right.insertAdjacentHTML("beforebegin", '<table><tr><th id="action">Action</th><th id="reason">Reason</th></tr></table>');
+        right.innerHTML = '<tr aria-labelledby="frozen"><td headers="action">Hire</td><td headers="reason">Transfer</td><td></td><td></td></tr>';
+        const cells = right.rows[0].cells;
+        switch (document.body.dataset.fault) {
+          case "left":
+            left.after(left.cloneNode(false));
+            break;
+          case "right":
+            right.after(right.cloneNode(false));
+            break;
+          case "link":
+            left.insertAdjacentHTML("afterend", '<div id="frozen" hidden></div>');
+            break;
+          case "shift":
+            cells[0].headers = "reason";
+            cells[1].headers = "action";
+            break;
+          case "double":
+            cells[1].headers = "action";
+            break;
+        }
+      };
+    </script></body>`);
+  const output = execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+    import { chromium } from "playwright";
+    import { readHireHistory } from "./src/backend/systems/ucpath/driver/work-study-history.ts";
+    import { UCPATH_WORKFORCE_JOB_SUMMARY_UI as ui } from "./src/backend/systems/ucpath/driver/workforce-job-summary-ui-registry.ts";
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      const results = {};
+      const html = ${JSON.stringify(html)};
+      const target = { emplId: "10800003", emplRecord: "0", expectedName: "Rivera Quinn", positionNumber: "40000001" };
+      for (const fault of ["valid", "left", "right", "link", "shift", "double"]) {
+        const body = html.replace("<body>", '<body data-fault="' + fault + '">');
+        await page.route(ui.url, route => route.fulfill({ contentType: "text/html", body }), { times: 1 });
+        results[fault] = await readHireHistory(() => undefined, page, target) ?? null;
+      }
+      process.stdout.write(JSON.stringify(results));
+    } finally {
+      await browser.close();
+    }
+  `], { cwd: fileURLToPath(new URL("../../../../..", import.meta.url)), encoding: "utf8" });
+  assert.deepEqual(JSON.parse(output), { valid: "01/31/2025", left: null, right: null, link: null, shift: null, double: null });
+});

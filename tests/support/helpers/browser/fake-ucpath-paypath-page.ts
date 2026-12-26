@@ -6,6 +6,7 @@ const HEADER = (field: string) => `[id*="${field}"]:not([id^="win0div"]):not(inp
 type FakePayPathOutcome = "record" | "already-dated" | "alert" | "no-results" | "grid" | "nothing";
 
 type PayPathOptions = Readonly<{
+  afterTab?: Record<string, string>;
   outcome?: FakePayPathOutcome; alertText?: string; name?: string; nameCount?: number; headerEmplId?: string; ambiguousPositionNumber?: boolean;
   missing?: string; revert?: string; postbackClears?: string; alertAfterFill?: string; saveButtons?: number; saveDisabled?: boolean; alertAfterSave?: string; saveStays?: boolean;
 }>;
@@ -16,7 +17,8 @@ function recordField(key: string) {
   return key === "name" || key === "empl-id-display" || key.endsWith("-label") || key.endsWith("-tab") || key === "save";
 }
 
-function recordVisible(key: string, outcome: FakePayPathOutcome) {
+function recordVisible(key: string, outcome: FakePayPathOutcome, options: PayPathOptions) {
+  if (outcome === "alert" && options.alertAfterFill !== undefined && options.outcome === undefined) return true;
   return outcome === "record" || outcome === "already-dated" && !positionBoxes.has(key) || outcome === "alert" && key === "save";
 }
 
@@ -27,11 +29,14 @@ function payPathState(options: PayPathOptions) {
   const gotos: string[] = [];
   let searched = false, saved = false, pressed: string | undefined;
   const values: Record<string, string> = {
-    name: options.name ?? "Lee, Jordan", "empl-id-display": options.headerEmplId ?? "10000001",
+    "empl-record": "0", name: options.name ?? "Lee, Jordan", "empl-id-display": options.headerEmplId ?? "10000001",
     "effective-date": "07/01/2026", "position-change-reason": "", "position-pool": "", "position-number": "40012345",
     "job-data-comments": "", "initiator-comments": "",
   };
-  const alertNow = (text: string) => { outcome = "alert"; alertText = text; };
+  const alertNow = (text: string) => {
+    outcome = "alert";
+    alertText = text;
+  };
   return { options, actions, gotos, values,
     get outcome() { return outcome; }, get alertText() { return alertText; },
     get saved() { return saved; },
@@ -39,6 +44,7 @@ function payPathState(options: PayPathOptions) {
     settle() {
       actions.push("settle");
       if (pressed !== undefined && pressed === options.postbackClears) values[pressed] = "";
+      if (pressed === "effective-date") Object.assign(values, options.afterTab);
       pressed = undefined;
     },
     fill(key: string, value: string) {
@@ -55,7 +61,7 @@ function payPathState(options: PayPathOptions) {
     shown(key: string) {
       if (key === "busy" || key === options.missing) return false;
       if (recordField(key) || key in values) {
-        return searched && recordVisible(key, outcome);
+        return searched && recordVisible(key, outcome, options);
       }
       if (key === "alert-ok" || key === "alert-text") return searched && outcome === "alert";
       if (key === "no-results") return searched && outcome === "no-results";
@@ -113,7 +119,7 @@ const labels: Record<string, string> = { "Effective Date:": "effective-date-labe
 const tabs: Record<string, string> = { "Position Data": "position-data-tab", "Job Data": "job-data-tab", "Additional Pay Data": "additional-pay-tab" };
 const frameSelectors: Record<string, string> = {
   "body > *": "body", "#UC_E102_PP_SRCH_EMPLID": "empl-id-input", "#PTS_CFG_CL_WRK_PTS_SRCH_BTN": "search", 'tr[id^="trPTS_CFG_CL_STD_RSL"]': "rows",
-  [HEADER("NAME_DISPLAY")]: "name", [HEADER("EMPLID")]: "empl-id-display",
+  [HEADER("EMPL_RCD")]: "empl-record", [HEADER("NAME_DISPLAY")]: "name", [HEADER("EMPLID")]: "empl-id-display",
   '[id="UC_E102_PP_WRK_SUBMIT_BTN"]': "save", "#WAIT_win0": "busy",
 };
 
@@ -146,7 +152,10 @@ export function fakeUcpathPayPathPage(options: PayPathOptions = {}) {
   const page: Page = {
     waitForEvent: waitForFixturePageClose,
     url: () => "https://ucphrprdpub.universityofcalifornia.edu/",
-    goto: async (destination: string) => { gotos.push(destination); return null; },
+    goto: async (destination: string) => {
+      gotos.push(destination);
+      return null;
+    },
     waitForLoadState: async () => state.settle(),
     frameLocator: () => frame,
     getByRole: (role: string, input: { name: string | RegExp }) => {

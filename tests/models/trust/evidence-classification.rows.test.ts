@@ -7,7 +7,7 @@ import {
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "d5ecb8af81d2ed66ccb8425e5cfdc1b2ce63b2a712c0712ae9e927c5c8cfb95e";
+const EXPECTED_DIGEST = "fa07048a1dd89bc0064589ae20271c6e63566b702e35abbd490b681954418bab";
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>
@@ -16,7 +16,7 @@ function classificationDigest(rows: readonly EvidenceFieldClassification[]): str
 }
 
 it("pins the number of evidence classification rows", () => {
-  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4640);
+  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4667);
 });
 
 it("declares each evidence scope and path only once", () => {
@@ -153,6 +153,26 @@ it("protects signer identities, dates and captured OCR fields", () => {
   assert.deepEqual(classification("task-output:ucpath/read-oath-profile", "profile.dates"), ["sensitive-hr", "drop"]);
   assert.deepEqual(classification("write-proof:ucpath/save-oath-signature", "profile.dateCount"), diagnostic);
 });
+it("drops the Work-Study hire date and its copies in plans, staged comments and transaction evidence", () => {
+  const dropped = ["sensitive-hr", "drop"];
+  for (const field of ["effectiveDate", "comments"]) {
+    assert.deepEqual(classification("task-output:workflow:work-study/read-transaction-plan", field), dropped);
+  }
+  assert.deepEqual(classification("task-output:ucpath/submit-paypath-work-study", "receipt.effectiveDate"), dropped);
+  for (const field of ["effectiveDate", "jobDataComments", "initiatorComments"]) {
+    assert.deepEqual(classification("task-output:ucpath/stage-paypath-work-study", "staged.values." + field), dropped);
+  }
+  for (const id of ["work-study", "work-study-transaction"]) {
+    for (const path of ["plan.effectiveDate", "plan.comments", "receipt.effectiveDate"]) {
+      assert.deepEqual(classification("workflow-result:" + id, path), dropped);
+    }
+  }
+  for (const verb of ["match", "verify"]) {
+    assert.deepEqual(classification("task-output:ucpath/" + verb + "-paypath-work-study", "proof.effectiveDate"), dropped);
+  }
+  assert.deepEqual(classification("write-proof:ucpath/submit-paypath-work-study", "effectiveDate"), dropped);
+});
+
 it("drops PeopleSoft alert text for work-study read, stage and commit", () => {
   for (const id of ["read-paypath-position", "stage-paypath-work-study", "submit-paypath-work-study"]) {
     assert.deepEqual(classification("task-output:ucpath/" + id, "alertText"), ["direct-identifier", "drop"]);

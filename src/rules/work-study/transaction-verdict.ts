@@ -9,12 +9,6 @@ import { redactedEvidenceId } from "../redaction/redaction.js";
 import { sha256Hex } from "../validation/sha256.js";
 import { deriveIdempotencyKeyDigest } from "../write-safety/write-safety.js";
 
-/**
- * The SS Smart HR Action a filed PayPath work-study transaction shows.
- * shortcut: unproven, with the three facts this fold also assumes: that PayPath transactions are listed in the SS Smart HR
- * search at all, that a row's start date is the PayPath effective date, and that the PayPath header name matches the SS
- * Smart HR detail name. Replace or confirm each from probe S6 on work-study-workflow-02 before a real Save.
- */
 export const WORK_STUDY_SMART_HR_ACTIONS = ["Data Chg"] as const;
 
 const SOURCE_STATE = "ucpath.ss-smart-hr.transaction-ready";
@@ -39,25 +33,15 @@ function complete(findings: UcpathTransactionFindings): Extract<UcpathTransactio
   return findings;
 }
 
-/**
- * Before any Save: absent only when no transaction of any kind carries the effective date. Any row on that date is unknown, so
- * the run refuses with nothing staged: nothing yet ties a row to reason JRL or pool F, so an existing row is never taken as
- * this person's filing. The caller owns the subject checks.
- */
 export function workStudyPrewriteVerdict(target: UcpathPayPathWorkStudyTarget, findings: UcpathTransactionFindings): UcpathWorkStudyVerdict {
   const read = complete(findings);
   if (typeof read === "string") return UcpathWorkStudyVerdictSchema.parse({ state: "unknown", reason: read, observedAt: findings.observedAt });
-  if (read.rows.some(row => row.startDate === target.effectiveDate)) {
+  if (read.rows.some(row => row.startDate === target.effectiveDate || row.startDate === target.originalDate)) {
     return UcpathWorkStudyVerdictSchema.parse({ state: "unknown", reason: "a transaction already shows this effective date; file this person by hand", observedAt: findings.observedAt });
   }
   return absent(target, read);
 }
 
-/**
- * After the Save and Submit click: the pre-write probe proved the effective date empty, so the proof is the one filed
- * work-study row now on that date and nothing else; two are ambiguous, and anything else on the date, a Denied, Error or
- * Pushed Back row, or a capped or unreadable search is unknown. The caller owns the subject checks.
- */
 export function workStudySavedVerdict(target: UcpathPayPathWorkStudyTarget, findings: UcpathTransactionFindings): UcpathWorkStudyVerdict {
   const read = complete(findings);
   const unknown = (reason: string) => UcpathWorkStudyVerdictSchema.parse({ state: "unknown", reason, observedAt: findings.observedAt });

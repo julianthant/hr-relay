@@ -49,7 +49,7 @@ export function createDeterministicNewKronosDriver(input: Readonly<{
           observedDisplayName: input.displayName, matches: true },
         range: { requestedStart: start, requestedEnd: end, observedLabel: `${rangeStart} - ${rangeEnd}`, observedStart: start, observedEnd: end, applied: true },
         grid: { columnHeaders: [...GRID_COLUMNS], scrollSteps: 0, daysCovered: dayNumber(end) - dayNumber(start) + 1, populatedRows: input.punchDates.length,
-          lastPunchDate, punchDates: [...input.punchDates], sickDates: [], holidayDates: [], payCodeDays: [], unclassifiedPayCodes: [] },
+          lastPunchDate, inPunchDates: [...input.punchDates], punchDates: [...input.punchDates], sickDates: [], holidayDates: [], payCodeDays: [], unclassifiedPayCodes: [] },
         observedAt: observedAt(),
       });
     },

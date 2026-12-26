@@ -154,6 +154,17 @@ Live starts and the submit control are disabled. A NEW form cannot establish abs
 stop at that check until a complete independent pending and filed search is available. Synthetic
 absence evidence lets the dry run check both PayPath tabs without creating an intent or submitting.
 
+Work-Study requires one active assignment for the reviewed position with no termination date or reason.
+PayPath must show the same employee ID, name, record and position before and after the date check.
+New Kronos must show an In punch for that employee this Pacific month, on or after the hire and effective
+dates and no later than today. An unreadable nonempty In cell blocks the check even if another punch qualifies.
+A refused date stops live runs. A dry run can preview the displayed hire date or the latest Hire for the
+same employment record in Workforce Job Summary. Each action row must identify its frozen row through
+`aria-labelledby`. Missing or shifted links block the preview. The operator reviews both dates after the
+original search shows no transaction. Diagnostic evidence omits the hire date and comments that contain it.
+The preview checks both dates for duplicates and rechecks the employee, record and position.
+A second rejection stops the preview. A corrected preview cannot be submitted.
+
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
 `src/rules/work-study/transaction-verdict.ts`. Before any Save the probe is absent only when no transaction of any
 kind shows the effective date; any row on that date is unknown and the run refuses with nothing staged, so an
