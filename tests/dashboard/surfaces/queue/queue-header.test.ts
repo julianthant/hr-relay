@@ -22,7 +22,7 @@ const GROUPS = [{ key: "none", label: "None" }, { key: "status", label: "Status"
 function setup({ days: dayInput = {}, options: optionInput = {} }: { days?: Partial<QueueHeaderDays>; options?: Partial<QueueHeaderOptions> } = {}) {
   const days: QueueHeaderDays = { day: TODAY, today: TODAY, onDay: vi.fn(), ...dayInput };
   const options: QueueHeaderOptions = { sort: "attention", order: "newest", onSort: vi.fn(), group: "status", groups: GROUPS, onGroup: vi.fn(),
-    active: ["all"], counts: [], onFilter: vi.fn(), ...optionInput };
+    active: ["all"], counts: () => new Map(), onFilter: vi.fn(), ...optionInput };
   const onStartRun = vi.fn();
   return { days, options, onStartRun, element: createElement(QueueHeader, { title: "Person Lookup", startId: "test-start-run", onStartRun, days, options }) };
 }

@@ -5,7 +5,8 @@ import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../mode
 import { PROPOSED_STATUS, dsStatusOf } from "../surfaces/shared/status/status-model.js";
 import type { QueueFilterScope } from "../surfaces/queue/queue.js";
 import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
-import { workflowStatusCounts, type StatusBucket } from "../surfaces/shell/shell-model.js";
+import { queueCardCounts } from "../surfaces/queue/queue-filter-model.js";
+import type { StatusBucket } from "../surfaces/shell/shell-model.js";
 import type { RouteSetter } from "./navigation/view-route-model.js";
 import { readWorkflowSource, servesWorkflowRuns } from "./workflow-sources.js";
 import type { WorkspaceCatalog } from "./workspace-catalog-model.js";
@@ -46,9 +47,16 @@ export function queueFilterScope(filter: readonly StatusBucket[]): QueueFilterSc
   return { kind: "status", word: filter.map(value => value === "all" ? "all" : value === "needsYou" ? "needs you" : PROPOSED_STATUS[dsStatusOf(value)].label.toLowerCase()).join(" or ") };
 }
 
+type WorkflowCount = DashboardDayWire["workflowCounts"][number];
+
+function sameCount(before: WorkflowCount | undefined, after: WorkflowCount) {
+  return before === after || before?.workflowId === after.workflowId && before.statusCounts.length === after.statusCounts.length
+    && after.statusCounts.every(({ status, count }, index) => before.statusCounts[index].status === status && before.statusCounts[index].count === count);
+}
+
 export function useWorkspaceWorkflow({ catalog, dayView, rows, setRoute, toast }: WorkflowInput) {
   const { servedWorkflowCatalog, dataSources } = catalog, { served, shown } = dayView;
-  const { runRows, activeWorkflowId, unavailableScopes, chooseWorkflow } = rows;
+  const { runRows, activeWorkflowId, shownQueueRows, chooseWorkflow } = rows;
   const labels = useSteadyLabels(useMemo(() => workflowLabels(servedWorkflowCatalog, runRows ?? []), [servedWorkflowCatalog, runRows]));
   const labelOf = useCallback((workflowId: string): string => labels.get(workflowId) ?? workflowId, [labels]);
   const activate = useCallback((id: string): boolean => {
@@ -62,10 +70,19 @@ export function useWorkspaceWorkflow({ catalog, dayView, rows, setRoute, toast }
     setRoute(current => ({ ...current, run: undefined, section: undefined, view: { ...current.view, workflow: next } }));
     return true;
   }, [activeWorkflowId, setRoute, activate]);
-  const statusBuckets = useMemo(() => workflowStatusCounts(shown?.workflowCounts ?? [], activeWorkflowId, unavailableScopes), [shown, activeWorkflowId, unavailableScopes]);
+  const statusBuckets = useCallback(() => queueCardCounts(shownQueueRows, activeWorkflowId), [shownQueueRows, activeWorkflowId]);
+  const held = useRef<DashboardDayWire["workflowCounts"] | undefined>(undefined);
   const servedCounts = useMemo(() => {
+    const counts = shown?.workflowCounts;
+    if (!counts) return undefined;
     const childWorkflows = new Set(shown?.queueSurfaces.filter(row => row.parent !== null).map(row => row.workflowId));
-    return shown?.workflowCounts.filter(count => childWorkflows.has(count.workflowId) || servesWorkflowRuns(readWorkflowSource(count.workflowId, dataSources)));
+    const visible = (count: WorkflowCount) => childWorkflows.has(count.workflowId) || servesWorkflowRuns(readWorkflowSource(count.workflowId, dataSources));
+    const previous = held.current;
+    let index = 0;
+    const same = previous && counts.every(count => !visible(count) || sameCount(previous[index++], count));
+    if (previous && same && index === previous.length) return previous;
+    held.current = counts.filter(visible);
+    return held.current;
   }, [shown, dataSources]);
   return { labelOf, activate, select, statusBuckets, servedCounts };
 }

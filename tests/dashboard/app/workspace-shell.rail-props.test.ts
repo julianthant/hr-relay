@@ -15,10 +15,15 @@ import { servedFixtureSources } from "../../support/helpers/dashboard/mock-world
 type RailProps = Parameters<typeof WorkspaceRail.type>[0];
 
 const handed = vi.hoisted((): RailProps[] => []);
-vi.mock("../../../src/dashboard/surfaces/shell/workspace-rail.js", () => ({ WorkspaceRail: (props: RailProps) => {
-  handed.push(props);
-  return null;
-} }));
+const renders = vi.hoisted(() => vi.fn(() => null));
+vi.mock("../../../src/dashboard/surfaces/shell/workspace-rail.js", async () => {
+  const { memo, createElement } = await import("react");
+  const Rail = memo((_props: RailProps) => renders());
+  return { WorkspaceRail: (props: RailProps) => {
+    handed.push(props);
+    return createElement(Rail, props);
+  } };
+});
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -61,16 +66,27 @@ async function openWorkspace(): Promise<(day: DashboardDayWire) => Promise<void>
 const changed = (before: object, after: object): readonly string[] =>
   Object.entries(after).filter(([name, value]) => !Object.is(value, Reflect.get(before, name))).map(([name]) => name);
 
-it("hands the rail nothing new besides the served counts when one Queue row changes state", async () => {
+it("skips a rail render for equal counts and renders once for changed counts", async () => {
   const deliver = await openWorkspace();
   const [row, ...others] = FIXTURE_DAY_WIRE.queueSurfaces;
   const before = handed.at(-1), draws = handed.length;
   assert(before);
-  await deliver({ ...FIXTURE_DAY_WIRE, queueSurfaces: [{ ...row, status: row.status === "failed" ? "running" : "failed" }, ...others] });
+  const drawn = renders.mock.calls.length;
+  const workflowCounts = structuredClone(FIXTURE_DAY_WIRE.workflowCounts);
+  await deliver({ ...FIXTURE_DAY_WIRE, workflowCounts, queueSurfaces: [{ ...row, status: row.status === "failed" ? "running" : "failed" }, ...others] });
   const after = handed.at(-1);
   assert(after);
   assert.ok(handed.length > draws);
   assert.deepEqual(changed({ ...before, rail: undefined }, { ...after, rail: undefined }), []);
   assert.deepEqual(changed(before.rail, after.rail).filter(name => name !== "counts"), []);
   assert.deepEqual(after.rail.counts, before.rail.counts);
+  assert.equal(after.rail, before.rail);
+  assert.equal(renders.mock.calls.length, drawn);
+  const first = after.rail.counts?.[0];
+  assert.ok(first);
+  const changedCounts = workflowCounts.map(entry => entry.workflowId === first.workflowId
+    ? { ...entry, count: 7, statusCounts: [{ status: "running" as const, count: 7 }] } : entry);
+  await deliver({ ...FIXTURE_DAY_WIRE, workflowCounts: changedCounts });
+  assert.equal(renders.mock.calls.length, drawn + 1);
+  assert.equal(handed.at(-1)?.rail.counts?.[0]?.count, 7);
 });

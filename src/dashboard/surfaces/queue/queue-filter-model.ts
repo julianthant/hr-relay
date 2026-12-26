@@ -1,5 +1,5 @@
 import type { StatusBucket } from '../shell/shell-model.js';
-import { isQueueMember } from '../../../models/dashboard/queue-parent.js';
+import { isQueueMember, isQueueTopLevel } from '../../../models/dashboard/queue-parent.js';
 import { DISPLAY_STATUS_LABELS } from '../../../models/dashboard/status-vocabulary.js';
 import { NEEDS_YOU_STATUSES, PROPOSED_STATUS, dsStatusOf } from '../shared/status/status-model.js';
 import { BAND_LABEL } from './queue-bands-model.js';
@@ -52,6 +52,35 @@ export function statusFilterValue(active: readonly StatusBucket[], label: (statu
 }
 
 type QueueStatusFilter = QueueSurfaceWire['status'] | 'needsYou' | 'all';
+
+export function queueCardCounts(rows: readonly QueueSurfaceWire[], workflow: string): ReadonlyMap<StatusBucket, number> {
+  const cards = new Map<string, Set<StatusBucket>>();
+  const runs = new Map(rows.map(row => [row.runId, row]));
+  for (const row of rows) {
+    let root = row;
+    const seen = new Set<string>();
+    while (isQueueMember(root) && root.parent !== null) {
+      if (seen.has(root.runId)) throw new Error('queue-parent-cycle');
+      seen.add(root.runId);
+      const parent = runs.get(root.parent.runId);
+      if (!parent) break;
+      root = parent;
+    }
+    if (!isQueueTopLevel(root) || root.workflowId !== workflow && !root.workflowUnavailable) continue;
+    const key = lookupBatchId(root) ?? queueItemKey(root);
+    const statuses = cards.get(key) ?? new Set<StatusBucket>(['all']);
+    cards.set(key, statuses);
+    for (const status of [row.status, ...openPersonStatuses(row)]) {
+      statuses.add(status);
+      if (NEEDS_YOU_STATUSES.includes(status)) statuses.add('needsYou');
+    }
+  }
+  const counts = new Map<StatusBucket, number>();
+  for (const statuses of cards.values()) {
+    for (const status of statuses) counts.set(status, (counts.get(status) ?? 0) + 1);
+  }
+  return counts;
+}
 
 function addChildren(surfaces: readonly QueueSurfaceWire[], includedItems: Set<string>): boolean {
   let changed = false;
