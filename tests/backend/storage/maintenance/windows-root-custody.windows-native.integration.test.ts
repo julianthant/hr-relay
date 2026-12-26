@@ -189,7 +189,6 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     }
     assert.ok(calls.mock.calls.length >= 4);
   });
-
   it.each(["busy", "lost", "changed", "unknown", "none", "failed", "stable"])("checks protected process evidence for %s", async mode => {
     await using resources = new AsyncDisposableStack();
     const { file, run } = await setup(resources);
@@ -204,7 +203,6 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     if (mode === "stable") run(() => undefined);
     else assert.throws(() => run(() => assert.fail()), { message: mode === "busy" ? "windows-root-busy" : "windows-root-unproved" });
   });
-
   it.each(["same", "changed", "mapped same", "mapped changed", "mapped final same"])("checks an exited process with a %s creation time", async identity => {
     const mapped = identity.startsWith("mapped");
     const same = identity.endsWith("same");
@@ -252,11 +250,12 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     if (same) run(step);
     else assert.throws(() => run(step), { message: "windows-root-unproved" });
     assert.ok(calls.mock.calls.length >= (same ? 4 : 1));
-    assert.ok(calls.mock.results[0].type === "return");
-    assert.equal(calls.mock.results[0].value.status, same ? 0 : mapped ? 51 : 38);
+    for (const result of calls.mock.results) {
+      assert.ok(result.type === "return");
+      assert.equal(result.value.status, same ? 0 : mapped ? 51 : 38);
+    }
     assert.equal(step.mock.calls.length, same ? 1 : 0);
   });
-
   it.each(["match", "reused", "unreadable"])("checks a hidden command against its process identity for %s", async scenario => {
     await using resources = new AsyncDisposableStack();
     const { file, run } = await setup(resources);
