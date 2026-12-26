@@ -15,6 +15,10 @@ import { backendEntry, workerExecArgv } from "../../../src/backend/app/host/back
 import { currentBuildId } from "../../../src/backend/runtime/build-id.js";
 
 const requireLocal = createRequire(import.meta.url);
+if (process.argv[2] === "nested") {
+  requireLocal("jszip/lib/flate.js");
+  throw new Error("unexpected-ancestor-load");
+}
 const keyring: unknown = requireLocal("@napi-rs/keyring");
 assert.ok(typeof keyring === "object" && keyring !== null && typeof Reflect.get(keyring, "Entry") === "function");
 assert.ok(isNativeKoffi(requireLocal("koffi")));

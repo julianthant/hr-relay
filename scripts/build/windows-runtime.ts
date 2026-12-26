@@ -74,14 +74,23 @@ async function observerPatch(runtime: string): Promise<SourcePatch> {
     platform: "node", target: "node26", format: "iife", bundle: true, write: false,
   });
   const patch = packageWindowsObserverPolicy(root, runtime, result.outputFiles[0].text);
-  const message = '"Repair the Relay installation to restore the dashboard."';
-  return (url, source) => {
-    if (!url.endsWith("/scripts/dev/relay-backend.ts") && !url.endsWith("/src/backend/transports/http/static-bundle.ts")) return patch(url, source);
-    const updated = source.replace('"The dashboard bundle is missing or stale. Run npm run web:build."', message)
-      .replace(/`the built dashboard [^\n]+?first`/gu, message);
-    if (updated === source || updated.includes("npm run web:build")) throw new Error("windows-repair-message-layout-changed");
-    return updated;
-  };
+  return (url, source) => patchWindowsDashboard(url, patch(url, source));
+}
+
+export function patchWindowsDashboard(url: string, source: string): string {
+  let originals: string[];
+  if (url.endsWith("/scripts/dev/relay-backend.ts")) {
+    originals = ['"The dashboard bundle is missing or stale. Run npm run web:build."'];
+  } else if (url.endsWith("/src/backend/transports/http/static-bundle.ts")) {
+    originals = [
+      "`the built dashboard is not at ${distDir}; run \\`npm run web:build\\` first`",
+      "`the built dashboard at ${distRoot} has no index.html; run \\`npm run web:build\\` first`",
+    ];
+  } else return source;
+  if (originals.some(text => source.split(text).length !== 2)) throw new Error("windows-repair-message-layout-changed");
+  for (const text of originals) source = source.replace(text, '"Repair the Relay installation to restore the dashboard."');
+  if (source.includes("npm run web:build")) throw new Error("windows-repair-message-layout-changed");
+  return source;
 }
 
 async function windowsStubs(entries: Readonly<Record<string, string>>, manifest: string) {

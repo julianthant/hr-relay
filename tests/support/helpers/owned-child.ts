@@ -15,6 +15,12 @@ export function captureNode(args: readonly string[], options: { env: NodeJS.Proc
   });
 }
 
+export function spawnIpcNode(args: string[], options: { executable: string; cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; deadline: AbortSignal }) {
+  return spawn(options.executable, args, {
+    cwd: options.cwd, env: options.env, timeout: options.timeoutMs, signal: options.deadline, stdio: ["pipe", "pipe", "pipe", "ipc"],
+  });
+}
+
 interface StartOptions {
   command: string;
   args: readonly string[];

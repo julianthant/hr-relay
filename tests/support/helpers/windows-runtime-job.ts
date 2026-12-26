@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
 import { isNativeKoffi } from "../../../src/backend/storage/windows-path-security.js";
-import { captureNode } from "./owned-child.js";
+import { captureNode, spawnIpcNode } from "./owned-child.js";
 
 function loadKernel() {
   const native: unknown = createRequire(import.meta.url)("koffi");
@@ -59,30 +59,80 @@ function createJob() {
   };
 }
 
-export async function captureWindowsTree(args: string[], options: {
+export type WindowsRun = {
   executable: string; cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; deadline: AbortSignal;
-}) {
+  custody: { uncertain: boolean };
+};
+
+const gate = 'const chunks = [];\nfor await (const chunk of process.stdin) chunks.push(chunk);\nif (Buffer.concat(chunks).toString() !== "go") process.exit(1);';
+const preload = "--import=data:text/javascript," + encodeURIComponent(gate);
+
+async function withWindowsJob<T>(options: WindowsRun, run: (job: ReturnType<typeof createJob>) => Promise<T>) {
   options.deadline.throwIfAborted();
   const job = createJob();
-  let closed: Promise<void> | undefined;
-  const gate = 'const chunks = [];\nfor await (const chunk of process.stdin) chunks.push(chunk);\nif (Buffer.concat(chunks).toString() !== "go") process.exit(1);';
+  options.custody.uncertain = true;
   try {
-    const result = captureNode(["--import=data:text/javascript," + encodeURIComponent(gate), ...args], { ...options, signal: options.deadline });
+    return await run(job);
+  } finally {
+    await job.dispose().catch((cause: unknown) => {
+      throw new Error("Windows child exit unproved. Preserved the runtime test folder.", { cause });
+    });
+    options.custody.uncertain = false;
+  }
+}
+
+export function captureWindowsTree(args: string[], options: WindowsRun) {
+  return withWindowsJob(options, async job => {
+    const result = captureNode([preload, ...args], { ...options, signal: options.deadline });
     const child = result.child;
-    closed = new Promise<void>(resolve => child.once("close", () => resolve()));
+    const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
     child.once("exit", job.stop);
     try {
       if (child.pid === undefined || !child.stdin) throw new Error("windows-runtime-job-start");
       job.assign(child.pid);
       child.stdin.end("go");
+      return await result;
     } catch (error) {
       child.kill();
       await Promise.allSettled([result]);
       throw error;
+    } finally {
+      await closed;
     }
-    return await result;
-  } finally {
-    await closed;
-    await job.dispose();
-  }
+  });
+}
+
+type IpcChild = ReturnType<typeof spawnIpcNode>;
+
+export function runWindowsIpc(args: string[], options: WindowsRun, connect: (child: IpcChild, fail: (error: unknown) => void) => Promise<void> | void) {
+  return withWindowsJob(options, async job => {
+    const child = spawnIpcNode([preload, "--no-global-search-paths", ...args], options);
+    const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
+    child.once("exit", job.stop);
+    let failure: Error | undefined;
+    const fail = (error: unknown) => {
+      if (failure) return;
+      failure = error instanceof Error ? error : new Error("windows-runtime-ipc-failed", { cause: error });
+      child.kill();
+    };
+    child.on("error", fail);
+    child.stdin?.on("error", fail);
+    let stdout = "";
+    let stderr = "";
+    try {
+      if (child.pid === undefined || !child.stdin || !child.stdout || !child.stderr) throw new Error("windows-runtime-ipc-start");
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
+      job.assign(child.pid);
+      child.stdin.end("go");
+      await connect(child, fail);
+      await closed;
+      if (failure !== undefined) throw failure;
+      if (child.exitCode !== 0) throw new Error(`Windows IPC child exited with ${child.signalCode ?? child.exitCode}: ${stderr}`);
+      return stdout;
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await closed;
+    }
+  });
 }
