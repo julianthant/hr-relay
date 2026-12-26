@@ -44,7 +44,7 @@ async function showFiling(f: Awaited<ReturnType<typeof world.startWithSteps>>, r
   }));
   const row = document.querySelector<HTMLElement>(`[data-queue-record-id="${member.record.recordId}"]`);
   assert.ok(row);
-  const card = row.closest<HTMLElement>("[data-demo-row-id]");
+  const card = row.closest<HTMLElement>(`[data-demo-row-id="${parent.runId}"]`);
   assert.ok(card);
   const word = row.querySelector(row === card ? "[data-queue-text] > span" : "[data-queue-member-word]")?.textContent;
   return { row, card, parent, member, word, selected: () => selected, child: projection.queueSurface(runId) };
@@ -61,10 +61,11 @@ it.each([1, 2])("shows a damaged Mark as failed filing under Needs you instead o
   const { writeIntentId } = parked.lifecycle;
   assert.equal(answerParkedSave({ database, clock, kernel: f.canonical.kernel }, runId, "fail-read-back").state, "applied");
   const intact = await showFiling(f, runId);
+  assert.equal(f.parentRun.envelope.shape, "single");
   assert.equal(intact.word, "Waiting");
   assert.equal(intact.parent.recordMembers?.members.length, count);
-  assert.ok(intact.parent.actions.some(action => action.key === "cancel-tree"));
-  assert.ok(buttonsIn(intact.card).some(button => button.getAttribute("aria-label") === "Cancel group"));
+  assert.ok(intact.parent.actions.some(action => action.key === "cancel"));
+  assert.ok(buttonsIn(intact.card).some(button => button.getAttribute("aria-label") === "Cancel run"));
   const cancel = { ...f.runCommand("retry", f.current()), type: "cancel" as const };
   await screen.dispose();
   {
@@ -76,8 +77,8 @@ it.each([1, 2])("shows a damaged Mark as failed filing under Needs you instead o
   assert.equal(child.cardLine, "Mark as failed record is damaged");
   assert.equal(word, child.cardLine);
   assert.equal(member.filing?.current.status, "blocked");
-  assert.deepEqual(parent.actions, intact.parent.actions.filter(action => action.key !== "cancel-tree"));
-  assert.equal(buttonsIn(card).some(button => button.getAttribute("aria-label") === "Cancel group"), false);
+  assert.deepEqual(parent.actions, intact.parent.actions.filter(action => action.key !== "cancel"));
+  assert.equal(buttonsIn(card).some(button => button.getAttribute("aria-label") === "Cancel run"), false);
   if (count === 1) {
     assert.ok(row === card);
     const open = card.querySelector("[data-queue-open]");

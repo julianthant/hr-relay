@@ -79,8 +79,9 @@ export function groupPhase(own: ProposedStatus, shown: ProposedStatus): Readonly
 
 export function memberWord(line: QueueMemberLine, groupWaits: boolean, label: string): string | undefined {
   if (unclearSave(line)) return "Unclear save";
-  if (recordOf(line)?.previewState !== undefined) return label;
-  if (waitsForOperator(line)) return recordOf(line)?.filing === undefined ? "Needs you" : label;
+  const record = recordOf(line);
+  if (record?.previewState !== undefined || record?.filing?.state === "queued") return label;
+  if (waitsForOperator(line)) return record?.filing === undefined ? "Needs you" : label;
   const status = dsStatusOf(memberLineStatus(line));
   const outcome = line.kind === "run" ? line.item.representative.outcome : undefined;
   if (status === "verifiedDone" && (label === "Done outside Relay" || (outcome !== undefined && outcome.tone !== "success"))) return label;
