@@ -30,7 +30,7 @@ export const salaryCostTransferWorkflow = defineWorkflow({
   } } },
   role: defineWorkflowRole({ kind: "composition" }), scenarios: ["salary-cost-transfer/preview", "salary-cost-transfer/submitted"],
   identity: { matchKey: input => [input.emplId, input.effectiveDate, input.positionNumber].join(":") },
-  presentation: { title: input => input.emplId, subtitle: input => [input.positionNumber, input.effectiveDate].join(" · ") },
+  presentation: { hideSubject: true, title: () => "Salary Cost Transfer" },
   details: [{ key: "transaction", label: "Transfer ID", source: { kind: "result", fieldPath: "transactionId" }, display: "text" }],
   verdicts: [], steps: author => transferDefinition.build(author),
 });

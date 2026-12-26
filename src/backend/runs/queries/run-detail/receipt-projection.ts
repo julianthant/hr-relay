@@ -22,6 +22,9 @@ export function maskTransferField({ rawValue: _rawValue, ...field }: Field, poli
     || (transform === "allow" && field.value !== null && typeof field.value === "object")) {
     throw new Error(`Invalid Salary Cost Transfer receipt field: ${field.key}`);
   }
+  if (/(?:^|\.)(?:displayedName|expectedName)$/u.test(field.key)) {
+    return { key: field.key, ...redactValue(classification, "drop", field.value) };
+  }
   return field.state === "transformed" ? field : { key: field.key, ...redactValue(classification, transform, field.value) };
 }
 
