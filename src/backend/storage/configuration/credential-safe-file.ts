@@ -110,12 +110,15 @@ export function assertPrivateFileLockBytes(bytes: Buffer): void {
   catch { throw new Error("directory-integrity: private lock is malformed"); }
 }
 
-export function capturePriorPrivateFileLock(directory: string, name: string): (() => void) | undefined {
+export function capturePriorPrivateFileLock(directory: string, name: string, expectedNonce?: string): (() => void) | undefined {
   const parent = statDirectory(directory, "private lock parent", CREDENTIAL_DIRECTORY_MODE);
   const path = join(directory, name);
   const file = readPrivateFile(path, { label: "lock", maxBytes: 4_096 });
   if (file === undefined) return undefined;
   assertPrivateFileLockBytes(file.bytes);
+  if (expectedNonce !== undefined && !file.bytes.equals(Buffer.from(JSON.stringify({ nonce: expectedNonce })))) {
+    throw new Error("directory-integrity: prior private lock owner changed");
+  }
   return () => {
     if (!sameDirectory(parent, statDirectory(directory, "private lock parent", CREDENTIAL_DIRECTORY_MODE))) throw new Error("directory-integrity: prior private lock parent changed");
     const current = readPrivateFile(path, { label: "lock", maxBytes: 4_096 });
@@ -125,7 +128,7 @@ export function capturePriorPrivateFileLock(directory: string, name: string): ((
   };
 }
 
-function acquirePrivateFileLock(directory: string, name: string, witness: boolean) {
+function acquirePrivateFileLock(directory: string, name: string, witness: boolean, nonce: string = randomUUID()) {
   if (name === "." || name === ".." || name.includes("/") || name.includes("\\") || name.length === 0) {
     throw new Error("directory-integrity: private lock name is invalid");
   }
@@ -133,7 +136,7 @@ function acquirePrivateFileLock(directory: string, name: string, witness: boolea
   if (!noSymlinkAncestry(directory, ancestry)) throw new Error("directory-integrity: private lock parent is missing");
   const parent = statDirectory(directory, "private lock parent", CREDENTIAL_DIRECTORY_MODE);
   const path = join(directory, name);
-  const bytes = Buffer.from(JSON.stringify({ nonce: randomUUID() }));
+  const bytes = Buffer.from(JSON.stringify({ nonce }));
   const deadline = systemClock.monotonicMs() + 10_000;
   let identity: DirectoryIdentity | undefined;
   let active = true;
@@ -168,8 +171,9 @@ function acquirePrivateFileLock(directory: string, name: string, witness: boolea
   return { held, path, identity, deactivate: () => { active = false; } };
 }
 
-export function withPrivateFileLock<T>(directory: string, name: string, body: (held: PrivateFileLock) => T, purpose?: "witness"): T {
-  const { held, path, identity, deactivate } = acquirePrivateFileLock(directory, name, purpose === "witness");
+export function withPrivateFileLock<T>(directory: string, name: string, body: (held: PrivateFileLock) => T, purpose?: "witness" | { admissionNonce: string }): T {
+  const { held, path, identity, deactivate } = acquirePrivateFileLock(directory, name, purpose === "witness",
+    typeof purpose === "object" ? purpose.admissionNonce : undefined);
   let outcome: { kind: "value"; value: T } | { kind: "error"; error: unknown };
   return withOperationProof(() => {
     const proof = outermostOperationProof();

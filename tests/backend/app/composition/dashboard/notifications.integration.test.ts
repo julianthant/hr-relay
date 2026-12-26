@@ -176,73 +176,80 @@ function interruptHealthWorker(fault: string) {
   return vi.spyOn(backendEntry, "workerExecArgv").mockReturnValue([...argv, "--import", `data:text/javascript,${encodeURIComponent(preload)}`]);
 }
 
-it.each(["free", "owned", "foreign", "pending", "repeated", "reply", "closure", "prepared"])(
-  "settles health custody after a real helper exit with %s", async fault => {
-    const f = await fixture();
-    const admission = syntheticStateRoot(f.root);
-    const store = storeOwner(admission, admission.profileBinding.profileId);
-    const current = requireStoreWitness(store, f.path);
-    const lock = join(store.control, `stopped-store-${current.profileId}.lock`);
-    const pin = join(store.control, `stopped-store-${current.profileId}.pin`);
-    const original = readFileSync(pin);
-    const controller = new AbortController();
-    const observe = notificationHealth.createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox,
-      signal: controller.signal, read: async () => ({ freeBytes: fault === "reply" ? 2 ** 31 : 0, walBytes: 0, failedBackups: [], leaseExpired: false }) });
-    using write = vi.spyOn(f.db.dashboard, "writeNotificationHealth");
-    using closed = vi.spyOn(RuntimeLifetimeLock.prototype, "assertOwnedChildClosed");
-    using loader = interruptHealthWorker(fault);
-    try {
-      if (fault === "closure") closed.mockImplementationOnce(() => { throw new Error("runtime-lifetime-child-close-unproved"); });
-      if (fault === "prepared") await observe("prepare");
-      const first = fault === "prepared" ? write.mock.results[0].value : observe();
-      if (fault === "reply") {
-        await expect(first).rejects.toThrow("witness-write-outcome-unknown");
-        expect(f.db.authority.notificationHealth.get("disk-space")?.occurrence).toBe(0);
-        await observe();
-        expect(write).toHaveBeenCalledOnce();
-        controller.abort();
-        await expect(observe()).resolves.toBeUndefined();
-        return;
-      }
-      const failure: unknown = await first.catch((error: unknown) => error);
-      expect(failure).toMatchObject({ message: "authority-source-closure-unproved" });
-      expect(closed).toHaveBeenCalledOnce();
-      expect(write).toHaveBeenCalledOnce();
-      expect(f.inbox.list("local-operator")).toEqual([]);
-      expect(f.db.authority.notificationHealth.get("disk-space")).toBeUndefined();
-      if (fault === "pending") {
-        const key = readFileSync(join(store.stateRoot, "machine", "authority-seal-key"));
-        const value = { current, pending: { ...current, publication: randomUUID() } };
-        const mac = createHmac("sha256", key).update("relay:stopped-store:pin:v1\0").update(canonicalJsonStringify(value)).digest("hex");
-        writeFileSync(pin, canonicalJsonStringify({ value, mac }));
-      }
-      if (fault !== "repeated") loader.mockRestore();
-      if (["foreign", "pending", "closure", "repeated"].includes(fault)) {
-        const before = readFileSync(lock);
-        await expect(observe()).rejects.toThrow("authority-source-closure-unproved");
-        await expect(observe()).rejects.toThrow("authority-source-closure-unproved");
-        expect(write).toHaveBeenCalledTimes(fault === "repeated" ? 2 : 1);
-        if (fault !== "repeated") expect(readFileSync(lock)).toEqual(before);
-        controller.abort();
-        await expect(observe()).rejects.toThrow("authority-source-closure-unproved");
-        return;
-      }
+it.each(["free", "owned", "prepared", "repeated"])("allows one health restart after a proved admission exit with %s", async fault => {
+  await checkHealthExit(fault);
+});
+
+it.each(["foreign", "pending", "closure", "reply"])("preserves health refusal after a helper exit with %s", async fault => {
+  await checkHealthExit(fault);
+});
+
+async function checkHealthExit(fault: string) {
+  const f = await fixture();
+  const admission = syntheticStateRoot(f.root);
+  const store = storeOwner(admission, admission.profileBinding.profileId);
+  const current = requireStoreWitness(store, f.path);
+  const lock = join(store.control, `stopped-store-${current.profileId}.lock`);
+  const pin = join(store.control, `stopped-store-${current.profileId}.pin`);
+  const original = readFileSync(pin);
+  const controller = new AbortController();
+  const observe = notificationHealth.createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox,
+    signal: controller.signal, read: async () => ({ freeBytes: fault === "reply" ? 2 ** 31 : 0, walBytes: 0, failedBackups: [], leaseExpired: false }) });
+  using write = vi.spyOn(f.db.dashboard, "writeNotificationHealth");
+  using closed = vi.spyOn(RuntimeLifetimeLock.prototype, "assertOwnedChildClosed");
+  using loader = interruptHealthWorker(fault);
+  try {
+    if (fault === "closure") closed.mockImplementationOnce(() => { throw new Error("runtime-lifetime-child-close-unproved"); });
+    if (fault === "prepared") await observe("prepare");
+    const first: Promise<unknown> = fault === "prepared" ? Promise.resolve<unknown>(write.mock.results[0].value) : observe();
+    if (fault === "reply") {
+      await expect(first).rejects.toThrow("witness-write-outcome-unknown");
+      expect(f.db.authority.notificationHealth.get("disk-space")?.occurrence).toBe(0);
       await observe();
-      expect(hasUnprovedSourceClosure(failure)).toBe(false);
-      expect(write).toHaveBeenCalledTimes(2);
-      expect(existsSync(lock)).toBe(false);
-      expect(f.db.authority.notificationHealth.get("disk-space")?.active).toBe(true);
-      expect(f.inbox.list("local-operator")).toHaveLength(1);
+      expect(write).toHaveBeenCalledOnce();
       controller.abort();
       await expect(observe()).resolves.toBeUndefined();
-    } finally {
-      controller.abort();
-      if (existsSync(lock)) unlinkSync(lock);
-      if (fault === "pending") writeFileSync(pin, original);
-      await f.close();
+      return;
     }
-  },
-);
+    const failure: unknown = await first.catch((error: unknown) => error);
+    expect(failure).toMatchObject({ message: "authority-source-closure-unproved" });
+    expect(closed).toHaveBeenCalledOnce();
+    expect(hasUnprovedSourceClosure(failure)).toBe(true);
+    expect(write).toHaveBeenCalledOnce();
+    expect(f.inbox.list("local-operator")).toEqual([]);
+    expect(f.db.authority.notificationHealth.get("disk-space")).toBeUndefined();
+    if (fault === "pending") {
+      const key = readFileSync(join(store.stateRoot, "machine", "authority-seal-key"));
+      const value = { current, pending: { ...current, publication: randomUUID() } };
+      const mac = createHmac("sha256", key).update("relay:stopped-store:pin:v1\0").update(canonicalJsonStringify(value)).digest("hex");
+      writeFileSync(pin, canonicalJsonStringify({ value, mac }));
+    }
+    if (fault !== "repeated") loader.mockRestore();
+    if (["foreign", "pending", "closure", "repeated"].includes(fault)) {
+      const before = readFileSync(lock);
+      await expect(observe()).rejects.toThrow("authority-source-closure-unproved");
+      await expect(observe()).rejects.toThrow("authority-source-closure-unproved");
+      expect(write).toHaveBeenCalledTimes(fault === "repeated" ? 2 : 1);
+      if (fault !== "repeated") expect(readFileSync(lock)).toEqual(before);
+      controller.abort();
+      await expect(observe()).rejects.toThrow("authority-source-closure-unproved");
+      return;
+    }
+    await observe();
+    expect(hasUnprovedSourceClosure(failure)).toBe(false);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(existsSync(lock)).toBe(false);
+    expect(f.db.authority.notificationHealth.get("disk-space")?.active).toBe(true);
+    expect(f.inbox.list("local-operator")).toHaveLength(1);
+    controller.abort();
+    await expect(observe()).resolves.toBeUndefined();
+  } finally {
+    controller.abort();
+    if (existsSync(lock)) unlinkSync(lock);
+    if (fault === "pending") writeFileSync(pin, original);
+    await f.close();
+  }
+}
 
 it("cancels a starting health worker after discovery before committing to publication", async () => {
   const f = await fixture();

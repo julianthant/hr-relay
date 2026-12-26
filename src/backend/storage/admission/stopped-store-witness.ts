@@ -139,7 +139,7 @@ export function bindConversionStoreWitness(store: Store, capturedKey: Buffer, pr
   settle(paths, observed, null);
   return current(store, paths);
 }
-export function requireStoreWitness(store: Store, livePath?: string, readMeta = (path: string) => withReadonlyAuthoritySnapshot(path, readMetaRow)): StoreWitness {
+export function requireStoreWitness(store: Store, livePath?: string, readMeta = (path: string) => withReadonlyAuthoritySnapshot(path, readMetaRow), admissionNonce?: string): StoreWitness {
   const paths = files(store);
   return withPrivateFileLock(store.control, paths.lock, () => {
     const image = current(store, paths);
@@ -148,7 +148,7 @@ export function requireStoreWitness(store: Store, livePath?: string, readMeta = 
       if (meta.authority_generation !== image.generation || meta.schema_version !== image.schemaVersion) throw new StoreWitnessRefused("generation");
     }
     return image;
-  });
+  }, admissionNonce === undefined ? undefined : { admissionNonce });
 }
 function fenceDigest(database: Source) {
   using proof = captureRestoreWriteFenceProof(readSource => readSource(database));
