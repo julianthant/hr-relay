@@ -257,7 +257,9 @@ Group by in Options offers Status, Run type, Started by, a groupable fact or Non
 headings and sidebar count cards. A batch has one heading and counts once in All and once in every
 matching option, even when several members or attempts match. A button beside Options counts
 hidden cards waiting for a decision and opens Needs you or failed. Both include a cancelled run
-while Logs still asks about its save. It stays under Cancelled and leaves the filter when answered.
+with an available workflow and one parked save that needs an answer. It stays under Cancelled
+during the check. A closed batch shows “Save unclear” once on its count line. Settling the save
+removes the card from the filter only if no other member or attempt matches.
 Calendar and Analytics retain their run counts. A status
 filter also lists a group when one of its record members has that status and still runs, waits or failed.
 

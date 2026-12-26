@@ -300,6 +300,12 @@ function rowChecklist({ run, deps }: QueueRowInput, { state, delegationWait, war
   }
 }
 
+function cancellationFields({ run, deps }: QueueRowInput, row: PreparedRow) {
+  if (row.status !== "cancelled") return {};
+  const needsAnswer = row.descriptor !== undefined && row.unresolvedWrite && deps.authority.needsSaveAnswer?.(run);
+  return { cancelledBy: cancelledBy(run), ...(needsAnswer ? { needsSaveAnswer: true } : {}) };
+}
+
 function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   const { run, read } = input;
   const { descriptor, receipt, displayName, status, operatorWait, reviewAvailable } = row;
@@ -315,19 +321,13 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
     status,
     operatorWait,
     ...(row.notStarting === undefined ? {} : { notStarting: row.notStarting }),
-    ...(status === "cancelled" ? { cancelledBy: cancelledBy(run) } : {}),
-    ...(row.unresolvedWrite && status === "cancelled" && input.deps.authority.needsSaveAnswer?.(run) ? { needsSaveAnswer: true } : {}),
+    ...cancellationFields(input, row),
     liveMessage: rowMessage(input, row),
     ...(line === undefined ? {} : { cardLine: line }),
     ...rowChecklist(input, row),
     panelKind: panelKindOf(run.envelope.shape, reviewAvailable),
-    availableSections: [
-      "logs",
-      ...(reviewAvailable ? ["review"] : []),
-      "context-data",
-      "context-attempts",
-      ...(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed" ? ["failure"] : []),
-    ],
+    availableSections: ["logs", ...(reviewAvailable ? ["review"] : []), "context-data", "context-attempts",
+      ...(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed" ? ["failure"] : [])],
   };
 }
 
