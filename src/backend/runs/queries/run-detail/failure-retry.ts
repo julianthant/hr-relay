@@ -42,14 +42,13 @@ export function earlierSaveOf(canonical: SaveReader | undefined, failure: Pick<F
     const run = earlier === undefined ? undefined
       : { runId: earlier.envelope.runId, day: LocalDateSchema.parse(searchPartitionDay(new Date(earlier.envelope.enqueuedAt))) };
     if (failure.code === "EARLIER_SAVE_NOT_REVIEWED") return { sentence, state: "ended", next: reviewEarlierSave(save.taskId), run };
-    if (save.status === "attempting") return { sentence, state: "attempting", run };
     if (save.status === "retryable" && PARKED_WRITE_RECORDS[save.taskId]?.byHand !== undefined) {
       return { sentence, state: "ended", next: manualFinish(save.taskId), run };
     }
-    if (save.status !== "parked") return { sentence, state: "settled", run };
+    if (save.status !== "parked" && save.status !== "attempting") return { sentence, state: "settled", run };
     return earlier === undefined || earlier.lifecycle.state === "terminal"
       ? { sentence, state: "ended", next: manualFinish(save.taskId), run }
-      : { sentence, state: "waiting", run };
+      : { sentence, state: save.status === "attempting" ? "attempting" : "waiting", run };
   });
 }
 

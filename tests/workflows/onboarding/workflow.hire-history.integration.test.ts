@@ -45,10 +45,11 @@ it("gives manual instructions when an attempting hire has a terminal or missing 
   const reader = testRunService(h.database, h.clock);
   const failure = { code: ErrorCodeSchema.parse("EARLIER_SAVE_UNRESOLVED"), earlierWriteIntentId: save.writeIntentId };
   let runId = save.runId;
-  Object.defineProperty(h.database, "authority", { value: { ...h.database.authority,
-    writeIntents: { ...writeIntents, get: () => ({ ...save, status: "attempting", runId }) },
-  } });
-  const earlier = () => earlierSaveOf({ database: h.database, reader }, failure);
+  const database = {
+    withAuthorityReadSnapshot: h.database.withAuthorityReadSnapshot.bind(h.database),
+    authority: { ...h.database.authority, writeIntents: { ...writeIntents, get: () => ({ ...save, status: "attempting" as const, runId }) } },
+  };
+  const earlier = () => earlierSaveOf({ database, reader }, failure);
   const ended = earlier();
   assert.equal(ended?.run?.runId, run.envelope.runId);
   assert.ok(ended?.state === "ended");
