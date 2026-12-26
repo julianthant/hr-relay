@@ -37,6 +37,9 @@ describe("parkedWriteDecision", () => {
     assert.equal(decision.title, "Did the HR inquiry save in ServiceNow?");
     assert.equal(decision.context, "Submit did not confirm. Check the saved inquiry and its attached PDF in ServiceNow.");
     assert.deepEqual(decision.options.map(({ id }) => id), ["check-again", "saved"]);
+    assert.equal(decision.options[1]?.hint, "Relay cannot confirm this one. It stays parked.");
+    const active = parkedWriteDecision({ ...KUALI, taskId: "servicenow/submit-inquiry" }, [RECHECK, HELD, FAIL]);
+    assert.deepEqual(active.options.map(({ id }) => id), ["check-again", "saved", "mark-as-failed"]);
   });
 
   it("asks a Kuali save without a number, and serves no Check again that would repeat Saved", () => {

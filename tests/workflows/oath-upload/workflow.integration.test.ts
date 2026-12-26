@@ -254,7 +254,7 @@ it("rejects a prepared live Start command after the receipt reader is withdrawn"
         startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints });
     assert.ok(response.state === "rejected");
     expect(response.code).toBe("RUN_START_READINESS_BLOCKED");
-    expect(response.message).toContain("ServiceNow");
+    expect(response.message).toBe("Oath Upload is dry run only until Relay can check the PDF in ServiceNow");
     expect(database.authority.runs.listByWorkflow("oath-upload")).toEqual([]);
     expect(database.authority.runs.listByWorkflow("oath-signature")).toEqual([]);
     expect(f.harness.sessions.opens()).toBe(0);
