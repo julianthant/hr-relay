@@ -32,11 +32,32 @@ function listeningOrigin(child: OwnedChild, output: string[]): Promise<string> {
   return listening.promise;
 }
 
-function storedRows(path: string) {
-  const read = (sql: string, ...values: string[]) => {
+function journeyReader(path: string) {
+  return (sql: string, ...values: string[]) => {
     using database = new DatabaseSync(path, { readOnly: true });
     return database.prepare(sql).all(...values);
   };
+}
+
+function storedWrites(read: ReturnType<typeof journeyReader>) {
+  return {
+    contacts: () => read(`SELECT i.id, i.run_id, i.status, count(a.id) AS attempts FROM write_intents i
+      LEFT JOIN write_attempts a ON a.intent_id=i.id WHERE json_extract(i.payload_json,'$.taskId')='ucpath/save-emergency-contact'
+      GROUP BY i.id ORDER BY i.rowid`).map(row => ({ id: String(row.id), runId: String(row.run_id), status: String(row.status), attempts: Number(row.attempts) })),
+    contactRefusals: () => read(`SELECT run_id, json_extract(payload_json,'$.earlierWriteIntentId') AS earlier FROM run_failures
+      WHERE code='EARLIER_SAVE_UNRESOLVED'`).map(row => ({ runId: String(row.run_id), earlier: String(row.earlier) })),
+    parkedWrites: () => read(`SELECT id, json_extract(payload_json, '$.taskId') AS task, json_extract(payload_json, '$.message') AS message,
+      json_extract(payload_json, '$.authorityReason') AS reason FROM write_intents WHERE status = 'parked' ORDER BY rowid`)
+      .map(row => ({ writeIntentId: String(row.id), task: String(row.task), message: String(row.message), reason: String(row.reason) })),
+    writeAttempts: () => read("SELECT id, payload_json FROM write_attempts ORDER BY rowid"),
+    writeIntents: () => read("SELECT id FROM write_intents").length,
+    writes: () => read("SELECT json_extract(payload_json, '$.taskId') AS task, status, generation FROM write_intents ORDER BY rowid")
+      .map(row => ({ task: String(row.task), status: String(row.status), tries: Number(row.generation) })),
+  };
+}
+
+function storedRows(path: string) {
+  const read = journeyReader(path);
   return {
     ocrFor: (parent: string, digest: string) => read(`SELECT id FROM runs WHERE parent_id=? AND workflow='ocr'
       AND json_extract(lifecycle_json,'$.input.parsed.value.document.sha256')=?`, parent, digest).map(row => String(row.id))[0],
@@ -61,11 +82,6 @@ function storedRows(path: string) {
     reviews: () => read("SELECT DISTINCT run_id FROM ocr_review_revisions").map(row => String(row.run_id)),
     parkedReview: (parent: string) => read(`SELECT r.id FROM runs r WHERE r.parent_id = ? AND r.state = 'parked-gate'
       AND EXISTS (SELECT 1 FROM ocr_review_revisions v WHERE v.run_id = r.id)`, parent).map(row => String(row.id))[0],
-    contacts: () => read(`SELECT i.id, i.run_id, i.status, count(a.id) AS attempts FROM write_intents i
-      LEFT JOIN write_attempts a ON a.intent_id=i.id WHERE json_extract(i.payload_json,'$.taskId')='ucpath/save-emergency-contact'
-      GROUP BY i.id ORDER BY i.rowid`).map(row => ({ id: String(row.id), runId: String(row.run_id), status: String(row.status), attempts: Number(row.attempts) })),
-    contactRefusals: () => read(`SELECT run_id, json_extract(payload_json,'$.earlierWriteIntentId') AS earlier FROM run_failures
-      WHERE code='EARLIER_SAVE_UNRESOLVED'`).map(row => ({ runId: String(row.run_id), earlier: String(row.earlier) })),
     startOutcomes: () => read(`SELECT json_extract(payload_json,'$.request.target.workflowId') AS workflow,
       json_extract(payload_json,'$.result.state') AS state, json_extract(payload_json,'$.result.code') AS code
       FROM command_audits WHERE json_extract(payload_json,'$.request.family')='start'`)
@@ -81,13 +97,7 @@ function storedRows(path: string) {
       assert.ok(batch);
       return { batchId: String(batch.id), expectedVersion: Number(batch.version) };
     },
-    parkedWrites: () => read(`SELECT id, json_extract(payload_json, '$.taskId') AS task, json_extract(payload_json, '$.message') AS message,
-      json_extract(payload_json, '$.authorityReason') AS reason FROM write_intents WHERE status = 'parked' ORDER BY rowid`)
-      .map(row => ({ writeIntentId: String(row.id), task: String(row.task), message: String(row.message), reason: String(row.reason) })),
-    writeAttempts: () => read("SELECT id, payload_json FROM write_attempts ORDER BY rowid"),
-    writeIntents: () => read("SELECT id FROM write_intents").length,
-    writes: () => read("SELECT json_extract(payload_json, '$.taskId') AS task, status, generation FROM write_intents ORDER BY rowid")
-      .map(row => ({ task: String(row.task), status: String(row.status), tries: Number(row.generation) })),
+    ...storedWrites(read),
   };
 }
 
