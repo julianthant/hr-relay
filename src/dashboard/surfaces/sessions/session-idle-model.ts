@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useEffectEvent, useState } from 'react';
+import { ServedClockContext } from "../../state/served-clock.js";
 import { systemClock, type Clock } from '../../../rules/time/clock.js';
 import { sessionWorkerAuthorityKey, sessionWorkerLifetimeKey, type SessionsViewState } from './sessions-view-model.js';
 import type { RefreshRequest, SessionPreviewOperation, SessionPreviewRequest } from "./session-preview-contract.js";
@@ -102,28 +103,47 @@ function refreshBlocked(operations: Operations, target: string): boolean {
 }
 
 export function useIdleSessionRefresh(data: SessionsViewState, operations: Operations, send: (request: SessionPreviewRequest) => Promise<void>, clock: Clock = systemClock) {
-  const schedule = useRef(new IdleSessionSchedule());
-  const latest = useRef({ data, operations, send });
-  latest.current = { data, operations, send };
+  const [schedule] = useState(() => new IdleSessionSchedule());
+  const served = useContext(ServedClockContext);
   const [countdowns, setCountdowns] = useState<Readonly<Record<string, IdleSessionCountdown>>>({});
-  const shown = useRef(countdowns);
   const publish = () => {
-    const next = schedule.current.countdowns();
-    if (JSON.stringify(next) !== JSON.stringify(shown.current)) { shown.current = next; setCountdowns(next); }
+    const next = schedule.countdowns();
+    if (JSON.stringify(next) !== JSON.stringify(countdowns)) setCountdowns(next);
   };
   const operationKey = JSON.stringify(Object.entries(operations).map(([target, operation]) => [target, operation.request.id, operation.request.action, operation.state]));
-  useEffect(() => { schedule.current.sync(data, clock.nowMs(), latest.current.operations); publish(); }, [data, operationKey, clock]);
-  const counting = Object.values(countdowns).some(countdown => !countdown.waiting);
+  const sync = useEffectEvent(() => {
+    schedule.sync(data, clock.nowMs(), operations);
+    publish();
+  });
+  useEffect(() => { sync(); }, [data, operationKey, clock]);
+  const dueAt = Math.min(...Object.entries(countdowns).flatMap(([target, entry]) =>
+    entry.waiting || refreshBlocked(operations, target) ? [] : [entry.dueAt]));
+  const refresh = useEffectEvent(() => {
+    for (const request of schedule.due(clock.nowMs(), target => refreshBlocked(operations, target))) void send(request);
+    publish();
+  });
   useEffect(() => {
-    if (!counting) return;
-    const timer = setInterval(() => {
-      for (const request of schedule.current.due(clock.nowMs(), target => refreshBlocked(latest.current.operations, target))) void latest.current.send(request);
-      publish();
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [clock, counting]);
+    if (!Number.isFinite(dueAt)) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = () => {
+      clearTimeout(timer);
+      const remaining = dueAt - clock.nowMs();
+      if (remaining > 0) timer = setTimeout(check, Math.min(remaining, IDLE_REFRESH_MS));
+      else refresh();
+    };
+    const stop = served?.onGap?.(check);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    check();
+    return () => {
+      clearTimeout(timer);
+      stop?.();
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [clock, dueAt, served]);
   const confirmed = (request: SessionPreviewRequest, readback?: SessionsViewState) => {
-    schedule.current.confirm(request, clock.nowMs(), readback ?? latest.current.data);
+    schedule.confirm(request, clock.nowMs(), readback ?? data);
     publish();
   };
   return { countdowns, confirmed };

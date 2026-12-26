@@ -2,7 +2,6 @@ import { createContext, useContext, useSyncExternalStore } from "react";
 import { systemClock } from "../../rules/time/clock.js";
 
 const SERVED_CLOCK_TICK_MS = 1000;
-const HIDDEN_CLOCK_TICK_MS = 60_000;
 const CLOCK_GAP_MS = 5000;
 
 export function deriveServedNow(servedInstant: string, sinceReceiptMs: number): string {
@@ -22,6 +21,7 @@ export function deriveServedNow(servedInstant: string, sinceReceiptMs: number): 
 export interface ServedClock {
   readonly now: () => string;
   readonly current: () => string;
+  readonly onGap?: (listener: () => void) => () => void;
   readonly subscribe: (listener: () => void) => () => void;
 }
 
@@ -31,9 +31,17 @@ function clockOrigins() {
 
 function servedReading(servedInstant: string, origins = clockOrigins()) {
   const elapsed = () => systemClock.monotonicMs() - origins.monotonic;
+  let lastDrift = 0;
   return {
     now: () => deriveServedNow(servedInstant, elapsed()),
-    drifted: () => Math.abs(systemClock.nowMs() - origins.wall - elapsed()) >= CLOCK_GAP_MS,
+    drifted(gaps: Set<() => void>) {
+      const drift = systemClock.nowMs() - origins.wall - elapsed();
+      if (Math.abs(drift - lastDrift) >= CLOCK_GAP_MS) {
+        for (const listener of gaps) listener();
+      }
+      lastDrift = drift;
+      return Math.abs(drift) >= CLOCK_GAP_MS;
+    },
   };
 }
 
@@ -41,12 +49,11 @@ function runTicks(tickMs: number, advance: () => void, returned: () => void): ()
   let handle: ReturnType<typeof setInterval> | undefined;
   const restart = () => {
     clearInterval(handle);
-    handle = setInterval(advance, document.visibilityState === "hidden" ? Math.max(tickMs, HIDDEN_CLOCK_TICK_MS) : tickMs);
+    if (document.visibilityState !== "hidden") handle = setInterval(advance, tickMs);
   };
   const visibilityChanged = () => {
     restart();
     if (document.visibilityState === "visible") returned();
-    else advance();
   };
   restart();
   document.addEventListener("visibilitychange", visibilityChanged);
@@ -64,11 +71,13 @@ export function createServedClock(servedInstant: string, tickMs: number = SERVED
   const now = (): string => reading.now();
   let current = now();
   const listeners = new Set<() => void>();
+  const gaps = new Set<() => void>();
   let stop: (() => void) | undefined;
   const advance = (): void => {
+    if (document.visibilityState === "hidden") return;
     current = now();
     for (const listener of listeners) listener();
-    if (readInstant === undefined || rereading !== "idle" || !reading.drifted()) return;
+    if (!reading.drifted(gaps) || readInstant === undefined || rereading !== "idle") return;
     rereading = "pending";
     const origins = clockOrigins();
     void readInstant().then(instant => {
@@ -84,6 +93,10 @@ export function createServedClock(servedInstant: string, tickMs: number = SERVED
   return {
     now,
     current: () => current,
+    onGap: listener => {
+      gaps.add(listener);
+      return () => { gaps.delete(listener); };
+    },
     subscribe: (listener) => {
       listeners.add(listener);
       if (stop === undefined) {
@@ -92,7 +105,10 @@ export function createServedClock(servedInstant: string, tickMs: number = SERVED
       }
       return () => {
         listeners.delete(listener);
-        if (listeners.size === 0) { stop?.(); stop = undefined; }
+        if (listeners.size === 0) {
+          stop?.();
+          stop = undefined;
+        }
       };
     },
   };
