@@ -456,7 +456,7 @@ it.each([true, false])("counts notification position reads over an idle minute a
   const read = vi.fn(() => ({ observations: [], diagnostics: [] }));
   const observer = createNotificationObserver({ inbox: f.inbox, read, health: async () => {} });
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-  const timer = startNotificationPolling(f.db, f.clock, { ...observer, sourceReadOnLane, healthDueAt: () => Infinity });
+  const timer = startNotificationPolling(f.db, f.clock, { ...observer, ...(sourceReadOnLane ? { sourceReadOnLane } : {}), healthDueAt: () => Infinity });
   const reads = countPositionReads();
   try {
     await vi.advanceTimersByTimeAsync(0);
