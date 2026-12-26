@@ -59,7 +59,9 @@ it("starts an exact UCPath read from opaque input references and refuses malform
   };
   const request = tool.request({ workflow: "ucpath-check", entries: [masked] }, context);
   assert.deepEqual(request.entries, [entered]);
-  await assert.rejects(s.start(turn(s.owner), "ucpath-check", ["10000001 T12"]), /UCPath transaction number/u);
+  const invalid = { workflowId: "ucpath-check", entries: ["10000001 T12"] };
+  assert.deepEqual(s.authorization.forTurn("ask").compare(invalid), invalid);
+  await assert.rejects(s.start(turn(s.owner), "ucpath-check", ["10000001 T12"]), refused);
   assert.equal(s.plans.length + s.submitted.length, 0);
 
   const started = await s.start(turn(s.owner), request.workflowId, request.entries);

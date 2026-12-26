@@ -77,17 +77,28 @@ function sessionWorkflow(ports: AssistantSessionPorts, { acceptedTurn, request, 
 
 function sessionSubmissions(descriptor: AnyWorkflowDescriptor, entries: readonly string[]) {
   const parser = descriptor.surfaces.inputRun?.parser;
+  if (!parser) throw sessionRefusal();
   return entries.map(entry => {
-    const [parsed, ...rest] = parser === undefined ? [] : parseInputRunText(parser, entry);
-    if (parsed === undefined || rest.length > 0) throw sessionRefusal();
-    return JsonValueSchema.parse(toRawSubmission(parsed));
+    let parsed;
+    try { parsed = parseInputRunText(parser, entry); }
+    catch (error) {
+      if (error instanceof Error && error.constructor === Error) throw sessionRefusal();
+      throw error;
+    }
+    if (parsed.length !== 1 || !parsed[0]) throw sessionRefusal();
+    return JsonValueSchema.parse(toRawSubmission(parsed[0]));
   });
 }
 
 export function sessionComparison(descriptors: AssistantSessionPorts["descriptors"]) {
   return (request: SessionStart["request"]) => {
     const descriptor = descriptors.resolve(request.workflowId);
-    return descriptor?.surfaces.inputRun === undefined ? request : { workflowId: descriptor.id, submissions: sessionSubmissions(descriptor, request.entries) };
+    if (!descriptor) return request;
+    try { return { workflowId: descriptor.id, submissions: sessionSubmissions(descriptor, request.entries) }; }
+    catch (error) {
+      if (error instanceof AssistantToolRefusal && error.code === "ASSISTANT_PROPOSAL_REFUSED") return request;
+      throw error;
+    }
   };
 }
 

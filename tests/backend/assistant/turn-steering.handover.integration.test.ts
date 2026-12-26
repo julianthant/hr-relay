@@ -563,3 +563,24 @@ async function repeatedLookup(reference: string) {
 it("recognizes a person reference for the same Employee ID after a message joins", () => repeatedLookup("[[P1.g1]]"));
 
 it("recognizes a padded reference for the same submission after a message joins", () => repeatedLookup("[[P1.g1]] "));
+
+it.each(["Alex Reed;Sam Lee", "   "])("answers an invalid lookup entry %j and accepts a corrected call", async entry => {
+  const w = await world(), chat = chatOf(w), s = sessionAuthorizationFixture();
+  try {
+    const calls = countStarts(w, (accepted, request) => s.start({ ...accepted, ...s.owner }, request.workflowId, request.entries));
+    w.script.push(call("start_session", { ...START, entries: [entry] }), () => {
+      assert.equal(s.submitted.length, 0);
+      return call("start_session", START);
+    }, message("Started"));
+    chat.add(`Start Person Lookup for ${EXECUTOR_EID}`);
+    await chat.idle();
+    assert.deepEqual(outputs(w, 1), ['{"error":"ASSISTANT_PROPOSAL_REFUSED","text":"The plan refused this proposal. Review it in Run."}']);
+    assert.equal(w.bodies.length, 3);
+    assert.deepEqual(calls, ["ask", "ask"]);
+    assert.equal(s.plans.length, 1);
+    assert.equal(s.submitted.length, 1);
+  } finally {
+    await chat.close();
+    await w.close();
+  }
+});
