@@ -234,7 +234,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       const publish = windowsPaths.publishWindowsPrivateFile;
       let simultaneous = 0;
       const publication = vi.spyOn(windowsPaths, "publishWindowsPrivateFile").mockImplementation((stage, target) => {
-        if (target.endsWith(".manifest.json.pending") || target.endsWith(".manifest.json")) {
+        if (target.endsWith(".manifest.json")) {
           for (const name of ["state.db", "state.db-wal", "timeline.db", "dashboard.db"]) {
             assert.throws(() => nativeFs.closeSync(open(join(f.stateRoot, name), "r+")), { code: "EBUSY" });
           }
@@ -272,7 +272,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
         assert.equal(lstatSync(journal).size, 0);
         nativeFs.unlinkSync(journal);
       }
-      assert.equal(simultaneous, scenario === "copy" ? 2 : 0);
+      assert.equal(simultaneous, scenario === "copy" ? 1 : 0);
       assert.equal(held, scenario === "copy" || scenario === "new journal");
       assert.deepEqual(databaseFiles(f.stateRoot), before);
       const names = existsSync(directory) ? readdirSync(directory) : [];
@@ -339,7 +339,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       const previous = workspaceSnapshot(directory);
       const publish = windowsPaths.publishWindowsPrivateFile;
       const move = vi.spyOn(windowsPaths, "publishWindowsPrivateFile").mockImplementation((stage, target) => {
-        if (scenario === "WAL at manifest move" && target.endsWith(".manifest.json.pending")) {
+        if (scenario === "WAL at manifest move" && target.endsWith(".manifest.json")) {
           writePrivateStage(join(f.stateRoot, "dashboard.db-wal"), Buffer.alloc(0));
           after = databaseFiles(f.stateRoot);
         }
@@ -370,12 +370,12 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       assert.deepEqual(workspaceSnapshot(directory), previous);
     } finally { await f.close(); }
   });
-  it.each(["move", "torn", "missing"] as const)("recovers a Windows backup after %s", async scenario => {
+  it.each(["move", "torn", "missing", "linked"] as const)("recovers a Windows backup after %s", async scenario => {
     const f = await openProfile();
     try { await checkInterruptedBackup(f, seedProfileId, scenario); }
     finally { await f.close(); }
   });
-  it.each(["close", "retention"] as const)("reports a Windows backup failure during %s", async scenario => {
+  it.each(["close", "retention", "retry", "identity"] as const)("reports a Windows backup failure during %s", async scenario => {
     const f = await openProfile();
     try { await checkBackupFailure(f, seedProfileId, scenario); }
     finally { await f.close(); }
