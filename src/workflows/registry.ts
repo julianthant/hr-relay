@@ -1,6 +1,6 @@
-import { assertRowSelection } from "../workflow-kit/validation/row-selection.js";
+import { bindRegisteredWorkflows } from "../workflow-kit/validation/workflow-module-audit.js";
 import { registration as compensation } from "./comp-update/index.js";
-import { bindWorkflowDelegationTargets, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../workflow-kit/workflow.js";
+import type { AnyWorkflowDescriptor } from "../workflow-kit/workflow.js";
 import { registration as crmDocDownload } from "./crm-doc-download/index.js";
 import { registration as emergencyContact } from "./emergency-contact/index.js";
 import { registration as emergencyContactMember } from "./emergency-contact-member/index.js";
@@ -59,11 +59,7 @@ export function createWorkflowDescriptorRegistry(
     if (all.has(descriptor.id)) throw new Error(`workflow ${descriptor.id} is registered more than once`);
     all.set(descriptor.id, descriptor);
   }
-  const children = new Map([...all].map(([id, descriptor]) => [id,
-    descriptorRuntimeNodes(descriptor).flatMap(node => node.kind === "child-run" ? [String(node.target.id)] : []),
-  ]));
-  bindWorkflowDelegationTargets([...all.values()]);
-  for (const descriptor of all.values()) assertRowSelection(descriptor);
+  const children = bindRegisteredWorkflows(all);
 
   return Object.freeze({
     descriptors,

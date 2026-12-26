@@ -11,11 +11,33 @@ afterEach(() => { vi.unstubAllEnvs(); });
 afterEach(world.cleanup, 60_000);
 const logs = () => document.querySelector<HTMLElement>('[aria-label="Selected run logs"]');
 const preview = () => logs()?.querySelector<HTMLElement>('[aria-label="Full dry-run preview"]');
-const start = (relay: Awaited<ReturnType<typeof world.open>>, emplId = "10000001") => relay.start("comp-update", { emplId }, { dryRun: true });
+async function start(relay: Awaited<ReturnType<typeof world.open>>, emplId = "10000001") {
+  await relay.show();
+  await relay.press(() => document, /^Start run: Compensation Update$/u);
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+  const editor = await relay.waitFor(() => dialog()?.querySelector("textarea"), "the employee ID input");
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+  assert.ok(setter);
+  await act(async () => {
+    setter.call(editor, emplId);
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await relay.press(dialog, /^Next$/u);
+  await relay.press(dialog, /^Start dry run$/u);
+  return relay.waitFor(() => relay.stored.runs()[0]?.runId, "the queued compensation run");
+}
 
 it("shows the compensation preview after reopening and reruns it without a save", async () => {
   const relay = await world.open();
+  relay.worker.holdSearch();
   const id = await start(relay);
+  await relay.waitFor(() => relay.worker.searchHeld() || undefined, "the first employment check");
+  await relay.show(id);
+  const row = () => document.querySelector<HTMLElement>(`[data-demo-row-id="${id}"]`);
+  await relay.press(row, /^Pause$/u);
+  await relay.waitFor(() => relay.stored.runs().find(run => run.runId === id && run.state === "queued"), "the paused run");
+  relay.worker.releaseSearch();
+  await relay.press(row, /^Resume$/u);
   await relay.ends(id, "done");
   await relay.show(id);
   const result = await relay.waitFor(preview, "the compensation preview");

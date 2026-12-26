@@ -453,6 +453,8 @@ protected Person Profile Save. The signer input contract and delegated-input bui
 `src/backend/systems/{crm,ucpath}/driver/oath-operation.ts`; the UCPath profile and selector recipes
 live in the adjacent oath files.
 
+`workflow-kit/validation/workflow-module-audit.ts` binds registered delegation targets and checks row selection.
+
 `src/workflows/comp-update/` checks one eligible job and recent work before PayPath preparation.
 `src/rules/comp-update/` evaluates employment history, timecards and exact receipts. The UCPath
 and New Kronos drivers own the corresponding `compensation-*.ts` browser reads.
