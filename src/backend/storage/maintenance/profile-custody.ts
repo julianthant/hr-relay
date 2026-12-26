@@ -6,6 +6,7 @@ import { ProfileBrowserRootRefusalError,requireRuntimeAdmission } from "../admis
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { privatePathRejects } from "../private-path.js";
 import type { AuthorityDatabase } from "../sqlite/authority-database.js";
+import { cancelledSave } from "../sqlite/cancelled-save.js";
 import { runClaim } from "../../../models/run/record.js";
 import { BrowserSystemIdSchema } from "../../../rules/identity/ids.js";
 import type { ProfileBrowserClosure,RetainedBrowserProfile } from "./profile-inventory.js";
@@ -92,7 +93,18 @@ function endsAtNextClaim(facts: Pick<CredentialMembershipCustody, "recordedEndin
     && facts.recordedEndingWriteAttempts?.includes(intent.currentAttemptId) === true;
 }
 
-export function assertShutdownResourcesClosed(facts: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>) {
+function cancelledWithProof(authority: AuthorityDatabase["authority"] | undefined, run: CredentialMembershipCustody["runs"][number],
+  intent: CredentialMembershipCustody["writeIntents"][number]): boolean {
+  if (authority === undefined || run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "cancelled"
+    || intent.status !== "parked" || intent.recheck !== undefined) return false;
+  const current = authority.runs.get(run.envelope.runId);
+  if (current?.version !== run.version) return false;
+  const saved = cancelledSave(authority, current);
+  return saved?.intent.currentAttemptId === intent.currentAttemptId && saved.intent.writeIntentId === intent.writeIntentId
+    && saved.intent.generation === intent.generation && authority.dependencies.cancellationOutcome(intent.runId).cancelledBy === "operator";
+}
+
+export function assertShutdownResourcesClosed(facts: CredentialMembershipCustody, authority?: AuthorityDatabase["authority"]) {
   assertStoppedProfileResourcesClosed(facts);
   const unresolved = facts.writeIntents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present");
   const owns = (run: typeof facts.runs[number], intent: typeof unresolved[number]) => "runId" in intent
@@ -100,7 +112,7 @@ export function assertShutdownResourcesClosed(facts: ReturnType<AuthorityDatabas
     && run.envelope.itemId === intent.itemId && run.envelope.attempt === intent.runAttempt
     && ((run.lifecycle.state === "parked-write" && run.lifecycle.writeIntentId === intent.writeIntentId
       && run.lifecycle.intentGeneration === intent.generation)
-      || endedWithProof(facts, run, intent) || endsAtNextClaim(facts, run, intent));
+      || endedWithProof(facts, run, intent) || endsAtNextClaim(facts, run, intent) || cancelledWithProof(authority, run, intent));
   if (facts.unreadableWriteRunIds !== undefined || facts.pendingArtifacts.length > 0 || facts.runs.some(run => runClaim(run) !== undefined
     || run.lifecycle.state !== "terminal" && run.pause?.state !== "paused" && run.lifecycle.state !== "parked-write"
     || run.lifecycle.state === "parked-write" && !unresolved.some(intent => owns(run, intent)))

@@ -201,6 +201,7 @@ describe("a termination whose Submit did not confirm", () => {
     const after = await relay.queueRow(relay.runId);
     assert.equal(after.rowRevision, before.rowRevision);
     assert.equal(after.needsSaveAnswer, true);
+    assert.deepEqual(relay.stored.runs(), [{ runId: relay.runId, state: "terminal", outcome: "cancelled" }]);
     assert.deepEqual(relay.stored.parkedWrites(), parked);
     assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
   }, 180_000);
