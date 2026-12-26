@@ -42,7 +42,7 @@ function RaiseErrorStack() {
     if (!mounted) return;
     toast({ tone: "success", title: "Workers added" });
     toast({ tone: "success", title: "Worker removed" });
-    toast({ tone: "danger", title: "Could not cancel: the run already finished" });
+    toast({ tone: "danger", title: "Could not cancel · Run already ended" });
   }, [mounted, toast]);
   return null;
 }

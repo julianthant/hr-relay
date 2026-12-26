@@ -146,12 +146,15 @@ const TOGGLE = {
   "disabled-off": toggle("A toggle that is off and unavailable", false, true), "disabled-on": toggle("A toggle that is on and unavailable", true, true),
 } satisfies Record<ToggleState, Story>;
 
-function searchStory(title: string, data: keyof typeof SEARCH_STORY_DATA, play: Story["play"], ready = 'input[aria-label="Search Relay"]'): Story {
-  return { title, ready, play, knownFailures: PALETTE_FOCUS_BREAK, render: () => <StoryFrame>
+function searchScene(title: string, data: keyof typeof SEARCH_STORY_DATA, play: NonNullable<Story["play"]>, ready = 'input[aria-label="Search Relay"]'): Story {
+  return { title, ready, play, render: () => <StoryFrame>
     <aside className="workspace-rail"><div className="workspace-rail-header"><div className="workspace-rail-actions">
       <RailSearch data={SEARCH_STORY_DATA[data]} workflows={SEARCH_STORY_WORKFLOWS} startKey="N" onAction={noop} onWorkflow={noop}
         onResult={(_run, _opened, refuse) => refuse("Could not open this run")} />
     </div></div></aside></StoryFrame> };
+}
+function searchStory(...args: Parameters<typeof searchScene>): Story {
+  return { ...searchScene(...args), knownFailures: PALETTE_FOCUS_BREAK };
 }
 const opening: Story["play"] = page => page.getByRole("button", { name: "Search", exact: true }).click();
 const FILTER_LABEL = Object.fromEntries(PALETTE_FILTERS.map(({ id, label }) => [id, label])) as Record<PaletteFilter, string>;
@@ -164,15 +167,15 @@ const SEARCH_FILTER = {
 } satisfies Record<PaletteFilter, Story>;
 
 const SEARCH_FILTER_STATES = {
-  "runs-unavailable": searchStory("Only runs, unavailable", "unavailable", async page => {
+  "runs-unavailable": searchScene("Only runs, unavailable", "unavailable", async page => {
     await opening(page);
     await page.getByRole("button", { name: "Runs", exact: true }).click();
   }, ".search-palette-empty"),
-  "sheets-unavailable": searchStory("Only spreadsheets, unavailable", "sheets-unavailable", async page => {
+  "sheets-unavailable": searchScene("Only spreadsheets, unavailable", "sheets-unavailable", async page => {
     await opening(page);
     await page.getByRole("button", { name: "Spreadsheets", exact: true }).click();
   }, ".search-palette-empty"),
-  refused: searchStory("A run that could not open", "results", async page => {
+  refused: searchScene("A run that could not open", "results", async page => {
     await opening(page);
     await page.getByRole("button", { name: "Runs", exact: true }).click();
     await page.getByRole("option").first().click();
