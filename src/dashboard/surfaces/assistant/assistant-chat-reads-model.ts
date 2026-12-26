@@ -70,7 +70,7 @@ function createReader({ read, timer }: ReadPorts, memory: Memory, { follows, new
     handle = undefined;
   }
   function follow(): void {
-    if (closed.signal.aborted || reading || isHidden() || !(open && memory.failed) && !follows()) rest();
+    if (closed.signal.aborted || reading || isHidden() || !memory.behind && !(open && memory.failed) && !follows()) rest();
     else if (newRuns()) readNow();
     else handle ??= timer(readNow);
   }
@@ -80,6 +80,7 @@ function createReader({ read, timer }: ReadPorts, memory: Memory, { follows, new
     const changed = memory.behind;
     countRead();
     memory.failed = view === undefined;
+    memory.behind ||= view === 'deferred';
     if (changed) readNow();
     else follow();
   }
