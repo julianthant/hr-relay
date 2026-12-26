@@ -934,8 +934,8 @@ from today again. The server decides whether a date is in the future, and a refu
 "Choose dates through today (Pacific)" without Retry. Today reads the later of the
 dashboard clock's Pacific day and the last day the server reported. When the answer or refusal shows
 that the server is on another day, Records selects that day once and reads it, and prefers the
-server's day until the clock's day changes. A refused default day is corrected the same way. A refusal
-that names no day falls back to the last known server day, otherwise the day before the refused one.
+server's day until the clock's day changes. A refused default day is corrected the same way. The refusal
+names only the server’s Pacific day.
 Typed and linked dates are never changed.
 Search text, paging and download authority stay in memory. Search pauses 250 ms before it reads, keeps the
 old rows until the answer and starts empty when Records opens from Settings or Search. A new or cleared
