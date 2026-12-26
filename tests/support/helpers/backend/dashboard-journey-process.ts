@@ -72,7 +72,7 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
   const exited = Promise.withResolvers<{ code: number | null; signal: NodeJS.Signals | null }>();
   let origin = "";
   const { child, stop } = await startOwnedChild({
-    command: process.execPath, args: ["--conditions=development", "--import", testProcessImport(), DASHBOARD_CHILD, profile.workspace, controls, "normal"],
+    command: process.execPath, args: ["--conditions=development", "--import", testProcessImport(), DASHBOARD_CHILD, profile.workspace, controls, "journey"],
     env: credentialKeychainTestEnvironment(process.env), readyMs: scaledMs(60_000), stopMs: 5_000, skipTerm: true, expectedExit: 0,
     async ready(started) {
       started.once("close", (code, signal) => { exited.resolve({ code, signal }); });
@@ -86,17 +86,12 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
   const failure = join(controls, "fail-ucpath");
   return { origin, output: () => output.join(""), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
     async damageQueuedEnding(writeIntentId: string, markFailed: () => Promise<void>) {
-      using raw = new DatabaseSync(profile.path, { timeout: 5000 });
-      raw.exec(`CREATE TRIGGER lose_ending_link AFTER UPDATE OF authority_generation ON database_states
-        BEGIN
-          UPDATE write_intents SET payload_json=json_remove(payload_json,'$.recheck')
-          WHERE status='parked' AND json_extract(payload_json,'$.recheck.commandId') IN
-            (SELECT command_id FROM command_audits WHERE json_extract(payload_json,'$.request.type')='fail-read-back');
-        END`);
+      const damage = join(controls, "damage-ending");
+      writeFileSync(damage, writeIntentId);
       try {
         await markFailed();
       } finally {
-        raw.exec("DROP TRIGGER lose_ending_link");
+        rmSync(damage);
       }
       cleanups.push(() => {
         using store = new DatabaseSync(profile.path, { timeout: 5000 });
