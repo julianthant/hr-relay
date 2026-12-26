@@ -11,6 +11,7 @@ import { createWorkerLogReceiver } from "../../../../../src/backend/runtime/work
 import { startLogWriter } from "../../../../../src/backend/storage/events/log-writer.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
+import { createDashboardBackgroundReader } from "../../../../../src/backend/storage/sqlite/dashboard-background-read-worker.js";
 import { createTransactionHistory } from "../../../../../src/backend/storage/sqlite/transaction-history.js";
 import { createDashboardStreamHub, type DashboardStreamConnection } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { dashboardEventStreamBody } from "../../../../../src/backend/transports/http/subscriptions/sse-response.js";
@@ -53,14 +54,23 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
     await Promise.all([logs.ready, lanes.ready]);
     await readRunPanel(detail, runId, new AbortController().signal);
 
+    const reader = createDashboardBackgroundReader(lanes);
+    const poll = () => projection.pollBackground(request => reader.read({ ...request, readLogFiles: true }), clock.nowMs());
+    await poll();
     assert.ok(lanes.model?.body(`run-panel:${runId}`));
     let drop = false, dropped = 0, panelReads = 0;
     const hub = createDashboardStreamHub({ projection, backfillGaps: { detected: () => assert.fail("unexpected cursor gap") },
       runPanels: { describeRefusal: failureStatus,
-        read(id, signal) { panelReads++; return readRunPanel(detail, id, signal); },
+        read(id, signal) {
+          panelReads++;
+          return readRunPanel(detail, id, signal);
+        },
         committedNotes: {
           subscribe: listener => logs.onTimelineCommitted(notes => {
-            if (drop) { dropped += notes.length; return; }
+            if (drop) {
+              dropped += notes.length;
+              return;
+            }
             listener(notes);
           }),
           project: (id, records) => readCommittedRunNotes(detail, id, records),
@@ -116,6 +126,16 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
       assert.ok(receivedMs !== undefined && receivedMs <= 500, `live note latency: ${String(receivedMs)} ms`);
       assert.equal(panelReads, 1, "the commit reaches Logs without another panel query");
 
+      const beforePoll = projection.logPosition();
+      await poll();
+      assert.ok(projection.logPosition() > beforePoll);
+      assert.equal(panelReads, 1, "folding the delivered note does not reopen the run panel");
+      assert.equal(resumeCursors.length, 1);
+      const live = await client.runSection(runId, "logs");
+      assert.equal(live.section, "logs");
+      assert.deepEqual(panelLogs().rows, live.payload.rows);
+      assert.deepEqual(panelLogs().notes, live.payload.notes);
+
       drop = true;
       emit("A missed committed step note");
       await logs.waitForPending();
@@ -126,6 +146,9 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
       await vi.waitFor(() => assert.equal(panelLogs().notes.length, 2), { timeout: 5_000 });
       assert.equal(resumeCursors.length, 2);
       assert.ok(resumeCursors[1], "the client reconnects with its previous cursor");
+      assert.equal(panelReads, 2, "one full panel repairs the missed note on resume");
+      await poll();
+      assert.equal(panelReads, 2, "the resumed panel already covers the poll");
       const fresh = await client.runSection(runId, "logs");
       assert.equal(fresh.section, "logs");
       assert.deepEqual(panelLogs().rows, fresh.payload.rows);

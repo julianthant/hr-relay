@@ -142,6 +142,20 @@ describe("an invalid run panel in a day envelope", () => {
     return { key: FIXTURE_IDS.openGateRun, panel: await readRunPanel(client, FIXTURE_IDS.openGateRun) };
   }
 
+  it("clears an open panel when the ordered change covers a note lost in transit", async () => {
+    const { key, panel } = await servedPanel();
+    const h = harness(key);
+    const stream = h.opened[0];
+    const row = StreamRowSchema.parse({ model: "run-panel", key, value: { ...panel, logsPosition: 8 } });
+    stream?.push(hello("pc:5"));
+    stream?.push(snapshot("pc:5", [row]));
+    assert.ok(h.rows.runPanel(key));
+    stream?.push({ ...change("pc:6", "pc:5", []), logsThrough: { runId: key, position: 9 } });
+    assert.equal(h.rows.runPanel(key), undefined);
+    assert.equal(h.states.at(-1), "connecting");
+    h.subscription.close();
+  });
+
   it("keeps a committed note across a slower full panel and drops it once the full log covers its position", async () => {
     const { key, panel } = await servedPanel();
     assert.equal(panel.state, "available");
