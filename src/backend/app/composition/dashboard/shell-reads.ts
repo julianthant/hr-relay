@@ -1,3 +1,4 @@
+import { workflowProfileHold } from "../../../runs/start/preflight-scope.js";
 import { runtimeProfile } from "../../config/runtime-isolation.js";
 import { randomBytes } from "node:crypto";
 import { SETTINGS_SCHEMA_HASH } from "../../../../models/config/settings.js";
@@ -13,7 +14,7 @@ import { DASHBOARD_CATALOG_MODULES, READABLE_WORKFLOW_MODULES } from "../../regi
 import { WORKFLOW_RECORDS } from "../../registries/workflow-descriptors.js";
 
 export function listedWorkflow(descriptor: (typeof READABLE_WORKFLOW_MODULES)[number]["descriptor"], profile = runtimeProfile) {
-  return profile === "development" || !descriptor.surfaces.inputRun?.dryRunOnly;
+  return workflowProfileHold(descriptor, true, profile) === undefined;
 }
 
 export const searchDescriptors = { resolve: (id: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor };

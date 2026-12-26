@@ -25,16 +25,18 @@ export function evaluateCompensationHistory(job: CompensationJob, rows: readonly
     .sort((a, b) => a.date.getTime() - b.date.getTime() || a.sequence - b.sequence);
   const identities = history.map(row => `${row.effectiveDate}:${row.sequence}`);
   if (history.length === 0 || new Set(identities).size !== identities.length) throw new Error("Compensation history is empty or has duplicate effective rows");
-  const startIndex = history.findIndex((row, index) => row.jobCode === "004920" && (["hire", "rehire"].includes(row.action.toLowerCase())
+  const starts = history.filter((row, index) => row.jobCode === "004920" && (["hire", "rehire"].includes(row.action.toLowerCase())
     || (row.action.toLowerCase() === "promotion" || row.actionReason.toUpperCase() === "PRO") && history[index - 1]?.jobCode !== "004920"));
-  if (startIndex < 0) return { state: "ineligible", reason: "no-stdt3-start" };
-  const start = history[startIndex];
+  const [start] = starts;
+  if (start === undefined) return { state: "ineligible", reason: "no-stdt3-start" };
   if (start.hourlyRate === null) throw new Error("Compensation history has no verified starting hourly rate");
+  if (start.hourlyRate !== 18) return { state: "ineligible", reason: "rate-changed" };
   const date = new Date(start.date);
   date.setDate(date.getDate() + 71);
   const effectiveDate = formatRangeBound(date);
-  const changed = changedHistory(start, history.slice(startIndex + 1));
+  const changed = changedHistory(start, history.slice(history.indexOf(start) + 1));
   if (changed !== undefined) return { ...changed, effectiveDate };
+  if (starts.length > 1) throw new Error("Compensation history has multiple starting rows");
   if (job.positionNumber !== start.positionNumber) return { state: "ineligible", reason: "position-changed", effectiveDate };
   if (job.jobCode !== "004920") return { state: "ineligible", reason: "not-stdt3", effectiveDate };
   if (date > parseTimecardDate(throughDate, "compensation through date")) return { state: "ineligible", reason: "future-effective-date", effectiveDate };

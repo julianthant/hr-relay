@@ -26,22 +26,29 @@ function dailyHours(raw: string): number {
   return hours;
 }
 
+function hasPunch(raw: string): boolean {
+  if (raw === "") return false;
+  if (!/^(?:0?[1-9]|1[0-2]):[0-5]\d\s*(?:AM|PM)$/iu.test(raw)) throw new Error("Compensation timecard punch is unreadable");
+  return true;
+}
+
 export function foldCompensationTimecard(rows: readonly TimecardGridRow[], range: TimecardDateRange) {
   assertTimecardCoversRange(rows, range);
-  const dates = new Map<string, { punch: boolean; clockIn: boolean; positive: boolean }>();
+  const dates = new Map<string, { worked: boolean; clockIn: boolean }>();
   for (const row of rows) {
     const date = formatTimecardDate(row.month, row.day, periodAlignedResolutionRange(range));
     const at = parseTimecardDate(date, "compensation timecard day");
-    if (at < range.start || at > range.end) continue;
-    const current = dates.get(date) ?? { punch: false, clockIn: false, positive: false };
-    const clockIn = /\d+:\d+\s*(?:AM|PM)/iu.test(row.punchIn);
-    current.punch ||= clockIn || /\d+:\d+\s*(?:AM|PM)/iu.test(row.punchOut);
+    if (at < range.start || at > range.end) throw new Error("Compensation timecard day is outside the requested window");
+    const current = dates.get(date) ?? { worked: false, clockIn: false };
+    const clockIn = hasPunch(row.punchIn);
+    const clockOut = hasPunch(row.punchOut);
+    const hours = dailyHours(row.daily);
+    current.worked ||= hours > 0 && (clockIn || clockOut);
     current.clockIn ||= clockIn;
-    current.positive ||= dailyHours(row.daily) > 0;
     dates.set(date, current);
   }
   const ordered = [...dates].sort(([a], [b]) => requireEpoch(b, "timecard date") - requireEpoch(a, "timecard date"));
-  return { lastDateWorked: ordered.find(([, row]) => row.punch && row.positive)?.[0] ?? null,
+  return { lastDateWorked: ordered.find(([, row]) => row.worked)?.[0] ?? null,
     lastClockInDate: ordered.find(([, row]) => row.clockIn)?.[0] ?? null };
 }
 

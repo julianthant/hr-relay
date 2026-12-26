@@ -3,7 +3,14 @@ import { descriptorRuntimeNodes, workflowDelegatedDescriptor, workflowProjection
 import { PreflightAdmissionScopeSchema, PreflightAdmissionRefusal, type PreflightAdmissionScope } from "../../../rules/preflight/preflight-admission.js";
 import { RuntimeCapabilitySchema, type RuntimeCapability } from "../../../models/preflight/preflight-contract.js";
 import type { InstanceSelection } from "../../../models/run/envelope.js";
+import { readRuntimeProfile } from "../../../models/config/secrets.js";
 import { resolveInstances } from "./plan.js";
+
+export function workflowProfileHold(descriptor: AnyWorkflowDescriptor, dryRun: boolean, profile?: ReturnType<typeof readRuntimeProfile>) {
+  if (!descriptor.surfaces.inputRun?.dryRunOnly) return;
+  if ((profile ?? readRuntimeProfile()) !== "development") return `${descriptor.label} is only available in development`;
+  if (!dryRun) return `${descriptor.label} requires a dry run`;
+}
 
 export function workflowPreflightScope(descriptor: AnyWorkflowDescriptor, input: Readonly<{
   configSnapshotId: string; configFingerprint: string; descriptorFingerprint?: string;
@@ -34,6 +41,8 @@ export function workflowPreflightScope(descriptor: AnyWorkflowDescriptor, input:
 function addRuntimeCapabilities(capabilities: Set<RuntimeCapability>, descriptor: AnyWorkflowDescriptor, selected?: InstanceSelection) {
   const workflows = new Set([descriptor]);
   for (const workflow of workflows) {
+    const hold = workflowProfileHold(workflow, true);
+    if (hold !== undefined) throw new PreflightAdmissionRefusal("blocked", hold);
     const instances = resolveInstances(workflow, workflow === descriptor ? selected : undefined);
     for (const [system, instance] of Object.entries(instances)) {
       capabilities.add(RuntimeCapabilitySchema.parse(`system.${system}.${instance}`));
@@ -45,12 +54,11 @@ function addRuntimeCapabilities(capabilities: Set<RuntimeCapability>, descriptor
 }
 
 export function assertInquiryStart(descriptor: AnyWorkflowDescriptor, dryRun: boolean, reader: InquiryReceiptReader | undefined): void {
-  const hold = inquiryHold(descriptor, dryRun, reader);
+  const hold = workflowProfileHold(descriptor, dryRun) ?? inquiryHold(descriptor, dryRun, reader);
   if (hold !== undefined) throw new PreflightAdmissionRefusal("blocked", hold);
 }
 
 export function inquiryHold(descriptor: AnyWorkflowDescriptor, dryRun: boolean, reader: InquiryReceiptReader | undefined, delegated = false) {
-  if (!dryRun && descriptor.surfaces.inputRun?.dryRunOnly) return `${descriptor.label} requires a dry run`;
   const requirement = descriptor.capabilities?.requiresInquiryReceipt;
   if (!dryRun && reader === undefined && (requirement === "always" || (requirement === "delegated" && delegated))) {
     return "Oath Upload requires a dry run";

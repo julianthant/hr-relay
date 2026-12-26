@@ -1,20 +1,35 @@
+import { z } from "zod";
 import type { Locator, Page } from "playwright";
 import { CompensationHistoryRowSchema, type CompensationHistoryRow, type CompensationJob } from "../../../../models/ui/ucpath-compensation.js";
 import { matchesExactPersonName } from "../../../../rules/matching/name-match.js";
 import { UCPATH_WORKFORCE_JOB_SUMMARY_UI as ui } from "./workforce-job-summary-ui-registry.js";
-import { createPlaywrightWorkforceJobSummaryPage, FrozenGridSchema, type FrozenGrid } from "./workforce-job-summary-operation.js";
+import { createPlaywrightWorkforceJobSummaryPage, FrozenGridSchema } from "./workforce-job-summary-operation.js";
 
-type Grid = Readonly<{ grid: FrozenGrid; rateColumn: number }>;
+const rowIds = z.array(z.string().regex(/^\d+$/u));
+const HistoryGrid = FrozenGridSchema.extend({ leftIds: rowIds, rightIds: rowIds });
+type Grid = Readonly<{ grid: z.output<typeof HistoryGrid>; rateColumn: number }>;
 const key = (row: readonly string[]) => JSON.stringify(row.slice(1, 4));
+
+function pairedRows(grid: Grid["grid"]) {
+  const { left, right, leftIds, rightIds } = grid;
+  if (!left.length || left.length !== right.length || leftIds.length !== left.length || rightIds.length !== right.length)
+    throw new Error("Compensation history frozen columns disagree");
+  const byId = new Map(right.map((cells, index) => [rightIds[index], cells]));
+  if (byId.size !== right.length || new Set(leftIds).size !== left.length) throw new Error("Compensation history has duplicate row identity");
+  return left.map((cells, index) => {
+    const id = leftIds[index];
+    const matched = byId.get(id);
+    if (!/^\d+$/u.test(id) || matched === undefined) throw new Error("Compensation history row identity is missing");
+    if (cells.length < 4 || !/^\d+$/u.test(cells[1]) || !/^\d+$/u.test(cells[3])) throw new Error("Compensation history frozen identity is unreadable");
+    return { left: cells, right: matched };
+  });
+}
 
 export function joinCompensationHistory(grids: readonly Grid[], record: string): CompensationHistoryRow[] {
   if (grids.length !== 4) throw new Error("Compensation history requires all four tabs");
   const rates = grids[3];
   const maps = grids.map(({ grid }) => {
-    if (grid.left.length === 0 || grid.left.length !== grid.right.length) throw new Error("Compensation history frozen columns disagree");
-    if (grid.left.some(left => left.length < 4 || !/^\d+$/u.test(left[1]) || !/^\d+$/u.test(left[3]))) throw new Error("Compensation history frozen identity is unreadable");
-    const rows = grid.left.map((left, index) => ({ left, right: grid.right[index] }));
-    const selected = rows.filter(({ left }) => left[1] === record);
+    const selected = pairedRows(grid).filter(({ left }) => left[1] === record);
     const map = new Map(selected.map(row => [key(row.left), row]));
     if (selected.length === 0 || map.size !== selected.length) throw new Error("Compensation history has missing or duplicate rows");
     return map;
@@ -44,13 +59,18 @@ async function readTab(assertCurrent: () => void, page: Page, tab: Locator, colu
   if (await header.count() !== 1) throw new Error("Compensation history column is ambiguous");
   const rateColumn = await header.evaluate(node => node instanceof HTMLTableCellElement ? node.cellIndex : -1);
   assertCurrent();
-  const grid = FrozenGridSchema.parse(await page.evaluate(({ left, right }) => {
+  const grid = HistoryGrid.parse(await page.evaluate(({ left, right }) => {
     const read = (id: string) => {
       const table = document.getElementById(id);
       if (!(table instanceof HTMLTableElement)) throw new Error("Compensation history grid is absent");
-      return Array.from(table.rows, row => Array.from(row.cells, cell => (cell.textContent ?? "").replace(/\s+/gu, " ").trim()));
+      const rows = Array.from(table.rows);
+      const ids = rows.map(row => /_row(\d+)$/u.exec(row.id)?.[1]);
+      const cells = rows.map(row => Array.from(row.cells, cell => (cell.textContent ?? "").replace(/\s+/gu, " ").trim()));
+      return { ids, cells };
     };
-    return { left: read(left), right: read(right) };
+    const frozen = read(left);
+    const values = read(right);
+    return { left: frozen.cells, leftIds: frozen.ids, right: values.cells, rightIds: values.ids };
   }, { left: ui.frozenLeftTableId, right: ui.frozenRightTableId }));
   assertCurrent();
   const range = page.getByText(/^\d+(?:-\d+)? of \d+$/u, { exact: true });
