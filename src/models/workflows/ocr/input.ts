@@ -8,6 +8,7 @@ import { defineCanonicalInput } from "../../workflow/canonical-input.js";
 import { OcrSourceUploadSchema } from "../../ocr/review.js";
 import { PDF_PAGE_LIMIT } from "../../processing/extraction/extract-pdf-pages.js";
 
+export const OCR_REVIEW_WORKFLOW_ID = "ocr";
 const Subscription = z.strictObject({ kind: z.literal("subscription") });
 const Manual = z.strictObject({ kind: z.literal("manual"), actorId: z.string().min(1), assertions: z.array(ManualOcrAssertionSchema).min(1) });
 export const OcrParentInputSchema = z.strictObject({

@@ -135,7 +135,7 @@ function failureFacts({ run, read, deps }: QueueRowInput) {
     ? deps.authority.getFailure(lifecycle.failureId) : undefined;
   const earlier = failure?.earlierWriteIntentId === undefined ? undefined : deps.authority.earlierSave?.(failure);
   if (earlier?.runId !== undefined) read.earlierSaveRuns.set(run.envelope.runId, earlier.runId);
-  const reading = run.envelope.workflow === "standalone-ocr" ? deps.authority.standaloneReadingRecovery?.(run) : undefined;
+  const reading = deps.queueCapabilities?.(run.envelope.workflow)?.standaloneReadingRecovery ? deps.authority.standaloneReadingRecovery?.(run) : undefined;
   return { failure, reading, retryBlocked: earlier?.blocksRetry === true || blocksRetry(failure?.code) };
 }
 

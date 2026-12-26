@@ -1,5 +1,5 @@
 import { ExtractPdfPages } from "../../../../models/processing/extraction/extract-pdf-pages.js";
-import { OcrPageWorkflowInputSchema } from "../../../../models/workflows/ocr-page/input.js";
+import { OCR_PAGE_WORKFLOW_ID, OcrPageWorkflowInputSchema } from "../../../../models/workflows/ocr-page/input.js";
 import { OcrInputSchema } from "../../../../models/workflows/ocr/input.js";
 import { ocrPersonLookupRequests, ocrSignerLookupRequests } from "../../../../models/workflows/ocr/lookup.js";
 import { I9SignerOutputSchema } from "../../../../models/systems/i9/read-section2-signer.js";
@@ -44,7 +44,7 @@ export function buildSourcePages({ gate, group, task, result }: OcrAuthor) {
 export function buildPageNodes({ task, delegate }: OcrAuthor, { rendered, source, rosterChoice }: SourcePageNodes) {
   const pages = delegate({
     id: "read-pages", label: "Read every original page",
-    target: { id: WorkflowIdSchema.parse("ocr-page"), input: OcrPageWorkflowInputSchema, result: OcrPageReadingSchema },
+    target: { id: WorkflowIdSchema.parse(OCR_PAGE_WORKFLOW_ID), input: OcrPageWorkflowInputSchema, result: OcrPageReadingSchema },
     edgeId: "ocr-pages", cardinality: "many", await: "terminal", join: "all-settled",
     policy: { ...childPolicy, visibility: "hidden-unless-failed" }
   }, [rendered, source, rosterChoice], {

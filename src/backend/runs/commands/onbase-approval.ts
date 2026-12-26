@@ -1,21 +1,21 @@
+import { CONTACT_MEMBER_WORKFLOW_ID } from "../../../models/workflows/emergency-contact-member/input.js";
+import { OCR_REVIEW_WORKFLOW_ID } from "../../../models/workflows/ocr/input.js";
 import type { OcrApprovedSnapshot, OcrReviewRevision } from "../../../models/ocr/review.js";
 import { ocrRecordSourcePages } from "../../../models/ocr/review-record.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { onbaseImportKeyPrefix } from "../../../models/systems/onbase/import-document.js";
 import { OnbaseCommitImport } from "../../../models/systems/onbase/upload-import.js";
-import { EmergencyContactInputSchema } from "../../../models/workflows/emergency-contact/input.js";
-import { OnbaseWorkflowCanonicalInputSchema } from "../../../models/workflows/onbase/input.js";
+import { CONTACT_FILING_HOSTS, EmergencyContactInputSchema } from "../../../models/workflows/emergency-contact/input.js";
+import { ONBASE_FILING_WORKFLOW_ID, OnbaseWorkflowCanonicalInputSchema } from "../../../models/workflows/onbase/input.js";
 import { approvedOnbasePage } from "../../../models/workflows/onbase-import/approved-page.js";
-import { ONBASE_IMPORT_WORKFLOW_ID, OnbaseImportInputSchema } from "../../../models/workflows/onbase-import/input.js";
-import { EidSchema, FingerprintSchema } from "../../../rules/identity/ids.js";
+import { ONBASE_IMPORT_HOSTS, OnbaseImportInputSchema } from "../../../models/workflows/onbase-import/input.js";
+import { BrowserSystemIdSchema, EidSchema, FingerprintSchema } from "../../../rules/identity/ids.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { deriveItemId } from "../../../rules/identity/logical-item.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import { UnreadableWrite } from "../../storage/sqlite/subject-writes.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-
-const importWorkflows = [ONBASE_IMPORT_WORKFLOW_ID, "onbase-import-members"];
 
 type Claims = Map<number, Set<string>>;
 
@@ -38,7 +38,7 @@ function recordedPage(intent: WriteIntentRecord) {
 
 function recordedImports(repositories: AuthorityRepositories) {
   try {
-    return repositories.writeIntents.listBySystem("onbase", "recorded", OnbaseCommitImport.id);
+    return repositories.writeIntents.listBySystem(BrowserSystemIdSchema.enum.onbase, "recorded", OnbaseCommitImport.id);
   } catch (error) {
     if (error instanceof UnreadableWrite) throw new OcrReviewRefusedError();
     throw error;
@@ -64,19 +64,19 @@ function holdsPage(repositories: AuthorityRepositories, child: RunRecord) {
 
 function assertPriorClaims(repositories: AuthorityRepositories, prior: RunRecord, selected: Claims) {
   for (const child of repositories.runs.listChildren(prior.envelope.runId)) {
-    if (child.envelope.workflow === "onbase") {
+    if (child.envelope.workflow === ONBASE_FILING_WORKFLOW_ID) {
       const { sourcePage, ucpathId } = OnbaseWorkflowCanonicalInputSchema.parse(child.input.parsed.value);
       if (conflicts(selected, sourcePage, ucpathId) && holdsPage(repositories, child)) throw new OcrReviewRefusedError();
     }
-    if (child.envelope.workflow === "ocr" && prior.lifecycle.state !== "terminal") {
+    if (child.envelope.workflow === OCR_REVIEW_WORKFLOW_ID && prior.lifecycle.state !== "terminal") {
       assertPendingClaims(repositories, child, selected, prior);
     }
   }
 }
 
 function contactInput(run: RunRecord) {
-  if (run.envelope.dryRun || !["emergency-contact", "emergency-contact-members"].includes(run.envelope.workflow)) return;
-  if (run.envelope.stepOmissions?.some(entry => entry.workflow === "emergency-contact-member" && entry.step === "onbase-filing"
+  if (run.envelope.dryRun || !CONTACT_FILING_HOSTS.includes(run.envelope.workflow)) return;
+  if (run.envelope.stepOmissions?.some(entry => entry.workflow === CONTACT_MEMBER_WORKFLOW_ID && entry.step === "onbase-filing"
     || entry.workflow === undefined && entry.step === "members")) return;
   const input = EmergencyContactInputSchema.safeParse(run.input.parsed.value);
   if (!input.success) throw new OcrReviewRefusedError();
@@ -85,7 +85,7 @@ function contactInput(run: RunRecord) {
 
 function approvalClaims(host: RunRecord, revision: OcrReviewRevision, snapshot: OcrApprovedSnapshot) {
   const contact = contactInput(host);
-  if (contact === undefined && !importWorkflows.includes(host.envelope.workflow)) return;
+  if (contact === undefined && !ONBASE_IMPORT_HOSTS.includes(host.envelope.workflow)) return;
   const { document, readingId } = contact ?? OnbaseImportInputSchema.parse(host.input.parsed.value);
   const { review } = revision.seed;
   if (review.accounting.readingId !== readingId || review.accounting.manifest.document.sha256 !== document.sha256) throw new OcrReviewRefusedError();
@@ -119,7 +119,7 @@ export function assertOnbaseApproval(repositories: AuthorityRepositories, host: 
   if (claims === undefined || host.envelope.dryRun) return;
   const { document, selected } = claims;
   assertRecordedClaims(repositories, document.sha256, selected);
-  for (const workflow of importWorkflows) {
+  for (const workflow of ONBASE_IMPORT_HOSTS) {
     for (const prior of repositories.runs.listByItem({ workflow, itemId: deriveItemId(workflow, document.sha256) })) {
       if (prior.envelope.runId !== host.envelope.runId && !prior.envelope.dryRun) assertPriorClaims(repositories, prior, selected);
     }
@@ -127,7 +127,7 @@ export function assertOnbaseApproval(repositories: AuthorityRepositories, host: 
   for (const prior of repositories.runs.listNonTerminal()) {
     if (prior.envelope.runId === host.envelope.runId || prior.envelope.dryRun) continue;
     if (contactInput(prior)?.document.sha256 === document.sha256) assertPriorClaims(repositories, prior, selected);
-    if (prior.envelope.workflow !== "onbase") continue;
+    if (prior.envelope.workflow !== ONBASE_FILING_WORKFLOW_ID) continue;
     const input = OnbaseWorkflowCanonicalInputSchema.parse(prior.input.parsed.value);
     if (input.document.sha256 === document.sha256 && conflicts(selected, input.sourcePage, input.ucpathId)) throw new OcrReviewRefusedError();
   }
