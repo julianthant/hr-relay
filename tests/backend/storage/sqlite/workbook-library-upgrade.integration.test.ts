@@ -288,6 +288,18 @@ it("checks both versions sharing a changed digest with an indexed lookup and ski
   assert.throws(() => validateAuthorityChanges(database, changes, []));
 });
 
+it("reports corruption when runVersion reads a matching digest for a workbook without sheets", () => {
+  using database = new DatabaseSync(":memory:");
+  schema64(database);
+  upgrade64(database);
+  const json = canonicalJsonStringify({ libraryId: "Roster" });
+  const workbookDigest = sha256Hex(json);
+  database.prepare("INSERT INTO workbook_payloads VALUES(?,?)").run(workbookDigest, json);
+  database.prepare("INSERT INTO workbook_run_versions VALUES(?,?)").run(JSON.stringify(["Roster", "third"]),
+    JSON.stringify({ libraryId: "Roster", versionId: "third", workbookDigest, contentRevision: null }));
+  assert.throws(() => repositoryOf(database).runVersion("Roster", "third"), { code: "WORKBOOK_STORAGE_CORRUPT" });
+});
+
 it.each(["wrong hash", "noncanonical bytes"])("rechecks reused workbook content with %s", fault => {
   using database = new DatabaseSync(":memory:");
   const original = schema64(database);
