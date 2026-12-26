@@ -91,17 +91,22 @@ function rootChecks({ kernel }: Native) {
   };
 }
 
+function probeEntry(native: Native, path: string, directoryOnly: boolean) {
+  const stat = lstatSync(path, { bigint: true });
+  requireProof(stat.isDirectory() || stat.isFile() && !directoryOnly);
+  if (stat.isFile() && stat.nlink !== 1n) throw new LinkedCustodyFileError(path);
+  const shared = native.custodyProbe(path, false);
+  requireProof(shared && shared.device === stat.dev && shared.inode === stat.ino && shared.directory === stat.isDirectory());
+  return shared;
+}
+
 function inventory(native: Native, root: string, checks: ReturnType<typeof rootChecks>) {
   const entries = new Map<string, string>();
   const identities = new Set<string>();
   const files: string[] = [];
   let busy = false;
   function visit(path: string, ancestor: boolean): void {
-    const stat = lstatSync(path, { bigint: true });
-    requireProof(stat.isDirectory() || stat.isFile() && !ancestor && path !== root);
-    if (stat.isFile() && stat.nlink !== 1n) throw new LinkedCustodyFileError(path);
-    const shared = native.custodyProbe(path, false);
-    requireProof(shared && shared.device === stat.dev && shared.inode === stat.ino && shared.directory === stat.isDirectory());
+    const shared = probeEntry(native, path, ancestor || path === root);
     const identity = `${String(shared.device)}/${String(shared.inode)}`;
     requireProof(!identities.has(identity));
     identities.add(identity);

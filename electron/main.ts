@@ -11,14 +11,11 @@ import { confirmQuit, countActiveRuns, noticePage, openDashboardWindow } from ".
 
 const STOP_TIMEOUT_MS = 5 * 60_000;
 const LISTENING = /^dashboard BFF listening on (127\.0\.0\.1:\d+)/u;
-
 const DashboardReadySchema = z.strictObject({ type: z.literal("hrauto-dashboard-ready") });
-
 const CHECKOUT_PROFILE = /^(?:staging|development|branch:.+)$/u;
 const windows = app.isPackaged && process.platform === "win32";
 const installedData = windows ? undefined : join(app.getPath("appData"), "Relay", "electron");
 const refused = !app.isPackaged && !(CHECKOUT_PROFILE.test(process.env.RELAY_RUNTIME_PROFILE ?? "") && hasOwnData());
-
 if (!windows) app.setName("Relay");
 
 function startupFailure(error: unknown): "failed" {
@@ -33,7 +30,6 @@ if (installedData !== undefined && app.isPackaged && !app.commandLine.hasSwitch(
   mkdirSync(installedData, { recursive: true, mode: 0o700 });
   app.setPath("userData", installedData);
 }
-
 const bootLog = windows ? windowsBackend?.path : join(app.getPath("userData"), "backend.log");
 const mac = app.isPackaged && process.platform === "darwin" ? await import("./update/mac-updater.js") : undefined;
 const readinessAddress = mac !== undefined && app.commandLine.hasSwitch(mac.UPDATE_READY_SWITCH)
@@ -222,6 +218,14 @@ async function quit(): Promise<void> {
   stopBackend(child);
 }
 
+function reportUpdateRecovery(target: BrowserWindow, restored: boolean): boolean {
+  const interrupted = updateStartup === "interrupted";
+  if (interrupted || restored) void dialog.showMessageBox(target, { type: "warning", message: interrupted
+    ? `Relay's last update did not finish. Relay ${app.getVersion()} is running.`
+    : "Relay restored its previous version because the update did not start." });
+  return restored || interrupted;
+}
+
 async function restartForUpdate(): Promise<void> {
   if (asking || stopping || exiting) return;
   asking = true;
@@ -267,14 +271,10 @@ else if (updateStartup !== "failed") {
     if (windows && exiting) return;
     startBackend().catch((error: unknown) => { showFailure(error instanceof Error ? error.message : String(error)); });
     if (mac !== undefined) {
-      const restored = app.commandLine.hasSwitch(mac.UPDATE_ROLLBACK_SWITCH);
-      const interrupted = updateStartup === "interrupted";
-      if (interrupted || restored) void dialog.showMessageBox(window, { type: "warning", message: interrupted
-        ? `Relay's last update did not finish. Relay ${app.getVersion()} is running.`
-        : "Relay restored its previous version because the update did not start." });
+      const recovered = reportUpdateRecovery(window, app.commandLine.hasSwitch(mac.UPDATE_ROLLBACK_SWITCH));
       updater = new mac.MacUpdater({ executable: process.execPath, resources: process.resourcesPath, version: app.getVersion(),
         userData: app.getPath("userData"), userDataOverride: app.commandLine.hasSwitch("user-data-dir") ? app.commandLine.getSwitchValue("user-data-dir") : undefined,
-        defer: trialBoot || restored || interrupted,
+        defer: trialBoot || recovered,
         canOffer: async () => !asking && !stopping && !exiting && await activeRuns() === 0,
         confirmRestart: async version => {
           if (window === undefined || window.isDestroyed() || asking || stopping || exiting) return false;
