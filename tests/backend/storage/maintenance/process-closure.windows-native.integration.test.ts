@@ -12,10 +12,11 @@ import { proveWindowsProfileClosed } from "../../../../src/backend/storage/maint
 import { createPrivateDirectory } from "../../../../src/backend/storage/private-path.js";
 import { loadNative } from "../../../../src/backend/storage/windows-native-path.js";
 import { holdMappedView } from "../../../support/helpers/windows-private-path-fixture.js";
-import { manualClock } from "../../../../src/rules/time/clock.js";
+import { manualClock, systemClock } from "../../../../src/rules/time/clock.js";
 import { BrowserProfileStillClosingError } from "../../../../src/workflow-kit/session.js";
 import { createBrowserSessionFactoryFixtures } from "../../../support/helpers/browser/session-factory-fixtures.js";
-import { createBoundProfileFixture, withOfflineMaintenance } from "../../../support/helpers/admission-fixture.js";
+import { useWindowsProfileTemplate } from "../../../support/helpers/windows-profile-template.js";
+import { withOfflineMaintenance } from "../../../support/helpers/admission-fixture.js";
 import { startOwnedChild } from "../../../support/helpers/owned-child.js";
 
 async function visitor(file: string, command: boolean) {
@@ -60,16 +61,18 @@ function maskCommand(resources: AsyncDisposableStack, pid: number, owner: string
   });
 }
 
+let profiles: ReturnType<typeof useWindowsProfileTemplate>;
+
 async function setup(resources: AsyncDisposableStack, closed = true) {
-  const fixture = await createBoundProfileFixture({ windowsSeed: true });
-  resources.defer(() => fixture.close());
+  const fixture = resources.use(await profiles.openProfile());
   const profileId = fixture.machine.readProfileRegistry().activeProfileId;
   assert.ok(profileId);
-  const admission = fixture.machine.profiles.admitProfile(profileId);
-  resources.defer(() => admission.release());
+  const { admission } = fixture;
+  assert.equal(admission.profileBinding.profileId, profileId);
   const profileRoot = join(admission.stateRoot, "browsers");
   const profileDirectory = join(profileRoot, "workflow-host");
   const roots = createBrowserRoots(admission);
+  assert.deepEqual(roots.inventory().roots, []);
   const launch = roots.beginLaunch({ profileId: admission.profileBinding.profileId, profileRoot, profileDirectory,
     credentialFingerprint: null, owner: { kind: "workflow-host" } });
   createPrivateDirectory(profileDirectory, { recursive: true, mode: 0o700 });
@@ -112,6 +115,8 @@ async function proveBrowserExit(resources: AsyncDisposableStack, file: string, r
 }
 
 describe.skipIf(process.platform !== "win32")("stopped Windows profile closure", () => {
+  profiles = useWindowsProfileTemplate(systemClock);
+
   it("requires fresh native closure under the same maintenance lease for each proof", async () => {
     await using resources = new AsyncDisposableStack();
     const { run, file, profileRoot, profileDirectory, roots, fixture } = await setup(resources);
