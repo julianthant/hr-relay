@@ -86,12 +86,16 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
   const list = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => { const el = list.current; if (open && filter === "runs" && onMoreRuns && el && el.scrollHeight <= el.clientHeight) onMoreRuns(); }, [open, filter, onMoreRuns, sections]);
+  const applyFilter = (next: PaletteFilter) => {
+    setFilter(next);
+    field.current?.focus();
+  };
   const choose = (row: PaletteRow) => {
-    if (row.kind === "run") onRun(row.result);
-    else if (row.kind === "more") {
-      setFilter("runs");
+    if (row.kind === "run") {
       field.current?.focus();
+      onRun(row.result);
     }
+    else if (row.kind === "more") applyFilter("runs");
     else if (row.kind === "sheet" || row.kind === "action" && row.id === "spreadsheets") {
       onAction("spreadsheets", row.kind === "sheet" ? row.id : undefined, () => onOpenChange(false));
     }
@@ -116,7 +120,7 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
             {loading && <RunSkeletons />}
           </Command.List>
           <div className="search-palette-chips" role="group" aria-label="Filter results" onKeyDown={event => { if (event.key !== "Tab" && event.key !== "Escape") event.stopPropagation(); }}>
-            {PALETTE_FILTERS.map(chip => <button key={chip.id} type="button" aria-pressed={filter === chip.id} onClick={() => setFilter(chip.id)}>{chip.label}</button>)}
+            {PALETTE_FILTERS.map(chip => <button key={chip.id} type="button" aria-pressed={filter === chip.id} onClick={() => applyFilter(chip.id)}>{chip.label}</button>)}
           </div>
         </Command>
       </DialogPrimitive.Content>

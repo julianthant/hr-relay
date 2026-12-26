@@ -234,9 +234,18 @@ it("reports each failed source without passing off unavailable results as empty"
   await openSearch({ unavailable: "Search unavailable.", sheetsUnavailable: "Library unavailable." });
   const notices = () => [...document.querySelectorAll('[role="dialog"] [role="status"]')].map(el => el.textContent).join(" ");
   assert.equal(notices(), "Could not load runs or spreadsheets");
-  await act(async () => filterButton("Spreadsheets").click());
+  const field = document.querySelector('[role="combobox"]');
+  const select = async (label: string) => {
+    const button = filterButton(label);
+    await act(async () => {
+      button.focus();
+      button.click();
+    });
+    assert.ok(document.activeElement === field);
+  };
+  await select("Spreadsheets");
   assert.equal(notices(), "Could not load spreadsheets");
-  await act(async () => filterButton("Runs").click());
+  await select("Runs");
   assert.equal(notices(), "Could not load runs");
   await act(async () => filterButton("Workflows").click());
   assert.equal(notices(), "No matches");

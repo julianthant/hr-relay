@@ -1,3 +1,4 @@
+import { checkInlineList, closeInlineDialog, inlineFindings } from "./inline-list-focus.js";
 import { markPopup, markShell, popupStop, walkPopup } from "./popup-focus.js";
 import type { StateRuleContext } from "./state-rules.js";
 import { expect, type Page } from "@playwright/test";
@@ -58,7 +59,7 @@ function focusTools() {
     }
   };
   const delegatesFocus = (element: HTMLElement) => {
-    if (element.hasAttribute("data-state-rule-shell")) return true;
+    if (element.matches('[data-state-rule-shell], [data-state-rule-inline][tabindex="-1"], [data-state-rule-inline] [role="option"][tabindex="-1"]')) return true;
     if (element.matches('[data-state-rule-popup][role="menu"]:has([role="grid"])')) return false;
     if (element.getAttribute("role") === "tablist" && element.querySelector('[role="tab"][aria-selected="true"]:not(:disabled, [aria-disabled="true"])') !== null) return true;
     if (element.role === "menu" && element.tabIndex < 0 && element.querySelector('[role^="menuitem"]:not(:disabled, [aria-disabled="true"])') !== null) return true;
@@ -213,7 +214,8 @@ function missedControls({ pending }: ReturnType<typeof focusTools>) {
 
 function clearControls() {
   document.querySelector("[data-state-rule-still]")?.remove();
-  for (const name of ["data-state-rule-shell", "data-state-rule-popup", "data-state-rule-trigger"]) {
+  for (const name of ["data-state-rule-shell", "data-state-rule-popup", "data-state-rule-trigger",
+    "data-state-rule-inline", "data-state-rule-field", "data-state-rule-opener", "data-state-rule-dialog"]) {
     for (const element of document.querySelectorAll(`[${name}]`)) element.removeAttribute(name);
   }
   for (const element of document.querySelectorAll("[data-state-rule-control]")) {
@@ -256,6 +258,8 @@ export async function namedAndFocusable(context: StateRuleContext): Promise<read
       if (!closed) return found.concat(await tools.evaluate(missedControls));
       popup = await page.evaluate(markPopup);
     }
+    const inline = await tools.evaluate(checkInlineList);
+    if (inline) found.push(...await inlineFindings(page, () => tools.evaluate(checkInlineList), inline));
     await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
     const controls = await tools.evaluate(tagControls, CONTROL_SELECTOR);
     found.push(...await tools.evaluate(missedControls));
@@ -269,6 +273,7 @@ export async function namedAndFocusable(context: StateRuleContext): Promise<read
       if (stop.index === index) rings.set(index, stop.ring);
     }
     checkRings(controls, rings, found);
+    if (inline) await closeInlineDialog(page, found);
   } finally {
     try { await tools.evaluate(clearControls); }
     finally { await tools.dispose(); }

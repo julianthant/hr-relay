@@ -138,6 +138,10 @@ function DropdownMenuSubTrigger({
   )
 }
 
+type ShellHandler = "onClick" | "onDoubleClick" | "onMouseDown" | "onMouseUp" | "onKeyUp" | `onPointer${string}`;
+type BlockedProp = "render" | ShellHandler | `${ShellHandler}Capture`;
+type SubContentProps = Omit<React.ComponentProps<typeof DropdownMenuContent>, BlockedProp> & { [K in BlockedProp]?: never };
+
 function DropdownMenuSubContent({
   align = "start",
   alignOffset = -3,
@@ -145,7 +149,7 @@ function DropdownMenuSubContent({
   sideOffset = 0,
   className,
   ...props
-}: React.ComponentProps<typeof DropdownMenuContent>) {
+}: SubContentProps) {
   return (
     <DropdownMenuContent
       data-slot="dropdown-menu-sub-content"

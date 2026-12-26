@@ -27,7 +27,6 @@ import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
 
 const noop = () => undefined;
-const PALETTE_FOCUS_BREAK = { "named-and-focusable": "#532" } as const;
 
 function LateNotice(props: ComponentProps<typeof Notice>) {
   const [mounted, setMounted] = useState(false);
@@ -193,12 +192,9 @@ function searchScene(title: string, data: keyof typeof SEARCH_STORY_DATA, play: 
         onResult={(_run, _opened, refuse) => refuse("Could not open this run")} />
     </div></div></aside></StoryFrame> };
 }
-function searchStory(...args: Parameters<typeof searchScene>): Story {
-  return { ...searchScene(...args), knownFailures: PALETTE_FOCUS_BREAK };
-}
 const opening: Story["play"] = page => page.getByRole("button", { name: "Search", exact: true }).click();
 const FILTER_LABEL = Object.fromEntries(PALETTE_FILTERS.map(({ id, label }) => [id, label])) as Record<PaletteFilter, string>;
-const filterStory = (filter: PaletteFilter): Story => searchStory(`Search narrowed to ${FILTER_LABEL[filter]}`, "results", async page => {
+const filterStory = (filter: PaletteFilter): Story => searchScene(`Search narrowed to ${FILTER_LABEL[filter]}`, "results", async page => {
   await opening(page);
   await page.getByRole("button", { name: FILTER_LABEL[filter], exact: true }).click();
 });
@@ -224,12 +220,15 @@ const SEARCH_FILTER_STATES = {
 
 type SearchAnswer = keyof typeof SEARCH_STORY_DATA | "no-match";
 const SEARCH_ANSWER = {
-  results: searchStory("Search with runs, workflows and spreadsheets", "results", opening),
-  "more-runs": searchStory("Search with more runs than it lists", "more-runs", opening, 'text="Show all 23 runs"'),
-  loading: { ...searchStory("Search waiting for the served runs", "loading", opening, '[aria-label="Loading runs"]'), slowFetch: { region: '[aria-label="Loading runs"]' } },
-  unavailable: searchStory("Search that could not be reached", "unavailable", opening, 'text="Could not load runs"'),
-  "sheets-unavailable": searchStory("Search with spreadsheets unavailable", "sheets-unavailable", opening, 'text="Could not load spreadsheets"'),
-  "no-match": searchStory("Search that matches nothing", "results", async page => { await opening(page); await page.getByRole("combobox", { name: "Search Relay" }).fill("zzzz"); }, 'text="No matches"'),
+  results: searchScene("Search with runs, workflows and spreadsheets", "results", opening),
+  "more-runs": searchScene("Search with more runs than it lists", "more-runs", opening, 'text="Show all 23 runs"'),
+  loading: { ...searchScene("Search waiting for the served runs", "loading", opening, '[aria-label="Loading runs"]'), slowFetch: { region: '[aria-label="Loading runs"]' } },
+  unavailable: searchScene("Search that could not be reached", "unavailable", opening, 'text="Could not load runs"'),
+  "sheets-unavailable": searchScene("Search with spreadsheets unavailable", "sheets-unavailable", opening, 'text="Could not load spreadsheets"'),
+  "no-match": searchScene("Search that matches nothing", "results", async page => {
+    await opening(page);
+    await page.getByRole("combobox", { name: "Search Relay" }).fill("zzzz");
+  }, 'text="No matches"'),
 } satisfies Record<SearchAnswer, Story>;
 
 type ShellDialog = "quit";

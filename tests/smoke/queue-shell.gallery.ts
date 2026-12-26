@@ -1,3 +1,6 @@
+import { STATE_RULES } from "../support/helpers/dashboard/smoke/state-rules.js";
+import { storyOf } from "../support/helpers/dashboard/smoke/story-catalogue.js";
+import { SHELL_STORIES } from "../support/helpers/dashboard/smoke/stories/shell-stories.js";
 import type { Page } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
@@ -75,5 +78,28 @@ for (const width of [1024, 1440]) {
     }
     await expect(card.getByRole("alert")).toHaveText("Review the current state");
     expect(await card.boundingBox()).toEqual(before);
+  });
+}
+
+for (const [fault, expected] of [
+  ["chip", /"Runs" cannot be reached with the keyboard/u],
+  ["option", /shows no active state/u],
+  ["return", /Escape did not return focus to the dialog opener/u],
+  ["handler", /"Pick a date" cannot be reached with the keyboard/u],
+] as const) {
+  test(`shell/focus detects a broken ${fault}`, async ({ page, diagnostics }) => {
+    const storyId = fault === "handler" ? "shell/header/date-open" : "shell/search/results";
+    const story = storyOf(SHELL_STORIES, storyId);
+    await mount(page, storyId);
+    await story.play?.(page);
+    await expect(page.locator(story.ready!)).toBeVisible();
+    if (fault === "chip") await page.getByRole("button", { name: "Runs", exact: true }).evaluate(button => button.setAttribute("tabindex", "-1"));
+    if (fault === "option") await page.addStyleTag({ content: '[role=option] { background: transparent !important }' });
+    if (fault === "return") await page.locator('[aria-haspopup="dialog"]').evaluate(button => button.setAttribute("disabled", ""));
+    if (fault === "handler") await page.getByRole("menu", { name: "Pick a date" }).evaluate(menu => {
+      if (menu instanceof HTMLElement) menu.onclick = () => menu.remove();
+    });
+    const found = await STATE_RULES["named-and-focusable"].check({ page, storyId, story, diagnostics, dialogShapes: new Map() });
+    expect(found.join("\n")).toMatch(expected);
   });
 }
