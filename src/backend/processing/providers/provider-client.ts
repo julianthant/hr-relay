@@ -22,7 +22,10 @@ export interface ProviderClientDependencies {
   readonly clock: Clock;
   readonly idFactory: ProviderRequestIdFactory;
   readonly deadlineScheduler: { schedule(deadlineMonotonicMs: number, onDeadline: () => void): { cancel(): void } };
-  readonly observe?: (event: Readonly<{ requestId?: string; capability: ProviderCapabilityId; state: string }>) => void;
+  readonly observe?: (event: Readonly<
+    | { requestId: string; capability: ProviderCapabilityId; state: string }
+    | { requestId?: never; capability: "ocr.extract"; state: "adapter-unavailable"; ocrDispatch: "adapter-absent" }
+  >) => void;
 }
 
 function unavailable(code: "aborted" | "timeout" | "adapter-unavailable", message: string) {
@@ -60,7 +63,7 @@ export function createProviderClient<C extends ProviderCapabilityId>(capabilityI
     async call(payload: z.output<typeof ProviderRequestEnvelopeSchema>["payload"]) {
       const request = ProviderRequestEnvelopeSchema.parse({ capability, payload });
       if (capability === "ocr.extract" && ocrPolicy === undefined) {
-        deps.observe?.({ capability, state: "adapter-unavailable" });
+        deps.observe?.({ capability, state: "adapter-unavailable", ocrDispatch: "adapter-absent" });
         return unavailable("adapter-unavailable", "OCR provider not connected");
       }
       const requestId = z.uuid().parse(deps.idFactory.next());
