@@ -44,11 +44,14 @@ async function showFiling(f: Awaited<ReturnType<typeof world.startWithSteps>>, r
   }));
   const row = document.querySelector<HTMLElement>(`[data-queue-record-id="${member.record.recordId}"]`);
   assert.ok(row);
-  return { row, word: row.querySelector("[data-queue-member-word]")?.textContent, selected: () => selected, child: projection.queueSurface(runId) };
+  const card = row.closest<HTMLElement>("[data-demo-row-id]");
+  assert.ok(card);
+  const word = row.querySelector(row === card ? "[data-queue-text] > span" : "[data-queue-member-word]")?.textContent;
+  return { row, card, parent, member, word, selected: () => selected, child: projection.queueSurface(runId) };
 }
 
-it("shows a damaged Mark as failed filing under Needs you instead of Waiting without offering Cancel or Retry", async () => {
-  const f = await world.startWithSteps({ selectedStepKeys: emergencyContactModule.descriptor.timeline.map(step => step.key) });
+it.each([1, 2])("shows a damaged Mark as failed filing under Needs you instead of Waiting without offering Cancel or Retry with %i approved contacts", async count => {
+  const f = await world.startWithSteps({ selectedStepKeys: emergencyContactModule.descriptor.timeline.map(step => step.key) }, { singleContact: count === 1 });
   f.filing.next.page.lostClick = true;
   await f.canonical.execute(f.parentRun, new AbortController().signal);
   const { database, clock } = f;
@@ -57,21 +60,39 @@ it("shows a damaged Mark as failed filing under Needs you instead of Waiting wit
   const { runId } = parked.envelope;
   const { writeIntentId } = parked.lifecycle;
   assert.equal(answerParkedSave({ database, clock, kernel: f.canonical.kernel }, runId, "fail-read-back").state, "applied");
-  assert.equal((await showFiling(f, runId)).word, "Waiting");
+  const intact = await showFiling(f, runId);
+  assert.equal(intact.word, "Waiting");
+  assert.equal(intact.parent.recordMembers?.members.length, count);
+  assert.ok(intact.parent.actions.some(action => action.key === "cancel-tree"));
+  assert.ok(buttonsIn(intact.card).some(button => button.getAttribute("aria-label") === "Cancel group"));
+  const cancel = { ...f.runCommand("retry", f.current()), type: "cancel" as const };
   await screen.dispose();
   {
     using raw = new DatabaseSync(f.path);
     editStoredProof(raw, undefined, "UPDATE write_intents SET payload_json=json_remove(payload_json,'$.recheck') WHERE id=?", [writeIntentId]);
   }
-  const { row, word, selected, child } = await showFiling(f, runId);
+  const { row, card, parent, member, word, selected, child } = await showFiling(f, runId);
   assert.ok(child);
   assert.equal(child.cardLine, "Mark as failed record is damaged");
   assert.equal(word, child.cardLine);
+  assert.equal(member.filing?.current.status, "blocked");
+  assert.deepEqual(parent.actions, intact.parent.actions.filter(action => action.key !== "cancel-tree"));
+  assert.equal(buttonsIn(card).some(button => button.getAttribute("aria-label") === "Cancel group"), false);
+  if (count === 1) {
+    assert.ok(row === card);
+    const open = card.querySelector("[data-queue-open]");
+    assert.ok(open?.getAttribute("aria-description")?.split(" · ").includes(child.cardLine));
+    const title = card.querySelector("[data-demo-row-title]");
+    assert.equal(title?.getAttribute("data-hover-label"), `${title?.textContent} · ${child.cardLine}`);
+  }
   assert.equal(document.querySelector('[data-queue-band="attention"]')?.textContent, "Needs you1");
   assert.equal(buttonsIn(row).some(button => /Cancel|Retry/u.test(button.getAttribute("aria-label") ?? button.textContent)), false);
   assert.equal(child.actions.some(action => /Cancel|Retry/u.test(action.label)), false);
   await act(async () => { row.click(); });
   assert.equal(selected(), runId);
+  const refused = f.canonical.kernel.execute(cancel);
+  assert.ok(refused.state === "rejected");
+  assert.equal(refused.code, "RUN_CANCEL_SAVE_UNRESOLVED");
   assert.equal(f.current(runId).lifecycle.state, "queued");
   assert.equal(database.authority.writeIntents.get(writeIntentId)?.status, "parked");
   assert.equal(database.authority.writeAttempts.listByIntent(writeIntentId).length, 1);

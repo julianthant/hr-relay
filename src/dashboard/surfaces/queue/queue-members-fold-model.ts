@@ -18,6 +18,10 @@ export function recordOf(line: QueueMemberLine | undefined): RecordMember | unde
   return line?.kind === "record" && line.member.kind === "record" ? line.member : undefined;
 }
 
+export function hasDamagedFiling(line: QueueMemberLine | undefined): boolean {
+  return recordOf(line)?.filing?.state === "damaged";
+}
+
 const STOPPED_STATUSES: readonly string[] = ["failed", "interrupted", "awaiting-approval", "blocked"];
 
 export function memberTarget(member: QueueRecordMember): QueueRecordMember {

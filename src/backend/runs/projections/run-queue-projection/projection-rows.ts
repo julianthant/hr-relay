@@ -343,7 +343,7 @@ function aggregateRetry({ run, deps }: QueueRowInput, blocked: boolean): boolean
   return !blocked && run.envelope.parent?.edgeId !== "onbase-filing" && deps.authority.aggregateMemberRetryAvailable?.(run) === true;
 }
 
-function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, damaged, unresolvedWrite }: PreparedRow) {
+function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, damaged, recordMembers, unresolvedWrite }: PreparedRow) {
   const { run, deps } = input;
   return queueRowActions(descriptor === undefined
     ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
@@ -355,7 +355,7 @@ function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, stat
     rowRevision: run.version,
     dryRun: run.envelope.dryRun,
     isChild: run.envelope.parent !== undefined,
-    damaged,
+    damaged, recordMembers,
     parkedWrite: run.lifecycle.state === "parked-write",
     unresolvedWrite,
     writeInFlight: hasWriteInFlight(input),
