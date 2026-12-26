@@ -330,8 +330,11 @@ Served Logs combines action notes, declared operator observations, fences and de
 Selecting a run opens Logs beside Queue. An explicit step link takes priority. Otherwise, Logs
 opens at the latest unanswered decision with available choices in the first fresh snapshot, or the
 latest unanswered failure with screenshots when no such decision exists. This initial scroll leaves focus alone. Scrolling, jumping, or searching the retained logs takes priority,
-and refreshes and list remounts do not repeat the initial scroll. No selection shows Select a run, or No run open when the queue is empty. A run missing from the
-loaded day shows Run unavailable. The served branch mounts `LogSample`, which reads exact run detail, immutable log pages and capture
+and refreshes and list remounts do not repeat the initial scroll. No selection shows Select a run, or No run open when the queue is empty.
+When a linked run is missing from the loaded day, Logs searches once for its exact run ID.
+A match on another day replaces the day in the current history entry and keeps the run and section.
+An invalid ID, no exact match, a match on the same day or a run missing from the corrected day shows Run unavailable.
+A failed search shows Could not load logs. The served branch mounts `LogSample`, which reads exact run detail, immutable log pages and capture
 sections through the dashboard client. Failed served reads retain their unavailable or refused state.
 
 `LogPanel` receives selected-run header data, ordered `LogStep[]`, timeline stages, status,

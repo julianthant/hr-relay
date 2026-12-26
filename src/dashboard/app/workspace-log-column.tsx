@@ -26,7 +26,7 @@ function EmptyLogs({ title }: { title: string }) {
   </PanelBody></Panel>;
 }
 
-function LocateRun({ workspace, run }: { workspace: Workspace; run: string }) {
+function LocateRun({ workspace, run, correct }: { workspace: Workspace; run: string; correct: (day: string) => void }) {
   const { commandScope: { client }, dayView: { day }, setRoute } = workspace;
   const [problem, setProblem] = useState<string>();
   const locate = useCallback((node: HTMLDivElement | null) => {
@@ -37,7 +37,10 @@ function LocateRun({ workspace, run }: { workspace: Workspace; run: string }) {
       if (signal.aborted) return;
       const hit = page.results.find(row => row.runId === run);
       if (!hit || hit.partitionDay === day) setProblem("Run unavailable");
-      else setRoute(current => current.run === run ? { ...current, day: hit.partitionDay } : current, "replace");
+      else {
+        correct(hit.partitionDay);
+        setRoute(current => current.run === run ? { ...current, day: hit.partitionDay } : current, "replace");
+      }
     };
     queueMicrotask(() => {
       if (signal.aborted) return;
@@ -46,24 +49,25 @@ function LocateRun({ workspace, run }: { workspace: Workspace; run: string }) {
       });
     });
     return () => controller.abort();
-  }, [client, day, run, setRoute]);
+  }, [client, correct, day, run, setRoute]);
   return problem ? <EmptyLogs title={problem} /> : <div className="contents" ref={locate}><RunPanelSkeleton /></div>;
 }
 
 function WorkspaceRun({ workspace }: { workspace: Workspace }) {
   const { route: { run }, rows: { logRow, queueRows }, dayView } = workspace;
+  const [corrected, correct] = useState<string>();
   if (!run) return <EmptyLogs title={dayView.served && !queueRows.length ? "No run open" : "Select a run"} />;
   if (logRow && dayView.valid) return <WorkspaceRunLogs workspace={workspace} row={logRow} />;
   if (dayView.failed || dayView.problem) return <EmptyLogs title="No run open" />;
   if (!dayView.served) return <RunPanelSkeleton />;
-  if (!RunIdSchema.safeParse(run).success) return <EmptyLogs title="Run unavailable" />;
-  return <LocateRun key={dayView.day + run} workspace={workspace} run={run} />;
+  if (dayView.day === corrected || !RunIdSchema.safeParse(run).success) return <EmptyLogs title="Run unavailable" />;
+  return <LocateRun key={dayView.day} workspace={workspace} run={run} correct={correct} />;
 }
 
 export function WorkspaceLogColumn({ workspace }: { workspace: Workspace }) {
   return <div className="dashboard-log-column">
     <PanelBoundary resetKey={workspace.route.run ?? ""} sentence="Could not show this run">
-      <WorkspaceRun workspace={workspace} />
+      <WorkspaceRun key={workspace.route.run} workspace={workspace} />
     </PanelBoundary>
   </div>;
 }

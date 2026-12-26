@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type ContextType, type ReactNode } from "react";
+import { useCallback, useId, useMemo, useState, type ContextType, type ReactNode } from "react";
 import { Virtuoso } from "react-virtuoso";
 import { ArrowDownToLine, ClipboardList } from "lucide-react";
 import { Button, EmptyState } from "../../../ds/ui.js";
@@ -97,6 +97,20 @@ function useFeedSteps(steps: readonly LogStep[]) {
   }, [steps, kept, drafts]);
 }
 
+function useFeedBrowsing() {
+  const [browsing, setBrowsing] = useState(false);
+  const watchReverseTab = useCallback((end: HTMLDivElement | null) => {
+    if (!end) return undefined;
+    const enter = (event: KeyboardEvent) => {
+      if (event.key !== "Tab" || !event.shiftKey || !(event.target instanceof Node)) return;
+      if (end.compareDocumentPosition(event.target) & Node.DOCUMENT_POSITION_FOLLOWING) setBrowsing(true);
+    };
+    document.addEventListener("keydown", enter);
+    return () => document.removeEventListener("keydown", enter);
+  }, []);
+  return [browsing, setBrowsing, watchReverseTab] as const;
+}
+
 export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigation, onDecision, initialStepId, openingReady = true, searchNotes }: {
   steps: readonly LogStep[];
   onDecision?: LogDecisionHandler;
@@ -110,7 +124,7 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
   navigation?: (jump: (stepId: string, entryId?: string) => void, tools: LogTools) => ReactNode;
 }) {
   const id = useId();
-  const [browsing, setBrowsing] = useState(false);
+  const [browsing, setBrowsing, watchReverseTab] = useFeedBrowsing();
   const [query, setQuery] = useState("");
   const [copyState, setCopyState] = useState<LogTools["copyState"]>("idle");
   const { drafts, visual, many, opening, starts, stops, long } = useFeedSteps(steps);
@@ -136,7 +150,10 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
   const covered = area?.covered;
   return <ServedDraftsContext.Provider value={drafts}><div className={cn("min-h-0 min-w-0 flex-1 bg-ui-panel font-ui text-body text-ui-primary",
     covered ? "grid grid-cols-1 grid-rows-[auto_auto_auto_minmax(0,1fr)]" : "flex flex-col")}>
-    {navigation?.(scroll.jump, tools)}
+    {navigation?.((step, entry) => {
+      setBrowsing(true);
+      scroll.jump(step, entry);
+    }, tools)}
     <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", covered && "invisible col-start-1 row-start-4")}>
     {!scroll.atEnd && visual.length > 0 && <div className="order-last flex flex-none justify-center border-t border-ui-stroke px-4 py-1.5">
       <Button size="sm" variant="ghost" icon={<ArrowDownToLine aria-hidden className="size-4" />} onClick={scroll.goLatest}>Jump to latest</Button>
@@ -146,10 +163,13 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
         if (windowed && event.key === "Tab" && !event.shiftKey && event.target === event.currentTarget) setBrowsing(true);
         scroll.onKeyDown?.(event);
       }}
-      onFocus={scroll.onFocus} ref={scroll.attachScroller} role="region" aria-label="Run logs" tabIndex={0}>
+      onFocus={event => {
+        if (!windowed) setBrowsing(true);
+        scroll.onFocus(event);
+      }} ref={scroll.attachScroller} role="region" aria-label="Run logs" tabIndex={0}>
       {feedSteps(visual, windowed, scroll, ctx)}
       {feedEnd(area, visual.length === 0)}
-      <div />
+      <div ref={windowed ? watchReverseTab : undefined} />
     </div>
     </div>
   </div></ServedDraftsContext.Provider>;

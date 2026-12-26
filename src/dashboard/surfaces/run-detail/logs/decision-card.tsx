@@ -45,7 +45,7 @@ export function DecisionCard({ title, heading = title, context, failed, confirm 
       {children}
       {answered ? answeredLine(answered) : !preview && <div className="flex flex-wrap items-start gap-2">
         {!none && <Button type="submit" variant="primary" disabled={disabled} loading={confirm.pending}
-          className={confirm.transaction ? "w-40 px-2" : undefined}>
+          className={confirm.transaction ? "w-48 max-w-full px-2" : undefined}>
           {confirm.transaction ? <span className={confirm.pending ? "sr-only" : undefined}>{label}</span> : label}
         </Button>}
         {onCancel && <Button type="button" variant="secondary" onClick={onCancel}>Cancel run</Button>}
