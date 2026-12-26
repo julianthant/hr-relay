@@ -340,3 +340,28 @@ it("retains the dead CRM writer lock and cleans later stages when the first was 
     assert.equal(readFileSync(lock, "utf8"), record);
   } finally { f.close(); }
 });
+
+it.each(["replacement", "extra link"] as const)("refuses a CRM stage %s after publication without removing foreign data", async change => {
+  const f = await collectionFixture(point => {
+    if (point === "published" && !existsSync(other)) changeStage();
+  });
+  const row = { ...f.request.row, projectionId: "crm-run-archives" };
+  const stage = join(f.directory, `.relay-${row.outboxId}-0.tmp`);
+  const other = join(f.root, "other");
+  const changeStage = () => {
+    if (change === "replacement") {
+      renameSync(stage, join(f.root, "moved"));
+      writeFileSync(stage, "foreign", { flag: "wx" });
+    }
+    linkSync(stage, other);
+  };
+  try {
+    await assert.rejects(f.sink.project({ ...f.request, row, lockPath: await f.sink.writerLockPath(row) }), /destination-collision/u);
+    const expected = change === "replacement" ? Buffer.from("foreign") : f.bytes;
+    assert.deepEqual(readFileSync(stage), expected);
+    assert.deepEqual(readFileSync(other), expected);
+    assert.deepEqual(readFileSync(join(f.directory, row.sourceRunId, "July 6", "July 6.zip")), f.bytes);
+    assert.deepEqual(readFileSync(join(f.directory, row.sourceRunId, "August 2", "August 2.zip")), f.secondBytes);
+    assert.equal(existsSync(join(f.directory, `.relay-${row.outboxId}-1.tmp`)), false);
+  } finally { f.close(); }
+});

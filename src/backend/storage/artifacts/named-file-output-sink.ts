@@ -235,7 +235,10 @@ async function verifyPublished(staged: StagedFile[], conflict: () => ArtifactSin
   for (const file of staged) {
     const published = await asyncFileStatus(file.path);
     if (!published.isFile() || published.isSymbolicLink() || published.dev !== file.identity.dev || published.ino !== file.identity.ino
-      || !(await matchesArtifact(file.path, file.artifact))) throw conflict();
+      || privateFileNumber(published.nlink) !== 2 || !(await matchesArtifact(file.path, file.artifact))) throw conflict();
+    const stage = await asyncFileStatus(file.stage);
+    if (!stage.isFile() || stage.isSymbolicLink() || stage.dev !== published.dev || stage.ino !== published.ino
+      || privateFileNumber(stage.nlink) !== 2) throw conflict();
     await unlink(file.stage);
   }
 }
