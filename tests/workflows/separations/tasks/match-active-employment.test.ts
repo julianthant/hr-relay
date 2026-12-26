@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { matchActiveEmploymentTask } from "../../../../src/workflows/separations/tasks/match-active-employment.js";
 
-import { IDENTITY_CHECK_OMISSION } from "../../../../src/workflows/separations/steps/identity-check/identity-check-omission.js";
+import { IDENTITY_CHECK_OMISSION } from "../../../../src/workflows/separations/steps/identity-check/step.js";
 import { MatchActiveEmploymentOutputSchema } from "../../../../src/models/workflows/separations/match-active-employment.js";
 
 const { EID, NOW, DOCUMENT, taskContext, cell, jobRow, jobSummary } = createSeparationTaskFixtures();
