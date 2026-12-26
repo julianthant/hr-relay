@@ -65,7 +65,7 @@ export function copyStoppedSpanRoot(statePath: string, root: string, { cursor: _
   applyStoppedLogAppends(statePath, root, [{ kind: "append", record }]);
 }
 
-export async function copyLiveLogDatabases(liveRoot: string, destination: string, stopped = false, created?: (target: string) => void): Promise<void> {
+export async function copyLiveLogDatabases(liveRoot: string, destination: string, stopped = false, create?: (target: string) => void): Promise<void> {
   using images = new DisposableStack();
   const sources = [timeline, dashboard].map(({ file }) => {
     const live = join(liveRoot, file);
@@ -76,8 +76,8 @@ export async function copyLiveLogDatabases(liveRoot: string, destination: string
   });
   for (const { file, live, image } of sources) {
     const target = join(destination, file);
-    closeSync(openSync(target, "wx", 0o600));
-    created?.(target);
+    if (create) create(target);
+    else closeSync(openSync(target, "wx", 0o600));
     await backupReadOnlyDatabase(image?.path ?? live, target, 5000);
   }
   for (const { image } of sources) image?.assertUnchanged();

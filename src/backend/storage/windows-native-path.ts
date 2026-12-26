@@ -1,4 +1,4 @@
-import { backupReader, custodyProbe, logPublisher } from "./windows-backup-handles.js";
+import { backupReader, backupRemover, custodyProbe, logPublisher } from "./windows-backup-handles.js";
 import { lstatSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, win32 } from "node:path";
@@ -254,6 +254,7 @@ export function loadNative() {
   const { inspect, ancestry } = pathInspection(handles, facts, security.currentUser);
   const securityWitness = nativeWitness(bindings, handles, parseSecurity);
   return {
+    removeBackup: backupRemover(bindings, handles, facts),
     readBackup: backupReader(bindings, handles, facts),
     inspect, securityWitness, custodyProbe: custodyProbe(bindings, handles, facts),
     koffi, kernel,

@@ -55,3 +55,17 @@ export function logPublisher({ move }: Bindings, inspect: NativePathTools["inspe
     requireFact(move(stage, path, 8) !== 0, "native-private-publication-failed");
   };
 }
+
+export function backupRemover({ create, kernel }: Bindings, handles: Handles, facts: NativePathTools["facts"]) {
+  const dispose = kernel.func("int __stdcall SetFileInformationByHandle(void *, int, void *, uint32)");
+  return (path: string, expected: string, directory = false) => {
+    handles.assertNativePath(path);
+    const opened = handles.resource(create(path, 0x30080, 1, null, 3, 0x02200000, null));
+    handles.usingHandle(opened, handle => {
+      const observed = facts(handle);
+      requireFact(observed.security.directory === directory && (directory || observed.links === 1)
+        && [observed.device, observed.inode].join("/") === expected, "native-backup-identity-changed");
+      requireFact(dispose(handle, 4, Buffer.from([1]), 1) !== 0, "native-backup-delete-failed");
+    });
+  };
+}

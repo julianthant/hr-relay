@@ -1,5 +1,5 @@
 import { descriptorStatus, fileStatus, privateFileNumber, sameDirectory, type DirectoryIdentity } from "../file-identity.js";
-import { backupPublication } from "../maintenance/windows-backup-custody.js";
+import { backupPublication, reconcileWindowsBackups } from "../maintenance/windows-backup-custody.js";
 import { assertMaintenanceCustodyAvailable } from "../maintenance/custody-availability.js";
 import type { ProfileBrowserClosure } from "../maintenance/profile-inventory.js";
 import { AuthorityDatabase } from "./authority-database.js";
@@ -10,10 +10,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync, constants, readSync,
   closeSync, createReadStream, existsSync, fsyncSync, openSync,
-  readdirSync,
-  readFileSync,
-  rmdirSync,
-  rmSync,
+  readdirSync, readFileSync, rmdirSync, rmSync,
   statSync,
 } from "node:fs";
 import { noSymlinkAncestry, readPrivateFile, removeExactPath, statDirectory } from "../configuration/credential-safe-file.js";
@@ -57,6 +54,10 @@ export type AuthorityBackupSource = Pick<
 >;
 
 function removeReadOnlyInspectionCompanions(backupPath: string): void {
+  if (process.platform === "win32") {
+    if (sqliteCompanions.some(suffix => fileStatus(backupPath + suffix, true))) throw new Error("windows-backup-stage-changed");
+    return;
+  }
   const walPath = `${backupPath}-wal`;
   if (existsSync(walPath)) {
     const size = statSync(walPath).size;
@@ -360,6 +361,7 @@ export function reconcileStartupAuthorityStages(machine: RuntimeAdmission, profi
 
 function reconcileAbandonedBackups(root: string, assertHeld: () => void, readUpgrades: () => readonly AuthorityUpgradeRecord[]): number {
   const directory = join(root, "backups", "authority");
+  if (process.platform === "win32") return reconcileWindowsBackups(directory, assertHeld);
   const ancestry = new Map<string, DirectoryIdentity>();
   if (!noSymlinkAncestry(directory, ancestry)) return 0;
   const names = new Set(readdirSync(directory));
@@ -565,10 +567,7 @@ export class AuthorityBackupService {
     const temporaryLogRoot = join(this.#directory, `.authority-${token}.logs.tmp`);
     const temporaryPaths = [temporaryBackupPath, temporaryManifestPath];
     const files = backupPublication();
-    const checkLogStage = () => {
-      files.checkLogs(temporaryLogRoot);
-      this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
-    };
+    const checkLogStage = () => this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
     const finalPaths: string[] = [];
     let finalManifestPath: string | undefined;
     let result: StoppedAuthorityBackupManifest | undefined;
@@ -623,7 +622,7 @@ export class AuthorityBackupService {
           return { byteSize, sha256 };
         };
         logFiles = { timeline: await publish("timeline"), dashboard: await publish("dashboard") };
-        removeLogStage(temporaryLogRoot, checkLogStage);
+        files.removeLogs(temporaryLogRoot, checkLogStage, removeLogStage);
       }
       const stats = statSync(finalBackupPath);
       this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
@@ -679,7 +678,7 @@ export class AuthorityBackupService {
     if (primary?.error instanceof AuthoritySourceClosureUnprovedError) throw primary.error;
     const cleanupFailures: unknown[] = [];
     try {
-      if (existsSync(temporaryLogRoot)) removeLogStage(temporaryLogRoot, checkLogStage);
+      if (existsSync(temporaryLogRoot)) files.removeLogs(temporaryLogRoot, checkLogStage, removeLogStage);
     } catch (error) { cleanupFailures.push(error); }
     if (primary !== undefined) {
       try { if (finalManifestPath !== undefined && existsSync(finalManifestPath)) files.remove(finalManifestPath); }
@@ -700,6 +699,7 @@ export class AuthorityBackupService {
       if (cleanupFailures.length === 1) throw cleanupFailures[0];
       throw new AggregateError(cleanupFailures, "authority-backup-cleanup-failed", { cause: cleanupFailures[0] });
     }
+    files.finish();
     if (primary !== undefined) throw primary.error;
     if (result === undefined) throw new Error("authority-backup-result-missing");
     return result;

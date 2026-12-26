@@ -136,8 +136,8 @@ export function copyLiveLogsOffThread(live: string, destination: string, stopped
   if (scope) {
     signal?.throwIfAborted();
     LogBackupRequestSchema.parse({ protocol: LOG_BACKUP_PROTOCOL, step: "copy", live, destination, stopped });
-    if (scope.root !== live || !scope.logCreated) throw new Error("windows-backup-log-custody-required");
-    return copyLiveLogDatabases(live, destination, true, scope.logCreated);
+    if (scope.root !== live || !scope.createLog) throw new Error("windows-backup-log-custody-required");
+    return copyLiveLogDatabases(live, destination, true, scope.createLog);
   }
   return runLogBackup({ protocol: LOG_BACKUP_PROTOCOL, step: "copy", live, destination, stopped }, signal);
 }

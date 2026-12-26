@@ -1,5 +1,5 @@
 import { publishWindowsPrivateFile } from "../windows-private-path.js";
-import { verifyWindowsBackup } from "./windows-backup-custody.js";
+import { removeBackupEntry, verifyWindowsBackup } from "./windows-backup-custody.js";
 import { fileStatus } from "../file-identity.js";
 import { assertMaintenanceCustodyAvailable } from "./custody-availability.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -9,7 +9,7 @@ import { basename, dirname, join } from "node:path";
 import type { Clock } from "../../../rules/time/clock.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
-import { noSymlinkAncestry, readPrivateFile, removeExactPath } from "../configuration/credential-safe-file.js";
+import { noSymlinkAncestry, readPrivateFile } from "../configuration/credential-safe-file.js";
 import { fsyncPath, privatePathRejects } from "../private-path.js";
 import { AuthorityDatabase } from "../sqlite/authority-database.js";
 import { LOG_DATABASE_NAMES } from "../events/log-mutations.js";
@@ -126,13 +126,14 @@ export async function resumeShutdownBackupRetirement(input: RuntimeAdmission, _c
       for (const value of current) assertFilesUnchanged(value.files);
       assertFilesUnchanged([member]);
       admission.upgrade.assertAuthorityBackupWrite(directory);
-      removeExactPath(member.path, member, false, "shutdown-backup-retirement-changed");
+      removeBackupEntry(member.path, member);
       fsyncPath(directory);
     }
     checkRetirementFile(path, file);
     for (const value of current) assertFilesUnchanged(value.files);
     admission.upgrade.assertAuthorityBackupWrite(directory);
-    removeExactPath(path, file.identity, false, "shutdown-backup-retirement-changed"); fsyncPath(directory);
+    removeBackupEntry(path, file.identity);
+    fsyncPath(directory);
   }
 }
 

@@ -224,6 +224,7 @@ and settles interrupted registrations for `profile-registration.ts` under stoppe
 stopped registration settlement to the issued installation lease.
 `storage/maintenance/custody-availability.ts` limits Windows maintenance to stopped shutdown backups and their recovery.
 `storage/maintenance/windows-backup-custody.ts` checks the offline owner, root, browser closure and publication.
+`storage/maintenance/windows-backup-attempt.ts` records creation identities and reclaims interrupted Windows backup attempts.
 `storage/sqlite/windows-backup-copy.ts` copies the database and write-ahead log through the read handles in `storage/windows-backup-handles.ts`.
 `storage/browser-root-launch.ts` binds launch handles to the browser registry and owns their native closure recovery.
 `storage/browser-root-closure.ts` proves retained browser roots closed for maintenance and reuses a closure the same runtime lifetime proved while the registry revision, the row's launch and the directory identity are unchanged. Its maintenance probes go through `storage/browser-root-batch.ts`, which marks every root probing in one registry write, launches one native probe per root with source checks before and after it, and records observation and closure in one write each. `storage/browser-root-rows.ts` holds the registry row helpers both share.

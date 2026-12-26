@@ -144,17 +144,17 @@ export async function prepareStartupUpgrades(context: StartupRun) {
   const registered = profiles.filter(profileId => !isStartupHeld(standings, profileId));
   const pendingLogouts = await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
     for (const profileId of registered) {
-      const pending = () => hasPendingShutdownBackupRetirement(join(machine.stateRoot, "profiles", profileId));
-      const retire = async () => {
-        assertMaintenanceCustodyAvailable("backup-retirement");
-        const admission = machine.profiles.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation());
-        owned.push(admission);
-        await resumeShutdownBackupRetirement(admission, clock);
-      };
-      if (process.platform === "win32") {
-        try { if (pending()) await withWindowsBackupCustody(machine, profileId, retire); }
-        catch (error) { deferBackupCleanup(error); }
-      } else if (pending()) await retire();
+      try {
+        if (!hasPendingShutdownBackupRetirement(join(machine.stateRoot, "profiles", profileId))) continue;
+        const resume = () => {
+          assertMaintenanceCustodyAvailable("backup-retirement");
+          const admission = machine.profiles.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation());
+          owned.push(admission);
+          return resumeShutdownBackupRetirement(admission, clock);
+        };
+        if (process.platform === "win32") await withWindowsBackupCustody(machine, profileId, resume);
+        else await resume();
+      } catch (error) { deferBackupCleanup(error); }
     }
     return machine.machine.requiresFlatStoreMigration() ? [] : machine.profiles.readPendingLogoutProfileIds();
   });

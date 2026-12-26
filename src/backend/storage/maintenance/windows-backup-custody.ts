@@ -1,11 +1,19 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { basename, dirname, join } from "node:path";
-import { lstatSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { createPrivateDirectory, privatePathRejects, writePrivateStage } from "../private-path.js";
+import { readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createPrivateDirectory } from "../private-path.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { loadNative } from "../windows-native-path.js";
 import { publishWindowsPrivateFile } from "../windows-private-path.js";
+import { removeExactPath } from "../configuration/credential-safe-file.js";
+import { hasUnprovedSourceClosure } from "../source-closure.js";
+import { backupIdentity, recoverWindowsAttempts, windowsAttempt } from "./windows-backup-attempt.js";
 import { windowsClosureCensus } from "./windows-root-custody.js";
+
+export function removeBackupEntry(path: string, expected: { device: string | number | bigint; inode: string | number | bigint }) {
+  if (process.platform === "win32") loadNative().removeBackup(path, [expected.device, expected.inode].join("/"));
+  else removeExactPath(path, expected, false, "shutdown-backup-retirement-changed");
+}
 
 export function backupRefusalMessage(error: unknown) {
   const seen = new Set<unknown>();
@@ -32,7 +40,7 @@ type Scope = {
   census: () => void;
   sources: Map<string, (publish?: () => void) => void>;
   probed?: true;
-  logCreated?: (path: string) => void;
+  createLog?: (path: string) => void;
   verify?: () => void;
 };
 const backup = new AsyncLocalStorage<Scope>();
@@ -74,7 +82,7 @@ export function verifyWindowsBackup() {
   for (const check of scope.sources.values()) check();
 }
 
-function publishBackupFile(stage: string, path: string, check: (path: string) => void) {
+function publishBackupFile(stage: string, path: string, check: (path: string) => string) {
   if (process.platform !== "win32") return renameSync(stage, path);
   const scope = windowsBackupScope();
   if (!scope?.probed || !scope.verify || dirname(path) !== join(scope.root, "backups", "authority")) throw new Error("windows-backup-custody-required");
@@ -85,9 +93,11 @@ function publishBackupFile(stage: string, path: string, check: (path: string) =>
     return loadNative().publishBackupLog(stage, path);
   }
   verifyWindowsBackup();
+  let moved: string | undefined;
   const publish = () => {
-    check(stage);
+    const id = check(stage);
     publishWindowsPrivateFile(stage, path);
+    moved = id;
   };
   if (!basename(path).endsWith(".manifest.json")) return publish();
   const hold = (name: string) => {
@@ -102,56 +112,86 @@ function publishBackupFile(stage: string, path: string, check: (path: string) =>
     for (const verify of scope.sources.values()) verify();
     publish();
   };
-  state(() => timeline(() => dashboard(commit)));
+  try { state(() => timeline(() => dashboard(commit))); }
+  catch (error) {
+    if (moved && !hasUnprovedSourceClosure(error)) {
+      try { loadNative().removeBackup(path, moved); }
+      catch (cleanup) { throw new AggregateError([error, cleanup], "windows-backup-rollback-failed", { cause: error }); }
+    }
+    throw error;
+  }
 }
 
-function identity(path: string) {
-  const stat = lstatSync(path, { bigint: true });
-  if (privatePathRejects(path, stat, stat.isDirectory() ? "directory-0700" : "file-0600")) throw new Error("windows-backup-stage-unsafe");
-  return [stat.dev, stat.ino].join("/");
+export function reconcileWindowsBackups(directory: string, assertHeld: () => void) {
+  try {
+    return recoverWindowsAttempts(directory, () => {
+      assertHeld();
+      const scope = windowsBackupScope();
+      if (!scope || directory !== join(scope.root, "backups", "authority")) throw new Error("windows-backup-custody-required");
+    });
+  } catch (error) {
+    if (hasUnprovedSourceClosure(error)) throw error;
+    process.stderr.write(`[dashboard] ${backupRefusalMessage(error)} Cleanup will be retried.\n`);
+    return 0;
+  }
+}
+
+function ownedFiles(owned: Map<string, string>) {
+  const check = (path: string) => {
+    const id = owned.get(path);
+    if (!id || backupIdentity(path) !== id) throw new Error("windows-backup-stage-changed");
+    return id;
+  };
+  const remove = (path: string, directory = false) => {
+    if (process.platform !== "win32") return rmSync(path);
+    loadNative().removeBackup(path, check(path), directory);
+    owned.delete(path);
+  };
+  return { check, remove };
 }
 
 export function backupPublication() {
   const owned = new Map<string, string>();
   const windows = process.platform === "win32";
-  const check = (path: string) => {
-    if (windows && owned.get(path) !== identity(path)) throw new Error("windows-backup-stage-changed");
-  };
+  const { check, remove } = ownedFiles(owned);
+  let attempt: ReturnType<typeof windowsAttempt> | undefined;
   return {
     prepareLogs(root: string, state: string) {
       createPrivateDirectory(root, { mode: 0o700 });
       if (!windows) return;
-      owned.set(root, identity(root));
-      writePrivateStage(state, Buffer.alloc(0));
-      owned.set(state, identity(state));
       const scope = windowsBackupScope();
       if (!scope) throw new Error("windows-backup-custody-required");
-      scope.logCreated = path => {
+      const current = windowsAttempt(root, owned);
+      attempt = current;
+      current.create(state, "sqlite.tmp");
+      scope.createLog = path => {
         check(root);
-        if (dirname(path) !== root || owned.has(path)) throw new Error("windows-backup-stage-changed");
-        owned.set(path, identity(path));
+        const name = basename(path);
+        if (dirname(path) !== root || (name !== "timeline.db" && name !== "dashboard.db")) throw new Error("windows-backup-stage-changed");
+        current.create(path, name);
       };
     },
     manifest(path: string, text: string) {
-      writeFileSync(path, text, { encoding: "utf8", mode: 0o600, flag: "wx" });
-      if (windows) owned.set(path, identity(path));
+      if (!windows) return writeFileSync(path, text, { encoding: "utf8", mode: 0o600, flag: "wx" });
+      if (!attempt) throw new Error("windows-backup-custody-required");
+      attempt.create(path, "manifest.json.tmp", text);
     },
     publish(stage: string, path: string) {
       publishBackupFile(stage, path, check);
       if (!windows) return;
       const expected = owned.get(stage);
-      if (!expected || identity(path) !== expected) throw new Error("windows-backup-publication-changed");
+      if (!expected || backupIdentity(path) !== expected) throw new Error("windows-backup-publication-changed");
       owned.delete(stage);
       owned.set(path, expected);
     },
-    remove(path: string) {
-      check(path);
-      rmSync(path);
-    },
-    checkLogs(root: string) {
-      if (!windows) return;
+    remove,
+    removeLogs(root: string, assertHeld: () => void, ordinary: (root: string, held: () => void) => void) {
+      if (!windows) return ordinary(root, assertHeld);
+      assertHeld();
       check(root);
-      for (const name of readdirSync(root)) check(join(root, name));
+      for (const name of readdirSync(root)) remove(join(root, name));
+      remove(root, true);
     },
+    finish() { attempt?.finish(); },
   };
 }
