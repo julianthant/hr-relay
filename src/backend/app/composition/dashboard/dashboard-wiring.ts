@@ -156,7 +156,8 @@ function dashboardShell(ctx: DashboardServices) {
   return shell;
 }
 
-async function launchDashboard(ctx: DashboardServices, shell: ReturnType<typeof composeShell>, timeline: Pick<Awaited<ReturnType<typeof composeDashboardTimeline>>, "noteWriter" | "stopTimeline" | "diagnosticRetentionTimer">, assemble: () => ReturnType<typeof dashboardApp>) {
+async function launchDashboard(ctx: DashboardServices, shell: ReturnType<typeof composeShell>, timeline: Pick<Awaited<ReturnType<typeof composeDashboardTimeline>>,
+  "noteWriter" | "stopTimeline" | "diagnosticRetentionTimer"> & { onResponseFinished(): void }, assemble: () => ReturnType<typeof dashboardApp>) {
   const { preflightAuthority, assertCurrent, input, profile, selected, requireProducerClosure, notificationObserver, loopDelayMonitor, shutdownRequested, readLanes, settingsProcesses, stopLogWriter, workers, composedAssistant, custody, bootImport } = ctx;
   const { hub } = shell;
   const { noteWriter, stopTimeline, diagnosticRetentionTimer } = timeline;
@@ -166,7 +167,7 @@ async function launchDashboard(ctx: DashboardServices, shell: ReturnType<typeof 
   input.onInitialPreflight?.(initialPreflight);
   const mounted = { ...ctx, shell, ...assemble() };
   const reconcileWatches = recoverWatches(mounted);
-  const server = await listen(mounted);
+  const server = await listen(mounted, timeline.onResponseFinished);
   const { gateParkTimer, historyTimer, watchTimer } = observeDashboard(mounted, reconcileWatches);
   return composeDashboardShutdown({ profile, selected, requireProducerClosure, notificationObserver, loopDelayMonitor, shutdownRequested, noteWriter, stopTimeline, stopAssistant: composedAssistant.assistant.closeQueuedTurns, readLanes, settingsProcesses, diagnosticRetentionTimer, hub, stopLogWriter, stopWorkerControl: ctx.stopWorkerControl, takeWorkerStopFailures: workers.pool.takeShutdownStopFailures, server, gateParkTimer, historyTimer, watchTimer, custody });
 }
@@ -187,8 +188,9 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const { projection, workerState } = reads;
   await yieldToTimersAndRequests();
   const history = historyCommands(reads);
+  const firstResponse = Promise.withResolvers<void>();
   const { noteWriter, stopTimeline, diagnosticRetentionTimer } = await composeDashboardTimeline({ database, clock, loggingRepository, projection,
-    startupCleanups, admission, readLanes, logs: logWriter, lifecycle, debugEvents });
+    startupCleanups, admission, readLanes, logs: logWriter, lifecycle, debugEvents, firstResponse: firstResponse.promise });
   await yieldToTimersAndRequests();
   const prepared = { ...reads, ...history, ...faultReports(startup) };
   const supervisor = superviseDashboard(prepared, commandId => services.composedAssistant.assertEffect(commandId));
@@ -210,7 +212,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const services: DashboardServices = { ...configured, ...dashboardServices(configured, () => shell.search) };
   const shell = dashboardShell(services);
   let mounted: ReturnType<typeof dashboardApp>;
-  return launchDashboard(services, shell, { noteWriter, stopTimeline, diagnosticRetentionTimer }, () => {
+  return launchDashboard(services, shell, { noteWriter, stopTimeline, diagnosticRetentionTimer, onResponseFinished: firstResponse.resolve }, () => {
     mounted = dashboardApp({ ...services, shell });
     return mounted;
   });
