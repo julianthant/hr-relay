@@ -17,7 +17,7 @@ import { id as id_m0 } from "../../../support/helpers/database-foundation/fixtur
 import assert_m1 from "node:assert/strict";
 import { act as act_m1,createElement as createElement_m1 } from "react";
 import { createRoot as createRoot_m1,type Root as Root_m1 } from "react-dom/client";
-import { afterEach as afterEach_m1,describe as describe_m1,it as it_m1 } from "vitest";
+import { afterEach as afterEach_m1,describe as describe_m1,it as it_m1, test, vi } from "vitest";
 import { filterQueueSurfaces, queueCards } from "../../../../src/dashboard/surfaces/queue/queue-filter-model.js";
 import { queueMemberLines } from "../../../../src/dashboard/surfaces/queue/queue-members-model.js";
 import { attentionQueueKeys, visibleQueueKeys as visibleQueueKeys_m1 } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
@@ -373,6 +373,36 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     assert_m1.equal(line(retry.runId) === null, true);
     await render(rows.map(row => ({ ...row, actions: [] })), handlers, rows[1].runId);
     assert_m1.equal(document.querySelectorAll("[data-queue-row-actions] button").length, 0);
+  });
+
+  test("keeps a slow member Bump locked and focus on that member through settlement", async () => {
+    const bump = { kind: "command", key: "bump", command: "bump", label: "Bump", expectedVersion: 12, intent: "neutral", placement: ["footer"], icon: "bump" };
+    const member = lookupRow(2, { rowRevision: 12, actions: [bump] });
+    const pending = Promise.withResolvers<void>();
+    let calls = 0;
+    await render([lookupRow(1), member], { onSelect: assert_m1.fail, onAction: () => {
+      calls += 1;
+      return pending.promise;
+    } }, member.runId);
+    const line = document.querySelector(`tr[data-demo-row-id="${member.runId}"]`);
+    const button = line?.querySelector<HTMLButtonElement>('button[aria-label="Bump"]');
+    const title = line?.querySelector("button[aria-pressed]");
+    assert_m1.ok(button && title);
+    vi.useFakeTimers();
+    try {
+      await act_m1(async () => button.focus());
+      await act_m1(async () => button.click());
+      assert_m1.ok(document.activeElement === title);
+      await act_m1(async () => vi.advanceTimersByTimeAsync(15_001));
+      assert_m1.equal(button.disabled, true);
+      await act_m1(async () => button.click());
+      assert_m1.equal(calls, 1);
+      await act_m1(async () => pending.resolve());
+      assert_m1.ok(document.activeElement === title);
+      assert_m1.equal(button.disabled, false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it_m1("shows a row action pending until the reply arrives, ignores a second press, and frees it on a refusal", async () => {

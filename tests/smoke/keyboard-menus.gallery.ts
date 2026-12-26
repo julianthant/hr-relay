@@ -180,15 +180,46 @@ test("long options and hover labels stay inside the window without moving the tr
   expect(await label.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
 });
 
-test("a pending text action keeps its width and accessible name", async ({ mount, page }) => {
+test("Tab reveals clipped picker values and Escape keeps the trigger focused", async ({ mount, page }) => {
   await mount("probe/options/long");
-  const save = page.getByRole("button", { name: "Save" });
-  const before = await save.boundingBox();
-  await save.press("Enter");
-  await expect(save).toBeDisabled();
-  await expect(save).toHaveAttribute("aria-busy", "true");
-  expect(await save.boundingBox()).toEqual(before);
+  const label = "OperationsAndAdministration".repeat(6);
+  const team = page.getByRole("button", { name: "All Team" });
+  await team.click();
+  await page.getByRole("menuitemradio", { name: label }).click();
+  await page.getByRole("button", { name: "Edit group" }).focus();
+  for (const control of [page.getByRole("button", { name: `${label} Team` }), page.getByRole("combobox")]) {
+    await page.keyboard.press("Shift+Tab");
+    await expect(control).toBeFocused();
+    await expect(page.getByRole("tooltip")).toHaveText(label);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+    await expect(control).toBeFocused();
+    await expect(control).toHaveAttribute("aria-expanded", "false");
+  }
 });
+
+for (const name of ["Save", "Apply"]) {
+  test(name === "Save" ? "a pending text action keeps its width and accessible name" : "a pending icon action keeps focus and submits once", async ({ mount, page }) => {
+    await mount("probe/options/long");
+    const save = page.getByRole("button", { name });
+    const before = await save.boundingBox();
+    await save.press("Enter");
+    await expect(save).toBeDisabled();
+    await expect(save).toHaveAttribute("aria-busy", "true");
+    expect(await save.boundingBox()).toEqual(before);
+    await expect(save).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Space");
+    await save.dispatchEvent("click");
+    if (!before) throw new Error("Missing button");
+    await page.mouse.click(before.x + before.width / 2, before.y + before.height / 2);
+    await expect(save).toBeFocused();
+    await page.locator("form").dispatchEvent("reset");
+    await expect(save).toBeFocused();
+    await expect(save).toBeEnabled();
+    await expect(page.locator("form").getByRole("status")).toHaveText("Saved 1");
+  });
+}
 
 test("a short dialog leaves room for the whole list of options", async ({ mount, page }) => {
   await mount("probe/options/long");

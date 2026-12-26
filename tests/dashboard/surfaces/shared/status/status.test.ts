@@ -33,6 +33,14 @@ describe("approved mixed queue presentation", () => {
       assert.match(markup, new RegExp(`data-hover-label="${label}"`, "u"));
     }
   });
+  it("distinguishes a partial attempt from a clean result for screen readers", () => {
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(createElement(StatusBadge, { status: "doneWarnings" }));
+    assert.equal(host.textContent, "Done with warnings");
+    assert.equal(host.querySelector(".sr-only")?.textContent, " with warnings");
+    host.innerHTML = renderToStaticMarkup(createElement(StatusBadge, { status: "verifiedDone" }));
+    assert.equal(host.textContent, "Done");
+  });
   it("keeps the same attention dots and plain labels in the queue", () => {
     for (const status of ["waiting", "failed"] as const) {
       const queue = renderToStaticMarkup(createElement(StatusBadge, { status }));
