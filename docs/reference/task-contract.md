@@ -375,8 +375,10 @@ holds pending terminations for review. The filing probe repeats the check even w
 skips the pending step. An unfamiliar Pending or Pushed Back action stops filing on any date.
 Before staging a new filing, the probe reads Job Summary as of the termination effective date
 and checks the approved employee, record and position. For typed identity, the filing step first
-binds the position and HR status from one effective-date record matching the typed title and
-department codes. The probe checks those facts again before preparing the form.
+binds the position from one effective-date record matching the typed title and department codes.
+Conflicting rows at the latest eligible date and sequence stop the read. Identical copies count once.
+The undated search Payroll Status cannot establish HR status on that date. If the dated row
+lacks status, Relay reports `Not shown`. The probe checks the job again before preparing the form.
 After submission, the verifier checks the saved filing independently.
 `driver/transaction-findings-operation.ts` binds the server-returned employee ID and name on each
 result row to that row's stable transaction ID, then verifies the ID and name on its detail page.

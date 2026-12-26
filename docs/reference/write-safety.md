@@ -140,7 +140,12 @@ a fresh Job Summary read for the employee and selected record on the termination
 Automatic identity requires the same position on the separation and termination dates.
 Manual identity skips Job Summary and leaves the position and status unconfirmed. Before filing,
 one row for the typed employee and record must match the typed payroll title and department codes.
-Relay retains its position and HR status and checks them again with both codes before staging.
+Relay checks the position and both codes again before staging. Only dated evidence establishes
+HR status. Missing status alone does not stop filing.
+Recovery uses the original employment checkpoint, including any manual assertion, and either
+the original filing job or the recorded false condition for skipping that read. Missing evidence
+keeps the filing parked. When both identity and filing were entered by hand, Relay checks the
+job on the receipt date before matching the saved transaction for Kuali.
 The filing probe holds Pending and Pushed Back actions on any date unless UCPath identifies a
 hire, rehire or transfer. A readable different date needs no transaction job drill-in. An unreadable
 date or an unknown action on the requested date stops filing. A same-date termination needs one
@@ -816,6 +821,10 @@ Risk 1 is a client that approves a person the review did not name. `src/dashboar
 ### UCPath termination and pending sweep
 
 `smart-hr-operation.ts` stages the wizard and allows only Save and Submit at commit. `UcpathTerminationProofSchema` requires the transaction identity and admissible approval status alongside the exact subject and effective date. A `T…` number or a pre-submit `NEW` value alone is not proof.
+
+The wizard checks the Employee ID input, record and effective date after lookup, before filling
+the form and at Submit. The input does not independently identify the resolved person. Job Summary
+and the saved transaction detail supply position evidence. No wizard position field is verified.
 
 The pending sweep is a separate transaction before filing. It admits only the observed complete eligible/protected set. Eligible rows are Pending or Pushed Back termination rows. The v2 key digests stable transaction ID, EID, action, status, date, and normalized name in both partitions.
 
