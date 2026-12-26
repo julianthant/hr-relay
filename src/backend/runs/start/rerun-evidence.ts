@@ -194,7 +194,8 @@ export function validateRerunTransactionEvidence(input: TransactionEvidence) {
     if (intent.taskId !== node.commit.uses.id || intent.workflowId !== descriptor.id || intent.itemId !== run.envelope.itemId
       || !matchesKey(intent, { system, key, digest }) || intent.status !== "committed" && intent.status !== "observed-present") return false;
     if (outcome.disposition === "committed" && (intent.status !== "committed" || intent.runId !== run.envelope.runId
-      || taskSkips.some(skip => Date.parse(skip.at) > Date.parse(intent.fencedAt))
+      || taskSkips.some(skip => intent.runAttempt !== checkpoint.attempt || intent.confirmedAt !== outcome.confirmedAt
+        || Date.parse(skip.at) > Date.parse(intent.fencedAt))
       || intent.bindingProof.afterPrepareSpanPath !== `${run.envelope.traceId}/${node.id}/prepare`)) return false;
     return canonicalJsonStringify(validateRerunWriteProof(node.commit.uses, intent, schemaReader)) === canonicalJsonStringify(outcome.proof);
   });
