@@ -208,11 +208,14 @@ it.each(["rollback", "second attachment"])("stops after screenshot publication f
     };
     if (scenario === "rollback") {
       const prepared = await service.prepare(request);
-      assert.throws(() => f.db.withAuthorityTransaction(() => {
-        service.persist(prepared);
-        throw new Error("rollback");
-      }), /rollback/u);
-      service.discard(prepared);
+      try {
+        assert.throws(() => f.db.withAuthorityTransaction(() => {
+          service.persist(prepared);
+          throw new Error("rollback");
+        }), /rollback/u);
+      } finally {
+        service.discard(prepared);
+      }
     } else {
       await assert.rejects(service.capture({ ...request, attachments: [...request.attachments, screenshot("next screenshot")] }), /second attachment/u);
     }
@@ -233,14 +236,6 @@ it.each(["rollback", "second attachment"])("stops after screenshot publication f
 async function abandonedScreenshot(pinned = false) {
   const fixture = await shutdownFixture();
   const { admission } = fixture.f;
-  const writer = createContentAddressedArtifactWriter({ admission });
-  const stage = await writer.stageDiagnostic(Buffer.from("abandoned screenshot"), { mediaType: "image/png" }, pinned ? "pinned" : "ordinary");
-  const ref = stage.publish();
-  stage.release();
-  const root = admission.artifactRoot;
-  const final = join(root, `${ref.sha256}.artifact`);
-  const name = fs.readdirSync(root).find(entry => entry.endsWith(".diagnostic.tmp"));
-  assert.ok(name);
   let stopped = false;
   const stop = async () => {
     if (stopped) return;
@@ -252,7 +247,24 @@ async function abandonedScreenshot(pinned = false) {
     await stop();
     await fixture.f.close();
   };
-  return { ...fixture, root, ref, final, stage: join(root, name), stop, close };
+  try {
+    const writer = createContentAddressedArtifactWriter({ admission });
+    const stage = await writer.stageDiagnostic(Buffer.from("abandoned screenshot"), { mediaType: "image/png" }, pinned ? "pinned" : "ordinary");
+    let ref;
+    try {
+      ref = stage.publish();
+    } finally {
+      stage.release();
+    }
+    const root = admission.artifactRoot;
+    const final = join(root, `${ref.sha256}.artifact`);
+    const name = fs.readdirSync(root).find(entry => entry.endsWith(".diagnostic.tmp"));
+    assert.ok(name);
+    return { ...fixture, root, ref, final, stage: join(root, name), stop, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
 }
 
 it("keeps a referenced screenshot and removes only its staging name at shutdown", async () => {
@@ -358,11 +370,14 @@ it("stops without maintenance or waiting for another admission's unpublished str
     platform.mockRestore();
     syncBuiltinESMExports();
     stream.end("fixture");
-    await put;
-    other.release();
-    await context.account.close();
-    context.database.close();
-    await f.close();
+    try {
+      await put;
+    } finally {
+      other.release();
+      await context.account.close();
+      context.database.close();
+      await f.close();
+    }
   }
 });
 
@@ -377,10 +392,13 @@ it("refuses logout while an owned stream survives cancellation", async () => {
     await assert.rejects(writer.put(Buffer.from("late"), { mediaType: "text/plain" }), /artifact-writer-closed/u);
   } finally {
     stream.end("fixture");
-    await put;
-    await context.account.close();
-    context.database.close();
-    await f.close();
+    try {
+      await put;
+    } finally {
+      await context.account.close();
+      context.database.close();
+      await f.close();
+    }
   }
 });
 
@@ -480,14 +498,17 @@ it("keeps both screenshot names when the startup upgrade probe withdraws the onl
       assert.deepEqual(readFileSync(path), before);
     });
     const restore = machine.machine.acquireOfflineMaintenance();
+    let unexpectedOwner: typeof admission | undefined;
     try {
-      await assert.rejects(machine.upgrade.forStartupProfileUpgrade({
+      const upgrade = machine.upgrade.forStartupProfileUpgrade({
         browserClosure: { ...profileBrowserClosure, probeClosed }, profileId, restore, clock: systemClock, hostFacts: { primaryDisplay: null },
-      }), /profile-stopped-upgrade-source-changed/u);
+      });
+      await assert.rejects(upgrade.then(owner => { unexpectedOwner = owner; }), /profile-stopped-upgrade-source-changed/u);
       assert.equal(probeClosed.mock.calls.length, 1);
       assert.equal(lstatSync(pair.stage).nlink, 2);
       assert.equal(lstatSync(pair.final).ino, lstatSync(pair.stage).ino);
     } finally {
+      unexpectedOwner?.release();
       restore.release();
     }
   } finally {
@@ -499,12 +520,13 @@ it("keeps both screenshot names when the logout completion probe rolls back the 
   const pair = await abandonedScreenshot();
   const { path } = pair.f;
   const recovery = createBrowserSourceRecovery();
+  let settled: Buffer | undefined;
   let stopped: Awaited<ReturnType<typeof settleScreenshotLogout>> | undefined;
   try {
     const before = checkpointScreenshotSource(pair);
     const probeClosed = vi.fn(async () => {});
     stopped = await settleScreenshotLogout(pair, { ...profileBrowserClosure, probeClosed });
-    const settled = readFileSync(path);
+    settled = readFileSync(path);
     const inode = lstatSync(path).ino;
     probeClosed.mockImplementationOnce(async () => {
       writeFileSync(path, before);
@@ -520,9 +542,9 @@ it("keeps both screenshot names when the logout completion probe rolls back the 
     assert.deepEqual(readFileSync(path), before);
     assert.equal(lstatSync(pair.stage).nlink, 2);
     assert.equal(lstatSync(pair.final).ino, lstatSync(pair.stage).ino);
-    writeFileSync(path, settled);
   } finally {
     await recovery.prove(async () => {
+      if (settled !== undefined) writeFileSync(path, settled);
       stopped?.dispose();
       await pair.close();
     });
