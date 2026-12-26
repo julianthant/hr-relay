@@ -187,6 +187,46 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     assert.ok(calls.mock.calls.length >= 4);
   });
 
+  it.each(["same", "changed"])("checks an exited process with a %s creation time", async identity => {
+    await using resources = new AsyncDisposableStack();
+    const { run } = await setup(resources);
+    const query = profileProcessQuery.spawnSync;
+    const calls = vi.spyOn(profileProcessQuery, "spawnSync");
+    resources.defer(() => calls.mockRestore());
+    calls.mockImplementationOnce((command, args, options) => {
+      const script = args?.at(-1);
+      assert.ok(args && script);
+      const changed = script.replace("foreach ($p in (Get-CimInstance", String.raw`
+$start = New-Object Diagnostics.ProcessStartInfo
+$start.FileName = "C:\Windows\SysWOW64\cmd.exe"
+$start.Arguments = "/d /q"
+$start.UseShellExecute = $false
+$start.RedirectStandardInput = $true
+$start.RedirectStandardOutput = $true
+$child = [Diagnostics.Process]::Start($start)
+$listed = [pscustomobject]@{
+  ProcessId = $child.Id
+  SessionId = $session
+  Name = "cmd.exe"
+  CreationDate = $child.StartTime.AddMilliseconds(${identity === "same" ? 0 : 1})
+  CommandLine = $null
+}
+$child.StandardInput.WriteLine("exit 0")
+$child.StandardInput.Close()
+if (!$child.WaitForExit(3000)) { exit 40 }
+foreach ($p in @($listed) + (Get-CimInstance`);
+      assert.notEqual(changed, script);
+      const result = query(command, [...args.slice(0, -1), changed], options);
+      assert.equal(result.status, identity === "same" ? 0 : 38);
+      return result;
+    });
+    const step = vi.fn(() => undefined);
+    if (identity === "same") run(step);
+    else assert.throws(() => run(step), { message: "windows-root-unproved" });
+    assert.ok(calls.mock.calls.length > 0);
+    assert.equal(step.mock.calls.length, identity === "same" ? 1 : 0);
+  });
+
   it.each(["match", "reused", "unreadable"])("checks a hidden command against its process identity for %s", async scenario => {
     await using resources = new AsyncDisposableStack();
     const { file, run } = await setup(resources);
