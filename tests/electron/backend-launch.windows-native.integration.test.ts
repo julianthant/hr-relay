@@ -2,6 +2,7 @@ import { EventEmitter, once } from "node:events";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
+import { pathToFileURL } from "node:url";
 import { PassThrough } from "node:stream";
 import { build } from "esbuild";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -90,6 +91,8 @@ describe.skipIf(process.platform !== "win32")("packaged Windows backend", () => 
     const deadline = setTimeout(() => child.kill(), 10_000);
     const signal = AbortSignal.timeout(10_000);
     try {
+      const gate = pathToFileURL(join(root, "dist", "backend", "a".repeat(64), "windows-worker-job.js"));
+      expect(child.spawnargs).toEqual([node, `--import=${gate.href}`, entry]);
       const ready = ReadySchema.parse((await once(child, "message", { signal }))[0]);
       expect(ready).toEqual({
         type: "hrauto-dashboard-ready", workspace: join(local, "Relay"), node, root, entry, inheritedBuild: false, workerBuild: false,
@@ -191,8 +194,8 @@ describe.skipIf(process.platform !== "win32")("packaged Windows backend", () => 
     const kill = vi.fn(() => false);
     const showMessageBox = vi.fn();
     const group = vi.spyOn(process, "kill").mockReturnValue(true);
-    const window = Object.assign(new EventEmitter(), { loadURL: vi.fn((_url: string) => Promise.resolve()), isDestroyed: () => false, show: vi.fn() });
-    vi.doMock("electron", () => ({ app, dialog: { showMessageBox } }));
+    const window = Object.assign(new EventEmitter(), { setMenu: vi.fn(), loadURL: vi.fn((_url: string) => Promise.resolve()), isDestroyed: () => false, show: vi.fn() });
+    vi.doMock("electron", () => ({ app, Menu: { buildFromTemplate: vi.fn() }, dialog: { showMessageBox } }));
     vi.doMock("../../electron/dashboard-window.js", () => ({
       openDashboardWindow: () => window, noticePage: vi.fn(), confirmQuit: () => true,
     }));

@@ -17,7 +17,7 @@ function instrumentShell(entry: string): string {
   const marker = 'if (DashboardReadySchema.safeParse(message).success)';
   const update = 'app.isPackaged && process.platform === "darwin"';
   const load = "const loaded = window.loadURL(origin);";
-  const exit = "if (code === 0 && signal === null && receipt !== undefined)";
+  const exit = "if (code === 0 && signal === null && receipt !== undefined && cleanupFailure === undefined && (!job || !job.wasForced()))";
   for (const anchor of [spawn, marker, update, load, exit]) {
     if (source.split(anchor).length !== 2) throw new Error("speed-profile-shell-seam-changed");
   }

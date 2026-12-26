@@ -32,9 +32,9 @@ export function windowsFrame() {
   }
 }
 
-async function windowIcon(window: BrowserWindow, path: string) {
+async function windowIcon(window: BrowserWindow, path: string, timeout: Promise<never>) {
   const svg = readFileSync(path).toString("base64");
-  const result: unknown = await window.webContents.executeJavaScriptInIsolatedWorld(1, [{ code: `(async () => {
+  const decode = window.webContents.executeJavaScriptInIsolatedWorld(1, [{ code: `(async () => {
     const image = new Image();
     image.src = "data:image/svg+xml;base64,${svg}";
     await image.decode();
@@ -44,23 +44,30 @@ async function windowIcon(window: BrowserWindow, path: string) {
     canvas.getContext("2d").drawImage(image, 0, 0, 256, 256);
     return canvas.toDataURL();
   })()` }]);
+  const result: unknown = await Promise.race([decode, timeout]);
   const icon = nativeImage.createFromDataURL(z.string().startsWith("data:image/png;base64,").parse(result));
   if (icon.isEmpty()) throw new Error("Relay icon is empty");
-  window.setIcon(icon);
   return icon;
 }
 
-async function createTray(window: BrowserWindow, path: string, open: () => void, quit: () => void) {
+async function installIcon(window: BrowserWindow, path: string, starting: Promise<void>, actions: { open: () => void; quit: () => void }) {
   let tray: Tray | undefined;
+  const timeout = Promise.withResolvers<never>();
+  const deadline = setTimeout(() => { timeout.reject(new Error("Relay icon timed out")); }, 5_000);
   try {
-    tray = new Tray(await windowIcon(window, path));
-    tray.on("click", open);
-    tray.setContextMenu(Menu.buildFromTemplate([{ label: "Open Relay", click: open }, { label: "Quit Relay", click: quit }]));
-    return tray;
+    await Promise.race([starting, timeout.promise]);
+    const icon = await windowIcon(window, path, timeout.promise);
+    if (window.isDestroyed()) return;
+    window.setIcon(icon);
+    tray = new Tray(icon);
+    tray.on("click", actions.open);
+    tray.setContextMenu(Menu.buildFromTemplate([{ label: "Open Relay", click: actions.open }, { label: "Quit Relay", click: actions.quit }]));
+    window.once("closed", () => { tray?.destroy(); });
   } catch (error) {
     tray?.destroy();
     process.stderr.write(`Relay could not open the tray: ${String(error)}\n`);
-    return;
+  } finally {
+    clearTimeout(deadline);
   }
 }
 
@@ -103,13 +110,15 @@ export function installWindowsTray(window: BrowserWindow, path: string, quit: ()
     window.focus();
     if (hung) void dialog.showMessageBox({ type: "info", message: "Relay is not responding. Wait for it to respond or use Quit Relay." });
   }
-  let tray: Tray | undefined;
-  async function initialize() {
-    tray = await createTray(window, path, open, () => {
-      open();
-      quit();
-    });
+  function requestQuit() {
+    open();
+    quit();
   }
+  window.setMenu(Menu.buildFromTemplate([
+    { label: "File", submenu: [{ label: "Quit Relay", click: requestQuit }] },
+    { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" }, { role: "help" },
+  ]));
+  const initialize = (starting: Promise<void>) => installIcon(window, path, starting, { open, quit: requestQuit });
   function save() {
     try {
       writeFileSync(placement(), JSON.stringify(window.getNormalBounds()));
@@ -130,8 +139,7 @@ export function installWindowsTray(window: BrowserWindow, path: string, quit: ()
   window.on("close", event => {
     if (ended) return;
     event.preventDefault();
-    if (!tray || tray.isDestroyed()) quit();
-    else window.hide();
+    window.minimize();
   });
   return { open, initialize, ...power };
 }

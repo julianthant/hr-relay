@@ -40,14 +40,17 @@ async function shell(problem = "", root = folder()) {
   const question = vi.fn(async () => ({ response: 0 }));
   const power = { start: vi.fn(() => 0), stop: vi.fn(() => true) };
   const menu: { label: string; click: () => void }[] = [];
+  const pending = Promise.withResolvers<string>();
   const tray = Object.assign(new EventEmitter(), { destroy: vi.fn(), isDestroyed: () => problem === "destroyed", setContextMenu: vi.fn() });
   const bounds = { x: 100, y: 75, width: 1100, height: 750 };
   const onSendHeaders = vi.fn<(callback: (event: { url: string; requestHeaders: Record<string, string> }) => void) => void>();
   const fetch = vi.fn(async () => ({ ok: true, json: async () => ({ targets: [{}] }) }));
   const window = Object.assign(new EventEmitter(), {
-    setIcon: vi.fn(), loadURL: vi.fn((_url: string) => Promise.resolve()), isDestroyed: () => false, isMinimized: () => true, restore: vi.fn(), show: vi.fn(), hide: vi.fn(), focus: vi.fn(),
+    setIcon: vi.fn(), setMenu: vi.fn<(items: { submenu: typeof menu }[]) => void>(), minimize: vi.fn(),
+    loadURL: vi.fn((_url: string) => problem === "notice" ? pending.promise.then(() => undefined) : Promise.resolve()),
+    isDestroyed: () => false, isMinimized: () => true, restore: vi.fn(), show: vi.fn(), hide: vi.fn(), focus: vi.fn(),
     getNormalBounds: () => bounds, webContents: Object.assign(new EventEmitter(), {
-      executeJavaScriptInIsolatedWorld: vi.fn(async () => "data:image/png;base64,fixture"),
+      executeJavaScriptInIsolatedWorld: vi.fn(async () => problem === "decode" ? pending.promise : "data:image/png;base64,fixture"),
       setWindowOpenHandler: vi.fn(), session: { fetch, webRequest: { onSendHeaders } },
     }),
   });
@@ -63,23 +66,30 @@ async function shell(problem = "", root = folder()) {
         return tray;
       }
     },
-    Menu: { buildFromTemplate: (items: typeof menu) => menu.push(...items) },
+    Menu: { buildFromTemplate: (items: typeof menu) => {
+      if (items[0].label === "Open Relay") menu.push(...items);
+      return items;
+    } },
   }));
   const iconPath = join(process.cwd(), "src", "dashboard", "surfaces", "shell", "baton-app-icon.svg");
   vi.doMock("../../electron/backend-launch.js", () => ({ prepareWindowsHost: () => ({ start, iconPath, log: new PassThrough(), path: join(root, "backend.log") }) }));
   await import("../../electron/main.js");
-  await vi.waitFor(() => { expect(start).toHaveBeenCalledOnce(); });
+  await vi.waitFor(() => {
+    expect(start).toHaveBeenCalledOnce();
+    if (problem === "decode") expect(window.webContents.executeJavaScriptInIsolatedWorld).toHaveBeenCalledOnce();
+    if (problem === "" || problem === "unregistered" || problem === "destroyed") expect(tray.setContextMenu).toHaveBeenCalledOnce();
+  });
   const event = { preventDefault: vi.fn() };
   function ready() {
     child.stdout.write("dashboard BFF listening on 127.0.0.1:3938\n");
     child.emit("message", { type: "hrauto-dashboard-ready" });
     onSendHeaders.mock.calls[0][0]({ url: "http://127.0.0.1:3938", requestHeaders: { "X-Relay-Session": "fixture" } });
   }
-  return { app, child, start, kill, question, power, menu, tray, window, event, ready, fetch, BrowserWindow, icon, bounds };
+  return { pending, app, child, start, kill, question, power, menu, tray, window, event, ready, fetch, BrowserWindow, icon, bounds };
 }
 
 describe.skipIf(process.platform !== "win32")("Windows desktop", () => {
-  it("keeps the tray reachable through repeated closes and restores the same window while starting or hung", async () => {
+  it("minimizes through repeated closes and restores the same window while starting or hung", async () => {
     const { app, child, start, menu, tray, window, event, question, BrowserWindow, icon } = await shell();
     expect(menu.map(item => item.label)).toEqual(["Open Relay", "Quit Relay"]);
     expect(BrowserWindow).toHaveBeenCalledOnce();
@@ -91,7 +101,8 @@ describe.skipIf(process.platform !== "win32")("Windows desktop", () => {
     app.emit("second-instance");
     window.emit("unresponsive");
     app.emit("second-instance");
-    expect(window.hide).toHaveBeenCalledTimes(2);
+    expect(window.minimize).toHaveBeenCalledTimes(2);
+    expect(window.hide).not.toHaveBeenCalled();
     expect(event.preventDefault).toHaveBeenCalledTimes(2);
     expect(window.restore).toHaveBeenCalledTimes(4);
     expect(window.focus).toHaveBeenCalledTimes(4);
@@ -100,13 +111,48 @@ describe.skipIf(process.platform !== "win32")("Windows desktop", () => {
     expect(child.send).not.toHaveBeenCalled();
   });
 
-  it.each(["missing", "empty", "destroyed"])("uses ordinary Quit when the tray is %s", async problem => {
-    const { window, question, child, event } = await shell(problem);
-    question.mockResolvedValue({ response: 1 });
+  it.each(["missing", "empty", "destroyed", "unregistered"])("keeps idle and active runs reachable when the tray is %s", async problem => {
+    const { window, question, child, event, ready, fetch, app, tray } = await shell(problem);
+    if (problem === "unregistered") expect(tray.isDestroyed()).toBe(false);
+    ready();
+    fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ targets: [] }) });
     window.emit("close", event);
-    await vi.waitFor(() => { expect(question).toHaveBeenCalledOnce(); });
-    expect(event.preventDefault).toHaveBeenCalledOnce();
+    child.emit("message", { type: "relay-keep-awake", needed: true });
+    window.emit("close", event);
+    await Promise.resolve();
+    expect(event.preventDefault).toHaveBeenCalledTimes(2);
+    expect(window.minimize).toHaveBeenCalledTimes(2);
     expect(window.hide).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(question).not.toHaveBeenCalled();
+    expect(child.send).not.toHaveBeenCalled();
+    expect(app.exit).not.toHaveBeenCalled();
+  });
+
+  it.each(["notice", "decode"])("starts without waiting for the %s and ignores a late icon", async problem => {
+    vi.useFakeTimers();
+    const { window, pending, menu, child, event, app } = await shell(problem);
+    expect(window.webContents.executeJavaScriptInIsolatedWorld).toHaveBeenCalledTimes(problem === "decode" ? 1 : 0);
+    window.emit("close", event);
+    expect(window.minimize).toHaveBeenCalledOnce();
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(app.exit).not.toHaveBeenCalled();
+    expect(child.send).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5_000);
+    pending.resolve("data:image/png;base64,late");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(window.setIcon).not.toHaveBeenCalled();
+    expect(menu).toEqual([]);
+  });
+
+  it("keeps the window Quit action and respects cancellation without the tray", async () => {
+    const { window, child, ready, question } = await shell("missing");
+    ready();
+    question.mockResolvedValue({ response: 1 });
+    const file = window.setMenu.mock.calls[0][0][0];
+    expect(file.submenu[0].label).toBe("Quit Relay");
+    file.submenu[0].click();
+    await vi.waitFor(() => { expect(question).toHaveBeenCalledOnce(); });
     expect(child.send).not.toHaveBeenCalled();
   });
 

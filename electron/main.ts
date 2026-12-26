@@ -6,7 +6,6 @@ import { app, dialog, type BrowserWindow } from "electron";
 import { z } from "zod";
 import { DashboardFailedSchema, DashboardStopSchema, DashboardStoppedSchema } from "../src/models/runtime/dashboard-control.ts";
 import { currentGeneration, startPinned } from "../scripts/build/output-lock.ts";
-import { installWindowsTray, windowsFrame } from "./windows-tray.ts";
 import { forceStop, forceWindowsStop, reconcileBackendExit } from "./forced-stop.ts";
 import { confirmQuit, countActiveRuns, noticePage, openDashboardWindow } from "./dashboard-window.ts";
 
@@ -44,7 +43,7 @@ let trialBoot = updateStartup === "trial";
 let updater: InstanceType<NonNullable<typeof mac>["MacUpdater"]> | undefined;
 let window: BrowserWindow | undefined;
 let backend: ChildProcess | undefined;
-let desktop: ReturnType<typeof installWindowsTray> | undefined;
+let desktop: ReturnType<typeof import("./windows-tray.ts").installWindowsTray> | undefined;
 let job: ReturnType<NonNullable<typeof windowsBackend>["start"]> | undefined;
 let origin: string | undefined;
 let asking = false;
@@ -251,19 +250,20 @@ else if (updateStartup !== "failed") {
   app.on("before-quit", event => { if (backend !== undefined || updater !== undefined) { event.preventDefault(); void quit(); } });
   app.on("window-all-closed", () => { void quit(); });
   const opening = app.whenReady().then(async () => {
-    const frame = windowsBackend && windowsFrame();
+    const shell = windowsBackend && await import("./windows-tray.ts");
+    const frame = shell?.windowsFrame();
     window = openDashboardWindow({ frame, show: !trialBoot, origin: () => origin, onCredential: credential => {
       if (credential === sessionCredential) return;
       sessionCredential = credential;
       updater?.offer();
     } });
-    if (windowsBackend) desktop = installWindowsTray(window, windowsBackend.iconPath, quit, () => {
+    if (windowsBackend && shell) desktop = shell.installWindowsTray(window, windowsBackend.iconPath, quit, () => {
       if (backend) stopBackend(backend);
       else void quit();
     });
     else window.on("close", event => { if (backend !== undefined) { event.preventDefault(); void quit(); } });
     const starting = window.loadURL(noticePage("Relay is starting", "This takes a few seconds."));
-    if (desktop) await starting.then(desktop.initialize);
+    if (desktop) void desktop.initialize(starting);
     if (windows && exiting) return;
     startBackend().catch((error: unknown) => { showFailure(error instanceof Error ? error.message : String(error)); });
     if (mac !== undefined) {
