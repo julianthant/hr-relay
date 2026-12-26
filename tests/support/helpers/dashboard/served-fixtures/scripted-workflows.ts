@@ -1,3 +1,4 @@
+import { crmPdf } from "../../../fixtures/crm-pdf.js";
 import { createDeterministicI9Driver } from "../../../../../src/backend/systems/i9/driver/fake.js";
 import { createDeterministicCrmOnboardingDriver } from "../../../../../src/backend/systems/crm/driver/fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../../src/backend/systems/ucpath/driver/fake.js";
@@ -107,7 +108,7 @@ export const CRM_DOC_DOWNLOAD_SCRIPT: ScriptedWorkflow = {
     const crmFor = (eid: string) => createDeterministicCrmOnboardingDriver({
       record: { state: "absent", queriedEid: EidSchema.parse(eid), reason: "unused by this workflow" }, dates: ReadOnboardingDatesOutputSchema.parse({ emplId: EidSchema.parse(eid), state: "no-confident-record", employmentDate: null, oathDate: null, reason: "" }),
       documents: [{ identity: { recordId: "ONB-1", eid: EidSchema.parse(eid), workEmail: crmDocEmail(eid), personalEmail: null }, totalDocuments: 1,
-        documents: [{ index: 0, fileName: CRM_DOC_FILE_NAME, bytes: new TextEncoder().encode(`%PDF-1.7 synthetic ${eid}\nstartxref\n9\n%%EOF`) }] }] });
+        documents: [{ index: 0, fileName: CRM_DOC_FILE_NAME, bytes: crmPdf(`synthetic ${eid}`) }] }] });
     return { crm: () => {
       const crm = crmFor(world.run().subject);
       return { ...crm,

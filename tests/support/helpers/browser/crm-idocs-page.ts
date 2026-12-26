@@ -1,3 +1,4 @@
+import { crmPdf } from "../../fixtures/crm-pdf.js";
 import type { Frame } from "playwright";
 import { createCrmHireFixturePage } from "./crm-hire-page.js";
 
@@ -20,7 +21,7 @@ export async function createCrmIdocsFixturePage(options: {
       const record = { url, maxRedirects: config.maxRedirects, disposed: false }; requests.push(record);
       return { status: () => options.status ?? 200, ok: () => options.status === undefined || options.status >= 200 && options.status < 300,
         url: () => options.redirect === undefined ? url : options.redirect,
-        body: async () => Buffer.from(requests.length === 2 && options.secondBody !== undefined ? options.secondBody : options.body ?? "%PDF-1.7 fixture document\nstartxref\n9\n%%EOF"),
+        body: async () => Buffer.from(requests.length === 2 && options.secondBody !== undefined ? options.secondBody : options.body ?? crmPdf("fixture document").toString("ascii")),
         headers: () => ({ "content-type": "application/pdf" }), async dispose() { record.disposed = true; } };
     } } }),
   });

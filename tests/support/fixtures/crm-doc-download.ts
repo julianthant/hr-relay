@@ -1,3 +1,4 @@
+import { crmPdf } from "./crm-pdf.js";
 import { projectStartRows, projectStartSteps, startRowWire, startStepWireControl } from "../../../src/backend/runs/start/step-selection.js";
 import { restoreRerunDraft } from "../../../src/dashboard/surfaces/run-start/run-launch-draft-restore.js";
 import { selectedStepKeys } from "../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js";
@@ -134,7 +135,7 @@ export async function assertCrmArchive(value: unknown, directory: string, runId:
     const document = zip.file(name);
     assert.ok(document);
     const bytes = await document.async("nodebuffer");
-    assert.deepEqual(bytes, Buffer.from(`%PDF-1.7 worksheet person ${String(index + 1)}\nstartxref\n9\n%%EOF`));
+    assert.deepEqual(bytes, crmPdf(`worksheet person ${String(index + 1)}`));
   }
   const otherWorksheet = splitBlank ? "July 6" : "August 2";
   assert.equal(existsSync(join(directory, runId, otherWorksheet, `${otherWorksheet}.zip`)), false);

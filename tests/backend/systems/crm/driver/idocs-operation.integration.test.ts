@@ -1,3 +1,4 @@
+import { crmPdf } from "../../../../support/fixtures/crm-pdf.js";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { it, vi } from "vitest";
@@ -29,7 +30,7 @@ it.each([
         await route.abort();
       }
     });
-    const pdf = Buffer.from("%PDF-1.7 fixture document\nstartxref\n9\n%%EOF");
+    const pdf = crmPdf("fixture document");
     const dispose = vi.fn(async () => undefined);
     const unexpected = (): never => { throw new Error("Unexpected iDocs fixture response method"); };
     const download = vi.spyOn(page.context().request, "get").mockImplementation(async target => {

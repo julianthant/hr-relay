@@ -225,3 +225,34 @@ for (const target of ["directory", "stage"] as const) it.skipIf(process.platform
     assert.equal(existsSync(f.path), false); assert.equal(f.prepared(), undefined);
   } finally { restore(); f.close(); }
 });
+
+it("refuses a linked CRM run folder before staging or publishing outside the configured root", async () => {
+  const f = await collectionFixture();
+  try {
+    const row = { ...f.request.row, projectionId: "crm-run-archives" };
+    const outside = join(f.root, "outside");
+    mkdirSync(outside);
+    symlinkSync(outside, join(f.directory, row.sourceRunId), "junction");
+    await assert.rejects(f.sink.project({ ...f.request, row, lockPath: await f.sink.writerLockPath(row) }), /directory-custody-changed/u);
+    assert.deepEqual(readdirSync(outside), []);
+    assert.deepEqual(readdirSync(f.directory), [row.sourceRunId]);
+    assert.equal(f.prepared(), undefined);
+  } finally { f.close(); }
+});
+
+it.each(["prepare", "published"] as const)("removes CRM stages after a %s failure without unlinking a published ZIP", async point => {
+  const f = await collectionFixture(observed => {
+    if (observed === point) throw new Error("interrupted");
+  });
+  try {
+    const row = { ...f.request.row, projectionId: "crm-run-archives" };
+    const request = { ...f.request, row, lockPath: await f.sink.writerLockPath(row) };
+    if (point === "prepare") request.prepare = () => { throw new Error("interrupted"); };
+    await assert.rejects(f.sink.project(request), /interrupted/u);
+    assert.deepEqual(readdirSync(f.directory).filter(name => name.endsWith(".tmp")), []);
+    const first = join(f.directory, row.sourceRunId, "July 6", "July 6.zip");
+    assert.equal(existsSync(first), point === "published");
+    if (point === "published") assert.deepEqual(readFileSync(first), f.bytes);
+    assert.equal(existsSync(join(f.directory, row.sourceRunId, "August 2", "August 2.zip")), false);
+  } finally { f.close(); }
+});

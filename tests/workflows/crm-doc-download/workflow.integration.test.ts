@@ -1,3 +1,4 @@
+import { crmPdf } from "../../support/fixtures/crm-pdf.js";
 import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { buffer } from "node:stream/consumers";
 import { ARTIFACT_COLLECTION_MEDIA_TYPE } from "../../../src/models/artifacts/artifacts.js";
@@ -134,7 +135,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       const driver = createDeterministicCrmOnboardingDriver({ record: CrmReadOnboardingRecord.example, dates: CrmReadOnboardingDates.example,
         documents: CRM_DOCUMENT_RECORDS_FIXTURE.records.map((person, index) => mode === "empty" ? { identity: person.identity, totalDocuments: 0, documents: [] }
           : ({ identity: person.identity, totalDocuments: 1,
-          documents: [{ index: 0, fileName: "Signed Offer Letter.pdf", bytes: Buffer.from(`%PDF-1.7 worksheet person ${String(index + 1)}\nstartxref\n9\n%%EOF`) }] })),
+          documents: [{ index: 0, fileName: "Signed Offer Letter.pdf", bytes: crmPdf(`worksheet person ${String(index + 1)}`) }] })),
       });
       return { ...driver, async findDocumentRecord(request: Parameters<typeof driver.findDocumentRecord>[0]) {
         assert.notEqual(mode, "manual-search", "manual records must replace the browser search");
@@ -334,7 +335,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
         const pdf = `${folder}/Signed Offer Letter.pdf`;
         assert.deepEqual(Object.keys(zip.files), [pdf]);
         const document = zip.file(pdf); assert.ok(document);
-        assert.deepEqual(await document.async("nodebuffer"), Buffer.from(`%PDF-1.7 worksheet person ${index === 0 ? "1" : "2"}\nstartxref\n9\n%%EOF`));
+        assert.deepEqual(await document.async("nodebuffer"), crmPdf(`worksheet person ${index === 0 ? "1" : "2"}`));
       }
       assert.equal(f.db.authority.generatedArtifacts.get(`sink:documents-file-${runId}`)?.state, "ready");
       assert.equal(downloads, 2);
@@ -526,7 +527,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
           const original = readFileSync(path);
           const zip = await JSZip.loadAsync(original);
           assert.deepEqual(Object.keys(zip.files), ["Fixture, Legal EID/Signed Offer Letter.pdf"]);
-          assert.deepEqual(await zip.file("Fixture, Legal EID/Signed Offer Letter.pdf")?.async("nodebuffer"), Buffer.from("%PDF-1.7 worksheet person 1\nstartxref\n9\n%%EOF"));
+          assert.deepEqual(await zip.file("Fixture, Legal EID/Signed Offer Letter.pdf")?.async("nodebuffer"), crmPdf("worksheet person 1"));
           assert.equal(draft.snapshot.typed, undefined);
           assert.equal(draft.snapshot.failedDownloads, 1);
           const people = crmRerunText(descriptor, draft.snapshot, libraryId);
@@ -539,7 +540,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
           assert.equal(downloads, 3);
           const successor = await JSZip.loadAsync(readFileSync(join(f.snapshot.config.paths.onboardingDocsDir, runId, "July 6", "July 6.zip")));
           assert.deepEqual(Object.keys(successor.files), ["Fixture, Second EID/Signed Offer Letter.pdf"]);
-          assert.deepEqual(await successor.file("Fixture, Second EID/Signed Offer Letter.pdf")?.async("nodebuffer"), Buffer.from("%PDF-1.7 worksheet person 2\nstartxref\n9\n%%EOF"));
+          assert.deepEqual(await successor.file("Fixture, Second EID/Signed Offer Letter.pdf")?.async("nodebuffer"), crmPdf("worksheet person 2"));
           assert.deepEqual(readFileSync(path), original);
         }
         assert.deepEqual(f.db.authority.writeIntents.countDryRunEvidenceByRun(runId), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });

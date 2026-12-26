@@ -1,3 +1,4 @@
+import { crmPdf, damagedCrmPdf } from "../../../../support/fixtures/crm-pdf.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { it } from "vitest";
@@ -21,7 +22,7 @@ const located = CrmLocatedPersonSchema.parse({ subject: { kind: "email", value: 
   recordId: "fixture-record", eid: null, workEmail: "fixture@example.test", personalEmail: null,
 } });
 const idocs = CrmIdocsBytesSchema.parse({ identity: located.identity, totalDocuments: 1,
-  documents: [{ index: 0, fileName: "Signed Offer Letter.pdf", bytes: new TextEncoder().encode("%PDF-1.7 fixture\nstartxref\n9\n%%EOF") }] });
+  documents: [{ index: 0, fileName: "Signed Offer Letter.pdf", bytes: crmPdf("fixture") }] });
 
 function fixture() {
   const records: DataPoint[] = [], causes: unknown[] = [], controller = new AbortController(); let puts = 0;
@@ -77,11 +78,35 @@ it("refuses completion if cancellation arrives while the driver returns a record
   assert.deepEqual(f.records, []); assert.equal(f.puts(), 0);
 });
 
-it("refuses an incorrect discovered identity before recording any task output", async () => {
+it.each(["identity", "search"] as const)("retains every %s problem when no search succeeds", async problem => {
   const f = fixture();
-  f.ctx.driver = { ...f.ctx.driver, findDocumentRecord: async () => ({ ...located.identity, workEmail: "other@example.test" }) };
-  await assert.rejects(searchDocumentRecordsTask.impl.run({ input: { subjects: [located.subject] }, ctx: f.recordCtx() }), error => error instanceof TaskRefusal && error.code === "CRM_DOCUMENT_SOURCE_UNAVAILABLE");
-  assert.deepEqual(f.records, []); assert.equal(f.puts(), 0);
+  const subjects = problem === "identity" ? [located.subject] : [located.subject, { kind: "email" as const, value: "other@example.test" }];
+  f.ctx.driver = { ...f.ctx.driver, findDocumentRecord: async () => {
+    if (problem === "search") throw new Error("private search failure");
+    return { ...located.identity, workEmail: "other@example.test" };
+  } };
+  const output = await searchDocumentRecordsTask.impl.run({ input: { subjects }, ctx: f.recordCtx() });
+  assert.deepEqual(output, { records: [], problems: subjects.map(subject => ({ subject, problem })) });
+  assert.deepEqual(f.records.map(point => point.field), ["records", "problems"]);
+  assert.throws(() => crmDocumentReferenceKeys(output), /CRM document records could not be verified/u);
+  assert.equal(f.puts(), 0);
+});
+
+it("stops searching immediately on confirmed session loss", async () => {
+  const f = fixture();
+  f.ctx.driver = { ...f.ctx.driver, findDocumentRecord: async () => { throw new CrmSessionLost(); } };
+  await assert.rejects(searchDocumentRecordsTask.impl.run({ input: { subjects: [located.subject] }, ctx: f.recordCtx() }),
+    error => error instanceof TaskRefusal && error.code === "CRM_DOCUMENT_SOURCE_UNAVAILABLE");
+  assert.deepEqual(f.records, []);
+});
+
+it("rejects a damaged second page tree with an intact trailer before retaining either file", async () => {
+  const f = fixture();
+  f.ctx.driver = { ...f.ctx.driver, readIdocs: async () => ({ ...idocs, totalDocuments: 9,
+    documents: [...idocs.documents, { index: 2, fileName: "Second.pdf", bytes: damagedCrmPdf() }] }) };
+  const result = await readIdocsTask.impl.run({ input: { records: [located] }, ctx: f.ctx });
+  assert.deepEqual(result.people, [{ ...located, problem: "pdf", documents: [] }]);
+  assert.equal(f.puts(), 0);
 });
 
 it.each(["identity", "selection", "bytes"] as const)("refuses inconsistent downloaded %s without recording a successful result", async kind => {
