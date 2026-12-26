@@ -62,7 +62,7 @@ function typeInto(node: HTMLTextAreaElement | HTMLSelectElement | HTMLInputEleme
 }
 
 const typedInput = (): HTMLTextAreaElement => {
-  const box = document.body.querySelector("textarea");
+  const box = document.body.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea');
   if (box === null) throw new Error("the Run Modal drew no typed-input box");
   return box;
 };

@@ -31,13 +31,14 @@ describe("the logs of a separations dry run", () => {
     relay.ucpath.startWithNoTransactions();
     await relay.show();
     await relay.press(() => document, /^Start run: Separations$/u);
-    await relay.waitFor(() => document.querySelector('[role="dialog"] textarea'), "the Kuali ID field");
+    const kualiId = await relay.waitFor(() => document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea'), "the Kuali ID field");
     const dialog = dialogControls(async () => assert.fail("the dashboard owns the dialog"));
     await dialog.type(COMPOSITION_DOCUMENT);
-    await dialog.press("Next");
+    assert.equal(kualiId.value, COMPOSITION_DOCUMENT);
+    await relay.press(() => document.querySelector('[role="dialog"]'), /^Next$/u);
     await dialog.press("Dry run");
     await dialog.press("Customize steps");
-    await dialog.press("Next");
+    await relay.press(() => document.querySelector('[role="dialog"]'), /^Next$/u);
     await dialog.press("Verify employee identity");
     await dialog.press("Read timecard");
     const manual = (step: string) => () => [...document.querySelectorAll("fieldset")]
