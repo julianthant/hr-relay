@@ -4,6 +4,7 @@ import fs, { linkSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFile
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { it, vi } from "vitest";
+import { dashboardStopCauses } from "../../../../src/backend/app/bootstrap/process-crash.js";
 import { composeProfileClosureInventory } from "../../../../src/backend/app/composition/profile-credential-inventory.js";
 import { composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { createContentAddressedArtifactWriter, decodeStoredArtifact } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
@@ -121,6 +122,47 @@ it.each(["hard-linked", "logout"])("keeps the strict boot log check for %s", asy
     if (scenario === "logout") await assert.rejects(inventory.prepare(), { code: "ENOENT" });
     else await assert.rejects(inventory.prepareShutdown(), /profile-inventory-path-unsafe/u);
     assert.equal(spy.mock.calls.filter(([name]) => name === directory).length, 1);
+  } finally {
+    spy.mockRestore();
+    syncBuiltinESMExports();
+    await context.account.close();
+    context.database.close();
+    await f.close();
+  }
+});
+
+it.skipIf(process.platform === "win32").each([
+  ["artifacts", "link-count", "evidence"],
+  ["credentials", "owner", "credential"],
+  ["backups", "mode", "database"],
+  ["browsers", "type", "browser"],
+  ["logs", "symlink", "other"],
+])("reports the %s refusal for %s without the entry name", async (folder, check, kind) => {
+  const { f, context, inventory } = await shutdownFixture();
+  const directory = join(f.stateRoot, folder);
+  const path = join(directory, "invented-private-entry.bin");
+  const stat = fs.lstatSync;
+  const spy = vi.spyOn(fs, "lstatSync").mockImplementation((target, options) => {
+    const info = stat(target, options);
+    if (target !== path || info === undefined) return info;
+    if (check === "link-count") info.nlink = 2;
+    if (check === "owner") info.uid = Number(info.uid) + 1;
+    if (check === "mode") info.mode = 0o100666;
+    if (check === "type") info.isFile = () => false;
+    if (check === "symlink") info.isSymbolicLink = () => true;
+    return info;
+  });
+  try {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    writeFileSync(path, "synthetic", { flag: "wx", mode: 0o600 });
+    syncBuiltinESMExports();
+    await assert.rejects(inventory.prepareShutdown(), (error: unknown) => {
+      const causes = dashboardStopCauses(error);
+      assert.deepEqual(causes[0], { name: "ProfileInventoryRefused", code: "INTERNAL_FAILURE", origin: `unsafe-${check}-${kind}` });
+      assert.ok(!JSON.stringify(causes).includes(f.stateRoot));
+      assert.doesNotMatch(JSON.stringify(causes), /invented-private-entry/u);
+      return true;
+    });
   } finally {
     spy.mockRestore();
     syncBuiltinESMExports();
