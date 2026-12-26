@@ -9,7 +9,7 @@ const priority = () => [...document.body.querySelectorAll<HTMLInputElement>('[ro
 afterEach(h.cleanup);
 
 describe("Start run wording and defaults match the approved mock", () => {
-  it("heads the Steps stage \"Steps\" with the mock's count and description, and names no node rule", async () => {
+  it("heads the Steps stage \"Steps\" with the mock's count alone, and names no node rule", async () => {
     const dialog = await h.openDialog(h.stubClient({}));
     await dialog.type(h.TYPED);
     await dialog.press("Next");
@@ -18,7 +18,7 @@ describe("Start run wording and defaults match the approved mock", () => {
     assert.equal(dialog.stage(), "Steps");
     const text = dialog.text();
     assert.match(text, /Steps\d+ of \d+ included/u);
-    assert.match(text, /Turn off steps done by hand\./u);
+    assert.doesNotMatch(text, /Turn off steps done by hand|Status is from the earlier run/u);
     assert.doesNotMatch(text, /Workflow steps|\d+ \/ \d+ included|requires every node|UCPATH/u);
   });
 

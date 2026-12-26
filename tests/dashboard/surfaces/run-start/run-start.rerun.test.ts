@@ -257,6 +257,8 @@ describe("a one-click rerun", () => {
     const { dialog, plans } = await openOneClick({}, extra);
     await settleLong();
     assert.equal(dialog.stage(), "Steps");
+    assert.doesNotMatch(dialog.text(), /Status is from the earlier run/u);
+    assert.equal(document.querySelector('[data-status="completed"]')?.textContent, "Done");
     assert.deepEqual(plans, []);
   });
 });
@@ -273,7 +275,7 @@ describe("what a rerun keeps of its source", () => {
     assert.ok(descriptor?.surfaces.inputRun);
     const { dialog, plans } = await openOneClick({}, { source: dry, workflow: { ...typed, inputRun: { state: "present", surface: { ...descriptor.surfaces.inputRun, supportsDryRun: false } } } });
     await settleLong();
-    assert.match(dialog.text(), /No dry run here; use Start run\./u);
+    assert.match(dialog.text(), /Dry run is unavailable, use Start run for a live run/u);
     assert.equal(dialog.disabled("Start run"), true);
     assert.deepEqual(plans, []);
   });
