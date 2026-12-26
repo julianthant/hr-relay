@@ -20,23 +20,51 @@ function requireProof(value: unknown): asserts value {
 
 const processScript = String.raw`
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+$stage = 10
+trap { exit $stage }
 $root = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))
-if (!$root) { exit 2 }
+if (!$root) { exit 11 }
+$stage = 12
 $drive = $root.Substring(0, 2)
 $disk = @(Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$drive'")
-if ($disk.Count -ne 1 -or $disk[0].DriveType -ne 3 -or $disk[0].ProviderName) { exit 2 }
+if ($disk.Count -ne 1) { exit 13 }
+if ($disk[0].DriveType -ne 3) { exit 14 }
+if ($disk[0].ProviderName) { exit 15 }
+$stage = 19
+$session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+if ($null -eq $session) { exit 19 }
+$stage = 30
+$user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+if (!$user) { exit 30 }
 $seen = $false
+$stage = 16
 foreach ($p in (Get-CimInstance Win32_Process -Property ProcessId,CommandLine,Name,SessionId)) {
+  if (!$p.Name) { exit 17 }
+  if ($null -eq $p.ProcessId -or $null -eq $p.SessionId) { exit 18 }
   if ($p.ProcessId -eq $PID) { $seen = $true }
-  if (!$p.Name) { exit 2 }
-  if (!$p.CommandLine -and $p.ProcessId -gt 4 -and $p.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId) {
-    $owner = Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid
-    if ($owner.ReturnValue -eq 0 -and (!$owner.Sid -or $owner.Sid -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)) { exit 2 }
-    if ($owner.ReturnValue -notin 0,2,3) { exit 2 }
+  if (!$p.CommandLine -and $p.ProcessId -gt 4 -and $p.SessionId -eq $session) {
+    $refusal = 0
+    try {
+      $owner = Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid
+      if ($owner.ReturnValue -notin 0,2,3) { $refusal = 21 }
+      elseif ($owner.ReturnValue -eq 0 -and !$owner.Sid) { $refusal = 22 }
+      elseif ($owner.ReturnValue -eq 0 -and $owner.Sid -eq $user) { $refusal = 23 }
+    } catch {
+      $refusal = 20
+    }
+    if ($refusal) {
+      $stage = 24
+      $fresh = @(Get-CimInstance Win32_Process -Property ProcessId -Filter "ProcessId=$PID OR ProcessId=$($p.ProcessId)")
+      if ($fresh.ProcessId -contains $p.ProcessId) { exit $refusal }
+      if ($fresh.Count -ne 1 -or $fresh[0].ProcessId -ne $PID) { exit 25 }
+    }
   }
-  if ($p.CommandLine -and $p.CommandLine.Replace('/', '\').IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0) { exit 1 }
+  $stage = 26
+  if ($p.CommandLine -and $p.CommandLine.Replace('/', '\').IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0) { exit 27 }
 }
-if (!$seen) { exit 2 }
+if (!$seen) { exit 28 }
+$stage = 29
 [Console]::Write("clear")
 `;
 
@@ -46,7 +74,7 @@ function checkCommands(root: string): void {
       input: Buffer.from(root).toString("base64"), encoding: "utf8", timeout: 10_000, windowsHide: true,
     });
   requireProof(result.error === undefined && result.signal === null && result.stderr === "");
-  if (result.status === 1 && result.stdout === "") throw new CustodyError("command");
+  if (result.status === 27 && result.stdout === "") throw new CustodyError("command");
   requireProof(result.status === 0 && result.stdout === "clear");
 }
 

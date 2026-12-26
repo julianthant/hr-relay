@@ -159,7 +159,7 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
       [16, "list processes"], [17, "process name"], [18, "process identity"], [19, "read session"],
       [20, "owner lookup threw"], [21, "owner result"], [22, "missing SID"], [23, "own command unavailable"],
       [24, "refresh processes"], [25, "refresh incomplete"], [26, "compare command"], [27, "command match"],
-      [28, "query process missing"], [29, "write result"],
+      [28, "query process missing"], [29, "write result"], [30, "read user SID"],
     ]);
     try {
       run(() => undefined);
@@ -399,12 +399,12 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     assert.throws(() => run(() => assert.fail()), /windows-root-changed/u);
   });
 
-  it("refuses incomplete process output without disclosing the root", async () => {
+  it.each([0, 1])("refuses incomplete process output without disclosing the root at exit %i", async status => {
     await using resources = new AsyncDisposableStack();
     const { file, run, lifetime } = await setup(resources);
     const calls = vi.spyOn(profileProcessQuery, "spawnSync");
     resources.defer(() => calls.mockRestore());
-    calls.mockReturnValueOnce({ pid: 1, output: [], status: 0, signal: null, stdout: file, stderr: "" });
+    calls.mockReturnValueOnce({ pid: 1, output: [], status, signal: null, stdout: status === 0 ? file : "", stderr: "" });
     assert.throws(() => run(() => assert.fail()), { message: "windows-root-unproved" });
     lifetime.assertRuntimeAvailable();
   });
