@@ -15,7 +15,8 @@ export type RunDialogState = Readonly<{
   stage: RunStartStage;
   source: LaunchSource;
   shown?: Planned;
-  problem?: string | { activeEntry: number };
+  problem?: string | { activeEntry: number } | { checks: true };
+  checksRevision?: number;
   warningsFor?: string;
   prepared?: LaunchFinalCommand;
   sent?: readonly SentStart[];
@@ -80,7 +81,7 @@ export type RunDialogEvent =
   | { type: "go-to"; stage: RunStartStage; path?: readonly RunStartStage[] }
   | { type: "continue"; gates: LaunchGates }
   | { type: "plan-settled"; request: number; plan: StartPlanResponse; planRequest: StartPlanRequest }
-  | { type: "plan-failed"; request: number; message: string }
+  | { type: "plan-failed"; request: number; message: string; code?: string | undefined }
   | { type: "warnings-settled"; request: number; warning: RerunWarningWire }
   | { type: "warnings-failed"; request: number; message: string }
   | { type: "start"; gates: LaunchGates; authority: AuthorityCheck; planRequest: () => StartPlanRequest;

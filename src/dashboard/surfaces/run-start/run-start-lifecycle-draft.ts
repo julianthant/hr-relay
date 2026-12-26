@@ -175,7 +175,8 @@ export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, reru
   const launchStages = useStageReconcile(isRerun, customizeSteps, setCurrentStage);
   const form = {
     ...base, ...service, ...selection, ...useLaunchSteps(base, typedValues, chosenStepKeys ?? defaultStepKeys),
-    savedRows: useRunStartWorkbookRows(base, open, actorId), dryRun: input.supportsDryRun && draft.dryRunRequested, captureBrowserScreenshots: true,
+    savedRows: useRunStartWorkbookRows(base, open, actorId), dryRun: workflow?.liveHold !== undefined || input.supportsDryRun && draft.dryRunRequested,
+    captureBrowserScreenshots: true,
     workflows, routed, pickerQuery, setPickerQuery, pdfInput, toast, setWorkflowId, currentStage, setCurrentStage, setCustomizeSteps,
     typedValues, defaultStepKeys, launchStages,
   };

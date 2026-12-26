@@ -1,3 +1,4 @@
+import { inquiryHold } from "../start/preflight-scope.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { descriptorRuntimeNodes, workflowDryRunSupport } from "../../../workflow-kit/workflow.js";
 import type { Clock } from "../../../rules/time/clock.js";
@@ -28,6 +29,7 @@ export interface BootstrapQueryDeps {
   readonly actorLabel: () => string;
   readonly clock: Clock;
 
+  readonly inquiryReceipt?: Parameters<typeof inquiryHold>[2];
   readonly modules: readonly BootstrapModuleView[];
   readonly descriptorSetHash: Fingerprint;
   readonly settingsSchemaHash: Fingerprint;
@@ -117,6 +119,7 @@ function bootstrapWorkflows(deps: BootstrapQueryDeps, workbookCompatibility: Wor
     role,
 
     start: {
+      liveHold: inquiryHold(descriptor, false, deps.inquiryReceipt),
       readiness: projectWorkflowStartReadiness(descriptor, workbookCompatibility),
       ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
       enqueue: descriptor.enqueue,

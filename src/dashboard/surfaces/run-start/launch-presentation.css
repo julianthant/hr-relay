@@ -30,7 +30,13 @@ div.launch-dialog[data-size="lg"][data-band] > footer { @apply items-start borde
 .launch-dialog > footer > span { @apply flex h-8 items-center; }
 .launch-dialog > footer > span:first-child { @apply whitespace-normal; }
 .launch-dialog > footer > span:first-child,
-.launch-dialog > footer > span:first-child span:not(.text-ui-danger) { @apply font-ui text-[12px] leading-4 text-ui-muted; }
+.launch-dialog > footer > span:first-child > span:not(.text-ui-danger) { @apply font-ui text-[12px] leading-4 text-ui-muted; }
+
+.launch-dialog > footer > span:first-child:has([data-notice]) { @apply h-10 -mt-1 overflow-visible; }
+.launch-dialog footer [data-notice] { @apply w-full px-2 py-0 leading-4; }
+.launch-dialog footer [data-notice] > div { @apply min-h-8 items-center; }
+.launch-dialog footer [data-notice] > div > div:nth-child(2) { @apply max-h-9 overflow-y-auto; }
+.launch-dialog footer [id]:has(> [data-notice]) { @apply w-full; }
 
 .launch-design .launch-stagebar {
   @apply flex h-12 shrink-0 items-center gap-1 border-b border-ui-stroke px-3;
@@ -51,7 +57,6 @@ div.launch-dialog[data-size="lg"][data-band] > footer { @apply items-start borde
 .launch-dialog .launch-section-head > div { @apply flex items-baseline justify-between gap-3; }
 .launch-dialog .launch-section-head :is(h3, h4) { @apply m-0 text-[14px] font-medium leading-5 text-ui-primary; }
 .launch-dialog .launch-section-head > div > span { @apply text-[13px] text-ui-muted; }
-.launch-dialog .launch-content > section { @apply gap-1; }
 .launch-dialog .launch-form-sections { gap: var(--ds-space-body-section-gap); }
 .launch-dialog .launch-content .ds-body-scope { max-width: none; flex-shrink: 0; }
 .launch-dialog .launch-content > * { flex-shrink: 0; }
@@ -79,3 +84,17 @@ div.launch-dialog[data-size="lg"][data-band] > footer { @apply items-start borde
 .launch-dialog .launch-picker .workflow-rail button { @apply h-8 rounded-lg pl-[30px] font-normal; }
 
 .required-capture-row { display: flex; align-items: center; justify-content: space-between; gap: var(--ds-space-loose); padding: var(--ds-space-cozy) var(--ds-space-loose); }
+
+@media (max-width: 680px) {
+  .launch-dialog:not(.launch-rerun) { grid-template-columns: 9rem minmax(0, 1fr); }
+  .launch-dialog .launch-picker { @apply w-full; }
+  .launch-dialog .launch-picker .workflow-rail button { @apply pl-2; }
+  .launch-dialog .ds-run-row > div:has(.ds-segment, [data-run-choice]) > div:last-child > div { width: auto; }
+  .launch-dialog .ds-run-row > div:has([name^="Browser mode-"], [data-run-choice="Browser mode"]) > div:last-child > div { width: 8.5rem; }
+  .launch-dialog .ds-run-row > div:has(.ds-segment, [data-run-choice]) { @apply flex-wrap gap-1; }
+  .launch-dialog .ds-run-row [data-segment] > span { @apply px-2; }
+  .launch-dialog .launch-form-sections [role="region"] > div:has(> button, > div > button) { @apply flex-wrap gap-1; }
+  .launch-dialog .ds-run-row { overflow-wrap: anywhere; }
+  .launch-dialog footer [data-notice] { @apply text-[12px]; }
+  .launch-dialog .launch-content { @apply px-3; }
+}
