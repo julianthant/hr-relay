@@ -38,7 +38,8 @@ function storedRows(path: string) {
     return database.prepare(sql).all(...values);
   };
   return {
-    reviews: () => read("SELECT DISTINCT run_id FROM ocr_review_revisions").map(row => String(row.run_id)),
+    parkedReview: (parent: string) => read(`SELECT r.id FROM runs r WHERE r.parent_id = ? AND r.state = 'parked-gate'
+      AND EXISTS (SELECT 1 FROM ocr_review_revisions v WHERE v.run_id = r.id)`, parent).map(row => String(row.id))[0],
     contacts: () => read(`SELECT i.id, i.run_id, i.status, count(a.id) AS attempts FROM write_intents i
       LEFT JOIN write_attempts a ON a.intent_id=i.id WHERE json_extract(i.payload_json,'$.taskId')='ucpath/save-emergency-contact'
       GROUP BY i.id ORDER BY i.rowid`).map(row => ({ id: String(row.id), runId: String(row.run_id), status: String(row.status), attempts: Number(row.attempts) })),

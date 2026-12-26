@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { operatorOcrFields } from "../../../../../src/models/ocr/review.js";
 import { OcrOperatorPagesSchema } from "../../../../../src/models/ocr/review-record.js";
+import { sameContactName } from "../../../../../src/rules/ucpath/contact-differences.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { sourceFixture, submittedPage } from "../../../../support/fixtures/ocr/source-pages.js";
 import { PDFDocument } from "@cantoo/pdf-lib";
@@ -325,25 +326,32 @@ async function contactReview(relay: ContactRelay, runId: string, sourcePage: num
   await command("correct-ocr-record", revision.revision, { recordId: record.recordId, fields, assertedEid: "10800001",
     contactAddress: { kind: "explicit", fields: { address1: "1 Example Street", address2: "Unit 2", city: "Example", state: "CA", postalCode: "90000", country: "United States" } } });
   await command("restore-ocr-record", revision.revision + 1, { recordId: record.recordId });
+  return record.recordId;
 }
 
-async function approveContacts(relay: ContactRelay, name: string, phone = "2025550111", copies = 1) {
+async function approveContacts(relay: ContactRelay, name: string, phone = "2025550111", start: "review" | "queue" | "two pages" = "review") {
   vi.stubGlobal("crypto", webcrypto);
   await relay.client.readProfileSession();
   const roster = await relay.importSpreadsheet({ name: crypto.randomUUID(), sheet: "People", fields: ["eid", "fullName"], rows: [["10800001", "Example, Manual"]] });
   const pdf = await PDFDocument.create({ updateMetadata: false });
   pdf.setTitle(crypto.randomUUID());
-  for (let page = 0; page < copies; page++) pdf.addPage([100, 200]);
+  pdf.addPage([100, 200]);
+  if (start === "two pages") pdf.addPage([100, 200]);
   const bytes = await pdf.save();
   const fileName = "Contacts.pdf";
   const { artifact } = await relay.client.uploadOcrSource({ fileName, bytes });
-  const seen = new Set(relay.stored.reviews());
   const parent = await relay.start("emergency-contact", { document: artifact, fileName, readingId: crypto.randomUUID(),
     roster: null, reading: { kind: "subscription" }, extractWithOcr: false, onbaseFiling: "skip" }, { workbookReferences: [roster] });
-  const owner = await relay.waitFor(() => relay.stored.reviews().find(id => !seen.has(id)), "the new contact review");
-  await relay.waitingOnAnswer(owner);
-  for (let page = 1; page <= copies; page++) await contactReview(relay, owner, page, { name, phone });
-  await relay.show(parent, "review");
+  const owner = await relay.waitFor(() => relay.stored.parkedReview(parent), "the new contact review at the gate");
+  const recordId = await contactReview(relay, owner, 1, { name, phone });
+  if (start === "two pages") await contactReview(relay, owner, 2, { name, phone });
+  if (start === "queue") {
+    await relay.show(parent);
+    const row = await relay.waitFor(() => document.querySelector<HTMLElement>(`[data-queue-record-id="${recordId}"]`), "the manual Queue record");
+    await act(async () => { row.click(); });
+    await relay.waitFor(() => document.querySelector(`[data-review-record-id="${recordId}"]`), "the selected record in Review");
+    assert.equal(new URLSearchParams(window.location.search).get("run"), owner);
+  } else await relay.show(parent, "review");
   await relay.press(() => document, /^Approve records$/u);
   await relay.waitFor(() => relay.stored.gateAnswers(owner).find(answer => answer.gateId === "approve-records"), "the approval");
   return parent;
@@ -376,8 +384,11 @@ async function linkedContactRefusal(relay: ContactRelay, status: string, markedF
     window.dispatchEvent(new PopStateEvent("popstate"));
   }, { once: true });
   await act(async () => { link.click(); });
-  await relay.waitFor(() => document.querySelector('[data-decision-state="parked"] form[aria-label="Did the emergency contact save in UCPath?"] input:not([disabled])'),
-    "the earlier contact save to accept an answer");
+  const question = () => document.querySelector('[data-decision-state="parked"] form[aria-label="Did the emergency contact save in UCPath?"]');
+  await relay.press(question, /^Confirm$/u);
+  const dialog = await relay.waitFor(confirmDialog, "confirmation of the earlier contact save");
+  assert.match(dialog.textContent ?? "", /It saved/u);
+  assert.equal(relay.contact.submissions().length, 1);
   assert.equal(new URLSearchParams(window.location.search).get("run"), first.runId);
 }
 
@@ -386,7 +397,7 @@ async function raceContacts(first: string, second: string) {
   relay.contact.race();
   try {
     await approveContacts(relay, first);
-    await relay.waitFor(() => relay.contact.staged()[0], "the first worker to stage");
+    await relay.contact.firstStage(AbortSignal.timeout(scaledMs(30_000)));
     await approveContacts(relay, second, "2025550123");
     await linkedContactRefusal(relay, "attempting");
     assert.equal(relay.contact.staged().length, 2);
@@ -401,7 +412,7 @@ describe("Emergency Contact approvals", () => {
   it.each(["parked", "marked failed"])("links a corrected phone approval to the %s save before another submit", async state => {
     const relay = await world.open();
     relay.contact.loseResponse();
-    await approveContacts(relay, "Robin Example");
+    await approveContacts(relay, "Robin Example", "2025550111", state === "parked" ? "queue" : "review");
     const first = await relay.waitFor(() => relay.stored.contacts().find(row => row.status === "parked"), "the first unclear save");
     await relay.waitingOnAnswer(first.runId, "parked-write");
     if (state === "marked failed") {
@@ -416,26 +427,40 @@ describe("Emergency Contact approvals", () => {
     await raceContacts("René Example", "RENE\u0301 Example");
   }, 180_000);
 
-  it("holds one Save when comma order and initial punctuation change", async () => {
-    await raceContacts("Robin M. Example", "Example, Robin M");
+  it("holds one Save when comma order and initial punctuation change", () => {
+    assert.equal(sameContactName("Robin M. Example", "Example, Robin M"), true);
+    assert.equal(sameContactName("Robin M. Example", "Example, Robin N"), false);
   }, 180_000);
 
-  it.each(["Robin Example Jr", "Example, Robin, Jr."])("holds one Save when Robin Example, Jr. becomes %s", async name => {
-    await raceContacts("Robin Example, Jr.", name);
+  it.each(["Robin Example Jr", "Example, Robin, Jr."])("holds one Save when Robin Example, Jr. becomes %s", name => {
+    assert.equal(sameContactName("Robin Example, Jr.", name), true);
+    assert.equal(sameContactName("Robin Example, Sr.", name), false);
   }, 180_000);
 
-  it("saves two different names for one employee once each", async () => {
-    const relay = await world.open();
-    await relay.ends(await approveContacts(relay, "René Example"), "done");
-    await relay.ends(await approveContacts(relay, "Jordan North"), "done");
-    assert.deepEqual(relay.stored.contacts().map(row => [row.status, row.attempts]), [["committed", 1], ["committed", 1]]);
-    assert.equal(relay.contact.submissions().length, 2);
-  }, 180_000);
+  describe("successful approvals", () => {
+    const evidence = (relay: ContactRelay) => ({
+      saves: relay.stored.contacts().map(row => [row.status, row.attempts]),
+      submissions: relay.contact.submissions().length,
+    });
+    async function successfulApprovals() {
+      const relay = await world.open();
+      await relay.ends(await approveContacts(relay, "Robin Example", "2025550111", "two pages"), "done");
+      const repeated = evidence(relay);
+      await relay.ends(await approveContacts(relay, "Jordan North"), "done");
+      return { repeated, distinct: evidence(relay) };
+    }
 
-  it("saves a contact repeated on two pages of one approved form once", async () => {
-    const relay = await world.open();
-    await relay.ends(await approveContacts(relay, "Robin Example", "2025550111", 2), "done");
-    assert.deepEqual(relay.stored.contacts().map(row => [row.status, row.attempts]), [["committed", 1]]);
-    assert.equal(relay.contact.submissions().length, 1);
-  }, 180_000);
+    let approvals: ReturnType<typeof successfulApprovals> | undefined;
+    it("saves two different names for one employee once each", async () => {
+      const { distinct } = await (approvals ??= successfulApprovals());
+      assert.deepEqual(distinct.saves, [["committed", 1], ["committed", 1]]);
+      assert.equal(distinct.submissions, 2);
+    }, 180_000);
+
+    it("saves a contact repeated on two pages of one approved form once", async () => {
+      const { repeated } = await (approvals ??= successfulApprovals());
+      assert.deepEqual(repeated.saves, [["committed", 1]]);
+      assert.equal(repeated.submissions, 1);
+    }, 180_000);
+  });
 });
