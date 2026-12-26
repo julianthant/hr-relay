@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import fs, { existsSync, readdirSync, readFileSync } from "node:fs";
 import * as windowsPaths from "../../../../src/backend/storage/windows-private-path.js";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { vi } from "vitest";
 import { initializeDashboard } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import { backupNotedPeopleAtCleanShutdown, backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import * as retention from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";
+import { parseIsolatedImportBackupManifest } from "../../../../src/backend/storage/maintenance/isolated-library-import.js";
 import { readPendingShutdownBackup, writePendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { writePrivateStage } from "../../../../src/backend/storage/private-path.js";
 import { parseBackupManifestFile } from "../../../../src/backend/storage/sqlite/backup-service.js";
@@ -59,6 +60,22 @@ export async function crashBackup(workspace: string, directory: string, point: "
   await assert.rejects(child, { code: 73 });
 }
 
+function checkSetAside(stage: string) {
+  for (const read of [parseBackupManifestFile, parseIsolatedImportBackupManifest]) {
+    assert.throws(() => read(stage), { name: "WindowsBackupPendingError", message: "windows-backup-pending" });
+  }
+}
+
+function checkDirectReads(good: string, final: string, stage: string) {
+  for (const read of [parseBackupManifestFile, parseIsolatedImportBackupManifest]) {
+    assert.equal(good, join(dirname(good), read(good).backupFileName + ".manifest.json"));
+    assert.throws(() => read(final), /windows-backup-pending/u);
+  }
+  fs.renameSync(final, stage);
+  checkSetAside(stage);
+  fs.renameSync(stage, final);
+}
+
 async function checkFinalMove(f: Profile, id: string, directory: string, previous: string) {
   const manifests = () => readdirSync(directory).filter(name => name.endsWith(".manifest.json"));
   const good = join(directory, previous);
@@ -73,6 +90,7 @@ async function checkFinalMove(f: Profile, id: string, directory: string, previou
   assert.ok(existsSync(join(f.stateRoot, "dashboard.db-wal")));
   const final = join(directory, interrupted);
   const stage = join(directory, note.replace(/attempt$/u, "manifest.json.tmp"));
+  checkDirectReads(good, final, stage);
   writePrivateStage(stage, Buffer.from("occupied"));
   const check = () => {
     assert.deepEqual(readFileSync(good), bytes);
@@ -104,6 +122,7 @@ async function checkFinalMove(f: Profile, id: string, directory: string, previou
     assert.equal(existsSync(final), false);
     assert.equal(existsSync(join(directory, note)), false);
     assert.ok(existsSync(stage));
+    checkSetAside(stage);
     assert.deepEqual(readFileSync(database), original);
   } finally { await second.close(); }
 }
