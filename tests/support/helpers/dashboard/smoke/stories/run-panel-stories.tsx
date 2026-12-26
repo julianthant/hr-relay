@@ -223,11 +223,10 @@ const reviewStory = (title: string, cards: RecordReviewProps["cards"],
   function ReviewExample() {
     const [feedback, setFeedback] = useState(notice);
     const recover = () => setFeedback(undefined);
-    const held = Boolean(feedback && !check);
     const shown = notice && !feedback && !check ? REVIEW_CARDS["employee-address"] : cards;
     return <StoryFrame><ReviewDialog open onOpenChange={noop} subject="Emergency Contact">
       <ReviewNotice state={stale && feedback ? "failed" : "loaded"} feedback={feedback} {...(check ? { check: recover } : { reload: recover })} />
-      <RecordReview runId="run-1" subject="Alex Morgan" cards={shown.map(card => ({ ...card, selectionHeld: held }))} readOnly={settled}
+      <RecordReview runId="run-1" subject="Alex Morgan" cards={shown.map(card => ({ ...card, selectionHeld: Boolean(feedback) }))} readOnly={settled}
         discarded={false} disabled={Boolean(check && feedback)} actionsDisabled={Boolean(feedback)}
         approval={{ selectedCount: shown.filter(card => card.approvalError === undefined).length, error: approvalError }}
         actions={{ onEditField: noop, onCommit: noop, onChange: noop, ...(!settled && { onApprove: noop, onDiscard: noop }) }} />
@@ -248,11 +247,15 @@ const REVIEW = {
   approved: reviewStory("Records already approved", REVIEW_CARDS.approved, { settled: true }),
   empty: reviewStory("A review with no records", REVIEW_CARDS.empty),
 } satisfies Record<ReviewCase, Story>;
+const editedCards = REVIEW_CARDS.ready.map(card => ({
+  ...card, original: card.record,
+  record: { ...card.record, fields: card.record.fields.map(field => field.kind === "relationship" ? { ...field, value: "Sibling" } : field) },
+}));
 const REVIEW_NOTICE = {
   fullscreen: { ...reviewStory("Source page at full size", REVIEW_CARDS.ready),
     play: page => page.getByRole("button", { name: "Full screen", exact: true }).click() },
-  "refresh-failed": reviewStory("A failed refresh with a draft awaiting confirmation", REVIEW_CARDS.ready, { notice: "Not confirmed yet.", check: true, stale: true }),
-  "check-result": reviewStory("Review waiting for confirmation", REVIEW_CARDS.ready, { notice: "Not confirmed yet.", check: true }),
+  "refresh-failed": reviewStory("A failed refresh with a draft awaiting confirmation", editedCards, { notice: "Not confirmed yet.", check: true, stale: true }),
+  "check-result": reviewStory("Review waiting for confirmation", editedCards, { notice: "Not confirmed yet.", check: true }),
   loading: { title: "Reading records", slowFetch: { region: '[role="dialog"]' },
     render: () => <StoryFrame><ReviewDialog open onOpenChange={noop} subject="Emergency Contact"><LogSkeleton /></ReviewDialog></StoryFrame> },
   unavailable: {

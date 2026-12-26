@@ -51,7 +51,7 @@ function capacityFixture(f: Fixture) {
     appVersion: "0.1.0", descriptors: { resolve: f.resolve }, configIdentity: UNSTORED_CONFIG_IDENTITY,
     intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
     writeResolution: { recheck: unexpected, resolveAbsent: unexpected }, workerRuntime: { pool: workers.seam } });
-  const capacity = createRunWorkerCapacity({ kernel, authority: database.authority, nextRosterSize: workers.nextRosterSize,
+  const capacity = createRunWorkerCapacity({ kernel, authority: database.authority, clock, nextRosterSize: workers.nextRosterSize,
     ensureRunning: workers.ensureRunning, own: work => { detached.push(work); workers.own(work); },
     reportDetachedFailure: error => { failures.push(error); }, startupPendingChanged() {} });
   const commands = createDashboardCommandService({ kernel, startWorkerCapacity: capacity,
