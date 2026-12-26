@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
-import { WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKER_ID, unknownProbeVerdict } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKER_ID, unknownProbeVerdict } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { answerParkedSave, parkedSaveOf } from "../../../support/helpers/backend/parked-save-answer.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { queueFor } from "../../../support/helpers/backend/parked-write-section.js";
@@ -21,13 +23,14 @@ async function waiting() {
     runVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, intentVersion: intent.version,
     writeAttemptId: intent.currentAttemptId, occurrenceKeyDigest: intent.idempotencyKeyDigest, bindingProofDigest: intent.bindingProofDigest,
     workerId: WRITE_FIXTURE_WORKER_ID, expectedVersion: 1, lifetimeId: randomUUID(), installationId: randomUUID(), profileId: randomUUID() };
-  const check = () => {
+  const check = (owner = runId) => {
+    const checked = { ...target, runId: owner };
     const commandId = randomUUID(), requestedBy = "local-operator";
-    const request = { family: "worker-browser", type: "check-parked-write", source: "run-detail", commandId, requestedBy, requestedAt: WRITE_FIXTURE_NOW, target };
+    const request = { family: "worker-browser", type: "check-parked-write", source: "run-detail", commandId, requestedBy, requestedAt: WRITE_FIXTURE_NOW, target: checked };
     h.database.authority.commands.insert(request);
     h.database.authority.commandAudits.insert({ request, auditId: randomUUID(), completedAt: WRITE_FIXTURE_NOW,
-      result: { state: "applied", commandId, affectedTargets: [{ family: "worker-browser", workerId: target.workerId }, { family: "run", runId }] },
-      parkedWriteCheck: { result: { commandId, requestedBy, target, observedAt: WRITE_FIXTURE_NOW, held: true,
+      result: { state: "applied", commandId, affectedTargets: [{ family: "worker-browser", workerId: target.workerId }, { family: "run", runId: owner }] },
+      parkedWriteCheck: { result: { commandId, requestedBy, target: checked, observedAt: WRITE_FIXTURE_NOW, held: true,
         provenance: "not-observed", state: "unknown", code: "PARKED_CHECK_UNKNOWN", evidenceDigest: "0".repeat(64) } },
       versionChanges: [], affectedDependencyIds: [] });
   };
@@ -35,13 +38,14 @@ async function waiting() {
   return { h, check, runId, workflow };
 }
 
-it.each(["later check", "missing link", "damaged audit", "shared proof"] as const)("holds Not saved with a %s before either claim path", async damage => {
+it.each(["later check", "cross-run check", "missing link", "damaged audit", "shared proof"] as const)("holds Not saved with a %s before either claim path", async damage => {
   const { h, runId, workflow, check } = await waiting();
   assert.equal(answerParkedSave(h, runId, "resolve-write-absent").state, "applied");
   const intent = parkedIntent(h.database);
   assert.ok(intent.status === "parked" && intent.recheck !== undefined);
   const { commandId } = intent.recheck;
   if (damage === "later check") check();
+  else if (damage === "cross-run check") check(randomUUID());
   else editOpenStore(DatabaseSync, h, raw => {
     if (damage === "damaged audit") shiftAuditedVersion(raw, commandId, -1);
     else if (damage === "shared proof") {
@@ -82,4 +86,120 @@ it("reads after an earlier Check again but holds a later check for the same atte
   assert.deepEqual((await h.resume()).outcomes, []);
   assert.deepEqual(h.world.events, ["probe"]);
   assert.deepEqual(parkedIntent(h.database), before);
+});
+
+it("accepts an earlier Check again only for the proved generation before a retry", async () => {
+  const { h, runId, check } = await waiting();
+  check();
+  const first = parkedIntent(h.database);
+  assert.equal(answerParkedSave(h, runId, "resolve-write-absent").state, "applied");
+  h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+  const second = parkedSaveOf(h.database, runId).intent;
+  assert.equal(second.writeIntentId, first.writeIntentId);
+  assert.equal(second.generation, first.generation + 1);
+  assert.equal(answerParkedSave(h, runId, "recheck-write").state, "applied");
+  h.world.events.length = 0;
+  h.world.probeResults.push(unknownProbeVerdict(WRITE_FIXTURE_NOW));
+  assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+  assert.deepEqual(h.world.events, ["probe"]);
+  assert.equal(answerParkedSave(h, runId, "recheck-write").state, "applied");
+  check();
+  assert.deepEqual((await h.resume()).outcomes, []);
+  assert.deepEqual(h.world.events, ["probe"]);
+});
+
+it("holds an older Not saved when only the later Saved lifecycle transition remains", async () => {
+  const { h, runId, workflow } = await waiting();
+  assert.equal(answerParkedSave(h, runId, "resolve-write-absent").state, "applied");
+  const older = parkedIntent(h.database);
+  h.world.probeResults.push(unknownProbeVerdict(WRITE_FIXTURE_NOW));
+  assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+  assert.equal(answerParkedSave(h, runId, "Saved").state, "applied");
+  const latest = parkedIntent(h.database);
+  assert.ok(latest.status === "parked" && latest.recheck !== undefined);
+  const { commandId } = latest.recheck;
+  const queued = h.database.authority.runs.get(runId);
+  editOpenStore(DatabaseSync, h, raw => {
+    editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [commandId]);
+    editStoredProof(raw, undefined, "DELETE FROM commands WHERE id=?", [commandId]);
+    editStoredProof(raw, undefined, "UPDATE write_intents SET payload_json=?, updated_at=? WHERE id=?",
+      [JSON.stringify(older), older.updatedAt, older.writeIntentId]);
+  });
+  h.world.events.length = 0;
+  assert.equal(h.database.authority.runs.claimNext({ workflow, workerId: WRITE_FIXTURE_WORKER_ID, now: WRITE_FIXTURE_NOW }).state, "idle");
+  assert.deepEqual((await h.resume()).outcomes, []);
+  assert.deepEqual(h.world.events, []);
+  assert.deepEqual(h.database.authority.runs.get(runId), queued);
+  assert.deepEqual(parkedIntent(h.database), older);
+});
+
+it.each(["queued", "validating", "running"] as const)("refuses a %s claim replay after a conflicting check", async state => {
+  const { h, runId, workflow, check } = await waiting();
+  const service = testRunService(h.database, h.clock);
+  assert.equal(answerParkedSave(h, runId, "recheck-write").state, "applied");
+  const active = h.database.authority.runtimeConfig.get();
+  assert.ok(active);
+  const { generation, settingsRevision, settingsFingerprint, configFingerprint } = active;
+  const workerId = WRITE_FIXTURE_WORKER_ID;
+  const request = { commandId: randomUUID(), workflow, workerId, runtimeConfig: { generation, settingsRevision, settingsFingerprint, configFingerprint } };
+  if (state === "queued") {
+    editOpenStore(DatabaseSync, h, raw => {
+      const row = raw.prepare("SELECT id FROM commands WHERE family='run-lifecycle' AND json_extract(request_json,'$.operation')='claim-next'").get();
+      assert.ok(typeof row?.id === "string");
+      const journal = h.database.authority.lifecycleJournal.getCommand(row.id);
+      assert.ok(journal && "kind" in journal && journal.kind === "run-lifecycle");
+      Object.assign(request, journal.request);
+    });
+  } else {
+    const claimed = service.claimNext(request);
+    assert.ok(claimed.state === "applied");
+    const claim = { workerId, claimGeneration: claimed.run.claimGeneration };
+    const times = { workerId, claimedAt: WRITE_FIXTURE_NOW, heartbeatAt: WRITE_FIXTURE_NOW };
+    assert.equal(service.workerTransition({ commandId: randomUUID(), runId, claim, lifecycle: { state: "validating", ...times } }).state, "applied");
+    if (state === "running") assert.equal(service.workerTransition({ commandId: randomUUID(), runId, claim,
+      lifecycle: { state: "running", ...times, currentNodeId: WRITE_FIXTURE_NODE_ID } }).state, "applied");
+  }
+  const before = h.database.authority.runs.get(runId);
+  assert.equal(before?.lifecycle.state, state);
+  assert.equal(service.claimNext(request).state, "applied-already");
+  check();
+  assert.deepEqual(service.claimNext(request), { state: "refused", refusal: { reason: "none-eligible" } });
+  assert.deepEqual(h.database.authority.runs.get(runId), before);
+  assert.deepEqual(h.world.events, []);
+});
+
+it.each(["shutdown", "stop"] as const)("keeps a conflicting answer intact on %s recovery", async path => {
+  const { h, runId, check } = await waiting();
+  const service = testRunService(h.database, h.clock);
+  assert.equal(answerParkedSave(h, runId, path === "shutdown" ? "fail-read-back" : "recheck-write").state, "applied");
+  const queued = h.database.authority.runs.get(runId);
+  assert.ok(queued?.lifecycle.state === "queued");
+  if (path === "shutdown") assert.equal(service.pause({ commandId: randomUUID(), runId, expectedVersion: queued.version, origin: "shutdown" }).state, "applied");
+  else editOpenStore(DatabaseSync, h, raw => editStoredProof(raw, undefined,
+    "UPDATE runs SET lifecycle_json=json_set(lifecycle_json,'$.cancelRequested',json('true')) WHERE id=?", [runId]));
+  check();
+  const before = h.database.authority.runs.get(runId), intent = parkedIntent(h.database);
+  assert.ok(before);
+  if (path === "shutdown") resumeSystemPausedRuns(h.database, service);
+  else assert.equal(service.recoverStoppedWrite(before, h.profile.lifetime), false);
+  assert.deepEqual(h.database.authority.runs.get(runId), before);
+  assert.deepEqual(parkedIntent(h.database), intent);
+  assert.deepEqual(h.world.events, []);
+});
+
+it("reads save owners once across selection and claim in an unchanged transaction", async () => {
+  const { h, runId, workflow } = await waiting();
+  assert.equal(answerParkedSave(h, runId, "recheck-write").state, "applied");
+  const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+  try {
+    const result = h.database.authority.runs.claimNext({ workflow, workerId: WRITE_FIXTURE_WORKER_ID, now: WRITE_FIXTURE_NOW });
+    assert.equal(result.state, "claimed");
+    const reads = prepare.mock.calls.map(([sql]) => sql);
+    assert.equal(reads.filter(sql => /FROM write_intents WHERE run_id = \?/u.test(sql)).length, 1);
+    assert.equal(reads.filter(sql => /FROM write_intents WHERE status IN/u.test(sql)).length, 1);
+    assert.equal(reads.filter(sql => sql.includes("check-parked-write") && sql.includes("FROM commands")).length, 1);
+  } finally {
+    prepare.mockRestore();
+  }
 });
