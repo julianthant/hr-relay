@@ -48,7 +48,11 @@ it.each(LIFECYCLE)("keeps one OCR command lifecycle for a $host editor that is $
   if (editor !== "mounted") await records(h, false);
   if (editor === "remounted") { h.showParent(host !== "batch"); await records(h, true); }
   if (reply === "after-advance") await act(async () => h.resumeRefresh());
-  if (editor !== "unmounted") assert.match(shown.textContent ?? "", /Pending/u);
+  if (editor !== "unmounted") {
+    assert.match(shown.textContent ?? "", /Pending/u);
+    assert.equal(shown.querySelector('[role="alert"]'), null);
+    assert.equal(shown.querySelector('[role="status"].sr-only')?.textContent, "Pending");
+  }
   await act(async () => release());
   await saveEdits();
   await passDeadline();

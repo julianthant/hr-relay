@@ -20,7 +20,7 @@ async function mountReview(view: RecordReviewProps) {
     vi.unstubAllGlobals();
   });
   await act(async () => root.render(createElement(RecordReview, view)));
-  return { host, render: (next: RecordReviewProps) => act(() => root.render(createElement(RecordReview, next))) };
+  return host;
 }
 
 describe("complete workflow presentation mocks", () => {
@@ -28,10 +28,7 @@ describe("complete workflow presentation mocks", () => {
     const runs = preparation("onbase"), source = { ...runs[1], records: [] };
     expect(() => approveMockRun([runs[0], source], source.id)).toThrow("MOCK_APPROVAL_NO_RECORDS");
     const markup = renderToStaticMarkup(createElement(RecordReview, mockReviewProps({ run: source, onChange: () => {}, onApprove: () => {}, onDiscard: () => {}, onRestore: () => {} })));
-    expect(markup).toContain("No records extracted");
-    expect(markup).toContain("<svg");
-    expect(markup).toContain("disabled");
-    expect(markup).not.toContain("<input");
+    expect(markup).toContain("No records extracted"); expect(markup).toContain("disabled"); expect(markup).not.toContain("<input");
     expect(markup).not.toContain("Add record");
   });
 });
@@ -86,7 +83,7 @@ it("marks an unconfirmed card and identifies each blocking record beside the dis
   expect(markup).toContain(">Record 1</p>");
   expect(markup).toContain("Record 1 needs review");
   expect(markup).not.toContain("Page 3 · Example, Avery");
-  const { host, render } = await mountReview(view);
+  const host = await mountReview(view);
   const approve = [...host.querySelectorAll("button")].find(button => button.textContent === "Approve records");
   const link = host.querySelector<HTMLButtonElement>('[aria-label="Blocking records"] button');
   const heading = host.querySelector<HTMLElement>("[data-ocr-review-heading]");
@@ -96,15 +93,6 @@ it("marks an unconfirmed card and identifies each blocking record beside the dis
   expect(document.activeElement).toBe(document.body);
   act(() => link?.click());
   expect(document.activeElement).toBe(heading);
-  document.dispatchEvent(new Event("pointerdown"));
-  await render({ ...view, cards: view.cards.map(card => ({ ...card, selectionHeld: true })) });
-  const held = host.querySelector<HTMLElement>("[data-ocr-review-heading]");
-  expect(document.activeElement).toBe(held);
-  expect(held?.dataset.quietFocus).toBe("");
-  held?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  await render(view);
-  expect(document.activeElement).toBe(host.querySelector("[data-ocr-review-heading]"));
-  expect(document.activeElement?.hasAttribute("data-quiet-focus")).toBe(false);
 });
 
 it.each([

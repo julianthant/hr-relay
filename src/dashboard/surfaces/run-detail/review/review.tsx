@@ -18,7 +18,7 @@ import { ReviewSourcePreview } from "./review-source-preview.js";
 import { reviewPageChange, type RecordReviewActions, type RecordReviewCard, type RecordReviewProps } from "./review-record-model.js";
 
 function ReviewUnavailable() {
-  return <FailureNotice empty sentence="Review unavailable. Reload the page." />;
+  return <FailureNotice empty sentence="Reload the page to review records" />;
 }
 
 function ReviewReadFailed({ refusal, onReread }: { refusal?: string; onReread: () => void }) {
@@ -29,18 +29,17 @@ function ReviewReadFailed({ refusal, onReread }: { refusal?: string; onReread: (
   } }} />;
 }
 
-function renderNotices(resource: OcrEditor) {
-  const recover = resource.check ?? resource.reload, { repairRecordId } = resource;
-  return <>
-    {resource.state === "failed" && <ReviewReadFailed refusal={resource.refusal} onReread={resource.reread} />}
-    {resource.feedback && recover === undefined && <FailureNotice form="row" sentence={toastSentence(resource.feedback, "Could not save the review")} />}
-    {resource.feedback && recover !== undefined && <FailureNotice form="row" sentence={toastSentence(resource.feedback, resource.feedback)} action={{
-      label: resource.check ? "Check result" : "Discard local changes", onClick: event => {
-        const region = event.currentTarget.closest<HTMLElement>("[data-notice]")?.parentElement ?? null;
-        recover();
-        if (repairRecordId !== undefined) refocusRecord(region, repairRecordId);
-      } }} />}
-  </>;
+export function ReviewNotice({ feedback, check, reload, repairRecordId }: Partial<Pick<OcrEditor, "feedback" | "check" | "reload" | "repairRecordId">>) {
+  const recover = check ?? reload;
+  return <div className="min-h-12 shrink-0">
+    {feedback === "Pending" ? <span role="status" className="sr-only">Pending</span> : feedback &&
+      <FailureNotice form="row" sentence={toastSentence(feedback, recover ? feedback : "Could not save the review")}
+        {...(recover && { action: { label: check ? "Check result" : "Discard local changes", onClick: event => {
+          const region = event.currentTarget.closest<HTMLElement>("[data-notice]")?.parentElement?.parentElement ?? null;
+          recover();
+          if (repairRecordId !== undefined) refocusRecord(region, repairRecordId);
+        } } })} />}
+  </div>;
 }
 
 export function RunReview({ selection, focus }: { selection: LogSelection; focus?: DelegatedRecordRef }) {
@@ -56,7 +55,8 @@ export function RunReview({ selection, focus }: { selection: LogSelection; focus
   const { discarded } = resource;
   const approval = approvalSummary(resource.page?.ocr, resource.includes);
   return <>
-    {renderNotices(resource)}
+    {resource.state === "failed" && <ReviewReadFailed refusal={resource.refusal} onReread={resource.reread} />}
+    <ReviewNotice {...resource} />
     <RecordReview runId={selection.row.runId} subject={selection.row.title} readOnly={resource.readOnly || discarded} discarded={discarded}
       cards={cards.map(card => ({ ...card, selectionHeld: resource.repairRecordId !== undefined, approvalError: approval.contactBlockers.get(card.record.id),
         disposition: resource.readOnly ? card.disposition : discarded ? { label: "Discarded", tone: "neutral" } : undefined }))}

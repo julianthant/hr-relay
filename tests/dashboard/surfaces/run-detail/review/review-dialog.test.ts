@@ -53,3 +53,18 @@ it('is named Review records and described by the workflow', () => {
     host.remove();
   }
 });
+
+it('shows an icon with the empty review message and no editable fields', () => {
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  try {
+    act(() => root.render(createElement(RecordReview, { ...props, cards: [], approval: { selectedCount: 0 } })));
+    const status = host.querySelector('[role="status"]');
+    assert.equal(status?.textContent, 'No records extracted');
+    assert.ok(status?.querySelector('svg'));
+    assert.equal(host.querySelector('input'), null);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
