@@ -1366,7 +1366,9 @@ shutdown pauses after startup recovery. Pauses from older stores migrate as oper
 pauses. Parked or unknown writes keep their existing resolution flow.
 A Resume or Retry shows the queued-run worker warning instead of the confirmed toast when that
 result carries worker startup. While a workflow has unpaused queued runs and every one of its workers has stopped, a sticky warning names how the
-worker stopped and points to Retry in Sessions. When served membership shows the workflow has no
+worker stopped and points to Retry in Sessions. A forced Windows stop reads “was forced to stop” even when the process returned zero.
+It takes precedence over ordinary stops in the same workflow. A setup refusal appears separately.
+When served membership shows the workflow has no
 worker and a run other than a preview waits, the warning says so and points to Add workers in Sessions.
 This notice is how a Start learns its worker failed to start, since Start replies before startup; while
 that startup is still pending the worker card reads Starting and no notice shows. Queue rows serve `cancelledBy` for a cancelled run:
