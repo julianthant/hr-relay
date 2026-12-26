@@ -33,8 +33,7 @@ const { descriptor } = proof;
 const INPUT = { emplId: "10000001", employeeName: "Lee, Jordan" };
 const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
 const ROW_ONLY_NAME = "Zebedee Quillfeather";
-const START_GATE = "reference-field-review-start";
-const APPROVAL_GATE = "reference-field-review-approval";
+const START_GATE = "reference-field-review-start", APPROVAL_GATE = "reference-field-review-approval";
 const nodes = workflow.descriptorRuntimeNodes(separationsDescriptor);
 const node = (id: string) => { const found = nodes.find(candidate => String(candidate.id) === id); assert.ok(found, id); return found; };
 function upstreamOf(id: string): ReadonlySet<string> {
@@ -207,9 +206,7 @@ describe("Separations composition with a reference spreadsheet", () => {
     c.assertNoWrites(run);
     assert.equal(c.ucpath.staged, undefined);
   });
-  it.each([
-    ["Pending", true], ["Pending", false], ["Pushed Back", true], ["Pushed Back", false],
-  ] as const)("holds an earlier unclassified %s action with sweep included %s", async (approvalStatus, sweep) => {
+  it.each([["Pending", true], ["Pending", false], ["Pushed Back", true], ["Pushed Back", false]] as const)("holds an earlier unclassified %s action with sweep included %s", async (approvalStatus, sweep) => {
     const c = await composition();
     c.ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: sweep ? "Terminate" : "TRMN",
       approvalStatus, displayedName: COMPOSITION_UCPATH_NAME, startDate: "06/15/2026" });
@@ -310,7 +307,8 @@ describe("Separations composition with a reference spreadsheet", () => {
     assert.equal(c.cancel(started).state, "applied");
     const cancelled = c.current(started);
     assert.ok(cancelled.lifecycle.state === "terminal" && cancelled.lifecycle.outcome === "cancelled");
-    c.assertNoWrites(started);
+    assert.deepEqual(c.commits(), []);
+    assert.deepEqual(c.writeIntents(started), []);
   });
   it("continues a dry run with a missing row and records the Logs line", async () => {
     const c = await composition(), run = await c.execute(c.begin([c.missing()], true));
@@ -322,7 +320,8 @@ describe("Separations composition with a reference spreadsheet", () => {
   it("resumes from stored state after Continue without asking on the same field again", async () => {
     const c = await composition(), started = c.begin([c.renamed()]);
     assert.equal(c.parkedAt(await c.execute(started)), REFERENCE_GATE);
-    c.assertNoWrites(started);
+    assert.deepEqual(c.commits(), []);
+    assert.deepEqual(c.writeIntents(started), []);
     assert.equal(c.continueAnyway(started).state, "applied");
     const resumed = await c.execute(c.current(started));
     assert.ok(resumed.lifecycle.state === "terminal" && resumed.lifecycle.outcome === "done", c.parkedAt(resumed));
@@ -370,8 +369,7 @@ describe("Separations composition with a reference spreadsheet", () => {
     assert.ok(filing.kind === "transaction");
     const bind = vi.fn(filing.commit.bind), routed = nodes.map(n => n === filing ? { ...filing, commit: { ...filing.commit, bind } } : n);
     using _nodes = vi.spyOn(workflow, "descriptorRuntimeNodes").mockImplementation(d => d === separationsDescriptor ? routed : read(d));
-    const expected = { positionNumber: "40012345", typedJob: { payrollTitleCode: "004921", departmentCode: "000412", hrStatus: "Active" } };
-    const plan = preview();
+    const expected = { positionNumber: "40012345", typedJob: { payrollTitleCode: "004921", departmentCode: "000412", hrStatus: "Active" } }, plan = preview();
     assert.ok(plan.warnings.some(warning => warning.nodeId === "file-termination"), JSON.stringify(plan.warnings));
     if (typed) expect(bind).toHaveReturnedWith(expect.objectContaining(expected));
     bind.mockClear();
@@ -557,10 +555,12 @@ describe("Separations composition with a reference spreadsheet", () => {
     assert.deepEqual(c.writeIntents(done).map(intent => intent.system), ["kuali"]);
   });
   it("refuses a manual approval whose Employee ID is not the run's before any write", async () => {
-    const c = await composition(), review = (emplId: string) => [...OMIT_KRONOS, { step: "identity-review", facts: { emplId, ucpathName: COMPOSITION_UCPATH_NAME } }];
+    const c = await composition();
+    const review = (emplId: string) => [...OMIT_KRONOS, { step: "identity-review", facts: { emplId, ucpathName: COMPOSITION_UCPATH_NAME } }];
     const wrong = await c.execute(c.begin([], false, review("10000009")));
     assert.ok(wrong.lifecycle.state === "terminal" && wrong.lifecycle.outcome !== "done", JSON.stringify(wrong.lifecycle));
-    c.assertNoWrites(wrong);
+    assert.deepEqual(c.commits(), []);
+    assert.deepEqual(c.writeIntents(wrong), []);
     assert.deepEqual(c.nodeSpans(wrong, "pending-set"), [], "the run stops at the approval, before UCPath is touched");
     const bound = await c.execute(c.begin([], false, review(COMPOSITION_EID)));
     assert.ok(bound.lifecycle.state === "terminal" && bound.lifecycle.outcome === "done", JSON.stringify(bound.lifecycle));
