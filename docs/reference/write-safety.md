@@ -705,7 +705,8 @@ A worker skips a queued run if the Mark as failed audit fails authentication, th
 stored save differs from the audit. If the link is missing or points elsewhere, Relay checks the applied command
 for that run, write attempt and generation. The Queue shows the damaged record under Needs you. The run stays queued
 without asking for a worker. Stop and Cancel refuse it because the save is unresolved. Resume names the run and refuses it;
-resuming its batch leaves it paused.
+resuming its batch leaves it paused. If startup finds this damage while resuming runs after the store
+opens, Relay leaves that run paused and resumes the other eligible runs.
 Anything missing or different refuses the close, and so does a queued Saved or Not saved answer. Once the run has ended, a clean close accepts its
 unresolved intent only with this command, its audit and the matching failure record. Sign-out still
 requires settled writes, so the unresolved intent refuses it. A batch member that ends this way counts as
