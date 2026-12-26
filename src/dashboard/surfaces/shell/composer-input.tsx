@@ -147,7 +147,9 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, child
   const [picked, setPicked] = usePickedModel(modelPreference);
   const attachments = useAttachments(composer, onAttachFile ?? readAssistantAttachment), { attaching, attach, dropFailed } = attachments;
   const empty = !text.trim(), stop = onStop !== undefined && empty;
-  const blocked = disabled || submission.sending || sendDisabled || attaching || picked !== undefined;
+  const { unsentFile } = submission;
+  const missing = composer.files.some(file => unsentFile?.missing && file.id === unsentFile.id);
+  const blocked = disabled || submission.sending || sendDisabled || attaching || picked !== undefined || missing;
   const send = () => {
     if (blocked || empty) return;
     void composer.send(dropFailed);

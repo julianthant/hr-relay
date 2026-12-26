@@ -15,7 +15,7 @@ function createSessionDraft(retainedDraft: HubAssistantSessionOptions['retainedD
   return {
     read: () => draft,
     retain(next) {
-      if (draft.text === next.text && draft.files === next.files) return;
+      if (draft.text === next.text && draft.files.length === next.files.length && draft.files.every((file, index) => file.id === next.files[index]?.id)) return;
       draft = next;
       retainedDraft?.retain(next.text);
       for (const listener of listeners) listener(next);

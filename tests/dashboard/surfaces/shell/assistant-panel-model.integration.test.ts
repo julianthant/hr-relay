@@ -123,35 +123,21 @@ describe('assistant attachments', () => {
     source.arrayBuffer = async () => { throw new DOMException('The file could not be read.', error); };
     return source;
   };
-  it('leaves a file that is gone at Send out of the message and sends the rest', async () => {
+  it.each([true, false])('stops a message with a missing file, with another attachment: %s', async withOther => {
     const { client, staged, requests } = recordingClient(async name => stagedResult(name, 8));
     const controller = await mountServed(client);
-    const kept = await attach(upload('kept.pdf', '%PDF-1.4'));
+    const kept = withOther ? [await attach(upload('kept.pdf', '%PDF-1.4'))] : [];
     const gone = await attach(failing('gone.pdf', 'NotFoundError'));
     expect(model.error).toBeNull();
     toast.mockClear();
-    await act(async () => { expect(await model.send(sendValue('Check these files', [kept, gone]))).toBe(true); });
-    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    await act(async () => { expect(await model.send(sendValue('Check these files', [...kept, gone]))).toBe(false); });
     expect(model.error).toBeNull();
-    expect(staged.map(({ name }) => name)).toEqual(['kept.pdf']);
-    expect(requests[0]).toMatchObject({ message: 'Check these files', attachmentsLeftOut: true });
-    expect(requests[0].attachments).toHaveLength(1);
-    expect(JSON.stringify(requests)).not.toContain('gone.pdf');
-    expect(controller().state.messages.find(({ role }) => role === 'operator')?.attachments).toEqual([{ id: kept.id, name: 'kept.pdf' }]);
-    expect(model.unsentFile).toBeUndefined();
-    expect(toast).not.toHaveBeenCalled();
-    expect(model.conversation.files).toEqual([{ ...kept, preview: undefined }]);
-  });
-  it('sends the text alone when its only file is gone', async () => {
-    const { client, staged, requests } = recordingClient(async name => stagedResult(name, 8));
-    const controller = await mountServed(client);
-    const gone = await attach(failing('gone.pdf', 'NotFoundError'));
-    await act(async () => { expect(await model.send(sendValue('Check this', [gone]))).toBe(true); });
-    await vi.waitFor(() => expect(requests).toHaveLength(1));
-    expect(staged).toEqual([]);
-    expect(requests[0]).toMatchObject({ message: 'Check this', attachmentsLeftOut: true });
-    expect(requests[0].attachments).toBeUndefined();
-    expect(controller().state.messages.find(({ role }) => role === 'operator')?.attachments).toBeUndefined();
+    expect(staged.map(({ name }) => name)).toEqual(withOther ? ['kept.pdf'] : []);
+    expect(requests).toEqual([]);
+    expect(controller().state.messages.find(({ role }) => role === 'operator')).toBeUndefined();
+    expect(model.unsentFile).toMatchObject({ id: gone.id, words: 'File not found', retry: false });
+    expect(toast.mock.calls).toEqual([[NOT_SENT]]);
+    expect(model.conversation.files).toEqual([]);
   });
   it('stops the send and names the file on its tile when it exists but cannot be read', async () => {
     const { client, staged, requests } = recordingClient(async name => stagedResult(name, 8));
@@ -406,19 +392,16 @@ it('keeps a text the operator changed while Relay confirms the earlier message, 
   }
 });
 
-it('never sends a message twice when its reply was lost after a file was left out', async () => {
+it('never sends a message twice when its reply was lost after a refused file was left out', async () => {
   const { server, sent, uploaded, reads, id } = await mountUnknownDelivery();
   try {
-    const source = new File(['%PDF-1.4'], 'gone.pdf');
-    const read = vi.spyOn(source, 'arrayBuffer').mockRejectedValue(new DOMException('The file could not be found.', 'NotFoundError'));
-    await act(async () => composer.setFiles([{ id: 'gone', name: 'gone.pdf', status: 'Attached', stage: { state: 'ready', source } }]));
+    const dropFailed = vi.fn();
     reads.failing = true;
-    await act(async () => { await composer.send(); });
+    await act(async () => { await composer.send(dropFailed); });
     expect(model.error).toBe(ASSISTANT_UNKNOWN_NOTICE);
-    expect(composer.files.map(({ name }) => name)).toEqual(['gone.pdf']);
-    read.mockRestore();
+    expect(dropFailed).not.toHaveBeenCalled();
     reads.failing = false;
-    await act(async () => { await composer.send(); });
+    await act(async () => { await composer.send(dropFailed); });
     expect(model.error).toBeNull();
     expect(composer.text).toBe('');
     expect(composer.files).toEqual([]);
@@ -426,7 +409,7 @@ it('never sends a message twice when its reply was lost after a file was left ou
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ request: { attachmentsLeftOut: true } });
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
-    await act(async () => { await composer.send(); });
+    await act(async () => { await composer.send(dropFailed); });
     expect(uploaded).toEqual([]);
     expect(sent).toHaveLength(1);
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
@@ -466,30 +449,38 @@ it.each([
   { name: 'the same text with the file back', text: 'yes', back: true },
   { name: 'an edited text with the file back', text: 'File these', back: true },
   { name: 'the same text with the file still gone', text: 'yes', back: false },
-])('reads a left-out file again when the earlier message never arrived: $name', async ({ text, back }) => {
-  const { server, sent, uploaded, sends, id } = await mountUnknownDelivery();
+])('rechecks a missing file before sending: $name', async ({ text, back }) => {
+  const { server, sent, uploaded, id } = await mountUnknownDelivery();
   try {
     const kept = attachedPdf('kept.pdf');
     const gone = attachedPdf('gone.pdf');
     const read = goneFile(gone.source);
     await act(async () => composer.setFiles([kept.attached, gone.attached]));
-    sends.lost = true;
     await act(async () => { await composer.send(); });
-    expect(model.error).toBe(ASSISTANT_UNKNOWN_NOTICE);
+    expect(model.error).toBeNull();
+    expect(model.unsentFile?.id).toBe(gone.attached.id);
     expect(uploaded).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ request: { attachments: uploaded, attachmentsLeftOut: true } });
+    expect(sent).toEqual([]);
+    expect(server.repository.queueView(id, server.now())?.items).toEqual([]);
     if (back) read.mockRestore();
-    sends.lost = false;
     await act(async () => composer.setText(text));
     await act(async () => { await composer.send(); });
     expect(model.error).toBeNull();
+    if (!back) {
+      expect(composer.text).toBe(text);
+      expect(composer.files).toEqual([kept.attached, gone.attached]);
+      expect(uploaded).toHaveLength(1);
+      expect(sent).toEqual([]);
+      expect(server.repository.queueView(id, server.now())?.items).toEqual([]);
+      return;
+    }
     expect(composer.files).toEqual([]);
-    expect(uploaded).toHaveLength(back ? 2 : 1);
-    expect(sent).toHaveLength(2);
-    assert.ok(sent[1]?.operation === 'enqueue');
-    expect(sent[1].request).toMatchObject({ message: text, attachments: uploaded });
-    expect(sent[1].request.attachmentsLeftOut).toBe(back ? undefined : true);
-    expect(model.conversation.files.map(({ name }) => name)).toEqual(back ? ['kept.pdf', 'gone.pdf'] : ['kept.pdf']);
+    expect(uploaded).toHaveLength(2);
+    expect(sent).toHaveLength(1);
+    assert.ok(sent[0]?.operation === 'enqueue');
+    expect(sent[0].request).toMatchObject({ message: text, attachments: uploaded });
+    expect(sent[0].request.attachmentsLeftOut).toBeUndefined();
+    expect(model.conversation.files.map(({ name }) => name)).toEqual(['kept.pdf', 'gone.pdf']);
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
   } finally {
     await act(async () => root?.unmount());
@@ -498,23 +489,47 @@ it.each([
   }
 });
 
-it('reads a left-out file again for a different message after the earlier one arrived', async () => {
+it('retries an absent message with its uploaded file and edited text after readback', async () => {
+  const { server, sent, uploaded, sends, id } = await mountUnknownDelivery();
+  try {
+    const kept = attachedPdf('kept.pdf');
+    await act(async () => composer.setFiles([kept.attached]));
+    sends.lost = true;
+    await act(async () => { await composer.send(); });
+    expect(model.error).toBe(ASSISTANT_UNKNOWN_NOTICE);
+    expect(composer.files).toEqual([kept.attached]);
+    expect(server.repository.queueView(id, server.now())?.items).toEqual([]);
+    sends.lost = false;
+    await act(async () => composer.setText('File these'));
+    await act(async () => { await composer.send(); });
+    expect(model.error).toBeNull();
+    expect(uploaded).toHaveLength(1);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatchObject({ request: { message: 'File these', attachments: uploaded } });
+    expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
+  } finally {
+    await act(async () => root?.unmount());
+    root = undefined;
+    server.close();
+  }
+});
+
+it('sends a replacement file with edited text after the earlier message arrived', async () => {
   const { server, sent, uploaded, reads, id } = await mountUnknownDelivery();
   try {
     const gone = attachedPdf('gone.pdf');
-    const read = goneFile(gone.source);
     await act(async () => composer.setFiles([gone.attached]));
     reads.failing = true;
     await act(async () => { await composer.send(); });
     expect(model.error).toBe(ASSISTANT_UNKNOWN_NOTICE);
-    read.mockRestore();
     reads.failing = false;
+    await act(async () => composer.setFiles([attachedPdf('new.pdf').attached]));
     await act(async () => composer.setText('File this'));
     await act(async () => { await composer.send(); });
     expect(model.error).toBeNull();
-    expect(uploaded).toHaveLength(1);
+    expect(uploaded).toHaveLength(2);
     assert.ok(sent[1]?.operation === 'enqueue');
-    expect(sent[1].request).toMatchObject({ message: 'File this', attachments: uploaded });
+    expect(sent[1].request).toMatchObject({ message: 'File this', attachments: [uploaded[1]] });
     expect(sent[1].request).not.toHaveProperty('attachmentsLeftOut');
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(2);
   } finally {
@@ -524,7 +539,7 @@ it('reads a left-out file again for a different message after the earlier one ar
   }
 });
 
-it('clears a gone file with the sent message, and keeps it while there is no text to send', async () => {
+it('keeps a missing file with or without text until the operator removes it', async () => {
   const { server, sent } = await mountUnknownDelivery();
   try {
     const source = new File(['%PDF-1.4'], 'gone.pdf');
@@ -539,6 +554,13 @@ it('clears a gone file with the sent message, and keeps it while there is no tex
     expect(model.error).toBeNull();
     await act(async () => composer.setText('Check this'));
     await act(async () => { await composer.send(); });
+    expect(sent).toEqual([]);
+    expect(composer.files).toHaveLength(1);
+    expect(composer.text).toBe('Check this');
+    await act(async () => composer.setFiles([]));
+    await act(async () => { await composer.send(); });
+    assert.ok(sent[0]?.operation === 'enqueue');
+    expect(sent[0].request).not.toHaveProperty('attachmentsLeftOut');
     expect(sent).toHaveLength(1);
     expect(composer.files).toEqual([]);
     expect(composer.text).toBe('');

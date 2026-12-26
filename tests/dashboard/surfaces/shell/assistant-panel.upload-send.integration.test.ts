@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
-import { AssistantFilesRecalled, AssistantTurnDeliveryUnknown } from '../../../../src/dashboard/surfaces/assistant/assistant-turn-queue-model.js';
+import { AssistantTurnDeliveryUnknown } from '../../../../src/dashboard/surfaces/assistant/assistant-turn-queue-model.js';
 import { AssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
 import type { AssistantFile } from '../../../../src/dashboard/surfaces/shell/assistant-panel-model.js';
 import type { AssistantStageResult } from '../../../../src/models/dashboard/assistant.js';
@@ -153,42 +153,58 @@ it('uploads expired copies again only once for one Send', async () => {
   expect(panel.host.querySelector('.hub-file')).toBeNull();
 });
 
-it.each([
-  { name: 'left-out files are read again', stop: () => new AssistantFilesRecalled() },
-  { name: 'expired copies upload again', stop: () => expired },
-])('keeps the queue revision of the check when $name', async ({ stop }) => {
+it('keeps the queue revision of the check when expired copies upload again', async () => {
   const seen: (number | undefined)[] = [];
   const panel = await mountPanel(async name => staged(name), async (_message, _mode, _attachments, context) => {
     seen.push(context?.checked?.revision);
     if (seen.length > 1) return;
     assert.ok(context?.checked);
     context.checked.revision = 7;
-    throw stop();
+    throw expired;
   });
   await panel.press('Send message');
   await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(2));
   expect(seen).toEqual([undefined, 7]);
 });
 
-it('leaves an expired file out when it is gone by the second upload', async () => {
-  let refuse = true;
-  const [first, second] = [ready('a.pdf'), ready('b.pdf')];
+it.each([
+  { state: 'first', active: null, expire: false },
+  { state: 'queued', active: ACTIVE, expire: false },
+  { state: 'expired', active: null, expire: true },
+])('keeps a $state message until the missing file is removed', async ({ active, expire }) => {
+  const first = ready('a.pdf'), second = ready('b.pdf');
   assert.ok(second.stage?.state === 'ready');
   const read = vi.spyOn(second.stage.source, 'arrayBuffer');
+  const disappear = () => read.mockRejectedValue(new DOMException('Unavailable', 'NotFoundError'));
+  if (!expire) disappear();
+  let refuse = expire;
   const panel = await mountPanel(async name => staged(name), async () => {
     if (!refuse) return;
     refuse = false;
-    read.mockRejectedValue(new DOMException('The file could not be found.', 'NotFoundError'));
+    disappear();
     throw expired;
-  }, null, [first, second]);
+  }, active, [first, second]);
   await panel.press('Send message');
-  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(2));
-  expect(panel.uploaded).toEqual(['a.pdf', 'b.pdf', 'a.pdf']);
-  expect(panel.queued.mock.calls.map(([, , ids, context]) => [ids.length, context?.attachmentsLeftOut])).toEqual([[2, undefined], [1, true]]);
+  await vi.waitFor(() => expect(panel.toast.mock.calls).toEqual([[NOT_SENT]]));
+  expect(panel.uploaded).toEqual(expire ? ['a.pdf', 'b.pdf', 'a.pdf'] : ['a.pdf']);
+  expect(panel.queued.mock.calls.map(([, , ids, context]) => [ids.length, context?.attachmentsLeftOut])).toEqual(expire ? [[2, undefined]] : []);
   expect(panel.host.querySelector('.hub-transcript [role="alert"]')).toBeNull();
   expect(panel.host.querySelector('.hub-chat-notice')).toBeNull();
-  expect(panel.toast).not.toHaveBeenCalled();
+  expect(panel.host.querySelector('textarea')?.value).toBe('Check these');
+  expect(panel.host.querySelectorAll('.hub-file')).toHaveLength(2);
+  expect(panel.button('Remove attachment b.pdf').closest('.hub-file')?.querySelector('[role="status"]')?.textContent).toBe('File not found');
+  await type(panel.host, 'Check again');
+  expect(panel.button('Send message').disabled).toBe(true);
+  await panel.press('Remove attachment b.pdf');
+  expect(panel.button('Send message').disabled).toBe(false);
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(expire ? 2 : 1));
+  const last = panel.queued.mock.calls.at(-1);
+  expect(last?.[0]).toBe('Check again');
+  expect(last?.[2]).toHaveLength(1);
+  expect(last?.[3]?.attachmentsLeftOut).toBeUndefined();
   expect(panel.host.querySelector('.hub-file')).toBeNull();
+  expect(panel.host.querySelector('textarea')?.value).toBe('');
 });
 
 it('does not send again when the delivery is unknown', async () => {

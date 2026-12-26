@@ -210,3 +210,28 @@ it.each([
   assert.equal(draft.read().text, left);
   assert.equal(other.read().text, 'Other draft');
 });
+
+async function settleReopenedFile(same: boolean) {
+  const gate = Promise.withResolvers<void>();
+  const { draft, other } = sessionDraft();
+  const file = { id: 'original', name: 'Report.csv', status: 'Attached' as const };
+  draft.retain({ text: 'Check again', files: [file] });
+  const enqueue = vi.fn(() => gate.promise);
+  const panel = await mountPanel('', enqueue, draft);
+  await panel.send();
+  await unmountPanel();
+  assert.equal((await mountPanel('', unexpected, other)).text(), 'Other draft');
+  await unmountPanel();
+  const files = [{ ...file, id: same ? file.id : 'new' }];
+  draft.retain({ text: 'Check again', files });
+  const reopened = await mountPanel('', unexpected, draft);
+  assert.equal(reopened.text(), 'Check again');
+  await act(async () => gate.resolve());
+  assert.equal(reopened.text(), same ? '' : 'Check again');
+  assert.equal(reopened.host.querySelectorAll('.hub-file').length, same ? 0 : 1);
+  assert.deepEqual(draft.read().files, same ? [] : files);
+  assert.equal(enqueue.mock.calls.length, 1);
+}
+
+it('clears a reopened draft with the same file identities in a new list', () => settleReopenedFile(true));
+it('keeps a reopened draft with a replacement file of the same name', () => settleReopenedFile(false));

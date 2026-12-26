@@ -51,7 +51,7 @@ async function sendQueued(queue: AssistantSendQueue, { value, served, isCurrent,
     const outcome = await enqueueUpload(queue, value, upload, tracking);
     if (outcome.state === 'queued') return upload;
     if (expired !== undefined) throw expired;
-    if (outcome.state === 'expired') expired = outcome.cause;
+    expired = outcome.cause;
     progress.requested = false;
     upload = await uploadFiles(value.files, served);
     if (!isCurrent()) return upload;
@@ -75,7 +75,7 @@ async function sendWork(round: SendRound): Promise<AssistantConversation> {
   if (served.state.turnQueue?.activeId != null || (served.state.turnQueue?.items.length ?? 0) > 0) throw new Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_BUSY);
   served.onAction({ type: 'edit', value: value.text });
   served.onAction({ type: 'send', approvalMode: value.approvalMode, attachments: upload.sent.map(({ id, name }) => ({ id, name })), staged: upload.staged,
-    ...(value.worksheet === undefined ? {} : { worksheet: value.worksheet }), ...leftOutMark(upload, value) });
+    ...(value.worksheet === undefined ? {} : { worksheet: value.worksheet }), ...leftOutMark(value) });
   releaseUploads(value.files);
   progress.dispatched = true;
   return next(upload);

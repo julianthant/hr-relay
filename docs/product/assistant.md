@@ -81,9 +81,9 @@ verified by readback before any later send. If the earlier message was received 
 attachments and spreadsheet files match, even after a run or approval change, Relay counts that
 message as sent, clears the draft and sends nothing twice. Spreadsheets are
 saved to the library and never become message attachments. Attaching a file checks only its type
-and size. Send uploads the files, then sends the message. A file that is gone at Send is left out
-without a notice, and the sent message lists only the files that went. A file whose tile shows a problem
-is left out the same way. The send carries a mark
+and size. Send uploads the files, then sends the message. If an attached file is missing, Relay keeps
+my message and marks the file. I remove or replace it before sending again.
+A file refused before it became an attachment stays out of the message. The send carries a mark
 that a file was left out, without its name, and the model never sees the mark. From that message on, the Assistant
 reads only files sent with it or after it, and a new start never takes an earlier PDF instead.
 If I attach a file or a file is left out, my message closes any open proposal. It cannot confirm a

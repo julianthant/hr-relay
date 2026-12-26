@@ -743,17 +743,16 @@ match, the notice keeps the draft for a deliberate repeat, including after a run
 change. A chat read that shows the earlier message clears the unchanged draft and the notice, so the
 same text sent later is a new message. A Send pressed before that read is still the earlier message and
 sends nothing. Spreadsheets are saved to the library. Attached files upload
-when Send is pressed, never in the background. A file whose read fails with `NotFoundError` is left out, and the request carries
-`attachmentsLeftOut: true` without a name. Chromium gives the same error for a file in a folder that
-cannot be opened, so that file is left out too. A tile that shows a problem when Send is pressed
-is left out with the same mark and stays until the message is sent. Any other read failure or a
-refusal stops the send with one line. The mark is stored in the accepted turn. File reads, new PDF starts and replay ignore
+when Send is pressed, never in the background. A missing file stops the send, including when an
+expired upload is read again. The draft stays in the composer, the tile says "File not found" and
+the toast says "Message not sent". Send stays off until the operator removes or replaces the file.
+Other read failures and upload refusals also stop the send. A file refused before it became an
+attachment stays out of the message. Its tile stays until the message is sent and the request carries
+`attachmentsLeftOut: true` without a name. The mark is stored in the accepted turn. File reads, new PDF starts and replay ignore
 files from messages before the latest marked one. A message with attachments or the mark supersedes
 an open proposal and cannot approve, include skipped rows, confirm a worksheet check or retry a chain.
-A later Retry cannot reuse an approval from before that message. An unknown send keeps its uploaded copies and its
-left-out files for the comparison above. A received earlier message releases them, so the next Send
-reads the files again. When the earlier message is absent or different, the same Send reads the
-left-out files again before its one new request. That request keeps the queue revision of the check, so
+A later Retry cannot reuse an approval from before that message. An unknown send keeps its uploaded copies for the comparison above.
+A received earlier message releases them. A new request keeps the queue revision of the check, so
 it is refused if the earlier message arrives in the meantime. A refusal for an unavailable copy releases them too, and the same Send uploads
 the files again once with a new request. The server still refuses a copy that
 another message holds.
