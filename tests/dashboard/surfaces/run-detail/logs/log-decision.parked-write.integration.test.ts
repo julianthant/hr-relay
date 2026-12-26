@@ -166,7 +166,10 @@ describe("a termination whose Submit did not confirm", () => {
     await relay.press(saveCard, new RegExp(`^Saved as ${COMPOSITION_RECEIPT}$`, "u"));
     await relay.press(confirmDialog, /^It saved$/u);
     await relay.waitFor(() => relay.termination()?.status === "committed" || undefined, "the original save to settle");
-    await relay.waitFor(() => !row() || undefined, "the answered run to leave the filter");
+    const empty = `No ${separationsDescriptor.label} runs need your attention`;
+    await relay.waitFor(() => document.querySelector('[aria-label="Queue"]')?.textContent?.includes(empty) || undefined,
+      "the Separations Queue to finish filtering the answered run");
+    assert.ok(!row());
     const after = await openStatuses();
     assert.equal(after("Needs you or failed")?.textContent, "Needs you or failed0");
     assert.equal(after("Cancelled")?.textContent, "Cancelled1");
