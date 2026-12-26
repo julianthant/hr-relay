@@ -2,7 +2,7 @@ import type { ChildProcessModule, SpawnOptions } from "../../support/helpers/own
 import { EventEmitter } from "node:events";
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, expect, it, vi } from "vitest";
 import { launchDashboard } from "../../../scripts/dev/dashboard.js";
@@ -38,6 +38,7 @@ class Child extends EventEmitter {
   exitCode: number | null = null;
   signalCode = null;
   connected = false;
+  send = vi.fn();
   stdio = [null, null, null, null, new PassThrough()];
   unref = vi.fn();
   kill = vi.fn(() => true);
@@ -290,20 +291,54 @@ it.each(["deadline", "second interrupt"])("ends an incomplete seeded dashboard s
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it.each(["deadline", "interrupt"])("records an incomplete headless workspace stop at the %s", async end => {
+it.each(["deadline", "interrupt", "deadline interrupted"])("records an incomplete headless workspace stop at the %s", async end => {
   const { child, close, processes, signals } = permanentFailure();
   const write = vi.spyOn(process.stderr, "write").mockReturnValue(true);
   const backend = launch(processes, [], true);
   const stopped = haltDashboard(processes);
   child.finish();
-  if (end === "deadline") await vi.advanceTimersByTimeAsync(LAUNCHER_STOP_MS);
-  else signals.emit("SIGINT");
+  if (end !== "interrupt") vi.advanceTimersByTime(LAUNCHER_STOP_MS);
+  if (end !== "deadline") signals.emit("SIGINT");
   expect(await stopped).toBe(false);
   expect(await backend.closed).toBe(false);
   expect(close).toHaveBeenCalledTimes(4);
   expect(mocks.workspace).toHaveBeenCalledOnce();
   expect(write).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/stop incomplete.*profile files/iu));
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("cleans up when the seeded server receives IPC stop before the same console interrupt", async () => {
+  const { child, signals, close } = fixture();
+  const binding = { storeDirectory: "synthetic", backendPort: 18001, lockPort: 18002, frontendPort: 18003 };
+  Object.defineProperty(process, "argv", { value: ["node", "serve", "bundle", JSON.stringify(binding), "development"] });
+  Object.defineProperty(process, "connected", { value: false });
+  const done = import("../../../scripts/dev/seeded-serve.js");
+  await vi.waitFor(() => expect(signals.listenerCount("message")).toBe(1));
+  signals.emit("message", "stop");
+  expect(child.kill).toHaveBeenCalledExactlyOnceWith("SIGTERM");
+  signals.emit("SIGINT");
+  expect(close).not.toHaveBeenCalled();
+  child.finish();
+  await done;
+  expect(process.exitCode).toBe(0);
+  expect(mocks.release).toHaveBeenCalledOnce();
+  expect(mocks.marker).not.toHaveBeenCalled();
+});
+
+it("ends the outer seeded server step on the second console interrupt", async () => {
+  const { child, signals, close } = fixture();
+  const write = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  child.connected = true;
+  const controller = new AbortController();
+  signals.on("SIGINT", () => controller.abort());
+  const done = runNode([], { cwd: ".", env: {}, signal: controller.signal, ipc: true });
+  signals.emit("SIGINT");
+  expect(child.send).toHaveBeenCalledExactlyOnceWith("stop");
+  expect(close).not.toHaveBeenCalled();
+  signals.emit("SIGINT");
+  await expect(done).rejects.toThrow("seeded-stop-incomplete");
+  expect(close).toHaveBeenCalledOnce();
+  expect(write).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/stop incomplete.*seeded folders/iu));
 });
 
 it("ends failed seeded preparation at its only deadline with the temporary files retained", async () => {
