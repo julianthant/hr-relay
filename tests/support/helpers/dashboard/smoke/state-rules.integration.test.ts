@@ -536,10 +536,15 @@ it.each(["8px", "9px", "8px 8px 8px 9px", "thick border"])("checks calendar shel
   else assert.match(found.join(" "), /Previous month.*cannot be reached/su);
 });
 
-it("keeps surviving options in the page inventory", async () => {
+it.each([
+  ["option", '<div role="option" style="height:20px"></div>'],
+  ["transparent input", '<label>Behind<input type="checkbox" style="opacity:0"></label>'],
+  ["transparent button", '<style>button.pin:not(:focus){opacity:0}</style><button class="pin" style="outline:none">Behind</button>'],
+] as const)("checks the surviving %s after dismissal", async (kind, markup) => {
   await openMenu();
-  await page.locator("body").evaluate(body => body.insertAdjacentHTML("beforeend", '<div role="option" style="height:20px"></div>'));
-  assert.match((await focus()).join(" "), /has no name/u);
+  await page.locator("body").evaluate((body, html) => body.insertAdjacentHTML("beforeend", html), markup);
+  if (kind === "option") assert.match((await focus()).join(" "), /has no name/u);
+  else assert.deepEqual(await focus(), ['"Behind" shows no focus ring']);
 });
 
 it.each(["", "behind"])("accepts an equivalent replacement button with id '%s'", async id => {
@@ -556,16 +561,11 @@ it.each(["", "behind"])("accepts an equivalent replacement button with id '%s'",
   assert.deepEqual(await focus(), []);
 });
 
-it("checks a transparent input through its visible label after dismissal", async () => {
-  await openMenu();
-  await page.locator("body").evaluate(body => body.insertAdjacentHTML("beforeend", '<label>Behind<input type="checkbox" style="opacity:0"></label>'));
-  assert.deepEqual(await focus(), ['"Behind" shows no focus ring']);
-});
-
 it("keeps a tabbable menu in the keyboard inventory", async () => {
   await openMenu();
+  await page.locator("#choices").evaluate(menu => menu.setAttribute("aria-label", "Choices panel"));
   await page.locator("#choices").evaluate((menu: HTMLElement) => { menu.tabIndex = 0; });
-  assert.match((await focus()).join(" "), /First.*Middle.*Last.*cannot be reached/su);
+  assert.match((await focus()).join(" "), /"Choices panel" cannot be reached/u);
 });
 
 it("blurs only once before taking the page inventory", async () => {
