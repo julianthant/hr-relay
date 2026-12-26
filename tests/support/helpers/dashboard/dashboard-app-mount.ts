@@ -109,7 +109,7 @@ export function appClient(): DashboardClient {
 export function appClientWithHistory(): DashboardClient {
   const client = appClient();
   const history = assistantHistoryServer();
-  onTestFinished(history.close);
+  onTestFinished(() => history.close());
   return {
     ...client,
     ...history.client,

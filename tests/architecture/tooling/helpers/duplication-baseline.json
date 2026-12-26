@@ -16,7 +16,6 @@
     "tests/backend/runs/queries/run-detail.dashboard-read-scan-bounds.integration.test.ts": 28,
     "tests/backend/transports/http/routes/explorer.i9.integration.test.ts": 28,
     "tests/backend/transports/http/routes/explorer.onboarding-work-study.integration.test.ts": 28,
-    "tests/dashboard/app/dashboard-app-model.test.ts": 24,
     "tests/dashboard/client/index.start-plan-contract.test.ts": 40,
     "tests/models/dashboard/artifacts.test.ts": 41,
     "tests/models/dashboard/run-detail.test.ts": 45,

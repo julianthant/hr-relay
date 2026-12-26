@@ -87,9 +87,11 @@ async function storedBatch() {
   const bytes = await readArtifactBytes(() => artifacts.open(artifact));
   const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock, pid: 4243 });
   const reader = testRunService(database, clock);
+  const publication = { actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Person lookup" };
   for (const member of members) {
     database.authority.runs.enqueue(member);
-    emitter.emit(runQueuedSpanEvent({ run: member, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Person lookup" }));
+    database.authority.runStateFacts.admit(member.envelope.runId, { kind: "admitted", ...publication, subtitle: null });
+    emitter.emit(runQueuedSpanEvent({ run: member, ...publication }));
     assert.equal(reader.transition({ commandId: member === run ? UUID_7 : UUID_6, runId: member.envelope.runId, expectedVersion: member.version,
       lifecycle: { state: "terminal", outcome: "cancelled", endedAt: clock.now().toISOString() } }).state, "applied");
   }
