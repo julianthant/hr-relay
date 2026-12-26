@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { WorkbookIdSchema } from './workbooks.js';
-import { WorkbookRowSubjectSchema } from "../processing/workbooks/read-result.js";
+import { WorkbookRowSubjectSchema } from "./workbook-vocabulary.js";
 const name = z.string().refine(value => value.trim().length > 0);
 export const PlannedRunOutputSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('worksheet-archives'), state: z.literal('after-row-choice') }),

@@ -119,8 +119,9 @@ shows `MM/DD/YYYY`, includes Today, and is capped at the served local Today. A f
 date produces Choose a valid date. Date changes clear the served run selection. Live elapsed
 values use `state/served-clock.ts`, calibrated from the bootstrap server instant with monotonic
 browser time. A completed duration uses its terminal bound rather than advancing with now.
-While the window is hidden the clock ticks once a minute, which still moves the day at midnight.
-The browser's monotonic time stops while the computer sleeps. When the clock finds itself 5 seconds
+The clock stops while hidden. On return it immediately adds elapsed monotonic time.
+If that timer paused during sleep across midnight, Today can still show yesterday until the
+server answers. When the clock finds itself 5 seconds
 or more apart from the browser's wall time, it reads the server instant again. A failed read keeps the
 old instant and is tried again when the window next becomes visible or gets the focus.
 
@@ -553,7 +554,8 @@ shown on its card. While the notice shows, each card's caption says Selected or 
 of its checkbox. The disabled checkbox returns while you type and until the next save attempt. Cards
 keep their place and height.
 Keyboard focus on the record stays there when a repair starts or ends.
-Discard local changes restores that record's last saved choice, moves focus to
+If the review cannot refresh during a repair, Refresh failed appears beside the notice.
+Discard changes restores that record's last saved choice, moves focus to
 that record and lets other records' edits save. Saving normalizes spacing and recognized US state
 names. A blank Address 2 stays explicitly blank.
 Approval remains blocked until the selected records have consistent, complete address evidence.
@@ -805,7 +807,7 @@ Settings sidebar has no Advanced or Status group, and no Preflight, Storage or c
 
 General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a row that stays in view at the top of the page if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.
 
-**Erase Relay data** in Account uses the active ready profile's session owner and the typed delete client. Its confirmation
+**Erase** in Account uses the active ready profile's session owner and the typed delete client. Its confirmation
 is keyed to the profile and session epoch, and the request carries both as expected authority. The server
 atomically compares them with the authenticated selection before stopping work, detaching or erasing data. Rendering, navigation and Cancel dispatch nothing; confirmation
 dispatches once and disables deletion. Only the delete endpoint's final signed-out acknowledgment clears
@@ -940,8 +942,8 @@ from today again. The server decides whether a date is in the future, and a refu
 "Choose dates through today (Pacific)" without Retry. Today reads the later of the
 dashboard clock's Pacific day and the last day the server reported. When the answer or refusal shows
 that the server is on another day, Records selects that day once and reads it, and prefers the
-server's day until the clock's day changes. A refused default day is corrected the same way. A refusal
-that names no day falls back to the last known server day, otherwise the day before the refused one.
+server's day until the clock's day changes. A refused default day is corrected the same way. The refusal
+names only the server’s Pacific day.
 Typed and linked dates are never changed.
 Search text, paging and download authority stay in memory. Search pauses 250 ms before it reads, keeps the
 old rows until the answer and starts empty when Records opens from Settings or Search. A new or cleared

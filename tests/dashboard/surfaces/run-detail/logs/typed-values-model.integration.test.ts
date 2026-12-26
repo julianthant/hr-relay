@@ -32,6 +32,10 @@ describe("the logs of a separation started with typed timecard dates", () => {
       "Uses values typed by hand: Last day worked, Separation date"].map(line => text.indexOf(line));
     assert.ok(inOrder.every((at, index) => at > (inOrder[index - 1] ?? -1)), `${inOrder.join(", ")} in ${text}`);
     assert.doesNotMatch(text, /Done outside Relay/u);
+    for (const label of ["Timecard Search", "Timecard", "Reconciled Dates"]) {
+      const stage = feed()?.querySelector(`[role="group"][aria-label="${label}"] dt`);
+      assert.equal(stage?.textContent, `${label}Manual values`);
+    }
     assert.equal(relay.stored.writeIntents(), 0);
   }, 180_000);
 });

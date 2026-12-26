@@ -18,12 +18,16 @@ it("names every demo run after a made-up person and records the values its finis
   demoPlan(copy);
   expect(JSON.stringify(copy)).toBe(before);
   expect(copy.runs.every(row => row.run.displayName?.startsWith("Synthetic ") === true)).toBe(true);
+  for (const { run, events } of copy.runs) {
+    expect(names).toContain(run.displayName);
+    expect(events.find(event => event.t === "run.queued")).toMatchObject({ title: "Run queued" });
+  }
   expect(copy.runs.flatMap(row => row.events).some(event => event.t === "data.observed")).toBe(false);
   expect(demo.runs.map(row => row.run.envelope.runId)).toEqual(copy.runs.map(row => row.run.envelope.runId));
   for (const row of demo.runs) {
     expect(names).toContain(row.run.displayName);
     expect(row.run.displayName).toMatch(/^Synthetic [A-Z][a-z]+$/u);
-    expect(row.events.find(event => event.t === "run.queued")).toMatchObject({ title: row.run.displayName });
+    expect(row.events.find(event => event.t === "run.queued")).toMatchObject({ title: "Run queued" });
     expect(row.events.map(event => SpanEventWireSchema.parse(event))).toEqual(row.events);
   }
   const lookup = demo.runs.find(row => "live" in row && row.workflow.id === "person-lookup" && row.state === "succeeded");

@@ -14,6 +14,7 @@ import { TaskError } from "../../../src/workflow-kit/errors.js";
 import { PositiveIntSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
+import { contactJourneyDriver } from "../helpers/backend/contact-journey.js";
 import { journeySessionFactory } from "../helpers/backend/journey-worker-controls.js";
 import { duoCeremonyGatesOver } from "../helpers/duo-ceremony-fixtures.js";
 import { healthyCrmDriver, healthyUcpathDriver, sessionFactoryHarness } from "../helpers/phase1f-executor-harness.js";
@@ -49,6 +50,7 @@ try {
   try {
     const failing = () => existsSync(join(barrier, "fail-ucpath"));
     const ucpath = () => {
+      if (args[0] === "emergency-contact" && barrier !== "-") return contactJourneyDriver(barrier);
       const earlierWriteIntentId = failing() ? readFileSync(join(barrier, "fail-ucpath"), "utf8") : "";
       if (earlierWriteIntentId) throw new TaskError(SearchPersonOrg.id, "EARLIER_SAVE_UNRESOLVED", "An earlier save is unresolved.", { earlierWriteIntentId });
       const driver = healthyUcpathDriver();

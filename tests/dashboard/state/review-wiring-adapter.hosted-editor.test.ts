@@ -168,7 +168,7 @@ it.each(["refresh", "day-round-trip"] as const)("finishes a closed review's foot
   await records(h, true);
   await saveEdits();
   assert.equal(h.commands.length, 2);
-  assert.equal(hasButton(shown, "Discard local changes"), false);
+  assert.equal(hasButton(shown, "Discard changes"), false);
 });
 
 it("finishes a closed review's footer Discard after its day host remounts under StrictMode effect replay", async () => {

@@ -87,11 +87,14 @@ function stageState(step: PreviewStep): "exercised" | "unavailable" | "skipped" 
   return step.state === "unavailable" ? "unavailable" : "exercised";
 }
 
-function stageDetail(step: PreviewStep, node: RuntimeNode | undefined, stopped: ReadonlySet<string | undefined>): string {
+function stageDetail(step: PreviewStep, node: RuntimeNode | undefined, stopped: ReadonlySet<string | undefined>, typed: ReadonlySet<string>): string {
   switch (step.state) {
     case "delegation-preview": return "Previewed child changes without saving.";
     case "publication-preview": return "Prepared and checked without saving.";
-    case "not-run": return stopped.has(step.nodeId) ? "Required evidence unavailable" : SKIP_DETAILS[step.reason];
+    case "not-run":
+      if (stopped.has(step.nodeId)) return "Required evidence unavailable";
+      if (step.reason === "step-omitted" && node && node.kind !== "transaction" && typed.has(step.nodeId)) return SKIP_DETAILS["operator-asserted"];
+      return SKIP_DETAILS[step.reason];
     case "unavailable": return "Needs a result from a live run";
     case "transaction-preview": return step.preview.outcome.state === "would-prepare"
       ? "Filled, verified and captured without submitting" : alreadyPresentDetail(node);
@@ -143,11 +146,15 @@ export function dryRunPreviewForLogs(deps: DryRunLogDeps, authority: RunRecord, 
   const stopped = new Set(row?.taskSpans.filter(span => span.attempt === result.attempt && span.notRunReason === "required-evidence-unavailable")
     .map(span => nodeIdOfTaskSpanPath(span.spanPath)));
   const nodes = descriptor.contractFingerprint === result.contractFingerprint ? descriptorRuntimeNodes(descriptor) : [];
+  const typed = new Set(authority.envelope.stepOmissions?.flatMap(entry => {
+    if (entry.workflow !== undefined || Object.keys(entry.facts).length === 0) return [];
+    return descriptor.stepOmissions.find(spec => spec.step === entry.step)?.skips ?? [];
+  }));
   return DryRunPreviewWireSchema.parse({ state: "available", coverage: preview.coverage.state, stages: preview.steps.map((step, index) => {
     const node = nodes.find(candidate => candidate.id === step.nodeId);
     const samples = step.state === "transaction-preview" ? step.samples : [];
     const status = stageSave(step, save, privateValue);
-    const detail = status.detail ?? stageDetail(step, node, stopped);
+    const detail = status.detail ?? stageDetail(step, node, stopped, typed);
     return { id: step.nodeId, label: stageLabel(node, String(step.nodeId)), ...status,
       detail: detail + (index === preview.steps.length - 1 ? coverageSuffix(preview.coverage) : ""),
       ...(samples.length === 0 ? {} : { sample: { label: "dry-run sample", value: samples.map(sample =>

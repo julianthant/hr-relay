@@ -1,9 +1,11 @@
-import { readEarlierSave, unreadableSave } from "../../execution/run-execution-write.js";
+import { UcpathContactRefusedError, UcpathContactWriteTargetSchema } from "../../../../models/systems/ucpath/emergency-contacts.js";
+import { sameContactName } from "../../../../rules/ucpath/contact-differences.js";
+import type { WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
+import { isUnreadableSave, readEarlierSave, unreadableSave } from "../../execution/run-execution-write.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
-import type { WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { savedRecordSystem } from "../../../runs/decisions/decision-catalog.js";
-import { subjectMatches, type OpenWriteRepositories, type SubjectWrite } from "../../../storage/sqlite/subject-writes.js";
+import { earlierContact, subjectMatches, type OpenWriteRepositories, type SubjectWrite } from "../../../storage/sqlite/subject-writes.js";
 import type { TransactionRuntimeNode } from "../write-resolution-binding.js";
 
 export type { SubjectWrite };
@@ -12,6 +14,27 @@ function reusableWrite(other: WriteIntentRecord, { key, owner }: SubjectWrite) {
   if (other.idempotencyKey !== key) return false;
   if (other.status === "committed" || other.status === "observed-present") return true;
   return other.status === "attempting" && other.runId === owner?.runId && other.runAttempt === owner.attempt;
+}
+
+export function refuseCompetingSave(repositories: OpenWriteRepositories, write: SubjectWrite): void {
+  const { commitContract, commitInput, system, key } = write;
+  if (commitContract.id !== "ucpath/save-emergency-contact") return refuseOpenSubjectWrite(repositories, write);
+  const target = UcpathContactWriteTargetSchema.parse(commitInput);
+  const unresolved = readEarlierSave(commitContract.id, () => repositories.writeIntents.listBySystem(system, "unresolved", commitContract.id));
+  for (const other of unresolved) {
+    if (other.taskId !== commitContract.id || other.idempotencyKey === key) continue;
+    if (other.status !== "attempting" && other.status !== "parked") throw new Error("competing-intent-not-unresolved");
+    let earlier: ReturnType<typeof earlierContact>;
+    try {
+      earlier = readEarlierSave(commitContract.id, () => earlierContact(repositories, other), other.writeIntentId);
+    } catch (error) {
+      if (!(error instanceof UcpathContactRefusedError) && !isUnreadableSave(error)) throw error;
+    }
+    if (earlier === undefined) {
+      throw new TaskError(commitContract.id, "EARLIER_SAVE_UNRESOLVED", "Relay cannot tell whose contact was in the earlier save", { earlierWriteIntentId: other.writeIntentId });
+    }
+    if (earlier.emplId === target.emplId && sameContactName(earlier.contact.name, target.contact.name)) throw earlierWriteError(commitContract, other);
+  }
 }
 
 export function refuseOpenSubjectWrite(repositories: OpenWriteRepositories, write: SubjectWrite): void {

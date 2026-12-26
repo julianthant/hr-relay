@@ -15,8 +15,8 @@ import { listCanonicalRunsInTurns } from "../../../runs/queries/canonical-runs.j
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import type { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { assertSourceClosuresProved, rememberUnprovedSourceClosure } from "../../../storage/source-closure.js";
+import { createHealthAdmissionRecovery } from "../../../storage/sqlite/witness-write-client.js";
 import type { LogWriter } from "../../../storage/events/log-writer.js";
-
 export interface NotificationHealthReading { freeBytes: number; walBytes: number; failedBackups: readonly string[]; leaseExpired: boolean }
 type ChangeKey = ReturnType<AuthorityDatabase["changeKey"]>;
 type LogWriterSample = LogWriter["sampleStateVersion"];
@@ -93,7 +93,6 @@ async function readHeartbeats(database: AuthorityDatabase, reader: Pick<RunRecor
   heartbeatSamples.set(database, { key: walked.key, writerVersion: sameKey(walked.key, opening) ? writerVersion : undefined, heartbeats: walked.heartbeats });
   return walked.heartbeats;
 }
-
 async function readFailedBackups(admission: RuntimeAdmission, root: string, signal?: AbortSignal): Promise<string[]> {
   const files = existsSync(root) ? readdirSync(root).filter(name => name.endsWith(".manifest.json")) : [];
   if (files.length === 0) return [];
@@ -108,7 +107,6 @@ async function readFailedBackups(admission: RuntimeAdmission, root: string, sign
     }
   }));
 }
-
 export async function readNotificationHealth(input: { admission: RuntimeAdmission; database: AuthorityDatabase; reader: Pick<RunRecordService, "list">; stateRoot: string; clock: Clock; signal?: AbortSignal; sampleLogWriterState?: LogWriterSample }): Promise<NotificationHealthReading> {
   const { database, stateRoot, clock, sampleLogWriterState } = input;
   const filesystem = statfsSync(stateRoot, { bigint: true });
@@ -118,7 +116,6 @@ export async function readNotificationHealth(input: { admission: RuntimeAdmissio
   const failedBackups = await readFailedBackups(input.admission, join(stateRoot, "backups", "authority"), input.signal);
   return { freeBytes: Number(filesystem.bavail * filesystem.bsize), walBytes: existsSync(wal) ? statSync(wal).size : 0, failedBackups, leaseExpired };
 }
-
 function healthState(concern: z.infer<typeof StorageHealthConcernSchema>) {
   return concern === "backup" ? "failed" as const : "degraded" as const;
 }
@@ -140,11 +137,9 @@ function healthOccurrence(previous: { occurrence: number; active: boolean; creat
   const started = active && previous?.active !== true;
   return { started, createdAt: previous?.createdAt ?? at, occurrence: (previous?.occurrence ?? 0) + (started ? 1 : 0) };
 }
-
 type HealthInput = { database: AuthorityDatabase; clock: Clock; inbox: NotificationInbox; read(): Promise<NotificationHealthReading>; signal?: AbortSignal; sampleLogWriterState?: LogWriterSample };
 type HealthRecords = z.input<typeof NotificationHealthSchema>[];
 type HealthWorker = ReturnType<typeof prepareHealthWrite>;
-
 function prepareHealthWrite({ database, signal }: HealthInput, closures: Set<unknown>) {
   const records = Promise.withResolvers<HealthRecords>();
   const controller = new AbortController();
@@ -171,7 +166,6 @@ function prepareHealthWrite({ database, signal }: HealthInput, closures: Set<unk
     if ("error" in outcome && outcome.error !== cancelled && outcome.error !== reason) throw outcome.error;
   } };
 }
-
 async function publishHealth(input: HealthInput, worker: HealthWorker, reading: NotificationHealthReading,
   { priorWal, publishedBackups }: { priorWal: Parameters<typeof walSamples>[0]; publishedBackups: Set<string> }) {
   const { database, inbox, clock } = input;
@@ -196,20 +190,31 @@ async function publishHealth(input: HealthInput, worker: HealthWorker, reading: 
   }
   return ownWrite(database, records, worker);
 }
-
 function readWalObservation({ database, clock }: HealthInput) {
   const priorWal = database.authority.notificationHealth.get("wal-growth");
   return { priorWal, fresh: priorWal !== undefined && clock.nowMs() - Date.parse(priorWal.observedAt) < 60_000 };
 }
 
+async function discoverHealth(input: HealthInput, worker: HealthWorker) {
+  try { return await input.read(); }
+  catch (error) {
+    await worker.fail(error);
+    if (input.signal?.aborted) return;
+    throw error;
+  }
+}
 export function createNotificationHealthObserver(input: HealthInput) {
   let publishedBackups = new Set<string>();
   let prepared: HealthWorker | undefined;
-  const closures = new Set<unknown>();
+  const recovery = createHealthAdmissionRecovery();
+  const { closures } = recovery;
   return async (mode: "prepare" | "observe" = "observe") => {
+    const stopped = () => input.signal?.aborted === true;
+    if (recovery.canResume(mode, input.signal)) {
+      await recovery.resume();
+      prepared = undefined;
+    }
     assertSourceClosuresProved(closures);
-    const { database, signal } = input;
-    const stopped = () => signal?.aborted === true;
     if (stopped()) {
       const idle = prepared;
       prepared = undefined;
@@ -222,13 +227,8 @@ export function createNotificationHealthObserver(input: HealthInput) {
     if (readWalObservation(input).fresh) return;
     const worker = prepared ?? prepareHealthWrite(input, closures);
     prepared = undefined;
-    let reading: NotificationHealthReading;
-    try { reading = await input.read(); }
-    catch (error) {
-      await worker.fail(error);
-      if (stopped()) return;
-      throw error;
-    }
+    const reading = await discoverHealth(input, worker);
+    if (!reading) return;
     let advanced: HeartbeatSample | undefined;
     try {
       await worker.startup;
@@ -237,14 +237,14 @@ export function createNotificationHealthObserver(input: HealthInput) {
       const { priorWal, fresh } = readWalObservation(input);
       if (fresh) return worker.fail(worker.cancelled);
       advanced = await publishHealth(input, worker, reading, { priorWal, publishedBackups });
-    }
-    catch (error) {
+    } catch (error) {
       await worker.fail(error);
       throw error;
     }
+    recovery.settled();
     publishedBackups = new Set(reading.failedBackups);
     if (advanced !== undefined && input.sampleLogWriterState !== undefined) {
-      advanced.writerVersion = await sampleAt(database, advanced.key, input.sampleLogWriterState);
+      advanced.writerVersion = await sampleAt(input.database, advanced.key, input.sampleLogWriterState);
     }
   };
 }

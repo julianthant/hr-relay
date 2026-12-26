@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
-import { basename, dirname, relative, resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 import ts from "typescript";
+import { z } from "zod";
 import { normalize, parse, visit } from "./ratchet-source.js";
+import { staticSpecifierResolver } from "./runner-source-ast.js";
 
 function erasedDependency(node: ts.ImportDeclaration | ts.ExportDeclaration): boolean {
   if (ts.isExportDeclaration(node)) {
@@ -15,55 +17,141 @@ function erasedDependency(node: ts.ImportDeclaration | ts.ExportDeclaration): bo
     && bindings.elements.length > 0 && bindings.elements.every(element => element.isTypeOnly));
 }
 
-function moduleSpecifiers(file: string, runtimeOnly = false): string[] {
-  const specs: string[] = [];
-  visit(parse(file), (node) => {
+type Dependency = { specifier: string; kind: "static" | "lazy" | "type" };
+
+const staticSpecifier = staticSpecifierResolver();
+
+function moduleSpecifiers(source: ts.SourceFile) {
+  const specs: Dependency[] = [];
+  visit(source, (node) => {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
       && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
-      if (runtimeOnly && erasedDependency(node)) return;
-      specs.push(node.moduleSpecifier.text);
+      specs.push({ specifier: node.moduleSpecifier.text, kind: erasedDependency(node) ? "type" : "static" });
     }
-    if (runtimeOnly) return;
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
-      && node.arguments[0] && ts.isStringLiteralLike(node.arguments[0])) specs.push(node.arguments[0].text);
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments[0]) {
+      const specifier = staticSpecifier(node.arguments[0]);
+      if (specifier !== undefined) specs.push({ specifier, kind: "lazy" });
+    }
     if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)
-      && ts.isStringLiteral(node.argument.literal)) specs.push(node.argument.literal.text);
+      && ts.isStringLiteral(node.argument.literal)) specs.push({ specifier: node.argument.literal.text, kind: "type" });
   });
   return specs;
 }
 
-function resolveModule(file: string, specifier: string): string | undefined {
+function resolveModule(file: string, specifier: string, files?: ReadonlySet<string>): string | undefined {
   if (!specifier.startsWith(".")) return undefined;
   const raw = resolve(dirname(file), specifier);
   const candidates = [raw, raw.replace(/\.js$/, ".ts"), raw.replace(/\.js$/, ".tsx"), resolve(raw, "index.ts")];
-  return candidates.find(existsSync);
+  return candidates.find(candidate => files ? files.has(candidate) : existsSync(candidate));
 }
 
-export function auditCycles(files: readonly string[]): string[] {
-  const fileSet = new Set(files.map((file) => resolve(file)));
-  const edges = new Map<string, string[]>();
-  for (const file of files) {
-    edges.set(resolve(file), moduleSpecifiers(file, true)
-      .map((specifier) => resolveModule(file, specifier))
-      .filter((target): target is string => target !== undefined && fileSet.has(resolve(target)))
-      .map((target) => resolve(target)));
+type Edge = { target: string; lazy: boolean };
+
+function runtimeGraph(files: Iterable<string>, read = parse) {
+  const fileSet = new Set(Array.from(files, file => resolve(file)));
+  const edges = new Map<string, Edge[]>();
+  for (const file of fileSet) {
+    const outgoing: Edge[] = [];
+    for (const { specifier, kind } of moduleSpecifiers(read(file))) {
+      if (kind === "type") continue;
+      const target = resolveModule(file, specifier, fileSet);
+      if (target) outgoing.push({ target, lazy: kind === "lazy" });
+    }
+    edges.set(file, outgoing);
   }
+  return edges;
+}
+
+function returnPath(edges: Map<string, Edge[]>, start: string, end: string) {
+  const seen = new Set([start]);
+  const queue = [[start]];
+  for (const path of queue) {
+    const node = path[path.length - 1];
+    if (node === end) return path;
+    for (const { target } of edges.get(node) ?? []) {
+      if (seen.has(target)) continue;
+      seen.add(target);
+      queue.push([...path, target]);
+    }
+  }
+  return undefined;
+}
+
+const ownerCycles = z.record(z.string(), z.record(z.string(), z.number().int().positive()));
+export const cycleInventory = z.strictObject({ storage: ownerCycles, dashboard: ownerCycles, other: ownerCycles });
+
+function cycleOwner(source: string): keyof z.infer<typeof cycleInventory> {
+  return source.startsWith("backend/storage/") ? "storage" : source.startsWith("dashboard/") ? "dashboard" : "other";
+}
+
+function* cyclicCalls(edges: Map<string, Edge[]>, root: string) {
+  for (const [node, outgoing] of edges) {
+    for (const { target, lazy } of outgoing) {
+      if (!lazy) continue;
+      const back = returnPath(edges, target, node);
+      if (!back) continue;
+      const source = normalize(relative(root, node));
+      yield { owner: cycleOwner(source), source, target: normalize(relative(root, target)), path: [node, ...back] };
+    }
+  }
+}
+
+export function measuredLazyCycles(sources: Iterable<[string, string]>) {
+  const files = new Map<string, string>();
+  for (const [path, text] of sources) files.set(resolve(path), text);
+  const edges = runtimeGraph(files.keys(), file => {
+    const text = files.get(file);
+    if (text === undefined) throw new Error("Missing base source " + file);
+    return ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+  });
+  const pins: z.infer<typeof cycleInventory> = { storage: {}, dashboard: {}, other: {} };
+  for (const { owner, source, target } of cyclicCalls(edges, resolve("src"))) {
+    const row: Record<string, number> = pins[owner][source] ??= {};
+    row[target] = (row[target] ?? 0) + 1;
+  }
+  return pins;
+}
+
+function staleCycles(pins: z.infer<typeof cycleInventory>) {
+  const violations: string[] = [];
+  for (const [owner, sources] of Object.entries(pins)) {
+    for (const [source, row] of Object.entries(sources)) {
+      for (const [target, count] of Object.entries(row).filter(([, remaining]) => remaining > 0)) {
+        violations.push(`stale lazy import cycle in ${owner}: ${source} -> ${target} (${count} unused)`);
+      }
+    }
+  }
+  return violations;
+}
+
+export function auditCycles(files: readonly string[], root: string, inventory: unknown): string[] {
+  const pins = cycleInventory.parse(inventory);
+  const edges = runtimeGraph(files);
   const visiting = new Set<string>();
   const visited = new Set<string>();
   const violations: string[] = [];
+  const name = (file: string) => normalize(relative(root, file));
+  const display = (path: string[]) => path.map(name).join(" -> ");
   function walk(node: string, path: readonly string[]): void {
     if (visiting.has(node)) {
-      violations.push(`import cycle: ${[...path, node].map((item) => basename(item)).join(" -> ")}`);
+      violations.push("import cycle: " + display([...path.slice(path.indexOf(node)), node]));
       return;
     }
     if (visited.has(node)) return;
     visiting.add(node);
-    for (const target of edges.get(node) ?? []) walk(target, [...path, node]);
+    for (const { target, lazy } of edges.get(node) ?? []) {
+      if (!lazy) walk(target, [...path, node]);
+    }
     visiting.delete(node);
     visited.add(node);
   }
-  for (const file of files) walk(resolve(file), []);
-  return violations;
+  for (const file of edges.keys()) walk(file, []);
+  for (const { owner, source, target, path } of cyclicCalls(edges, root)) {
+    const row = pins[owner][source];
+    if (row?.[target]) row[target]--;
+    else violations.push("lazy import cycle: " + display(path));
+  }
+  return [...violations, ...staleCycles(pins)];
 }
 
 const LAYERS = new Map([
@@ -125,7 +213,7 @@ export function auditLayering(files: readonly string[], root: string, ratchet: r
         ? "unclassified backend responsibility" : "unclassified source root"}`);
       continue;
     }
-    for (const specifier of moduleSpecifiers(file)) {
+    for (const { specifier } of moduleSpecifiers(parse(file))) {
       const target = resolveModule(file, specifier);
       if (!target) continue;
       const targetRelative = normalize(relative(root, target));

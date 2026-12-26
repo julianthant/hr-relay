@@ -5,7 +5,7 @@ export { requireStoppedControlProfileInventory, type StoppedControlProfileInvent
 export { controlUpgradeReceiptSchema, controlUpgradeStep, type ControlUpgradeEvent, type ControlUpgradePhase } from "./installation/control-upgrade-receipt.js";
 export {
   acquireInstallation, assertInstallationLease, assertStoppedMachineMaintenance, acquireStoppedProfileControlUpgrade,
-  consumeFixedLayoutPublication, fixedLayoutBindings, prepareFixedLayoutPublication, recoverFixedLayoutPublication,
+  fixedLayoutBindings, prepareFixedLayoutPublication, recoverFixedLayoutPublication,
   inspectFlatOfflineRunMaintenance,
   type ExclusiveInstallationLease, type InstallationLease, type StoppedControlInspection, type StoppedProfileControlUpgradeAdmission,
   type ExistingAuthorityEvidence, type FreshInitializationWitness, type FixedLayoutPublication,

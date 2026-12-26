@@ -56,12 +56,12 @@ function createRunFollow(snapshot: ChatReadPorts['snapshot']) {
   };
 }
 
-type Memory = { version: string | undefined; behind: boolean };
+type Memory = { version: string | undefined; behind: boolean; failed: boolean };
 
 type Follow = Readonly<{ follows: () => boolean; newRuns: () => boolean; countRead: () => void }>;
 const noFollow: Follow = { follows: () => false, newRuns: () => false, countRead: () => {} };
 
-function createReader({ read, timer }: ReadPorts, memory: Memory, { follows, newRuns, countRead }: Follow) {
+function createReader({ read, timer }: ReadPorts, memory: Memory, { follows, newRuns, countRead }: Follow, open: boolean) {
   const closed = new AbortController();
   let handle: ReturnType<typeof setTimeout> | undefined;
   let reading = false;
@@ -70,7 +70,7 @@ function createReader({ read, timer }: ReadPorts, memory: Memory, { follows, new
     handle = undefined;
   }
   function follow(): void {
-    if (closed.signal.aborted || reading || isHidden() || !memory.behind && !follows()) rest();
+    if (closed.signal.aborted || reading || isHidden() || !(open && memory.failed) && !follows()) rest();
     else if (newRuns()) readNow();
     else handle ??= timer(readNow);
   }
@@ -79,7 +79,7 @@ function createReader({ read, timer }: ReadPorts, memory: Memory, { follows, new
     if (closed.signal.aborted) return;
     const changed = memory.behind;
     countRead();
-    if (view === undefined) memory.behind = true;
+    memory.failed = view === undefined;
     if (changed) readNow();
     else follow();
   }
@@ -105,12 +105,12 @@ type ServedReads = ReadPorts & Readonly<{
 }>;
 
 function createServedReads(ports: ServedReads) {
-  const memory: Memory = { version: undefined, behind: false };
+  const memory: Memory = { version: undefined, behind: false, failed: false };
   const { runs, version } = ports;
   return (open: boolean, rows: RowStore | undefined): () => void => {
     const fresh = ports.takeFresh?.();
     if (fresh !== undefined) memory.version = version(fresh.changes);
-    const { follow, readNow, close } = createReader(ports, memory, runs);
+    const { follow, readNow, close } = createReader(ports, memory, runs, open);
     const rowsChanged = () => {
       const next = version(rows?.assistantChanges());
       if (next === undefined || next === memory.version) return;
@@ -124,7 +124,7 @@ function createServedReads(ports: ServedReads) {
     };
     const stops = [ports.subscribe?.(follow), rows?.subscribe(rowsChanged)];
     document.addEventListener('visibilitychange', visibilityChanged);
-    if (open && fresh === undefined) memory.behind = true;
+    if (open && (fresh === undefined || memory.failed)) memory.behind = true;
     rowsChanged();
     if (memory.behind || runs.follows()) readNow();
     return () => {

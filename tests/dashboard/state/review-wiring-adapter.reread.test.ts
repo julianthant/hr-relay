@@ -72,7 +72,7 @@ it("keeps the shown review and an unconfirmed edit on Check result after a faile
   await act(async () => button(host, "Check result").click());
   await saveEdits();
   assert.ok(reads.count > before);
-  assert.ok(button(host, "Discard local changes"));
+  assert.ok(button(host, "Discard changes"));
   assert.ok(host.querySelector('button[aria-label="Retry"]') === null);
   assert.equal([...host.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry"), false);
   assert.equal(nameInput(host)?.value, "Retained Edit");

@@ -1,35 +1,15 @@
 import { resolve } from "node:path";
 import type { Worker } from "node:worker_threads";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
-import { type LogWriterReplySchema, logAppendError, type LogAppendReceipt, type LogAppendResult,
-  type LogAppendSuccess, type DebugTimelineAppend, type LogMutation, type LogWriterRequest } from "./log-mutations.js";
+import { type LogWriterReplySchema, logAppendError, type LogAppendResult,
+  type LogAppendSuccess, type DebugTimelineAppend, type LogMutation } from "./log-mutations.js";
+import { matchReceipts, type Pending } from "./log-writer-receipts.js";
 import { waitForLogCommit, waitForRunLogCommit, type CommitWaiter } from "./log-writer-commit-wait.js";
 import { createLogWriterThread, observeWriterThread, proveExit, writerDeadline, type LogWriterOptions, type SendLogRequest, type ActiveThreadReply } from "./log-writer-worker.js";
 
-type Pending = {
-  request: Exclude<LogWriterRequest, { kind: "state-version" }>;
-  settle?(result?: LogAppendResult): void;
-  reject?(error: Error): void;
-};
 type CommitReply = Extract<ReturnType<typeof LogWriterReplySchema.parse>, { kind: "committed" }>;
 type TimelineListener = (notes: readonly TimelineEventRecord[]) => void;
 const activeWriters = new Map<string, LogWriter>();
-
-function matchReceipts(pending: Map<number, Pending>, through: number, rows: readonly LogAppendReceipt[]) {
-  const committed: [number, Pending][] = [];
-  const results = new Map(rows.map(row => [row.sequence, row]));
-  let appends = 0;
-  for (const entry of pending) {
-    const [sequence, { request }] = entry;
-    if (sequence > through) break;
-    committed.push(entry);
-    if (request.kind !== "append" || request.mutation.kind !== "append") continue;
-    appends++;
-    if (results.get(sequence)?.eventId !== request.mutation.record.eventId) throw new Error("log-writer-row-acknowledgment-invalid");
-  }
-  if (results.size !== rows.length || results.size !== appends) throw new Error("log-writer-row-acknowledgment-invalid");
-  return { committed, results };
-}
 
 function updatesTimeline([, { request }]: [number, Pending]): boolean {
   if (request.kind !== "append") return request.kind === "reconcile";
@@ -69,6 +49,7 @@ function writerState(input: LogWriterOptions, maxWaitMs: number, statePath: stri
 }
 
 type State = ReturnType<typeof writerState> & {
+  retentionFailure?: (() => void) | undefined;
   failure?: Error; closure?: Promise<void>; pausedThrough?: number | undefined; ownedWorker?: Worker | undefined;
   cancelReplyDeadline?: () => void; cancelShutdownDeadline?: () => void;
   post?: SendLogRequest | undefined; stop?: ((error: unknown) => void) | undefined;
@@ -132,6 +113,10 @@ function startThread(state: State, deadlines: Deadlines): void {
     watchReplies("startup");
     state.stop = observeWriterThread(worker, {
       onFault() { state.post = undefined; },
+      onPruneDeferred() {
+        if (state.retentionFailure === undefined) input.onFault(new Error("log-prune-owner-changed"));
+        else state.retentionFailure();
+      },
       onReconcile() { if (epoch === 1) state.cancelReplyDeadline?.(); },
       onReady(send) {
         state.post = send;
@@ -205,6 +190,10 @@ function writerReads(state: State, { enqueue, publish }: Queue, { fail }: Deadli
     committedRevision: () => {
       if (state.failure !== undefined) throw state.failure;
       return state.through;
+    },
+    onPruneDeferred(report: () => void): () => void {
+      state.retentionFailure = report;
+      return () => { if (state.retentionFailure === report) state.retentionFailure = undefined; };
     },
     onTimelineCommitted(listener: TimelineListener): () => void {
       timelineListeners.add(listener);

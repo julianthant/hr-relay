@@ -315,3 +315,22 @@ it('ignores a second Send after reopening until the outstanding enqueue ends', a
   await reopened.send();
   assert.equal(enqueue.mock.calls.length, 2);
 });
+
+it('clears the sent file once but keeps identical text typed again after reopening during a send', async () => {
+  const { draft } = sessionDraft();
+  const gate = Promise.withResolvers<void>();
+  const enqueue = vi.fn(() => gate.promise);
+  draft.retain({ text: 'Check again', files: [{ id: 'sent', name: 'Report.csv', status: 'Attached' }] });
+  const panel = await mountPanel('', enqueue, draft);
+  await panel.send();
+  await unmountPanel();
+  const reopened = await mountPanel('', enqueue, draft);
+  assert.equal(reopened.host.querySelectorAll('.hub-file').length, 1);
+  await reopened.edit('Another question');
+  await reopened.edit('Check again');
+  await act(async () => gate.resolve());
+  assert.equal(reopened.text(), 'Check again');
+  assert.equal(reopened.host.querySelectorAll('.hub-file').length, 0);
+  assert.deepEqual(draft.read(), { text: 'Check again', files: [] });
+  assert.equal(enqueue.mock.calls.length, 1);
+});

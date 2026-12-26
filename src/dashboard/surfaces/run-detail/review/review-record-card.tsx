@@ -89,7 +89,7 @@ function renderGroup(group: ReturnType<typeof reviewFieldGroups>[number], card: 
 }
 
 function RecordCaption({ position, selected, selectionHeld, selectionId }: { position: number; selected: boolean; selectionHeld?: boolean; selectionId: string }) {
-  return <p className="m-0 text-caption text-ui-muted">Record {position}{selectionHeld && <> · <span id={selectionId}>{selected ? "Selected" : "Not selected"}</span></>}</p>;
+  return <p className="m-0 whitespace-nowrap text-caption text-ui-muted">Record {position}{selectionHeld && <> · <span id={selectionId}>{selected ? "Selected" : "Not selected"}</span></>}</p>;
 }
 
 function RecordNotes({ card, position, readOnly, selectionId }: { card: RecordReviewCard; position: number; readOnly: boolean; selectionId: string }) {
