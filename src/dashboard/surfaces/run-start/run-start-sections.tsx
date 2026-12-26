@@ -162,7 +162,7 @@ export function RunStartNotice({ view, notice, onGoToQueue }: {
     {error !== null && <FailureNotice form="row" sentence={error} />}
     {name !== undefined ? <NoticeLine live="alert" form="row" icon={<TriangleAlert className="text-ui-muted" />}
       title={<span className="flex gap-1 whitespace-nowrap">{prefix && `${sentence} `}<Tooltip content={name} variant="wrap" whenCut>
-        <span tabIndex={0} className="ds-focus truncate">{name}</span>
+        <span role="group" aria-label={name} tabIndex={0} className="ds-focus truncate">{name}</span>
       </Tooltip>{!prefix && ` ${sentence}`}</span>}
       action={queue && <Button size="sm" variant="link" onClick={onGoToQueue}>Go to queue</Button>} />
       : planRefusal && <FailureNotice form="row" sentence={planRefusal.sentence} />}
