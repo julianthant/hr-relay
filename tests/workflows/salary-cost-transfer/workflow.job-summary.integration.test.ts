@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { BrowserLoginError } from "../../../src/backend/systems/browser-shared/login-contract.js";
 import { UcpathReadJobSummary } from "../../../src/models/systems/ucpath/read-job-summary.js";
+import { UCPATH_PUBLIC_ORIGIN } from "../../../src/models/trust/sign-in-registry.js";
 import { SCT_INPUT_EXAMPLE } from "../../../src/models/workflows/salary-cost-transfer/input.js";
 import { TaskError } from "../../../src/workflow-kit/errors.js";
 import { syntheticTransferDescriptor, sctDriver } from "../../support/fixtures/salary-cost-transfer/driver.js";
@@ -33,14 +34,14 @@ async function preview(...errors: Error[]) {
 
 it("keeps the UCPath sign-in code when transfer Job Summary loses its session", async () => {
   const login = new BrowserLoginError("ucpath", "verify-landing", "PrivateLookupMarker detail", {
-    observedUrl: "https://ucpath.ucsd.edu/?PrivateLookupMarker", check: "positive-evidence",
+    observedUrl: `${UCPATH_PUBLIC_ORIGIN}/psc/ucphrprd/EMPLOYEE/HRMS/PrivateLookupMarker`, check: "positive-evidence",
     options: { cause: new Error("PrivateLookupMarker inner") },
   });
   const result = await preview(new Error("PrivateLookupMarker wrapper", { cause: login }));
   expect(result.attempts).toBe(1);
   expect(result.failures).toMatchObject([{ nodeId: "job", code: "UCPATH_SIGN_IN_FAILED", transient: false,
     debug: { causes: [], signInRefusal: { system: "ucpath", step: "verify-landing", check: "positive-evidence",
-      pageOrigin: "https://ucpath.ucsd.edu", pagePath: "/" } } }]);
+      pageOrigin: UCPATH_PUBLIC_ORIGIN, pagePath: "/psc/ucphrprd/EMPLOYEE/HRMS/" } } }]);
   expect(result.events).toEqual([]);
 });
 
