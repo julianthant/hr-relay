@@ -205,7 +205,7 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     else assert.throws(() => run(() => assert.fail()), { message: mode === "busy" ? "windows-root-busy" : "windows-root-unproved" });
   });
 
-  it.each(["same", "changed", "mapped same", "mapped changed"])("checks an exited process with a %s creation time", async identity => {
+  it.each(["same", "changed", "mapped same", "mapped changed", "mapped final same"])("checks an exited process with a %s creation time", async identity => {
     const mapped = identity.startsWith("mapped");
     const same = identity.endsWith("same");
     await using resources = new AsyncDisposableStack();
@@ -217,7 +217,7 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
       const script = args?.at(-1);
       assert.ok(args && script);
       const hooked = script.replace("public static class CommandReader {", "$&\n    public static System.Diagnostics.Process Child;")
-        .replace(mapped ? "Stage = 51;" : "long before, after;", `$&
+        .replace(mapped ? identity === "mapped final same" ? "Stage = 52;" : "Stage = 51;" : "long before, after;", `$&
             if (Child != null && Child.Id == id) {
                 Child.StandardInput.WriteLine("exit 0");
                 Child.StandardInput.Close();
@@ -228,16 +228,14 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
       const changed = hooked.replace("foreach ($p in (Get-CimInstance", String.raw`
 Initialize-CommandReader
 $start = New-Object Diagnostics.ProcessStartInfo
-$start.FileName = "C:\Windows\SysWOW64\cmd.exe"
+$start.FileName = "${mapped ? "C:\\Windows\\System32\\cmd.exe" : "C:\\Windows\\SysWOW64\\cmd.exe"}"
 $start.Arguments = "/d /q"
 $start.UseShellExecute = $false
 $start.RedirectStandardInput = $true
 $start.RedirectStandardOutput = $true
 $child = [Diagnostics.Process]::Start($start)
 $listed = [pscustomobject]@{
-  ProcessId = $child.Id
-  SessionId = $session
-  Name = "cmd.exe"
+  ProcessId = $child.Id; SessionId = $session; Name = "cmd.exe"
   CreationDate = $child.StartTime.AddMilliseconds(${same ? 0 : 1})
   CommandLine = $null
 }
@@ -320,7 +318,9 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     assert.equal(calls.mock.calls.length, mode === "command" ? 1 : 5);
     lifetime.assertRuntimeAvailable();
     await visitor.stop();
+    calls.mockClear();
     run(step);
+    assert.ok(calls.mock.calls.length >= 4);
     assert.equal(step.mock.calls.length, 1);
   });
 

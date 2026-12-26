@@ -33,6 +33,7 @@ public static class CommandReader {
         long exited, kernel, user;
         uint code;
         created = 0;
+        Exited = false;
         uint observed = GetProcessId(handle);
         if (observed == 0) Fail("GetProcessId", Marshal.GetLastWin32Error());
         else if (!GetProcessTimes(handle, out created, out exited, out kernel, out user)) Fail("GetProcessTimes", Marshal.GetLastWin32Error());
@@ -184,7 +185,6 @@ public static class CommandReader {
             if (limited == IntPtr.Zero) throw new InvalidOperationException();
             try {
                 long created, after;
-                Exited = false;
                 if (!SameProcess(limited, id, expected, out created)) {
                     if (Exited) return false;
                     throw new InvalidOperationException();
@@ -202,10 +202,13 @@ public static class CommandReader {
         try {
             Stage = 51;
             long start, end;
-            if (!SameProcess(handle, id, expected, out start)) throw new InvalidOperationException();
+            if (!SameProcess(handle, id, expected, out start)) {
+                if (Exited) return false;
+                throw new InvalidOperationException();
+            }
             bool mapped = Scan(handle, root);
             Stage = 52;
-            if (!SameProcess(handle, id, expected, out end) || start != end) throw new InvalidOperationException();
+            if ((!SameProcess(handle, id, expected, out end) && !Exited) || start != end) throw new InvalidOperationException();
             return mapped;
         } finally {
             if (!CloseHandle(handle)) { Stage = 53; throw new InvalidOperationException(); }
@@ -235,11 +238,12 @@ foreach ($p in (Get-CimInstance Win32_Process -Property ProcessId,CommandLine,Na
   if (!$p.Name) { exit 17 }
   if ($null -eq $p.ProcessId -or $null -eq $p.SessionId) { exit 18 }
   if ($p.ProcessId -eq $PID) { $seen = $true }
+  $created = if ($p.CreationDate) { $p.CreationDate.ToFileTimeUtc() } else { 0 }
+  if ($created) { $starts[[uint32]$p.ProcessId] = $created }
   $command = $p.CommandLine
   if ([string]::IsNullOrWhiteSpace($command) -and $p.ProcessId -gt 4) {
     $stage = 36
     if (!("CommandReader" -as [type])) { Initialize-CommandReader }
-    $created = if ($p.CreationDate) { $p.CreationDate.ToFileTimeUtc() } else { 0 }
     $command = [CommandReader]::Read($p.ProcessId, $created)
     $failure = [CommandReader]::Failure
     if ($failure -like "CloseHandle:*") { exit 37 }
@@ -272,7 +276,6 @@ foreach ($p in (Get-CimInstance Win32_Process -Property ProcessId,CommandLine,Na
       if ($fresh.Count -ne 1 -or $fresh[0].ProcessId -ne $PID) { exit 25 }
     }
   }
-  if ($p.CreationDate) { $starts[[uint32]$p.ProcessId] = $p.CreationDate.ToFileTimeUtc() }
   $stage = 26
   if ($command -and $command.Replace('/', '\').IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0) { exit 27 }
 }
