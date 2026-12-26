@@ -1410,7 +1410,7 @@ type RecoveryReader = {
 };
 
 export const crashRecoveryReads = {
-  commandAudits(connection: RecoveryReader, commandId: string) {
+  auditPayloadsWithOutcome(connection: RecoveryReader, commandId: string) {
     return connection.prepare(`SELECT a.payload_json, c.outcome_json FROM command_audits a JOIN commands c ON c.id=a.command_id
     WHERE a.command_id=? AND a.id=json_extract(a.payload_json,'$.auditId') AND a.created_at=json_extract(a.payload_json,'$.completedAt')
     LIMIT 2`).all(commandId);

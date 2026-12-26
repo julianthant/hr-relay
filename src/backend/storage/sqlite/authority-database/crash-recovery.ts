@@ -136,7 +136,7 @@ function parkLostAttempt(port: Pick<RecoveryRepository, "parkAttempt">, intent: 
 }
 
 function appliedAudit(connection: CrashRecoveryConnection, commandId: string) {
-  const rows = crashRecoveryReads.commandAudits(connection, commandId);
+  const rows = crashRecoveryReads.auditPayloadsWithOutcome(connection, commandId);
   const row = rows[0];
   if (rows.length !== 1 || typeof row?.payload_json !== "string" || row.payload_json !== row.outcome_json) return undefined;
   const audit = RunLifecycleCommandAuditRecordSchema.parse(JSON.parse(row.payload_json));
@@ -180,19 +180,23 @@ function runningOwner(connection: CrashRecoveryConnection, repositories: Authori
 const invalidJournal = new Set(["command-row-identity-mismatch", "command-row-outcome-mismatch", "command-row-outcome-missing",
   "run-lifecycle-request-binding-mismatch", "run-lifecycle-request-fence-mismatch", "run-lifecycle-operation-unavailable"]);
 
+function earlierAttempt(repositories: AuthorityRepositories, run: RunRecord, lifecycle: Extract<RunRecord["lifecycle"], { state: "parked-write" }>) {
+  const open = openIntents(repositories.writeIntents.listByRun(run.envelope.runId));
+  const intent = open[0];
+  if (open.length !== 1 || intent?.status !== "attempting") return "open-save-unproved";
+  if (intent.writeIntentId !== lifecycle.writeIntentId || intent.generation !== lifecycle.intentGeneration) return "park-intent-mismatch";
+  return fenceMismatch({ getWriteAttempt: repositories.writeAttempts.get }, intent, run) ?? intent;
+}
+
 function proveEarlierPark(connection: CrashRecoveryConnection, repositories: AuthorityRepositories, run: RunRecord) {
-  const { lifecycle, envelope } = run;
+  const { lifecycle } = run;
   if (lifecycle.state !== "parked-write") return "park-missing";
   try {
     const request = crashRequest(connection, run);
     if (request === undefined) return "crash-audit-unproved";
     if (!runningOwner(connection, repositories, request)) return "running-owner-unproved";
     connection.authenticatePristineRetry(run);
-    const open = openIntents(repositories.writeIntents.listByRun(envelope.runId));
-    const intent = open[0];
-    if (open.length !== 1 || intent?.status !== "attempting") return "open-save-unproved";
-    if (intent.writeIntentId !== lifecycle.writeIntentId || intent.generation !== lifecycle.intentGeneration) return "park-intent-mismatch";
-    return fenceMismatch({ getWriteAttempt: repositories.writeAttempts.get }, intent, run) ?? intent;
+    return earlierAttempt(repositories, run, lifecycle);
   } catch (error) {
     if (error instanceof RunContinuationRefusedError) return "retry-ancestry-unproved";
     if (error instanceof z.ZodError) return "invalid-recovery-record";
