@@ -81,8 +81,11 @@ it('clears only the submitted composer version on a valid reply and retains newe
   let controller!: ReturnType<typeof useAssistantController>, composer!: ReturnType<typeof useComposer>;
   function Harness({ chat, authority }: { chat: string; authority: number }) {
     controller = useAssistantController(client, authority, { shellMounted: false, chatId: chat });
-    composer = useComposer({ settlementKey: controller.state.messages.findLast(message => message.role === 'assistant')?.id,
-      async onSend(value) { controller.onAction({ type: 'edit', value: value.text }); controller.onAction({ type: 'send' }); return false; } });
+    composer = useComposer({ async onSend(value, received) {
+      controller.onAction({ type: 'edit', value: value.text });
+      controller.onAction({ type: 'send', onDispatch: () => received });
+      return 'waiting';
+    } });
     return null;
   }
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
@@ -130,6 +133,10 @@ it('clears only the submitted composer version on a valid reply and retains newe
   await act(async () => composer.setFiles(typedFiles));
   await send('Old chat'); await render("typed-authority-change-case", 2); await act(async () => composer.setText('Other chat draft'));
   await act(async () => replies[8].resolve({ state: 'answered', text: 'Late chat' })); assert.equal(composer.text, 'Other chat draft');
+  await render('refusal');
+  await send('Refused before acceptance');
+  await act(async () => replies[9].resolve({ state: 'no-reply', reason: 'ASSISTANT_UNAVAILABLE' }));
+  assert.equal(composer.text, 'Refused before acceptance');
 });
 
 it('gives the automatic chat title only after the first reply settles, never racing the send', async () => {

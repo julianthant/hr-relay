@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranscript } from './assistant-scroll-model.js';
 import { importSpreadsheetInWorker } from '../spreadsheets/spreadsheet-import-client.js';
 import type { EditableWorkbook } from '../../../rules/spreadsheets/workbook-io.js';
-import type { ComposerDraftPort, ComposerValue } from './composer-model.js';
+import type { ComposerDraftPort, ComposerResult, ComposerValue } from './composer-model.js';
 import { filePreview, type FilePreview, type FileProblem } from './assistant-file-model.js';
 import {
   attachedSources, attachedStage, checkAttachmentType, enqueueUpload, leftOutMark, releaseUploads, uploadFiles,
@@ -50,7 +50,7 @@ async function sendQueued(queue: AssistantSendQueue, { value, served, isCurrent,
   for (;;) {
     const outcome = await enqueueUpload(queue, value, upload, tracking);
     if (outcome.state !== 'expired') {
-      progress.dispatched = outcome.state === 'queued';
+      if (outcome.state === 'queued') progress.result = 'settled';
       return upload;
     }
     if (expired !== undefined) throw expired;
@@ -76,10 +76,13 @@ async function sendWork(round: SendRound): Promise<AssistantConversation> {
   }
   if (served.state.turnQueue?.activeId != null || (served.state.turnQueue?.items.length ?? 0) > 0) throw new Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_BUSY);
   served.onAction({ type: 'edit', value: value.text });
-  served.onAction({ type: 'send', approvalMode: value.approvalMode, attachments: upload.sent.map(({ id, name }) => ({ id, name })), staged: upload.staged,
+  const onDispatch = () => {
+    progress.result = 'waiting';
+    releaseUploads(value.files);
+    return round.onReceived;
+  };
+  served.onAction({ type: 'send', onDispatch, approvalMode: value.approvalMode, attachments: upload.sent.map(({ id, name }) => ({ id, name })), staged: upload.staged,
     ...(value.worksheet === undefined ? {} : { worksheet: value.worksheet }), ...leftOutMark(value) });
-  releaseUploads(value.files);
-  progress.dispatched = true;
   return next(upload);
 }
 
@@ -141,10 +144,10 @@ export function useAssistantPanel({ conversationPort, ports, served, onOpenTarge
     const attached = await ports.onAttachFile?.(file) ?? null;
     return attached === null || file === undefined ? attached : { ...attached, stage: attachedStage(file), preview: await filePreview(file) };
   }
-  async function send(value: ComposerValue, onReceived?: () => void) {
-    if (refuseAttachments(value)) return false;
+  async function send(value: ComposerValue, onReceived?: () => void): Promise<ComposerResult> {
+    if (refuseAttachments(value)) return 'stopped';
     const identity = generation.current, authority = currentAuthority.current;
-    const progress = { requested: false, dispatched: false };
+    const progress: SendProgress = { requested: false, result: 'stopped' };
     const isShown = () => identity === generation.current;
     const isCurrent = () => isShown() && authority === currentAuthority.current;
     const received = () => {
@@ -155,7 +158,7 @@ export function useAssistantPanel({ conversationPort, ports, served, onOpenTarge
     const failures: unknown[] = [];
     await perform(() => sendWork({ value, conversation, served, ports, isCurrent, progress, onReceived: received }), cause => { failures.push(cause); });
     reportSend({ failure: failures[0], progress, shown: isShown(), current: isCurrent() }, { notSent, notSentClosed, setError, setUnsentFile, draft });
-    return progress.dispatched;
+    return progress.result;
   }
   const changeQueue = (work: () => Promise<void>) => perform(async () => { await work(); return conversation; });
   return { conversation, error, busy, onOpen, unsentFile, stoppingId, refuseAttachments, attachFile, ...scrolling, send, changeQueue,

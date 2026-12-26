@@ -47,7 +47,7 @@ export function CapturedRows() {
 
 type ComposerDraftControls = { port?: ComposerDraftPort; initialText?: string; initialApproval?: AssistantApprovalMode; onEdit?: (value: string) => void };
 type ComposerModelControls = { loading?: boolean; preference?: AssistantModelPreferenceView['preference']; accountNoticeShown?: boolean };
-type ComposerSubmitControls = { onStop?: () => void; sending?: boolean; sendDisabled?: boolean; settlementKey?: string; awaitsReply?: (text: string) => boolean; unsentFile?: UnsentFile | undefined };
+type ComposerSubmitControls = { onStop?: () => void; sending?: boolean; sendDisabled?: boolean; unsentFile?: UnsentFile | undefined };
 const NO_DRAFT: ComposerDraftControls = {};
 const NO_MODEL: ComposerModelControls = {};
 const NO_SUBMISSION: ComposerSubmitControls = {};
@@ -94,13 +94,12 @@ type QueuedEditorProps = {
   edit: QueueEdit; disabled: boolean; children: ReactNode;
   onEdit: (text: string) => void; onSend: ComposerSend; onCancel: () => void;
 };
-const settlesAtOnce = () => false;
 const leftQueue = (files: readonly string[]) => files.length === 0
   ? 'Original already left the queue.'
   : `Original already left the queue. ${files.join(', ')} ${files.length === 1 ? 'is' : 'are'} not attached.`;
 
 export function QueuedMessageEditor({ edit: { item, queued, initialText, conflict }, disabled, onEdit, onSend, onCancel, children }: QueuedEditorProps) {
-  const composer = useComposer({ onSend, initialText, awaitsReply: settlesAtOnce });
+  const composer = useComposer({ onSend, initialText });
   const empty = !composer.text.trim();
   const send = () => { if (!disabled && !empty) void composer.send(); };
   return <div className="hub-composer-wrap" onKeyDown={event => {
@@ -141,9 +140,9 @@ function AttachedFiles({ composer: { files, setFiles }, attachments: { pending, 
 export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, children,
   draft: { port, initialText = '', initialApproval, onEdit } = NO_DRAFT, model: { loading: modelLoading, preference: modelPreference, accountNoticeShown } = NO_MODEL,
   submission = NO_SUBMISSION }: ComposerInputProps) {
-  const { onStop, sendDisabled, settlementKey, awaitsReply } = submission;
+  const { onStop, sendDisabled } = submission;
   const fullAccessAllowed = useFullAccessAllowed();
-  const composer = useComposer({ onSend, initialText, initialApproval, draft: port, settlementKey, awaitsReply, fullAccessAllowed });
+  const composer = useComposer({ onSend, initialText, initialApproval, draft: port, fullAccessAllowed });
   const { text, fileInput, approvalMode } = composer;
   const choice = useAssistantModelChoice();
   const [picked, setPicked] = usePickedModel(modelPreference);

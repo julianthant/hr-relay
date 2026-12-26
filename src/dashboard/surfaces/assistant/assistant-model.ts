@@ -53,7 +53,8 @@ export interface AssistantState {
 
 export type AssistantAction =
   | { readonly type: 'edit'; readonly value: string }
-  | { readonly type: 'send'; readonly attachments?: readonly { readonly id: string; readonly name: string }[]; readonly staged?: readonly string[];
+  | { readonly type: 'send'; readonly onDispatch?: () => (() => void) | undefined;
+      readonly attachments?: readonly { readonly id: string; readonly name: string }[]; readonly staged?: readonly string[];
       readonly messageId?: string; readonly approvalMode?: AssistantApprovalMode; readonly screen?: AssistantScreen;
       readonly subjectRef?: string; readonly origin?: AssistantOrigin; readonly worksheet?: AssistantWorksheetScope; readonly attachmentsLeftOut?: true }
   | { readonly type: 'retry' | 'cancel' | 'new-chat' }

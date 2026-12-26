@@ -47,7 +47,7 @@ async function mountPanel(initialText: string, enqueue: Enqueue, draft?: Compose
   function Harness({ messages, queued, panelKey }: { messages: readonly AssistantMessage[]; queued: boolean; panelKey: number }) {
     const served = useAssistantController(client, 'profile', { shellMounted: false, toast });
     return createElement(AssistantPanel, { key: panelKey, conversationPort, initialText, draft,
-      onAttachFile: async file => file ? { id: crypto.randomUUID(), name: file.name, status: 'Attached' } : null, served: {
+      onAttachFile: async file => file ? { id: crypto.randomUUID(), name: file.name, status: 'Attached' as const } : null, served: {
       ...served, canCompose: true, state: { ...served.state, messages: [...messages, ...served.state.messages],
         turnQueue: { revision: 1, activeId: null, items: queued ? [item] : [] } },
       queue: { displayedRevision: () => 0, unresolved: () => undefined, enqueue, editQueued: unexpected, steerQueued: unexpected, removeQueued: unexpected, stopTurn: unexpected },
@@ -273,7 +273,8 @@ it.each([false, true])('keeps only the later refusal when a local reply arrives 
 });
 
 it('keeps a refused command and PDF after the queued editor gets its own local reply', async () => {
-  const panel = await mountPanel('', unexpected);
+  const { draft } = sessionDraft();
+  const panel = await mountPanel('', unexpected, draft);
   await panel.show([], true);
   const input = panel.host.querySelector<HTMLInputElement>('input[type="file"]');
   assert.ok(input);

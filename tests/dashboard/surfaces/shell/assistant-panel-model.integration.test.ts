@@ -48,7 +48,7 @@ it('blocks every setup attachment before panel registration and both local file 
     await act(async () => controller.onAction({ type: "edit", value: text }));
     await act(async () => {
       await expect(model.attachFile(new File(['fixture'], 'fixture.txt'))).rejects.toThrow('text only');
-      expect(await model.send({ text, files: [file], model: 'ignored', effort: 'ignored', approvalMode: 'ask' })).toBe(false);
+      expect(await model.send({ text, files: [file], model: 'ignored', effort: 'ignored', approvalMode: 'ask' })).toBe('stopped');
     });
     expect(toast).toHaveBeenLastCalledWith(NOT_SENT);
     expect(model.error).toBe('Assistant setup commands accept text only. Remove attachments before sending.');
@@ -95,7 +95,7 @@ describe('assistant attachments', () => {
   it('marks a message whose refused file never became an attachment', async () => {
     const { client, staged, requests } = recordingClient(async name => stagedResult(name, 8));
     await mountServed(client);
-    await act(async () => { expect(await model.send({ ...sendValue('yes', []), fileLeftOut: true })).toBe(true); });
+    await act(async () => { expect(await model.send({ ...sendValue('yes', []), fileLeftOut: true })).toBe('waiting'); });
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     expect(staged).toEqual([]);
     expect(requests[0]).toMatchObject({ message: 'yes', attachmentsLeftOut: true });
@@ -132,7 +132,7 @@ describe('assistant attachments', () => {
     const gone = await attach(failing('gone.pdf', 'NotFoundError'));
     expect(model.error).toBeNull();
     toast.mockClear();
-    await act(async () => { expect(await model.send(sendValue('Check these files', [...kept, gone]))).toBe(false); });
+    await act(async () => { expect(await model.send(sendValue('Check these files', [...kept, gone]))).toBe('stopped'); });
     expect(model.error).toBeNull();
     expect(staged.map(({ name }) => name)).toEqual(withOther ? ['kept.pdf'] : []);
     expect(requests).toEqual([]);
@@ -147,7 +147,7 @@ describe('assistant attachments', () => {
     const value = sendValue('Check these', [await attach(upload('kept.pdf', '%PDF-1.4')), await attach(failing('locked.pdf', 'NotReadableError'))]);
     for (let press = 1; press <= 2; press++) {
       toast.mockClear();
-      await act(async () => { expect(await model.send(value)).toBe(false); });
+      await act(async () => { expect(await model.send(value)).toBe('stopped'); });
       expect(model.unsentFile).toEqual({ id: value.files[1].id, words: 'Could not read the file', retry: false });
       expect(toast.mock.calls).toEqual([[NOT_SENT]]);
     }
@@ -167,7 +167,7 @@ describe('assistant attachments', () => {
     const { client, requests } = recordingClient(async name => stagedResult(name, 1));
     await mountServed(client, { async onAttachFile() { return file; }, async onRegisterSpreadsheet(saved) { registered.push(saved); } });
     const sheet = await attach(failing('People.csv', 'NotFoundError'));
-    await act(async () => { expect(await model.send(sendValue('Check this', [sheet]))).toBe(true); });
+    await act(async () => { expect(await model.send(sendValue('Check this', [sheet]))).toBe('waiting'); });
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     expect(registered.map(({ workbook }) => workbook)).toEqual([file.workbook]);
     expect(requests[0]).not.toHaveProperty('attachmentsLeftOut');
@@ -180,12 +180,12 @@ describe('assistant attachments', () => {
     });
     await mountServed(client);
     const value = sendValue('Check this file', [await attach(upload('report.pdf', '%PDF-1.4'))]);
-    let first!: Promise<boolean>;
+    let first!: ReturnType<typeof model.send>;
     await act(async () => { first = model.send(value); });
     expect(model.busy).toBe(true);
-    await act(async () => { expect(await model.send(value)).toBe(false); });
+    await act(async () => { expect(await model.send(value)).toBe('stopped'); });
     gate.resolve();
-    await act(async () => { expect(await first).toBe(true); });
+    await act(async () => { expect(await first).toBe('waiting'); });
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     expect(staged).toHaveLength(1);
   });
@@ -196,7 +196,7 @@ describe('assistant attachments', () => {
     for (let index = 1; index <= 11; index++) files.push(await attach(upload(`scan-${String(index)}.pdf`, '%PDF-1.4')));
     const message = 'File these as Emergency Contact. Skip OnBase.';
     await act(async () => controller().onAction({ type: 'edit', value: message }));
-    await act(async () => { expect(await model.send(sendValue(message, files))).toBe(false); });
+    await act(async () => { expect(await model.send(sendValue(message, files))).toBe('stopped'); });
     expect(toast).toHaveBeenLastCalledWith(NOT_SENT);
     expect(model.error).toBe('Attach at most 10 files to one message.');
     expect(requests).toHaveLength(0);
@@ -227,11 +227,11 @@ describe('assistant attachments', () => {
     const { client, staged, requests } = recordingClient(async name => failing ? refuse() : stagedResult(name, 8));
     await mountServed(client);
     const value = sendValue('Check this file', [await attach(upload('report.pdf', '%PDF-1.4'))]);
-    await act(async () => { expect(await model.send(value)).toBe(false); });
+    await act(async () => { expect(await model.send(value)).toBe('stopped'); });
     expect(model.unsentFile).toEqual({ id: value.files[0].id, ...problem });
     expect(requests).toEqual([]);
     failing = false;
-    await act(async () => { expect(await model.send(value)).toBe(true); });
+    await act(async () => { expect(await model.send(value)).toBe('waiting'); });
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     expect(model.unsentFile).toBeUndefined();
     expect(staged).toHaveLength(2);
@@ -586,6 +586,7 @@ it('keeps a later refusal when Send confirms an earlier delivery', async () => {
     expect(host.querySelectorAll('.hub-file')).toHaveLength(1);
     expect(host.querySelector('[aria-label="Remove attachment later.zip"]')).toBe(later);
     expect(host.textContent).toContain('Type not supported');
+    expect(host.querySelector('[aria-label="Retry later.zip"]')).toBeNull();
   } finally {
     await closeDelivery(server);
   }
