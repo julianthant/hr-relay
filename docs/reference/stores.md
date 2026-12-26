@@ -174,8 +174,8 @@ not return action text or an exact transaction number.
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | `crm/read-oath-witness` | Check CRM Oath Signature history | read | read | `crm` (read) | — | `emplId`, `expectedName` | `state="no-record"` + `emplId` / `state="not-signed"` + `emplId`, `displayedName`, `employmentDate` / `state="signed"` + `emplId`, `displayedName`, `employmentDate`, `signatureDate`, `signatureTime`, `recordId` | 0 (re-read every run) | bound |
-| `crm/search-document-records` | Find latest CRM document records | read | search | `crm` (read) | — | `subjects` | `records` | 0 (re-read every run) | bound |
-| `crm/read-idocs` | Download verified CRM PDFs | read | read | `crm` (read) | `content-addressed` | `records`, `docIndices` | `people` | 0 (re-read every run) | bound |
+| `crm/search-document-records` | Find latest CRM document records | read | search | `crm` (read) | — | `subjects` | `records`, `problems` | 0 (re-read every run) | bound |
+| `crm/read-idocs` | Download verified CRM PDFs | read | read | `crm` (read) | `content-addressed` | `records`, `docIndices` | `people`, `empty` | 0 (re-read every run) | bound |
 | `crm/read-hire-data` | Read CRM hire data | read | read | `crm` (read) | — | `email` | `recordId`, `recordUrl`, `requestedEmail`, `personalEmail`, `workEmail`, `recordFirstName`, `recordLastName`, `department`, `recruitmentNumber`, `fields` | 0 (re-read every run) | bound |
 | `crm/read-onboarding-results` | Read unresolved CRM results | read | read | `crm` (read) | — | `query`, `records` | `records` | 1h | bound |
 | `crm/search-onboarding-records` | Cross-check identity | read | search | `crm` (read) | — | `name`, `eid` | `state="checked"` + `records` / `state="check-failed"` + `code`, `reason` | 1h | bound |

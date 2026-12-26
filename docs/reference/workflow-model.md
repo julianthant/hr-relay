@@ -149,7 +149,17 @@ bind the command audit, checkpoint digest and reference digest. Selections accum
 resuming the gate until every unresolved person has a row. Exact command replay retains its first
 selection. Logs serves each member's native anchor and resolution time. The completed gate value
 must equal the authenticated selections before execution, continuation or receipt derivation.
-Missing rows remain unavailable; the workflow never substitutes a current-head row.
+Missing rows remain unavailable. The workflow never substitutes a current-head row.
+
+An incomplete CRM search stops the batch before downloads. Queue lists the affected entries
+and their reasons. After roster review, a failed download leaves other people’s verified PDFs
+available. Queue shows a file count, an empty result or a reason for each entry. A browser
+failure affecting the entire batch fails the run.
+
+Each run publishes its worksheet ZIPs together in a separate run folder under the configured
+documents directory. A run with no saved PDFs publishes nothing. Rerun fills the standard
+batch input with failed downloads when a finished automatic run has any. It starts a new run
+and leaves earlier archives intact.
 
 The `workbooks/read-result` task accepts `patch-reference` with a stable run-local write ID and
 explicit field/value entries. Runs derives its target from the captured reference and journals the
