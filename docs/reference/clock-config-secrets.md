@@ -548,11 +548,13 @@ limitation. Mixed numeric/bigint comparisons require exactly equal safe numeric 
 Both isolated SQLite observers import this same policy. Their source descriptors stay in the child;
 parent observations do not claim exclusive Windows source custody.
 
-`storage/maintenance/custody-availability.ts` refuses Windows backup/export, restore, backup
+On Windows, `storage/maintenance/custody-availability.ts` refuses backup/export, restore, backup
 retirement, schema/control upgrade, layout migration and ready-account deletion before their
 source capture or effects. Private-path admission does not establish custody of streams, namespace
 membership or external handles. This is the reason these maintenance boundaries share one refusal.
-Current-schema boot, ordinary reads, session settlement and unpublished signup cleanup remain available.
+Windows also refuses diagnostic cleanup when it finds a staging name. Without one, the check
+does not block current-schema boot or session settlement. Ordinary reads and unpublished signup
+cleanup remain available.
 No pending retirement, no upgrade/continuation and genuinely new layout creation are no-work cases.
 
 After the transport, selected runtime, onboarding, profile and machine all close successfully,

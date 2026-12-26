@@ -19,9 +19,10 @@ function scene(title: string, input: Scene = {}): Story {
     ...(input.play === undefined ? {} : { play: input.play }), ...input.story };
 }
 
+const LINK = "https://relay-audit-fixture-two-1.sharepoint.com/sites/people/Roster.xlsx";
 const SHEET = "Onboarding list.xlsx";
 const TAGLESS = "Imported contacts.xlsx";
-const click = (name: string | RegExp, role: "button" | "menuitem" | "link" = "button") => async (page: Page): Promise<void> => {
+const click = (name: string | RegExp, role: "button" | "menuitem" | "menuitemradio" | "link" = "button") => async (page: Page): Promise<void> => {
   await page.getByRole(role, { name, exact: typeof name === "string" }).first().click();
 };
 const then = (...steps: readonly ((page: Page) => Promise<void>)[]) => async (page: Page): Promise<void> => { for (const step of steps) await step(page); };
@@ -59,7 +60,7 @@ const tagMenu = (sheet = SHEET) => then(loaded, click(`Add a tag to ${sheet}`));
 type Row = "pin" | "sync" | "link" | "clone" | "rename" | "tags" | "delete";
 const ROW = {
   pin: scene("A spreadsheet pinned with its row pin", { play: pin(), story: { ready: 'ul[aria-label="Pinned"] >> text="Onboarding list.xlsx"' } }),
-  sync: scene("Sync now chosen from a row's menu", { play: menu("Sync now", "Department roster.xlsx"), story: { ready: 'text=/Synced Department roster.xlsx/' } }),
+  sync: scene("Sync now chosen from a row's menu", { play: menu("Sync now", "Department roster.xlsx"), story: { ready: 'text=/Spreadsheet synced/' } }),
   link: act("Link to SharePoint…", 'role=dialog'),
   clone: act("Clone", 'role=dialog'),
   rename: act("Rename", 'role=dialog'),
@@ -70,29 +71,38 @@ const ROW = {
 type Outcome = "cloned" | "clone-refused" | "renamed" | "tagged" | "linked" | "deleted" | "refused" | "pending" | "sync-failed" | "synced";
 const done = (...steps: readonly ((page: Page) => Promise<void>)[]) => then(...steps);
 const OUTCOME = {
-  cloned: scene("A clone added", { play: done(menu("Clone"), click("Clone", "button")), story: { ready: 'text=/Cloned/' } }),
-  "clone-refused": scene("A clone the library refused", { server: { add: "refused" }, play: done(menu("Clone"), click("Clone", "button"), still), story: { ready: 'text="The saved workbook was not found."' } }),
+  cloned: scene("A clone added", { play: done(menu("Clone"), click("Clone", "button")), story: { ready: 'text="Spreadsheet cloned"' } }),
+  "clone-refused": scene("A clone the library refused", { server: { add: "refused" }, play: done(menu("Clone"), click("Clone", "button"), still),
+    story: { ready: 'text="The saved workbook was not found"' } }),
   renamed: scene("A spreadsheet renamed", { play: done(menu("Rename"), fill("Name", "Onboarding 2026.xlsx"), click("Rename")), story: { ready: 'text="Onboarding 2026.xlsx"' } }),
   tagged: scene("A tag created from a row's tag menu", { play: done(tagMenu(TAGLESS), fill("Find or create a tag", "Priority"), async page => { await page.getByLabel("Find or create a tag", { exact: true }).press("Enter"); }),
     story: { ready: `li[aria-label="${TAGLESS}"] >> text="Priority" >> visible=true` } }),
-  linked: scene("A SharePoint link added", { play: done(menu("Link to SharePoint…"), async page => { await page.getByPlaceholder("https://…sharepoint.com/…").fill("https://relay-audit-fixture-two-1.sharepoint.com/sites/people/Roster.xlsx"); }, click("Link")), story: { ready: 'text=/Linked/' } }),
+  linked: scene("A SharePoint link added", { play: done(menu("Link to SharePoint…"), fill("Workbook link", LINK), click("Link")), story: { ready: 'text="Spreadsheet linked"' } }),
   deleted: scene("A spreadsheet deleted", { play: done(menu("Delete"), click("Delete spreadsheet")), story: { ready: 'ul[aria-label="Spreadsheets"]' } }),
   refused: scene("A change the library refused", { server: { action: "refused" }, play: done(pin()), story: { ready: 'text=/Could not save the change/' } }),
-  pending: scene("A change whose result is not yet known", { server: { action: "lost" }, play: done(pin()), story: { ready: 'text=/Change to Onboarding list.xlsx is not confirmed yet/' } }),
+  pending: scene("A change whose result is not yet known", { server: { action: "lost" }, play: done(pin()), story: { ready: 'text=/Save not confirmed/' } }),
   "sync-failed": scene("A sync the library could not finish", { server: { sync: "fail" }, play: done(menu("Retry sync", "Hiring tracker.xlsx")),
-    story: { ready: "text=/Hiring tracker.xlsx is not a workbook, relink it/" } }),
-  synced: scene("A linked spreadsheet synced", { play: done(menu("Retry sync", "Hiring tracker.xlsx")), story: { ready: 'text=/Synced Hiring tracker.xlsx/' } }),
+    story: { ready: "text=/Choose a supported workbook/" } }),
+  synced: scene("A linked spreadsheet synced", { play: done(menu("Retry sync", "Hiring tracker.xlsx")), story: { ready: 'text=/Spreadsheet synced/' } }),
 } satisfies Record<Outcome, Story>;
 
+const openMenu = (name: string | RegExp) => async (page: Page): Promise<void> => {
+  await page.getByRole("button", { name, exact: typeof name === "string" }).press("Enter");
+};
 const openWorksheets = async (page: Page): Promise<void> => page.getByRole("button", { name: "Worksheet", exact: true }).press("Enter");
 const OPEN = (play = then(loaded, openRow(SHEET))): Pick<Scene, "play"> => ({ play });
-type Detail = "grid" | "sample" | "formulas" | "columns" | "opening" | "open-failed" | "mapping-menu" | "mapping-saved" | "mapping-failed" | "worksheets" | "worksheets-many" | "worksheets-narrow" | "copied" | "back";
+type Detail = "keyboard" | "grid" | "sample" | "formulas" | "columns" | "opening" | "open-failed" | "mapping-menu"
+  | "mapping-saved" | "mapping-failed" | "worksheets" | "worksheets-many" | "worksheets-narrow" | "copied" | "back";
 const pickColumn = async (page: Page): Promise<void> => {
   await page.getByRole("button", { name: /column, not mapped/ }).first().click();
   await page.getByRole("menuitemradio").first().click();
 };
 const mapped = '[aria-label="Columns"] >> text="1 of 1"';
 const DETAIL = {
+  keyboard: scene("A range selected with the keyboard", { ...OPEN(then(loaded, openRow(SHEET), async page => {
+    await page.getByRole("region", { name: "Worksheet cells" }).press("ArrowDown");
+    await page.keyboard.press("Shift+ArrowRight");
+  })), story: { ready: 'td[data-selected]:focus' } }),
   grid: scene("A spreadsheet opened", { ...OPEN(), story: { ready: '[aria-label="Preview"]' } }),
   sample: scene("A spreadsheet opened in a read-only sample", { sample: true, ...OPEN(), story: { ready: '[aria-label="Preview"]' } }),
   formulas: scene("A spreadsheet with formulas, open for reading", { server: { seed: "formulas" }, ...OPEN(), story: { ready: '[aria-label="Preview"]' } }),
@@ -112,14 +122,14 @@ const DETAIL = {
   back: scene("Back to the library", { ...OPEN(then(loaded, openRow(SHEET), backToLibrary)), story: { ready: 'ul[aria-label="Spreadsheets"]' } }),
 } satisfies Record<Detail, Story>;
 
-type Import = "menu" | "draft" | "draft-without-ids" | "draft-discard" | "draft-tags" | "added" | "sharepoint" | "sharepoint-refused";
+type Import = "menu" | "draft" | "draft-without-ids" | "draft-discard" | "draft-tags" | "added" | "duplicate" | "pending" | "sharepoint-pending" | "sharepoint" | "sharepoint-refused";
 const CSV = "Employee ID,Name\n10000001,\"Sample, Person 1\"\n10000002,\"Sample, Person 2\"\n";
 const pickCsv = (csv: string) => then(loaded, async page => {
   await page.locator('input[type="file"]').first().setInputFiles({ name: "New hires.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
 });
 const pickFile = pickCsv(CSV);
 const importSharePoint = (link: string) => then(loaded, click("Import"), click(/SharePoint link/, "menuitem"), fill("Workbook link", link), fill("Name", "Roster.xlsx"), click("Add"));
-const LINK = "https://relay-audit-fixture-two-1.sharepoint.com/sites/people/Roster.xlsx";
+const addFile = then(pickFile, async page => { await page.locator('[aria-label="Preview"]').waitFor(); }, click("Add to library"), still);
 const IMPORT = {
   menu: scene("The Import menu", { play: then(loaded, click("Import")), story: { ready: 'role=menu' } }),
   draft: scene("A picked file as a draft page", { play: pickFile, story: { ready: '[aria-label="Preview"]' } }),
@@ -127,12 +137,18 @@ const IMPORT = {
     story: { ready: 'text="2 rows without a usable employee ID"' } }),
   "draft-discard": scene("The question before an edited draft is discarded", { play: then(pickFile, fill("Name", "December hires"), click("Discard")), story: { ready: 'role=dialog' } }),
   "draft-tags": scene("A draft's tag menu", { play: then(pickFile, click("Add a tag to New hires")), story: { ready: 'role=menu' } }),
-  added: scene("A draft added to the library", { play: then(pickFile, async page => { await page.locator('[aria-label="Preview"]').waitFor(); }, click("Add to library")), story: { ready: 'text=/Added New hires/' } }),
-  sharepoint: scene("A SharePoint workbook added", { play: importSharePoint(LINK), story: { ready: 'text=/Added Roster.xlsx/' } }),
-  "sharepoint-refused": scene("A SharePoint workbook the library refused", { server: { add: "refused" }, play: then(importSharePoint(LINK), still), story: { ready: "text=/The downloaded file is not a supported workbook/" } }),
+  added: scene("A draft added to the library", { play: addFile,
+    story: { ready: 'text=/Spreadsheet imported/' } }),
+  duplicate: scene("A name already in use", { server: { add: "duplicate" }, play: addFile, story: { ready: 'text="That name is already in use"' } }),
+  pending: scene("A local import with no reply", { server: { add: "lost" }, play: addFile, story: { ready: 'text="Choose Add to library to check the save"' } }),
+  "sharepoint-pending": scene("A SharePoint import with no reply", { server: { add: "lost" }, play: importSharePoint(LINK), story: { ready: 'text="Check the list before adding again"' } }),
+  sharepoint: scene("A SharePoint workbook added", { play: importSharePoint(LINK), story: { ready: 'text=/Spreadsheet imported/' } }),
+  "sharepoint-refused": scene("A SharePoint workbook the library refused", { server: { add: "refused" }, play: then(importSharePoint(LINK), still),
+    story: { ready: "text=/Choose a supported workbook/" } }),
 } satisfies Record<Import, Story>;
 
-type RecordsState = "loading" | "loaded" | "light" | "empty" | "no-match" | "failed" | "unreadable" | "paged" | "stale" | "export-failed" | "future-date" | "long-names" | "people" | "row-open" | "search" | "search-none";
+type RecordsState = "retrying" | "loading" | "loaded" | "light" | "empty" | "no-match" | "failed" | "unreadable" | "paged"
+  | "stale" | "export-failed" | "future-date" | "long-names" | "people" | "row-open" | "search" | "search-none";
 
 const PEOPLE_STATES: ReadonlySet<RecordsState> = new Set(["people", "row-open", "search", "search-none"]);
 
@@ -155,23 +171,29 @@ const chooseWorkbook = async (page: Page): Promise<void> => {
   await page.getByRole("menuitemradio", { name: "Person Lookup" }).press("Enter");
 };
 
+function recordsResult(state: RecordsState, query: Parameters<typeof dailyRecordsFixture>[0]) {
+  if (state === "long-names") return longNameRecordsFixture(query);
+  if (PEOPLE_STATES.has(state)) return peopleRecordsFixture(query);
+  const population = state === "empty" || (state === "no-match" && query.outcome === "failed") ? state : "records";
+  const records = dailyRecordsFixture(query, population);
+  return state === "future-date" ? { ...records, today: "2026-12-22" } : records;
+}
+
 function recordsScene(state: RecordsState, ready: string, advance?: (page: Page) => Promise<void>): Story {
   return {
     title: `Daily records · ${state}`,
     render: () => {
       const server = sheetsStoryServer();
+      let reads = 0;
       return <SpreadsheetsHost records clock={createServedClock("2026-12-21T20:00:00Z")} theme={state === "light" ? "light" : undefined}
         server={{ ...server, client: { ...server.client, dailyRecords: async query => {
-        if (state === "loading") return new Promise<never>(() => {});
-        if (state === "failed") throw new Error("Synthetic records read refusal");
+        reads += 1;
+        if (state === "failed" || (state === "retrying" && reads === 2)) throw new Error("Synthetic records read refusal");
+        if (state === "loading" || (state === "retrying" && reads > 2)) return new Promise<never>(() => {});
         if (state === "unreadable" && query.workflow !== undefined) throw RECORDS_UNREADABLE;
         if (state === "stale" && query.offset === 100) throw RECORDS_STALE;
         if (query.to > "2026-12-21") throw RECORDS_FUTURE;
-        if (state === "long-names") return longNameRecordsFixture(query);
-        if (PEOPLE_STATES.has(state)) return peopleRecordsFixture(query);
-        const population = state === "empty" || (state === "no-match" && query.outcome === "failed") ? state : "records";
-        const records = dailyRecordsFixture(query, population);
-        return state === "future-date" ? { ...records, today: "2026-12-22" } : records;
+        return recordsResult(state, query);
       }, exportDailyRecords: async () => {
         throw new Error("Synthetic download refusal");
       } } }} />;
@@ -181,6 +203,9 @@ function recordsScene(state: RecordsState, ready: string, advance?: (page: Page)
   };
 }
 const RECORDS = {
+  retrying: { ...recordsScene("retrying", '[aria-label="Loading records"]', then(async page => {
+    await page.locator('[aria-label="Daily record worksheet"]').waitFor();
+  }, click(/ Dates$/u), click("Today", "menuitemradio"), click("Retry"))), slowFetch: { region: '[aria-label="Daily records"]' } },
   loading: { ...recordsScene("loading", '[aria-label="Loading records"]'), slowFetch: { region: '[aria-label="Daily records"]' } },
   loaded: recordsScene("loaded", '[aria-label="Daily record worksheet"]'),
   "long-names": recordsScene("long-names", '[aria-label="Daily record worksheet"]'),
@@ -208,6 +233,35 @@ const RECORDS = {
   )),
 } satisfies Record<RecordsState, Story>;
 
+const lastRow = (page: Page) => page.locator("li[data-sheet]").last();
+const interactions = {
+  "last-focus": scene("Keyboard focus on the last workbook", { play: then(loaded, async page => {
+    await page.keyboard.press("Tab");
+    await lastRow(page).focus();
+  }), story: { ready: "li[data-sheet]:focus" } }),
+  hover: scene("Last workbook hovered", { play: then(loaded, async page => lastRow(page).hover()) }),
+  actions: scene("Workbook actions", { play: then(loaded, openMenu(`Actions for ${SHEET}`)), story: { ready: "role=menu" } }),
+  "pin-label": scene("Pin label", { play: then(loaded, async page => page.getByRole("button", { name: `Pin ${SHEET}` }).hover()), story: { ready: "role=tooltip" } }),
+  "empty-search": scene("No worksheet rows match", { ...OPEN(then(loaded, openRow(SHEET), fill("Search this sheet", "nomatch"))), story: { ready: 'text="No rows match"' } }),
+  "worksheet-filter": scene("Filtered worksheet list", { sample: true, server: { seed: "many" },
+    ...OPEN(then(loaded, openRow(SHEET), openWorksheets, async page => {
+      await page.getByRole("searchbox", { name: "Find a worksheet" }).press("2");
+    })), story: { ready: 'role=menu >> text="Sheet20"' } }),
+  "back-unsaved": scene("Back with unsaved column changes", { server: { save: "refused" },
+    ...OPEN(then(loaded, openRow(TAGLESS), pickColumn, async page => {
+      await page.locator("[data-column-save]").waitFor();
+      await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button").press("Enter");
+    })), story: { ready: "role=dialog" } }),
+  "disabled-export": { ...RECORDS.empty, title: "Disabled Export label", ready: "role=tooltip",
+    play: async (page: Page) => page.getByRole("group", { name: "No records yet" }).hover() },
+  "record-focus": recordsScene("loaded", "tbody button:focus", async page => page.locator("tbody button").first().focus()),
+  dates: recordsScene("loaded", "role=menu", openMenu(/ Dates$/u)),
+  custom: recordsScene("loaded", 'button[aria-label^="Choose end date"]', then(click(/ Dates$/u), click("Custom date", "menuitemradio"))),
+  workflows: recordsScene("loaded", "role=menu", openMenu("All workflows Workflow")),
+  results: recordsScene("loaded", "role=menu", openMenu("All results Result")),
+  export: recordsScene("loaded", "role=menu", openMenu("Export")),
+} satisfies Record<string, Story>;
+
 export const SPREADSHEETS_STORIES = defineSurface("spreadsheets", {
-  catalog: CATALOG, table: TABLE, row: ROW, outcome: OUTCOME, detail: DETAIL, import: IMPORT, records: RECORDS,
+  interactions, catalog: CATALOG, table: TABLE, row: ROW, outcome: OUTCOME, detail: DETAIL, import: IMPORT, records: RECORDS,
 });

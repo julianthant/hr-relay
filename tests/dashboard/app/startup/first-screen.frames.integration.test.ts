@@ -10,7 +10,7 @@ import { STARTUP_READ_DEADLINE_MS } from "../../../../src/dashboard/app/startup/
 import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { FIXTURE_DAY_WIRE } from "../../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { browseResult, selection } from "../../../support/helpers/dashboard/activity-wiring-fixtures.js";
-import { ActivityPopulationBrowseSchema } from "../../../../src/models/dashboard/activity.js";
+import { ActivityPopulationSelectedRequestSchema } from "../../../../src/models/dashboard/activity.js";
 import { parseRoute } from "../../../../src/dashboard/app/navigation/url-state.js";
 
 const ASSISTANT_PROFILE_ID = "00000000-0000-4000-8000-000000000001";
@@ -61,7 +61,11 @@ it.each([
       return reads === 1 ? firstResponse : retryResponse.promise;
     }
     if (request.pathname === browsePath) {
-      const requested = ActivityPopulationBrowseSchema.parse(JSON.parse(request.searchParams.get("browse") ?? "null"));
+      assert.equal(init?.method, "POST");
+      assert.equal(request.search, "");
+      assert.ok(typeof init?.body === "string");
+      const { browse: requested } = ActivityPopulationSelectedRequestSchema.parse(JSON.parse(init.body));
+      assert.ok(requested);
       assert.deepEqual(requested, browse);
       return Response.json({ selection: selected, browse: browseResult(selected, requested) });
     }
