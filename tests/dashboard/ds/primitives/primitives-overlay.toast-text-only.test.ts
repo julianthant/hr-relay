@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { act,createElement,useEffect,useState } from "react";
 import { createRoot } from "react-dom/client";
 import { it,vi } from "vitest";
-import { ToastProvider } from "../../../../src/dashboard/ds/primitives/primitives-toast.js";
+import { Notice, ToastProvider } from "../../../../src/dashboard/ds/primitives/primitives-toast.js";
 import { useToasts } from "../../../../src/dashboard/ds/primitives/toast-model.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -48,7 +48,7 @@ it("a toast is text only and times out unless sticky", async () => {
   }
 });
 
-it("hears only toasts raised after the host has mounted", async () => {
+it("announces mount and later toasts once in the same live region", async () => {
   vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
   function Early() {
     const { toast } = useToasts();
@@ -67,10 +67,38 @@ it("hears only toasts raised after the host has mounted", async () => {
   const root = createRoot(host);
   try {
     await act(async () => root.render(createElement(ToastProvider, { children: [createElement(Early, { key: "early" }), createElement(Late, { key: "late" })] })));
-    assert.deepEqual([...document.querySelectorAll('[data-slot="toast-title"]')].map(title => title.textContent), ["Late"]);
+    const region = host.querySelector('[role="region"][aria-label="Notifications"][aria-live="polite"]');
+    assert.ok(region);
+    assert.deepEqual([...region.querySelectorAll('[data-slot="toast-title"]')].map(title => title.textContent), ["Late", "Early"]);
+    assert.deepEqual([...region.querySelectorAll('[role="status"]')].map(card => card.textContent), ["Late", "Early"]);
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps a stopped-worker warning announced until the condition clears", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const title = "Sample has no worker, open Sessions";
+  try {
+    await act(async () => root.render(createElement(ToastProvider, {
+      children: createElement(Notice, { tone: "warning", title, name: "Sample", sticky: true }),
+    })));
+    await act(async () => vi.advanceTimersByTime(120_000));
+    const warning = host.querySelector('[role="status"] [data-slot="toast-title"]');
+    assert.equal(warning?.getAttribute("aria-label"), title);
+    assert.equal(warning?.textContent, title);
+    await act(async () => root.render(createElement(ToastProvider, { children: null })));
+    assert.equal(host.querySelector('[data-slot="toast"]:not([data-ending-style])'), null);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   }
 });
