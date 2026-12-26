@@ -476,14 +476,18 @@ it.each(["saved", "failed"] as const)("refuses a batch member borrowing the atte
   assert.deepEqual(world.events, events);
 });
 
-it("blocks an older answer when the later Saved audit reads as already applied", async () => {
+it.each(["is missing", "reads as already applied"])("blocks an older answer when the later Saved audit %s", async fault => {
   const { harness, first, second } = await secondAnswer("saved");
   assert.ok(second.recheck);
   {
     using raw = new DatabaseSync(harness.profile.path);
     editStoredProof(raw, undefined, "UPDATE write_intents SET payload_json=?, updated_at=? WHERE id=?", [JSON.stringify(first), first.updatedAt, first.writeIntentId]);
-    editStoredProof(raw, "command_audits_immutable",
-      "UPDATE command_audits SET payload_json=json_remove(json_set(payload_json,'$.result.state','already-applied'),'$.writeResolution') WHERE command_id=?", [second.recheck.commandId]);
+    if (fault === "is missing") {
+      editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [second.recheck.commandId]);
+    } else {
+      editStoredProof(raw, "command_audits_immutable",
+        "UPDATE command_audits SET payload_json=json_remove(json_set(payload_json,'$.result.state','already-applied'),'$.writeResolution') WHERE command_id=?", [second.recheck.commandId]);
+    }
   }
   const { database, clock } = harness;
   assert.throws(() => assertShutdownResourcesClosed(database.custody.readProfileResourceCustody()), /profile-shutdown-custody-unproved/u);
@@ -491,7 +495,7 @@ it("blocks an older answer when the later Saved audit reads as already applied",
   assert.equal(database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.pause?.state, "paused");
 });
 
-it.each(["intact", "damaged"] as const)("checks a later refusal against its stored outcome with the audit %s", async mode => {
+async function pauseAfterLaterRefusal() {
   const harness = await roundTrip();
   const { database, clock, kernel } = harness;
   await harness.park();
@@ -507,16 +511,27 @@ it.each(["intact", "damaged"] as const)("checks a later refusal against its stor
   const later = resolutionCommand("recheck-write", { ...target, expectedVersion: queued.version }, {});
   assert.equal(kernel.execute(later).state, "rejected");
   assert.equal(testRunService(database, clock).pause({ commandId: randomUUID(), runId, expectedVersion: queued.version, origin: "shutdown" }).state, "applied");
-  if (mode === "damaged") {
+  return { harness, later, runId };
+}
+
+it("resumes Mark as failed when the later refusal audit is intact", async () => {
+  const { harness: { database, clock }, runId } = await pauseAfterLaterRefusal();
+  assert.doesNotThrow(() => assertShutdownResourcesClosed(database.custody.readProfileResourceCustody()));
+  resumeSystemPausedRuns(database, testRunService(database, clock));
+  assert.equal(database.authority.runs.get(runId)?.pause?.state, undefined);
+});
+
+it("keeps Mark as failed paused when the later refusal audit is damaged", async () => {
+  const { harness, later, runId } = await pauseAfterLaterRefusal();
+  const { database, clock } = harness;
+  {
     using raw = new DatabaseSync(harness.profile.path);
     editStoredProof(raw, "command_audits_immutable",
       "UPDATE command_audits SET payload_json=json_set(payload_json,'$.result.message','Changed refusal') WHERE command_id=?", [later.commandId]);
   }
-  const close = () => assertShutdownResourcesClosed(database.custody.readProfileResourceCustody());
-  if (mode === "damaged") assert.throws(close, /profile-shutdown-custody-unproved/u);
-  else assert.doesNotThrow(close);
+  assert.throws(() => assertShutdownResourcesClosed(database.custody.readProfileResourceCustody()), /profile-shutdown-custody-unproved/u);
   resumeSystemPausedRuns(database, testRunService(database, clock));
-  assert.equal(database.authority.runs.get(runId)?.pause?.state, mode === "damaged" ? "paused" : undefined);
+  assert.equal(database.authority.runs.get(runId)?.pause?.state, "paused");
 });
 
 it("keeps an answered run paused when an automatically retryable save borrows its attempt", async () => {
