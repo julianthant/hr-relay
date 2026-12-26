@@ -18,7 +18,7 @@ import { Hono } from "hono";
 import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
 import { registerShellEventRoute } from "../../../../../src/backend/transports/http/routes/shell-reads.js";
 import { VerifiedArtifactSourceMissingError } from "../../../../../src/backend/storage/artifacts/server-verified-artifact-reader.js";
-import { RunPanelSchema } from "../../../../../src/models/dashboard/subscription.js";
+import { DashboardStreamEnvelopeSchema, RunPanelSchema } from "../../../../../src/models/dashboard/subscription.js";
 import { DiagnosticBundleSchema } from "../../../../../src/models/trust/diagnostic.js";
 import { deriveDiagnosticContentDigest } from "../../../../../src/models/trust/diagnostic-capture.js";
 import { HASH_B } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -44,7 +44,8 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
   const unbind = database.bindLogPublisher(child.publish);
   try {
     const queued = fixture.create(824);
-    createTimelineEmitter({ repository: database.authority.timelineEvents, clock }).emit(
+    const timeline = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
+    timeline.emit(
       runQueuedSpanEvent({ run: queued, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Fixture run" }));
     const run = state === "terminal" ? fixture.cancel(queued, 825) : queued;
     assert.equal(run.lifecycle.state, state);
@@ -55,7 +56,7 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
       appVersion: "0.1.0", descriptorSetHash: DESCRIPTOR_SET_HASH, descriptors: { resolve: () => personLookupDescriptor },
       ledger: createTransactionHistory(database.authority) });
     projection.rebuildFromAuthority();
-    let evidence: "none" | "saved" | "missing" | "damaged" | "purged" = "none";
+    let evidence: "saved" | "missing" | "damaged" = "saved";
     const at = clock.now().toISOString();
     const content = {
       runId, origin: { kind: "operator-request", requestedBy: LOCAL_OPERATOR_ACTOR_ID },
@@ -70,11 +71,7 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
     const detail = createOperatorRunDetail({ database, projection, runReader: fixture.reader, stateRoot: profile.stateRoot,
       operatorName: () => "Fixture Operator",
       captures: {
-        authority: {
-          listByRun: () => evidence === "none" || evidence === "purged" ? [] : [bundle],
-          get: () => bundle,
-          listAttachments: () => bundle.attachments.map(attachment => ({ bundleId: bundle.bundleId, attachment, createdAt: at })),
-        },
+        authority: database.authority.diagnosticBundles,
         artifactReader: {
           prepare: async () => assert.fail("unexpected download"),
           async verify() {
@@ -149,6 +146,37 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
     const noteWriter = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock });
     const emit = (message: string) => noteWriter.emitNote({ workflow, address: { runId, traceId, attempt, spanPath: traceId },
       level: "step", message });
+    async function checkLegacy() {
+      const response = await app.request(`/events/v1?topics=dashboard-day:${day},run:${runId}`);
+      assert.ok(response.body);
+      const body = response.body.getReader();
+      const next = async () => {
+        const { value } = await body.read();
+        assert.ok(value);
+        const line = new TextDecoder().decode(value).split("\n").find(item => item.startsWith("data: "));
+        assert.ok(line);
+        const raw: unknown = JSON.parse(line.slice(6));
+        assert.ok(typeof raw === "object" && raw !== null && !("logsThrough" in raw));
+        return DashboardStreamEnvelopeSchema.parse(raw);
+      };
+      try {
+        assert.equal((await next()).type, "hello");
+        let frame = await next();
+        while (frame.type === "health") frame = await next();
+        assert.equal(frame.type, "snapshot");
+        emit("Older window");
+        let note = await next();
+        while (note.type === "health") note = await next();
+        assert.equal(note.type, "run-notes");
+        await poll();
+        const update = await next();
+        assert.ok(update.type === "change");
+        const fresh = await readRunPanel(detail, runId, new AbortController().signal);
+        assert.deepEqual(update.rows.find(row => row.model === "run-panel")?.value, RunPanelSchema.parse(JSON.parse(JSON.stringify(fresh))));
+      } finally {
+        await body.cancel();
+      }
+    }
     let began: number | undefined, receivedMs: number | undefined;
     const unsubscribe = rows.subscribe(() => {
       const panel = rows.runPanel(runId);
@@ -193,6 +221,7 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
       assert.deepEqual(panelLogs().rows, fresh.payload.rows);
       assert.deepEqual(panelLogs().notes, fresh.payload.notes);
       drop = false;
+      await checkLegacy();
       const fullPoll = async (message: string) => {
         const before = panelReads;
         const previous = rows.runPanel(runId);
@@ -202,7 +231,8 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
         assert.ok(delivered !== previous);
         await poll();
         const opened = await readRunPanel(detail, runId, new AbortController().signal);
-        await vi.waitFor(() => assert.deepEqual(rows.runPanel(runId), RunPanelSchema.parse(JSON.parse(JSON.stringify(opened)))), { timeout: 5_000 });
+        await vi.waitFor(() => assert.ok(rows.runPanel(runId) !== delivered), { timeout: 5_000 });
+        assert.deepEqual(rows.runPanel(runId), RunPanelSchema.parse(JSON.parse(JSON.stringify(opened))));
         assert.equal(panelReads, before + 1);
         return opened;
       };
@@ -212,8 +242,7 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
         const after = await fullPoll("After pruning");
         assert.deepEqual(after.logs.rows.flatMap(row => row.kind === "note" ? [row.note.message] : []), ["After pruning"]);
       }
-      evidence = "saved";
-      await logs.reconcile();
+      database.authority.diagnosticBundles.insert(bundle);
       assert.equal((await fullPoll("Evidence saved")).detail.captures?.state, "available");
       evidence = "missing";
       const missing = (await fullPoll("Evidence missing")).detail.captures;
@@ -221,27 +250,16 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
       evidence = "damaged";
       const damaged = (await fullPoll("Evidence damaged")).detail.captures;
       assert.ok(damaged?.state === "error" && damaged.code === "DIAGNOSTIC_BUNDLE_CORRUPT");
-      evidence = "purged";
+      assert.equal(database.authority.diagnosticBundles.purge(bundle.bundleId, at), "purged");
       assert.equal((await fullPoll("Evidence removed")).detail.captures?.state, "absent");
-      subscription.close();
-      const legacy = await hub.connect({ day, run: runId });
-      try {
-        const initial = [...legacy.initial];
-        while (!initial.some(frame => frame.type === "snapshot")) {
-          const frame = await legacy.next();
-          assert.ok(frame);
-          initial.push(frame);
-        }
-        emit("Older window");
-        let note = await legacy.next();
-        while (note?.type === "health") note = await legacy.next();
-        assert.equal(note?.type, "run-notes");
-        await poll();
-        const update = await legacy.next();
-        assert.ok(update?.type === "change" && !("logsThrough" in update));
-        assert.deepEqual(update.rows.find(row => row.model === "run-panel")?.value, await readRunPanel(detail, runId, new AbortController().signal));
-      } finally {
-        legacy.close();
+      if (state === "queued") {
+        const identity = { ts: at, workflow, runId, attempt, traceId, spanPath: traceId };
+        timeline.emit({ ...identity, t: "gate.opened", gate: "search-identity" });
+        const gate = await fullPoll("After gate");
+        assert.ok(gate.detail.timeline.events.some(event => event.native?.nodeId === "search-identity"));
+        timeline.emit({ ...identity, t: "transaction.fenced", spanPath: `${traceId}/searching#1.1`, node: "searching", taskId: "ucpath/search-person-org" });
+        const fenced = await fullPoll("After write fence");
+        assert.ok(fenced.logs.rows.some(row => row.kind === "transaction-fenced"));
       }
       assert.deepEqual(faults, []);
     } finally {
