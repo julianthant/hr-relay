@@ -6,6 +6,7 @@ const MAC_FRAME = { titleBarStyle: "hiddenInset", titleBarOverlay: { height: 56 
 
 interface DashboardWindowOptions {
   readonly show: boolean;
+  readonly frame?: Electron.Rectangle;
   readonly origin: () => string | undefined;
   readonly onCredential: (credential: string) => void;
 }
@@ -19,8 +20,8 @@ export function noticePage(title: string, detail: string): string {
 <p style="white-space:pre-wrap">${escape(detail)}</p></body>`)}`;
 }
 
-export function openDashboardWindow({ show, origin, onCredential }: DashboardWindowOptions): BrowserWindow {
-  const window = new BrowserWindow({ width: 1280, height: 800, title: "Relay", show, ...(process.platform === "darwin" ? MAC_FRAME : {}),
+export function openDashboardWindow({ show, origin, onCredential, frame }: DashboardWindowOptions): BrowserWindow {
+  const window = new BrowserWindow({ width: 1280, height: 800, ...frame, title: "Relay", show, ...(process.platform === "darwin" ? MAC_FRAME : {}),
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
   const outside = (url: string) => {
     const allowed = origin();
