@@ -82,8 +82,9 @@ export function retainEdit(ctx: ControllerContext, next: AssistantState): void {
 
 export function publish(ctx: ControllerContext, next: AssistantState): void {
   if (ctx.retired) return;
+  const edited = next.draft !== ctx.state.draft;
   ctx.state = next === ctx.state ? next : keepShown(ctx.state, next);
-  ctx.history?.retain(next);
+  if (edited) ctx.history?.retain(next);
   for (const listener of ctx.listeners) listener();
 }
 
@@ -98,10 +99,6 @@ export function publishSettled(ctx: ControllerContext, action: AssistantAction):
 
 export function announceEdit(binding: Binding, editId: string | undefined): void {
   if (editId !== undefined) binding.toast?.({ tone: 'success', title: 'Edit applied', key: editId });
-}
-
-export function announceMissingSource(binding: Binding): void {
-  binding.toast?.({ tone: 'danger', title: 'Value needs a source' });
 }
 
 function chainMessage(chain: NonNullable<AssistantM1ConversationWire['chain']>, origin: AssistantOrigin | undefined): AssistantMessage {
@@ -152,12 +149,11 @@ function applyProgress(ctx: ControllerContext, view: AssistantM1ConversationWire
   publish(ctx, { ...next, messages: withChain(next.messages, view, turn.state === 'idle' ? undefined : turn.origin), sessions });
 }
 
-export async function refreshProgress(ctx: ControllerContext, signal: AbortSignal, current: () => boolean): Promise<void> {
-  if (ctx.client.assistantConversation === undefined) return;
-  try {
-    const view = await ctx.client.assistantConversation(ctx.conversationId, signal);
-    if (!signal.aborted && current()) applyProgress(ctx, view);
-  } catch { return; }
+export async function refreshProgress(ctx: ControllerContext, signal: AbortSignal, current: () => boolean): Promise<boolean> {
+  if (ctx.client.assistantConversation === undefined) return false;
+  const view = await ctx.client.assistantConversation(ctx.conversationId, signal);
+  if (!signal.aborted && current()) applyProgress(ctx, view);
+  return true;
 }
 
 function sameCommandOwner(next: Binding['commands'], held: Binding['commands']): boolean {

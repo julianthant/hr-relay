@@ -178,3 +178,19 @@ it('cancels the running list read at once and never sends the queued ones when t
   expect((await settled).map(({ status }) => status)).toEqual(['rejected', 'rejected']);
   expect(signals).toHaveLength(1);
 });
+
+it('reuses the first read of a newly selected chat once and refreshes a cached controller on return', async () => {
+  const first = await openWindow();
+  const original = first.chats.selectedId?.();
+  assert.ok(original);
+  const second = await openWindow();
+  const other = await second.chats.create();
+  await first.poll();
+  expect(first.has(other.id)).toBe(false);
+  await first.chats.select?.(other.id);
+  expect(first.takeFresh(other.id)).toEqual({ changes: undefined });
+  expect(first.takeFresh(other.id)).toBeUndefined();
+  await first.chats.select?.(original);
+  await first.chats.select?.(other.id);
+  expect(first.takeFresh(other.id)).toBeUndefined();
+});

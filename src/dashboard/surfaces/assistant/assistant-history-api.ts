@@ -9,16 +9,16 @@ async function followList(store: HistoryStore): Promise<void> {
   const { client, signal, conversations } = store;
   signal.throwIfAborted();
   const list = await readServedList(store);
-  const listed = (id: string | null) => list.chats.some(chat => chat.id === id);
+  const listed = new Set<string | null>(list.chats.map(chat => chat.id));
   const kept = store.view.selectedId;
-  const selectedId = listed(kept) ? kept : list.selectedId ?? list.chats[0]?.id ?? null;
+  const selectedId = listed.has(kept) ? kept : list.selectedId ?? list.chats[0]?.id ?? null;
   const missing = selectedId === null || conversations.has(selectedId) ? undefined
     : await readBounded(store, current => client.assistantConversation(selectedId, current));
   signal.throwIfAborted();
   reportServed(store, list);
   if (missing !== undefined) conversations.set(missing.id, missing);
-  for (const id of conversations.keys()) if (!listed(id)) conversations.delete(id);
-  store.view = { ...list, selectedId: listed(store.view.selectedId) ? store.view.selectedId : selectedId };
+  for (const id of conversations.keys()) if (!listed.has(id)) conversations.delete(id);
+  store.view = { ...list, selectedId: listed.has(store.view.selectedId) ? store.view.selectedId : selectedId };
   if (store.notice === ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE && !store.blocked) store.notice = '';
   changed(store);
 }

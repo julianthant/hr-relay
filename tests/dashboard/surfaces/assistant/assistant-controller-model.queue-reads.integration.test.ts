@@ -5,8 +5,10 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { DashboardCommandBinding } from '../../../../src/dashboard/app/dashboard-app-model.js';
+import { accountPresentation } from '../../../../src/dashboard/surfaces/assistant/assistant-account-model.js';
+import { assistantAccountPort } from '../../../support/fixtures/dashboard/assistant-story-fixtures.js';
 import { createRowStore } from '../../../../src/dashboard/client/index.js';
-import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
+import { createAssistantController, useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_MODEL_COMMAND, type AssistantTurnOperation } from '../../../../src/models/dashboard/assistant.js';
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
@@ -21,6 +23,7 @@ let chatId: string;
 let reads = 0;
 let listReads = 0;
 let steerId: string | undefined;
+let direct: Promise<ScriptedReply> | undefined;
 let preference: PromiseWithResolvers<never>;
 let visibility: DocumentVisibilityState = 'visible';
 let render: (panelOpen: boolean, commands?: DashboardCommandBinding) => Promise<void>;
@@ -50,6 +53,7 @@ beforeEach(async () => {
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
   visibility = 'visible';
   server = assistantHistoryServer();
+  direct = undefined;
   preference = Promise.withResolvers<never>();
   const client = resultClient({
     ...server.client,
@@ -73,7 +77,10 @@ beforeEach(async () => {
       server.repository.changeQueue(operation, server.now(), { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT });
       return { state: 'updated' as const };
     },
-    async assistantRespond(): Promise<ScriptedReply> { throw new Error('unexpected direct send'); },
+    async assistantRespond(): Promise<ScriptedReply> {
+      if (!direct) throw new Error('unexpected direct send');
+      return direct;
+    },
   });
   const history = await createAssistantHistory(client, { getItem: () => null, removeItem() {} }, server.profileId, new AbortController().signal);
   const selected = history.chats.selectedId?.();
@@ -189,4 +196,56 @@ it('reads back the selected message after steering', async () => {
   assert.ok(id);
   await act(async () => { await current.queue?.steerQueued(id); });
   expect(current.state.turnQueue?.steerId).toBe(id);
+});
+
+it('keeps a direct request quiet while hidden and refreshes the chat once on return', async () => {
+  direct = new Promise(() => undefined);
+  await render(true);
+  await show('hidden');
+  await act(async () => {
+    current.onAction({ type: 'edit', value: 'Check this' });
+    current.onAction({ type: 'send' });
+  });
+  expect(current.state.turn.state).toBe('waiting');
+  expect(await readsDuring(4_000)).toBe(0);
+  const before = reads;
+  await show('visible');
+  expect(reads - before).toBe(1);
+  expect(await readsDuring(1_999)).toBe(0);
+  expect(await readsDuring(1)).toBe(1);
+});
+
+it('does not write an older draft back when another window changes the chat', async () => {
+  await render(true);
+  const draft = 'a'.repeat(4_000);
+  await server.client.assistantHistoryWrite({ operation: 'draft', conversationId: chatId, draft, composer: draft });
+  const writes = server.writes.length;
+  await show('hidden');
+  await show('visible');
+  expect(server.writes).toHaveLength(writes);
+  expect(server.repository.conversation(chatId, server.now())?.draft).toBe(draft);
+});
+
+it('shows a missing source refusal in the conversation without a second toast', async () => {
+  direct = Promise.resolve({ state: 'no-reply', reason: 'ASSISTANT_VALUE_NEEDS_SOURCE' });
+  const toast = vi.fn();
+  const controller = createAssistantController(resultClient({ assistantRespond: async () => direct ?? assert.fail() }), { authority: 'chat', toast });
+  controller.action({ type: 'edit', value: 'Change the value' });
+  controller.action({ type: 'send' });
+  await act(async () => { await direct; });
+  expect(controller.snapshot().messages.at(-1)?.code).toBe('ASSISTANT_VALUE_NEEDS_SOURCE');
+  expect(toast).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['signing-in', 'Continue in your browser'],
+  ['disabled', 'Cannot use this ChatGPT plan'],
+  ['limit-reached', 'ChatGPT message limit reached'],
+] as const)('keeps the %s account notice short beside Open Settings', (status, text) => {
+  const account = status === 'signing-in'
+    ? { state: status, attemptId: 'attempt', expiresAt: '2099-01-01T00:00:00.000Z' } as const
+    : { state: 'connected', name: '', email: '', planUsage: status } as const;
+  const accountPort = assistantAccountPort(account);
+  expect(accountPresentation({ account, accountPort, usingApiKey: false, apiKeyAvailable: false, accountBinding: account,
+    readChecking: () => false, checking: false }).accountNotice).toBe(text);
 });

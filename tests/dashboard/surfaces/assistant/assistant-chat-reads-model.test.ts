@@ -190,3 +190,17 @@ it('reads the chat list once for a change to any chat, holds it while hidden, an
   expect(list.read).toHaveBeenCalledTimes(2);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it('reads again on return if the only outstanding read began before the window hid', async () => {
+  const chat = world();
+  const first = Promise.withResolvers<unknown>();
+  chat.read.mockReturnValueOnce(first.promise);
+  chat.open(true);
+  show('hidden');
+  show('visible');
+  expect(chat.read).toHaveBeenCalledTimes(1);
+  first.resolve({});
+  await pass(0);
+  expect(chat.read).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+});

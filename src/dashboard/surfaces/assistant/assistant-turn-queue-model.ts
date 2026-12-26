@@ -4,7 +4,7 @@ import { ASSISTANT_UNKNOWN_NOTICE } from './assistant-model.js';
 import { CatalogedError } from '../../../models/failures/cataloged-error.js';
 import type { AssistantOrigin } from './assistant-origin-model.js';
 import { restoredState } from './assistant-transcript-model.js';
-import { announceEdit, announceMissingSource, publish, withChain, type Binding, type ControllerContext } from './assistant-controller-state.js';
+import { announceEdit, publish, withChain, type Binding, type ControllerContext } from './assistant-controller-state.js';
 
 type Enqueue = Extract<AssistantTurnOperation, { operation: 'enqueue' }>;
 type ApprovalMode = NonNullable<Enqueue['request']['approvalMode']>;
@@ -36,19 +36,14 @@ function restoreQueueView(ctx: ControllerContext, view: AssistantM1ConversationW
 }
 
 function settleReplies(tracking: QueueTracking, view: AssistantM1ConversationWire, conversationId: string, owner: Binding): void {
-  for (const { payload } of view.messages) {
+  if (!tracking.pending.size) return;
+  for (const { id, delivery, payload } of view.messages) {
+    if (delivery === 'refused' || delivery === 'delivery-unknown') tracking.pending.delete(id);
     const record = payload.recording;
     if (record.kind !== 'reply' || !tracking.pending.delete(record.acceptedMessageId)) continue;
     if (record.navigation !== undefined) owner.onNavigation?.(record.navigation, conversationId);
     const edit = payload.parts.find(part => 'editId' in part && part.editId !== undefined);
     if (edit && 'editId' in edit) announceEdit(owner, edit.editId);
-  }
-}
-
-function settleRefusals(tracking: QueueTracking, view: AssistantM1ConversationWire, owner: Binding): void {
-  for (const { id, code, delivery } of view.messages) {
-    if (delivery !== 'refused' && delivery !== 'delivery-unknown') continue;
-    if (tracking.pending.delete(id) && code === 'ASSISTANT_VALUE_NEEDS_SOURCE') announceMissingSource(owner);
   }
 }
 
@@ -163,7 +158,6 @@ export function createTurnQueue(ctx: ControllerContext) {
       shown = view;
     }
     settleReplies(tracking, view, ctx.conversationId, owner);
-    settleRefusals(tracking, view, owner);
     settleReceived(tracking, view);
     return { view, shown: true };
   }

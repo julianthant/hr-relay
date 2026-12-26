@@ -45,7 +45,10 @@ export function historyChats(store: HistoryStore, served?: ServedChanges): HubCh
     async select(id) {
       if (store.readOnlyReason === undefined) await write(store, { operation: 'select', ...target(id) });
       else if (!store.view.chats.some(chat => chat.id === id)) throw Error('HUB_CHAT_UNAVAILABLE');
+      const loaded = store.conversations.has(id);
+      const changes = served?.();
       await refresh(store, id);
+      if (!loaded) store.fresh.set(id, { changes });
       store.view = { ...store.view, selectedId: id };
       changed(store);
     },

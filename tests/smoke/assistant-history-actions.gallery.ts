@@ -36,3 +36,20 @@ test("chat dialogs show the name without a subtitle and keep the deletion warnin
   await expect(dialog).toHaveAccessibleDescription("“Look up Avery Sample” cannot be restored");
   await expect(dialog.getByText("“Look up Avery Sample” cannot be restored", { exact: true })).toBeVisible();
 });
+
+for (const tab of ["Chats", "Activity"]) {
+  test(`empty ${tab} is centered under the history toolbar`, async ({ mount, page }) => {
+    await mount(`assistant/${tab.toLowerCase()}/empty`);
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    if (tab === "Activity") await page.getByText(tab, { exact: true }).click();
+    const empty = page.locator('.hub-history [data-slot="empty-state"]');
+    await expect(empty).toBeVisible();
+    const offset = await empty.evaluate(element => {
+      const list = element.parentElement?.getBoundingClientRect();
+      if (!list) throw new Error("Missing history list");
+      const box = element.getBoundingClientRect();
+      return Math.abs(box.top + box.bottom - list.top - list.bottom);
+    });
+    expect(offset).toBeLessThan(2);
+  });
+}
