@@ -1,6 +1,6 @@
 import { assertMaintenanceCustodyAvailable } from "./custody-availability.js";
 import { lstatSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import type { HostConfigFacts } from "../../../models/config/host-display.js";
 import { initialSettingsFileRecord } from "../../../models/config/settings.js";
 import type { Clock } from "../../../rules/time/clock.js";
@@ -10,6 +10,8 @@ import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import type { OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
 import { assertOfflineMaintenanceForProcessRoot } from "../admission/process-root.js";
+import { createBrowserRoots, type BrowserProfileProbeOptions } from "../browser-roots.js";
+import { windowsClosureCensus } from "./windows-root-custody.js";
 import { withOperationProof } from "../configuration/credential-safe-file.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
 import { readStoppedBackupMembership } from "../sqlite/backup-manifests.js";
@@ -26,6 +28,72 @@ export * from "./profile-credential-membership.js";
 export { type ProfileBrowserClosure, type RetainedBrowserProfile, probeRetainedBrowsersClosed, probeStoppedProfileBrowsersClosed,
   assertSetupRootDraft, probeRestoreProfileBrowsersClosed, ProfileRestoreBrowserCustodyUnprovedError,
   restoreBrowserMembershipDigest, probeAutomaticRestoreBrowsersClosed } from "./profile-browser-inventory.js";
+
+function windowsBrowserInventory(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation) {
+  admission.machine.assertOfflineMaintenance(operation);
+  const context = admission.readInstallationContext();
+  if (!context || process.platform !== "win32") throw new Error("windows-profile-installation-unproved");
+  const processRoot = resolve(context.workspace, rebuildRuntimeIsolation.processLockRoot);
+  admission.machine.assertFixedProcessLockRoot(context.workspace, processRoot);
+  assertOfflineMaintenanceForProcessRoot(operation, processRoot);
+  const binding = admission.browserRegistry.captureBrowserRegistryContext();
+  if (!binding.profileId || !admission.browserRegistry.hasCurrentBrowserRegistry()) throw new Error("windows-profile-browser-unproved");
+  const registry = createBrowserRoots(admission);
+  const document = registry.inventory();
+  if (document.roots.some(row => row.profileId === binding.profileId && (row.launch.state !== "closed" || row.native !== undefined))) {
+    throw new Error("windows-profile-browser-unproved");
+  }
+  const physical = restoreBrowserCensus(admission, "browser-roots", { machineRoot: binding.machineRoot, profileId: binding.profileId, roots: document.roots });
+  return { binding, document, physical };
+}
+
+async function probeWindowsBrowsers(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, probe: BrowserProfileProbeOptions) {
+  const capture = () => windowsBrowserInventory(admission, operation);
+  const before = capture();
+  const directories = before.physical.profiles.map(profile => profile.profileDirectory);
+  const outside = directories.filter(path => !path.startsWith(admission.stateRoot + sep));
+  const check = windowsClosureCensus(admission, operation, [admission.stateRoot, ...outside]);
+  const expected = canonicalJsonStringify(before);
+  const assertSame = (identity: string) => {
+    if (canonicalJsonStringify(capture()) !== identity) throw new Error("windows-profile-census-changed");
+  };
+  let started = false;
+  try {
+    using pins = new DisposableStack();
+    check(pins);
+    assertSame(expected);
+    probe.signal.throwIfAborted();
+    started = true;
+    await createBrowserRoots(admission).withUnusedRoots(directories, probe);
+  } catch (error) {
+    if (!started) throw error;
+    try { check(); }
+    catch (final) { throw new AggregateError([error, final], "windows-profile-closure-unproved", { cause: final }); }
+    throw error;
+  }
+  check();
+  probe.signal.throwIfAborted();
+  const { document } = before;
+  assertSame(canonicalJsonStringify({ ...before, document: { ...document,
+    revision: document.revision + (directories.length ? 3 : 0), nextGeneration: document.nextGeneration + directories.length } }));
+}
+
+export async function proveWindowsProfileClosed(owner: RuntimeAdmission, operation: OfflineMaintenanceOperation, probe: BrowserProfileProbeOptions): Promise<void> {
+  const admission = owner.stopped.forStoppedMaintenance(operation);
+  let retained = false;
+  try {
+    await probeWindowsBrowsers(admission, operation, probe);
+  } catch (error) {
+    retained = hasUnprovedSourceClosure(error);
+    if (retained) {
+      retainUnprovedSourceOwners(error, { admission, restore: operation });
+      owner.retainSourceClosure(error);
+    }
+    throw error;
+  } finally {
+    if (!retained && admission !== owner) admission.release();
+  }
+}
 
 const stoppedBackupClosureBrand: unique symbol = Symbol("stopped-backup-closure");
 export interface StoppedBackupClosure { readonly [stoppedBackupClosureBrand]: true }

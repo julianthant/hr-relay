@@ -111,9 +111,9 @@ function fixtureFactory(cleanups: (() => void | Promise<void>)[], serviceDatabas
   async function fixture(
     terminalizationHooks?: AuthorityTerminalizationHooks,
     lifecycleHooks?: AuthorityLifecycleHooks,
-    options?: { interrupted: boolean; nativePaths?: boolean },
+    options?: { interrupted: boolean; windowsSeed?: true; nativePaths?: boolean },
   ) {
-    const profile = await createBoundProfileFixture({ sharedMachine: true });
+    const profile = await createBoundProfileFixture({ sharedMachine: true, windowsSeed: options?.windowsSeed === true });
     const root = profile.stateRoot;
     cleanups.push(async () => await profile.close());
     const clock = manualClock(new Date(NOW));
@@ -195,7 +195,7 @@ export function createRunRecordServiceTestWorld() {
   const serviceDatabases = new WeakMap<RunRecordService, AuthorityDatabase>();
   const fixture = fixtureFactory(cleanups, serviceDatabases);
   const runningRun = runningFixture(serviceDatabases);
-  async function interruptedFixture({ dryRun, ...options }: { nativePaths?: boolean; dryRun?: boolean } = {}) {
+  async function interruptedFixture({ dryRun, ...options }: { windowsSeed?: true; nativePaths?: boolean; dryRun?: boolean } = {}) {
     const f = await fixture(undefined, undefined, { interrupted: true, ...options });
     const lock = f.lifetime;
     const run = runningRun(f.service, dryRun === undefined ? f.request : { ...f.request, dryRun }, f.runtimeConfig);

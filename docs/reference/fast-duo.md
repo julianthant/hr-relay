@@ -26,6 +26,12 @@ All enrollment, login and closure-probe sessions use full bundled Playwright Chr
 (`channel: "chromium"`); the headless shell cannot load extensions. No installed
 Chrome dependency is required. Both manifests require Chromium 140 or later.
 
+On Windows, Relay checks the extension source and staging directories against the
+[private path rules](clock-config-secrets.md#private-paths-on-windows). Each packaged
+extension file must match its build digest, including files from a selected directory.
+Relay brings the sign-in tab forward and verifies the foreground window handle when
+showing Chromium and returning to the captured window.
+
 ## Credentials and enrollment
 
 The installed provider cannot supply vendor-authenticated proof that the UCSD account matches

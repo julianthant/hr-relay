@@ -3,7 +3,8 @@ import { createRequire } from "node:module";
 import { dirname, win32 } from "node:path";
 import { retainAuthoritySourceClosure } from "./source-closure.js";
 import type { PathStat, PrivacyRule } from "./private-path.js";
-import { exact, isNativeKoffi, parseWindowsAcl, parseWindowsSid, requireFact, WindowsPrivatePathError, windowsSecurityRejects, type WindowsSecurity } from "./windows-path-security.js";
+import { isNativeKoffi } from "../app/host/native-koffi.js";
+import { exact, parseWindowsAcl, parseWindowsSid, requireFact, WindowsPrivatePathError, windowsSecurityRejects, type WindowsSecurity } from "./windows-path-security.js";
 
 function nativeAsync(invoke: (callback: (error: unknown, result: unknown) => void) => void): Promise<unknown> {
   return new Promise((resolve, reject) => invoke((error, result) => {
@@ -245,8 +246,16 @@ export function loadNative() {
   const { inspect, ancestry } = pathInspection(handles, facts, security.currentUser);
   const securityWitness = nativeWitness(bindings, handles, parseSecurity);
   return {
+    tools: { bindings, handles, facts, inspect },
     inspect, securityWitness,
     koffi, kernel,
+    pinIdentity(path: string, resources: DisposableStack) {
+      const item = open(path);
+      resources.defer(() => usingHandle(item, () => undefined));
+      const observed = facts(item.handle);
+      requireFact(observed.security.directory || observed.links === 1, "native-link-count-refused");
+      return `${String(observed.device)}/${String(observed.inode)}`;
+    },
     rejectReparse(path: string): void { ancestry(path); usingHandle(open(path), handle => { facts(handle); }); },
     flush(path: string): void {
       ancestry(path);

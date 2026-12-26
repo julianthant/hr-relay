@@ -129,7 +129,22 @@ it("does not create a late holder when stop wins before a queued update", async 
   await Promise.all([holder.update(true), holder.stop()]);
 });
 
-it.each(["win32", "linux"] as const)("keeps the same no-op interface on %s", async platform => {
+it("sends only Windows sleep transitions and never reacquires after stop", async () => {
+  const sent: unknown[] = [];
+  const holder = createKeepAwake({ platform: "win32", sendWake: message => sent.push(message),
+    debugEvents: { emit: () => { throw new Error("unexpected-debug-event"); } } });
+  await holder.update(false);
+  await holder.update(true);
+  await holder.update(true);
+  await holder.update(false);
+  await holder.update(true);
+  await holder.stop();
+  await holder.update(true);
+  await holder.stop();
+  assert.deepEqual(sent, [true, false, true, false].map(needed => ({ type: "relay-keep-awake", needed })));
+});
+
+it.each(["win32", "linux"] as const)("never starts caffeinate on %s", async platform => {
   const holder = createKeepAwake({ platform, startProcess: () => { throw new Error("unsupported-platform-started"); },
     debugEvents: { emit: () => { throw new Error("unexpected-debug-event"); } } });
   await holder.update(true);

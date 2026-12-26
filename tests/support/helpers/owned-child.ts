@@ -4,13 +4,25 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { beforeDeadline } from "./owned-child-deadline.js";
 
+export type { SpawnOptions } from "node:child_process";
+export type ChildProcessModule = typeof import("node:child_process");
+
 export function mockedChildProcesses(vi: Pick<typeof import("vitest").vi, "isMockFunction" | "mocked">) {
   if (!vi.isMockFunction(spawn) || !vi.isMockFunction(spawnSync)) throw new Error("Expected mocked child process functions");
   return { spawn: vi.mocked(spawn), spawnSync: vi.mocked(spawnSync) };
 }
 
-export function captureNode(args: readonly string[], options: { env: NodeJS.ProcessEnv; timeoutMs: number }) {
-  return promisify(execFile)(process.execPath, args, { env: options.env, timeout: options.timeoutMs, maxBuffer: 64 * 1024 * 1024 });
+export function captureNode(args: readonly string[], options: { env: NodeJS.ProcessEnv; timeoutMs: number; executable?: string; cwd?: string; signal?: AbortSignal }) {
+  return promisify(execFile)(options.executable ?? process.execPath, args, {
+    cwd: options.cwd, env: options.env, signal: options.signal, timeout: options.timeoutMs, maxBuffer: 64 * 1024 * 1024,
+  });
+}
+
+export function spawnIpcNode(args: string[], options: { executable: string; cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; deadline: AbortSignal }, browser: boolean) {
+  return spawn(options.executable, args, {
+    cwd: options.cwd, env: options.env, timeout: options.timeoutMs, signal: options.deadline,
+    stdio: browser ? ["ignore", "pipe", "pipe", "pipe", "pipe", "pipe"] : ["ignore", "pipe", "pipe", "ipc", "pipe"],
+  });
 }
 
 interface StartOptions {

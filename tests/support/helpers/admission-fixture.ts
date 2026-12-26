@@ -20,7 +20,7 @@ import { AuthorityDatabase as ProductionAuthorityDatabase } from "../../../src/b
 import { AuthorityDatabaseOptionsSchema } from "../../../src/backend/storage/sqlite/authority-connection.js";
 import { createCredentialStore as productionCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
 export { registerBoundProfile, unregisterBoundProfile, createBoundProfileCredentialStore, boundProfileCredentials, findProfileFixtureAdmission, profileFixtureStorageAdmission, boundProfileAdmission } from "./synthetic-database-admission.js";
-import { createSyntheticProfileSession, withFixtureUcpath, finishProfileOnboarding, BOUND_FIXTURE_SIGN_IN, signInBoundProfileFixture } from "./fixture-onboarding.js";
+import { publishWindowsSeed, createSyntheticProfileSession, withFixtureUcpath, finishProfileOnboarding, BOUND_FIXTURE_SIGN_IN, signInBoundProfileFixture } from "./fixture-onboarding.js";
 export { syntheticOnboardingDuo, createSyntheticProfileSession, readyProfileOnboarding, finishProfileOnboarding, withFixtureUcpath, BOUND_FIXTURE_SIGN_IN, signInBoundProfileFixture } from "./fixture-onboarding.js";
 const admissions = new Map<string, RuntimeAdmission>();
 export function initializeAdmissionFixture(root: string, lifetime: RuntimeLifetimeLock): void {
@@ -120,7 +120,7 @@ export function prepareUnenrolledPredecessor(machine: RuntimeAdmission, profileI
   for (const suffix of [".pin", ".enrolled"]) rmSync(join(context.workspace, ".tracker", "control", name + suffix));
 }
 
-type ProfileOptions = { pending?: "storage" | "onboarding"; sharedMachine?: true; workspace?: string; lifetime?: RuntimeLifetimeLock; email?: string };
+type ProfileOptions = { windowsSeed?: boolean; pending?: "storage" | "onboarding"; sharedMachine?: true; workspace?: string; lifetime?: RuntimeLifetimeLock; email?: string };
 type ProfileContext = { workspace: string; lifetime: RuntimeLifetimeLock; ownsLifetime: boolean; options: ProfileOptions; ownedAdmissions: RuntimeAdmission[] };
 
 async function admitFixtureProfile(context: ProfileContext) {
@@ -154,7 +154,8 @@ async function admitFixtureProfile(context: ProfileContext) {
     registerBoundProfile(admission, machine);
     return active;
   };
-  if (options.pending === undefined && !historical) await finish();
+  if (options.windowsSeed) await publishWindowsSeed({ machine, admission }, systemClock);
+  else if (options.pending === undefined && !historical) await finish();
   if (options.sharedMachine === true) {
     await session.close();
     admission.release();

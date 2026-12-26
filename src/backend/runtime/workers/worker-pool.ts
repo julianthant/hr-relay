@@ -41,14 +41,18 @@ function createMembership(deps: WorkerPoolDependencies) {
 
 type Pool = ReturnType<typeof createMembership>;
 
-async function onExit(pool: Pool, record: MemberRecord, code: number | null, signal: string | null): Promise<void> {
-  const { at, refreshIdle, changed, deps } = pool;
-  const identity = { code, signal, at: at() };
-  const fact: WorkerExitFact = record.stopping !== undefined && !record.channelLost
+function observedExit(record: MemberRecord, code: number | null, signal: string | null, at: Pool["at"]): WorkerExitFact {
+  const identity = { code, signal, at: at(), ...(record.port.wasForced?.() ? { forced: true as const } : {}) };
+  return record.stopping !== undefined && !record.channelLost
     ? { ...identity, outcome: "stopped", ...(record.stopReason === undefined ? {} : { reason: record.stopReason }) }
-    : record.setupRefusal !== undefined && code === 1 && signal === null
+    : !identity.forced && record.setupRefusal !== undefined && code === 1 && signal === null
       ? { ...identity, outcome: "setup-refused", failureCode: record.setupRefusal }
       : { ...identity, outcome: "crashed", ...(record.failureCode === undefined ? {} : { failureCode: record.failureCode }) };
+}
+
+async function onExit(pool: Pool, record: MemberRecord, code: number | null, signal: string | null): Promise<void> {
+  const { at, refreshIdle, changed, deps } = pool;
+  const fact = observedExit(record, code, signal, at);
   record.state = "exited";
   record.held = undefined;
   record.exit = { fact, state: "pending" };
@@ -80,7 +84,22 @@ function observeExit(pool: Pool, record: MemberRecord): void {
 function kill(pool: Pool, record: MemberRecord, signal: "SIGTERM" | "SIGKILL"): void {
   const { deps, changed } = pool;
   if (record.state === "exited") return;
-  if (!record.port.kill(deps.platform === "win32" ? undefined : signal)) { record.held = "kill-undelivered"; changed(record); }
+  const windows = deps.platform === "win32";
+  if (record.port.kill(windows ? undefined : signal)) return;
+  if (windows) {
+    const failure = record.port.killFailure?.();
+    const delivered = record.port.kill(undefined);
+    if (failure !== undefined) {
+      try {
+        deps.onFault?.(record.member, failure, record.port.pid);
+      } catch (error) {
+        record.stopFailures.push(new AggregateError([failure, error], "worker force reporting failed"));
+      }
+    }
+    if (delivered) return;
+  }
+  record.held = "kill-undelivered";
+  changed(record);
 }
 
 async function sendStop(pool: Pool, record: MemberRecord, reason: WorkerStopReason): Promise<void> {

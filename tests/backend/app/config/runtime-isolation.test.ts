@@ -8,6 +8,7 @@ import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/
 import { applicationDataWorkspace, rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { branchProfilesRoot, currentApplicationDataHostFacts, SEEDED_FOLDER_MARKERS, seededViteCacheDirectory, reserveSeededFolders, validateSeededLaunch } from "../../../../src/backend/app/config/launch-workspace.js";
 import { defaultRuntimePaths } from "../../../../src/backend/app/config/runtime-paths.js";
+import * as windowsData from "../../../../src/backend/app/config/windows-local-data.js";
 import { runtimeProfiles } from "../../../../src/models/config/define-runtime-isolation.js";
 import * as secrets from "../../../../src/models/config/secrets.js";
 import { windowsLocalApplicationData } from "../../../../src/models/config/secrets.js";
@@ -227,7 +228,8 @@ it("refuses authority folders at the native-picker boundary", () => {
 });
 
 it("selects the Windows LOCALAPPDATA container instead of the OS home", () => {
-  const platform = Object.getOwnPropertyDescriptor(process, "platform"); assert.ok(platform);
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  assert.ok(platform);
   const identity = userInfo();
   vi.spyOn(os, "userInfo").mockReturnValue({ ...identity, homedir: "/synthetic-home" });
   vi.stubEnv("LOCALAPPDATA", "C:\\Users\\example Operator\\AppData\\Local");
@@ -236,11 +238,34 @@ it("selects the Windows LOCALAPPDATA container instead of the OS home", () => {
   let homeReads: number;
   try {
     Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    const check = windowsData.existingWindowsLocalFolder;
+    const drive = vi.fn((root: string) => root === "C:\\");
+    vi.spyOn(windowsData, "existingWindowsLocalFolder").mockImplementation(path => check(path, { localDrive: drive, resolveFolder: local => local }));
     workspace = applicationDataWorkspace();
+    assert.deepEqual(drive.mock.calls, [["C:\\"]]);
     homeReads = vi.mocked(os.userInfo).mock.calls.length;
-  } finally { Object.defineProperty(process, "platform", platform); vi.restoreAllMocks(); vi.unstubAllEnvs(); syncBuiltinESMExports(); }
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    syncBuiltinESMExports();
+  }
   assert.equal(homeReads, 0);
   assert.equal(workspace, "C:\\Users\\example Operator\\AppData\\Local\\Relay");
+});
+
+it("refuses a Windows application data folder on a nonlocal drive", () => {
+  const drive = vi.fn((root: string) => root !== "Z:\\");
+  const resolveFolder = vi.fn((local: string) => local);
+  assert.equal(windowsData.existingWindowsLocalFolder("Z:\\Local", { localDrive: drive, resolveFolder }), false);
+  assert.deepEqual(drive.mock.calls, [["Z:\\"]]);
+  assert.equal(resolveFolder.mock.calls.length, 0);
+});
+
+it("rejects an alias for a development data folder even when both drives are local", () => {
+  const options = { localDrive: () => true, resolveFolder: () => "D:\\Local" };
+  assert.equal(windowsData.existingWindowsLocalFolder("C:\\Local", options), true);
+  assert.equal(windowsData.existingWindowsLocalFolder("C:\\Local", { ...options, exact: true }), false);
 });
 
 function assertWorkspaceRefused(localAppData: string | undefined): void {

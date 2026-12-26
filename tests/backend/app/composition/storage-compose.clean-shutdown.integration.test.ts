@@ -7,8 +7,9 @@ import nativeFs, { existsSync,mkdirSync,readFileSync,readdirSync,writeFileSync }
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { composeDashboardApplication } from "../../../../src/backend/app/composition/dashboard/compose.js";
-import { backupRegisteredPeopleAtCleanShutdown, detachedShutdownBackup } from "../../../../src/backend/app/composition/shutdown-backup.js";
+import { backupRegisteredPeopleAtCleanShutdown, dashboardShutdownBackup, detachedShutdownBackup } from "../../../../src/backend/app/composition/shutdown-backup.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
+import { RUNTIME_PROFILE_ENV } from "../../../../src/models/config/secrets.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
@@ -99,6 +100,34 @@ it("finishes an interrupted shutdown backup retirement at the next startup befor
 
 const shutdownManifestCount = (directory: string) => existsSync(directory)
   ? readdirSync(directory).filter(name => name.endsWith(".shutdown.sqlite.manifest.json")).length : 0;
+
+it.each(["development", "staging", "production"] as const)("finishes a Windows %s backup before dashboard stop resolves", async profile => {
+  const f = await createBoundProfileFixture();
+  const profileId = f.admission.profileBinding.profileId;
+  const directory = join(f.stateRoot, "backups", "authority");
+  try {
+    const application = await composeDashboardApplication({
+      lifetimeLock: f.lifetime, admission: f.machine, isolation: rebuildRuntimeIsolation, repoRoot: process.cwd(),
+      backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners,
+      ...dashboardShutdownBackup("win32", {
+        command: "no-detached-finisher", prefixArgs: [], environment: { [RUNTIME_PROFILE_ENV]: profile }, cwd: f.workspace,
+      }),
+    });
+    const stopping = application.stop();
+    assert.deepEqual(readPendingShutdownBackup(f.workspace), new Set([profileId]));
+    await stopping;
+    assert.equal(readPendingShutdownBackup(f.workspace), undefined);
+    assert.equal(shutdownManifestCount(directory), 1);
+    const manifest = readdirSync(directory).find(name => name.endsWith(".shutdown.sqlite.manifest.json"));
+    assert.ok(manifest);
+    const machine = (await import("../../../../src/backend/storage/admission/admission.js")).RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+    try {
+      const owner = machine.profiles.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation());
+      try { await verifyBackupManifestAtPath(owner, join(directory, manifest)); }
+      finally { owner.release(); }
+    } finally { machine.release(); }
+  } finally { await f.close(); }
+});
 
 it("hands the quit-time backup of a stopping dashboard to one detached finisher and takes none itself", async () => {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));

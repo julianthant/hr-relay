@@ -3,11 +3,17 @@ import { lstat } from "node:fs/promises";
 import type { PathStat, PrivacyRule } from "./private-path.js";
 import { loadNative } from "./windows-native-path.js";
 import { requireFact } from "./windows-path-security.js";
-export { NATIVE_BRIDGE_VERSION, parseWindowsAcl, parseWindowsSid, WindowsPrivatePathError, windowsSecurityRejects,
+export { parseWindowsAcl, parseWindowsSid, WindowsPrivatePathError, windowsSecurityRejects,
   type WindowsAce, type WindowsSecurity } from "./windows-path-security.js";
 
 let native: ReturnType<typeof loadNative> | undefined;
 function bridge() { return native ??= loadNative(); }
+export function windowsLocalDrive(root: string): boolean {
+  const driveType = bridge().kernel.func("uint32 __stdcall GetDriveTypeW(str16)");
+  const type: unknown = driveType(root);
+  return type === 2 || type === 3 || type === 6;
+}
+
 export function windowsPrivatePathRejects(path: string, expected: PathStat, rule: PrivacyRule): boolean {
   if (expected.isSymbolicLink()) return true;
   return bridge().inspect(path, expected, rule);

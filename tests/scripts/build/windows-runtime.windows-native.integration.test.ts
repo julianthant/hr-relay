@@ -1,0 +1,305 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { pathToFileURL } from "node:url";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
+import { z } from "zod";
+import { verifyWindowsRuntime, windowsRuntimeDigest } from "../../../scripts/build/windows-integrity.js";
+import { patchWindowsDashboard } from "../../../scripts/build/windows-runtime.js";
+import { fileHash } from "../../../scripts/build/windows-modules.js";
+import { filesUnder } from "../../../src/backend/runtime/source-digest.js";
+import { composeSelectedProfileStorage } from "../../../src/backend/app/composition/profile-runtime.js";
+import * as runtimePaths from "../../../src/backend/app/config/runtime-paths.js";
+import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
+import { computeBuildId, PARENT_BUILD_ID_ENV } from "../../../src/backend/runtime/build-id.js";
+import { createWorkerLogReceiver } from "../../../src/backend/runtime/workers/worker-ipc-router.js";
+import { WorkerChildMessageSchema, WorkerLogMessageSchema } from "../../../src/backend/runtime/workers/worker-messages.js";
+import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
+import { startLogWriter } from "../../../src/backend/storage/events/log-writer.js";
+import { HOST_PRIMARY_DISPLAY_ENV } from "../../../src/models/config/host-display.js";
+import { systemClock } from "../../../src/rules/time/clock.js";
+import { admitFixtureSlot } from "../../support/fixtures/run-lifecycle-fixtures.js";
+import { boundProfileCredentials, createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
+import { FakeKeyringEntry } from "../../support/helpers/credential-keychain-fake.js";
+import { captureWindowsTree, ipcFailure, runWindowsIpc, type WindowsRun } from "../../support/helpers/windows-runtime-job.js";
+import { createWindowsPrivateFixture } from "../../support/helpers/windows-private-path-fixture.js";
+
+it.each([
+  ["src/backend/transports/http/static-bundle.ts", "the built dashboard is not at"],
+  ["src/backend/transports/http/static-bundle.ts", "has no index.html"],
+  ["scripts/dev/relay-backend.ts", "The dashboard bundle is missing or stale."],
+])("refuses Windows repair text drift in %s at %s", (path, phrase) => {
+  const source = readFileSync(path, "utf8");
+  const url = "/" + path;
+  const message = "Repair the Relay installation to restore the dashboard.";
+  expect(patchWindowsDashboard(url, source).split(message)).toHaveLength(path.startsWith("src/") ? 3 : 2);
+  const line = source.split("\n").find(value => value.includes(phrase));
+  if (!line) throw new Error("missing original dashboard instruction");
+  const drift = line.replace("npm run web:build", "another command");
+  expect(() => patchWindowsDashboard(url, source.replace(line, drift))).toThrow("windows-repair-message-layout-changed");
+  expect(() => patchWindowsDashboard(url, source + line)).toThrow("windows-repair-message-layout-changed");
+});
+
+it("reports the packaged worker step and code without its private diagnostics", () => {
+  const stderr = [
+    "private text",
+    "worker-step:openWorker:124:8",
+    "worker-origin:17:3",
+    JSON.stringify({ code: "WORKER_EXIT_FAILED", causes: [{ name: "Error", code: "INTERNAL_FAILURE" }] }),
+  ].join("\n");
+  expect(ipcFailure(stderr, "before-ready")).toBe("before-ready openWorker:124:8 WORKER_EXIT_FAILED INTERNAL_FAILURE Error origin 17:3");
+  expect(ipcFailure("worker-refusal:worker-slot-unavailable\n" + stderr, "before-ready"))
+    .toBe("before-ready openWorker:124:8 WORKER_EXIT_FAILED INTERNAL_FAILURE Error worker-slot-unavailable origin 17:3");
+  const missing = JSON.stringify({ code: "WORKER_EXIT_FAILED", causes: [{ name: "Error", code: "ERR_MODULE_NOT_FOUND" }] });
+  expect(ipcFailure("worker-step:runCli:22:6\nworker-package:@napi-rs/keyring\n" + missing, "before-ready"))
+    .toBe("before-ready runCli:22:6 WORKER_EXIT_FAILED ERR_MODULE_NOT_FOUND Error @napi-rs/keyring");
+  expect(ipcFailure("worker-package:C:\\private\\file\n" + missing, "before-ready"))
+    .toBe("before-ready WORKER_EXIT_FAILED ERR_MODULE_NOT_FOUND Error");
+  expect(ipcFailure("worker-step:private:12:34\n/private/folder", "after-ready")).toBe("after-ready IPC_EXIT");
+});
+
+type Profile = Awaited<ReturnType<typeof createBoundProfileFixture>>;
+
+async function allocateWorker(profile: Profile, folder: string) {
+  const duoExtensionDir = join(folder, "..", "..", "..", "fast-duo");
+  const defaults = runtimePaths.defaultRuntimePaths;
+  using paths = vi.spyOn(runtimePaths, "defaultRuntimePaths");
+  paths.mockImplementation(pair => ({ ...defaults(pair), duoExtensionDir }));
+  const storage = composeSelectedProfileStorage({
+    machineAdmission: profile.machine, admission: profile.admission, clock: systemClock,
+    credentials: boundProfileCredentials(profile.admission), hostFacts: { primaryDisplay: null },
+  });
+  try {
+    return storage.database.withAuthorityTransaction(repositories => {
+      const active = repositories.runtimeConfig.get();
+      if (!active) throw new Error("synthetic worker config missing");
+      expect(repositories.configSnapshots.get(active.configSnapshotId)?.config.paths.duoExtensionDir).toBe(duoExtensionDir);
+      return admitFixtureSlot(repositories, "person-lookup", 1, systemClock.now().toISOString());
+    });
+  } finally {
+    await storage.account.close();
+    storage.database.close();
+  }
+}
+
+async function runWorker(profile: Profile, folder: string, preload: string[], options: WindowsRun) {
+  const slot = await allocateWorker(profile, folder);
+  const { activeProfileId, sessionGeneration } = profile.machine.readProfileRegistry();
+  if (!activeProfileId) throw new Error("synthetic profile inactive");
+  const args = [...preload, join(folder, "secure-env-bootstrap.js"), "cli", "worker", slot.workflow, "--pool-index", String(slot.poolIndex),
+    "--worker-id", slot.workerId, "--ordinal", String(slot.ordinal), "--launch-command-id", randomUUID(),
+    "--profile-id", activeProfileId, "--session-generation", String(sessionGeneration)];
+  let fault: Error | undefined;
+  const logs = startLogWriter({ statePath: profile.path, root: profile.stateRoot, onFault: error => { fault ??= error; } });
+  try {
+    await logs.ready;
+    let ready = false;
+    const stdout = await runWindowsIpc(args, options, async (child, fail) => {
+      const receiver = createWorkerLogReceiver(logs, reply => { child.send(reply); }, fail);
+      child.on("message", (message: unknown) => {
+        try {
+          if (WorkerLogMessageSchema.safeParse(message).success) return receiver.receive(message);
+          const report = WorkerChildMessageSchema.parse(message);
+          if (report.kind === "worker-activity") return;
+          expect(report).toMatchObject({ kind: "worker-ready", workerId: slot.workerId, pid: child.pid, profileId: activeProfileId, sessionGeneration });
+          expect(ready).toBe(false);
+          ready = true;
+          child.send({ kind: "worker-log-enabled" });
+          child.send({ kind: "worker-stop", mode: "after-run", reason: "shutdown" });
+        } catch (error) { fail(error); }
+      });
+      await profile.lifetime.share(child);
+    });
+    expect(ready).toBe(true);
+    const report = z.strictObject({
+      workerId: z.string(), workflowId: z.string(), stopped: z.string(), closure: z.string(), outcomes: z.tuple([]),
+    }).parse(JSON.parse(stdout));
+    expect(report).toEqual({
+      workerId: slot.workerId, workflowId: slot.workflow, stopped: "stop-directive", closure: "proved", outcomes: [],
+    });
+  } finally {
+    await logs.close();
+  }
+  if (fault) throw fault;
+}
+
+async function runSession(runtime: string, folder: string, options: WindowsRun) {
+  const workspace = join(options.cwd, "Relay");
+  mkdirSync(workspace);
+  const fake = pathToFileURL(join(folder, "app", "fake-keyring.js")).href;
+  const hook = `import { registerHooks } from "node:module";
+    registerHooks({resolve(name, context, next) {
+      if (name === "@napi-rs/keyring") return { url: ${JSON.stringify(fake)}, shortCircuit: true };
+      return next(name, context);
+    }});`;
+  const gate = join(folder, "windows-worker-job.js");
+  const preload = ["--import=" + pathToFileURL(gate).href, "--no-global-search-paths", "--import=data:text/javascript," + encodeURIComponent(hook)];
+  const marker = join(options.cwd, "browser-started");
+  await runWindowsIpc([gate, options.executable, "-e", 'require("node:fs").writeFileSync(process.argv[1], "ready")', marker], options);
+  expect(readFileSync(marker, "utf8")).toBe("ready");
+  const lock = await RuntimeLifetimeLock.acquire(rebuildRuntimeIsolation.lockPort);
+  let backupDirectory: string;
+  const env: NodeJS.ProcessEnv = { ...options.env, [HOST_PRIMARY_DISPLAY_ENV]: "none" };
+  try {
+    const profile = await createBoundProfileFixture({ workspace, lifetime: lock, sharedMachine: true });
+    try {
+      backupDirectory = join(profile.stateRoot, "backups", "authority");
+      expect(existsSync(backupDirectory)).toBe(false);
+      env.RELAY_TEST_KEYCHAIN = JSON.stringify(FakeKeyringEntry.snapshot());
+      const build = computeBuildId(runtime, process.version, true, folder);
+      await runWorker(profile, folder, preload, { ...options, env: { ...env, [PARENT_BUILD_ID_ENV]: build } });
+    } finally {
+      await profile.closeController();
+    }
+  } finally {
+    await lock.close();
+  }
+  const messages: unknown[] = [];
+  await runWindowsIpc([...preload, join(folder, "relay-backend.js")], { ...options, env }, child => {
+    child.on("message", (message: unknown) => {
+      messages.push(message);
+      if (messages.length === 1 && typeof message === "object" && message !== null && "type" in message
+        && message.type === "hrauto-dashboard-ready") child.send({ type: "relay-dashboard-stop" });
+    });
+  });
+  expect(messages).toEqual([{ type: "hrauto-dashboard-ready" }, { type: "relay-dashboard-stopped", state: "clean" }]);
+  expect(readdirSync(backupDirectory).filter(name => name.endsWith(".shutdown.sqlite.manifest.json"))).toHaveLength(1);
+  const reacquired = await RuntimeLifetimeLock.acquire(rebuildRuntimeIsolation.lockPort);
+  await reacquired.close();
+}
+
+async function expectRefusal(child: Promise<unknown>, reason: RegExp) {
+  try {
+    await child;
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && "stderr" in error)) throw error;
+    const failure = z.strictObject({ code: z.literal(1), stderr: z.string() }).parse({ code: error.code, stderr: error.stderr });
+    expect(failure.stderr).toMatch(reason);
+    return;
+  }
+  throw new Error("Expected the Windows runtime to refuse startup");
+}
+
+function reportSize(folder: string, label: string) {
+  const files: string[] = [];
+  filesUnder(folder, files);
+  const bytes = files.reduce((sum, file) => sum + statSync(file).size, 0);
+  process.stdout.write(`${label}: ${files.length} files, ${bytes} bytes\n`);
+}
+
+it.skipIf(process.platform !== "win32")("runs the packaged Windows observers offline and refuses changed files before opening SQLite", { timeout: 240_000 }, async () => {
+  const fixture = createWindowsPrivateFixture();
+  const deadline = AbortSignal.timeout(230_000);
+  const custody = { uncertain: false };
+  try {
+    expect(fixture.root).toBe(realpathSync.native(fixture.root));
+    const resources = join(fixture.root, "Relay 東京");
+    await captureWindowsTree(["--import", "tsx", "tests/electron/bundle/windows-runtime-prepare.ts", resources], {
+      executable: process.execPath, cwd: process.cwd(), env: { ...process.env, npm_config_offline: "true" },
+      timeoutMs: 230_000, deadline, custody,
+    });
+    reportSize(resources, "Windows resources");
+    reportSize(join(resources, "relay", "node_modules"), "Runtime packages");
+    reportSize(join(resources, "relay", "src"), "Dashboard identity sources");
+    const native = "src/backend/app/host/native-koffi.ts";
+    const policyInputs = z.strictObject({ version: z.literal(1), artifact: z.string(), inputs: z.array(z.strictObject({ path: z.string(), digest: z.string() })) })
+      .parse(JSON.parse(readFileSync(join(resources, "relay", "dist", "windows-observer-policy.cjs.json"), "utf8")));
+    expect(policyInputs.inputs).toContainEqual({ path: native, digest: fileHash(join(resources, "relay", native)) });
+    const generation = readFileSync(join(resources, "relay", "dist", "backend", "current"), "utf8");
+    const cwd = join(resources, "relay");
+    const entry = join(cwd, "dist", "backend", generation, "observer-probe.js");
+    const options = {
+      executable: join(resources, "node", "node.exe"), cwd, timeoutMs: 60_000, deadline, custody,
+      env: { PATH: "", SystemRoot: "C:\\Windows", TEMP: fixture.root, TMP: fixture.root, LOCALAPPDATA: fixture.root, USERPROFILE: fixture.root },
+    };
+    const run = (name: string) => captureWindowsTree(["--no-global-search-paths", entry, join(fixture.root, name)], options);
+    expect(existsSync(join(cwd, "node_modules", ".cache"))).toBe(false);
+    expect(existsSync(join(cwd, "node_modules", "@heroui", "react"))).toBe(false);
+    const backend = join(cwd, "dist", "backend", generation, "relay-backend.js");
+    await expect(captureWindowsTree(["--no-global-search-paths", "--no-warnings", backend], options)).rejects.toMatchObject({ code: 1, stderr: "" });
+    const digest = { inventory: windowsRuntimeDigest(resources), manifest: fileHash(join(cwd, "dist", "windows-modules.json")) };
+    expect(() => verifyWindowsRuntime(resources, digest, "0".repeat(64), "3.3.8")).toThrow(/WINDOWS_PRIVATE_PATH_REFUSED/u);
+    expect((await run("authority.sqlite")).stdout).toBe("observers verified");
+    await runSession(cwd, join(cwd, "dist", "backend", generation), { ...options, cwd: fixture.root });
+    const shell = join(resources, "app", "main.mjs");
+    const inventoryOnly = join(cwd, "extra.txt");
+    writeFileSync(inventoryOnly, "extra", { flag: "wx" });
+    try {
+      await expectRefusal(captureWindowsTree(["--no-global-search-paths", shell], options),
+        /WINDOWS_PRIVATE_PATH_REFUSED[\s\S]*runtime-inventory-mismatch/u);
+    } finally {
+      unlinkSync(inventoryOnly);
+    }
+    const bytes = readFileSync(backend);
+    const changed = Buffer.from(bytes);
+    changed.writeUInt8(bytes.readUInt8() ^ 1);
+    try {
+      writeFileSync(backend, changed);
+      await expectRefusal(run("unchanged-pointer.sqlite"), /WINDOWS_PRIVATE_PATH_REFUSED[\s\S]*runtime-generation-changed/u);
+      expect(existsSync(join(fixture.root, "unchanged-pointer.sqlite"))).toBe(false);
+    } finally {
+      writeFileSync(backend, bytes);
+    }
+    const policy = join(cwd, "dist", "windows-observer-policy.cjs");
+    const metadata = policy + ".json";
+    const original = readFileSync(policy);
+    const receipt = readFileSync(metadata);
+    const extra = policy + ".extra";
+    const refused = async () => {
+      await expectRefusal(run("untouched.sqlite"), /WINDOWS_PRIVATE_PATH_REFUSED/u);
+      expect(existsSync(join(fixture.root, "untouched.sqlite"))).toBe(false);
+    };
+    const binding = join(cwd, "node_modules", "@napi-rs", "keyring-win32-x64-msvc");
+    const outside = join(fixture.root, "node_modules", "@napi-rs", "keyring-win32-x64-msvc");
+    mkdirSync(outside, { recursive: true });
+    const marker = join(fixture.root, "outside-loaded");
+    writeFileSync(join(outside, "index.js"), `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "loaded")`);
+    renameSync(binding, binding + ".missing");
+    try {
+      await refused();
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      renameSync(binding + ".missing", binding);
+    }
+    const pako = join(cwd, "node_modules", "pako");
+    const ancestor = join(fixture.root, "node_modules", "pako");
+    mkdirSync(ancestor);
+    writeFileSync(join(ancestor, "index.js"), `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "loaded")`);
+    renameSync(pako, pako + ".missing");
+    try {
+      await expectRefusal(captureWindowsTree(["--no-global-search-paths", entry, "nested"], options),
+        /WINDOWS_PRIVATE_PATH_REFUSED[\s\S]*runtime-module-mismatch/u);
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      renameSync(pako + ".missing", pako);
+    }
+    const loader = join(cwd, "node_modules", "koffi", "index.cjs");
+    const saved = readFileSync(loader);
+    const observer = readFileSync(join(fixture.root, "authority.sqlite.observer"), "utf8");
+    try {
+      writeFileSync(loader, `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "loaded")\n${saved.toString("utf8")}`);
+      await expect(captureWindowsTree(["--input-type=commonjs", "-e", observer], options)).rejects.toMatchObject({
+        code: 1, stdout: JSON.stringify({ state: "refused", message: "WINDOWS_PRIVATE_PATH_REFUSED" }),
+      });
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      writeFileSync(loader, saved);
+    }
+    unlinkSync(policy);
+    await refused();
+    writeFileSync(policy, Buffer.concat([original, Buffer.from("\r\n")]));
+    await refused();
+    writeFileSync(policy, receipt);
+    writeFileSync(metadata, original);
+    await refused();
+    writeFileSync(policy, original);
+    writeFileSync(metadata, receipt);
+    writeFileSync(extra, original);
+    await refused();
+    unlinkSync(extra);
+    writeFileSync(join(cwd, "node_modules", "@koromix", "koffi-win32-x64", "index.js"), "");
+    await refused();
+  } finally {
+    if (!custody.uncertain) fixture.close();
+  }
+});

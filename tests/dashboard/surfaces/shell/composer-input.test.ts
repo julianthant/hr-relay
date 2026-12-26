@@ -54,6 +54,16 @@ describe('assistant composer send shortcut', () => {
     expect(await press('mod-enter', {})).toMatchObject({ sent: [], native: true, text: 'Hello' });
   });
 
+  it('leaves AltGr and Enter to Windows', async () => {
+    const system = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+    try {
+      expect(await press('mod-enter', { ctrlKey: true, altKey: true })).toMatchObject({ sent: [], native: true });
+      expect(await press('enter', { modifierAltGraph: true })).toMatchObject({ sent: [], native: true, text: 'Hello' });
+    } finally {
+      system.mockRestore();
+    }
+  });
+
   it('never sends while an IME composition is open', async () => {
     expect(await press('enter', { isComposing: true })).toMatchObject({ sent: [], native: true });
     expect(await press('mod-enter', { metaKey: true, isComposing: true })).toMatchObject({ sent: [], native: true });

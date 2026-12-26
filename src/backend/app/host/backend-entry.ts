@@ -7,6 +7,7 @@ declare const RELAY_BUNDLE_ROOT: string | undefined;
 export const BACKEND_BUNDLE_ROOT = typeof RELAY_BUNDLE_ROOT === "undefined" ? undefined : RELAY_BUNDLE_ROOT;
 
 export const BACKEND_ENTRIES = Object.freeze({
+  "windows-worker-job": "src/backend/app/host/windows-worker-job.ts",
   "secure-env-bootstrap": "scripts/dev/secure-env-bootstrap.ts",
   "relay": "scripts/dev/relay.ts",
   "relay-backend": "scripts/dev/relay-backend.ts",

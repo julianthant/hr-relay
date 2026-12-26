@@ -56,12 +56,21 @@ describe("CI file selection", () => {
   it("selects the Windows native and serial proofs together on Windows", () => {
     const listed = integration.map(file => file.replaceAll("/", "\\"));
     expect(selectCiFiles(listed, "integration", "windows", { job: 1, jobs: 1, durations }).sort()).toEqual([
+      "tests/backend/runs/commands/ordinary-path-validator.windows-native.integration.test.ts",
+      "tests/backend/runtime/windows-job.windows-native.integration.test.ts",
       "tests/backend/storage/maintenance/custody-availability.windows-native.integration.test.ts",
+      "tests/backend/storage/maintenance/process-closure.windows-native.integration.test.ts",
+      "tests/backend/storage/maintenance/windows-root-custody.windows-native.integration.test.ts",
       "tests/backend/storage/private-path.windows-native.integration.test.ts",
       "tests/backend/storage/sqlite/profile-local-databases.windows-native.integration.test.ts",
       "tests/backend/storage/windows-private-path.windows-native.integration.test.ts",
       "tests/backend/transports/http/native-path-picker.windows-native.integration.test.ts",
+      "tests/electron/backend-launch.windows-native.integration.test.ts",
+      "tests/electron/forced-stop.windows-native.integration.test.ts",
+      "tests/scripts/build/windows-browser.windows-native.integration.test.ts",
+      "tests/scripts/build/windows-runtime.windows-native.integration.test.ts",
       "tests/scripts/dev/relay.windows-native.integration.test.ts",
+      "tests/scripts/profiles/headless-copy-signin.windows-native.integration.test.ts",
     ]);
   });
 

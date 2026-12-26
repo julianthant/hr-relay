@@ -1,8 +1,8 @@
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, renameSync, writeFileSync, type BigIntStats } from "node:fs";
 import { dirname } from "node:path";
 import { createRequire } from "node:module";
-import { NATIVE_BRIDGE_VERSION, assertWindowsNoReparse, assertWindowsPrivateParent, createWindowsPrivateDirectory, flushWindowsPath, windowsPrivatePathRejects } from "./windows-private-path.js";
-import { isNativeKoffi } from "./windows-path-security.js";
+import { assertWindowsNoReparse, assertWindowsPrivateParent, createWindowsPrivateDirectory, flushWindowsPath, windowsPrivatePathRejects } from "./windows-private-path.js";
+import { isNativeKoffi, NATIVE_BRIDGE_VERSION } from "../app/host/native-koffi.js";
 import { retainAuthoritySourceClosure } from "./source-closure.js";
 
 export type PrivacyRule = "owner" | "ancestor" | "group-write" | "directory-0700" | "file-0600" | "file-0400" | "private" | "private-read-write" | "owner-write-only";

@@ -548,21 +548,90 @@ limitation. Mixed numeric/bigint comparisons require exactly equal safe numeric 
 Both isolated SQLite observers import this same policy. Their source descriptors stay in the child;
 parent observations do not claim exclusive Windows source custody.
 
-On Windows, `storage/maintenance/custody-availability.ts` refuses backup/export, restore, backup
-retirement, schema/control upgrade, layout migration and ready-account deletion before their
-source capture or effects. Private-path admission does not establish custody of streams, namespace
-membership or external handles. This is the reason these maintenance boundaries share one refusal.
-Windows also refuses diagnostic cleanup when it finds a staging name. Without one, the check
-does not block current-schema boot or session settlement. Ordinary reads and unpublished signup
-cleanup remain available.
-No pending retirement, no upgrade/continuation and genuinely new layout creation are no-work cases.
+Windows allows a stopped shutdown backup only under the lifetime lock and offline operation.
+The profile must pass the root checks below and the native browser probe. For each of the state,
+timeline and dashboard databases, Relay holds the folder and opens the database, write-ahead log
+and any empty rollback journal with read sharing only. It rejects writers, nonempty journals,
+reparse points and changes to the folder, companion names, file identities, sizes or write times.
+Only database and write-ahead log bytes enter the private image. SQLite rebuilds the shared memory
+index there. It never opens the original for backup.
 
-After the transport, selected runtime, onboarding, profile and machine all close successfully,
-automatic shutdown backup reports `STORAGE_MAINTENANCE_CUSTODY_UNAVAILABLE` on Windows and the
-bootstrap releases its lifetime listener. The command fails explicitly; no backup success is
-reported. Any closure failure, mixed aggregate or unproved source custody retains the existing
-uncertain-runtime handling and lifetime. Authenticated account deletion refuses before logout,
-leaving the current session and credentials intact.
+Relay repeats custody and source checks before publishing the manifest. Publication cannot replace
+another file. Startup can reclaim abandoned stages and finish a verified retirement under the same
+offline operation. A failed check leaves the backup pending. The checks sample open handles and
+mapped views. They cannot detect every open and close between samples.
+
+Windows refuses live export, restore, schema and control upgrades, layout migration, ready-account
+deletion and diagnostic cleanup of staging files. A refused deletion leaves the session and
+credentials intact. Ordinary reads, current-schema boot and unpublished signup cleanup remain available.
+
+`proveWindowsProfileClosed` in `storage/maintenance/profile-inventory.ts` checks a registered
+person under the caller’s offline operation and installation lease. It uses the root check below
+for the person’s state and any registered browser directory outside it. Both checks use the same
+command and file rules in the table.
+
+The profile check requires closed launch records with no pending native action. It holds metadata
+handles for the observed NTFS identities through a fresh browser probe. It then releases the handles
+and repeats the root check. The installation, session, person, directory identities and registry
+rows must match. Only the probe batch may advance the registry revision and generation counters.
+These shared handles preserve identity while the browser opens files. They do not reserve the tree
+against new visitors or authorize a later write.
+
+| Observation | Mac | Windows |
+| --- | --- | --- |
+| Relay ownership | The installation lease and root maintenance operation stay held. | An exclusive admission owns the operation through a synchronous step, its extra checks and the final check, including on failure. |
+| Programs | `ps` reports command lines. A root match refuses. | A match in any visible `Win32_Process` command line refuses, ignoring case and slash direction. The query receives the root on standard input. |
+| Other accounts and elevated programs | Relay checks what `ps` and `lsof` expose. Missing arguments alone do not invalidate a named process. | For a missing command above PID 4, Relay queries the process with limited rights and checks its ID and creation time before and after the read. An identity mismatch refuses. For a still-hidden command in the current session, Relay requires a different owner SID or proof that the process exited. File and folder checks apply across accounts and sessions. |
+| Open files and folders | `lsof` names open files and directories under the root. | A zero-share read probes each file and directory. Restart Manager also checks files. Restart Manager cannot check directories. The access rights below define which holders must block the step. |
+| Mapped files | A mapped name reported by `lsof` refuses. | Relay checks file-backed views in the current user’s processes, including Relay itself. A view under the root breaks the clear streak even after both handles close. |
+| Links and changes | The root must be canonical. Linked descendants refuse. Maintenance also checks its planned membership. | Each pass compares names, NTFS volume and file IDs, including ancestors. Reparse points, extra file links, duplicate identities, replacements and membership changes refuse. |
+| Repeated checks | Relay repeats the census at operation boundaries and gives unresolved descriptor owners up to five reads. | Before and after the step and at each requested check, two consecutive clear passes must agree within five tries. A sharing conflict or listed holder breaks the streak. Other query failures refuse. |
+
+When a process exits during a command query, Relay checks the process ID and creation time on the
+same handle before accepting its exit status. An identity check or handle close that fails blocks
+the operation.
+
+The Windows probe matches process owners from [Windows Terminal Services](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsenumerateprocessesw)
+to process IDs and creation times. It uses [VirtualQueryEx](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualqueryex)
+to walk memory regions and [GetMappedFileName](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getmappedfilenamew)
+to compare file names with the root’s device path. It reads no process memory and requests no file
+changes. A limited query can confirm that the same process exited. An uncertain region blocks the check.
+If Windows denies a live same-user mapping query, Relay requires a recognized
+[process protection level](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ns-processthreadsapi-process_protection_level_information)
+on the same process. Two readings must agree on the process ID, creation time and protection level.
+An unknown, absent or failed protection result refuses. The file probes still reject writers,
+delete conflicts and writable mappings. A protected process could retain a read-only view, which
+cannot change the bytes Relay copies. An executable name never grants an exception.
+
+If Windows CI enters the callback with either read-only view still mapped, the Windows custody proof stays unavailable.
+
+A holder can read or change data through a handle or view it already holds. A handle opened
+only for `FILE_READ_ATTRIBUTES` cannot do that. Widening its access requires a new open.
+The [Windows access rights](https://learn.microsoft.com/en-us/windows/win32/fileio/file-access-rights-constants)
+that count are read or list (`FILE_READ_DATA`, `FILE_LIST_DIRECTORY`), write or add a file
+(`FILE_WRITE_DATA`, `FILE_ADD_FILE`), append or add a folder (`FILE_APPEND_DATA`,
+`FILE_ADD_SUBDIRECTORY`), execute or traverse (`FILE_EXECUTE`, `FILE_TRAVERSE`) and `DELETE`.
+The [sharing rules](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)
+apply even when the holder allows others to read, write and delete. The native tests also
+require refusal when another process has its current directory inside the root.
+
+`FILE_WRITE_ATTRIBUTES` can change timestamps or make a file read-only, blocking replacement
+or deletion. `WRITE_DAC` can grant access or deny Relay access. `WRITE_OWNER` can change who
+controls the permissions. Sharing checks cannot rule those changes out. Before publishing,
+replacing or deleting data, each operation must recheck the planned identities and attributes,
+the owner and the private access rules on the objects and their parents. A failed check or
+filesystem operation must stop the step.
+
+Each pass requires a direct local disk volume from
+[QueryDosDeviceW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-querydosdevicew)
+and a fixed disk without a network provider from
+[Win32_LogicalDisk](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-logicaldisk).
+Substituted drives and network mappings refuse. Relay checks
+[data streams](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-findfirststreamw)
+on the root and every descendant. Only the unnamed file stream is expected. Any named stream,
+including `Zone.Identifier`, or an incomplete search refuses. If a step cannot prove that a
+database closed, Relay retains the admission and operation even when the final check also fails.
+An ordinary step error releases the operation after the final check.
 
 Windows path flushing opens the exact object for writing with reparse-point handling, verifies its
 identity, calls `FlushFileBuffers` and checks handle closure. Failed native handles or security
@@ -581,7 +650,12 @@ the seeded flag.
 
 The launcher creates a fresh temporary store and reserves three distinct free ports for the backend,
 lifetime lock and frontend. It passes their validated values to the backend and Vite through
-`RELAY_SEEDED_LAUNCH`. Installed ports stay reserved. Ctrl-C removes the temporary store.
+`RELAY_SEEDED_LAUNCH`. Installed ports stay reserved. Ctrl-C removes the temporary store after shutdown.
+On Windows, preparation has one stop deadline. Once the seeded server starts, its dashboard
+handles the stop deadline. The seeded server does not take the outer launcher port. Launches
+that bind that port hold it until the launcher ends. If the final job close fails or you press
+Ctrl-C again during shutdown, Relay reports an incomplete stop, leaves the folders in place
+and exits with a failure status.
 
 The launcher marks each folder it owns with a file named for its role, `.relay-seeded-store` in the
 store, `.relay-seeded-vite-cache` in its Vite cache and `.relay-seeded-reservation` in its
@@ -640,6 +714,8 @@ refusal with removal as the remedy. Other migrated names receive the Settings re
 `COMSPEC`, `PATHEXT`, `LANG`, `LC_ALL`, and `TZ`. `NODE_OPTIONS` and arbitrary parent bindings are
 excluded. Development worker launches add `RELAY_DEV_DEBUG_MIRROR=1` explicitly after filtering;
 production worker launches omit it even when the parent has it. Workers read operational credentials from the store themselves.
+Windows development children, profile npm installs and browser launchers use `windowsJobEnvironment`
+to remove every spelling of `NODE_OPTIONS` before Node can run a preload ahead of job assignment.
 The `secrets-single-source` architecture guard owns registered credential and environment access.
 `windowsLocalApplicationData()` in `secrets.ts` alone reads `LOCALAPPDATA`, registered as a
 direct-identifier `host-storage` authority. It is read only by Windows host selection and reaches workers only for disposable or branch launches. Workers receive the admitted workspace over genuine IPC. Config paths
@@ -707,7 +783,9 @@ Removal marks the row pending and deletes the marker last. If cleanup fails, ret
 `applicationDataWorkspace()` selects `%LOCALAPPDATA%\Relay` on Windows and the OS user's
 `~/Library/Application Support/Relay` on macOS and other POSIX hosts, independently of cwd and `HOME`.
 Its discriminated host facts admit only the authority for that platform. Windows requires a canonical
-drive-letter path: missing values, relative/UNC/device paths and Win32 normalization aliases refuse with
+drive-letter path to an existing folder below a local drive root. The shell and backend use
+`windows-local-data.ts` to reject mapped drives and check the resolved folder. Missing values,
+drive roots, relative paths, UNC paths, device paths and Win32 normalization aliases refuse with
 `APPLICATION_DATA_WORKSPACE_REFUSED` before application state I/O. There is no home fallback, old-state
 migration, copy or deletion. Native SID/DACL, NTFS identity and reparse checks still govern actual
 Windows storage admission. Source and bundled entrypoints
@@ -1348,7 +1426,7 @@ read-only history. Spawn attempts and unknown outcomes retain uncertainty.
 
 Automatic profile restore requires the exact workspace-bound `OfflineMaintenanceOperation` issued by the genuine root lifetime. Startup recovery issues that operation before admission and passes the same object into the exclusive installation lease. The automatic path consumes it once and retains it through validation, source IO and owned closure. Copies, foreign roots and expired operations refuse before effects. Older runtime lock artifacts produce `RUNTIME_OLD_BUILD_ARTIFACTS` without interpretation or deletion. Current credentials, native keys, counter floors and machine evidence stay outside the SQLite payload. Whole-machine rollback without an independent retained witness refuses before staging. Replay accepts only the captured prior or exact one-epoch successor registry/control pair and reuses that successor without advancing twice.
 
-Source snapshot removal, isolated binding and copy database closure, authenticated source/control descriptors, stopped backup descriptors and actual restore/process-custody close paths are owned closure boundaries. Failed closure raises `AuthoritySourceClosureUnprovedError` from the pure `storage/source-closure.ts` and retains the exact failed resource privately for the failure lifetime. Validation failures remain ordinary when actual database and snapshot cleanup succeeds; an uncertain close never authorizes exclusive-admission release or automatic retry.
+Source snapshot removal, isolated binding and copy database closure, authenticated source/control descriptors, stopped backup descriptors and actual restore/process-custody close paths are owned closure boundaries. Failed closure raises `AuthoritySourceClosureUnprovedError` from the pure `storage/source-closure.ts` and retains the exact failed resource privately for the failure lifetime. When work and cleanup both fail, Relay checks both `error` and `suppressed` on the disposal error as well as causes and aggregate members. A validation failure alone remains ordinary when database and snapshot cleanup succeeds. An uncertain close never authorizes exclusive admission release or automatic retry.
 
 ### Account deletion
 
@@ -1582,7 +1660,16 @@ and report roots outside the erased state are preserved.
 
 Backups are automatic. In-session retention stops without deleting any backups if a database or manifest is a symbolic link or has multiple hard links.
 
-After clean application resource closure, the `dashboard` command spawns a detached `storage finish-shutdown-backup <workspace> <profileId>...` finisher and exits; the finisher takes the lifetime lock the dashboard released, obtains stopped exclusive custody and verifies a SQLite backup for each handed READY saved person. An accepted stop first adds the people due a backup to `.tracker/data/shutdown-backup.pending.json`, marked `stopping`, so a stop that skips or fails the backup leaves the record for the next start. A record an earlier quit left unfinished stays unmarked. A start never waits on a record marked `stopping`; handing the people to the finisher clears the mark. A record that cannot be written makes the stop report an error after it finishes. Whoever next holds the lifetime lock completes the record, and only people backed up or no longer in the profile registry leave it. An accepted stop also drops people who are no longer registered. Held and signed-out people stay, and so does every person when the registry cannot be read. The finisher backs up only recorded people and removes the record afterwards, and a starting dashboard that finds the record backs those people up before serving, keeping it if that fails, so an unfinished backup is never lost or counted. Its output goes to `.tracker/data/logs/shutdown-backup.log`. Other compositions take the backup in process before stop resolves. The shutdown backup reuses the stopped source's native authority inspection when the staged copy has the same normalized SQLite image digest and schema. A missing or different digest requires a full inspection of the copy. The copy always passes its own SQLite integrity, file and log checks before the manifest is published. A backup counts only once its manifest exists. Shutdown backups use the `.shutdown.sqlite` filename class. Each person's backup first removes that person's startup receipt. Its last step, after retention, issues a new receipt for the exact source image it fully inspected. The new receipt keeps the removed receipt's evidence-plan claim only when that receipt was authentic for the same build and the claim's input fingerprint matches the inspected source image. The pinned source witness is checked before and after that write, so a crash, kill or failed check leaves no receipt. Retention checks each manifest's binding and its copy's bytes and keeps this quit's verified backup. A shutdown pair can be retired only when this quit's backup and at least three verified backups in total are provably newer. A newer copy must have a creation time and authority generation at least as high as the older copy's, with at least one strictly higher. Ties and conflicting order can leave more than three retained copies. Restore inspects a backup fully before using it. Pre-upgrade backups and the pre-erase flat archive stay protected. Retirement first durably renames the obsolete manifest to `.retiring`. Startup and shutdown finish that exact same-person record before full backup inventory: three provably newer verified shutdown backups must remain even if their timestamps are ahead of the current clock. Before deleting any remaining file, replay verifies the remaining log copies and database, then rechecks their identities, the retirement record and the keepers. Replay accepts files already removed by an interrupted deletion. The record disappears only after copy deletion and directory sync.
+All Windows dashboards await the backup in the backend because its Windows job
+ends with the backend. The existing stop deadline applies. Where storage custody is available, a
+deadline that interrupts the backup leaves the pending record for startup. The next start retries the recorded people under the lifetime lock.
+Windows holds the state, timeline and dashboard files and their present WALs and journals together
+through manifest publication. It rechecks absent companions and refuses changes since capture.
+Each attempt records the identities of its private files. Cleanup deletes through the checked handle
+and preserves unknown replacements. A refused backup with proved closure reports “Backup not made”
+and leaves cleanup for startup. Uncertain closure still fails the stop.
+
+On other dashboard launches, after clean application resource closure, the `dashboard` command spawns a detached `storage finish-shutdown-backup <workspace> <profileId>...` finisher and exits; the finisher takes the lifetime lock the dashboard released, obtains stopped exclusive custody and verifies a SQLite backup for each handed READY saved person. An accepted stop first adds the people due a backup to `.tracker/data/shutdown-backup.pending.json`, marked `stopping`, so a stop that skips or fails the backup leaves the record for the next start. A record an earlier quit left unfinished stays unmarked. A start never waits on a record marked `stopping`; handing the people to the finisher clears the mark. A record that cannot be written makes the stop report an error after it finishes. Whoever next holds the lifetime lock completes the record, and only people backed up or no longer in the profile registry leave it. An accepted stop also drops people who are no longer registered. Held and signed-out people stay, and so does every person when the registry cannot be read. The finisher backs up only recorded people and removes the record afterwards, and a starting dashboard that finds the record backs those people up before serving, keeping it if that fails, so an unfinished backup is never lost or counted. Its output goes to `.tracker/data/logs/shutdown-backup.log`. Other compositions take the backup in process before stop resolves. The shutdown backup reuses the stopped source's native authority inspection when the staged copy has the same normalized SQLite image digest and schema. A missing or different digest requires a full inspection of the copy. The copy always passes its own SQLite integrity, file and log checks before the manifest is published. A backup counts only once its manifest exists. Shutdown backups use the `.shutdown.sqlite` filename class. Each person's backup first removes that person's startup receipt. Its last step, after retention, issues a new receipt for the exact source image it fully inspected. The new receipt keeps the removed receipt's evidence-plan claim only when that receipt was authentic for the same build and the claim's input fingerprint matches the inspected source image. The pinned source witness is checked before and after that write, so a crash, kill or failed check leaves no receipt. Retention checks each manifest's binding and its copy's bytes and keeps this quit's verified backup. A shutdown pair can be retired only when this quit's backup and at least three verified backups in total are provably newer. A newer copy must have a creation time and authority generation at least as high as the older copy's, with at least one strictly higher. Ties and conflicting order can leave more than three retained copies. Restore inspects a backup fully before using it. Pre-upgrade backups and the pre-erase flat archive stay protected. Retirement first durably renames the obsolete manifest to `.retiring`. Startup and shutdown finish that exact same-person record before full backup inventory: three provably newer verified shutdown backups must remain even if their timestamps are ahead of the current clock. Before deleting any remaining file, replay verifies the remaining log copies and database, then rechecks their identities, the retirement record and the keepers. Replay accepts files already removed by an interrupted deletion. The record disappears only after copy deletion and directory sync.
 
 Shutdown admits each current profile through the stopped backup purpose under the held stopped machine owner, verifies worker, browser, Duo and control custody closed before and after backup, and repeats native browser closure against the exact source. Never-initialized settings and retained ordinary files keep their meaning; parked write evidence is copied without resubmission.
 
