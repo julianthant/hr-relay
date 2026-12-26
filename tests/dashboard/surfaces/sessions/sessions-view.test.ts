@@ -124,6 +124,15 @@ describe("Sessions confirmation focus", () => {
 });
 
 
+it("shows only one line when there are no workers", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await settle(() => root?.render(createElement(TooltipProvider, null, createElement(SessionsView, {
+    open: true, data: { state: "ready", workers: [] }, onOpenChange: () => undefined, onControl: () => undefined,
+  }))));
+  assert.equal(host.querySelector(".session-body-cards")?.textContent, "No workers yet");
+});
+
 it("disables Restart on a read-only session card without repeating the reason", async () => {
   const sample = sessionsSample("attention");
   assert.ok(sample.state === "ready");

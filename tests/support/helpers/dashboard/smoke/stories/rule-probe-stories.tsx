@@ -2,12 +2,11 @@ import { Button, Checkbox, Dialog, DialogBody, DialogContent, DialogFooter, Icon
 import type { StateRuleName } from "../state-rule-limits.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
-import { ToastOverSessions, ToastBelowTop, RaiseToasts, LateFailure, LinkedRunsUnderALabel } from "./rule-probe-feedback.js";
+import { PopupClickProbe, ToastOverSessions, ToastBelowTop, RaiseToasts, LateFailure, LinkedRunsUnderALabel } from "./rule-probe-feedback.js";
 
 export interface RuleProbe {
   readonly story: Story;
   readonly atBothDesktopWidths?: true;
-
   readonly finds: Readonly<Partial<Record<StateRuleName, readonly RegExp[]>>>;
 
   readonly clean?: readonly StateRuleName[];
@@ -294,6 +293,7 @@ export const RULE_PROBES = {
 } satisfies Record<string, RuleProbe>;
 
 export const RULE_PROBE_ENTRIES = defineSurface("probe", {
+  popup: { click: { title: "A calendar with a clickable menu shell", render: () => <StoryFrame><PopupClickProbe /></StoryFrame> } },
   rule: Object.fromEntries(Object.entries(RULE_PROBES).map(([name, probe]) => [name, probe.story])),
   motion: { toast: { title: "Toasts raised by a button over the open Sessions panel, with motion on", render: () => <StoryFrame animated><RaiseToasts /></StoryFrame> } },
   label: { "linked-runs": { title: "Two linked runs whose names are cut off", render: () => <StoryFrame><LinkedRunsUnderALabel /></StoryFrame> } },

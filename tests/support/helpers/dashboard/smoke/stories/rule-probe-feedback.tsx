@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
-import { Button } from "../../../../../../src/dashboard/ds/ui.js";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
+} from "../../../../../../src/dashboard/ds/primitives/dropdown-menu.js";
+import { Button, Calendar } from "../../../../../../src/dashboard/ds/ui.js";
 import { useToasts } from "../../../../../../src/dashboard/ds/primitives/toast-model.js";
 import { LinkedRunsButton } from "../../../../../../src/dashboard/surfaces/run-detail/linked-runs.js";
 import { SessionsView } from "../../../../../../src/dashboard/surfaces/sessions/sessions-view.js";
@@ -60,4 +63,20 @@ export function LinkedRunsUnderALabel() {
     <LinkedRunsButton entries={LINKED_RUNS} onOpen={({ label }) => setOpened(label)} />
     <p>{`Opened: ${opened}`}</p>
   </section>;
+}
+
+export function PopupClickProbe() {
+  const action = { className: "queue-date-menu", "data-queue-calendar": "", onClick: () => { document.title = "Clicked shell"; } };
+  const narrowed: { className: string } = action;
+  return <DropdownMenu>
+    <DropdownMenuTrigger>Options</DropdownMenuTrigger>
+    <DropdownMenuContent>
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger>Date</DropdownMenuSubTrigger>
+        <DropdownMenuSubContent aria-label="Pick a date" {...narrowed}>
+          <div><Calendar autoFocus label="Dashboard date" /></div>
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+    </DropdownMenuContent>
+  </DropdownMenu>;
 }
