@@ -6,6 +6,7 @@ import { PassThrough } from "node:stream";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { createProfileSessionPorts } from "../../../../src/backend/profiles/profile-session.js";
 import { reconcileStoppedLogout } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { LogoutOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
@@ -348,7 +349,8 @@ it("stops without maintenance or waiting for another admission's unpublished str
   const platform = vi.spyOn(os, "platform").mockReturnValue("win32");
   try {
     syncBuiltinESMExports();
-    await inventory.prepareShutdown();
+    const stopped = inventory.prepareShutdown().then(() => true);
+    assert.equal(await Promise.race([stopped, new Promise<false>(resolve => setImmediate(() => resolve(false)))]), true);
     assert.deepEqual(fs.readdirSync(other.artifactRoot), []);
   } finally {
     platform.mockRestore();
@@ -364,21 +366,35 @@ it("stops without maintenance or waiting for another admission's unpublished str
 
 async function settleScreenshotLogout(pair: Awaited<ReturnType<typeof abandonedScreenshot>>) {
   const { machine } = pair.f;
-  const { database } = pair.context;
+  await pair.stop();
+  let database: AuthorityDatabase | undefined;
   const { session, settlement } = createProfileSessionPorts({
     machineRoot: machine.stateRoot, admission: machine, activity: { hasUnquiescedWork: () => false },
-    prepareLogout: () => ({ source: database.logout.capturePendingLogoutSource(), intentFailed(error): never { throw error; } }),
+    prepareLogoutContinuation() {},
+    prepareLogout(_id, owner) {
+      database = AuthorityDatabase.open(owner, { path: pair.f.path, busyTimeoutMs: 250, migrationOwner: "screenshot-logout" });
+      return { source: database.logout.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
+    },
   });
   try {
     const active = session.openInstallationPerson({ at: "2026-10-21T12:00:00.000Z" });
     assert.equal(active.state, "active");
     const result = settlement.beginErasure(active.token, { at: "2026-10-21T12:01:00.000Z" });
-    assert.equal(result.state, "cancelling");
+    assert.ok(result.state === "cancelling" && result.operationId !== undefined && database !== undefined);
     const path = join(machine.stateRoot, "machine", "operations", `${result.operationId}.json`);
     const operation = LogoutOperationSchema.parse(JSON.parse(readFileSync(path, "utf8")));
-    return await database.logout.settlePendingLogout(machine, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
-  } finally {
+    const stopped = await database.logout.settlePendingLogout(machine, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
+    return {
+      admission: stopped.admission,
+      dispose() {
+        stopped.dispose();
+        session.close();
+      },
+    };
+  } catch (error) {
+    database?.close();
     session.close();
+    throw error;
   }
 }
 
@@ -408,5 +424,29 @@ it.each(["shutdown", "logout"])("keeps both screenshot names when an older profi
     }
     stopped?.dispose();
     await pair.close();
+  }
+});
+
+it("lists the artifact root once without opening unrelated files when repair has no candidate", async () => {
+  const { f, context } = await shutdownFixture();
+  const { admission } = f;
+  const writer = createContentAddressedArtifactWriter({ admission });
+  try {
+    const ref = await writer.put(Buffer.from("unrelated"), { mediaType: "text/plain" });
+    const path = join(admission.artifactRoot, `${ref.sha256}.artifact`);
+    const list = vi.spyOn(fs, "readdirSync");
+    const open = vi.spyOn(fs, "openSync");
+    const read = vi.spyOn(fs, "readFileSync");
+    syncBuiltinESMExports();
+    await admission.stopped.reclaimBeforeInventory(context.database);
+    assert.equal(list.mock.calls.filter(([root]) => root === admission.artifactRoot).length, 1);
+    assert.equal(open.mock.calls.some(([file]) => file === path), false);
+    assert.equal(read.mock.calls.some(([file]) => file === path), false);
+  } finally {
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+    await context.account.close();
+    context.database.close();
+    await f.close();
   }
 });
