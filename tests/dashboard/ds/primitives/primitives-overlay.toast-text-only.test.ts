@@ -94,7 +94,7 @@ it("keeps a stopped-worker warning announced until the condition clears", async 
     assert.equal(warning?.getAttribute("aria-label"), title);
     assert.equal(warning?.textContent, title);
     await act(async () => root.render(createElement(ToastProvider, { children: null })));
-    assert.equal(host.querySelector('[data-slot="toast"]:not([data-ending-style])'), null);
+    assert.equal(host.querySelector('[data-slot="toast"]:not([data-ending-style])') === null, true);
   } finally {
     await act(async () => root.unmount());
     host.remove();
