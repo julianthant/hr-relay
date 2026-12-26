@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { basename, dirname, join } from "node:path";
 import { readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { createPrivateDirectory } from "../private-path.js";
+import { createPrivateDirectory, fsyncPath } from "../private-path.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { backupLogNames, loadCustodyNative } from "../windows-backup-handles.js";
 import { publishWindowsPrivateFile } from "../windows-private-path.js";
@@ -20,6 +20,8 @@ export function backupRefusalMessage(error: unknown) {
   while (error instanceof Error && !seen.has(error)) {
     seen.add(error);
     switch (error.message) {
+      case "windows-backup-pending": return "Backup is unfinished. Relay will try again.";
+      case "windows-backup-published": return "Backup made. Clean-up is not finished.";
       case "windows-root-busy":
       case "windows-root-command": return "Backup not made. A file is busy.";
       case "windows-root-unproved": return "Backup not made. Windows could not confirm that the files were closed.";
@@ -42,6 +44,8 @@ type Scope = {
   probed?: true;
   createLog?: (path: string) => void;
   verify?: () => void;
+  complete?: () => void;
+  published?: true;
 };
 const backup = new AsyncLocalStorage<Scope>();
 
@@ -69,6 +73,10 @@ export async function withWindowsBackupCustody<T>(machine: RuntimeAdmission, pro
   const scope: Scope = { root, active: true, held, census, sources: new Map() };
   try {
     return await backup.run(scope, work);
+  } catch (error) {
+    if (scope.published) throw new Error("windows-backup-published", { cause: error });
+    if (scope.complete) throw new Error("windows-backup-pending", { cause: error });
+    throw error;
   } finally {
     scope.active = false;
   }
@@ -87,10 +95,12 @@ function publishBackupFile(stage: string, path: string, check: (path: string) =>
   const scope = windowsBackupScope();
   if (!scope?.probed || !scope.verify || dirname(path) !== join(scope.root, "backups", "authority")) throw new Error("windows-backup-custody-required");
   if (dirname(stage) !== dirname(path)) {
+    if (basename(stage) === "state.sqlite.tmp") scope.census();
     scope.verify();
     for (const check of scope.sources.values()) check();
+    check(dirname(stage));
     check(stage);
-    return loadCustodyNative().publishBackupLog(stage, path);
+    return loadCustodyNative().publishBackupMember(stage, path);
   }
   verifyWindowsBackup();
   let moved: string | undefined;
@@ -99,7 +109,7 @@ function publishBackupFile(stage: string, path: string, check: (path: string) =>
     publishWindowsPrivateFile(stage, path);
     moved = id;
   };
-  if (!basename(path).endsWith(".manifest.json")) return publish();
+  if (!basename(path).endsWith(".manifest.json.pending")) throw new Error("windows-backup-stage-changed");
   const hold = (name: string) => {
     const source = scope.sources.get(join(scope.root, name));
     if (!source) throw new Error("windows-backup-source-unproved");
@@ -115,23 +125,32 @@ function publishBackupFile(stage: string, path: string, check: (path: string) =>
   catch (error) {
     if (moved && !hasUnprovedSourceClosure(error)) {
       try { loadCustodyNative().removeBackup(path, moved); }
-      catch (cleanup) { throw new AggregateError([error, cleanup], "windows-backup-rollback-failed", { cause: error }); }
+      catch (cleanup) { throw new AggregateError([error, cleanup], "windows-backup-rollback-failed", { cause: cleanup }); }
     }
     throw error;
   }
 }
 
 export function reconcileWindowsBackups(directory: string, assertHeld: () => void) {
+  const result = reconcileAttempts(directory, assertHeld);
+  if ("deferred" in result) {
+    process.stderr.write("[dashboard] Backup clean-up is not finished. Relay will try again.\n");
+    return 0;
+  }
+  return result.recovered;
+}
+
+function reconcileAttempts(directory: string, assertHeld: () => void) {
   try {
-    return recoverWindowsAttempts(directory, () => {
+    const recovered = recoverWindowsAttempts(directory, () => {
       assertHeld();
       const scope = windowsBackupScope();
       if (!scope || directory !== join(scope.root, "backups", "authority")) throw new Error("windows-backup-custody-required");
     });
+    return { recovered };
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) throw error;
-    process.stderr.write(`[dashboard] ${backupRefusalMessage(error)} Cleanup will be retried.\n`);
-    return 0;
+    return { deferred: error };
   }
 }
 
@@ -149,12 +168,31 @@ function ownedFiles(owned: Map<string, string>) {
   return { check, remove };
 }
 
+function deferManifest(path: string, target: string, attempt: ReturnType<typeof windowsAttempt> | undefined, check: (path: string) => string) {
+  const scope = windowsBackupScope();
+  if (!scope || !attempt || scope.complete) throw new Error("windows-backup-custody-required");
+  scope.complete = () => {
+    scope.held();
+    const expected = check(path);
+    publishWindowsPrivateFile(path, target);
+    scope.published = true;
+    if (backupIdentity(target) !== expected) throw new Error("windows-backup-publication-changed");
+    fsyncPath(dirname(target));
+    attempt.finish();
+  };
+}
+
+function statePath(root: string, token: string) {
+  return process.platform === "win32" ? join(root, "state.sqlite.tmp") : join(dirname(root), ".authority-" + token + ".sqlite.tmp");
+}
+
 export function backupPublication() {
   const owned = new Map<string, string>();
   const windows = process.platform === "win32";
   const { check, remove } = ownedFiles(owned);
   let attempt: ReturnType<typeof windowsAttempt> | undefined;
   return {
+    statePath,
     prepareLogs(root: string, state: string) {
       createPrivateDirectory(root, { mode: 0o700 });
       if (!windows) return;
@@ -175,13 +213,17 @@ export function backupPublication() {
       if (!attempt) throw new Error("windows-backup-custody-required");
       attempt.create(path, "manifest.json.tmp", text);
     },
-    publish(stage: string, path: string) {
+    publish(stage: string, target: string) {
+      const pending = windows && target.endsWith(".manifest.json");
+      const path = pending ? target + ".pending" : target;
       publishBackupFile(stage, path, check);
       if (!windows) return;
       const expected = owned.get(stage);
       if (!expected || backupIdentity(path) !== expected) throw new Error("windows-backup-publication-changed");
       owned.delete(stage);
       owned.set(path, expected);
+      if (!pending) return;
+      deferManifest(path, target, attempt, check);
     },
     remove,
     removeLogs(root: string, assertHeld: () => void, ordinary: (root: string, held: () => void) => void) {
@@ -191,6 +233,6 @@ export function backupPublication() {
       for (const name of readdirSync(root)) remove(join(root, name));
       remove(root, true);
     },
-    finish() { attempt?.finish(); },
+    finish() { if (!backup.getStore()?.complete) attempt?.finish(); },
   };
 }

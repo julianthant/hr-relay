@@ -49,10 +49,12 @@ function backupReader({ create, kernel }: Bindings, handles: Handles, facts: Nat
 }
 
 function logPublisher({ move }: Bindings, inspect: NativePathTools["inspect"]) {
-  return function publishBackupLog(stage: string, path: string): void {
+  return function publishBackupMember(stage: string, path: string): void {
     const folder = dirname(stage);
-    requireFact(dirname(folder) === dirname(path) && /^\.authority-[0-9a-f-]{36}\.logs\.tmp$/u.test(win32.basename(folder))
-      && backupLogNames.some(name => name === win32.basename(stage)) && path.endsWith("." + win32.basename(stage)), "native-backup-path-invalid");
+    const token = /^\.authority-([0-9a-f-]{36})\.logs\.tmp$/u.exec(win32.basename(folder))?.[1];
+    const state = win32.basename(stage) === "state.sqlite.tmp" && path.endsWith("-" + token + ".shutdown.sqlite");
+    requireFact(dirname(folder) === dirname(path) && token !== undefined
+      && (state || backupLogNames.some(name => name === win32.basename(stage)) && path.endsWith("." + win32.basename(stage))), "native-backup-path-invalid");
     requireFact(!inspect(folder, lstatSync(folder, { bigint: true }), "directory-0700")
       && !inspect(stage, lstatSync(stage, { bigint: true }), "file-0600"), "native-publication-source-unsafe");
     requireFact(move(stage, path, 8) !== 0, "native-private-publication-failed");
@@ -81,6 +83,6 @@ export function loadCustodyNative() {
     removeBackup: backupRemover(bindings, handles, facts),
     readBackup: backupReader(bindings, handles, facts),
     custodyProbe: custodyProbe(bindings, handles, facts),
-    publishBackupLog: logPublisher(bindings, inspect),
+    publishBackupMember: logPublisher(bindings, inspect),
   };
 }

@@ -389,12 +389,13 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       const before = databaseFiles(f.stateRoot);
       writePrivateStage(join(directory, "unrelated"), Buffer.from("keep"));
       await crashBackup(f.workspace, directory, "copy");
-      assert.ok(readdirSync(directory).some(name => name.endsWith(".sqlite.tmp")));
-      assert.ok(readdirSync(directory).some(name => name.endsWith(".logs.tmp")));
+      const folder = readdirSync(directory).find(name => name.endsWith(".logs.tmp"));
+      assert.ok(folder);
+      assert.ok(readdirSync(join(directory, folder)).some(name => name.endsWith(".sqlite.tmp")));
       assert.equal(readdirSync(directory).some(name => name.endsWith(".manifest.json")), false);
       assert.deepEqual(databaseFiles(f.stateRoot), before);
-      const stage = readdirSync(directory).find(name => name.endsWith(".sqlite.tmp"));
-      assert.ok(stage);
+      const stage = join(folder, "state.sqlite.tmp");
+      assert.ok(existsSync(join(directory, stage)));
       if (replaced) {
         renameSync(join(directory, stage), join(f.workspace, "original"));
         writePrivateStage(join(directory, stage), Buffer.from("keep replacement"));

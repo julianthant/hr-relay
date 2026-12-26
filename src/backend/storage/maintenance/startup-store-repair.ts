@@ -13,7 +13,7 @@ import { AuthorityFormatUnsupportedError } from "../sqlite/authority-errors.js";
 import { reconcileStartupAuthorityStages } from "../sqlite/backup-service.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../sqlite/migrations.js";
 import { withReusableReadonlyAuthoritySnapshots } from "../sqlite/readonly-authority-snapshot.js";
-import { backupRefusalMessage, withWindowsBackupCustody } from "./windows-backup-custody.js";
+import { withWindowsBackupCustody } from "./windows-backup-custody.js";
 import { hasPendingShutdownBackupRetirement, resumeShutdownBackupRetirement } from "./clean-shutdown-backups.js";
 import { assertMaintenanceCustodyAvailable, maintenanceCustodyAvailable, StorageMaintenanceCustodyUnavailableError } from "./custody-availability.js";
 import {
@@ -87,7 +87,7 @@ function holdRepairFailure(context: StartupRun, profileId: string, error: unknow
 
 function deferBackupCleanup(error: unknown) {
   if (process.platform !== "win32" || hasUnprovedSourceClosure(error)) throw error;
-  process.stderr.write(`[dashboard] ${backupRefusalMessage(error)} Cleanup will be retried.\n`);
+  process.stderr.write("[dashboard] Backup clean-up is not finished. Relay will try again.\n");
 }
 
 async function inspectProfiles(context: StartupRun) {

@@ -561,12 +561,12 @@ export class AuthorityBackupService {
     this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
     const expected = this.#admission.upgrade.authorityBackupExpectedSource();
     createPrivateDirectory(this.#directory, { recursive: true, mode: 0o700 });
-    const token = randomUUID();
-    const temporaryBackupPath = join(this.#directory, `.authority-${token}.sqlite.tmp`);
-    const temporaryManifestPath = join(this.#directory, `.authority-${token}.manifest.json.tmp`);
-    const temporaryLogRoot = join(this.#directory, `.authority-${token}.logs.tmp`);
-    const temporaryPaths = [temporaryBackupPath, temporaryManifestPath];
     const files = backupPublication();
+    const token = randomUUID();
+    const temporaryLogRoot = join(this.#directory, `.authority-${token}.logs.tmp`);
+    const temporaryManifestPath = join(this.#directory, `.authority-${token}.manifest.json.tmp`);
+    const temporaryBackupPath = files.statePath(temporaryLogRoot, token);
+    const temporaryPaths = [temporaryBackupPath, temporaryManifestPath];
     const checkLogStage = () => this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
     const finalPaths: string[] = [];
     let finalManifestPath: string | undefined;

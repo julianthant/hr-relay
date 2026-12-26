@@ -62,7 +62,7 @@ export async function checkInterruptedBackup(f: Profile, id: string, scenario: "
   const bytes = readFileSync(join(directory, previous[0]));
   if (scenario === "move") writePendingShutdownBackup(f.workspace, [id]);
   await crashBackup(f.workspace, directory, scenario === "move" ? "move" : "copy");
-  const stage = readdirSync(directory).find(name => name.endsWith(scenario === "move" ? ".manifest.json.pending" : ".sqlite.tmp"));
+  const stage = readdirSync(directory).find(name => name.endsWith(scenario === "move" ? ".manifest.json.pending" : ".logs.tmp"));
   assert.ok(stage);
   const broken = join(directory, ".authority-00000000-0000-4000-8000-000000000000");
   if (scenario === "torn") writePrivateStage(broken + ".attempt", Buffer.from("{"));
@@ -75,7 +75,7 @@ export async function checkInterruptedBackup(f: Profile, id: string, scenario: "
         await initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock);
         assert.deepEqual(manifests(), previous);
         assert.deepEqual(readFileSync(join(directory, previous[0])), bytes);
-        assert.equal(existsSync(join(directory, stage)), false);
+        assert.equal(existsSync(join(directory, stage)), scenario === "move");
         if (scenario === "move") {
           assert.deepEqual(readPendingShutdownBackup(f.workspace), new Set([id]));
           await initializeDashboard(f.workspace, () => lifetime, async () => ({ primaryDisplay: null }));
