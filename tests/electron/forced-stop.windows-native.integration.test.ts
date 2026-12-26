@@ -8,6 +8,7 @@ import { z } from "zod";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRunRecordServiceTestWorld } from "../support/helpers/backend/run-record-service-world.js";
 import { attemptingOwnedWrite } from "../support/helpers/backend/worker-lifetime-world.js";
+import { withOperationProof } from "../../src/backend/storage/configuration/credential-safe-file.js";
 import { reconcileStartupCrash } from "../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { resumeSystemPausedRuns } from "../../src/backend/runs/lifecycle/run-record-service.js";
 import { ownJobs } from "../support/helpers/windows-job-request.js";
@@ -249,7 +250,7 @@ describe.skipIf(process.platform !== "win32")("Windows desktop", () => {
   it("keeps an interrupted save parked across startup and Resume without another attempt", async () => {
     const world = createRunRecordServiceTestWorld();
     try {
-      const fixture = await world.interruptedFixture({ nativePaths: true, windowsSeed: true });
+      const fixture = await withOperationProof(() => world.interruptedFixture({ nativePaths: true, windowsSeed: true }));
       assert.equal(fixture.machine.readProfileRegistry().activeProfileId, fixture.admission.profileBinding.profileId);
       const { database, run, service } = fixture;
       const { runId } = run.envelope;
