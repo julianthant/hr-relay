@@ -15,7 +15,9 @@ import type { Clock } from "../../../rules/time/clock.js";
 import { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 
 export function composeProfileClosureInventory(input: Readonly<{ admission: RuntimeAdmission; database: AuthorityDatabase; hostFacts: HostConfigFacts; clock: Clock }>) {
-  const prepare = async (admission: RuntimeAdmission, custody: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]> | ReturnType<typeof AuthorityDatabase.stopped.readProfileMaintenanceInventory>, purpose: "logout" | "shutdown") => {
+  const prepare = async (admission: RuntimeAdmission,
+    custody: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]> | ReturnType<typeof AuthorityDatabase.stopped.readProfileMaintenanceInventory>,
+    purpose: "logout" | "shutdown") => {
     if (purpose === "logout") assertLogoutResourcesClosed(custody);
     const settings = "settingsAuthority" in custody ? custody.settingsAuthority.state === "never-initialized" ? initialSettingsFileRecord().settings
       : custody.settingsAuthority.record.saved?.settings ?? custody.settingsAuthority.record.initialization.settings.settings

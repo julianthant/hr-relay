@@ -77,10 +77,14 @@ export function groupPhase(own: ProposedStatus, shown: ProposedStatus): Readonly
   return { works: shown === "running" || shown === "cancelling" || (begun && (shown === "waiting" || shown === "parked")), waits: own === "queued" && shown === "queued" };
 }
 
+function hasPreviewOrQueuedFiling(record: RecordMember | undefined): boolean {
+  return record?.previewState !== undefined || record?.filing?.state === "queued";
+}
+
 export function memberWord(line: QueueMemberLine, groupWaits: boolean, label: string): string | undefined {
   if (unclearSave(line)) return "Unclear save";
   const record = recordOf(line);
-  if (record?.previewState !== undefined || record?.filing?.state === "queued") return label;
+  if (hasPreviewOrQueuedFiling(record)) return label;
   if (waitsForOperator(line)) return record?.filing === undefined ? "Needs you" : label;
   const status = dsStatusOf(memberLineStatus(line));
   const outcome = line.kind === "run" ? line.item.representative.outcome : undefined;

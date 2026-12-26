@@ -58,7 +58,8 @@ export function assistantStoryClient(options: AssistantStoryClientOptions = {}):
     assistantRespond: async input => scriptedEnvelope(input, reply === "full-access-dry-run" && input.approvalMode !== "full-access"
       ? { state: "no-reply", reason: "ASSISTANT_PROPOSAL_REFUSED" } : await respond()),
     assistantStageAttachment: async (_chat, file): Promise<AssistantStageResult> => {
-      return { state: "staged", attachment: { id: "00000000-0000-4000-8000-0000000000a1", mediaType: "application/pdf", name: file.name, byteLength: file.bytes.byteLength, expiresAt: "2099-01-01T00:00:00.000Z" } };
+      return { state: "staged", attachment: { id: "00000000-0000-4000-8000-0000000000a1", mediaType: "application/pdf",
+        name: file.name, byteLength: file.bytes.byteLength, expiresAt: "2099-01-01T00:00:00.000Z" } };
     },
   };
 }
