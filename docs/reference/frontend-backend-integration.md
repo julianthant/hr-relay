@@ -228,10 +228,13 @@ bind the exact run and section revision. `StartPlanWire` binds descriptor/config
 accepted options, selected steps, and a plan token. A displayed preview does not certify these
 backend paths are connected to that preview.
 
-### Daily records
+### Analytics
 
 `POST /api/v1/reports/activity/population/selected` accepts up to 16 KiB of same-origin loopback JSON.
-The body carries the report dates, snapshot token and optional browse selection. Search text stays out of request URLs and diagnostics.
+The body carries the report dates, snapshot token and optional browse selection. Search text stays out of request URLs, grouping keys and diagnostics.
+The client makes one attempt with a 10-second deadline.
+
+### Daily records
 
 `POST /api/v1/records/daily/search` accepts same-origin loopback JSON with the same selection and a `search` of at most
 200 characters, and answers like the read below. `GET` refuses `search`, so employee data never enters an address. The server

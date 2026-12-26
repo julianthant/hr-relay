@@ -1,10 +1,10 @@
 import { ActivityPopulationSelectedRequestSchema } from "../../../../src/models/dashboard/activity.js";
 import { RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
-import { afterEach,it } from "vitest";
+import { afterEach,it,vi } from "vitest";
 import { DashboardClientError } from "../../../../src/dashboard/client/errors.js";
 import { createActivityQueries } from "../../../../src/dashboard/client/queries/activity-queries.js";
-import { createDashboardTransport } from "../../../../src/dashboard/client/transport.js";
+import { createDashboardTransport, type FetchLike } from "../../../../src/dashboard/client/transport.js";
 
 const cleanup:(()=>void)[]=[];
 afterEach(()=>{for(const dispose of cleanup.splice(0))dispose();});
@@ -184,4 +184,28 @@ it("preserves stale and foreign snapshot refusals without replacing the selectio
   h.clock.advanceWall(15 * 60_000);
   await assert.rejects(client.readActivityPopulation(selection), (error: unknown) => error instanceof DashboardClientError && error.status === 409 && error.code === "ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED");
   await assert.rejects(client.exportActivityPopulationCsv(selection), (error: unknown) => error instanceof DashboardClientError && error.status === 409 && error.code === "ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED");
+});
+
+it.each(["silent", "503"])("bounds a %s selected Activity read to one attempt", async mode => {
+  const selection = await httpClient(await harness()).activityPopulation(DAY, DAY);
+  const fetchImpl = vi.fn<FetchLike>(() => mode === "silent"
+    ? new Promise<Response>(() => {})
+    : Promise.resolve(Response.json({ state: "error", code: "STORAGE_SNAPSHOT_CHANGED", message: "busy", retryable: true }, { status: 503 })));
+  const client = createActivityQueries(createDashboardTransport({ baseUrl: "http://localhost", fetchImpl }));
+  vi.useFakeTimers();
+  try {
+    const result = client.readActivityPopulation(selection).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(9_999);
+    assert.equal(fetchImpl.mock.calls.length, 1);
+    assert.equal(fetchImpl.mock.calls[0][1]?.method, "POST");
+    assert.equal(fetchImpl.mock.calls[0][1]?.signal?.aborted, false);
+    await vi.advanceTimersByTimeAsync(1);
+    assert.equal(fetchImpl.mock.calls[0][1]?.signal?.aborted, mode === "silent");
+    await vi.advanceTimersByTimeAsync(1_000);
+    assert.equal(fetchImpl.mock.calls.length, 1);
+    const failure = await result;
+    assert.ok(failure instanceof DashboardClientError);
+    assert.equal(failure.code, mode === "silent" ? "DASHBOARD_READ_FAILED" : "STORAGE_SNAPSHOT_CHANGED");
+    if (mode === "503") assert.equal(failure.status, 503);
+  } finally { vi.useRealTimers(); }
 });

@@ -89,10 +89,10 @@ function readDeadline(accountStatus: boolean, accountCompletion: boolean): numbe
   return accountStatus ? CHATGPT_ACCOUNT_READ_DEADLINE_MS : SETTINGS_READ_DEADLINE_MS;
 }
 
-const canReadBounded = (method: string, retry: boolean): boolean => method === "GET" || retry && method === "POST";
+const canReadBounded = (method: string, allowPost: boolean): boolean => method === "GET" || allowPost && method === "POST";
 
 function boundedRead(path: string, init: RequestInit | undefined, retry: boolean): BoundedRead | undefined {
-  if (!canReadBounded(init?.method?.toUpperCase() ?? "GET", retry)) return undefined;
+  if (!canReadBounded(init?.method?.toUpperCase() ?? "GET", retry || path === "/api/v1/reports/activity/population/selected")) return undefined;
   const route = path.split("?")[0] ?? "";
   const accountStatus = route === "/api/v1/settings/chatgpt-account";
   const accountCompletion = /^\/api\/v1\/settings\/chatgpt-account\/sign-in\/[^/]+$/u.test(route);

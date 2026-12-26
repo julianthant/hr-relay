@@ -56,7 +56,7 @@ export function createActivityQueries(transport:DashboardTransport):ActivityQuer
     const parameters = { from: selected.report.from, to: selected.report.to, snapshot: selected.snapshot.token };
     const path = "/api/v1/reports/activity/population/selected";
     const body = JSON.stringify({ ...parameters, browse });
-    const result = parseOrThrow(ActivityPopulationSelectedReadSchema, path, await transport.requestJson(path, { method: "POST", body, signal }, { retry: true }));
+    const result = parseOrThrow(ActivityPopulationSelectedReadSchema, path, await transport.requestJson(path, { method: "POST", body, signal }));
     verifyPopulation(result.selection, parameters.from, parameters.to);
     if (canonicalJsonStringify(result.selection) !== canonicalJsonStringify(selected)) throw protocolError("activity-population-selection-mismatch");
     if (!browseMatches(selected, browse, result.browse)) throw protocolError("activity-population-browse-identity-mismatch");

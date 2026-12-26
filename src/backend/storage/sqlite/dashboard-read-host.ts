@@ -1,3 +1,4 @@
+import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { Worker } from "node:worker_threads";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
@@ -16,10 +17,9 @@ import { createModelConnection, type RunViewWarmer } from "./read-model/model-co
 import type { ReadModel } from "./read-model/read-model.js";
 import { closeReadLane, createLaneActivity } from "./dashboard-read-lane-close.js";
 import { prepareReadLaneStart, readLaneSourceIdentity, type ReadLaneName, type ReadLaneStart } from "./read-lane-admission.js";
-
 export { defineLaneRead, ReadLaneClosedError, ReadLaneReadError, ReadLaneRestartedError, ReadLaneStartError, ReadSupersededError } from "./dashboard-read-protocol.js";
 export type { LaneReadContext, LaneReadDefinition, LaneWarmContext, ReadPosition } from "./dashboard-read-protocol.js";
-
+const requestKey = (name: string, key: string) => name === "activity" ? sha256Hex(key) : key;
 const { GATE_FLAG, GATE_LENGTH, laneIndex, readingAt } = laneGate;
 const LANE_RESTART_LIMIT = 3;
 export { WAL_CHECKPOINT_DEFAULTS } from "./dashboard-read-checkpoint-host.js";
@@ -356,7 +356,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
       const signal = options.signal;
       const onAbort = () => { detach(request, signal?.reason instanceof Error ? signal.reason : new Error("read-aborted")); };
       const request: LaneReadRequest = { id: ++messageId, dispatchSeq: ++dispatchSeq, lane, definition: registered, priority, args: parsed,
-        key: canonicalJsonStringify({ lane: lane.name, read: registered.id, args: parsed }), processRevision, processFacts,
+        key: requestKey(registered.name, canonicalJsonStringify({ lane: lane.name, read: registered.id, args: parsed })), processRevision, processFacts,
         slot: options.slot === undefined ? undefined : canonicalJsonStringify(options.slot), settle: Promise.withResolvers(),
         release: () => signal?.removeEventListener("abort", onAbort), waiting: true, postedSeq: undefined };
       if (signal?.aborted === true) { onAbort(); return request.settle.promise; }
