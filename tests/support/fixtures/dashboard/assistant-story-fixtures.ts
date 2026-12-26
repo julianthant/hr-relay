@@ -51,7 +51,7 @@ export function assistantStoryClient(options: AssistantStoryClientOptions = {}):
   const respond = async (): Promise<ScriptedReply> => {
     if (reply === "never") return never();
     if (reply === "lost") throw new TypeError("Failed to fetch");
-    if (typeof reply === "object") return { state: "no-reply", reason: reply.refused };
+    if (typeof reply === "object") return { state: "no-reply", reason: reply.refused, recorded: true };
     return { state: "answered", parts: REPLIES[reply] };
   };
   return {
