@@ -79,9 +79,12 @@ function noticeRows(items: readonly NotificationItem[]): readonly NoticeRowView[
 const answersFirst = (a: NotificationItem, b: NotificationItem) => Number(b.first === true) - Number(a.first === true);
 
 export function noticeSections(items: readonly NotificationItem[]): readonly NoticeSection[] {
-  const needsYou = items.filter(item => item.standing === true || (item.priority && !item.read));
-  const history = items.filter(item => item.readOnlyHistory === true && !needsYou.includes(item));
-  const rest = items.filter(item => !needsYou.includes(item) && !history.includes(item));
+  const needsYou: NotificationItem[] = [], history: NotificationItem[] = [], rest: NotificationItem[] = [];
+  for (const item of items) {
+    if (item.standing || (item.priority && !item.read)) needsYou.push(item);
+    else if (item.readOnlyHistory) history.push(item);
+    else rest.push(item);
+  }
   return [["Needs you", needsYou.sort(answersFirst)] as const, ["Earlier", rest] as const, ["History", history] as const]
     .filter(([, members]) => members.length > 0).map(([label, members]) => ({ label, rows: noticeRows(members) }));
 }

@@ -74,7 +74,7 @@ const linkedRun = (row: ListedRow) => row.kind === "notification" && row.link !=
 const repeatingNotice = (row: ListedRow) => row.kind === "notification" && row.trigger === "repeating";
 const historyKey = (row: ListedRow, key: string) => row.readOnlyHistory === true ? `history\u0000${key}` : key;
 
-const NO_MODES: RunModes = new Map();
+export const NO_MODES: RunModes = new Map();
 
 function runMode(row: ListedRow, modes: RunModes): NotificationItem["mode"] {
   const run = linkedRun(row);

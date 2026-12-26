@@ -82,6 +82,12 @@ describe("served notification alerts", () => {
     assert.match(document.body.textContent ?? "", /: Subject new/);
   });
 
+  it("names the workflow when a private run has no public subject", async () => {
+    const { publish } = await mount(ready());
+    await publish({ ...published("verified-done", "private"), subject: "", workflow: "OCR" });
+    assert.match(document.body.textContent ?? "", /Done: OCR/u);
+  });
+
   it("keeps parked writes in the list without an alert and distinguishes operator confirmation", async () => {
     const parked = published("write-parked", "parked");
     const { probe, publish } = await mount(ready({ ...parked, standing: true }));
@@ -129,6 +135,15 @@ describe("served notification alerts", () => {
     assert.deepEqual(probe.alerts, []);
     assert.equal(probe.unread, 0);
     assert.doesNotMatch(document.body.textContent ?? "", /failed|did not complete/i);
+  });
+
+  it("keeps uncertain commands in the inbox without a toast or sound", async () => {
+    const command = { ...item("uncertain", "Result unknown", "danger"), kind: "command" as const };
+    const { probe, publish } = await mount(ready(command));
+    await publish(command);
+    assert.deepEqual(probe.alerts, []);
+    assert.equal(probe.sounds, 0);
+    assert.deepEqual(probe.listed, ["uncertain"]);
   });
 
   it("raises nothing for an already read item or a notice no switch governs", async () => {
