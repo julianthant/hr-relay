@@ -2,16 +2,21 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { isNativeKoffi } from "../../../src/backend/native-koffi.js";
 import { once } from "node:events";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { z } from "zod";
 import { ownWorkerChild, startOwnedChild } from "./owned-child.js";
 import { spawnWorkerProcess } from "../../../src/backend/app/composition/dashboard/worker-spawner.js";
 
 export const profileId = "6b0e0c36-6a8b-4f6b-9a39-0b6d2b9a1e11";
 
+const fixture = {
+  prefixArgs: ["--import", "tsx", join(process.cwd(), "tests", "support", "processes", "windows-job.ts")],
+};
+
 export function jobRequest(root: string, mode: string) {
   return {
     command: process.execPath, cwd: process.cwd(), environment: process.env,
-    args: ["--import", "tsx", resolve("tests/support/processes/windows-job.ts"), root, mode],
+    args: [...fixture.prefixArgs, root, mode],
   };
 }
 
@@ -43,11 +48,11 @@ export async function workerReply(child: ReturnType<typeof spawnWorkerProcess>["
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]);
   try {
     if (child.exitCode !== null || child.signalCode !== null) throw new Error("worker already exited");
-    const [message]: unknown[] = await Promise.race([
+    const reply: unknown = await Promise.race([
       once(child, "message", { signal }),
       once(child, "exit", { signal }).then(() => { throw new Error("worker exited before reply"); }),
     ]);
-    return message;
+    return z.tuple([z.enum(["ready", "blocked"]), z.undefined().optional()]).parse(reply)[0];
   } finally {
     controller.abort();
   }

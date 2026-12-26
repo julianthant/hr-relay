@@ -4,6 +4,8 @@ import { existsSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { spawnBrowserProcess } from "../../../src/backend/runtime/browser/native-browser.js";
 import type { createSharedCdpPipe } from "../../../src/backend/runtime/browser/shared-cdp-pipe.js";
 import { startOwnedChild, ownWorkerChild } from "../helpers/owned-child.js";
 import { jobRequest, ownJobs, profileId, startJobFixture, workerReply } from "../helpers/windows-job-request.js";
@@ -26,8 +28,8 @@ async function detachedTree() {
   const middle = await startOwnedChild({
     command: process.execPath, args: jobRequest(root, "middle").args, stdio: "ipc", readyMs: 8_000, stopMs: 100,
     async ready(child, signal) {
-      const [pid]: unknown[] = await once(child, "message", { signal });
-      assert.ok(typeof pid === "number" && pid > 0);
+      const reply: unknown = await once(child, "message", { signal });
+      const [pid] = z.tuple([z.int().positive(), z.undefined().optional()]).parse(reply);
       writeFileSync(join(root, "tree"), [process.pid, pid].join(","));
     },
   });
@@ -40,7 +42,6 @@ async function detachedTree() {
 }
 
 async function stalledBrowser() {
-  const { spawnBrowserProcess } = await import("../../../src/backend/runtime/browser/native-browser.js");
   const { child, job } = spawnBrowserProcess(process.execPath, jobRequest(root, "ignore-pipe").args, true);
   const confirm = ownWorkerChild(child);
   jobs.add(async () => {
@@ -171,7 +172,11 @@ else if (mode === "middle") {
   try {
     await workerTree();
   } catch (error) {
-    await jobs.stop();
+    try {
+      await jobs.stop();
+    } catch (cleanup) {
+      throw new AggregateError([error, cleanup], "worker fixture cleanup failed", { cause: cleanup });
+    }
     throw error;
   }
 }

@@ -118,11 +118,11 @@ export function spawnInWindowsJob<Child extends ChildProcess>(job: ReturnType<ty
       return closed;
     } catch (error) {
       failure = { error };
-      return false;
+      return failure;
     }
   }
   function kill() {
-    if (!closeJob()) return false;
+    if (closeJob() !== true) return false;
     forced = true;
     return true;
   }
