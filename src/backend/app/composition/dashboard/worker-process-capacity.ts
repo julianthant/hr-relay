@@ -12,6 +12,7 @@ import { isSignInHoldCode } from "../../../runtime/workers/worker-sign-in-hold.j
 import { cancelSignInHeldRuns, type SignInHoldCancellationInput } from "../../../runs/lifecycle/sign-in-hold-cancellation.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { authenticateDescendantHome } from "../../../storage/sqlite/delegation-authority.js";
+import { cancelledAnswerWorkflows } from "../../../runs/commands/cancelled-save-demand.js";
 import type { WorkerPoolCompositionInput } from "./worker-process.js";
 
 export type { SignInHoldCancellationInput };
@@ -66,6 +67,14 @@ function runnableRuns(input: DemandInput, workflowId: string): readonly RunRecor
   return input.database.withAuthorityReadSnapshot(() => authority.runs.listNonTerminal().filter(run => isRunnable(authority, run, workflowId)));
 }
 
+function cancelledAnswerDemand(input: DemandInput, workflowId: string): boolean {
+  return input.database.withAuthorityReadSnapshot(() => cancelledAnswerWorkflows(input.database.authority, input.clock.now().toISOString()).includes(workflowId));
+}
+
+function demandCount(input: DemandInput, workflowId: string): number {
+  return runnableRuns(input, workflowId).length + (cancelledAnswerDemand(input, workflowId) ? 1 : 0);
+}
+
 function admittedAfter(runs: readonly RunRecord[], at: string): boolean {
   return runs.some(run => Date.parse(run.envelope.enqueuedAt) > Date.parse(at));
 }
@@ -101,7 +110,7 @@ function available(input: DemandInput, workflowId: string) {
     return view?.state === "exited" && view.exit === undefined
       || view?.state === "stopping" && input.pool.waitForIdleStop(slot.workerId) !== undefined;
   }).length;
-  return { size: slots.length, shortfall: Math.max(0, runnable.length - free), stopped, held, closing, open: openWorkerSlots(input.maxWorkers, snapshot) };
+  return { size: slots.length, shortfall: Math.max(0, demandCount(input, workflowId) - free), stopped, held, closing, open: openWorkerSlots(input.maxWorkers, snapshot) };
 }
 
 function running(input: DemandInput, workflowId: string): boolean {
@@ -165,7 +174,8 @@ export function createWorkerDemand(input: DemandInput) {
     queuedWorkflows: (workflowIds: readonly string[]) => input.database.withAuthorityReadSnapshot(() => {
       const authority = input.database.authority;
       const runs = authority.runs.listNonTerminal();
-      return workflowIds.filter(workflowId => runs.some(run => isRunnable(authority, run, workflowId)));
+      const answered = cancelledAnswerWorkflows(authority, input.clock.now().toISOString());
+      return workflowIds.filter(workflowId => answered.includes(workflowId) || runs.some(run => isRunnable(authority, run, workflowId)));
     }),
     nextRosterSize: (workflowId: string) => {
       const { size, shortfall, stopped, held, closing } = available(input, workflowId);

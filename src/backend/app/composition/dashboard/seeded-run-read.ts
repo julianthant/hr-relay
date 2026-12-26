@@ -8,9 +8,11 @@ import { provedModelStep } from "../../../storage/sqlite/read-model/model-lane.j
 import type { ModelFrame } from "../../../storage/sqlite/read-model/model-protocol.js";
 import { createModelReplica } from "../../../storage/sqlite/read-model/model-replica.js";
 import { createReadModel } from "../../../storage/sqlite/read-model/read-model.js";
-import { createRunDetailView, runDetailLane } from "./run-detail.js";
+import { cancelledAnswerAudit } from "../../../runs/commands/command-kernel.js";
+import { bindCancelledAnswerAudit, createRunDetailView, runDetailLane } from "./run-detail.js";
 
 export function bindSeededRunRead(deps: RunDetailQueryDeps, store: SeededStore): void {
+  bindCancelledAnswerAudit(cancelledAnswerAudit);
   const { database: native, history, logs, lane, presentationTimeline, retain } = store;
   const { start } = lane;
   const source = authoritySourceDatabaseIdentity({ kind: "profile", binding: start.binding });

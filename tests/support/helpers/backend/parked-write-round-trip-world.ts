@@ -24,7 +24,7 @@ import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../../
 import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../fixtures/intake-kernel-seams.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
 import {
-  absentProbeEvidence, WRITE_FIXTURE_KEY, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKER_ID, WRITE_FIXTURE_WORKFLOW_ID,
+  absentProbeEvidence, WRITE_FIXTURE_KEY, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKFLOW_ID,
 } from "../../fixtures/write-sequencer-contracts.js";
 import { buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessions, type WriteFixtureWorld } from "../../fixtures/write-sequencer-fixtures.js";
 import { writeFixtureDescriptor, writeFixtureQueuedRun } from "../../fixtures/write-sequencer-descriptors.js";
@@ -201,13 +201,13 @@ function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<
     clock,
     ids: sequentialIdFactory("d"),
     descriptors: {
-      resolve: (workflowId) => (workflowId === WRITE_FIXTURE_WORKFLOW_ID ? resolutionDescriptor : undefined),
+      resolve: (workflowId) => (workflowId === resolutionDescriptor.id ? resolutionDescriptor : undefined),
     },
     writeResolution: createWriteResolutionExecutor({
       hooks: resolutionHooks,
       continuation: testRunContinuation(database, clock),
       descriptors: {
-        resolve: (workflowId) => (workflowId === WRITE_FIXTURE_WORKFLOW_ID ? resolutionDescriptor : undefined),
+        resolve: (workflowId) => (workflowId === resolutionDescriptor.id ? resolutionDescriptor : undefined),
       },
       ids
     }),
@@ -222,8 +222,8 @@ function workerResume({ database, clock, profile, stores, sessions, scheduler, i
       ...(gateSources && { gateSources }),
       ...(flushDiagnostics === undefined ? {} : { flushDiagnostics }),
       ...testWorkerPorts(database, clock, { path: profile.path, descriptor: executionDescriptor, poolIndex: 1 }),
-      workflowId: WorkflowIdSchema.parse(WRITE_FIXTURE_WORKFLOW_ID),
-      workerId: WorkerIdSchema.parse(WRITE_FIXTURE_WORKER_ID),
+      workflowId: WorkflowIdSchema.parse(executionDescriptor.id),
+      workerId: WorkerIdSchema.parse(`${executionDescriptor.id}-worker-1`),
       descriptor: executionDescriptor,
       stores,
       authority: database,
@@ -257,7 +257,7 @@ function workerResume({ database, clock, profile, stores, sessions, scheduler, i
     });
 }
 
-export function createParkedWriteRoundTripTestWorld() {
+export function createParkedWriteRoundTripTestWorld(queuedRun = writeFixtureQueuedRun) {
   const { roots, openDatabases, cleanup, open, reopen, reopenFromBackup } = fixtureResources();
   async function roundTrip(resolutionDescriptor: AnyWorkflowDescriptor = writeFixtureDescriptor, resolutionHooks?: WriteSequencerHooks, executionDescriptor = writeFixtureDescriptor,
     commit?: Parameters<typeof buildWriteFixtureRegistry>[1]): Promise<RoundTrip> {
@@ -265,7 +265,7 @@ export function createParkedWriteRoundTripTestWorld() {
     const { profile, database, clock, active, world, kernel, scheduler, recorded } = prepared;
     let sessionId: string | undefined;
     const enqueue = (runId?: string, attempt = 1, stepOmissions?: StepOmissions, dryRun = false) => {
-      const queued = RunRecordSchema.parse(writeFixtureQueuedRun({ runId, dryRun }));
+      const queued = RunRecordSchema.parse(queuedRun({ runId, dryRun }));
       const run = RunRecordSchema.parse({ ...queued, ...(sessionId === undefined ? {} : { sessionId }), envelope: { ...queued.envelope, attempt,
         ...(stepOmissions === undefined ? {} : { stepOmissions }),
         ...(attempt === 1 ? {} : { traceId: "wf-090000-3333" }), contractFingerprint: executionDescriptor.contractFingerprint,

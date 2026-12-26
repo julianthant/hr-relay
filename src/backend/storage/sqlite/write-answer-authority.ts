@@ -1,3 +1,4 @@
+import { waitingSave } from "./cancelled-save.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -127,4 +128,10 @@ export function canRestoreQueuedWrite(repositories: AuthorityRepositories, run: 
     || run.delegationRefresh?.phase === "waiting" || intent.recheck === undefined || run.version !== intent.recheck.expectedRunVersion + 1) return false;
   const answer = writeAnswerVersion(repositories, run, intent.recheck.commandId);
   return answer !== false && canonicalJsonStringify(answer.intent) === canonicalJsonStringify(intent) && answer.version === run.version;
+}
+
+export function canCancelWaitingSave(repositories: Pick<AuthorityRepositories, "writeIntents" | "writeAttempts">, run: RunRecord) {
+  if (run.lifecycle.state !== "parked-write" || run.envelope.dryRun) return false;
+  const saved = waitingSave(repositories, run);
+  return saved?.intent.writeIntentId === run.lifecycle.writeIntentId && saved.intent.generation === run.lifecycle.intentGeneration;
 }

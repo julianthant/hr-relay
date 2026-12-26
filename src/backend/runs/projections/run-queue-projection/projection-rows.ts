@@ -1,7 +1,5 @@
 import { isQueueMember } from "../../../../models/dashboard/queue-parent.js";
-import {
-  QUEUE_NOT_STARTING_NO_WORKER, QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire,
-} from "../../../../models/dashboard/projection.js";
+import { QUEUE_NOT_STARTING_NO_WORKER, QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
 import { ERROR_CATALOG, operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
 import { referenceComparisonForGate } from "../../../../models/processing/workbooks/reference-fields.js";
 import { operatorFailureLabel } from "../../../../models/failures/failure-labels.js";
@@ -211,7 +209,7 @@ function prepareRow(input: QueueRowInput) {
   const interrupt = claim === undefined ? undefined : stepInterruptOf(run, deps.authority.writeInFlight?.(queued.runId) === true);
   return { state, delegationWait, operatorWait, sourceStatus, damaged, status, receipt, descriptor, warningVerdict, reviewAvailable, recordMembers, members,
     operation, memberChildIds, failedTerminalMembers, terminalMembers, displayName, pauseControl, resumeAwaitsRetries, claim, interrupt,
-    ...failureFacts(input), notStarting: notStarting(input, status) };
+    ...failureFacts(input), unresolvedWrite: endedWithUnresolvedWrite(input), notStarting: notStarting(input, status) };
 }
 
 type PreparedRow = ReturnType<typeof prepareRow>;
@@ -277,7 +275,8 @@ function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["l
   return liveMessage(input, row);
 }
 
-function cardLine({ lifecycle }: RunRecord, { failure, pauseControl }: PreparedRow): string | undefined {
+function cardLine({ lifecycle }: RunRecord, { failure, pauseControl, unresolvedWrite }: PreparedRow): string | undefined {
+  if (lifecycle.state === "terminal" && lifecycle.outcome === "cancelled" && unresolvedWrite) return "Save unclear";
   if (pauseControl.state === "paused") return undefined;
   if (lifecycle.state === "parked-write") return "Confirm the save";
   if (lifecycle.state === "parked-gate") {
@@ -331,12 +330,12 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   };
 }
 
-function endedWithUnresolvedWrite({ run, deps }: Pick<QueueRowInput, "run" | "deps">): boolean {
+function endedWithUnresolvedWrite({ run, deps }: QueueRowInput): boolean {
   return run.lifecycle.state === "terminal" && run.lifecycle.outcome !== "done"
     && deps.authority.writeUnresolved?.(run.envelope.runId) === true;
 }
 
-function hasWriteInFlight({ run, deps }: Pick<QueueRowInput, "run" | "deps">): boolean {
+function hasWriteInFlight({ run, deps }: QueueRowInput): boolean {
   return run.lifecycle.state === "terminal" && deps.authority.writeInFlight?.(run.envelope.runId) === true;
 }
 
@@ -344,7 +343,7 @@ function aggregateRetry({ run, deps }: QueueRowInput, blocked: boolean): boolean
   return !blocked && run.envelope.parent?.edgeId !== "onbase-filing" && deps.authority.aggregateMemberRetryAvailable?.(run) === true;
 }
 
-function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, damaged }: PreparedRow) {
+function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, damaged, unresolvedWrite }: PreparedRow) {
   const { run, deps } = input;
   return queueRowActions(descriptor === undefined
     ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
@@ -356,9 +355,10 @@ function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, stat
     rowRevision: run.version,
     dryRun: run.envelope.dryRun,
     isChild: run.envelope.parent !== undefined,
-    parkedWrite: damaged || run.lifecycle.state === "parked-write",
-    unresolvedWrite: endedWithUnresolvedWrite({ run, deps }),
-    writeInFlight: hasWriteInFlight({ run, deps }),
+    damaged,
+    parkedWrite: run.lifecycle.state === "parked-write",
+    unresolvedWrite,
+    writeInFlight: hasWriteInFlight(input),
     memberCount: run.envelope.shape === "operation" ? memberChildIds.length : 0,
     isMember: run.envelope.shape === "operation-member",
     named: run.displayName !== undefined,

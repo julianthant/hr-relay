@@ -19,8 +19,17 @@ import { createTransactionHistory } from "../../../storage/sqlite/transaction-hi
 import { createOperatorQueueProjection } from "./operator-projection.js";
 import { PackageVersionSchema } from "./package-version.js";
 
-export function createOperatorRunDetail(input: Pick<RunDetailQueryDeps, "stateRoot" | "projection" | "trust" | "captures" | "canonical" | "runReader" | "workerMembers" | "operatorName"> & { database: AuthorityDatabase; timeline?: RunDetailQueryDeps["timeline"] }): RunDetailQueryDeps {
+let boundCancelledAnswerAudit: RunDetailQueryDeps["cancelledAnswerAudit"];
+
+export function bindCancelledAnswerAudit(reader: NonNullable<RunDetailQueryDeps["cancelledAnswerAudit"]>) {
+  boundCancelledAnswerAudit = reader;
+}
+
+export function createOperatorRunDetail(input: Pick<RunDetailQueryDeps,
+  "stateRoot" | "projection" | "trust" | "captures" | "canonical" | "runReader" | "workerMembers" | "operatorName" | "cancelledAnswerAudit">
+  & { database: AuthorityDatabase; timeline?: RunDetailQueryDeps["timeline"] }): RunDetailQueryDeps {
   const { stateRoot, projection, database, trust, captures, canonical, runReader } = input;
+  const cancelledAnswerAudit = input.cancelledAnswerAudit ?? boundCancelledAnswerAudit;
   const identity = database.getMeta();
   const descriptors: RunDetailQueryDeps["descriptors"] = {
     resolve: (workflowId) => {
@@ -37,6 +46,7 @@ export function createOperatorRunDetail(input: Pick<RunDetailQueryDeps, "stateRo
   return {
     ...(input.workerMembers === undefined ? {} : { workerMembers: input.workerMembers }),
     ...(input.operatorName === undefined ? {} : { operatorName: input.operatorName }),
+    ...(cancelledAnswerAudit === undefined ? {} : { cancelledAnswerAudit }),
     ...(identity.installationId === undefined || identity.profileId === undefined ? {} : { authorityIdentity: { installationId: identity.installationId, profileId: identity.profileId } }),
     ...(canonical === undefined ? {} : { canonical }),
     ...(runReader === undefined ? {} : { runReader }),
@@ -44,6 +54,7 @@ export function createOperatorRunDetail(input: Pick<RunDetailQueryDeps, "stateRo
     timeline: input.timeline ?? database.authority.timelineEvents,
     stateRoot,
     projection,
+    clock: systemClock,
     authority: {
       delegationWait: runId => database.authority.dependencies.waitState(runId),
       getRun: (runId) => database.authority.runs.get(runId),

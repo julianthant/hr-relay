@@ -248,7 +248,6 @@ export type RunRepository = Readonly<{
   get(runId: string): RunRecord | undefined;
   search(input: unknown): RunSearchAuthorityPage;
   listByItem(input: unknown): readonly RunRecord[];
-
   nextItemAttempt(input: unknown): number;
 
   nextWorkflowRunNumber(workflow: string): number;
@@ -262,6 +261,7 @@ export type RunRepository = Readonly<{
   findByTrace(traceId: string): RunRecord | undefined;
 
   listByWorkflow(workflow: string): readonly RunRecord[];
+  listStartedFrom(workflow: string): readonly Readonly<{ sourceRunId: string; workflow: string; itemId: string }>[];
   listActiveOwners(workflow: string): readonly Readonly<{ workerId: string; runId: string }>[];
   listPage(input: Readonly<{ workflow?: string; offset: number; limit: number }>): readonly RunRecord[];
   listNonTerminal(): readonly RunRecord[];
