@@ -6,7 +6,7 @@ import { PassThrough } from "node:stream";
 import { chromium, type Browser, type BrowserContext, type ConnectOverCDPTransport } from "playwright";
 import { it, vi } from "vitest";
 import { z } from "zod";
-import { spawnBrowserProcess, DEFAULT_BROWSER_LAUNCHER, BrowserLaunchUncertainError, chromiumProfileInUse, type OwnedBrowserProcess } from "../../../../src/backend/runtime/browser/native-browser.js";
+import { DEFAULT_BROWSER_LAUNCHER, BrowserLaunchUncertainError, chromiumProfileInUse, type OwnedBrowserProcess } from "../../../../src/backend/runtime/browser/native-browser.js";
 import type { createSharedCdpPipe } from "../../../../src/backend/runtime/browser/shared-cdp-pipe.js";
 
 function isPipeTransport(value: unknown): value is ConnectOverCDPTransport {
@@ -235,19 +235,45 @@ for (const exits of [false, true]) it(`classifies a busy profile only with bound
   } finally { connect.mockRestore(); diagnostic.destroy(); write.destroy(); read.destroy(); }
 });
 
-it.each(["darwin", "linux"])("starts shared Chromium directly with the original debugging pipes on %s", platform => {
+it.each(["darwin", "linux"])("starts shared Chromium directly with the original debugging pipes on %s", async platform => {
   const actual = process.platform;
   child = new ChildProcess();
-  const args = ["--remote-debugging-pipe", "--user-data-dir=synthetic profile"];
+  const write = new PassThrough();
+  const read = new PassThrough();
+  Object.defineProperty(child, "stdio", { value: [null, null, null, write, read] });
   const before = launches.length;
+  let owned: OwnedBrowserProcess | undefined;
+  const executable = vi.spyOn(chromium, "executablePath").mockReturnValue("synthetic-chromium");
+  const kill = vi.spyOn(child, "kill").mockImplementation(signal => {
+    child.emit("exit", null, signal);
+    return true;
+  });
+  const connect = vi.spyOn(chromium, "connectOverCDP").mockImplementation(async () => {
+    assert.ok(owned);
+    assert.equal(launches.length, before + 1);
+    assert.equal(kill.mock.calls.length, 0);
+    return syntheticBrowser().fakeBrowser;
+  });
   try {
+    const directory = "synthetic profile";
+    const owner = expectedBrowserOwner(directory);
     Object.defineProperty(process, "platform", { value: platform });
-    const browser = spawnBrowserProcess("synthetic-chromium", args, true);
-    assert.equal(browser.child, child);
-    assert.equal(browser.job, undefined);
-    assert.deepEqual(launches.slice(before), [{ executable: "synthetic-chromium", args,
-      options: { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], windowsHide: false, detached: true } }]);
+    await DEFAULT_BROWSER_LAUNCHER.launch({ profileDirectory: directory, extensionDirectory: "", headless: true,
+      nativeOnly: true, acceptDownloads: false, downloadsPath: directory, viewport: null, timeoutMs: 50,
+      ownedProcess: value => { owned = value; }, sharedPipe() {} });
+    const launch = launches.at(-1);
+    assert.ok(launch && owned);
+    assert.equal(launch.executable, "synthetic-chromium");
+    assert.deepEqual(launch.args.slice(0, owner.length + 2), ["--remote-debugging-pipe", ...owner, `--user-data-dir=${directory}`]);
+    assert.deepEqual(launch.options, { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], windowsHide: false, detached: true });
+    await owned.stop(50);
+    assert.deepEqual(kill.mock.calls, [["SIGKILL"]]);
+    assert.equal(owned.exited(), true);
   } finally {
     Object.defineProperty(process, "platform", { value: actual });
+    connect.mockRestore();
+    executable.mockRestore();
+    write.destroy();
+    read.destroy();
   }
 });
