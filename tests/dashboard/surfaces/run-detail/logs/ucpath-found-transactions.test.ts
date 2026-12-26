@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it, vi } from "vitest";
+import { z } from "zod";
+import { DecisionOptionWireSchema } from "../../../../../src/models/dashboard/run-decision.js";
 import { ServedDraftsContext, type LogDecision } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
 import { LogDecisionBlock } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision.js";
 import { UcpathFoundTransactions } from "../../../../../src/dashboard/surfaces/run-detail/logs/ucpath-found-transactions.js";
@@ -11,6 +13,7 @@ import { mountRunWiring } from "../../../../support/helpers/dashboard/run-wiring
 import { TooltipProvider } from "../../../../../src/dashboard/ds/ui.js";
 
 const mount = mountRunWiring();
+const answerCalls = z.array(z.tuple([DecisionOptionWireSchema, z.strictObject({ text: z.string().optional() })]));
 
 function field() {
   const input = document.querySelector<HTMLInputElement>('input[placeholder="T00000000"]');
@@ -113,7 +116,7 @@ describe("Found UCPath transactions", () => {
     await submit();
     await enterNumber("T123456");
     await submit();
-    assert.deepEqual(send.mock.calls.map(([option, answer]) => [option.id, answer]), [["check-again", {}], ["saved", { text: "T123456" }]]);
+    assert.deepEqual(answerCalls.parse(send.mock.calls).map(([option, answer]) => [option.id, answer]), [["check-again", {}], ["saved", { text: "T123456" }]]);
   });
 
   it.each(["T654321", ""])("keeps the latest edit %j and focus as Check again leaves and returns", async value => {
@@ -124,13 +127,14 @@ describe("Found UCPath transactions", () => {
     input.focus();
     await act(async () => root.render(card(FOUND_TRANSACTIONS, "first", false, { idle: false })));
     assert.ok(document.activeElement === input);
+    assert.equal(document.querySelector<HTMLInputElement>('input[type="radio"]')?.disabled, true);
     assert.equal(field().value, "T123456");
     await enterNumber(value);
     await act(async () => root.render(card(FOUND_TRANSACTIONS)));
     assert.ok(document.activeElement === input);
     assert.equal(field().value, value);
     await submit();
-    assert.deepEqual(send.mock.calls.map(([option, answer]) => [option.id, answer]), value ? [["saved", { text: value }]] : []);
+    assert.deepEqual(answerCalls.parse(send.mock.calls).map(([option, answer]) => [option.id, answer]), value ? [["saved", { text: value }]] : []);
   });
 
   it("clears a picked number when a new check returns the same row", async () => {

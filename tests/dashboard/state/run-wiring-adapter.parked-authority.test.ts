@@ -132,12 +132,13 @@ describe("served parked-write Logs decisions", () => {
     await act(async () => h.state?.onDecision?.(write.writeIntentId, saved, { text: "invalid" }));
     assert.equal(confirmations.length, 0); assert.equal(sent.length, 0);
   });
-  it("disables table commands without an admitted idle-worker check", async () => {
-    const selected = selectionAt(3), write = findingsWrite();
-    const unavailable = ParkedWriteDetailWireSchema.parse({ ...write, check: { state: "unavailable", code: "PARKED_CHECK_UNAVAILABLE" },
+  function withoutIdleWorker(write: ReturnType<typeof findingsWrite>) {
+    return withParkedDecision({ ...write, check: { state: "unavailable", code: "PARKED_CHECK_UNAVAILABLE" },
       actions: write.actions.filter(action => action.kind !== "command" || action.command !== "check-parked-write") });
-    const sent: DashboardCommandRequest[] = [];
-    const h = await harness(parkedClient(selected, sent, { write: unavailable }).client, () => assert.fail("no check offered"));
+  }
+  it("disables table commands without an admitted idle-worker check", async () => {
+    const selected = selectionAt(3), write = findingsWrite(), sent: DashboardCommandRequest[] = [];
+    const h = await harness(parkedClient(selected, sent, { write: withoutIdleWorker(write) }).client, () => assert.fail("no check offered"));
     await h.render(selected);
     await act(async () => h.state?.onDecision?.(write.writeIntentId, checkOf(write), {}));
     assert.deepEqual(sent, []);
@@ -202,10 +203,9 @@ describe("served parked-write Logs decisions", () => {
     await act(async () => h.state?.onDecision?.(write.writeIntentId, checkOf(write), {}));
     await act(async () => confirmations[0]());
     assert.equal(h.state?.command?.state, "uncertain");
-    fixture.setWrite(ParkedWriteDetailWireSchema.parse({ ...write, generation: changed ? 2 : 1,
-      check: { state: "unavailable", code: "PARKED_CHECK_UNAVAILABLE" },
-      actions: write.actions.filter(action => action.kind !== "command" || action.command !== "check-parked-write")
-        .map(action => action.kind === "command" ? { ...action, writeTarget: { ...action.writeTarget, intentGeneration: changed ? 2 : 1 } } : action) }));
+    const unavailable = withoutIdleWorker(write);
+    fixture.setWrite(ParkedWriteDetailWireSchema.parse({ ...unavailable, generation: changed ? 2 : 1,
+      actions: unavailable.actions.map(action => action.kind === "command" ? { ...action, writeTarget: { ...action.writeTarget, intentGeneration: changed ? 2 : 1 } } : action) }));
     await h.serve(); await h.render(selected, 1); assert.equal(h.state?.command?.state, "uncertain");
     replay = true; await act(async () => h.state?.replay?.());
     assert.equal(sent.length, changed ? 1 : 2);

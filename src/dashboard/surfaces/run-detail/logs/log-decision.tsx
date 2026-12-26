@@ -127,10 +127,14 @@ function answerNote(command: LogDecisionCommand | undefined, openedRefused: bool
   return <div ref={openedRefused ? revealOnOpen : reveal} className="scroll-mb-12 basis-full"><CommandNote command={command} /></div>;
 }
 
+function findingsBusy(findings: LogDecision["findings"]) {
+  return findings?.state === "checking" || findings?.state === "loading";
+}
+
 function transactionInput(findings: LogDecision["findings"], command: LogDecisionCommand | undefined, onAnswer: DecisionAnswerHandler | undefined,
   [choices, option, answer, , setAnswer]: ReturnType<typeof useServedDraft>) {
   const pending = findings !== undefined && command?.state === "pending";
-  const disabled = onAnswer === undefined || pending || findings?.state === "checking" || findings?.state === "loading";
+  const disabled = onAnswer === undefined || pending || findingsBusy(findings);
   const saved = findings !== undefined && option?.id === "saved" && option.input?.kind === "text";
   const number = saved ? answer.text?.trim() : undefined;
   const pick = saved && !disabled && choices.some(choice => choice.id === "check-again") ? (text: string) => setAnswer({}, text) : undefined;

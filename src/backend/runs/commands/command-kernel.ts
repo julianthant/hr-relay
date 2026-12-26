@@ -193,8 +193,8 @@ const admitCommand = (dependencies: CommandKernelDependencies, request: CommandR
       || repositories.assistantAuthorization.actionByCommand(request.commandId) !== undefined)) {
       reject(request, "invalid-state", "assistant-preference-operator-only");
     }
-    repositories.commands.assertIdentity(request, parentCommandId);
     if (request.family === "run" && request.type === "recheck-write") validateRecheckNumber(repositories, request);
+    repositories.commands.assertIdentity(request, parentCommandId);
     repositories.commands.insert(request, parentCommandId);
     if (repositories.commandAudits.findByCommand(request.commandId) === undefined) return undefined;
     if (request.family === "assistant-model-preference") repositories.assistantModelPreference.get();
