@@ -60,7 +60,7 @@ it("shutdown waits for evidence publication to remove its temporary hard link an
   }
 });
 
-it.each(["removed", "repeated", "replaced", "hard-linked", "logout"])("checks a %s boot log during profile closure", async scenario => {
+async function checkBootLog(scenario: string) {
   const { f, context, inventory } = await shutdownFixture();
   const directory = join(f.stateRoot, "logs");
   const path = join(directory, "boot.jsonl");
@@ -92,4 +92,12 @@ it.each(["removed", "repeated", "replaced", "hard-linked", "logout"])("checks a 
     context.database.close();
     await f.close();
   }
+}
+
+it.each(["removed", "repeated", "replaced"])("rechecks a %s boot log during shutdown", async scenario => {
+  await checkBootLog(scenario);
+});
+
+it.each(["hard-linked", "logout"])("keeps the strict boot log check for %s", async scenario => {
+  await checkBootLog(scenario);
 });
