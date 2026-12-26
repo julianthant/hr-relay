@@ -25,6 +25,7 @@ import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/author
 import { WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { queueFor } from "../../../support/helpers/backend/parked-write-section.js";
+import { runLifecycleRequestFingerprint } from "../../../../src/backend/storage/sqlite/native-lifecycle-request.js";
 import { editStoredProof } from "../../../support/helpers/backend/stored-proof-edit.js";
 
 const world = createRunRecordServiceTestWorld();
@@ -350,9 +351,41 @@ it.each(["first", "last"] as const)("warns once for a lookalike park ordered %s 
       code: "unknown", message: `RUN_CRASH_WRITE_UNRESOLVED: ${ERROR_CATALOG.RUN_CRASH_WRITE_UNRESOLVED.text}` } }));
   const other = before ?? claimOtherRun(f);
   assert.equal(runId < other.envelope.runId, order === "first");
+  assertUnprovedPark(f, { parked, intent, attempt }, workerId, other);
+});
+
+it.each(["missing rename audit", "duplicate crash owner"] as const)("keeps interrupted evidence with a %s and continues cleanup", async damage => {
+  const f = await world.interruptedFixture();
+  const evidence = await earlierCrash(f);
+  const { runId, now, claim, expectedVersion } = f.recoveryRequest;
+  const commandId = randomUUID();
+  if (damage === "missing rename audit") {
+    const renamed = requireLifecycleApplied(f.service.transition({ commandId, runId, expectedVersion: evidence.parked.version, displayName: "First name" }));
+    evidence.parked = requireLifecycleApplied(f.service.transition({ commandId: randomUUID(), runId, expectedVersion: renamed.version, displayName: null }));
+    using raw = new DatabaseSync(join(f.root, "state.db"));
+    editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [commandId]);
+  } else {
+    const request = { commandId, runId, expectedVersion, displayName: "Competing rename" };
+    const command = { kind: "run-lifecycle", commandId, operation: "transition", request, recordedAt: now,
+      fence: { kind: "version", expectedVersion }, requestFingerprint: runLifecycleRequestFingerprint("transition", request) };
+    f.database.withAuthorityTransaction(({ lifecycleJournal }) => {
+      lifecycleJournal.insertCommand(command);
+      lifecycleJournal.insertAudit({ kind: "run-lifecycle", auditId: commandId, request: command, completedAt: now,
+        result: { kind: "run", runId, appliedVersion: evidence.parked.version } });
+    });
+  }
+  assertUnprovedPark(f, evidence, claim.workerId, claimOtherRun(f));
+});
+
+function assertUnprovedPark(f: Fixture, { parked, intent, attempt }: Awaited<ReturnType<typeof earlierCrash>>,
+  workerId: string, other: ReturnType<typeof claimOtherRun>) {
+  const { authority } = f.database;
+  const { runId } = parked.envelope;
+  const now = f.clock.now().toISOString();
+  const events = authority.timelineEvents.page({ runId });
   const credentialKey = "cd".repeat(32);
   assert.equal(authority.duoCeremonyLeases.acquire({ credentialKey, workerId, system: "ucpath", now, ttlMs: 60000 }).state, "acquired");
-  const start = () => reconcileStartupCrash({ ...f, lifecycle: service, lock: f.lifetime });
+  const start = () => reconcileStartupCrash({ ...f, lifecycle: f.service, lock: f.lifetime });
   start();
   assert.equal(authority.failures.listByRun(other.envelope.runId)[0]?.code, "RUN_INTERRUPTED_BY_CRASH");
   assert.equal(authority.duoCeremonyLeases.get(credentialKey)?.state, "released");
@@ -364,7 +397,8 @@ it.each(["first", "last"] as const)("warns once for a lookalike park ordered %s 
   assert.deepEqual(authority.runs.get(runId), parked);
   assert.deepEqual(authority.writeIntents.get(intent.writeIntentId), intent);
   assert.deepEqual(authority.writeAttempts.get(intent.currentAttemptId), attempt);
-});
+  assert.deepEqual(authority.timelineEvents.page({ runId }), events);
+}
 
 it.each(["attempting", "parked"] as const)("checks a parked run with an %s intent on the exact accepted startup image", async status => {
   const f = await world.interruptedFixture({ nativePaths: true });
