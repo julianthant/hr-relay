@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync, StatementSync } from "node:sqlite";
 import { it, vi } from "vitest";
-import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
+import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import * as witness from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import { withOperationProof } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
 import * as snapshot from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
@@ -89,6 +89,64 @@ function observedSave(save: () => void) {
   } finally { for (const reader of readers) reader.mockRestore(); }
 }
 
+function insert(start: number, end: number) {
+  return `WITH RECURSIVE n(i) AS (VALUES(${start}) UNION ALL SELECT i+1 FROM n WHERE i<${end})
+    INSERT INTO artifacts(id,kind,sink_id,version,payload_json,created_at)
+    SELECT CAST(i AS TEXT),'generated',CAST(i AS TEXT),1,'{}','2026-11-02T12:00:00.000Z' FROM n`;
+}
+
+it.each(["peer", "cursor", "gap"])("refuses admission release after writer index disposal fails on %s", async loss => {
+  const profile = await createBoundProfileFixture({ sharedMachine: true });
+  const recovery = createBrowserSourceRecovery();
+  const at = "2026-11-02T12:00:00.000Z";
+  try {
+    using database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
+      { clock: manualClock(new Date(at)) });
+    const original = witness.beginStoreWitness;
+    const begin = vi.spyOn(witness, "beginStoreWitness");
+    const create = snapshot.createRestoreFenceIndex;
+    const closure = new AuthoritySourceClosureUnprovedError([new Error("synthetic index disposal failure")]);
+    let armed = false;
+    const index = vi.spyOn(snapshot, "createRestoreFenceIndex").mockImplementation(() => {
+      const actual = create();
+      return { ...actual, dispose() { actual.dispose(); if (armed) throw closure; } };
+    });
+    const save = (occurrence: number, sql?: string) => database.withAuthorityTransaction(repositories => {
+      const call = begin.mock.calls.at(-1);
+      assert.ok(call);
+      if (sql) call[0].database.exec(sql);
+      repositories.notificationHealth.put({ concern: "disk-space", active: true, occurrence, samples: [], observedAt: at, createdAt: at });
+    });
+    try {
+      save(1, insert(1, 2049));
+      save(2);
+      const call = begin.mock.calls.at(-1);
+      assert.ok(call);
+      const raw = call[0].database;
+      const high = changeLogHighWater(raw);
+      if (loss !== "gap") begin.mockImplementationOnce((input, cursor, version) =>
+        original(input, cursor + Number(loss === "cursor"), version + Number(loss === "peer")));
+      armed = true;
+      assert.throws(() => save(3, loss === "gap" ? insert(2050, 2306) : undefined), error => {
+        assert.ok(error instanceof AuthoritySourceClosureUnprovedError);
+        recovery.retain(error);
+        recovery.retain(closure);
+        assert.equal(raw.isTransaction, false);
+        assert.equal(changeLogHighWater(raw), high);
+        assert.throws(() => profile.admission.release(), held => held === error);
+        assert.equal(error.cause, closure);
+        assert.deepEqual(error.errors, [closure]);
+        return true;
+      });
+    } finally {
+      armed = false;
+      index.mockRestore();
+      begin.mockRestore();
+      await recovery.prove(async () => {});
+    }
+  } finally { await profile.close(); }
+});
+
 it.each([32, 2048, 8191, 8192, 8193])("updates only changed paths on an enrolled writer with %i retained leaves", async count => {
   const profile = await createBoundProfileFixture({ sharedMachine: true });
   const { admission, path } = profile;
@@ -114,9 +172,6 @@ it.each([32, 2048, 8191, 8192, 8193])("updates only changed paths on an enrolled
       assert.equal(digest, readFenceTree(database).digest);
       return digest;
     };
-    const insert = (start: number, end: number) => `WITH RECURSIVE n(i) AS (VALUES(${start}) UNION ALL SELECT i+1 FROM n WHERE i<${end})
-      INSERT INTO artifacts(id,kind,sink_id,version,payload_json,created_at)
-      SELECT CAST(i AS TEXT),'generated',CAST(i AS TEXT),1,'{}','2026-11-02T12:00:00.000Z' FROM n`;
     try {
       const existing = readFenceTree(database).root?.leaves ?? 0;
       assert.ok(existing < count);

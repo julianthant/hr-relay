@@ -5,6 +5,7 @@ import { clearOperationProofSlots, outermostOperationProof, revalidateOperationP
 import type { LogMutation } from "../../events/log-mutations.js";
 import { beginStoreWitness, commitWithStoreWitness } from "../../admission/stopped-store-witness.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
+import { hasUnprovedSourceClosure } from "../../source-closure.js";
 import { changeLogHighWater, readAuthorityChanges } from "../authority-change-admission.js";
 import { readIntPragma, sqliteChanges } from "../authority-connection.js";
 import { AuthorityWriterBusyError } from "../authority-errors.js";
@@ -22,6 +23,7 @@ export type TransactionState = {
   mode: WriteMode | "read" | undefined;
   savepointSequence: number;
   savepointRollbacks: number;
+  retainedSavepointFailure?: unknown;
   dirty: boolean;
   commitCallbacks: (() => void)[];
   logPublisher: ((mutation: LogMutation) => void) | undefined;
@@ -111,7 +113,10 @@ function withSavepoint<Result>(
     try {
       database.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
       database.exec(`RELEASE SAVEPOINT ${savepoint}`);
-    } catch (rollback) { connection.failNativeClosure([error, rollback]); }
+    } catch (rollback) {
+      try { connection.failNativeClosure([error, rollback]); }
+      catch (failure) { state.retainedSavepointFailure = failure; throw failure; }
+    }
     state.savepointRollbacks += 1;
     state.dirty = dirtyBefore;
     state.commitCallbacks.splice(callbacksBefore);
@@ -181,7 +186,9 @@ function finishWrite<Result>(connection: TransactionConnection, slow: SlowOperat
     state.commitCallbacks.splice(0);
     throw error;
   } finally {
-    let closureFailed = failures.length > 1;
+    let closureFailed = failures.length > 1 || (failures.length === 1
+      && failures[0] !== state.retainedSavepointFailure && hasUnprovedSourceClosure(failures[0]));
+    state.retainedSavepointFailure = undefined;
     if (input.mode === "authority") {
       try { releaseFenceRows(database); }
       catch (cleanup) { failures.push(cleanup); closureFailed = true; }
