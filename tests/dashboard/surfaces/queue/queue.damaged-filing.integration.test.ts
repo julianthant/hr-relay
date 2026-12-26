@@ -46,8 +46,10 @@ async function showFiling(f: Awaited<ReturnType<typeof world.startWithSteps>>, r
   assert.ok(row);
   const card = row.closest<HTMLElement>(`[data-demo-row-id="${parent.runId}"]`);
   assert.ok(card);
+  const heading = card.querySelector(".queue-row-lines");
+  assert.ok(heading);
   const word = row.querySelector(row === card ? "[data-queue-text] > span" : "[data-queue-member-word]")?.textContent;
-  return { row, card, parent, member, word, selected: () => selected, child: projection.queueSurface(runId) };
+  return { row, card, heading, parent, member, word, selected: () => selected, child: projection.queueSurface(runId) };
 }
 
 it.each([1, 2])("shows a damaged Mark as failed filing under Needs you instead of Waiting without offering Cancel or Retry with %i approved contacts", async count => {
@@ -65,20 +67,20 @@ it.each([1, 2])("shows a damaged Mark as failed filing under Needs you instead o
   assert.equal(intact.word, "Waiting");
   assert.equal(intact.parent.recordMembers?.members.length, count);
   assert.ok(intact.parent.actions.some(action => action.key === "cancel"));
-  assert.ok(buttonsIn(intact.card).some(button => button.getAttribute("aria-label") === "Cancel run"));
+  assert.ok(buttonsIn(intact.heading).some(button => button.getAttribute("aria-label") === "Cancel run"));
   const cancel = { ...f.runCommand("retry", f.current()), type: "cancel" as const };
   await screen.dispose();
   {
     using raw = new DatabaseSync(f.path);
     editStoredProof(raw, undefined, "UPDATE write_intents SET payload_json=json_remove(payload_json,'$.recheck') WHERE id=?", [writeIntentId]);
   }
-  const { row, card, parent, member, word, selected, child } = await showFiling(f, runId);
+  const { row, card, heading, parent, member, word, selected, child } = await showFiling(f, runId);
   assert.ok(child);
   assert.equal(child.cardLine, "Mark as failed record is damaged");
   assert.equal(word, child.cardLine);
   assert.equal(member.filing?.current.status, "blocked");
   assert.deepEqual(parent.actions, intact.parent.actions.filter(action => action.key !== "cancel"));
-  assert.equal(buttonsIn(card).some(button => button.getAttribute("aria-label") === "Cancel run"), false);
+  assert.equal(buttonsIn(heading).some(button => /Cancel|Retry/u.test(button.getAttribute("aria-label") ?? button.textContent)), false);
   if (count === 1) {
     assert.ok(row === card);
     const open = card.querySelector("[data-queue-open]");
