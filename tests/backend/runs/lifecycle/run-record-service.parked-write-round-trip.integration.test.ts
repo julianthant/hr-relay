@@ -475,3 +475,69 @@ it.each(["saved", "failed"] as const)("refuses a batch member borrowing the atte
   for (const id of [WRITE_FIXTURE_RUN_ID, runId]) assert.equal(database.authority.runs.get(id)?.pause?.state, "paused");
   assert.deepEqual(world.events, events);
 });
+
+it("blocks an older answer when the later Saved audit reads as already applied", async () => {
+  const { harness, first, second } = await secondAnswer("saved");
+  assert.ok(second.recheck);
+  {
+    using raw = new DatabaseSync(harness.profile.path);
+    editStoredProof(raw, undefined, "UPDATE write_intents SET payload_json=?, updated_at=? WHERE id=?", [JSON.stringify(first), first.updatedAt, first.writeIntentId]);
+    editStoredProof(raw, "command_audits_immutable",
+      "UPDATE command_audits SET payload_json=json_remove(json_set(payload_json,'$.result.state','already-applied'),'$.writeResolution') WHERE command_id=?", [second.recheck.commandId]);
+  }
+  const { database, clock } = harness;
+  assert.throws(() => assertShutdownResourcesClosed(database.custody.readProfileResourceCustody()), /profile-shutdown-custody-unproved/u);
+  resumeSystemPausedRuns(database, testRunService(database, clock));
+  assert.equal(database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.pause?.state, "paused");
+});
+
+it.each(["intact", "damaged"] as const)("checks a later refusal with an %s audit against its stored outcome", async mode => {
+  const harness = await roundTrip();
+  const { database, clock, kernel } = harness;
+  await harness.park();
+  const runId = WRITE_FIXTURE_RUN_ID;
+  const run = database.authority.runs.get(runId);
+  assert.ok(run?.lifecycle.state === "parked-write");
+  const { writeIntentId, intentGeneration } = run.lifecycle;
+  const target = { runId, writeIntentId, intentGeneration, expectedVersion: run.version };
+  assert.equal(kernel.execute(resolutionCommand("fail-read-back", target, {})).state, "applied");
+  const queued = database.authority.runs.get(runId);
+  assert.ok(queued?.lifecycle.state === "queued");
+  assert.equal(kernel.execute(resolutionCommand("recheck-write", target, {})).state, "conflict");
+  const later = resolutionCommand("recheck-write", { ...target, expectedVersion: queued.version }, {});
+  assert.equal(kernel.execute(later).state, "rejected");
+  assert.equal(testRunService(database, clock).pause({ commandId: randomUUID(), runId, expectedVersion: queued.version, origin: "shutdown" }).state, "applied");
+  if (mode === "damaged") {
+    using raw = new DatabaseSync(harness.profile.path);
+    editStoredProof(raw, "command_audits_immutable",
+      "UPDATE command_audits SET payload_json=json_set(payload_json,'$.result.message','Changed refusal') WHERE command_id=?", [later.commandId]);
+  }
+  const close = () => assertShutdownResourcesClosed(database.custody.readProfileResourceCustody());
+  if (mode === "damaged") assert.throws(close, /profile-shutdown-custody-unproved/u);
+  else assert.doesNotThrow(close);
+  resumeSystemPausedRuns(database, testRunService(database, clock));
+  assert.equal(database.authority.runs.get(runId)?.pause?.state, mode === "damaged" ? "paused" : undefined);
+});
+
+it("keeps an answered run paused when an automatically retryable save borrows its attempt", async () => {
+  const { harness, runId } = await parkBatch();
+  const { database, clock } = harness;
+  const first = answerAndPause(harness, WRITE_FIXTURE_RUN_ID, "saved");
+  const [other] = database.authority.writeIntents.listByRun(runId);
+  assert.ok(other?.status === "parked");
+  const { writeIntentId, generation, updatedAt } = other;
+  const evidence = { ...absentProbeEvidence(updatedAt).evidence, idempotencyKeyDigest: other.idempotencyKeyDigest };
+  const settlement = { state: "safe-to-retry", writeIntentId, generation, decidedAt: updatedAt, evidence: [evidence, evidence] };
+  {
+    using raw = new DatabaseSync(harness.profile.path);
+    editStoredProof(raw, undefined, `UPDATE write_intents SET status='retryable',
+      payload_json=json_set(json_remove(payload_json,'$.parkedCode','$.message','$.authorityReason'),
+        '$.status','retryable','$.currentAttemptId',?,'$.settlement',json(?),'$.resolvedAt',?) WHERE id=?`,
+    [first.currentAttemptId, JSON.stringify(settlement), updatedAt, writeIntentId]);
+  }
+  const facts = database.custody.readProfileResourceCustody();
+  assert.equal(facts.recordedEndingWriteAttempts, undefined);
+  assert.throws(() => assertShutdownResourcesClosed(facts), /profile-shutdown-custody-unproved/u);
+  resumeSystemPausedRuns(database, testRunService(database, clock));
+  assert.equal(database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.pause?.state, "paused");
+});
