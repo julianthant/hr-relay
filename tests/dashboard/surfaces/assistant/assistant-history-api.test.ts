@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SETTINGS_READ_DEADLINE_MS } from '../../../../src/dashboard/client/read-deadline.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
+import { createAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
+import { historyFor } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-state.js';
+import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { assistantNeeds } from '../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js';
 import { ASSISTANT_CHAT_TTL_MS, ASSISTANT_FAILURES, AssistantM1ConversationWireSchema } from '../../../../src/models/dashboard/assistant.js';
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
@@ -220,4 +223,48 @@ it('restores stopped work and its run link on the first selection of an idle cha
   assert.deepEqual(state?.messages.map(message => message.parts).filter(Boolean), [parts]);
   assert.equal(state?.sessions?.[0]?.target.runId, runId);
   expect(assistantConversation).toHaveBeenCalledTimes(1);
+});
+
+it('keeps stopped work once through first selection, queue restore, progress and a matching reply', async () => {
+  const first = await openWindow();
+  const id = first.chats.selectedId?.();
+  assert.ok(id);
+  await first.local(id, 'Check both requests.');
+  await first.chats.create();
+  const base = await server.client.assistantConversation(id);
+  const stopped = (text: string) => AssistantM1ConversationWireSchema.parse({
+    ...base, turnQueue: { revision: 1, activeId: null, items: [] },
+    chain: { id: crypto.randomUUID(), state: 'stopped', parts: [{ kind: 'text', runs: [{ kind: 'plain', text }] }] },
+  });
+  const earlier = 'Stopped before the second lookup.';
+  const later = 'Stopped before the report.';
+  let view = stopped(earlier);
+  const reply = Promise.withResolvers<ScriptedReply>();
+  const client = resultClient({ ...server.client, assistantConversation: async () => view, assistantRespond: () => reply.promise });
+  const history = await openWindow({ ...server.client, assistantConversation: async chat => chat === id ? view : server.client.assistantConversation(chat) });
+  assert.equal(history.has(id), false);
+  await history.chats.select?.(id);
+  const controller = createAssistantController(client, { authority: 'selected' }, historyFor(history, id));
+  const signal = new AbortController().signal;
+  function check(...expected: string[]) {
+    const { messages } = controller.snapshot();
+    assert.equal(new Set(messages.map(message => message.id)).size, messages.length);
+    assert.deepEqual(messages.filter(message => message.parts).map(message => message.text), expected);
+  }
+  check(earlier);
+  await controller.readProgress(signal);
+  check(earlier);
+  await controller.followQueue(signal);
+  check(earlier);
+  controller.action({ type: 'edit', value: 'Prepare a report.' });
+  controller.action({ type: 'send' });
+  await controller.readProgress(signal);
+  check(earlier);
+  view = stopped(later);
+  await controller.readProgress(signal);
+  check(earlier, later);
+  reply.resolve({ state: 'answered', text: later });
+  await vi.waitFor(() => assert.equal(controller.snapshot().turn.state, 'idle'));
+  check(earlier, later);
+  assert.match(controller.snapshot().messages.at(-1)?.id ?? '', /^assistant-/);
 });
