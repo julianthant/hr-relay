@@ -29,6 +29,7 @@ export function StatusPill({ status, age, size = "md", label, pause, meaning, do
         size === "sm" ? "h-[var(--ds-h-xs)]" : "h-[var(--ds-h-sm)]")}>
         <span aria-hidden className="ds-table-dot"><StatusDot status={paused?.status ?? dot ?? status} /></span>
         <span className={dsClip.text}>{label ?? paused?.label ?? DS_STATUS[status].label}</span>
+        {status === "doneWarnings" && !paused && label === undefined && <span className="sr-only"> with warnings</span>}
         {age && !AGELESS_STATUSES.includes(status) && (
           <span className={cn(dsText.nums, "shrink-0 text-ui-secondary")} aria-label={`for ${age}`}>· {age}</span>
         )}

@@ -81,9 +81,7 @@ function HoverLabel({ content, side = "bottom", align, collisionBoundary, open, 
   );
 }
 
-export type DsButtonVariant = NonNullable<
-  VariantProps<typeof buttonVariants>["variant"]
->;
+export type DsButtonVariant = NonNullable<VariantProps<typeof buttonVariants>["variant"]>;
 
 export interface DsButtonProps
   extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "color">,
@@ -91,6 +89,25 @@ export interface DsButtonProps
   icon?: ReactNode;
   iconAfter?: ReactNode;
   loading?: boolean;
+}
+
+function useLoadingButton(loading: boolean | undefined, disabled: boolean | undefined, props: ButtonHTMLAttributes<HTMLButtonElement>) {
+  const [focused, setFocused] = useState(false);
+  return {
+    onFocusCapture: (event: React.FocusEvent<HTMLButtonElement>) => {
+      setFocused(true);
+      props.onFocusCapture?.(event);
+    },
+    onBlurCapture: (event: React.FocusEvent<HTMLButtonElement>) => {
+      setFocused(false);
+      props.onBlurCapture?.(event);
+    },
+    disabled: loading ? !focused : disabled,
+    ...(loading && { "aria-disabled": true, onClick: (event: React.MouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+    } }),
+  };
 }
 
 export const Button = forwardRef<HTMLButtonElement, DsButtonProps>(
@@ -105,11 +122,11 @@ export const Button = forwardRef<HTMLButtonElement, DsButtonProps>(
         data-variant={variant ?? "secondary"}
         type={props.type ?? "button"}
         aria-busy={busy ? "true" : undefined}
-        disabled={disabled || loading}
         value={value === undefined ? undefined : String(value)}
         onClick={onClick}
         className={cn(buttonVariants({ variant, size, block }), className)}
         {...props}
+        {...useLoadingButton(loading, disabled, props)}
       >
         {loading && !icon ? (
           <><span className="absolute">{spinner}</span><span className="opacity-0">{children}</span></>
@@ -167,9 +184,9 @@ export const IconButton = forwardRef<HTMLButtonElement, DsIconButtonProps>(
         type={props.type ?? "button"}
         aria-label={label}
         aria-busy={loading || undefined}
-        disabled={disabled || loading}
         className={cn(iconButtonVariants({ variant, size }), className)}
         {...props}
+        {...useLoadingButton(loading, disabled, props)}
       >
         {loading ? spinner : icon}
       </ShadcnButton>

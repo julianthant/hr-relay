@@ -1,9 +1,7 @@
 import * as React from "react"
 import { Select as SelectPrimitive } from "@base-ui/react/select"
 import { cn } from "../../lib/class-names.js"
-
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react"
-import { Tooltip } from "./primitives-core.js"
 import { OverlayLayerPresence } from "./primitives-overlay.js"
 
 const Select = SelectPrimitive.Root
@@ -22,7 +20,6 @@ function SelectValue({ className, ...props }: SelectPrimitive.Value.Props) {
   return (
     <SelectPrimitive.Value
       data-slot="select-value"
-      render={value => <Tooltip content={value.children} whenCut><span {...value} /></Tooltip>}
       className={cn("block min-w-0 flex-1 truncate text-left", className)}
       {...props}
     />

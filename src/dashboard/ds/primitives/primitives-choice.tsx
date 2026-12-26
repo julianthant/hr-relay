@@ -27,10 +27,12 @@ export function ChoicePicker({ label, value, options, onChange, disabled, hideLa
   return <div className={cn("ds-choice-picker flex min-w-0 flex-col gap-[var(--ds-space-tight)]", className)}>
     <label htmlFor={id} data-slot="label" className={cn("ds-field-label", dsText.meta, "font-medium text-[color:var(--ds-fg-secondary)]", hideLabel && "sr-only")}>{label}</label>
     <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger asChild><Button id={id} disabled={disabled} aria-label={selected === undefined ? label : `${selected.label} ${label}`} className="ds-menu-trigger w-full justify-between">
-        <Tooltip content={selected?.label} whenCut><span className="min-w-0 flex-1 truncate text-left">{selected?.label ?? "Choose an answer"}</span></Tooltip>
-        <ChevronDown aria-hidden data-icon="inline-end" className={cn(dsIcon.md, "shrink-0")} />
-      </Button></DropdownMenuTrigger>
+      <Tooltip content={selected?.label ?? "Choose an answer"} whenCut><DropdownMenuTrigger asChild>
+        <Button id={id} disabled={disabled} aria-label={selected === undefined ? label : `${selected.label} ${label}`} className="ds-menu-trigger w-full justify-between">
+          <span className="min-w-0 flex-1 truncate text-left">{selected?.label ?? "Choose an answer"}</span>
+          <ChevronDown aria-hidden data-icon="inline-end" className={cn(dsIcon.md, "shrink-0")} />
+        </Button>
+      </DropdownMenuTrigger></Tooltip>
       <DropdownMenuContent aria-label={label}>
         <DropdownMenuGroup><DropdownMenuRadioGroup value={value ?? ""} onValueChange={next => { onChange(next); setOpen(false); }}>
           {options.map(option => <DropdownMenuRadioItem key={option.value} value={option.value} aria-label={option.label} aria-description={option.description}>
