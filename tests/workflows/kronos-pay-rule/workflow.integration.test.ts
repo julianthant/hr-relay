@@ -64,6 +64,7 @@ function people(outcome: Outcome, events: string[], recovery: Recovery, reverse:
       const history = readHistory();
       const rows = outcome === "conflict" ? [{ ...saved, code: "SX-8-CT-30" }] : confirmed ? recovery.rows ?? [...history, proposed] : history;
       return PayRuleReadSchema.parse({ emplId: bound && recovery.wrongProbe ? "10000002" : input.emplId, observedAt: "2026-08-01T12:00:00.000Z",
+        assignment: { start: "2024-01-01", end: "2026-12-31" },
         rows: bound ? recovery.probeRows ?? rows : rows });
     },
     stagePayRule: async (target: PayRuleTarget) => {
@@ -102,8 +103,38 @@ async function fixture(outcome: Outcome = "change", election = "CASH", reverse =
     return { runId, started, lifecycle: settled.lifecycle.state, failures: authority.failures.listByRun(runId).map(failure => failure.summary),
       result: authority.runResults.get(runId)?.result.value, intents: authority.writeIntents.listByRun(runId).map(intent => intent.status) };
   };
-  return { ...f, events, run, sessions, recovery, resume: f.execute };
+  return { ...f, diagnostics: f.events, events, run, sessions, recovery, resume: f.execute };
 }
+
+it.each(["cancelled", "invalid"])("keeps the first election when the next employee is %s", async outcome => {
+  const f = await fixture();
+  const sheet = f.spreadsheet("Two elections", "Represented", ELECTION_FIELDS, [
+    [input.emplId, "Example, Alex", "SX", before.code, "CT", "CASH", ""],
+    ["10000002", "Example, Robin", "SX", before.code, "CT", outcome === "invalid" ? 42 : "CASH", ""],
+  ]);
+  const picks = [{ ...sheet, typeId: ELECTION_ROSTER_ID }];
+  const first = f.start(input, picks);
+  await f.execute(first);
+  const next = f.start({ emplId: "10000002" }, picks);
+  if (outcome === "cancelled") assert.equal(f.cancel(next).state, "applied");
+  else await f.execute(next);
+  const state = f.current(next).lifecycle;
+  assert.ok(state.state === "terminal" && state.outcome === (outcome === "cancelled" ? "cancelled" : "failed"));
+  if (outcome === "invalid") assert.equal(f.database.authority.failures.listByRun(next.envelope.runId)[0]?.nodeId, "election-plan");
+  assert.equal(PayRuleResultSchema.parse(f.database.authority.runResults.get(first.envelope.runId)?.result.value).state, "updated");
+  assert.deepEqual(f.database.authority.writeIntents.listByRun(next.envelope.runId), []);
+  assert.deepEqual(f.events, ["history", "probe", "prepare", "identity", "save", "probe", "probe"]);
+});
+
+it.each(["NONE", "CASH"])("keeps personal fields out of election observations for %s", async election => {
+  const f = await fixture("change", election);
+  const result = await f.run();
+  assert.deepEqual(result.failures, []);
+  const observations = f.diagnostics(result.started).flatMap(({ payload }) =>
+    payload.kind === "span" && payload.event.t === "data.observed" ? payload.event.points : []);
+  assert.ok(observations.some(point => point.field === "reason"));
+  assert.doesNotMatch(JSON.stringify(observations), /Example, Alex|10000001/u);
+});
 
 it.each(["NONE", "CACH", "CT"])("kronos-pay-rule/election skips %s before any Kronos operation", async election => {
   const f = await fixture("change", election);

@@ -14,6 +14,7 @@ export function payRuleJourneyDriver(folder: string) {
     readSeparationTimecard: async () => assert.fail("Unexpected timecard"),
     readPayRules: async ({ emplId }: PayRuleTarget) => ({
       emplId: emplId === "10000002" ? "10000001" : emplId, observedAt: "2026-07-02T12:00:00.000Z",
+      assignment: { start: "2024-01-01", end: "2026-12-31" },
       rows: [{ code: "SX-8-CT-30", effectiveDate: "2025-07-01" },
         ...existsSync(saved) ? [{ code: "SX-8-OT-30", effectiveDate: "2026-07-01" }] : []],
     }),

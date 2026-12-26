@@ -28,6 +28,11 @@ it("shows the staged election in Logs and keeps a single Save across a second ru
   await relay.show(preview);
   const card = await relay.waitFor(() => logs()?.querySelector('[aria-label="Full dry-run preview"]'), "the staged rule");
   assert.match(card.textContent ?? "", /Not clicked/u);
+  const row = await relay.queueRow(preview);
+  const served = await relay.client.runSection(row.runId, "logs", { signal: AbortSignal.timeout(30_000) });
+  assert.match(JSON.stringify(served), /Employee elected cash/u);
+  assert.doesNotMatch(JSON.stringify(served), /Example, Alex|10000001/u);
+  assert.doesNotMatch(logs()?.textContent ?? "", /Example, Alex|10000001/u);
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);
   for (const run of [1, 2]) {

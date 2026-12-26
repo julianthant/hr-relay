@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { displayedEmployeeId, readGridRows } from "../../../../../src/backend/systems/new-kronos/driver/pay-rule-grid.js";
 
-const grid = { count: "2", headings: ["", "", "Pay Rule", "Effective Date"], rows: [
+const grid = { settled: true, count: "2", headings: ["", "", "Pay Rule", "Effective Date"], rows: [
   { id: "row0payRuleGrid", cells: ["", "", "SX-8-CT-30", "7/1/2025"] },
-  { id: "row1payRuleGrid", cells: ["", "", "", ""] },
+  { id: "row1payRuleGrid", insertion: true, cells: ["", "", "", ""] },
 ] };
 
 describe("New Kronos People editor", () => {
@@ -22,6 +22,8 @@ describe("New Kronos People editor", () => {
   });
 
   it.each([
+    { settled: false }, { rows: [grid.rows[0], { id: "row1payRuleGrid", cells: ["", "", "", ""] }] },
+    { count: "1", rows: [grid.rows[0]] },
     { count: null }, { count: "3" }, { count: "0" },
     { headings: ["", "", "Pay Rule", "Pay Rule"] },
     { headings: ["", "", "Effective Date", "Pay Rule"] },

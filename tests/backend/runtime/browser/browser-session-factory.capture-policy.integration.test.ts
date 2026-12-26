@@ -8,6 +8,10 @@ import { content, html, pixel, readCapturePng } from "../../../support/helpers/b
 import { fixtureDuoCeremonyGate } from "../../../support/helpers/duo-ceremony-fixtures.js";
 import type { AuthenticatedApplicationVerifier } from "../../../../src/backend/systems/browser-shared/login-contract.js";
 import { FingerprintSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
+import { BROWSER_SYSTEM_BINDINGS } from "../../../../src/backend/runtime/browser/system-bindings.js";
+import { NewKronosTimecardDriverSchema } from "../../../../src/models/ui/new-kronos-timecard.js";
+import { PayRuleTargetSchema } from "../../../../src/models/ui/new-kronos-pay-rule.js";
+import { peopleEditor, searchForPeople } from "../../../support/fixtures/new-kronos-people.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 
 const CLOCK = manualClock(new Date("2026-12-06T09:00:00.000Z"));
@@ -101,5 +105,51 @@ describe("worker screenshot capture policy", () => {
     assert.deepEqual(screenshot, expected);
     assertProofsBracketReads(events);
     assert.deepEqual(observerLeft, { watch: false, masks: 0 });
+  });
+});
+
+it.each([true, false])("authenticates People captures and masks the employee header, full page = %s", async fullPage => {
+  await fixtures.withTempRuntime(async ({ config }) => {
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    const page = await context.newPage();
+    const origin = new URL(config.urls.newKronos.prod.entry).origin;
+    await context.route("**/*", route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      const body = url.pathname === "/wfd/home" ? searchForPeople(fullPage, 1) : peopleEditor("10000001", false);
+      return route.fulfill({ contentType: "text/html", body });
+    });
+    await context.addCookies([{ url: origin, name: "kronosAuthToken", value: "fixture" }]);
+    const harness = { ...fixtures.fakeLauncher(), launcher: {
+      launch: async (input: { profileDirectory: string }) => {
+        mkdirSync(input.profileDirectory, { recursive: true, mode: 0o700 });
+        return context;
+      },
+    } };
+    const resource = await fixtures.factoryFor(config, harness, BROWSER_SYSTEM_BINDINGS).open({
+      workerId: WORKER_ID, workflowId: WorkflowIdSchema.parse("kronos-pay-rule"), system: "new-kronos", instance: "prod",
+      configFingerprint: FingerprintSchema.parse("ab".repeat(32)), acceptDownloads: false, exclusive: false,
+      signal: new AbortController().signal, duoCeremony: await fixtureDuoCeremonyGate("new-kronos", WORKER_ID, CLOCK),
+    });
+    try {
+      resource.beginDiagnostics?.();
+      await page.goto(origin + "/wfd/home");
+      const driver = NewKronosTimecardDriverSchema.parse(resource.driver);
+      await driver.readPayRules(PayRuleTargetSchema.parse({
+        emplId: "10000001", currentPayRule: "SX-8-CT-30", newPayRule: "SX-8-OT-30", effectiveDate: "2026-07-01",
+      }));
+      const editor = fullPage ? page : page.frameLocator("iframe");
+      const box = await editor.locator(".empName").boundingBox();
+      assert.ok(box);
+      const capture = await resource.screenshot?.();
+      assert.ok(capture?.state === "available");
+      assert.deepEqual(pixel(readCapturePng(capture), Math.round(box.x + 4), Math.round(box.y + 4)), [255, 0, 255]);
+      assert.ok(capture.diagnosticAttachments?.length);
+      for (const attachment of capture.diagnosticAttachments) {
+        assert.doesNotMatch(new TextDecoder().decode(attachment.bytes), /Example, Alex|10000001/u);
+      }
+    } finally {
+      await resource.close({ reason: "worker-stop" });
+    }
   });
 });

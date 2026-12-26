@@ -12,7 +12,7 @@ export function searchForPeople(fullPage: boolean, selectedCount: number) {
           <input type="checkbox" aria-label="Select Item" onchange="goToDropdownButton.disabled=false; selected.textContent='Selected [${selectedCount}]'">
         </div>
         <button disabled id="goToDropdownButton" onclick="people.hidden = false">Go To</button>
-        <button hidden role="option" id="people" onclick="${fullPage ? "location.assign('/managePeople')" : "editor.src='/managePeople'"}">People</button>
+        <button hidden role="option" id="people" onclick="${fullPage ? "location.assign('/wfd/managePeople')" : "editor.src='/managePeople'"}">People</button>
       </div>
       <button onclick="panel.hidden=true">Employee Search Close</button>
     </div>
@@ -43,8 +43,20 @@ function payRuleEditorControls(lookupMode?: "pointer-blocked" | "duplicate-ok" |
     </div>`;
 }
 
+function hydrateJulyRow() {
+  return `document.querySelector(".panel-heading").addEventListener("click", () => {
+        setTimeout(() => {
+          code.textContent = "SX-8-OT-30";
+          dateCell.textContent = "7/1/2026";
+          payRuleGrid.setAttribute("aria-busy", "false");
+        }, 350);
+      });`;
+}
+
 export function peopleEditor(emplId: string, addRow: boolean, options: {
   originalDate?: string; changedDate?: string; earlierDate?: string; savedOriginalDate?: string;
+  assignmentEnd?: string;
+  hydrating?: boolean;
   lookupMode?: Parameters<typeof payRuleEditorControls>[0];
 } = {}) {
   const { originalDate = "7/1/2025", changedDate, earlierDate, savedOriginalDate } = options;
@@ -53,8 +65,10 @@ export function peopleEditor(emplId: string, addRow: boolean, options: {
     <style>[role=gridcell] { display: inline-block; width: 96px; min-height: 24px; border: 1px solid; }</style>
     <div class="empName" title="Example, Alex ${emplId}">Example, Alex</div>
     <input aria-label="Unrelated field">
+    <input aria-label="Assignment Start Date" value="1/1/2024">
+    <input aria-label="Assignment End Date" value="${options.assignmentEnd ?? "12/31/2026"}">
     <button class="panel-heading" data-target="#TimekeeperPanelPlugin" onclick="payRuleGrid.hidden=false">Timekeeper</button>
-    <div hidden id="payRuleGrid" aria-rowcount="${editorIndex + 1}">
+    <div hidden id="payRuleGrid" aria-busy="${options.hydrating === true}" aria-rowcount="${editorIndex + 1}">
       <span role="columnheader"></span><span role="columnheader"></span>
       <span class="renderer-grid-header" role="columnheader">Pay Rule</span><span role="columnheader">Effective Date</span>
       <div id="row0payRuleGrid"><div role="gridcell"></div><div role="gridcell"></div>
@@ -76,6 +90,7 @@ export function peopleEditor(emplId: string, addRow: boolean, options: {
     </div>
     <script>
       ${changedDate === undefined ? "" : `accept.addEventListener("click", () => { originalDate.textContent = ${JSON.stringify(changedDate)}; });`}
+      ${options.hydrating ? hydrateJulyRow() : ""}
       if(sessionStorage.saves) {
         ${savedOriginalDate === undefined ? "" : `originalDate.textContent = ${JSON.stringify(savedOriginalDate)};`}
         code.style.display='inline-block';

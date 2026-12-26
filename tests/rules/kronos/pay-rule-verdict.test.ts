@@ -10,7 +10,7 @@ const election = PayRuleTargetSchema.parse({ emplId: "10000001", currentPayRule:
 const previous = { code: election.currentPayRule, effectiveDate: "2025-07-01" };
 const target = { ...election, historyDigest: payRuleHistoryDigest(election, [previous]) };
 const saved = { code: target.newPayRule, effectiveDate: target.effectiveDate };
-const read = { emplId: target.emplId, observedAt: "2026-08-03T18:00:00.000Z", rows: [previous] };
+const read = { assignment: { start: "2024-01-01", end: "2026-07-01" }, emplId: target.emplId, observedAt: "2026-08-03T18:00:00.000Z", rows: [previous] };
 
 describe("New Kronos pay rule proof", () => {
   it("binds absence to the employee and campaign when the current code agrees", () => {
@@ -28,6 +28,8 @@ describe("New Kronos pay rule proof", () => {
   });
 
   it.each([
+    { assignment: { start: "2024-01-01", end: "2026-06-30" } },
+    { assignment: { start: "2026-07-02", end: "2027-01-01" } },
     { emplId: "10000002", rows: [saved] },
     { rows: [{ ...previous, code: "SX-8-CT-60" }] },
     { rows: [{ ...previous, effectiveDate: target.effectiveDate }] },
@@ -83,6 +85,7 @@ describe("New Kronos pay rule proof", () => {
   });
 
   it("rejects empty or malformed reads", () => {
+    assert.throws(() => PayRuleReadSchema.parse({ ...read, assignment: undefined }));
     assert.throws(() => PayRuleReadSchema.parse({ ...read, rows: [] }));
     assert.throws(() => PayRuleReadSchema.parse({ ...read, rows: [{ code: "", effectiveDate: "2026-07-01" }] }));
     assert.throws(() => PayRuleReadSchema.parse({ ...read, rows: [{ code: "SX-8-OT-30", effectiveDate: "2026-06-31" }] }));

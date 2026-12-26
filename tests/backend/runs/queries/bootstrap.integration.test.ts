@@ -109,7 +109,6 @@ describe("bootstrap start-surface block", () => {
         onboarding: { "crm-data": ["crm"], "ucpath-search": ["ucpath"], "i9-search": [], "hire-review": ["ucpath"], "reference-check": [],
           "i9-creation": ["i9"], "ucpath-hire": ["ucpath"], "master-results": [] },
         "emergency-contact": { "read-document": [], members: [] },
-        "emergency-contact-member": { "contact-plan": ["ucpath"], "reference-check": [], "contact-preview": ["ucpath"] },
         "i9-check-start": { documents: [], "roster-reference": [], retention: [], publication: [] },
         "oath-upload": { "read-document": [], members: [], inquiry: ["servicenow"] },
         "oath-signature": { "crm-witness": ["crm"], employment: ["ucpath"], "reference-check": [], "signature-save": ["ucpath"] },
@@ -119,6 +118,8 @@ describe("bootstrap start-surface block", () => {
         "kronos-pay-rule": { election: [], update: ["new-kronos"] },
         "ucpath-check": { "job-row": ["ucpath"], transaction: ["ucpath"], "emergency-contacts": ["ucpath"] },
       };
+      expect(served.has("emergency-contact-member")).toBe(false);
+      expect(Object.keys(systemsByStep).sort()).toEqual([...served.keys()].sort());
       for (const descriptor of DESCRIPTORS) {
         expect(served.get(String(descriptor.id)), String(descriptor.id)).toEqual({
           ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),

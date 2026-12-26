@@ -37,7 +37,7 @@ async function fixture(options: Parameters<typeof peopleEditor>[2] & {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
     if (url.pathname === "/wfd/home") return route.fulfill({ contentType: "text/html", body: searchForPeople(options.fullPage ?? false, options.selected ?? 1) });
-    if (url.pathname !== "/managePeople") return route.abort();
+    if (url.pathname !== (options.fullPage ? "/wfd/managePeople" : "/managePeople")) return route.abort();
     visits++;
     return route.fulfill({ contentType: "text/html", body: peopleEditor(
       options.employee ?? target.emplId, options.addRow ?? false, options,
@@ -75,6 +75,44 @@ describe("People editor through the New Kronos driver", () => {
     assert.equal(f.visits(), 3);
     assert.equal(await f.saves(), 1);
     await assert.rejects(f.driver.stagePayRule(target), /changed before staging/u);
+  });
+
+  it("refuses a top-level People location outside the authenticated app", async () => {
+    const f = await fixture({ fullPage: true });
+    await f.page.evaluate(() => history.replaceState(null, "", "/managePeople"));
+    await assert.rejects(f.driver.readPayRules(target), /authenticated Kronos application/u);
+    assert.equal(f.visits(), 0);
+    assert.equal(await f.saves(), 0);
+  });
+
+  it.each(["6/30/2026", ""])("refuses an ended or unproved assignment (%s) before editing", async assignmentEnd => {
+    const f = await fixture({ fullPage: true, assignmentEnd });
+    await assert.rejects(f.driver.stagePayRule(target), /assignment|changed before staging/iu);
+    assert.equal(await f.page.locator("#lookup").getAttribute("data-confirmations"), "0");
+    assert.equal(await f.saves(), 0);
+  });
+
+  it("waits for the existing July row before deciding whether a change is needed", async () => {
+    const f = await fixture({ fullPage: true, hydrating: true });
+    assert.equal(payRuleVerdict(target, await f.driver.readPayRules(target)).state, "present");
+    await assert.rejects(f.driver.stagePayRule(target), /changed before staging/u);
+    assert.equal(await f.saves(), 0);
+  });
+
+  it.each(["assignment", "busy", "before Save"])("blocks %s drift before the Save click", async change => {
+    const f = await fixture({ fullPage: true });
+    await f.driver.stagePayRule(target);
+    await f.page.evaluate(kind => {
+      const end = document.querySelector<HTMLInputElement>('[aria-label="Assignment End Date"]');
+      if (!end) throw new Error("Missing assignment");
+      if (kind === "before Save") end.value = "6/30/2026";
+      window.addEventListener("pointerdown", () => {
+        if (kind === "busy") document.querySelector("#payRuleGrid")?.setAttribute("aria-busy", "true");
+        else end.value = "6/30/2026";
+      }, { once: true });
+    }, change);
+    await assert.rejects(f.driver.savePayRule(target, capability()), /assignment|dispatch was not observed/iu);
+    assert.equal(await f.saves(), 0);
   });
 
   it("stages and saves with several earlier dated assignments", async () => {
