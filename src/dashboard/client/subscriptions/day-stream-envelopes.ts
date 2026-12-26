@@ -119,7 +119,7 @@ function applySnapshot(session: DaySession, envelope: EnvelopeOf<"snapshot">): v
 }
 
 function restart(session: DaySession, keep?: true): void {
-  clearHeld(session);
+  clearHeld(session, keep);
   enterWaiting(session, false, keep);
 }
 

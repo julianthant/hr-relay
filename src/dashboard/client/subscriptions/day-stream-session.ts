@@ -116,8 +116,8 @@ function currentStream(session: DaySession, identity: number, stream: StreamHand
     && phase.stream === stream;
 }
 
-export function clearHeld(session: DaySession): void {
-  session.deps.rows?.reset();
+export function clearHeld(session: DaySession, keepLogs?: true): void {
+  session.deps.rows?.reset(keepLogs);
   session.baseline = session.baseline.authority === undefined ? {} : { authority: session.baseline.authority };
 }
 

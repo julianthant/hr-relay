@@ -23,16 +23,14 @@ export interface RowStore {
   assistantChanges(): AssistantChanges | undefined;
   subscribe(listener: () => void): () => void;
 }
-
 export interface RowStoreWriter extends RowStore {
   apply(rows: readonly StreamRow[], rowRevision?: (runId: string) => number | undefined): void;
   applyRunNotes(update: RunNotesEnvelope): void;
   applyNotification(row: NotificationWire): void;
-  reset(): void;
+  reset(keepLogs?: true): void;
   reopened(): void;
   open(runId: string | undefined): void;
 }
-
 const FINAL_REFUSALS: ReadonlySet<string> = new Set(["LOGS_IDENTITY_REFUSED", "TARGET_NOT_FOUND"]);
 type AvailablePanel = Extract<RunPanel, { state: "available" }>;
 type RowRevision = ((runId: string) => number | undefined) | undefined;
@@ -44,6 +42,7 @@ interface RowStoreState extends PanelNotes {
   openRun: string | undefined;
   panelBase: RunPanel | undefined;
   unchecked: AvailablePanel | undefined;
+  recoverableRun?: string | undefined;
   status: HeldNotificationStatus | undefined;
   inbox: { actorId: string; list: HeldNotificationList } | undefined;
   settings: HeldSettings | undefined;
@@ -69,6 +68,7 @@ function applyPanelRow(state: RowStoreState, row: Extract<StreamRow, { model: "r
   if (row.value.state === "available" && revision !== undefined && row.value.detail.rowRevision < revision) state.behind.add(row.value);
   if (row.value.state === "available") state.refusedRuns.delete(row.key);
   else if (state.panelBase?.state === "refused") state.refusedRuns.add(row.key);
+  state.recoverableRun = undefined;
   state.panelBase = row.value;
   const panel = withCommittedNotes(state, row.value);
   state.panels.set(row.key, panel);
@@ -108,6 +108,7 @@ function applyRunNotes(state: RowStoreState, { runId, notes }: RunNotesEnvelope)
   const current = state.panels.get(runId);
   const panel = appendNotes(state, state.panelBase, current, notes);
   if (panel === undefined || panel === current) return;
+  if (!state.unconfirmedRuns.has(runId)) state.recoverableRun = runId;
   state.panels.set(runId, panel);
   awaitCheck(state, runId, panel);
   notify(state);
@@ -122,11 +123,12 @@ function applyNotification(state: RowStoreState, row: NotificationWire): void {
   notify(state);
 }
 
-function resetRows(state: RowStoreState): void {
+function resetRows(state: RowStoreState, keepLogs?: true): void {
   if (state.panels.size === 0 && state.committedNotes.size === 0 && state.status === undefined && state.inbox === undefined && state.settings === undefined && state.assistant === undefined) return;
+  if (keepLogs && state.recoverableRun !== undefined) state.unconfirmedRuns.delete(state.recoverableRun);
   state.panels.clear();
   state.committedNotes.clear();
-  Object.assign(state, { panelBase: undefined, unchecked: undefined, status: undefined, inbox: undefined, settings: undefined, assistant: undefined });
+  Object.assign(state, { panelBase: undefined, unchecked: undefined, recoverableRun: undefined, status: undefined, inbox: undefined, settings: undefined, assistant: undefined });
   notify(state);
 }
 
@@ -142,7 +144,7 @@ function markReopened(state: RowStoreState): void {
 function openRun(state: RowStoreState, runId: string | undefined): void {
   if (runId !== state.openRun) {
     state.committedNotes.clear();
-    Object.assign(state, { panelBase: undefined, unchecked: undefined });
+    Object.assign(state, { panelBase: undefined, unchecked: undefined, recoverableRun: undefined });
   }
   state.openRun = runId;
   const stale = [...state.panels.keys()].filter(key => key !== runId);
@@ -173,14 +175,13 @@ export function createRowStore(unconfirmedRuns = new Set<string>(), refusedRuns 
     apply: (rows, rowRevision) => applyRows(state, rows, rowRevision),
     applyRunNotes: update => applyRunNotes(state, update),
     applyNotification: row => applyNotification(state, row),
-    reset: () => resetRows(state),
+    reset: keepLogs => resetRows(state, keepLogs),
     reopened: () => markReopened(state),
     open: (runId) => openRun(state, runId),
   };
 }
 
 export const SETTINGS_ROW_WAIT_MS = 10_000;
-
 export function settingsRowAt(rows: RowStore | undefined, revision: number,
   stopped: () => boolean = () => false, recheck?: Set<() => void>): Promise<EditableSettingsWire> {
   return new Promise((resolve, reject) => {
