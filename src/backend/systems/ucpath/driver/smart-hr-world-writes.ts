@@ -88,7 +88,7 @@ export function worldCommit(world: UcpathSmartHrFakeWorld, half: string):
           displayedName: world.displayedName,
         }];
         world.employmentRecords.push({
-          transactionId: world.nextTransactionId, emplRecord: staged.emplRecord, positionNumber: staged.positionNumber,
+          transactionId: world.nextTransactionId, emplRecord: staged.emplRecord, positionNumber: world.effectivePosition,
           comments: staged.initiatorComments, initiatorComments: staged.initiatorComments,
         });
       }

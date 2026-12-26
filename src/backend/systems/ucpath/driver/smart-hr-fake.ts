@@ -223,6 +223,7 @@ export interface UcpathSmartHrFakeWorld {
   displayedName: string;
 
   displayedNameAfterStage?: string;
+  effectivePosition: string;
 
   rows: UcpathTransactionRow[];
   employmentRecords: UcpathTerminationEmploymentRecordObservation[];
@@ -264,6 +265,7 @@ export function createUcpathSmartHrFakeWorld(input: Readonly<{
     rows: input.rows === undefined ? [] : [...input.rows],
     employmentRecords: input.employmentRecords === undefined ? [] : [...input.employmentRecords],
     employmentRecordsReadable: true,
+    effectivePosition: "40012345",
     events: [],
     commitPerformed: true,
     nextTransactionId: input.nextTransactionId === undefined

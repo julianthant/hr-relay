@@ -31,7 +31,15 @@ export function createSeparationsSessionDrivers(clock: Clock, documentEid: strin
     ucpathDriver() {
       const person = createDeterministicUcpathPersonOrgDriver(FINALIZATION_NAME_SEARCH_OUTPUT, FINALIZATION_JOB_SUMMARY_READ);
       const filing = createDeterministicUcpathSmartHrWorldDriver(ucpath, () => clock.now());
-      return { ...person, scanTerminationTransactions: filing.scanTerminationTransactions, stageTermination: filing.stageTermination,
+      return { ...person,
+        async readJobSummary(input: Parameters<typeof person.readJobSummary>[0]) {
+          const read = await person.readJobSummary(input);
+          if (input.asOf === "2026-06-20" && read.state === "read") {
+            for (const job of read.summary.jobRows) job.positionNumber = { state: "present", value: ucpath.effectivePosition };
+          }
+          return read;
+        },
+        scanTerminationTransactions: filing.scanTerminationTransactions, stageTermination: filing.stageTermination,
         stagePendingTerminationSweep: filing.stagePendingTerminationSweep,
         commit: (id: never, capability: never) => filing.commit(id, capability),
         goto: (next: never) => personScreens.includes(next) ? person.goto(next) : filing.goto(next),

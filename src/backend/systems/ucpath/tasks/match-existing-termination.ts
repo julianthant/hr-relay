@@ -1,10 +1,18 @@
 import { defineTask } from "../../../../workflow-kit/task.js";
 import { UcpathMatchExistingTermination } from "../../../../models/systems/ucpath/match-existing-termination.js";
+import { LocalDateSchema } from "../../../../rules/identity/ids.js";
+import type { UcpathJobSummaryRead } from "../../../../models/ui/ucpath-job-summary.js";
 import { directIdentifierDisplay } from "../../../../rules/redaction/redaction.js";
-import { holdsTerminationFiling } from "../../../../models/ui/ucpath-smart-hr-termination.js";
+import { holdsTerminationFiling, type UcpathTerminationTarget } from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import { ucpathDriver } from "../driver-declaration.js";
 import { firstDisagreeingName, ucpathTerminationVerdict } from "../termination-verdict.js";
 
+function matchesPosition(read: UcpathJobSummaryRead, target: UcpathTerminationTarget) {
+  if (read.state !== "read" || read.summary.emplId !== target.emplId) return false;
+  const rows = read.summary.jobRows.filter(row => row.emplRecord === target.emplRecord);
+  const position = rows[0]?.positionNumber;
+  return rows.length === 1 && position?.state === "present" && position.value === target.positionNumber;
+}
 
 export const matchExistingTerminationTask = defineTask(ucpathDriver, UcpathMatchExistingTermination, {
   sessions: [{ system: "ucpath", access: "read", session: "reuse-worker" }],
@@ -22,8 +30,20 @@ export const matchExistingTerminationTask = defineTask(ucpathDriver, UcpathMatch
     }
     const hold = scan.state === "read" && scan.rows.some(holdsTerminationFiling)
       ? "PENDING_TERMINATIONS" : input.positionNumber === undefined ? "TERMINATION_POSITION_UNPROVEN" : undefined;
-    const verdict = hold === undefined ? ucpathTerminationVerdict(input, scan)
+    let verdict = hold === undefined ? ucpathTerminationVerdict(input, scan)
       : { state: "unknown" as const, reason: hold, observedAt: scan.observedAt };
+    if (verdict.state === "absent") {
+      const [month, day, year] = input.effectiveDate.split("/");
+      const asOf = LocalDateSchema.parse(`${year}-${month}-${day}`);
+      const refused = { state: "unknown" as const, reason: "TERMINATION_POSITION_UNPROVEN", observedAt: scan.observedAt };
+      try {
+        const read = await ctx.driver.readJobSummary({ emplId: input.emplId, asOf });
+        if (!matchesPosition(read, input)) verdict = refused;
+      } catch (error) {
+        if (ctx.signal.aborted) throw error;
+        verdict = refused;
+      }
+    }
     ctx.recordData([
       { direction: "read", field: "state", value: verdict.state },
       { direction: "read", field: "emplId", value: input.emplId },
