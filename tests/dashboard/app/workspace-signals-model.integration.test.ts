@@ -34,6 +34,8 @@ it("opens one profile and preflight read in Strict Mode and sends a hidden searc
   const search = await relay.waitFor(() => document.querySelector<HTMLButtonElement>('button[aria-label="Search"]'), "Search");
   assert.equal(count("/api/v1/profile/state"), 1);
   assert.equal(count("/api/v1/preflight"), 1);
+  assert.equal(count("/api/v1/assistant/model-preference"), 1);
+  assert.equal(count("/api/v1/application-lifecycle"), 1);
   assert.equal(count("/api/v1/search"), 0);
 
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
