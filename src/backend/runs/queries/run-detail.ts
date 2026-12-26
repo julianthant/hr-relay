@@ -16,7 +16,7 @@ import { requireCanonicalRun } from "./run-read.js";
 import { requestRunRead } from "./run-detail/read-lane.js";
 import { readDetailTimeline, projectDetailEvents } from "./run-detail-events.js";
 import { runLevelDecision, detailHeader, detailTimeline, detailOutcome, detailContext, detailCancellation } from "./run-detail-content.js";
-import { needsPageProof, readPanel, readPanels } from "./run-detail-reads.js";
+import { childRetryAction, completeDetailBody, readPanel, readPanels } from "./run-detail-reads.js";
 
 export { readRunAttemptHistoryBody } from "./run-detail/read-lane.js";
 export { availableSections } from "./run-detail/availability.js";
@@ -64,10 +64,7 @@ function reviewControls(facts: DetailFacts) {
     offeredOcrReview(canonical.database.authority, canonical.reader, authority, id => canonical.descriptors.resolve(id)));
   const reviewAvailable = review !== undefined;
   const { filingAttempts, retryAvailable } = childRunControls(descriptorView === undefined ? undefined : canonical, authority);
-  const childRetry = retryAvailable ? {
-    key: "retry-child", label: "Retry", kind: "command", command: "retry", expectedVersion: authority.version,
-    intent: "neutral", icon: "retry", placement: ["banner"],
-  } : undefined;
+  const childRetry = retryAvailable ? childRetryAction(authority.version) : undefined;
   const surface = deps.projection.queueSurface(runId);
   const admission = deps.projection.admission(authority);
   const decision = runLevelDecision({ status, childRetryKey: filingAttempts === undefined ? childRetry?.key : undefined, paused: surface?.pauseControl?.state === "paused",
@@ -125,14 +122,15 @@ export function buildRunDetail(
 
 export async function readRunDetailBody(deps: RunDetailQueryDeps, runId: string, signal?: AbortSignal, tab?: string): Promise<string> {
   const captures = await readRunCaptureAvailability(deps, runId, signal);
-  return (needsPageProof(deps, runId) ? undefined : await requestRunRead(deps, { kind: "detail", runId, captures }, signal, tab))
-    ?? JSON.stringify(buildRunDetail(deps, runId, captures));
+  const body = await requestRunRead(deps, { kind: "detail", runId, captures }, signal, tab);
+  signal?.throwIfAborted();
+  return body === undefined ? JSON.stringify(buildRunDetail(deps, runId, captures)) : completeDetailBody(deps, runId, body);
 }
 
 export { readRunLogSearchBody, readRunSectionBody, readCommittedRunNotes } from "./run-detail-reads.js";
 
 export function readRunPanels(deps: RunDetailQueryDeps, ids: readonly string[], signal: AbortSignal, tab?: string) {
-  return readPanels(buildRunDetail, deps, ids, { signal, tab });
+  return readPanels(deps, ids, { signal, tab });
 }
 
 export function readRunPanel(deps: RunDetailQueryDeps, runId: string, signal: AbortSignal) {
