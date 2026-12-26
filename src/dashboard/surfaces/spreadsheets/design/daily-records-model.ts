@@ -50,7 +50,8 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   };
   const retained = metadata && metadata.month === query.month && (searching || metadata.selectionDigest === query.selectionDigest)
     && sameDailyRecordsSelection(metadata.selection, query);
-  const presentation = valid && retained && !snapshot.value ? { ...snapshot, value: metadata } : snapshot;
+  const shown = valid && retained && snapshot.loading && !snapshot.retrying && !snapshot.value ? { ...snapshot, value: metadata } : snapshot;
+  const presentation: Snapshot = shown.loading && shown.value?.rows.length === 0 ? { loading: true } : shown;
   const retry = () => {
     if (query.selectionDigest !== undefined) change({});
     else store.read();
