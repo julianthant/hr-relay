@@ -168,6 +168,7 @@ describe("child-only OCR document graph", () => {
     const modules = [ocrModule, ocrPageModule, ocrSourcePagesModule, ocrPageReadingModule];
     assert.deepEqual(modules.map(module => String(module.descriptor.id)), ["ocr", "ocr-page", "ocr-source-pages", "ocr-page-reading"]);
     assert.deepEqual(auditWorkflowModuleRoles(modules), []);
+    assert.equal(ocrModule.descriptor.presentation?.hideSubject, true);
     assert.equal(children.join, "all-settled");
     assert.equal(children.policy.cascadeCancel, "cascade");
     assert.equal(lookup.join, "all-settled");
