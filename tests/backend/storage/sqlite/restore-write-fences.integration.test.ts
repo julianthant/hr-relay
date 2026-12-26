@@ -1,5 +1,6 @@
 import { readFenceTree, trackFenceRows } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
 import assert from "node:assert/strict";
+import { hash } from "node:crypto";
 import { readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -514,6 +515,21 @@ it("reads final keys after a savepoint rollback inside a committed write", () =>
   assert.equal(next.digest, readFenceTree(db).digest);
 });
 
+function fullTreeDigest(db: DatabaseSync, tables: ReturnType<typeof readFenceTree>["tables"]) {
+  const sha = (input: string) => hash("sha256", input);
+  const leaves = tables.flatMap(({ name, key }) => db.prepare(`SELECT * FROM ${name}`).all().map(row => {
+    const path = sha(JSON.stringify([name, row[key]]));
+    return { path, digest: sha("row:" + path + canonicalJsonStringify(row)) };
+  }));
+  function digest(rows: typeof leaves, depth: number): string {
+    if (rows.length === 1) return rows[0].digest;
+    const groups = Map.groupBy(rows, row => row.path.charAt(depth));
+    const children = [...groups.keys()].sort().map(key => digest(groups.get(key)!, depth + 1));
+    return children.length === 1 ? children[0] : sha("branch:" + children.join(""));
+  }
+  return sha("restore-fences:v2:" + JSON.stringify(tables.map(table => table.name)) + digest(leaves, 0));
+}
+
 it("drops an oversized tree without dropping any protected rows", () => {
   using db = authority();
   retainEvidence(db);
@@ -521,6 +537,7 @@ it("drops an oversized tree without dropping any protected rows", () => {
     INSERT INTO run_batches SELECT CAST(i AS TEXT),'{}' FROM n`);
   const prior = readFenceTree(db);
   assert.equal(prior.root, undefined);
+  assert.equal(prior.digest, fullTreeDigest(db, prior.tables));
   const finish = trackFenceRows(db, prior);
   db.exec("UPDATE run_batches SET payload_json='changed' WHERE id='8192'");
   const { rows, source } = countedRows(db);
@@ -533,4 +550,10 @@ it("drops an oversized tree without dropping any protected rows", () => {
   const small = shrink();
   assert.ok(small.root);
   assert.equal(small.digest, readFenceTree(db).digest);
+  const grow = trackFenceRows(db, small);
+  db.exec(`WITH RECURSIVE n(i) AS (VALUES(8001) UNION ALL SELECT i+1 FROM n WHERE i<8192)
+    INSERT INTO run_batches SELECT CAST(i AS TEXT),'{}' FROM n`);
+  const restored = grow();
+  assert.equal(restored.root, undefined);
+  assert.equal(restored.digest, prior.digest);
 });
