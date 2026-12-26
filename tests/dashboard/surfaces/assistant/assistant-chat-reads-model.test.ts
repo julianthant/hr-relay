@@ -129,12 +129,32 @@ it('holds a change that arrives while the window is hidden and reads it once on 
   expect(chat.read).toHaveBeenCalledTimes(1);
 });
 
+it('defers a failed idle chat read until the panel opens', async () => {
+  const chat = world();
+  chat.read.mockRejectedValueOnce(new Error('offline'));
+  chat.open(false);
+  chat.row(1);
+  await pass(0);
+  expect(vi.getTimerCount()).toBe(0);
+  show('hidden');
+  show('visible');
+  await pass(4000);
+  expect(chat.read).toHaveBeenCalledTimes(1);
+  stop?.();
+  chat.open(true);
+  await pass(0);
+  expect(chat.read).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it('tries a failed read of a change again until it succeeds', async () => {
   const chat = world();
   chat.read.mockRejectedValueOnce(new Error('offline'));
   chat.open(false);
   chat.row(1);
+  chat.queue(waiting);
   await pass(2000);
+  chat.queue(idle);
   expect(chat.read).toHaveBeenCalledTimes(2);
   expect(vi.getTimerCount()).toBe(0);
 });

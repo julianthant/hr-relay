@@ -281,6 +281,21 @@ it("hands log rows only to the log files, which assign their cursors and prune t
         assert.equal(rows.mock.results.flatMap(result => result.type === "return" ? result.value : []).length, 2);
         assert.deepEqual(reader.searchStepNotes("%"), []);
         assert.throws(() => reader.searchStepNotes("a".repeat(257)));
+        published.length = 0;
+        const append = (message: string) => note.emitNote({
+          workflow: "person-lookup", address: { workerId: "person-lookup-worker-1", spanPath: "worker" }, level: "step", message,
+        });
+        assert.throws(() => append(""), /message/u);
+        append("50%");
+        append("step_name");
+        append("prefix\0QZ");
+        logs.apply(published);
+        using raw = new DatabaseSync(join(stateRoot, "timeline.db"));
+        const empty = raw.prepare("UPDATE timeline_events SET payload_json=json_set(payload_json,'$.payload.note.message','') WHERE cursor=5");
+        assert.equal(empty.run().changes, 1);
+        assert.deepEqual(reader.searchStepNotes("%").map(row => row.cursor), [7]);
+        assert.deepEqual(reader.searchStepNotes("_").map(row => row.cursor), [8]);
+        assert.deepEqual(reader.searchStepNotes("qz").map(row => row.cursor), [9]);
       } finally { reader.close(); }
       published.length = 0;
       repository.pruneLogs({ timelineBefore: "2099-01-01", debugBefore: "2099-01-01" });

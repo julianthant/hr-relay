@@ -1,5 +1,5 @@
 import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { createHmac, randomUUID } from "node:crypto";
 import { canonicalJsonStringify } from "../../../../../src/rules/validation/canonical-json.js";
 import { requireStoreWitness, storeOwner } from "../../../../../src/backend/storage/admission/stopped-store-witness.js";
@@ -160,7 +160,11 @@ function interruptHealthWorker(fault: string) {
     const fault = ${JSON.stringify(fault)};
     fs.unlinkSync = path => {
       if (path.includes("stopped-store-") && path.endsWith(".lock") && fault !== "reply") {
-        if (fault === "free") unlink(path);
+        if (["free", "prepared", "repeated", "pending-free", "unenrolled"].includes(fault)) unlink(path);
+        if (fault === "replacement") {
+          fs.writeFileSync(path + ".next", JSON.stringify({ nonce: "${randomUUID()}" }), { mode: 0o600 });
+          fs.renameSync(path + ".next", path);
+        }
         if (fault === "foreign") fs.writeFileSync(path, JSON.stringify({ nonce: "${randomUUID()}" }));
         process.exit(1);
       }
@@ -176,11 +180,11 @@ function interruptHealthWorker(fault: string) {
   return vi.spyOn(backendEntry, "workerExecArgv").mockReturnValue([...argv, "--import", `data:text/javascript,${encodeURIComponent(preload)}`]);
 }
 
-it.each(["free", "owned", "prepared", "repeated"])("allows one health restart after a proved admission exit with %s", async fault => {
+it.each(["free", "prepared", "repeated"])("allows one health restart after a proved admission exit with %s", async fault => {
   await checkHealthExit(fault);
 });
 
-it.each(["foreign", "pending", "closure", "reply"])("preserves health refusal after a helper exit with %s", async fault => {
+it.each(["owned", "replacement", "foreign", "pending", "pending-free", "missing", "unenrolled", "closure", "reply"])("preserves health refusal after a helper exit with %s", async fault => {
   await checkHealthExit(fault);
 });
 
@@ -192,6 +196,7 @@ async function checkHealthExit(fault: string) {
   const lock = join(store.control, `stopped-store-${current.profileId}.lock`);
   const pin = join(store.control, `stopped-store-${current.profileId}.pin`);
   const original = readFileSync(pin);
+  const removed: string[] = [];
   const controller = new AbortController();
   const observe = notificationHealth.createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox,
     signal: controller.signal, read: async () => ({ freeBytes: fault === "reply" ? 2 ** 31 : 0, walBytes: 0, failedBackups: [], leaseExpired: false }) });
@@ -218,19 +223,28 @@ async function checkHealthExit(fault: string) {
     expect(write).toHaveBeenCalledOnce();
     expect(f.inbox.list("local-operator")).toEqual([]);
     expect(f.db.authority.notificationHealth.get("disk-space")).toBeUndefined();
-    if (fault === "pending") {
+    if (fault === "pending" || fault === "pending-free") {
       const key = readFileSync(join(store.stateRoot, "machine", "authority-seal-key"));
       const value = { current, pending: { ...current, publication: randomUUID() } };
       const mac = createHmac("sha256", key).update("relay:stopped-store:pin:v1\0").update(canonicalJsonStringify(value)).digest("hex");
       writeFileSync(pin, canonicalJsonStringify({ value, mac }));
     }
+    if (fault === "missing" || fault === "unenrolled") {
+      const image = join(store.stateRoot, "machine", `stopped-store-${current.profileId}.json`);
+      for (const path of [pin, image, join(store.control, `stopped-store-${current.profileId}.enrolled`)]) {
+        renameSync(path, path + ".held");
+        removed.push(path);
+      }
+    }
     if (fault !== "repeated") loader.mockRestore();
-    if (["foreign", "pending", "closure", "repeated"].includes(fault)) {
-      const before = readFileSync(lock);
+    if (fault !== "free" && fault !== "prepared") {
+      const before = ["pending-free", "unenrolled", "repeated"].includes(fault) ? undefined : readFileSync(lock);
       await expect(observe()).rejects.toThrow("authority-source-closure-unproved");
       await expect(observe()).rejects.toThrow("authority-source-closure-unproved");
       expect(write).toHaveBeenCalledTimes(fault === "repeated" ? 2 : 1);
-      if (fault !== "repeated") expect(readFileSync(lock)).toEqual(before);
+      if (before) expect(readFileSync(lock)).toEqual(before);
+      else expect(existsSync(lock)).toBe(false);
+      expect(hasUnprovedSourceClosure(failure)).toBe(fault !== "repeated");
       controller.abort();
       await expect(observe()).rejects.toThrow("authority-source-closure-unproved");
       return;
@@ -246,7 +260,8 @@ async function checkHealthExit(fault: string) {
   } finally {
     controller.abort();
     if (existsSync(lock)) unlinkSync(lock);
-    if (fault === "pending") writeFileSync(pin, original);
+    for (const path of removed) renameSync(path + ".held", path);
+    if (fault === "pending" || fault === "pending-free") writeFileSync(pin, original);
     await f.close();
   }
 }
