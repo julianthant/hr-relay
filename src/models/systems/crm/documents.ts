@@ -26,6 +26,8 @@ export type CrmIdocsBytes = z.infer<typeof CrmIdocsBytesSchema>;
 export const CrmLocatedPersonSchema = z.strictObject({ subject: CrmDocumentSubjectSchema, identity: CrmDocumentIdentitySchema });
 export const CrmDocumentRecordsSchema = z.strictObject({ records: CrmLocatedPersonSchema.array().min(1) });
 export const CrmRetainedDocumentSchema = z.strictObject({ index: z.number().int().nonnegative(), fileName: NamedArtifactFileNameSchema, artifact: ArtifactRefSchema });
+export class CrmSessionLost extends Error {}
+
 export class CrmDownloadIssue extends Error {
   constructor(readonly problem: "identity" | "selection" | "pdf", message: string) {
     super(message);

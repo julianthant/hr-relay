@@ -2,7 +2,7 @@ import type { Frame } from "playwright";
 import { createCrmHireFixturePage } from "./crm-hire-page.js";
 
 export async function createCrmIdocsFixturePage(options: {
-  eid?: string; email?: string; frameUrls?: readonly string[]; body?: string; status?: number; redirect?: string; missingField?: string; countText?: string;
+  eid?: string; email?: string; frameUrls?: readonly string[]; body?: string; secondBody?: string; status?: number; redirect?: string; missingField?: string; countText?: string;
 } = {}) {
   const eid = options.eid === undefined ? "10000001" : options.eid, email = options.email === undefined ? "fixture@example.test" : options.email;
   const { page, navigations } = createCrmHireFixturePage(() => ({ html: `<table><tbody>${[
@@ -17,9 +17,9 @@ export async function createCrmIdocsFixturePage(options: {
     async waitForEvent() { throw new Error("fixture viewer missing"); },
     context: () => ({ request: { async get(url: string, config: { maxRedirects: number }) {
       const record = { url, maxRedirects: config.maxRedirects, disposed: false }; requests.push(record);
-      return { ok: () => options.status === undefined || options.status >= 200 && options.status < 300,
+      return { status: () => options.status ?? 200, ok: () => options.status === undefined || options.status >= 200 && options.status < 300,
         url: () => options.redirect === undefined ? url : options.redirect,
-        body: async () => Buffer.from(options.body === undefined ? "%PDF-1.7 fixture document" : options.body),
+        body: async () => Buffer.from(requests.length === 2 && options.secondBody !== undefined ? options.secondBody : options.body ?? "%PDF-1.7 fixture document\nstartxref\n9\n%%EOF"),
         headers: () => ({ "content-type": "application/pdf" }), async dispose() { record.disposed = true; } };
     } } }),
   });

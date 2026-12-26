@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
+import { CrmSessionLost } from "../../../../../src/models/systems/crm/documents.js";
 import type { Frame } from "playwright";
 import { it } from "vitest";
 import { findCrmDocumentRecordOnPage, readCrmIdocsOnPage } from "../../../../../src/backend/systems/crm/driver/idocs-operation.js";
@@ -100,4 +101,20 @@ it("reads an explicit zero in the verified viewer URL without fetching a PDF", a
   assert.equal(result.totalDocuments, 0);
   assert.deepEqual(result.documents, []);
   assert.deepEqual(f.requests, []);
+});
+
+it.each([
+  ["partial response", { status: 206 }, 1],
+  ["truncated second file", { secondBody: "%PDF-1.7 incomplete" }, 2],
+] as const)("rejects a %s and disposes every response", async (_reason, options, requests) => {
+  const f = await createCrmIdocsFixturePage(options);
+  await assert.rejects(readCrmIdocsOnPage(() => {}, f.page, subject), /PDF/u);
+  assert.equal(f.requests.length, requests);
+  assert.ok(f.requests.every(request => request.disposed));
+});
+
+it("distinguishes an expired document session from a failed file", async () => {
+  const f = await createCrmIdocsFixturePage({ status: 401 });
+  await assert.rejects(readCrmIdocsOnPage(() => {}, f.page, subject), CrmSessionLost);
+  assert.ok(f.requests[0]?.disposed);
 });

@@ -1,3 +1,7 @@
+import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import JSZip from "jszip";
+import { CrmPublishedDocumentsSchema } from "../../../src/models/workflows/crm-doc-download/documents.js";
 import type { createWorkbookLibraryService } from "../../../src/backend/workbooks/workbook-library-service.js";
 import { ONBOARDING_ROSTER_TYPE_ID } from "../../../src/models/workflows/onboarding/roster.js";
 import { importWorkbook } from "../../../src/rules/spreadsheets/workbook-io.js";
@@ -97,4 +101,35 @@ export async function prepareCrmWorkbooks(library: ReturnType<typeof createWorkb
     if (mode === "complete" || mode === "split-blank") workbookReferences.push({ ...workbookReferences[0], sheetId: secondSheet.id });
   }
   return { libraryId, workbookReferences };
+}
+
+export async function assertCrmArchive(value: unknown, directory: string, runId: string, splitBlank: boolean) {
+  const output = CrmPublishedDocumentsSchema.parse(value);
+  assert.deepEqual([output.worksheetCount, output.personCount, output.documentCount], [1, 2, 2]);
+  const worksheetName = splitBlank ? "August 2" : "July 6";
+  const relativePath = `${worksheetName}/${worksheetName}.zip`;
+  assert.deepEqual(output.collection.files.map(file => file.relativePath), [relativePath]);
+  assert.equal(output.worksheets.length, 1);
+  const sheet = output.worksheets[0];
+  assert.ok(sheet);
+  assert.equal(sheet.relativePath, relativePath);
+  assert.equal(sheet.worksheetId, splitBlank ? "august" : "july");
+  assert.equal(sheet.worksheetName, worksheetName);
+  if (splitBlank) assert.deepEqual(sheet.people.map(person => person.rowId), ["row-0", "row-1"]);
+  assert.deepEqual(sheet.people.map(person => ({ identity: person.identity, folderName: person.folderName, documentCount: person.documentCount })),
+    CRM_DOCUMENT_RECORDS_FIXTURE.records.map((person, index) => ({ identity: person.identity,
+      folderName: `Fixture, ${index === 0 ? "Legal" : "Second"} EID`, documentCount: 1 })));
+  const archiveBytes = readFileSync(join(directory, runId, sheet.relativePath));
+  assert.equal(archiveBytes.byteLength, sheet.artifact.bytes);
+  const zip = await JSZip.loadAsync(archiveBytes);
+  const names = ["Fixture, Legal EID/Signed Offer Letter.pdf", "Fixture, Second EID/Signed Offer Letter.pdf"];
+  assert.deepEqual(Object.keys(zip.files), names);
+  for (const [index, name] of names.entries()) {
+    const document = zip.file(name);
+    assert.ok(document);
+    const bytes = await document.async("nodebuffer");
+    assert.deepEqual(bytes, Buffer.from(`%PDF-1.7 worksheet person ${String(index + 1)}\nstartxref\n9\n%%EOF`));
+  }
+  const otherWorksheet = splitBlank ? "July 6" : "August 2";
+  assert.equal(existsSync(join(directory, runId, otherWorksheet, `${otherWorksheet}.zip`)), false);
 }

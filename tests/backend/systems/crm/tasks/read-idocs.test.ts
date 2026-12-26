@@ -7,7 +7,7 @@ import { createDeterministicCrmOnboardingDriver } from "../../../../../src/backe
 import { CrmSearchDocumentRecords } from "../../../../../src/models/systems/crm/search-document-records.js";
 import { CrmReadIdocs } from "../../../../../src/models/systems/crm/read-idocs.js";
 import { crmDocumentReferenceKeys } from "../../../../../src/rules/crm-doc-download/reference.js";
-import { CrmDownloadIssue, CrmSearchMiss, CrmLocatedPersonSchema, CrmIdocsBytesSchema } from "../../../../../src/models/systems/crm/documents.js";
+import { CrmSessionLost, CrmDownloadIssue, CrmSearchMiss, CrmLocatedPersonSchema, CrmIdocsBytesSchema } from "../../../../../src/models/systems/crm/documents.js";
 import { CrmReadOnboardingRecord } from "../../../../../src/models/systems/crm/read-onboarding-record.js";
 import { CrmReadOnboardingDates } from "../../../../../src/models/systems/crm/read-onboarding-dates.js";
 import { ArtifactRefSchema } from "../../../../../src/models/artifacts/artifacts.js";
@@ -21,7 +21,7 @@ const located = CrmLocatedPersonSchema.parse({ subject: { kind: "email", value: 
   recordId: "fixture-record", eid: null, workEmail: "fixture@example.test", personalEmail: null,
 } });
 const idocs = CrmIdocsBytesSchema.parse({ identity: located.identity, totalDocuments: 1,
-  documents: [{ index: 0, fileName: "Signed Offer Letter.pdf", bytes: new TextEncoder().encode("%PDF-1.7 fixture") }] });
+  documents: [{ index: 0, fileName: "Signed Offer Letter.pdf", bytes: new TextEncoder().encode("%PDF-1.7 fixture\nstartxref\n9\n%%EOF") }] });
 
 function fixture() {
   const records: DataPoint[] = [], causes: unknown[] = [], controller = new AbortController(); let puts = 0;
@@ -64,7 +64,7 @@ it("retains complete typed record and PDF evidence while provider disclosure dig
 
 it("keeps private iDocs request tokens out of durable failure causes", async () => {
   const f = fixture();
-  f.ctx.driver = { ...f.ctx.driver, readIdocs: async () => { throw new Error("request failed: https://example.test/document?h=private-document-token"); } };
+  f.ctx.driver = { ...f.ctx.driver, readIdocs: async () => { throw new CrmSessionLost("request failed: https://example.test/document?h=private-document-token"); } };
   await assert.rejects(readIdocsTask.impl.run({ input: { records: [located] }, ctx: f.ctx }), error =>
     error instanceof TaskRefusal && error.code === "CRM_DOCUMENT_DOWNLOAD_FAILED" && !error.message.includes("private-document-token"));
   assert.deepEqual(f.causes, [undefined]); assert.deepEqual(f.records, []); assert.equal(f.puts(), 0);
@@ -90,8 +90,20 @@ it.each(["identity", "selection", "bytes"] as const)("refuses inconsistent downl
     : kind === "selection" ? { ...idocs, totalDocuments: 9 }
     : { ...idocs, documents: [{ ...idocs.documents[0], index: 0, fileName: "Signed Offer Letter.pdf", bytes: new TextEncoder().encode("not a PDF") }] };
   f.ctx.driver = { ...f.ctx.driver, readIdocs: async () => CrmIdocsBytesSchema.parse(read) };
-  await assert.rejects(readIdocsTask.impl.run({ input: { records: [located] }, ctx: f.ctx }), error => error instanceof TaskRefusal && error.code === "CRM_DOCUMENT_DOWNLOAD_FAILED");
-  assert.deepEqual(f.records, []); assert.equal(f.puts(), 0);
+  const output = await readIdocsTask.impl.run({ input: { records: [located] }, ctx: f.ctx });
+  const problem = kind === "bytes" ? "pdf" : kind;
+  assert.deepEqual(output, { empty: true, people: [{ ...located, problem, documents: [] }] });
+  assert.deepEqual(f.records.map(point => point.field), ["people", "empty"]);
+  assert.equal(f.puts(), 0);
+});
+
+it("retains a lone download failure without its private request", async () => {
+  const f = fixture();
+  f.ctx.driver = { ...f.ctx.driver, readIdocs: async () => { throw new Error("private-document-token"); } };
+  const output = await readIdocsTask.impl.run({ input: { records: [located] }, ctx: f.ctx });
+  assert.deepEqual(output, { empty: true, people: [{ ...located, problem: "download", documents: [] }] });
+  assert.doesNotMatch(JSON.stringify([output, f.causes, f.records]), /private-document-token/u);
+  assert.equal(f.puts(), 0);
 });
 
 it("propagates cancellation before browser or artifact effects", async () => {

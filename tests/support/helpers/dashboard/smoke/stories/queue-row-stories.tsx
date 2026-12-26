@@ -54,10 +54,10 @@ const BUTTON_ROWS = [
 ];
 
 const DOCUMENT_ROWS = [
-  queueStoryRow("failed", 81, { workflowId: "crm-doc-download", title: "3 people", cardLine: "2 need another try",
+  queueStoryRow("failed", 81, { workflowId: "crm-doc-download", title: "3 people", cardLine: "2 search problems",
     liveMessage: { state: "present", value: "CRM document records could not be verified" },
     personResults: [{ label: "10000004", value: "Not found" }, { label: "10000000", value: "Several matches" }] }),
-  queueStoryRow("done", 82, { workflowId: "crm-doc-download", title: "4 people", cardLine: "1 needs another try",
+  queueStoryRow("done", 82, { workflowId: "crm-doc-download", title: "4 people", cardLine: "Rerun 1 failed download",
     facts: { state: "present", value: [{ label: "Saved", value: "2" }, { label: "PDF documents", value: "3" }] },
     personResults: [{ label: "10000001", value: "2 files saved" }, { label: "10000002", value: "No documents" },
       { label: "10000003", value: "Could not download" }, { label: "10000042", value: "1 file saved" }] }),

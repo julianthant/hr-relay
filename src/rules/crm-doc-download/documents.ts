@@ -22,6 +22,13 @@ export function crmDocumentFolderName(input: z.input<typeof CrmRosterNamesSchema
   return NamedArtifactFileNameSchema.parse(`${last}, ${first}${lived}${middle} EID`);
 }
 
+export function completeCrmPdf(bytes: Uint8Array): boolean {
+  const decoder = new TextDecoder("latin1");
+  if (decoder.decode(bytes.subarray(0, 5)) !== "%PDF-") return false;
+  const trailer = /startxref\s+(\d+)\s+%%EOF[\s\0]*$/u.exec(decoder.decode(bytes.subarray(-1024)));
+  return trailer !== null && Number(trailer[1]) > 0 && Number(trailer[1]) < bytes.length;
+}
+
 export function crmDocumentIndices(total: number, requested?: readonly number[]): readonly number[] {
   z.number().int().positive().parse(total);
   const indices = requested === undefined

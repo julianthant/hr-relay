@@ -152,14 +152,16 @@ must equal the authenticated selections before execution, continuation or receip
 Missing rows remain unavailable. The workflow never substitutes a current-head row.
 
 An incomplete CRM search stops the batch before downloads. Queue lists the affected entries
-and their reasons. After roster review, a failed download leaves other people’s verified PDFs
-available. Queue shows a file count, an empty result or a reason for each entry. A browser
-failure affecting the entire batch fails the run.
+and their reasons. Two people assigned to one roster row stop the batch before downloads.
+Queue names both entries as submitted. Each download produces a file count, an empty result
+or a reason, even when every download fails. Losing the browser or session fails the run.
+The download checkpoint covers the whole batch. An interruption before that checkpoint
+requires reading the batch again.
 
 Each run publishes its worksheet ZIPs together in a separate run folder under the configured
 documents directory. A run with no saved PDFs publishes nothing. Rerun fills the standard
-batch input with failed downloads when a finished automatic run has any. It starts a new run
-and leaves earlier archives intact.
+batch input with failed downloads when a finished run has any. A failed-only Rerun clears
+manual search records and searches again. Earlier archives stay intact.
 
 The `workbooks/read-result` task accepts `patch-reference` with a stable run-local write ID and
 explicit field/value entries. Runs derives its target from the captured reference and journals the

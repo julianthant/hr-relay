@@ -1,3 +1,5 @@
+import { sharedCrmRows } from "../../../../rules/crm-doc-download/reference.js";
+import { CrmDocumentRowsSchema, CrmDocumentRowChoiceSchema } from "../../../../models/workflows/crm-doc-download/read-document-rows.js";
 import { CrmDocumentSearchSchema } from "../../../../models/systems/crm/documents.js";
 import { CrmEmptyDocumentsSchema, CrmPublishedDocumentsSchema } from "../../../../models/workflows/crm-doc-download/documents.js";
 import type { QueueProjectionReadDeps } from "./projection-types.js";
@@ -116,11 +118,11 @@ export function projectQueueFacts({ run, descriptor, stored, lookup }: Readonly<
 }
 
 const problemText = {
-  "not-found": "Not found", ambiguous: "Several matches", search: "Could not search", duplicate: "Duplicate record",
+  shared: "Same roster row", "not-found": "Not found", ambiguous: "Several matches", search: "Could not search", duplicate: "Duplicate record",
   identity: "Cannot verify identity", download: "Could not download", empty: "No documents", selection: "Cannot select files", pdf: "Invalid PDF",
 };
 
-type DocumentAuthority = Pick<QueueProjectionReadDeps["authority"], "readRunResult" | "listCheckpoints">;
+type DocumentAuthority = Pick<QueueProjectionReadDeps["authority"], "readRunResult" | "listCheckpoints" | "listGateResults">;
 
 function savedResults(run: RunRecord, authority: DocumentAuthority) {
   const { workflow, runId, attempt, contractFingerprint } = run.envelope;
@@ -138,10 +140,25 @@ function documentResults(run: RunRecord, authority: DocumentAuthority) {
   const { workflow, itemId, runId, attempt, contractFingerprint } = run.envelope;
   if (run.completion?.kind === "done") return savedResults(run, authority);
   if (run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "failed") return undefined;
-  const checkpoint = authority.listCheckpoints(workflow, itemId, runId).findLast(row => row.nodeId === "document-records"
-    && row.descriptorVersion === run.envelope.descriptorVersion && (row.claimGeneration === undefined || row.claimGeneration <= run.claimGeneration)
+  const checkpoints = authority.listCheckpoints(workflow, itemId, runId).filter(row => row.descriptorVersion === run.envelope.descriptorVersion
+    && (row.claimGeneration === undefined || row.claimGeneration <= run.claimGeneration)
     && row.workflowId === workflow && row.runId === runId && row.itemId === itemId && row.attempt === attempt && row.contractFingerprint === contractFingerprint);
-  return checkpoint === undefined ? undefined : CrmDocumentSearchSchema.parse(checkpoint.output.value).problems;
+  const rows = checkpoints.findLast(row => row.nodeId === "document-rows");
+  if (rows === undefined) {
+    const search = checkpoints.findLast(row => row.nodeId === "document-records");
+    return search === undefined ? undefined : CrmDocumentSearchSchema.parse(search.output.value).problems;
+  }
+  return rosterProblems(rows.output.value, runId, authority);
+}
+
+function rosterProblems(value: unknown, runId: string, authority: DocumentAuthority) {
+  const captured = CrmDocumentRowsSchema.parse(value);
+  const choice = captured.state === "resolved" ? undefined : authority.listGateResults(runId).find(row => row.runId === runId && row.nodeId === "document-row-choice");
+  if (captured.state !== "resolved" && choice === undefined) return undefined;
+  const selected = choice === undefined ? captured : CrmDocumentRowChoiceSchema.parse(choice.result.value);
+  if (selected.referenceDigest !== captured.referenceDigest) throw new ProjectionDegradedError("crm-choice-mismatch");
+  const conflicts = sharedCrmRows(selected);
+  return conflicts.length ? conflicts : undefined;
 }
 
 export function projectDocumentResults(run: RunRecord, authority: DocumentAuthority) {
@@ -158,7 +175,15 @@ export function projectDocumentResults(run: RunRecord, authority: DocumentAuthor
     const value = "files" in row ? row.files === 1 ? "1 file saved" : `${String(row.files)} files saved` : problemText[row.problem];
     return { label, value };
   });
+  return { personResults, ...documentSummary(results, run.completion?.kind === "done") };
+}
+
+function documentSummary(results: NonNullable<ReturnType<typeof documentResults>>, done: boolean) {
   const count = results.filter(row => "problem" in row && row.problem !== "empty").length;
-  if (count > 0) return { personResults, cardLine: count === 1 ? "1 needs another try" : `${String(count)} need another try` };
-  return results.some(row => "files" in row) ? { personResults } : { personResults, cardLine: "No documents" };
+  if (count > 0) {
+    const summary = done ? `Rerun ${String(count)} failed download`
+      : `${String(count)} ${results.some(row => "problem" in row && row.problem === "shared") ? "roster" : "search"} problem`;
+    return { cardLine: count === 1 ? summary : `${summary}s` };
+  }
+  return results.some(row => "files" in row) ? {} : { cardLine: "No documents" };
 }

@@ -92,12 +92,25 @@ export function resolveCrmDocumentRows(value: z.input<typeof CrmDocumentRecordsS
   });
 }
 
+export function sharedCrmRows(selected: z.output<typeof CrmDocumentRowsSchema>) {
+  const counts = new Map<string, number>();
+  const keys = selected.people.map(({ resolution }) => {
+    if (resolution.state !== "resolved") throw new Error("CRM document row is unresolved");
+    const { referenceDigest, row } = resolution.selected;
+    const key = JSON.stringify([referenceDigest, row.worksheetId, row.rowId]);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    return key;
+  });
+  return selected.people.flatMap(({ subject }, index) => counts.get(keys[index]) === 1 ? [] : [{ subject, problem: "shared" as const }]);
+}
+
 export function bindCrmWorksheetPeople(downloadedValue: z.input<typeof CrmDownloadedPeopleSchema>,
   rowsValue: z.input<typeof CrmDocumentRowsSchema>, choiceValue?: z.input<typeof CrmDocumentRowChoiceSchema>) {
   const downloaded = CrmDownloadedPeopleSchema.parse(downloadedValue), rows = CrmDocumentRowsSchema.parse(rowsValue);
   const selected = rows.state === "resolved" ? rows : CrmDocumentRowChoiceSchema.parse(choiceValue);
   if (selected.referenceDigest !== rows.referenceDigest || selected.people.length !== rows.people.length
     || downloaded.people.length !== rows.people.length) throw new Error("CRM document row choices changed the retained batch");
+  if (sharedCrmRows(selected).length) throw new Error("CRM document collection repeats a reference row");
   return rows.people.flatMap((person, index) => {
     const selection = selected.people[index], documents = downloaded.people[index];
     if (selection === undefined || documents === undefined || selection.resolution.state !== "resolved"

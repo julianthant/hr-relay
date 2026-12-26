@@ -1,8 +1,9 @@
-import type { Page, Frame } from "playwright";
+import type { APIResponse, Page, Frame } from "playwright";
 import { z } from "zod";
-import { CrmDownloadIssue, CrmSearchMiss, CrmDocumentIdentitySchema, CrmDocumentSubjectSchema, CrmIdocsBytesSchema, CrmIdocsReadInputSchema } from "../../../../models/systems/crm/documents.js";
+import { CrmSessionLost, CrmDownloadIssue, CrmSearchMiss, CrmDocumentIdentitySchema, CrmDocumentSubjectSchema,
+  CrmIdocsBytesSchema, CrmIdocsReadInputSchema } from "../../../../models/systems/crm/documents.js";
 import { chooseLatestHireRecord, searchCrmOnboardingOfferRows } from "./hire-operation.js";
-import { crmDocumentFileName, crmDocumentIndices, matchesCrmDocumentSubject } from "../../../../rules/crm-doc-download/documents.js";
+import { completeCrmPdf, crmDocumentFileName, crmDocumentIndices, matchesCrmDocumentSubject } from "../../../../rules/crm-doc-download/documents.js";
 
 const VIEWER_ORIGIN = "https://crickportal-ext.bfs.ucsd.edu";
 const VIEWER_PATH = "/iDocsForSalesforce/Content/pdfjs/web/PDFjsViewer.aspx";
@@ -105,6 +106,21 @@ async function findViewer(page: Page, assertRecord: () => void) {
   return { frame, url, hash, count };
 }
 
+async function readPdf(response: APIResponse, target: URL) {
+  const status = response.status(), headers = response.headers();
+  if (status === 401) throw new CrmSessionLost();
+  if (response.url() !== target.href) throw new Error("CRM iDocs download response is not the requested document");
+  if (status !== 200 || headers["content-range"] !== undefined) throw new CrmDownloadIssue("pdf", "CRM iDocs did not return a complete PDF");
+  const body = await response.body();
+  const length = headers["content-length"], encoding = headers["content-encoding"];
+  const encoded = encoding !== undefined && encoding.trim().toLowerCase() !== "identity";
+  if (!completeCrmPdf(body)
+    || length !== undefined && (!/^\d+$/u.test(length) || !encoded && Number(length) !== body.length)) {
+    throw new CrmDownloadIssue("pdf", "CRM iDocs response is not a complete PDF");
+  }
+  return body;
+}
+
 export async function readCrmIdocsOnPage(assertCurrent: () => void, page: Page,
   raw: z.input<typeof CrmIdocsReadInputSchema>): Promise<z.infer<typeof CrmIdocsBytesSchema>> {
   const input = CrmIdocsReadInputSchema.parse(raw);
@@ -135,10 +151,8 @@ export async function readCrmIdocsOnPage(assertCurrent: () => void, page: Page,
     let primary: { error: unknown } | undefined;
     try {
       assertViewer();
-      if (!response.ok() || response.url() !== target.href) throw new Error("CRM iDocs download response is not the requested document");
-      const body = await response.body();
+      const body = await readPdf(response, target);
       assertViewer();
-      if (body.subarray(0, 5).toString("latin1") !== "%PDF-") throw new Error("CRM iDocs response is not a PDF");
       const fileName = crmDocumentFileName(index, response.headers()["content-disposition"]), key = fileName.normalize("NFC").toLowerCase();
       if (names.has(key)) throw new CrmDownloadIssue("pdf", "CRM iDocs document filenames collide");
       names.add(key);

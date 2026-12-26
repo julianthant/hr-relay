@@ -1,8 +1,8 @@
 import { defineTask } from "../../../../workflow-kit/task.js";
 import { CrmReadIdocs } from "../../../../models/systems/crm/read-idocs.js";
-import { CrmDownloadIssue, CrmDownloadedPeopleSchema, CrmIdocsBytesSchema, type CrmIdocsBytes, type CrmDocumentIdentity } from "../../../../models/systems/crm/documents.js";
+import { CrmSessionLost, CrmDownloadIssue, CrmDownloadedPeopleSchema, CrmIdocsBytesSchema, type CrmIdocsBytes, type CrmDocumentIdentity } from "../../../../models/systems/crm/documents.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
-import { crmDocumentIndices, matchesCrmDocumentSubject } from "../../../../rules/crm-doc-download/documents.js";
+import { completeCrmPdf, crmDocumentIndices, matchesCrmDocumentSubject } from "../../../../rules/crm-doc-download/documents.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { crmDriver } from "../driver-declaration.js";
 
@@ -14,7 +14,7 @@ function problemOf(read: CrmIdocsBytes, identity: CrmDocumentIdentity, indices?:
   const names = new Set<string>();
   for (const document of read.documents) {
     const name = document.fileName.normalize("NFC").toLowerCase();
-    if (names.has(name) || Buffer.from(document.bytes.subarray(0, 5)).toString("latin1") !== "%PDF-") return "pdf";
+    if (names.has(name) || !completeCrmPdf(document.bytes)) return "pdf";
     names.add(name);
   }
   return undefined;
@@ -24,10 +24,12 @@ export const readIdocsTask = defineTask(crmDriver, CrmReadIdocs, {
   sessions: [{ system: "crm", access: "read", session: "reuse-worker" }],
   async run({ input, ctx }) {
     const people = [];
-    let knownIssue = false;
     for (const record of input.records) {
       ctx.signal.throwIfAborted();
-      if (!matchesCrmDocumentSubject(record.subject, record.identity)) return ctx.fail("CRM_DOCUMENT_DOWNLOAD_FAILED", ERROR_CATALOG.CRM_DOCUMENT_DOWNLOAD_FAILED.text);
+      if (!matchesCrmDocumentSubject(record.subject, record.identity)) {
+        people.push({ ...record, problem: "identity", documents: [] });
+        continue;
+      }
       let read;
       try {
         read = CrmIdocsBytesSchema.parse(await ctx.driver.readIdocs({ recordId: record.identity.recordId, subject: record.subject,
@@ -39,8 +41,8 @@ export const readIdocsTask = defineTask(crmDriver, CrmReadIdocs, {
         }
       } catch (cause) {
         ctx.signal.throwIfAborted();
+        if (cause instanceof CrmSessionLost) return ctx.fail("CRM_DOCUMENT_DOWNLOAD_FAILED", ERROR_CATALOG.CRM_DOCUMENT_DOWNLOAD_FAILED.text);
         const problem = cause instanceof CrmDownloadIssue ? cause.problem : "download";
-        knownIssue ||= problem !== "download";
         people.push({ ...record, problem, documents: [] });
         continue;
       }
@@ -52,9 +54,6 @@ export const readIdocsTask = defineTask(crmDriver, CrmReadIdocs, {
       people.push({ ...record, totalDocuments: read.totalDocuments, documents });
     }
     ctx.signal.throwIfAborted();
-    if (!knownIssue && people.every(person => "problem" in person && person.problem !== "empty")) {
-      return ctx.fail("CRM_DOCUMENT_DOWNLOAD_FAILED", ERROR_CATALOG.CRM_DOCUMENT_DOWNLOAD_FAILED.text);
-    }
     const output = CrmDownloadedPeopleSchema.parse({ people, ...(people.every(person => "problem" in person) ? { empty: true } : {}) });
     ctx.recordData({ direction: "read", field: "people", value: output.people });
     if (output.empty) ctx.recordData({ direction: "read", field: "empty", value: true });

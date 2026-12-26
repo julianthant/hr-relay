@@ -33,10 +33,10 @@ import { createRunWorkbookService, buildRunWorkbookSection, authenticateWorkbook
 import { createTimelineEmitter } from "../../../src/backend/storage/events/timeline-emitter.js";
 import { runQueuedSpanEvent } from "../../../src/backend/runs/commands/run-queued-span.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
-import { CrmSearchMiss } from "../../../src/models/systems/crm/documents.js";
+import { CrmSessionLost, CrmSearchMiss } from "../../../src/models/systems/crm/documents.js";
 import { CrmReadOnboardingRecord } from "../../../src/models/systems/crm/read-onboarding-record.js";
 import { CrmReadOnboardingDates } from "../../../src/models/systems/crm/read-onboarding-dates.js";
-import { ReadCrmWorksheetArchives } from "../../../src/models/workflows/crm-doc-download/read-worksheet-archives.js";
+import { plainRerunInputText } from "../../../src/dashboard/surfaces/run-start/run-start-rerun-model.js";
 import { decodeWorkbookReference } from "../../../src/models/processing/workbooks/read-reference.js";
 import { ReadCrmDocumentRows, CrmDocumentRowsSchema, CrmDocumentRowChoiceSchema } from "../../../src/models/workflows/crm-doc-download/read-document-rows.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
@@ -55,10 +55,9 @@ import { sequentialIdFactory } from "../../support/fixtures/phase1f-run-fixtures
 import { duoCeremonyGatesOver } from "../../support/helpers/duo-ceremony-fixtures.js";
 import { assertMismatchedRunRefusesRowChoices } from "../../support/helpers/backend/mismatched-row-choice.js";
 import { unexpectedWorkbookSync } from "../../support/helpers/backend/workbook-sync.js";
-import { CRM_DOCUMENT_RECORDS_FIXTURE, prepareCrmWorkbooks } from "../../support/fixtures/crm-doc-download.js";
-
+import { assertCrmArchive, CRM_DOCUMENT_RECORDS_FIXTURE, prepareCrmWorkbooks } from "../../support/fixtures/crm-doc-download.js";
 async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing" | "download-failed" | "partial" | "empty" | "search-miss"
-  | "retry-download" | "cancelled" | "split" | "split-blank" | "manual-search" | "manual-package" | "manual-reference",
+  | "shared-row" | "manual-partial" | "retry-download" | "cancelled" | "split" | "split-blank" | "manual-search" | "manual-package" | "manual-reference",
   descriptor: AnyWorkflowDescriptor = crmDocDownloadModule.descriptor,
   inspect?: (world: { f: Awaited<ReturnType<typeof foundationFixture>>; runId: string; itemId: string }) => void) {
   const f = await foundationFixture(), controller = new AbortController();
@@ -71,17 +70,19 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
     } });
     const manualOmission = mode === "manual-package" || mode === "manual-reference";
     const ambiguous = mode === "ambiguous" || mode === "stale-choice";
-    using files = manualOmission || mode === "partial" || mode === "search-miss" ? bindFixtureLogFiles(f.db, f.profile) : undefined;
+    const partial = mode === "partial" || mode === "manual-partial";
+    using files = manualOmission || partial || mode === "shared-row" || mode === "search-miss" ? bindFixtureLogFiles(f.db, f.profile) : undefined;
     using _kernelLogs = files === undefined ? undefined : { [Symbol.dispose]: h.database.bindLogPublisher(files.publish) };
     h.clock.setWall(f.clock.now());
     const library = createWorkbookLibraryService({ repository: h.database.authority.workbooks, clock: f.clock, sync: unexpectedWorkbookSync });
     const { libraryId, workbookReferences } = await prepareCrmWorkbooks(library, mode, ambiguous);
-    const startRun = () => {
+    const startRun = (rerun?: { people: string; runId: string; expectedVersion: number }) => {
       const planner = createStartPlanService({ authority: h.database, authorityRead: h.database, clock: f.clock, ids: h.plannerIds,
         descriptors: { resolve: id => id === descriptor.id ? descriptor : undefined }, planTtlMs: 600000, workbooks: library, plannedBy: "local-operator",
         configFingerprint: f.snapshot.fingerprint, configSnapshotId: f.snapshot.configSnapshotId });
-      const startRequest = { workflowId: descriptor.id, submissions: [{ people: "10000001;two@example.test" }], dryRun: false, workbookReferences };
-      const stepOmissions = mode === "manual-search"
+      const startRequest = { workflowId: descriptor.id, submissions: [{ people: rerun?.people ?? "10000001;Two@example.test" }], dryRun: false, workbookReferences,
+        ...(rerun && { rerunSource: { runId: rerun.runId, expectedVersion: rerun.expectedVersion, intent: "rerun" as const, selectedStepKeys: descriptor.timeline.map(step => step.key) } }) };
+      const stepOmissions = mode === "manual-search" || mode === "manual-partial" && !rerun
         ? [{ step: "search-records", facts: { records: "one | 10000001 | one@example.test | ; two | | two@example.test | other@example.test" } }]
         : mode === "manual-package" ? [{ step: "package-worksheets", facts: {} }]
           : mode === "manual-reference" ? [
@@ -134,7 +135,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       const driver = createDeterministicCrmOnboardingDriver({ record: CrmReadOnboardingRecord.example, dates: CrmReadOnboardingDates.example,
         documents: CRM_DOCUMENT_RECORDS_FIXTURE.records.map((person, index) => mode === "empty" ? { identity: person.identity, totalDocuments: 0, documents: [] }
           : ({ identity: person.identity, totalDocuments: 1,
-          documents: [{ index: 0, fileName: "Signed Offer Letter.pdf", bytes: Buffer.from(`%PDF-1.7 worksheet person ${String(index + 1)}`) }] })),
+          documents: [{ index: 0, fileName: "Signed Offer Letter.pdf", bytes: Buffer.from(`%PDF-1.7 worksheet person ${String(index + 1)}\nstartxref\n9\n%%EOF`) }] })),
       });
       return { ...driver, async findDocumentRecord(request: Parameters<typeof driver.findDocumentRecord>[0]) {
         assert.notEqual(mode, "manual-search", "manual records must replace the browser search");
@@ -163,12 +164,17 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
           { ...captured, input: { ...captured.input, workbookReferences: [] } },
         ]) assert.throws(() => reader.read(RunRecordSchema.parse(changed), command), error => error instanceof WorkbookLibraryError && error.code === "WORKBOOK_INVALID");
         if (mode === "search-miss" && request.kind === "email") throw new CrmSearchMiss("not-found");
+        if (mode === "shared-row" && request.kind === "eid") return { ...await driver.findDocumentRecord(request), workEmail: "two@example.test" };
         return driver.findDocumentRecord(request);
       }, async readIdocs(request: Parameters<typeof driver.readIdocs>[0]) {
         downloads++;
         if (mode === "manual-search") assert.equal(request.recordId, downloads === 1 ? "one" : "two");
-        if (mode === "download-failed" || mode === "partial" && downloads === 2 || mode === "retry-download" && downloads <= 2) throw new Error("fixture download failed");
-        if (mode === "cancelled") { controller.abort(new Error("fixture cancellation")); throw controller.signal.reason; }
+        if (mode === "download-failed" || mode === "retry-download" && downloads === 2) throw new CrmSessionLost();
+        if (partial && downloads === 2) throw new Error("fixture download failed");
+        if (mode === "cancelled" && downloads === 2) {
+          controller.abort(new Error("fixture cancellation"));
+          throw controller.signal.reason;
+        }
         return driver.readIdocs(request);
       } };
     } });
@@ -193,7 +199,6 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       providers: selected.providers, artifacts, artifactProjector: composeWorkerArtifactProjector({ admission: f.profile.admission, database: f.db, artifacts, clock: f.clock }) },
       context = { run: claimed.run, claim: { workerId: slot.workerId, claimGeneration: claimed.run.claimGeneration }, signal: controller.signal };
     let result = await executeClaimedRun(execution, context);
-
     const activeManager = manager, activeResources = resources;
     const resumeRun = async (verifyRunId: boolean) => {
       activeManager.releaseRunConfigFingerprint();
@@ -330,7 +335,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
         const pdf = `${folder}/Signed Offer Letter.pdf`;
         assert.deepEqual(Object.keys(zip.files), [pdf]);
         const document = zip.file(pdf); assert.ok(document);
-        assert.deepEqual(await document.async("nodebuffer"), Buffer.from(`%PDF-1.7 worksheet person ${index === 0 ? "1" : "2"}`));
+        assert.deepEqual(await document.async("nodebuffer"), Buffer.from(`%PDF-1.7 worksheet person ${index === 0 ? "1" : "2"}\nstartxref\n9\n%%EOF`));
       }
       assert.equal(f.db.authority.generatedArtifacts.get(`sink:documents-file-${runId}`)?.state, "ready");
       assert.equal(downloads, 2);
@@ -415,43 +420,21 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
         await assertArchive(terminal);
       } else {
         assert.notEqual(result.state, "done");
-        const retained = f.db.authority.runResults.get(runId);
-        if (retained !== undefined) assert.equal(ReadCrmWorksheetArchives.output.safeParse(retained.result.value).success, false);
+        assert.equal(f.db.authority.runResults.get(runId), undefined);
         assert.equal(f.db.authority.generatedArtifacts.get(`sink:documents-file-${runId}`), undefined);
         assert.equal(existsSync(join(f.snapshot.config.paths.onboardingDocsDir, runId, "July 6", "July 6.zip")), false);
         if (mode === "missing") { assert.equal(result.state, "parked-gate"); assert.equal(downloads, 0); }
         if (mode === "download-failed" || mode === "retry-download") assert.equal(failures[0]?.code, "CRM_DOCUMENT_DOWNLOAD_FAILED");
-        if (mode === "cancelled") { assert.equal(downloads, 1); assert.equal(result.state, "abandoned"); if (result.state === "abandoned") assert.equal(result.reason, "fixture cancellation"); }
+        if (mode === "cancelled") {
+          assert.equal(downloads, 2);
+          assert.equal(result.state, "abandoned");
+          assert.equal(result.reason, "fixture cancellation");
+        }
       }
       assert.deepEqual(f.db.authority.writeIntents.countDryRunEvidenceByRun(runId), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
     };
     const assertArchive = async (terminal: NonNullable<ReturnType<typeof f.db.authority.runResults.get>>) => {
-      const output = CrmPublishedDocumentsSchema.parse(terminal.result.value);
-      assert.deepEqual([output.worksheetCount, output.personCount, output.documentCount], [1, 2, 2]);
-      const worksheetName = mode === "split-blank" ? "August 2" : "July 6";
-      const relativePath = `${worksheetName}/${worksheetName}.zip`;
-      assert.deepEqual(output.collection.files.map(file => file.relativePath), [relativePath]);
-      assert.equal(output.worksheets.length, 1);
-      const sheet = output.worksheets[0]; assert.ok(sheet);
-      assert.equal(sheet.relativePath, relativePath);
-      assert.equal(sheet.worksheetId, mode === "split-blank" ? "august" : "july");
-      assert.equal(sheet.worksheetName, worksheetName);
-      if (mode === "split-blank") assert.deepEqual(sheet.people.map(person => person.rowId), ["row-0", "row-1"]);
-      assert.deepEqual(sheet.people.map(person => ({ identity: person.identity, folderName: person.folderName, documentCount: person.documentCount })),
-        CRM_DOCUMENT_RECORDS_FIXTURE.records.map((person, index) => ({ identity: person.identity,
-          folderName: `Fixture, ${index === 0 ? "Legal" : "Second"} EID`, documentCount: 1 })));
-      const archiveBytes = readFileSync(join(f.snapshot.config.paths.onboardingDocsDir, runId, sheet.relativePath));
-      assert.equal(archiveBytes.byteLength, sheet.artifact.bytes);
-      const zip = await JSZip.loadAsync(archiveBytes);
-      const names = ["Fixture, Legal EID/Signed Offer Letter.pdf", "Fixture, Second EID/Signed Offer Letter.pdf"];
-      assert.deepEqual(Object.keys(zip.files), names);
-      for (const [index, name] of names.entries()) {
-        const document = zip.file(name); assert.ok(document);
-        const bytes = await document.async("nodebuffer");
-        assert.deepEqual(bytes, Buffer.from(`%PDF-1.7 worksheet person ${String(index + 1)}`));
-      }
-      const otherWorksheet = mode === "split-blank" ? "July 6" : "August 2";
-      assert.equal(existsSync(join(f.snapshot.config.paths.onboardingDocsDir, runId, otherWorksheet, `${otherWorksheet}.zip`)), false);
+      await assertCrmArchive(terminal.result.value, f.snapshot.config.paths.onboardingDocsDir, runId, mode === "split-blank");
       for (const nodeId of ["document-records", "workbook-reference", "document-rows", "document-pdfs", "worksheet-archives"]) {
         const checkpoint = f.db.authority.runCheckpoints.latest(descriptor.id, entry.itemId, nodeId); assert.ok(checkpoint);
         assert.equal(checkpoint.runId, runId); assert.ok(checkpoint.provenance.length > 0);
@@ -489,15 +472,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       assert.equal(result.state, "done");
       const terminal = f.db.authority.runResults.get(runId);
       assert.ok(terminal);
-      const output = CrmPublishedDocumentsSchema.parse(terminal.result.value);
-      assert.deepEqual([output.worksheetCount, output.personCount, output.documentCount], [1, 2, 2]);
-      const archive = await JSZip.loadAsync(readFileSync(join(f.snapshot.config.paths.onboardingDocsDir, runId, "July 6", "July 6.zip")));
-      assert.deepEqual(Object.keys(archive.files), ["Fixture, Legal EID/Signed Offer Letter.pdf", "Fixture, Second EID/Signed Offer Letter.pdf"]);
-      for (const [index, name] of Object.keys(archive.files).entries()) {
-        const document = archive.file(name);
-        assert.ok(document);
-        assert.deepEqual(await document.async("nodebuffer"), Buffer.from(`%PDF-1.7 worksheet person ${String(index + 1)}`));
-      }
+      await assertCrmArchive(terminal.result.value, f.snapshot.config.paths.onboardingDocsDir, runId, false);
       for (const nodeId of ["workbook-reference", "document-rows"]) assert.equal(f.db.authority.runCheckpoints.latest(descriptor.id, entry.itemId, nodeId)?.runId, runId);
       assert.equal(f.db.authority.artifactOutbox.listPending().length, 0);
       assert.equal(downloads, 4);
@@ -514,14 +489,18 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       return projection.queueSurface(runId);
     };
     const finishRun = async () => {
-      const email = CRM_DOCUMENT_RECORDS_FIXTURE.records[1]?.subject.value;
-      assert.ok(email);
+      if (mode === "shared-row") {
+        assert.equal(downloads, 0);
+        assert.deepEqual(documentRow()?.personResults, ["10000001", "Two@example.test"].map(label => ({ label, value: "Same roster row" })));
+      }
       if (mode === "search-miss") {
         assert.equal(f.db.authority.runs.get(runId)?.lifecycle.state, "terminal");
         assert.equal(downloads, 0);
-        assert.deepEqual(documentRow()?.personResults, [{ label: email, value: "Not found" }]);
+        const row = documentRow();
+        assert.equal(row?.cardLine, "1 search problem");
+        assert.deepEqual(row?.personResults, [{ label: "Two@example.test", value: "Not found" }]);
       }
-      if (mode === "partial" || mode === "empty") {
+      if (partial || mode === "empty") {
         assert.equal(result.state, "done");
         assert.equal(downloads, 2);
         const terminal = f.db.authority.runResults.get(runId);
@@ -539,13 +518,30 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
           const reader = testRunService(f.db, f.clock), descriptors = { resolve: () => descriptor };
           const draft = readRerunValues({ database: f.db, reader, descriptors }, { runId, expectedVersion: run.version });
           assert.ok(draft.state === "available");
-          assert.deepEqual(draft.snapshot.sourceInput, { state: "available", value: { people: email } });
+          assert.deepEqual(draft.snapshot.sourceInput, { state: "available", value: { people: "two@example.test" } });
           const row = documentRow();
-          assert.equal(row?.cardLine, "1 needs another try");
-          assert.deepEqual(row?.personResults, [{ label: "10000001", value: "1 file saved" }, { label: email, value: "Could not download" }]);
-          const zip = await JSZip.loadAsync(readFileSync(path));
+          assert.equal(row?.cardLine, "Rerun 1 failed download");
+          assert.deepEqual(row?.personResults, [{ label: "10000001", value: "1 file saved" }, { label: "Two@example.test", value: "Could not download" }]);
+          const original = readFileSync(path);
+          const zip = await JSZip.loadAsync(original);
           assert.deepEqual(Object.keys(zip.files), ["Fixture, Legal EID/Signed Offer Letter.pdf"]);
-          assert.deepEqual(await zip.file("Fixture, Legal EID/Signed Offer Letter.pdf")?.async("nodebuffer"), Buffer.from("%PDF-1.7 worksheet person 1"));
+          assert.deepEqual(await zip.file("Fixture, Legal EID/Signed Offer Letter.pdf")?.async("nodebuffer"), Buffer.from("%PDF-1.7 worksheet person 1\nstartxref\n9\n%%EOF"));
+          assert.equal(draft.snapshot.typed, undefined);
+          assert.equal(draft.snapshot.failedDownloads, 1);
+          const surface = descriptor.surfaces.inputRun;
+          assert.ok(surface);
+          const people = plainRerunInputText(surface, draft.snapshot.sourceInput);
+          assert.equal(people, "two@example.test");
+          assert.deepEqual(f.db.authority.writeIntents.countDryRunEvidenceByRun(runId), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
+          runId = startRun({ people, runId, expectedVersion: run.version }).runId;
+          assert.notEqual(runId, initialRunId);
+          await resumeRun(true);
+          assert.equal(result.state, "done");
+          assert.equal(downloads, 3);
+          const successor = await JSZip.loadAsync(readFileSync(join(f.snapshot.config.paths.onboardingDocsDir, runId, "July 6", "July 6.zip")));
+          assert.deepEqual(Object.keys(successor.files), ["Fixture, Second EID/Signed Offer Letter.pdf"]);
+          assert.deepEqual(await successor.file("Fixture, Second EID/Signed Offer Letter.pdf")?.async("nodebuffer"), Buffer.from("%PDF-1.7 worksheet person 2\nstartxref\n9\n%%EOF"));
+          assert.deepEqual(readFileSync(path), original);
         }
         assert.deepEqual(f.db.authority.writeIntents.countDryRunEvidenceByRun(runId), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
         return;
@@ -575,6 +571,8 @@ it("keeps the gate open after a blank first-sheet name and publishes the second 
 it("publishes nothing and logs Done outside Relay when worksheet packaging is off", () => runCrm("manual-package"));
 it("uses operator-entered CRM records for the workbook lookup and downloads", () => runCrm("manual-search"));
 it("requires dependent omissions when worksheet row resolution is entered by hand", () => runCrm("manual-reference"));
+it("names both entries sharing a roster row and stops before downloads", () => runCrm("shared-row"));
+it("reruns only failed downloads after a manual search", () => runCrm("manual-partial"));
 it("names the unmatched entry before any download", () => runCrm("search-miss"));
 it.each(["missing", "download-failed", "cancelled"] as const)("publishes no collection for %s", mode => runCrm(mode));
 it.each(["partial", "empty"] as const)("publishes only saved people for %s downloads", mode => runCrm(mode));

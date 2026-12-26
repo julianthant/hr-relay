@@ -53,6 +53,7 @@ export const RerunValuesSnapshotSchema = z.strictObject({
   steps: z.array(StepCompletionSchema),
   retainedSteps: z.array(z.strictObject({ key: z.string().min(1), repeatable: z.boolean() })).optional(),
   children: z.array(z.strictObject({ workflow: WorkflowIdSchema, steps: z.array(StepCompletionSchema) })).optional(),
+  failedDownloads: z.number().int().positive().optional(),
   failedMembers: z.array(RunIdSchema).min(1).optional(),
   values: z.array(ValueCandidateSchema),
   typed: StepOmissionsSchema.optional(),

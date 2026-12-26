@@ -125,3 +125,18 @@ it("keeps each complete source's coverage and selects one row when sources agree
   assert.equal(repeated?.state, "resolved");
   assert.equal(repeated.selected.referenceDigest, digest);
 });
+
+it.each([[0, "download"], [1, "download"], [0, "empty"], [1, "empty"]] as const)(
+  "refuses the shared roster row before excluding person %i for %s", (index, problem) => {
+    const people = rowsOf(reference());
+    const [first, second] = people;
+    assert.ok(first && second);
+    second.resolution = first.resolution;
+    const rows = CrmDocumentRowsSchema.parse({ referenceDigest: digest, sourceDigests: [digest], state: "resolved", people });
+    const downloads = CrmDownloadedPeopleSchema.parse({ people: records.records.map((person, position) => index === position
+      ? { ...person, problem, documents: [] }
+      : { ...person, totalDocuments: 1, documents: [{ index: 0, fileName: "Offer.pdf", artifact: {
+        id: "11111111-1111-4111-8111-111111111111", sha256: "a".repeat(64), bytes: 10, mediaType: "application/pdf",
+      } }] }) });
+    assert.throws(() => bindCrmWorksheetPeople(downloads, rows), /repeats a reference row/u);
+  });

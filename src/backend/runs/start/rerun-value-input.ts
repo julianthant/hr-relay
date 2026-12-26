@@ -141,20 +141,22 @@ function publicFields({ descriptor, run, bindings, privateValues }: ProtectedSou
   return sourceInput;
 }
 
-function documentInput({ run, checkpoints, lifecycle, descriptor }: ProtectedSource): SourceInput {
+type ProjectedInput = Pick<RerunValuesSnapshot, "sourceInput" | "failedDownloads">;
+
+function documentInput({ run, checkpoints, lifecycle, descriptor }: ProtectedSource): ProjectedInput {
   const raw = run.input.raw;
   const parsed = descriptor.input.safeParse(raw);
   if (!parsed.success || canonicalJsonStringify(parsed.data) !== canonicalJsonStringify(run.input.parsed.value)) refuse("source-invalid");
   const downloaded = checkpoints.get("document-pdfs");
-  if (lifecycle.outcome === "done" && downloaded !== undefined && !run.envelope.stepOmissions?.length) {
+  if (lifecycle.outcome === "done" && downloaded !== undefined) {
     const { people } = CrmDownloadedPeopleSchema.parse(downloaded.output.value);
     const failed = people.flatMap(person => "problem" in person && person.problem !== "empty" ? [person.subject.value] : []);
-    if (failed.length > 0) return { state: "available", value: { people: failed.join("; ") } };
+    if (failed.length > 0) return { sourceInput: { state: "available", value: { people: failed.join("; ") } }, failedDownloads: failed.length };
   }
-  return { state: "available", value: raw };
+  return { sourceInput: { state: "available", value: raw } };
 }
 
-export function projectedInput(source: ProtectedSource): SourceInput {
+export function projectedInput(source: ProtectedSource): ProjectedInput {
   const { descriptor, run } = source;
   let sourceInput = publicFields(source, initialInput(source));
   if (sourceInput.state === "available") {
@@ -169,5 +171,5 @@ export function projectedInput(source: ProtectedSource): SourceInput {
   if (sourceInput.state === "available" && descriptor.surfaces.uploadRun?.pdfInput !== undefined
     && !(acceptsExactly(descriptor.canonicalInput, run.input.parsed.value) && acceptsExactly(descriptor.input, sourceInput.value)))
     sourceInput = { state: "unavailable", reason: "incompatible" };
-  return sourceInput;
+  return { sourceInput };
 }
