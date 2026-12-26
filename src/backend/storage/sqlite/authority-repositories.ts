@@ -91,6 +91,7 @@ type CommandRepository = Readonly<{
   get(commandId: string): z.infer<typeof CommandRequestSchema> | undefined;
   getSettingsHistory(commandId: string): z.infer<typeof CommandRequestSchema> | undefined;
   findProtectedSettingsCommandIdByWriteId(input: unknown): string | undefined;
+  listStarts(state: "admitted" | "refused"): readonly Extract<z.infer<typeof CommandRequestSchema>, { family: "start" }>[];
   listRunResumes(runId: string, expectedVersion: number): readonly z.infer<typeof CommandRequestSchema>[];
   listRunBumpCommands(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listRunPauses(runId: string): readonly z.infer<typeof CommandRequestSchema>[];
   listRunWriteAnswers(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listUnsettledParkedChecks(runId: string): readonly z.infer<typeof CommandRequestSchema>[];
@@ -103,7 +104,6 @@ type CommandAuditRepository = Readonly<{
   parkedWriteChecks(runId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
   parkedWriteSelections(runId: string, writeAttemptId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
 }>;
-
 type RunLifecycleJournalRepository = Readonly<{
   insertCommand(input: unknown): ImmutableInsertResult<z.infer<typeof RunLifecycleCommandRecordSchema>>;
   getCommand(commandId: string): z.infer<typeof AuthorityCommandRecordSchema> | undefined;
@@ -437,7 +437,7 @@ export type AuthorityRepositories = Readonly<{
   assistantAppliedEdits: import("./assistant-applied-edits.js").AssistantAppliedEditRepository;
   timelineEvents: ReturnType<typeof createTimelineRepository>;
   runStateFacts: ReturnType<typeof createRunStateFacts> & {
-    changes(after?: number): { position: number; runIds: readonly string[] | null; evidenceRunIds: readonly string[] };
+    changes(after?: number): { position: number; failedStart?: boolean; runIds: readonly string[] | null; evidenceRunIds: readonly string[] };
     admit(runId: string, fact: RunAdmissionFact): void;
     step(runId: string, claim: RunClaimToken, fact: RunStepFact): void;
   };

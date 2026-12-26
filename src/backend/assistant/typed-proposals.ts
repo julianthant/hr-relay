@@ -68,6 +68,7 @@ export interface AssistantTypedProposalPorts {
   workflowChoices(): readonly Readonly<{ id: string; label: string }>[];
   pdfRoster?(descriptor: AnyWorkflowDescriptor): PdfRoster | undefined;
   ocrSources(): Pick<OcrSourceService, "upload">;
+  readStart?(commandId: string): import("../../models/dashboard/start-command-result.js").StartCommandResultWire;
   submit(command: CommandRequest, attribution: z.infer<typeof AssistantCommandAttributionSchema>): Promise<CommandResult>;
   browserMode(): "headless" | "headed";
   current(): { readonly profileId: string; readonly epoch: number };

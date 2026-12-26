@@ -23,6 +23,17 @@ import { scriptedWorkerSpawner } from "../helpers/backend/fake-worker-port.js";
 
 const [workspace, barrier, fault, capturedAt] = process.argv.slice(2);
 if (workspace === undefined || barrier === undefined) throw new Error("dashboard-signal-child requires <workspace> <barrier>");
+if (fault === "fail-run-insert") {
+  const prepare = Object.getOwnPropertyDescriptors(DatabaseSync.prototype).prepare.value;
+  if (prepare === undefined) throw new Error("Missing SQLite prepare");
+  DatabaseSync.prototype.prepare = function (this: DatabaseSync, ...args) {
+    if (args[0].startsWith("INSERT INTO runs (")) {
+      DatabaseSync.prototype.prepare = prepare;
+      this.exec("CREATE TEMP TRIGGER fail_start BEFORE INSERT ON main.runs BEGIN SELECT RAISE(ABORT, 'synthetic-start-failure'); END");
+    }
+    return prepare.apply(this, args);
+  };
+}
 const queueDayGet = new AsyncLocalStorage<true>();
 let replayWorkerActivity: (() => void) | undefined;
 if (fault === "queue-day-get-overtaken") {

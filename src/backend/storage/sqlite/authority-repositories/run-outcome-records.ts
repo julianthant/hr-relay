@@ -53,7 +53,8 @@ function appendRunFact(connection: OutcomeConnection, runId: string, fact: RunAd
   });
 }
 
-function runChanges(connection: OutcomeConnection, after: number | undefined) {
+type HasFailedStart = (ids: readonly string[]) => boolean;
+function runChanges(connection: OutcomeConnection, after: number | undefined, hasFailedStart: HasFailedStart) {
   return connection.withReadSnapshot(() => {
     const position = connection.nativeOperations.changeLogHighWater();
     if (after === undefined || after > position || position - after > 512) return { position, runIds: null, evidenceRunIds: [] };
@@ -69,17 +70,20 @@ function runChanges(connection: OutcomeConnection, after: number | undefined) {
         if (change.table !== "runs") evidenceRunIds.add(key.slice(4));
       }
     }
-    return { position, runIds: [...runIds], evidenceRunIds: [...evidenceRunIds] };
+    const audits = changes.filter(change => change.table === "command_audits" && change.op === "insert");
+    const ids = audits.flatMap(change => change.keys.filter(key => key.startsWith("command:")).map(key => key.slice(8)));
+    const failedStart = ids.length > 0 && hasFailedStart(ids);
+    return { position, runIds: [...runIds], evidenceRunIds: [...evidenceRunIds], ...(failedStart ? { failedStart } : {}) };
   });
 }
 
-function createRunStateFactRepository(connection: OutcomeConnection): AuthorityRepositories["runStateFacts"] {
+function createRunStateFactRepository(connection: OutcomeConnection, hasFailedStart: HasFailedStart): AuthorityRepositories["runStateFacts"] {
   const { runStateFacts } = connection.nativeOperations;
   return {
     list: runId => connection.withReadSnapshot(() => runStateFacts.list(runId)),
     admission: runId => connection.withReadSnapshot(() => runStateFacts.admission(runId)),
     lastClaim: workerId => connection.withReadSnapshot(() => runStateFacts.lastClaim(workerId)),
-    changes: after => runChanges(connection, after),
+    changes: after => runChanges(connection, after, hasFailedStart),
     admit: (runId, fact) => { appendRunFact(connection, runId, fact); },
     step: (runId, claim, fact) => { appendRunFact(connection, runId, fact, claim); },
   };
@@ -278,9 +282,9 @@ function createSimpleRecordRepositories(connection: OutcomeConnection): Pick<Aut
   };
 }
 
-export function createRunOutcomeRepositories(connection: OutcomeConnection): RunOutcomeRepositories {
+export function createRunOutcomeRepositories(connection: OutcomeConnection, hasFailedStart: HasFailedStart): RunOutcomeRepositories {
   return {
-    runStateFacts: createRunStateFactRepository(connection),
+    runStateFacts: createRunStateFactRepository(connection, hasFailedStart),
     failures: createFailureRepository(connection),
     dryRunScenarioResults: createDryRunScenarioResultRepository(connection),
     confirmedTransactionSources: {

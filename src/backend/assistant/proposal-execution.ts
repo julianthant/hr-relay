@@ -20,6 +20,7 @@ const ROW_REJECTION: Readonly<Record<z.infer<typeof CommandRejectionCodeSchema>,
   RUN_START_RESTART_REQUIRED: "RUN_START_RESTART_REQUIRED", SAMPLE_RUN_REFUSED: "SAMPLE_RUN_REFUSED",
   RUN_CANCEL_SAVE_UNRESOLVED: "RUN_CANCEL_SAVE_UNRESOLVED",
   RUN_DELETE_SAVE_UNRESOLVED: "RUN_DELETE_SAVE_UNRESOLVED", RUN_START_ITEM_RAN_AGAIN: "RUN_START_ITEM_RAN_AGAIN",
+  RUN_START_FAILED: "RUN_START_FAILED",
   RUN_START_PLAN_EXPIRED: "RUN_START_PLAN_EXPIRED", RUN_START_READINESS_BLOCKED: "RUN_START_READINESS_BLOCKED", RUN_START_READINESS_UNAVAILABLE: "RUN_START_READINESS_UNAVAILABLE",
   RUN_START_READINESS_CHANGED: "RUN_START_READINESS_CHANGED", PREFLIGHT_EVIDENCE_EXPIRED: "PREFLIGHT_EVIDENCE_EXPIRED", PREFLIGHT_TIMEOUT: "PREFLIGHT_TIMEOUT",
   "invalid-state": "ASSISTANT_ROW_INVALID_STATE", "target-not-found": "ASSISTANT_ROW_TARGET_GONE", "target-deleted": "ASSISTANT_ROW_TARGET_GONE",
@@ -159,6 +160,17 @@ function effectCheck(check: () => void, command: CommandRequest, checkDuplicates
   };
 }
 
+async function submitRow(ports: AssistantTypedProposalPorts, command: CommandRequest, owner: ReturnType<typeof attribution>) {
+  try {
+    return await ports.submit(command, owner);
+  } catch (error) {
+    if (command.family !== "start") throw error;
+    const record = ports.readStart?.(command.commandId);
+    if (record?.state !== "recorded" || record.result.commandId !== command.commandId || !same(record.request, command)) throw error;
+    return record.result;
+  }
+}
+
 export async function runRow(custody: Custody, request: RowRequest) {
   const { ports, active, activeSubjects } = custody;
   const { turn, snapshot, row, check, signal, options = snapshot } = request;
@@ -184,7 +196,7 @@ export async function runRow(custody: Custody, request: RowRequest) {
     if (!ports.store.claimRow(snapshot.id, row.id, commandId)) return;
     if (subjectKey !== undefined) activeSubjects.add(subjectKey);
     active.set(commandId, { command, check: effectCheck(check, command, checkDuplicates, value => { duplicate = value; }) });
-    try { result = await ports.submit(command, attribution(ports, turn, snapshot, row)); }
+    try { result = await submitRow(ports, command, attribution(ports, turn, snapshot, row)); }
     catch {
       ports.store.settleRow(snapshot.id, row.id, { state: "unknown", commandId });
       return;
