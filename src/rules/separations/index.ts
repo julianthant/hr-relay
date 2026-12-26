@@ -1,3 +1,4 @@
+export { filingDate, filingJob } from "./employment-staging.js";
 export {
   DEPARTMENT_OPTION_REFUSAL_CODES,
   kualiDepartmentOptionCode,

@@ -1,3 +1,4 @@
+import { orderOnlyOmission } from "../../../models/workflow/step-omission.js";
 import { admittedJoinMatches } from "../../../rules/workflow/dependencies.js";
 import { checkpointRecordKey } from "../../../models/workflow/checkpoint.js";
 import { delegationEvidenceOutput, deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest } from "../../../models/run/result.js";
@@ -126,7 +127,8 @@ function readTask(input: TaskProvenanceCollectorInput) {
     );
   }
   const evidence = TaskUpstreamCheckpointEvidenceSchema.parse(input.upstreamEvidence);
-  validateCheckpointSet(execution.taskId, node.dependsOn, evidence);
+  const required = node.dependsOn.filter(id => !orderOnlyOmission(input.descriptor.stepOmissions, input.stepOmissions, node.id, id));
+  validateCheckpointSet(execution.taskId, required, evidence);
   return { input, execution, nodes, node, evidence };
 }
 

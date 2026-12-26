@@ -9,7 +9,7 @@ import type { SeparationsCanonicalInput, SeparationsInput } from "../../workflow
 import type { buildIdentity, readJobs } from "../identity-check/step.js";
 import type { buildTimecard } from "../kronos-timecard/step.js";
 import type { buildExtraction } from "../kuali-extraction/step.js";
-import { filingDate, filingJob } from "../ucpath-transaction/filing-job.js";
+import { filingDate, filingJob } from "../../../../rules/separations/index.js";
 import type { buildTermination } from "../ucpath-transaction/step.js";
 import { KUALI_FINALIZATION_DISPLAY } from "./kuali-finalization-display.js";
 import {

@@ -42,6 +42,10 @@ async function filing(typed: boolean) {
   const { ucpath, kuali } = drivers;
   const staged = ucpath.staged;
   assert.ok(staged?.positionNumber);
+  const sweep = f.database.authority.runCheckpoints.listByItem(separationsDescriptor.id, parked.envelope.itemId)
+    .find(record => record.nodeId === "clear-pending");
+  assert.ok(sweep);
+  assert.partialDeepStrictEqual(sweep.output.value, { disposition: "already-present", proofSource: "live-probe", proof: { value: { selectedTransactionIds: "none" } } });
   assert.equal(staged.typedJob !== undefined, typed);
   const submits = () => ucpath.events.filter(event => event === `commit:${UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON}`).length;
   assert.equal(submits(), 1);

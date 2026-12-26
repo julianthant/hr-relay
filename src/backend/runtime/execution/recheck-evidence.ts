@@ -1,3 +1,4 @@
+import { UcpathPendingSweepSettlementProofSchema } from "../../../models/ui/ucpath-smart-hr-termination.js";
 import { findGateDecision } from "../../../models/trust/gate-decisions.js";
 import { authenticateWorkbookReferenceExecution } from "../../runs/workbooks.js";
 import type { GateSourceRuntime } from "../gates/gate-source-runtime.js";
@@ -13,26 +14,44 @@ import { checkpointLookupKey, type RunCheckpointRecord } from "../../../models/w
 import type { RuntimeFlowNode, RuntimeScope } from "../../../models/workflow/graph.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { IdempotencyKeySchema } from "../../../rules/write-safety/write-safety.js";
-import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety-primitives.js";
+import { TransactionOutcomeSchema, type TransactionOutcome } from "../../../rules/write-safety/write-safety-primitives.js";
 import { matchesGateSettlement, RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { matchesFencedKey } from "../writes/write-resolution-binding.js";
 import type { RunExecutionContext } from "./run-execution-contract.js";
 
-export function authenticatePriorWrite(context: Pick<RunExecutionContext, "runId" | "envelope"> & {
-  deps: Pick<RunExecutionContext["deps"], "authority">;
-}, node: Extract<RuntimeFlowNode, { kind: "transaction" }>,
+type PriorContext = Pick<RunExecutionContext, "runId" | "envelope"> & { deps: Pick<RunExecutionContext["deps"], "authority"> };
+type PriorTransaction = Extract<RuntimeFlowNode, { kind: "transaction" }>;
+
+function authenticateEmptySweep({ deps, envelope }: PriorContext, node: PriorTransaction, key: string,
+  outcome: Extract<TransactionOutcome, { disposition: "already-present" }>) {
+  const observed = deps.authority.withAuthorityTransaction?.(repositories => repositories.writeIntents.findByPermanentKey("ucpath", key));
+  const proof = UcpathPendingSweepSettlementProofSchema.parse(outcome.proof.value);
+  if (proof.selectedTransactionIds !== "none" || observed?.status !== "observed-present" || observed.taskId !== node.commit.uses.id
+    || observed.workflowId !== envelope.workflow || observed.itemId !== envelope.itemId || !matchesFencedKey(key, node, observed)
+    || Date.parse(observed.observedAt) > Date.parse(outcome.observedAt)
+    || canonicalJsonStringify(observed.observedProof) !== canonicalJsonStringify(outcome.proof)) {
+    throw new RunContinuationRefusedError("recheck-prior-write-unproved");
+  }
+}
+
+export function authenticatePriorWrite(context: PriorContext, node: PriorTransaction,
   record: RunCheckpointRecord, { scope, attemptId }: { scope: RuntimeScope; attemptId?: string }) {
   const { deps, runId, envelope } = context;
   const commit = node.commit.uses;
   const input = commit.input.parse(node.commit.bind(scope));
   const key = IdempotencyKeySchema.parse(Reflect.apply(commit.writeSafety.idempotency.key, undefined, [input]));
   const outcome = TransactionOutcomeSchema.parse(record.output.value);
+  if (record.runId !== runId || record.attempt !== envelope.attempt) throw new RunContinuationRefusedError("recheck-prior-write-unproved");
+  if (outcome.disposition === "already-present" && outcome.proofSource === "live-probe" && attemptId === undefined
+    && commit.id === "ucpath/delete-pending-terminations" && outcome.observedAt === record.writtenAt) {
+    return authenticateEmptySweep(context, node, key, outcome);
+  }
   const matches = deps.authority.withAuthorityTransaction?.(repositories => repositories.writeIntents.listByRun(runId).filter(intent => intent.status === "committed"
     && intent.runAttempt === envelope.attempt && intent.taskId === commit.id
     && intent.bindingProof.afterPrepareSpanPath === `${envelope.traceId}/${node.id}/prepare`
     && matchesFencedKey(key, node, intent) && outcome.disposition === "committed"
     && intent.confirmedAt === outcome.confirmedAt && canonicalJsonStringify(intent.completionProof) === canonicalJsonStringify(outcome.proof)));
-  if (record.runId !== runId || record.attempt !== envelope.attempt || matches?.length !== 1
+  if (matches?.length !== 1
     || attemptId !== undefined && !matches.some(intent => intent.status === "committed" && intent.currentAttemptId === attemptId)) {
     throw new RunContinuationRefusedError("recheck-prior-write-unproved");
   }

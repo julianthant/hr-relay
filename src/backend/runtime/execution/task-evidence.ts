@@ -98,6 +98,7 @@ function upstream(env: TaskEnvironment, node: TaskRuntimeNode, contract: AnyRead
       if (skippedReasons.get(String(dependency)) === "condition-false"
         && nodes.some((candidate) => candidate.id === dependency && (candidate.kind === "gate" || candidate.kind === "task"))) return [];
       if (gateResultFor(String(dependency)) !== undefined) return [];
+      if (skippedReasons.get(dependency) === "step-omitted") return [];
       throw new Error(
         `task ${contract.id} declared dependency "${dependency}" has no checkpoint record to hand `
         + "to the provenance collector",
@@ -144,6 +145,7 @@ export function taskCollector(env: TaskEnvironment, node: TaskRuntimeNode, contr
       taskId: contract.id,
     },
     upstreamEvidence: upstream(env, node, contract, conditionIds),
+    ...(envelope.stepOmissions === undefined ? {} : { stepOmissions: envelope.stepOmissions }),
     clock,
 
       onRecord: ({ recordedAt, points }) => {

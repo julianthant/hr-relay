@@ -7,8 +7,10 @@ import { separationsDescriptor } from "../../helpers/registered-workflows.js";
 import { runSettlementColumns } from "../../../../src/backend/storage/sqlite/run-settlement-row.js";
 import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { createRunSearchIndex } from "../../../../src/backend/storage/sqlite/run-search-index.js";
-import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
+import { IsoInstantSchema, NodeIdSchema } from "../../../../src/rules/identity/ids.js";
 import { ucpathPendingTransactionSetDigest } from "../../../../src/models/systems/ucpath/delete-pending-terminations.js";
+import { appendRunStateFact } from "../../../../src/backend/storage/sqlite/run-state-facts.js";
+import { taskSpanPath } from "../../../../src/backend/logs/span-emitter.js";
 import { DatabaseSync } from "node:sqlite";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import {
@@ -191,6 +193,13 @@ export function seedTerminalSeparationsResult(
   result: RunResultRecord = separationsRunResultRecord(run),
 ): void {
   seedSeparationsRunAuthority(database, path, run, result);
+}
+
+export function seedFilingJobSkip(path: string, { envelope, claimGeneration, createdAt }: RunRecord) {
+  using raw = new DatabaseSync(path);
+  const execution = taskSpanPath(envelope.traceId, NodeIdSchema.parse("filing-job"), 1, claimGeneration);
+  appendRunStateFact(raw, envelope.runId, { kind: "step-finished", attempt: envelope.attempt, at: createdAt,
+    execution, outcome: "skipped", notRunReason: "condition-false" });
 }
 
 export function seedTerminationDependencies(repositories: Pick<AuthorityRepositories, "runCheckpoints">, run: RunRecord,
