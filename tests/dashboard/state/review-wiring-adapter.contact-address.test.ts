@@ -41,7 +41,7 @@ it.each(["text first", "mode first"] as const)("keeps a conflicting address repa
   await saveEdits();
   assert.equal(world.commands.length, 0);
   assert.equal(button(host, "Approve records").disabled, true);
-  assert.ok(button(host, "Discard local changes"));
+  assert.ok(button(host, "Discard changes"));
   if (order === "text first") {
     assert.match(host.textContent ?? "", /Select the contact address mode/u);
     assert.equal(host.querySelector<HTMLInputElement>('input[name="contactAddress.fields.address1"]')?.value, "2 Example Street");
@@ -71,7 +71,7 @@ it.each([
   assert.equal(addressMode(host).dataset.value, "same-as-employee");
   assert.match(host.textContent ?? "", /Record 1: Make Reviewed contact address match the address under Emergency Information or Employee/u);
   assert.equal(button(host, "Approve records").disabled, true);
-  assert.ok(button(host, "Discard local changes"));
+  assert.ok(button(host, "Discard changes"));
   assert.equal(host.querySelectorAll('[aria-label="Record selection"] [role="checkbox"]').length, 0);
   await act(async () => changeInput(host, repairPath, repairedAddress));
   await saveEdits();
@@ -96,7 +96,7 @@ it("discards only the waiting record's draft, then saves the other record's edit
   await act(async () => changeInput(second, "contact.name", "Updated Fixture Contact"));
   await saveEdits();
   assert.equal(world.commands.length, 0);
-  const discard = button(host, "Discard local changes");
+  const discard = button(host, "Discard changes");
   discard.focus();
   await act(async () => discard.click());
   assert.equal(addressMode(first).dataset.value, "explicit");
@@ -122,7 +122,7 @@ it("keeps a waiting address draft blocked when the saved review changes", async 
   assert.equal(world.commands.length, 0);
   assert.equal(addressMode(host).disabled, true);
   assert.equal(button(host, "Approve records").disabled, true);
-  assert.ok(button(host, "Discard local changes"));
+  assert.ok(button(host, "Discard changes"));
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contactAddress.fields.address1"]')?.value, "2 Example Street");
 });
 
@@ -311,7 +311,7 @@ it("keeps the conflict visible when the correction save is refused", async () =>
   assert.equal(world.page().ocr?.revision.records[1].contactAddress?.kind, "same-as-employee");
   assert.match(second.textContent ?? "", /different emergency contact changes/u);
   assert.equal(button(host, "Approve records").disabled, true);
-  assert.ok(button(host, "Discard local changes"));
+  assert.ok(button(host, "Discard changes"));
   assert.equal(world.page().ocr?.approvedSnapshots.length, 0);
 });
 
@@ -368,7 +368,7 @@ it.each(MODE_SWITCHES.flatMap(change => (["confirmed", "refused", "unknown"] as 
     await act(async () => world.resumeRefresh());
     await saveEdits();
     if (reply === "refused") {
-      assert.ok(button(host, "Discard local changes"));
+      assert.ok(button(host, "Discard changes"));
       await act(async () => changeInput(row, "contact.name", "Updated Fixture Contact"));
     }
     await saveEdits();

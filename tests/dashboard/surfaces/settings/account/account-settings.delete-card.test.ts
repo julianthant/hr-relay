@@ -20,7 +20,7 @@ const names = (row: Element | null | undefined) => [...(row?.querySelectorAll("a
 const triggers = () => [...(host?.querySelectorAll("button") ?? [])];
 
 describe("Settings > Account erasure", () => {
-  it("shows local data in one row with a quiet Erase Relay data icon", async () => {
+  it("shows local data in one row with a quiet Erase icon", async () => {
     await mount(createElement("div", null,
       createElement(DeleteAccountControl, { presentation: { state: "ready", onConfirm: () => {} } }),
       createElement("span", { id: "reference" }, createElement(IconButton, { label: "Reference", size: "sm", icon: null }))));
@@ -29,18 +29,20 @@ describe("Settings > Account erasure", () => {
     assert.match(section.textContent ?? "", /^Local dataRuns, history and settings$/u);
     const card = section.querySelector<HTMLElement>('[role="group"]') as HTMLElement;
     assert.equal(card.textContent, "Runs, history and settings");
-    assert.deepEqual(names(card), ["Erase Relay data"]);
+    assert.deepEqual(names(card), ["Erase"]);
     const button = card.querySelector("button");
     assert.equal(button?.textContent, "");
-    assert.equal(button?.getAttribute("data-hover-label"), "Erase Relay data");
-    assert.equal(button?.getAttribute("aria-label"), "Erase Relay data");
+    assert.equal(button?.getAttribute("data-hover-label"), "Erase");
+    assert.equal(button?.getAttribute("aria-label"), "Erase");
+    const description = document.getElementById(button?.getAttribute("aria-describedby") ?? "");
+    assert.equal(description?.textContent, "Runs, history and settings");
     assert.equal(button?.className, host?.querySelector("#reference button")?.className);
   });
 
   it("shows only the disabled button when erasing is not available", async () => {
     await mount(createElement(DeleteAccountControl, { presentation: { state: "unavailable" } }));
     assert.equal(host?.querySelector('[role="group"]')?.textContent, "Runs, history and settings");
-    assert.deepEqual(names(host?.querySelector('[role="group"]')), ["Erase Relay data"]);
+    assert.deepEqual(names(host?.querySelector('[role="group"]')), ["Erase"]);
     assert.equal(triggers()[0]?.disabled, true);
   });
 
@@ -60,12 +62,12 @@ describe("Settings > Account erasure", () => {
     assert.deepEqual(confirmed, []);
     await act(async () => { document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     assert.equal(document.body.querySelector('[role="dialog"]') === null, true);
-    await vi.waitFor(() => assert.equal(document.activeElement === triggers()[0], true, "Escape restores focus to Erase Relay data"));
+    await vi.waitFor(() => assert.equal(document.activeElement === triggers()[0], true, "Escape restores focus to Erase"));
     assert.deepEqual(confirmed, []);
     await act(async () => triggers()[0]?.click());
     const reopened = document.body.querySelector('[role="dialog"]');
     assert.ok(reopened);
-    await act(async () => [...reopened.querySelectorAll("button")].find(item => item.textContent === "Erase Relay data")?.click());
+    await act(async () => [...reopened.querySelectorAll("button")].find(item => item.textContent === "Erase")?.click());
     assert.deepEqual(confirmed, ["confirmed"]);
   });
 

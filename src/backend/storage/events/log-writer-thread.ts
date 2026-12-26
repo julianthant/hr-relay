@@ -32,6 +32,7 @@ function run(port: NonNullable<typeof parentPort>) {
   };
   const batch = createLogWriterBatch<Extract<LogWriterRequest, { kind: "append" }>>(maxWaitMs, entries => {
     const committed = databases.apply(entries.map(({ mutation }) => mutation));
+    if (committed.pruneDeferred) port.postMessage({ kind: "prune-deferred" });
     for (const [index, { mutation, sequence }] of entries.entries()) {
       if (mutation.kind !== "append") continue;
       const result = committed.results[index];

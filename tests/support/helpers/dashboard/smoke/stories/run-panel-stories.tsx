@@ -218,14 +218,17 @@ const preview = (state: DryRunState): Story => {
   return panel(`A dry-run plan with a ${state} step`, { steps: [], timeline: [], trailingContent }, "section[aria-label='Full dry-run preview'], [role='region'][aria-label='Full dry-run preview']");
 };
 const DRY_RUN = { exercised: preview("exercised"), "not-clicked": preview("not-clicked"), done: preview("done"), unavailable: preview("unavailable"), skipped: preview("skipped") } satisfies Record<DryRunState, Story>;
+const conflict = "Record 1: Make Reviewed contact address match the address under Emergency Information or Employee.";
 const reviewStory = (title: string, cards: RecordReviewProps["cards"],
-  { approvalError, notice, check, stale, settled = false }: { approvalError?: string; notice?: string; check?: boolean; stale?: boolean; settled?: boolean } = {}): Story => {
+  { approvalError, notice, check, stale, loading, settled = false }: {
+    approvalError?: string; notice?: string; check?: boolean; stale?: boolean; loading?: boolean; settled?: boolean } = {}): Story => {
   function ReviewExample() {
     const [feedback, setFeedback] = useState(notice);
     const recover = () => setFeedback(undefined);
     const shown = notice && !feedback && !check ? REVIEW_CARDS["employee-address"] : cards;
     return <StoryFrame><ReviewDialog open onOpenChange={noop} subject="Emergency Contact">
-      <ReviewNotice state={stale && feedback ? "failed" : "loaded"} feedback={feedback} {...(check ? { check: recover } : { reload: recover })} />
+      <ReviewNotice state={stale && feedback ? "failed" : loading ? "loading" : "loaded"} feedback={feedback}
+        {...(check ? { check: recover } : { reload: recover })} />
       <RecordReview runId="run-1" subject="Alex Morgan" cards={shown.map(card => ({ ...card, selectionHeld: Boolean(feedback) }))} readOnly={settled}
         discarded={false} disabled={Boolean(check && feedback)} actionsDisabled={Boolean(feedback)}
         approval={{ selectedCount: shown.filter(card => card.approvalError === undefined).length, error: approvalError }}
@@ -247,13 +250,17 @@ const REVIEW = {
   approved: reviewStory("Records already approved", REVIEW_CARDS.approved, { settled: true }),
   empty: reviewStory("A review with no records", REVIEW_CARDS.empty),
 } satisfies Record<ReviewCase, Story>;
-const editedCards = REVIEW_CARDS.ready.map(card => ({
-  ...card, original: card.record,
+const editedCards = REVIEW_CARDS.ready.map(card => ({ ...card, original: card.record,
   record: { ...card.record, fields: card.record.fields.map(field => field.kind === "relationship" ? { ...field, value: "Sibling" } : field) },
 }));
 const REVIEW_NOTICE = {
-  fullscreen: { ...reviewStory("Source page at full size", REVIEW_CARDS.ready),
-    play: page => page.getByRole("button", { name: "Full screen", exact: true }).click() },
+  second: reviewStory("The second of two matching conflicts", REVIEW_CARDS["address-conflict"].flatMap(card => [
+    card, { ...card, record: { ...card.record, id: "second" } } ]), { notice: conflict.replace("Record 1", "Record 2") }),
+  "conflict-stale": reviewStory("Address conflict after a failed refresh", REVIEW_CARDS["address-conflict"], { notice: conflict, stale: true }),
+  conflict: reviewStory("Address conflict", REVIEW_CARDS["address-conflict"], { notice: conflict }),
+  refreshing: reviewStory("Address conflict during refresh", REVIEW_CARDS["address-conflict"], { notice: conflict, loading: true }),
+  unlisted: reviewStory("A new conflict absent from the saved record", REVIEW_CARDS["separate-address"], { notice: conflict, loading: true }),
+  fullscreen: { ...reviewStory("Source page at full size", REVIEW_CARDS.ready), play: page => page.getByRole("button", { name: "Full screen", exact: true }).click() },
   "refresh-failed": reviewStory("A failed refresh with a draft awaiting confirmation", editedCards, { notice: "Not confirmed yet.", check: true, stale: true }),
   "check-result": reviewStory("Review waiting for confirmation", editedCards, { notice: "Not confirmed yet.", check: true }),
   loading: { title: "Reading records", slowFetch: { region: '[role="dialog"]' },
@@ -280,13 +287,12 @@ const REVIEW_NOTICE = {
       </DashboardClientProvider></StoryFrame>;
     },
   },
-} satisfies Record<"fullscreen" | "refresh-failed" | "check-result" | "loading" | "unavailable" | "record-unavailable", Story>;
+} satisfies Record<"second" | "conflict-stale" | "conflict" | "refreshing" | "unlisted" | "fullscreen" | "refresh-failed" | "check-result" | "loading" | "unavailable" | "record-unavailable", Story>;
 const stageNames = ["Kuali extraction", "Identity check", "Kronos timecard", "Identity approval", "Pending terminations", "UCPath transaction", "Kuali finalization"];
 const TIMELINE = {
   "seven-steps": panel("Seven steps including two identity stages", { steps: [], timeline: stageNames.map(label => ({ id: label, label, state: "pending", substeps: [] })) }),
   "hover-card": panel("A running step with substeps, and a step with none", { steps: readingSteps, timeline: reading.map((stage, index) => index === 4 ? { ...stage, substeps: [] } : stage) }),
 } satisfies Record<"hover-card" | "seven-steps", Story>;
-
 export const RUN_PANEL_STORIES = defineSurface("run-panel", {
   timeline: TIMELINE, header: HEADER, "log-header": LOG_HEADER, pause: PAUSE, logs: LOGS, decision: DECISION, pick: PICK, found: FOUND, compare: COMPARE, card: CARD,
   command: COMMAND, member: MEMBER, answered: ANSWERED,

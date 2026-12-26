@@ -108,12 +108,12 @@ export function createRunJourneyWorld() {
   Element.prototype.scrollTo = () => undefined;
   Element.prototype.scrollIntoView = () => undefined;
 
-  async function open(fault?: "fail-run-insert") {
+  async function open(fault?: "fail-run-insert", capturedAt?: string) {
     vi.stubGlobal("IntersectionObserver", class {
       observe() {}
       disconnect() {}
     });
-    const dashboard = await startDashboardJourneyProcess(cleanups, fault);
+    const dashboard = await startDashboardJourneyProcess(cleanups, fault, capturedAt);
     const { origin } = dashboard;
     let shown: Readonly<{ client: DashboardClient; runId: string }> | undefined;
     const diagnostics = () => JSON.stringify({ screen: document.body.textContent, runs: dashboard.stored.runs(), failures: dashboard.stored.failures(), parkedWrites: dashboard.stored.parkedWrites(),

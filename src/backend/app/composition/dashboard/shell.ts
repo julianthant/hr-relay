@@ -3,7 +3,8 @@ import { defineLaneRead, ReadLaneReadError, type DashboardReadLanes, type LaneRe
 import { buildSearchMetadataChunks, exportSearchMetadata, SearchMetadataFileSchema } from "../../../runs/exports/search-metadata-export.js";
 import { selectionDownload } from "../../../runs/exports/selection-download.js";
 import { dailyRecordsRefusalMessages, readDailyRecords, readDailyRecordsExportRows } from "../../../runs/queries/daily-records.js";
-import { DailyRecordsExportRequestSchema, DailyRecordsExportRowsSchema, DailyRecordsQuerySchema, type DailyRecordsExportRequest } from "../../../../models/dashboard/daily-records.js";
+import { DailyRecordsExportRequestSchema, DailyRecordsExportRowsSchema, DailyRecordsQuerySchema, refusedRecordsDay,
+  type DailyRecordsExportRequest } from "../../../../models/dashboard/daily-records.js";
 import { calendarLaneRead } from "../../../runs/queries/calendar.js";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -99,7 +100,9 @@ function rethrowDailyRecordsLaneError(error: unknown): never {
   if (error instanceof ReadLaneReadError && error.code === "DAILY_RECORDS_RUN_UNREADABLE") {
     throw new DailyRecordsRunUnreadableError({ message: error.message }, error);
   }
-  if (error instanceof ReadLaneReadError && dailyRecordsRefusalMessages.includes(error.message)) throw new SectionUnavailableError(error.message);
+  if (error instanceof ReadLaneReadError && (dailyRecordsRefusalMessages.includes(error.message) || refusedRecordsDay(error.message))) {
+    throw new SectionUnavailableError(error.message);
+  }
   throw error;
 }
 
