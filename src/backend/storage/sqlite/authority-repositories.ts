@@ -107,6 +107,7 @@ type RunLifecycleJournalRepository = Readonly<{
   insertAudit(input: unknown): ImmutableInsertResult<z.infer<typeof RunLifecycleCommandAuditRecordSchema>>;
   findAuditByCommand(commandId: string): z.infer<typeof AuthorityCommandAuditRecordSchema> | undefined;
   findContinuationIssue(runId: string, appliedVersion?: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
+  matchesOutcome(audit: z.infer<typeof RunLifecycleCommandAuditRecordSchema>): boolean;
   hasCompetingWriteTransition(runId: string, commandId: string, version: number): boolean;
   findRunResume(runId: string, throughVersion?: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
   findDelegationParentHold(runId: string, sourceCommandId: string, appliedVersion: number): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
@@ -387,13 +388,11 @@ type ArtifactSinkHeadRepository = Readonly<{
   record(input: unknown): ArtifactSinkHeadRecord;
 }>;
 
-
 type IntakeManifestRepository = Readonly<{
   insert(input: unknown): ImmutableInsertResult<z.infer<typeof IntakePlanManifestSchema>>;
   get(manifestId: string): z.infer<typeof IntakePlanManifestSchema> | undefined;
   findBySource(sourceSha256: string): readonly z.infer<typeof IntakePlanManifestSchema>[];
 }>;
-
 
 type IntakeSessionRepository = Readonly<{
   create(input: unknown): z.infer<typeof IntakeSessionSchema>;
@@ -481,6 +480,7 @@ export type AuthorityRepositories = Readonly<{
   writeIntents: WriteIntentRepository;
   writeAttempts: Readonly<{
     get(recordKey: string): z.infer<typeof WriteAttemptRecordSchema> | undefined;
+    latestForIntent(writeIntentId: string): z.infer<typeof WriteAttemptRecordSchema> | undefined;
     listByIntent(writeIntentId: string): readonly z.infer<typeof WriteAttemptRecordSchema>[];
   }>;
   generatedArtifacts: ReturnType<typeof createGeneratedArtifactRepository>;

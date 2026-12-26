@@ -32,7 +32,6 @@ function lifecycleCommandFromRow(row: unknown): LifecycleCommand {
 function getCommand(connection: JournalConnection, commandId: string) {
   return connection.readProjectedCommand(commandId, () => connection.readRecord("commands", commandId, AuthorityCommandRecordSchema));
 }
-
 function findAuditByCommand(connection: JournalConnection, commandId: string) {
   return connection.readProjectedAudit(commandId, () => {
     const index = connection.runQueries.historyOwned() ? "" : " INDEXED BY command_audits_command_idx";
@@ -278,6 +277,8 @@ function insertAudit(connection: JournalConnection, input: unknown) {
 
 export function createLifecycleJournalRepository(connection: JournalConnection): AuthorityRepositories["lifecycleJournal"] {
   return Object.freeze({
+    matchesOutcome: (audit: LifecycleAudit) => connection.prepare("SELECT 1 FROM commands WHERE id=? AND state='succeeded' AND outcome_json=?")
+      .get(audit.request.commandId, canonicalJsonStringify(audit)) !== undefined,
     hasCompetingWriteTransition: connection.hasCompetingWriteTransition,
     findRunResume: (runId: string, throughVersion?: number) => findRunResume(connection, runId, throughVersion),
     findContinuationIssue: (runId: string, appliedVersion?: number) => findContinuationIssue(connection, runId, appliedVersion),

@@ -11,7 +11,7 @@ import { recoverInterruptedTestRun } from "../../../support/helpers/backend/run-
 import { answerParkedSave, claimAnsweredRun, parkedSaveOf } from "../../../support/helpers/backend/parked-save-answer.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { queueFor } from "../../../support/helpers/backend/parked-write-section.js";
-import { editOpenStore, editStoredProof, shiftAuditedVersion } from "../../../support/helpers/backend/stored-proof-edit.js";
+import { damageQueuedAnswer, editOpenStore, editStoredProof, shiftAuditedVersion } from "../../../support/helpers/backend/stored-proof-edit.js";
 
 const { roundTrip, parkedIntent, cleanup } = createParkedWriteRoundTripTestWorld();
 afterEach(cleanup);
@@ -40,6 +40,19 @@ async function waiting() {
   h.world.events.length = 0;
   return { h, check, runId, workflow };
 }
+
+it.each(["newer attempt", "unsettled transition"] as const)("holds a direct Not saved claim with a %s", async damage => {
+  const { h, runId, workflow } = await waiting();
+  assert.equal(answerParkedSave(h, runId, "resolve-write-absent").state, "applied");
+  const { runs } = h.database.authority;
+  const queued = runs.get(runId);
+  const retained = damageQueuedAnswer(h.database, h.profile.path, parkedIntent(h.database).writeIntentId, damage);
+  assert.equal(runs.claimNext({ workflow, workerId: WRITE_FIXTURE_WORKER_ID, now: WRITE_FIXTURE_NOW }).state, "idle");
+  assert.deepEqual((await h.resume()).outcomes, []);
+  assert.deepEqual(h.world.events, []);
+  assert.deepEqual(runs.get(runId), queued);
+  retained();
+});
 
 it.each(["later check", "cross-run check", "missing link", "damaged audit", "shared proof"] as const)("holds Not saved with a %s before either claim path", async damage => {
   const { h, runId, workflow, check } = await waiting();

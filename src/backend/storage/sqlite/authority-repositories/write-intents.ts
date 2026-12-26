@@ -230,9 +230,7 @@ function listUnresolved(connection: WriteIntentConnection) {
 
 function countDryRunEvidenceByRun(connection: WriteIntentConnection, runId: string) {
   const parsedRunId = RunIdSchema.parse(runId);
-  const count = (sql: string): number => CountRowSchema.parse(
-    connection.prepare(sql).get(parsedRunId),
-  ).count;
+  const count = (sql: string): number => CountRowSchema.parse(connection.prepare(sql).get(parsedRunId)).count;
   return DryRunWriteSafetyCountsSchema.parse({
     writeIntents: count(`
               SELECT count(*) AS count FROM write_intents
@@ -251,9 +249,7 @@ function countDryRunEvidenceByRun(connection: WriteIntentConnection, runId: stri
 }
 
 function listAttemptsByIntent(connection: WriteIntentConnection, writeIntentId: string) {
-  const rows = connection.prepare(`
-            SELECT * FROM write_attempts WHERE intent_id = ? ORDER BY generation
-          `).all(WriteIntentIdSchema.parse(writeIntentId));
+  const rows = connection.prepare("SELECT * FROM write_attempts WHERE intent_id = ? ORDER BY generation").all(WriteIntentIdSchema.parse(writeIntentId));
   return Object.freeze(rows.map((row) => connection.parseNativeRow("write_attempts",row,WriteAttemptRecordSchema)));
 }
 
@@ -294,6 +290,10 @@ export function createWriteRepositories(connection: WriteIntentConnection): Writ
     writeIntents: createWriteIntentRepository(connection),
     writeAttempts: Object.freeze({
       get: (writeAttemptId: string) => connection.readRecord("write_attempts", writeAttemptId, WriteAttemptRecordSchema),
+      latestForIntent: (id: string) => {
+        const row = connection.prepare("SELECT * FROM write_attempts WHERE intent_id = ? ORDER BY generation DESC LIMIT 1").get(WriteIntentIdSchema.parse(id));
+        return row === undefined ? undefined : connection.parseNativeRow("write_attempts", row, WriteAttemptRecordSchema);
+      },
       listByIntent: (writeIntentId: string) => listAttemptsByIntent(connection, writeIntentId),
     }),
   };
