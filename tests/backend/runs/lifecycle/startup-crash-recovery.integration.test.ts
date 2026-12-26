@@ -17,7 +17,11 @@ import { assertLogoutResourcesClosed, assertShutdownResourcesClosed } from "../.
 import { ABSENCE_1, ABSENCE_2, WRITE_ATTEMPT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { writeFenceFixtureInput } from "../../../support/helpers/write-fence-fixture.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
-import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
+import { withReusableReadonlyAuthoritySnapshots } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
+import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 
 const world = createRunRecordServiceTestWorld();
 afterEach(async () => { await world.cleanup(); vi.restoreAllMocks(); });
@@ -234,15 +238,33 @@ it("parks only the exited worker's submission and keeps its generation", async (
   assert.deepEqual(f.database.authority.writeAttempts.get(intent.currentAttemptId), interruptedAttempt(attempt, f.recoveryRequest.now));
 });
 
-it("repairs a previous crash park once without changing the run or recording a second park", async () => {
-  const f = await world.interruptedFixture();
+async function earlierCrash(f: Interrupted) {
   const intent = await firstSave(f);
   const attempt = f.database.authority.writeAttempts.get(intent.currentAttemptId);
   assert.ok(attempt);
-  const { runId, expectedVersion, claim, now } = f.recoveryRequest;
-  const parked = requireLifecycleApplied(f.service.workerTransition({ commandId: randomUUID(), runId, expectedVersion, claim,
-    lifecycle: { state: "parked-write", writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, parkedAt: now,
-      code: "unknown", message: `RUN_CRASH_WRITE_UNRESOLVED: ${ERROR_CATALOG.RUN_CRASH_WRITE_UNRESOLVED.text}` } }));
+  const parked = requireLifecycleApplied(f.service.recoverCrash(f.recoveryRequest, f.lock));
+  assert.equal(parked.lifecycle.state, "parked-write");
+  using raw = new DatabaseSync(join(f.root, "state.db"));
+  const guards = raw.prepare("SELECT sql FROM sqlite_schema WHERE name IN ('write_attempts_immutable','write_intents_no_retry')").all();
+  assert.equal(guards.length, 2);
+  raw.exec("BEGIN; DROP TRIGGER write_attempts_immutable; DROP TRIGGER write_intents_no_retry");
+  assert.equal(raw.prepare("UPDATE write_intents SET status='attempting', payload_json=?, updated_at=? WHERE id=?")
+    .run(canonicalJsonStringify(intent), intent.updatedAt, intent.writeIntentId).changes, 1);
+  assert.equal(raw.prepare("UPDATE write_attempts SET payload_json=?, created_at=? WHERE id=?")
+    .run(canonicalJsonStringify(attempt), attempt.recordedAt, intent.currentAttemptId).changes, 1);
+  for (const guard of guards) {
+    assert.ok(typeof guard.sql === "string");
+    raw.exec(guard.sql);
+  }
+  raw.exec("COMMIT");
+  return { parked, intent, attempt };
+}
+
+it("repairs a previous crash park once without changing the run or recording a second park", async () => {
+  const f = await world.interruptedFixture();
+  const { parked: original, intent, attempt } = await earlierCrash(f);
+  const { runId, now } = f.recoveryRequest;
+  const parked = requireLifecycleApplied(f.service.transition({ commandId: randomUUID(), runId, expectedVersion: original.version, displayName: "Synthetic rename" }));
   const events = f.database.authority.timelineEvents.page({ runId });
   f.clock.advanceWall(1000);
   reconcileStartupCrash({ ...f, lifecycle: f.service });
@@ -251,6 +273,86 @@ it("repairs a previous crash park once without changing the run or recording a s
   assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), interruptedIntent(intent, now));
   assert.deepEqual(f.database.authority.writeAttempts.get(intent.currentAttemptId), interruptedAttempt(attempt, now));
   assert.deepEqual(f.database.authority.timelineEvents.page({ runId }), events);
+});
+
+type Fixture = Awaited<ReturnType<typeof world.fixture>>;
+
+function claimOtherRun(f: Fixture) {
+  const workflow = f.request.workflow;
+  const { member } = testAdmittedWorker(f.database, f.clock, { path: join(f.root, "state.db"), workflow, poolIndex: 2, browserSystems: [] });
+  const other = world.created(f.service, { ...f.request, commandId: randomUUID(), matchKey: "other-synthetic-item" });
+  const claimed = requireLifecycleApplied(f.service.claimNext({ commandId: randomUUID(), workflow, workerId: member.workerId, runtimeConfig: f.runtimeConfig }));
+  assert.equal(claimed.envelope.runId, other.envelope.runId);
+  return claimed;
+}
+
+it.each(["first", "last"] as const)("warns once for a lookalike park ordered %s and recovers the other run and lease", async order => {
+  const f = await world.fixture(undefined, undefined, { interrupted: true });
+  const before = order === "last" ? claimOtherRun(f) : undefined;
+  const run = world.runningRun(f.service, f.request, f.runtimeConfig);
+  const workerId = "person-lookup-worker-1";
+  const claim = { workerId, claimGeneration: run.claimGeneration };
+  const runId = run.envelope.runId;
+  const now = f.clock.now().toISOString();
+  const { database, service } = f;
+  const { authority } = database;
+  const intent = await attemptingOwnedWrite({ database, fence: async input => authority.writeIntents.fenceAttempt(input) }, run);
+  const attempt = authority.writeAttempts.get(intent.currentAttemptId);
+  assert.ok(attempt);
+  const parked = requireLifecycleApplied(service.workerTransition({ commandId: randomUUID(), runId, expectedVersion: run.version, claim,
+    lifecycle: { state: "parked-write", writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, parkedAt: now,
+      code: "unknown", message: `RUN_CRASH_WRITE_UNRESOLVED: ${ERROR_CATALOG.RUN_CRASH_WRITE_UNRESOLVED.text}` } }));
+  const other = before ?? claimOtherRun(f);
+  assert.equal(runId < other.envelope.runId, order === "first");
+  const credentialKey = "cd".repeat(32);
+  assert.equal(authority.duoCeremonyLeases.acquire({ credentialKey, workerId, system: "ucpath", now, ttlMs: 60000 }).state, "acquired");
+  const start = () => reconcileStartupCrash({ ...f, lifecycle: service, lock: f.lifetime });
+  start();
+  assert.equal(authority.failures.listByRun(other.envelope.runId)[0]?.code, "RUN_INTERRUPTED_BY_CRASH");
+  assert.equal(authority.duoCeremonyLeases.get(credentialKey)?.state, "released");
+  const notes = authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID);
+  assert.deepEqual(notes.filter(note => note.title === "RUN_STOPPED_WRITE_RECOVERY_UNPROVED").map(note => note.links), [[{ kind: "run", runId }]]);
+  f.clock.advanceWall(1000);
+  start();
+  assert.deepEqual(authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID), notes);
+  assert.deepEqual(authority.runs.get(runId), parked);
+  assert.deepEqual(authority.writeIntents.get(intent.writeIntentId), intent);
+  assert.deepEqual(authority.writeAttempts.get(intent.currentAttemptId), attempt);
+});
+
+it.each(["attempting", "parked"] as const)("checks a parked run with an %s intent on the exact accepted startup image", async status => {
+  const f = await world.interruptedFixture({ nativePaths: true });
+  if (status === "attempting") await earlierCrash(f);
+  else {
+    leaveWaiting(f, await firstSave(f));
+    requireLifecycleApplied(f.service.recoverCrash(f.recoveryRequest, f.lock));
+  }
+  const context = f.machine.readInstallationContext();
+  assert.ok(context);
+  const { profileId } = f.admission.profileBinding;
+  await f.closeController();
+  for (const pass of ["issue", "accept"]) {
+    const lifetime = await RuntimeLifetimeLock.acquire(0);
+    world.cleanups.push(() => lifetime.close());
+    const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(context.workspace, lifetime);
+    try {
+      await AuthorityDatabase.stopped.withUpgradeInspections(() => withReusableReadonlyAuthoritySnapshots(async () => {
+        const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+        AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId, "a".repeat(64));
+        const checked = prepare.mock.calls.some(([sql]) => sql === "PRAGMA quick_check(1)");
+        prepare.mockRestore();
+        assert.equal(checked, pass === "issue");
+        if (pass === "issue") return;
+        const operation = machine.machine.maintenanceOperation();
+        const owner = machine.profiles.admitStoppedProfileRepair(profileId, operation);
+        try {
+          const admission = owner.stopped.forStoppedMaintenance(operation);
+          try { assert.equal(AuthorityDatabase.stopped.startupRecoveryIdle(admission, f.clock), status === "parked"); }
+          finally { if (admission !== owner) admission.release(); }
+        } finally { owner.release(); }
+      }));
+    } finally { machine.release(); }
+  }
 });
 
 it("ends a run whose attempt was settled as safe to retry without claiming a save", async () => {
