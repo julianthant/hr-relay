@@ -130,6 +130,31 @@ async function backend() {
   }
 }
 
+async function bundledBrowser() {
+  const { DEFAULT_BROWSER_LAUNCHER } = await import("../../../src/backend/runtime/browser/native-browser.js");
+  const { chromium } = await import("playwright");
+  const context = await DEFAULT_BROWSER_LAUNCHER.launch({
+    profileDirectory: join(root, "profile"), extensionDirectory: join(root, "extension"), headless: true,
+    acceptDownloads: false, downloadsPath: root, viewport: null, timeoutMs: 7_000,
+  });
+  await context.setOffline(true);
+  const extension = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker", { timeout: 5_000 });
+  assert.ok(extension.url().endsWith("/src/workflow-background.js"));
+  const browser = context.browser();
+  assert.ok(browser);
+  const session = await browser.newBrowserCDPSession();
+  const command = await session.send("Browser.getBrowserCommandLine");
+  assert.equal(command.arguments[0], chromium.executablePath());
+  assert.ok(command.arguments[0].startsWith(join(root, "relay", "node_modules", "playwright-core", ".local-browsers", "chromium-")));
+  const { processInfo } = await session.send("SystemInfo.getProcessInfo");
+  const main = processInfo.filter(info => info.type === "browser");
+  assert.equal(main.length, 1);
+  writeFileSync(join(root, "browser-pid"), String(main[0].id));
+  process.send?.("ready");
+  await once(process, "disconnect");
+  await context.close();
+}
+
 async function workerTree() {
   if (mode !== "browser") await once(process, "message", { signal: AbortSignal.timeout(8_000) });
   const first = await startJobFixture();
@@ -165,6 +190,7 @@ function targetId(reply: unknown) {
 }
 
 if (["backend", "shared", "before-ready", "before-byte", "ignore-closed-pipe", "disconnect", "launcher"].includes(mode)) await backend();
+else if (mode === "bundled") await bundledBrowser();
 else if (mode === "forbidden") writeFileSync(join(root, "started"), "escaped");
 else if (mode === "ignore-pipe" || mode === "close-pipe") await detachedTree();
 else if (mode === "middle") {
