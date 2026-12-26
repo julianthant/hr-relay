@@ -28,11 +28,11 @@ function ReviewReadFailed({ refusal, onReread }: { refusal?: string; onReread: (
   } }} />;
 }
 
-export function ReviewNotice({ feedback, check, reload, repairRecordId, state, reread, cardMessage }: Partial<Pick<OcrEditor,
-  "feedback" | "check" | "reload" | "repairRecordId" | "state" | "reread">> & { cardMessage?: string }) {
+export function ReviewNotice({ feedback, check, reload, repairRecordId, state, reread }: Partial<Pick<OcrEditor,
+  "feedback" | "check" | "reload" | "repairRecordId" | "state" | "reread">>) {
   const failed = state === "failed";
   const recover = check ?? reload ?? (failed ? reread : undefined);
-  const message = reviewMessage(feedback, cardMessage, failed);
+  const message = reviewMessage(feedback, failed);
   const label = check ? "Check result" : reload ? "Discard local changes" : "Retry";
   const refreshing = state === "loading" && <Badge tone="neutral" className="absolute right-14 top-4">Refreshing</Badge>;
   if (!message) return refreshing;
@@ -63,8 +63,7 @@ export function RunReview({ selection, focus }: { selection: LogSelection; focus
   const approval = approvalSummary(resource.page?.ocr, resource.includes);
   const readOnly = resource.readOnly || discarded;
   return <>
-    <ReviewNotice {...resource} cardMessage={!readOnly && resource.repairRecordId
-      ? approval.contactBlockers.get(resource.repairRecordId) : undefined} />
+    <ReviewNotice {...resource} />
     <RecordReview runId={selection.row.runId} subject={selection.row.title} readOnly={readOnly} discarded={discarded}
       cards={cards.map(card => ({ ...card, selectionHeld: Boolean(resource.check || resource.repairRecordId), approvalError: approval.contactBlockers.get(card.record.id),
         disposition: resource.readOnly ? card.disposition : discarded ? { label: "Discarded", tone: "neutral" } : undefined }))}
