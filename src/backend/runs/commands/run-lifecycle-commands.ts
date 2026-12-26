@@ -108,7 +108,8 @@ export function executeRetry(
       runId: current.envelope.runId, expectedVersion: request.target.expectedVersion,
       runtimeConfig: selectRunRuntime(repositories), appVersion: dependencies.appVersion,
       sourceCommandId: request.commandId,
-    }, descriptor, { ...protectedSubjectDisplay(retainedRunProtectedBindings(current), () => ({ title: planning.title(value), subtitle: planning.subtitle(value) })), actorId: request.requestedBy }), relatedRunChanges);
+    }, descriptor, { ...protectedSubjectDisplay(retainedRunProtectedBindings(current), () => ({ title: planning.title(value),
+      subtitle: planning.subtitle(value) })), actorId: request.requestedBy }, dependencies.verifyOcrRerunPdf), relatedRunChanges);
     if (current.envelope.parent !== undefined) children = dependencies.lifecycle.continueDelegations(record, request.commandId, relatedRunChanges);
   } catch (error) {
     if (current.envelope.parent !== undefined && (error instanceof RerunRefusedError || error instanceof RunContinuationRefusedError))

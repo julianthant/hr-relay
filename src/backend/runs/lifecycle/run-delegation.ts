@@ -1,3 +1,4 @@
+import type { VerifyOcrRerunPdf } from "../start/standalone-ocr-rerun.js";
 import { ReadApprovedOcrRecord } from "../../../models/processing/ocr/read-approved-record.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import type { RunExistence } from "../../../models/config/authority.js";
@@ -65,8 +66,8 @@ export abstract class RunDelegation extends RunAdmission {
     return requeueRun(this.dependencies, this.#operationPort, input);
   }
 
-  retry(input: unknown, descriptor: AnyWorkflowDescriptor, publication?: RunQueuedPublication): RunMutationOutcome | RunExistence {
-    return retryRun(this.dependencies, this.#operationPort, { input, descriptor, publication });
+  retry(input: unknown, descriptor: AnyWorkflowDescriptor, publication?: RunQueuedPublication, verifyPdf?: VerifyOcrRerunPdf): RunMutationOutcome | RunExistence {
+    return retryRun(this.dependencies, this.#operationPort, { input, descriptor, publication }, verifyPdf);
   }
 
   recover(input: unknown, descriptor: AnyWorkflowDescriptor, publication?: RunQueuedPublication): RunMutationOutcome | RunExistence {

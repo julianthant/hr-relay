@@ -31,7 +31,8 @@ import { assertRunRecoveryCommandScope, planDelegatedRetry, planRunRecovery } fr
 import { assertOcrChildRetryCurrent, assertOcrRecoverySnapshotCurrent } from "./ocr-review-authority.js";
 import { runRuntimeMatches } from "./run-claim-admission.js";
 import { journalRun, refused, requireLifecycleApplied } from "./run-lifecycle-outcome.js";
-import { standaloneOcrRetryRefusal } from "./standalone-ocr-page-replay.js";
+import type { VerifyOcrRerunPdf } from "../start/standalone-ocr-rerun.js";
+import { admitStandaloneOcrRetry } from "./standalone-ocr-page-replay.js";
 import type {
   RelatedRunChange,
   RunMutationOutcome,
@@ -165,7 +166,7 @@ type SuccessorRequest = { input: unknown; descriptor: AnyWorkflowDescriptor; pub
 export function retry(
   dependencies: RecoveryDependencies,
   port: RecoveryPort,
-  { input, descriptor, publication }: SuccessorRequest,
+  { input, descriptor, publication }: SuccessorRequest, verifyPdf?: VerifyOcrRerunPdf,
 ): RunMutationOutcome | RunExistence {
   const request = CanonicalRetrySourceRequestSchema.parse(input);
   descriptorRuntimeNodes(descriptor);
@@ -184,12 +185,12 @@ export function retry(
     if (repositories.runs.admission().state !== "open") return refused({ reason: "policy-refused" });
     if (source.disposition !== "live" || run.lifecycle.state !== "terminal") return refused({ reason: "invalid-state" });
     assertOcrChildRetryCurrent(repositories, port, run);
-    return retryAttempt({ dependencies, port, repositories, run, descriptor }, request, journal.command, publication);
+    return retryAttempt({ dependencies, port, repositories, run, descriptor, verifyPdf }, request, journal.command, publication);
   });
 }
 
 type AttemptSource = { dependencies: RecoveryDependencies; port: RecoveryPort; repositories: AuthorityRepositories; run: RunRecord; descriptor: AnyWorkflowDescriptor };
-function retryAttempt(source: AttemptSource, request: z.infer<typeof CanonicalRetrySourceRequestSchema>,
+function retryAttempt(source: AttemptSource & { verifyPdf: VerifyOcrRerunPdf | undefined }, request: z.infer<typeof CanonicalRetrySourceRequestSchema>,
   command: z.infer<typeof RunLifecycleCommandRecordSchema>, publication?: RunQueuedPublication): RunMutationOutcome {
   const { dependencies, repositories, run, descriptor } = source;
   const delegation = run.envelope.parent === undefined ? undefined : prepareDelegationRetry(repositories,
@@ -201,7 +202,7 @@ function retryAttempt(source: AttemptSource, request: z.infer<typeof CanonicalRe
     return refused({ reason: "schema-mismatch", digest: run.envelope.contractFingerprint });
   }
   if (!runRuntimeMatches(dependencies.database.authority, request.runtimeConfig)) return refused({ reason: "runtime-stale" });
-  const ocrRefusal = standaloneOcrRetryRefusal(repositories, run, dependencies.resolveDescriptor);
+  const ocrRefusal = admitStandaloneOcrRetry(repositories, run, dependencies.resolveDescriptor, source.verifyPdf);
   if (ocrRefusal !== undefined) return refused(ocrRefusal);
   const continuation = delegation === undefined || delegation.scope !== undefined ? undefined : planDelegatedRetry(repositories, descriptor, run, {
     sourceCommandId: delegation.source.commandId,

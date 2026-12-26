@@ -1,27 +1,25 @@
+import { ExtractFormPage } from "../../../models/processing/ocr/extract-form-page.js";
 import type { RunRecordRefusal } from "../../../models/config/authority.js";
 import { completionFromAuthorization } from "../../../models/run/completion.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest, terminalEvidenceResult, type RunResultRecord } from "../../../models/run/result.js";
-import { ExtractFormPage } from "../../../models/processing/ocr/extract-form-page.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
-import { checkpointLookupKey, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
+import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { OcrPageWorkflowInputSchema } from "../../../models/workflows/ocr-page/input.js";
-import { ReadOcrPageReading } from "../../../models/workflows/ocr-page/read-page-reading.js";
 import { OcrInputSchema } from "../../../models/workflows/ocr/input.js";
 import { timelineCheckpointReference } from "../../../models/events/timeline.js";
 import { OcrPageReadingSchema } from "../../../models/workflows/ocr/page-accounting.js";
 import { ocrExtractionId } from "../../../models/workflows/ocr/source-manifest.js";
-import { deriveStableUuid, lifecycleCommandId } from "../../../rules/identity/identifiers.js";
+import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { taskSpanPath } from "../../logs/span-emitter.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { runSettingsAvailable } from "../settings/run-settings.js";
-import { verifyPublication } from "./ocr-review-checkpoints.js";
+import { claimFacts, checkpointPublication, UnprovedPageReading } from "./standalone-ocr-page-evidence.js";
+import { verifyInterruptedStandaloneOcrPdf, type VerifyOcrRerunPdf } from "../start/standalone-ocr-rerun.js";
 
 type PageNode = "extract" | "read-page-reading";
 type StoredReading = NonNullable<ReturnType<AuthorityRepositories["ocrExtractions"]["get"]>>;
@@ -80,42 +78,6 @@ function assertPageIdentity(child: RunRecord, page: RunRecord) {
     || child.envelope.contractFingerprint !== page.envelope.contractFingerprint
     || child.envelope.configFingerprint !== page.envelope.configFingerprint || child.envelope.dryRun !== page.envelope.dryRun
     || !same(child.input.parsed, page.input.parsed)) throw refuse();
-}
-
-function claimFacts(repositories: AuthorityRepositories, run: RunRecord, generation: number) {
-  const facts = repositories.runStateFacts.list(run.envelope.runId);
-  const claims = facts.filter(({ fact }) => fact.kind === "claimed");
-  const claim = claims[generation - 1], next = claims[generation];
-  if (claims.length !== run.claimGeneration || claim?.fact.kind !== "claimed"
-    || claim.fact.attempt !== run.envelope.attempt) throw refuse();
-  return { claim: claim.fact, steps: facts.filter(row => row.cursor > claim.cursor && (next === undefined || row.cursor < next.cursor)) };
-}
-
-function successfulStep(repositories: AuthorityRepositories, run: RunRecord, checkpoint: RunCheckpointRecord) {
-  const { claim, steps } = claimFacts(repositories, run, checkpoint.claimGeneration);
-  const matching = steps.filter(({ fact }) => {
-    if (!("execution" in fact) || fact.attempt !== checkpoint.attempt) return false;
-    const attempt = Number(fact.execution.split(".").at(-1));
-    return Number.isSafeInteger(attempt) && attempt > 0
-      && fact.execution === taskSpanPath(run.envelope.traceId, checkpoint.nodeId, attempt, checkpoint.claimGeneration);
-  });
-  const started = matching.at(-2), finished = matching.at(-1);
-  if (started?.fact.kind !== "step-started" || finished?.fact.kind !== "step-finished"
-    || finished.fact.outcome !== "done" || finished.fact.notRunReason !== null
-    || started.fact.execution !== finished.fact.execution || Date.parse(started.fact.at) < Date.parse(claim.at)
-    || Date.parse(checkpoint.writtenAt) < Date.parse(started.fact.at) || Date.parse(checkpoint.writtenAt) > Date.parse(finished.fact.at)
-    || run.lifecycle.state === "terminal" && Date.parse(finished.fact.at) > Date.parse(run.lifecycle.endedAt)) throw refuse();
-  return { started: started.cursor, finished: finished.cursor, finishedAt: finished.fact.at };
-}
-
-function checkpointPublication(repositories: AuthorityRepositories, child: RunRecord, checkpoint: RunCheckpointRecord) {
-  const event = repositories.timelineEvents.get(deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(checkpoint)), child.envelope.runId);
-  verifyPublication(child, checkpoint, event, undefined);
-  const contract = checkpoint.nodeId === "extract" ? ExtractFormPage : ReadOcrPageReading;
-  if (event?.source.kind !== "native" || checkpoint.assertion !== undefined
-    || checkpoint.output.schemaHash !== deriveSchemaHash(contract.output, "output")
-    || checkpoint.implFingerprint !== taskImplFingerprint(contract)) throw refuse();
-  return { event: event.cursor, step: successfulStep(repositories, child, checkpoint) };
 }
 
 function assertReadingBeforeFailure(repositories: AuthorityRepositories, child: RunRecord, finishedAt: string) {
@@ -180,20 +142,43 @@ function publishedReading(repositories: AuthorityRepositories, child: RunRecord,
   if (origin === undefined) throw refuse();
   const { extract } = origin;
   const input = OcrPageWorkflowInputSchema.parse(child.input.parsed.value);
-  const reading = OcrPageReadingSchema.parse(readingCheckpoint.output.value);
+  const parsed = OcrPageReadingSchema.safeParse(readingCheckpoint.output.value);
+  if (!parsed.success) throw new UnprovedPageReading(child);
+  const reading = parsed.data;
   if (input.reading.kind !== "subscription" || !same(input.page, reading.input)
     || stored === undefined || !same(stored, { ...reading, binding: "source-bound" }) || !same(extract.output.value, reading.extraction)
     || reading.extraction.source.kind !== "provider" || reading.extraction.source.providerId !== "chatgpt-subscription") throw refuse();
-  const readingPublication = checkpointPublication(repositories, child, readingCheckpoint);
+  const readingPublication = checkpointPublication(repositories, child, readingCheckpoint, extract);
   if (origin.event >= readingPublication.event
     || origin.step !== undefined && origin.step.finished >= readingPublication.step.started) throw refuse();
   assertReadingBeforeFailure(repositories, child, readingPublication.step.finishedAt);
   return { extract, "read-page-reading": readingCheckpoint, reading };
 }
 
+function disconnectedBeforeDispatch(failure: ReturnType<typeof currentUnwrittenFailure>) {
+  return failure?.nodeId === "extract" && failure.taskId === ExtractFormPage.id && failure.code === "PROVIDER_UNAVAILABLE"
+    && failure.summary === `[${ExtractFormPage.id}] provider-unavailable: the ocr.extract provider is unavailable (adapter-unavailable): OCR provider not connected`
+    && failure.causeChain[0]?.summary === failure.summary;
+}
+
+function assertNoPendingRead(repositories: AuthorityRepositories, child: RunRecord) {
+  const { runId, traceId, attempt } = child.envelope;
+  const steps = repositories.runStateFacts.list(runId).filter(({ fact }) =>
+    "execution" in fact && fact.attempt === attempt && fact.execution.startsWith(`${traceId}/extract#`));
+  if (steps.length === 0 && (child.claimGeneration === 0 || child.lifecycle.state === "running")) return;
+  const start = steps[0]?.fact, end = steps[1]?.fact;
+  if (steps.length !== 2 || start?.kind !== "step-started" || end?.kind !== "step-finished"
+    || start.execution !== `${traceId}/extract#${child.claimGeneration}.1` || end.execution !== start.execution
+    || end.outcome !== "failed" || end.notRunReason !== null
+    || !disconnectedBeforeDispatch(currentUnwrittenFailure(repositories, child))) throw new UnprovedPageReading(child);
+}
+
 function unfinishedPage(repositories: AuthorityRepositories, { child, terminal }: PageMember, page: RunRecord, stored: StoredReading | undefined) {
   const extract = sourceCheckpoint(repositories, child, "extract");
-  if (extract === undefined) return;
+  if (extract === undefined) {
+    assertNoPendingRead(repositories, child);
+    return;
+  }
   if (stored !== undefined || child.lifecycle.state !== "terminal" || terminal?.state === "satisfied") throw refuse();
   return { extract: verifiedExtraction(repositories, child, page, extract), "read-page-reading": undefined, reading: undefined };
 }
@@ -206,7 +191,7 @@ function publishedPage(repositories: AuthorityRepositories, member: PageMember, 
   if (terminal?.state === "satisfied" && terminal.kind === "ordinary") {
     if (terminal.result.resultSchemaHash !== deriveSchemaHash(OcrPageReadingSchema, "output")
       || !citesReading(terminal.result, checkpoint)
-      || !same(OcrPageReadingSchema.parse(terminal.result.result.value), checkpoint.output.value)) throw refuse();
+      || !same(terminal.result.result.value, checkpoint.output.value)) throw refuse();
   } else if (child.lifecycle.state !== "terminal"
     || child.lifecycle.outcome !== "interrupted" && terminal?.state !== "cancelled" && terminal?.state !== "failed") return;
   return publishedReading(repositories, child, checkpoint, stored);
@@ -218,11 +203,11 @@ export function readStandaloneOcrPageReplay(repositories: AuthorityRepositories,
   const stored = repositories.ocrExtractions.get(ocrExtractionId(input.page));
   const ownReading = sourceCheckpoint(repositories, page, "read-page-reading");
   if (ownReading !== undefined) return publishedReading(repositories, page, ownReading, stored)[nodeId];
+  const own = sourceCheckpoint(repositories, page, "extract");
+  if (own === undefined && nodeId === "extract") assertNoPendingRead(repositories, page);
   const retained = retainedPageReading(repositories, root.envelope.retryOf, page);
   if (retained !== undefined) return retained[nodeId];
-  const own = sourceCheckpoint(repositories, page, nodeId);
-  if (own !== undefined) checkpointPublication(repositories, page, own);
-  return own;
+  if (own !== undefined && nodeId === "extract") return verifiedExtraction(repositories, page, page, own);
 }
 
 function retainedPageReading(repositories: AuthorityRepositories, previous: string | undefined, page: RunRecord) {
@@ -319,12 +304,12 @@ function retryRuntimeCurrent(repositories: AuthorityRepositories, envelope: RunR
 
 function interruptedRetryRefusal(): RunRecordRefusal {
   return { reason: "illegal-transition", from: "terminal", to: "queued",
-    message: "Open Rerun to review unfinished steps and continue this interrupted Standalone OCR run." };
+    message: "Open Rerun to review unfinished steps" };
 }
 
 function completedRetryRefusal(): RunRecordRefusal {
   return { reason: "illegal-transition", from: "terminal", to: "queued",
-    message: "Use Rerun to review and confirm a new reading for completed Standalone OCR." };
+    message: "Use Rerun to confirm a new reading" };
 }
 
 function retryEvidenceRefusal(repositories: AuthorityRepositories, run: RunRecord, failed: boolean,
@@ -338,9 +323,10 @@ function retryEvidenceRefusal(repositories: AuthorityRepositories, run: RunRecor
     const allPagesWithoutRecords = hasSettledRecordlessPages(repositories, run, resolveDescriptor?.("ocr-page"));
     if (failed && allPagesWithoutRecords) {
       return { reason: "illegal-transition", from: "terminal", to: "queued",
-        message: "Use Rerun to review and confirm a new reading. Every page settled without a reviewable record." };
+        message: "No records found · Use Rerun" };
     }
   } catch (error) {
+    if (error instanceof UnprovedPageReading) return { reason: "illegal-transition", from: "terminal", to: "queued", message: error.message };
     if (error instanceof RunContinuationRefusedError || error instanceof OcrReviewRefusedError) return { reason: "policy-refused" };
     throw error;
   }
@@ -361,4 +347,19 @@ export function standaloneOcrRetryRefusal(repositories: AuthorityRepositories, r
     return completedRetryRefusal();
   }
   return retryEvidenceRefusal(repositories, run, outcome === "failed", resolveDescriptor);
+}
+
+export function admitStandaloneOcrRetry(repositories: AuthorityRepositories, run: RunRecord,
+  resolve: ((workflowId: string) => AnyWorkflowDescriptor | undefined) | undefined, verifyPdf: VerifyOcrRerunPdf | undefined): RunRecordRefusal | undefined {
+  if (run.envelope.workflow !== "standalone-ocr") return;
+  const refusal = standaloneOcrRetryRefusal(repositories, run, resolve);
+  if (refusal !== undefined) return refusal;
+  const descriptor = resolve?.(run.envelope.workflow);
+  if (descriptor === undefined) return { reason: "policy-refused" };
+  try {
+    verifyInterruptedStandaloneOcrPdf(repositories, run, descriptor, verifyPdf);
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    return { reason: "illegal-transition", from: "terminal", to: "queued", message: "Could not verify the original PDF" };
+  }
 }
