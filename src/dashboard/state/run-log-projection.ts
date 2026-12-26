@@ -29,9 +29,15 @@ function skippedMessage(event: TimelineEvent, category: TimelineCategory | undef
   return reasoned(word, reason === "step-omitted" && !byHand ? "operator-asserted" : reason);
 }
 
-function eventEntry(event: TimelineEvent, detail: RunDetailWire, time: string): LogEntry | undefined {
+function actionLabel(label: string): string {
+  if (label === "Read Exact Pending Set") return "Check pending terminations";
+  if (label === "Bind the selected roster rows") return "Match selected roster rows";
+  return plainStepLabel(label);
+}
+
+function eventEntry(event: TimelineEvent, detail: RunDetailWire, time: string, label: string): LogEntry | undefined {
   if (event.state === "pending") return undefined;
-  const id = event.noteId, label = plainStepLabel(event.label), word = EVENT_STATE_WORD[event.state];
+  const id = event.noteId, word = EVENT_STATE_WORD[event.state];
   if (detail.header.status === "interrupted" && (event.state === "active" || event.state === "blocked")) {
     return { kind: "note", id, time, message: `${label} · Interrupted here. The run stopped before this step finished.` };
   }
@@ -57,9 +63,17 @@ function eventSteps({ detail, sections }: RunLogSnapshot): PlacedStep[] {
       const id = gate.gateId;
       return [{ step: { id, time, title: plainStepLabel(gate.label), entries: [{ kind: "decision", id, time, decision }] }, order, nodeId }];
     }
-    const entry = eventEntry(event, detail, time);
-    return entry === undefined ? [] : [{ step: { id: event.noteId, time, title: plainStepLabel(event.label), entries: [entry] }, order, nodeId, groupable: true }];
+    const title = actionLabel(event.label);
+    const entry = eventEntry(event, detail, time, title);
+    return entry === undefined ? [] : [{ step: { id: event.noteId, time, title, entries: [entry] }, order, nodeId, groupable: true }];
   });
+}
+
+function stepHeading(step: LogStep, category: TimelineCategory | undefined, sameStep: boolean): Pick<LogStep, "title" | "header"> {
+  const title = category === undefined ? step.title : plainStepLabel(category.label);
+  const first = step.entries[0];
+  const repeated = first?.kind === "decision" && first.decision.state !== "recorded" && (sameStep || first.decision.title === title);
+  return repeated ? { title, header: false } : { title };
 }
 
 function groupSteps(placed: readonly PlacedStep[], categoryOf: CategoryOf): readonly PlacedStep[] {
@@ -77,7 +91,7 @@ function groupSteps(placed: readonly PlacedStep[], categoryOf: CategoryOf): read
     if (grouped.at(-1)?.groupable === true && current.groupable === true && key === previousKey) entries.push(...step.entries);
     else {
       entries = [...step.entries];
-      grouped.push({ ...current, step: { ...step, entries, title: category === undefined ? step.title : plainStepLabel(category.label), ...(system === undefined ? {} : { system }) } });
+      grouped.push({ ...current, step: { ...step, entries, ...stepHeading(step, category, key === previousKey), ...(system === undefined ? {} : { system }) } });
     }
     previousKey = key;
   }
@@ -95,7 +109,7 @@ function namedStep({ step, nodeId }: PlacedStep, categoryOf: CategoryOf): LogSte
 
 function timelineSubstep(member: TimelineCategory["members"][number]): LogTimelineStage["substeps"][number] {
   if (member.nodeId === undefined) throw new RunLogIdentityError("RUN_LOG_CATEGORY_MEMBER_IDENTITY_MISMATCH");
-  return { id: member.nodeId, label: plainStepLabel(member.label), state: member.state === "replayed" ? "completed" : timelineState(member.state),
+  return { id: member.nodeId, label: actionLabel(member.label), state: member.state === "replayed" ? "completed" : timelineState(member.state),
     ...(member.durationSec === undefined ? {} : { durationLabel: formatDuration(member.durationSec) }) };
 }
 

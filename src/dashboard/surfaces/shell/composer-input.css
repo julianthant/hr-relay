@@ -13,11 +13,12 @@
 #hub-panel-assistant .hub-toolbar #hub-model-trigger{flex:0 1 auto;min-width:0;margin-left:auto}
 #hub-panel-assistant .hub-toolbar #hub-model-trigger span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
 #hub-panel-assistant .hub-toolbar .hub-effort{color:var(--ui-secondary)}
-#hub-panel-assistant #hub-send{flex:none;width:28px;min-width:28px;height:28px;padding:0;border-radius:50%;background:var(--ui-primary);color:var(--ui-panel);border:0}
+#hub-panel-assistant #hub-send[aria-label="Save message"]{--send-bg:var(--ds-accent);--send-fg:var(--ds-accent-fg)}
+#hub-panel-assistant #hub-send{flex:none;width:28px;min-width:28px;height:28px;padding:0;border-radius:50%;background:var(--send-bg,var(--ui-primary));color:var(--send-fg,var(--ui-panel));border:0}
 #hub-panel-assistant .hub-toolbar .hub-full-access{color:var(--ui-warning)!important}
 #hub-panel-assistant #hub-send:enabled:not([aria-disabled]):hover{opacity:.85}
 #hub-panel-assistant #hub-send[aria-disabled]{cursor:default;background:var(--hub-tint-hover);color:var(--ui-secondary)}
-#hub-panel-assistant #hub-send:focus-visible{background:var(--ui-primary)!important;color:var(--ui-panel)!important}
+#hub-panel-assistant #hub-send:focus-visible{background:var(--send-bg,var(--ui-primary))!important;color:var(--send-fg,var(--ui-panel))!important}
 .hub-assistant-menu{position:fixed;z-index:60;margin:0;width:310px;max-width:calc(100vw - 16px);overflow:auto;overscroll-behavior:contain;border:1px solid var(--ui-stroke);background:var(--ui-field);color:var(--ui-primary);border-radius:16px;padding:4px;box-shadow:0 8px 28px rgb(0 0 0 / .14),0 1px 3px rgb(0 0 0 / .08);font-size:14px}
 html[data-demo-theme=dark] .hub-assistant-menu{box-shadow:0 10px 32px rgb(0 0 0 / .5),0 1px 3px rgb(0 0 0 / .4)}
 .hub-assistant-menu[data-menu=model]{width:224px}

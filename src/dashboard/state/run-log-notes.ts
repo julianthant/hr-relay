@@ -104,7 +104,7 @@ export function runDecisionStep(decision: RunDetailWire["decision"], lastTime: s
   const time = lastTime ?? "—";
   const entry: LogEntry = decision.type === "cancelling" || decision.type === "stalled" ? { kind: "note", id: RUN_DECISION_STEP_ID, time, message: decision.title }
     : { kind: "decision", id: RUN_DECISION_STEP_ID, time, decision: { title: decision.title, state: "held", served: decision } };
-  return [{ id: RUN_DECISION_STEP_ID, time, title: decision.title, header: false, entries: [entry] }];
+  return [{ id: RUN_DECISION_STEP_ID, time, title: decision.title, header: false, ...(decision.type === "stalled" ? { interrupted: true } : {}), entries: [entry] }];
 }
 
 export function identityRefusalReason(cause: unknown): string {

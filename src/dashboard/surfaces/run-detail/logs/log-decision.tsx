@@ -66,7 +66,8 @@ const decisionContext = (decision: LogDecision, served?: RunDecisionWire) => ser
 function decisionBody(decision: LogDecision, fieldLabel?: string) {
   const { field, comparison, served } = decision;
   return <>
-    {decision.attemptedAction && decision.attemptedAction !== decision.title && <p className="log-attempted">While trying to <strong>{decision.attemptedAction}</strong></p>}
+    {decision.attemptedAction && decision.attemptedAction.toLowerCase() !== decision.title.toLowerCase() &&
+      <p className="log-attempted">While trying to <strong>{decision.attemptedAction}</strong></p>}
     {decision.lastCompleted && <p className="log-last-completed"><Check aria-hidden className="size-3" />Last completed · {decision.lastCompleted}</p>}
     {field && <div className="log-failed-field"><span>{fieldLabel ?? field.label}</span><strong>{field.value}</strong><span>{field.outcome}</span></div>}
     {served?.spreadsheetDifferences && spreadsheetDifferences(served.spreadsheetDifferences)}
@@ -83,24 +84,38 @@ const cardHead = (decision: LogDecision, served: RunDecisionWire, option: Decisi
 const confirmLabel = (choices: readonly DecisionOptionWire[], option: DecisionOptionWire | undefined) =>
   choices.length === 1 && option !== undefined && (option.input === undefined || option.input.kind === "text" || option.input.kind === "date") ? option.label : "Confirm";
 
-const frame = (decision: LogDecision, answeredKind: string | undefined, children: ReactNode) => <div className="flex min-w-0 flex-col gap-3" data-decision-state={decision.state} data-answered={answeredKind}>
-  {decision.state !== "failed" && decision.screenshots && <LogScreenshots screenshots={decision.screenshots} />}
-  {children}
-  {decision.state === "failed" && decision.screenshots && <LogScreenshots screenshots={decision.screenshots} />}
-</div>;
+function frame({ state, screenshots }: LogDecision, answeredKind: string | undefined, children: ReactNode) {
+  const captures = screenshots && <LogScreenshots screenshots={screenshots} />;
+  return <div className="flex min-w-0 flex-col gap-3" data-decision-state={state} data-answered={answeredKind}>
+    {state !== "failed" && captures}
+    {children}
+    {state === "failed" && captures}
+  </div>;
+}
 
 export function CommandNote({ command: { state, feedback }, className }: { command: LogDecisionCommand; className?: string }) {
   if (state === "pending") return <Banner className={className} icon={<Spinner />} title="Pending" />;
-  if (state === "refused") return feedback === undefined ? null : <FailureNotice sentence={feedback} className={className} />;
+  if (state === "refused") return feedback === undefined ? null : <FailureNotice form="row" sentence={feedback} className={className} />;
   return feedback === undefined ? null : <Banner title={feedback} className={className} />;
 }
 
 const reveal = (node: HTMLDivElement | null): void => { node?.scrollIntoView({ block: "nearest" }); };
 
+function revealOnOpen(node: HTMLDivElement | null) {
+  if (!node) return;
+  queueMicrotask(() => {
+    const root = node.closest('[role="region"]');
+    if (!root || !node.isConnected) return;
+    const box = node.getBoundingClientRect();
+    const view = root.getBoundingClientRect();
+    if (box.top < view.top || box.bottom > view.bottom) reveal(node);
+  });
+}
+
 function answerNote(command: LogDecisionCommand | undefined, openedRefused: boolean): ReactNode {
   if (command === undefined) return undefined;
   if (command.state !== "refused") return <div className="py-0.5"><CommandNote command={command} /></div>;
-  return <div ref={openedRefused ? undefined : reveal} className="scroll-mb-12 basis-full"><CommandNote command={command} /></div>;
+  return <div ref={openedRefused ? revealOnOpen : reveal} className="scroll-mb-12 basis-full"><CommandNote command={command} /></div>;
 }
 
 function ServedDecision({ decision, served, command, onAnswer, onCancel }: {
