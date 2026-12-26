@@ -1,3 +1,6 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { isNativeKoffi } from "../../../src/backend/native-koffi.js";
 import { once } from "node:events";
 import { resolve } from "node:path";
 import { ownWorkerChild, startOwnedChild } from "./owned-child.js";
@@ -49,7 +52,7 @@ export async function workerReply(child: ReturnType<typeof spawnWorkerProcess>["
   }
 }
 
-export function startJobFixture(root?: string, mode = "backend") {
+export function startJobFixture(root?: string, mode = "backend", jobs?: ReturnType<typeof ownJobs>) {
   return startOwnedChild({
     command: process.execPath,
     args: root === undefined ? ["-e", "setTimeout(() => process.exit(1), 90000)"] : jobRequest(root, mode).args,
@@ -57,7 +60,36 @@ export function startJobFixture(root?: string, mode = "backend") {
     readyMs: 16_000,
     stopMs: 100,
     async ready(child, signal) {
-      if (root !== undefined) await once(child, "message", { signal });
+      if (root === undefined) return;
+      assert.ok(jobs);
+      containFixture(child.pid, jobs);
+      child.send("begin");
+      await once(child, "message", { signal });
     },
   });
+}
+
+export function containFixture(pid: number | undefined, jobs: ReturnType<typeof ownJobs>) {
+  assert.ok(pid);
+  const native: unknown = createRequire(import.meta.url)("koffi");
+  assert.ok(isNativeKoffi(native));
+  const kernel = native.load("kernel32.dll");
+  const close = kernel.func("int __stdcall CloseHandle(void *)");
+  const terminate = kernel.func("int __stdcall TerminateJobObject(void *, uint32)");
+  const job: unknown = kernel.func("void * __stdcall CreateJobObjectW(void *, str16)")(null, null);
+  assert.ok(job);
+  jobs.add(async () => {
+    try {
+      assert.ok(terminate(job, 1));
+    } finally {
+      assert.ok(close(job));
+    }
+  });
+  const child: unknown = kernel.func("void * __stdcall OpenProcess(uint32, int, uint32)")(0x0101, 0, pid);
+  assert.ok(child);
+  try {
+    assert.ok(kernel.func("int __stdcall AssignProcessToJobObject(void *, void *)")(job, child));
+  } finally {
+    assert.ok(close(child));
+  }
 }

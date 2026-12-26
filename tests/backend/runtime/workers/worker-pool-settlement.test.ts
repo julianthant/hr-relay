@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
 import { WorkerPoolError } from "../../../../src/backend/runtime/workers/worker-pool.js";
-import { reconcileExitEffects, settleWorkerExit, WORKER_EXIT_SETTLEMENT_TIMEOUT_MS, WorkerExitLogUnreconciledError } from "../../../../src/backend/runtime/workers/worker-pool-settlement.js";
+import { reconcileWorkerLog, reconcileExitEffects, settleWorkerExit, WORKER_EXIT_SETTLEMENT_TIMEOUT_MS, WorkerExitLogUnreconciledError } from "../../../../src/backend/runtime/workers/worker-pool-settlement.js";
 import { fakeHost, open, settleAll, workerPipe } from "../../../support/helpers/backend/workflow-browser-host.js";
 import { flush, member, running, world } from "../../../support/helpers/backend/worker-pool-world.js";
 
@@ -123,4 +123,27 @@ it("admits a Retry after a crashed worker's failed shared-tab closure is proved 
   assert.equal(settledRuns, 1);
   assert.equal(host.attachments[0]?.tab.closed, true);
   await host.server.close();
+});
+
+it("reconciles a drained log after a forced zero exit but skips it after a clean exit", async () => {
+  const reconciled: string[] = [];
+  const writer = { async reconcile() { reconciled.push("log"); }, reportFault() { assert.fail(); } };
+  const exit = { code: 0, signal: null, outcome: "stopped", at: "2026-11-06T12:00:00.000Z" } as const;
+  await reconcileWorkerLog(writer, true, exit);
+  assert.deepEqual(reconciled, []);
+  await reconcileWorkerLog(writer, true, { ...exit, forced: true });
+  assert.deepEqual(reconciled, ["log"]);
+});
+
+it("holds the slot after two failed Windows closes inside the original observation window", async () => {
+  const w = world({ platform: "win32" });
+  const { port, target } = await running(w);
+  port.state.killResult = false;
+  const stopped = assert.rejects(w.pool.stop(target, "shutdown"), { code: "WORKER_EXIT_UNOBSERVED" });
+  await w.advance(2_000);
+  await w.advance(500);
+  await stopped;
+  assert.deepEqual(port.kills, [undefined, undefined]);
+  assert.equal(w.pool.snapshot()[0]?.held, "kill-undelivered");
+  await assert.rejects(w.pool.start(member), { code: "WORKER_EXIT_UNOBSERVED" });
 });

@@ -6,7 +6,7 @@ import { PassThrough } from "node:stream";
 import { chromium, type Browser, type BrowserContext, type ConnectOverCDPTransport } from "playwright";
 import { it, vi } from "vitest";
 import { z } from "zod";
-import { DEFAULT_BROWSER_LAUNCHER, BrowserLaunchUncertainError, chromiumProfileInUse, type OwnedBrowserProcess } from "../../../../src/backend/runtime/browser/native-browser.js";
+import { spawnBrowserProcess, DEFAULT_BROWSER_LAUNCHER, BrowserLaunchUncertainError, chromiumProfileInUse, type OwnedBrowserProcess } from "../../../../src/backend/runtime/browser/native-browser.js";
 import type { createSharedCdpPipe } from "../../../../src/backend/runtime/browser/shared-cdp-pipe.js";
 
 function isPipeTransport(value: unknown): value is ConnectOverCDPTransport {
@@ -233,4 +233,21 @@ for (const exits of [false, true]) it(`classifies a busy profile only with bound
     });
     assert.ok(process); assert.equal(process.exited(), exits);
   } finally { connect.mockRestore(); diagnostic.destroy(); write.destroy(); read.destroy(); }
+});
+
+it.each(["darwin", "linux"])("starts shared Chromium directly with the original debugging pipes on %s", platform => {
+  const actual = process.platform;
+  child = new ChildProcess();
+  const args = ["--remote-debugging-pipe", "--user-data-dir=synthetic profile"];
+  const before = launches.length;
+  try {
+    Object.defineProperty(process, "platform", { value: platform });
+    const browser = spawnBrowserProcess("synthetic-chromium", args, true);
+    assert.equal(browser.child, child);
+    assert.equal(browser.job, undefined);
+    assert.deepEqual(launches.slice(before), [{ executable: "synthetic-chromium", args,
+      options: { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], windowsHide: false, detached: true } }]);
+  } finally {
+    Object.defineProperty(process, "platform", { value: actual });
+  }
 });

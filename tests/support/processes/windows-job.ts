@@ -3,9 +3,9 @@ import { once } from "node:events";
 import { existsSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import type { BrowserContext } from "playwright";
+import { randomUUID } from "node:crypto";
 import type { createSharedCdpPipe } from "../../../src/backend/runtime/browser/shared-cdp-pipe.js";
-import { ownWorkerChild } from "../helpers/owned-child.js";
+import { startOwnedChild, ownWorkerChild } from "../helpers/owned-child.js";
 import { jobRequest, ownJobs, profileId, startJobFixture, workerReply } from "../helpers/windows-job-request.js";
 
 type Pipe = ReturnType<typeof createSharedCdpPipe>;
@@ -14,27 +14,29 @@ assert.deepEqual(process.argv.slice(1), jobRequest(root, mode).args.slice(2));
 assert.deepEqual(process.execArgv, ["--import", "tsx"]);
 const jobs = ownJobs();
 
-async function peer(context: BrowserContext, pipe: Pipe) {
-  const tab = await context.newPage();
-  const session = await context.newCDPSession(tab);
-  const { targetInfo } = await session.send("Target.getTargetInfo").finally(() => session.detach());
-  const worker = jobs.start(root, "peer");
-  const { child } = worker;
-  assert.equal(await workerReply(child), "ready");
-  const connection = await pipe.attach({ targetId: targetInfo.targetId, cookieHost: () => "",
-    deliver: message => { if (child.connected) child.send(message); }, disconnected: () => undefined });
-  const { workerCdpCommand } = await import("../../../src/backend/runtime/browser/shared-cdp-pipe.js");
-  async function use() {
-    const command = workerReply(child);
-    child.send("read");
-    const value = await command;
-    assert.ok(value && typeof value === "object");
-    const answer = workerReply(child);
-    connection.send(workerCdpCommand(value));
-    assert.equal(await answer, targetInfo.targetId);
-  }
-  await use();
-  return { child, use, close: connection.close };
+async function beforeByte() {
+  const { spawnBrowserLauncher } = await import("../../../src/backend/runtime/browser/windows-browser.js");
+  const child = spawnBrowserLauncher(process.execPath, jobRequest(root, "forbidden").args);
+  jobs.add(ownWorkerChild(child));
+  assert.ok(child.pid);
+  writeFileSync(join(root, "stalled"), String(child.pid));
+}
+
+async function detachedTree() {
+  const middle = await startOwnedChild({
+    command: process.execPath, args: jobRequest(root, "middle").args, stdio: "ipc", readyMs: 8_000, stopMs: 100,
+    async ready(child, signal) {
+      const [pid]: unknown[] = await once(child, "message", { signal });
+      assert.ok(typeof pid === "number" && pid > 0);
+      writeFileSync(join(root, "tree"), [process.pid, pid].join(","));
+    },
+  });
+  jobs.add(middle.stop);
+  const exit = once(middle.child, "exit", { signal: AbortSignal.timeout(2_000) });
+  middle.child.send("exit");
+  assert.equal((await exit)[0], 0);
+  writeSync(4, Buffer.of(1));
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
 }
 
 async function stalledBrowser() {
@@ -70,12 +72,16 @@ async function sharedBrowser() {
     ownedProcess: owned => jobs.add(() => owned.stop(2_000)), sharedPipe: shared => { pipe = shared; },
   });
   assert.ok(pipe);
-  const first = await peer(context, pipe);
-  const second = await peer(context, pipe);
+  const { browserPeers, peer } = await import("../helpers/windows-browser-peer.js");
+  const host = browserPeers(context, pipe, root, jobs);
+  const first = await peer(host, jobs.start(root, "peer"), "worker-one");
+  const second = await peer(host, jobs.start(root, "peer"), "worker-two");
   const exited = once(first.child, "exit", { signal: AbortSignal.timeout(2_000) });
   assert.ok(first.child.kill("SIGKILL"));
   await exited;
-  await first.close();
+  await first.released;
+  assert.equal(host.pages[0]?.isClosed(), true);
+  assert.equal(host.pages[1]?.isClosed(), false);
   await second.use();
   const browser = context.browser();
   assert.ok(browser);
@@ -88,7 +94,9 @@ async function sharedBrowser() {
 
 async function backend() {
   try {
-    if (mode === "ignore-closed-pipe") await stalledBrowser();
+    await once(process, "message", { signal: AbortSignal.timeout(8_000) });
+    if (mode === "before-byte") await beforeByte();
+    else if (mode === "ignore-closed-pipe") await stalledBrowser();
     else if (mode === "shared") await sharedBrowser();
     else {
       const worker = jobs.start(root, mode === "backend" ? "browser" : "stalled");
@@ -103,6 +111,7 @@ async function backend() {
 }
 
 async function workerTree() {
+  if (mode !== "browser") await once(process, "message", { signal: AbortSignal.timeout(8_000) });
   const first = await startJobFixture();
   jobs.add(first.stop);
   const tree = [process.pid, first.child.pid];
@@ -126,23 +135,35 @@ async function workerTree() {
     sessionGeneration: 3, browserSystems: [], activity: { state: "idle" } });
 }
 
-if (["backend", "shared", "before-ready", "ignore-closed-pipe"].includes(mode)) await backend();
-else if (mode === "ignore-pipe") {
+if (["backend", "shared", "before-ready", "before-byte", "ignore-closed-pipe"].includes(mode)) await backend();
+else if (mode === "forbidden") writeFileSync(join(root, "started"), "escaped");
+else if (mode === "ignore-pipe") await detachedTree();
+else if (mode === "middle") {
   const first = await startJobFixture();
   jobs.add(first.stop);
-  writeFileSync(join(root, "tree"), [process.pid, first.child.pid].join(","));
-  writeSync(4, Buffer.of(1));
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+  process.send?.(first.child.pid);
+  await once(process, "message", { signal: AbortSignal.timeout(8_000) });
+  process.exit(0);
 } else if (mode === "idle" || mode === "peer") {
+  const id = randomUUID();
   process.on("message", (message: unknown) => {
-    if (message === "read") process.send?.({ id: 1, method: "Target.getTargetInfo" });
-    else {
-      assert.ok(message && typeof message === "object" && "result" in message);
-      const result = message.result;
+    if (message === "open") {
+      process.send?.({ kind: "workflow-browser-request", id, operation: {
+        type: "open", system: "crm", browserMode: "headless", fingerprint: "a".repeat(64), profileDirectory: root,
+      } });
+    } else if (message === "read") {
+      process.send?.({ kind: "workflow-browser-send", attachment: id, command: { id: 1, method: "Target.getTargetInfo" } });
+    } else {
+      assert.ok(message && typeof message === "object" && "kind" in message);
+      if (message.kind === "workflow-browser-response" && "outcome" in message) process.send?.({ kind: "fixture-answer", value: message.outcome });
+      if (message.kind !== "workflow-browser-message" || !("message" in message)) return;
+      const reply = message.message;
+      assert.ok(reply && typeof reply === "object" && "result" in reply);
+      const result = reply.result;
       assert.ok(result && typeof result === "object" && "targetInfo" in result);
       const info = result.targetInfo;
       assert.ok(info && typeof info === "object" && "targetId" in info && typeof info.targetId === "string");
-      process.send?.(info.targetId);
+      process.send?.({ kind: "fixture-answer", value: info.targetId });
     }
   });
   process.send?.("ready");

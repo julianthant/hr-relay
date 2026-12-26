@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import * as jobsApi from "../../../src/backend/runtime/windows-job.js";
 import { reconcileExitEffects, settleWorkerExit } from "../../../src/backend/runtime/workers/worker-pool-settlement.js";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ import { spawnWorkerProcess } from "../../../src/backend/app/composition/dashboa
 import { createWorkerPool } from "../../../src/backend/runtime/workers/worker-pool.js";
 import { createTimeoutDeadlineScheduler } from "../../../src/backend/runtime/scheduling/timeout-deadline-scheduler.js";
 import { member } from "../../support/helpers/backend/worker-pool-world.js";
-import { jobRequest, ownJobs, profileId, startJobFixture, workerReply } from "../../support/helpers/windows-job-request.js";
+import { containFixture, jobRequest, ownJobs, profileId, startJobFixture, workerReply } from "../../support/helpers/windows-job-request.js";
 
 function alive(pid: number) {
   try {
@@ -37,6 +37,20 @@ async function gone(pids: number[]) {
   await expect.poll(() => pids.filter(alive), { timeout: 7_000 }).toEqual([]);
 }
 
+it("retains launch and close errors while retrying an unassigned job once", () => {
+  const launch = new Error("launch failed");
+  const first = new Error("first close");
+  const second = new Error("second close");
+  const close = vi.fn(() => { throw second; }).mockImplementationOnce(() => { throw first; });
+  const job = { assign() { assert.fail(); }, closed: () => false, close };
+  assert.throws(() => jobsApi.spawnInWindowsJob(job, () => { throw launch; }, "worker"), error => {
+    assert.ok(error instanceof AggregateError);
+    assert.deepEqual(error.errors, [launch, first, second]);
+    return true;
+  });
+  assert.equal(close.mock.calls.length, 2);
+});
+
 describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
   it("refuses launch before spawning if the job API is unavailable", () => {
     const native: unknown = createRequire(import.meta.url)("koffi");
@@ -50,22 +64,38 @@ describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
     }
   });
 
-  it.each(["cooperate", "ignore"])("drains before ending the tree when workers %s", async mode => {
+  it.each(["cooperate", "ignore", "retry"])("drains before ending the tree when workers %s", async mode => {
     const root = mkdtempSync(join(tmpdir(), "relay job "));
     const jobs = ownJobs();
     try {
       const unrelated = await startJobFixture();
       jobs.add(unrelated.stop);
-      const worker = jobs.start(root, mode);
+      const job = jobsApi.createWindowsJob();
+      const factory = vi.spyOn(jobsApi, "createWindowsJob").mockReturnValueOnce(job);
+      const worker = (() => {
+        try {
+          return jobs.start(root, mode);
+        } finally {
+          factory.mockRestore();
+        }
+      })();
+      const failure = new Error("first close failed");
+      const faults: unknown[] = [];
+      if (mode === "retry") vi.spyOn(job, "close").mockImplementationOnce(() => { throw failure; });
       const { child } = worker;
+      containFixture(child.pid, jobs);
+      child.send("begin");
       const sibling = jobs.start(root, "idle");
       const forces: string[] = [];
       const pool = createWorkerPool({
         clock: systemClock, scheduler: createTimeoutDeadlineScheduler(systemClock), platform: process.platform,
         ids: { uuid: randomUUID }, profileId, sessionGeneration: 3, settleExit: () => undefined,
         timeouts: { readyMs: 8_000, gracefulMs: 2_000, settlementMs: 2_000 },
+        onFault: (_member, error) => { faults.push(error); },
         spawn: () => ({
           pid: child.pid,
+          wasForced: worker.wasForced,
+          killFailure: worker.killFailure,
           send(message, callback) { child.send(message, callback); },
           kill(signal) {
             forces.push(readFileSync(join(root, "receipt"), "utf8"));
@@ -85,8 +115,10 @@ describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
       Object.defineProperty(child, "pid", { value: unrelated.child.pid });
       const exit = await pool.stop({ workerId: member.workerId, lifetimeId: view.lifetimeId, expectedVersion: view.version }, "shutdown");
       assert.equal(exit.outcome, "stopped");
+      assert.equal(exit.forced, mode === "cooperate" ? undefined : true);
+      assert.deepEqual(faults, mode === "retry" ? [failure] : []);
       assert.equal(readFileSync(join(root, "receipt"), "utf8"), mode === "cooperate" ? "closed" : "attempting");
-      assert.deepEqual(forces, mode === "cooperate" ? [] : ["attempting"]);
+      assert.deepEqual(forces, mode === "cooperate" ? [] : Array(mode === "retry" ? 2 : 1).fill("attempting"));
       await gone(pids);
       assert.equal(worker.kill(undefined), false);
       for (const other of [unrelated.child, sibling.child]) {
@@ -98,7 +130,7 @@ describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
     }
   });
 
-  it.each(["force", "exit"])("keeps a failed %s close retryable without losing exit", async phase => {
+  it("keeps a failed cleanup close retryable without losing exit", async () => {
     const jobs = ownJobs();
     const job = jobsApi.createWindowsJob();
     const factory = vi.spyOn(jobsApi, "createWindowsJob").mockReturnValueOnce(job);
@@ -107,15 +139,9 @@ describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
       assert.equal(await workerReply(worker.child), "ready");
       const close = vi.spyOn(job, "close").mockImplementationOnce(() => { throw new Error("close failed"); });
       const exit = once(worker.child, "exit", { signal: AbortSignal.timeout(2_000) });
-      if (phase === "force") {
-        assert.equal(worker.kill(undefined), false);
-        assert.ok(worker.child.pid && alive(worker.child.pid));
-        assert.equal(worker.kill(undefined), true);
-        await exit;
-        return;
-      }
       assert.ok(worker.child.kill("SIGKILL"));
       await exit;
+      assert.equal(worker.wasForced(), false);
       const fact = { code: 1, signal: null, at: systemClock.now().toISOString(), outcome: "crashed" } as const;
       const settled = vi.fn();
       const port = { reconcileExit: () => reconcileExitEffects(undefined, undefined, worker.reconcileExit) };
@@ -147,18 +173,20 @@ describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
     }
   });
 
-  it.each(["backend", "before-ready", "shared", "ignore-closed-pipe"])("ends the whole tree on hard backend loss during %s", async mode => {
+  it.each(["backend", "before-ready", "before-byte", "shared", "ignore-closed-pipe"])("ends the whole tree on hard backend loss during %s", async mode => {
     const root = mkdtempSync(join(tmpdir(), "relay crash "));
     const jobs = ownJobs();
     try {
       writeFileSync(join(root, "stall.cjs"), "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);");
-      const backend = await startJobFixture(root, mode);
+      const backend = await startJobFixture(root, mode, jobs);
       jobs.add(backend.stop);
-      const pids = mode === "before-ready" ? [Number(readFileSync(join(root, "stalled"), "utf8"))] : descendants(root);
+      const pids = mode === "before-ready" || mode === "before-byte"
+        ? [Number(readFileSync(join(root, "stalled"), "utf8"))] : descendants(root);
       if (mode === "backend") assert.equal(pids.length, 3);
       assert.ok(pids.every(alive));
       await backend.stop();
       await gone(pids);
+      if (mode === "before-byte") assert.equal(existsSync(join(root, "started")), false);
     } finally {
       await jobs.stop();
       rmSync(root, { recursive: true, force: true });
