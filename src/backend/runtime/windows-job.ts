@@ -1,6 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { Writable } from "node:stream";
 import { createRequire } from "node:module";
+import { windowsJobObject } from "../app/host/windows-job-object.js";
 import { isNativeKoffi } from "../app/host/native-koffi.js";
 
 function bindings() {
@@ -10,12 +11,9 @@ function bindings() {
   }
   const kernel = native.load("kernel32.dll");
   return {
-    create: kernel.func("void * __stdcall CreateJobObjectW(void *, str16)"),
-    configure: kernel.func("int __stdcall SetInformationJobObject(void *, int, void *, uint32)"),
+    ...windowsJobObject(kernel),
     query: kernel.func("int __stdcall QueryInformationJobObject(void *, int, void *, uint32, void *)"),
     open: kernel.func("void * __stdcall OpenProcess(uint32, int, uint32)"),
-    assign: kernel.func("int __stdcall AssignProcessToJobObject(void *, void *)"),
-    contains: kernel.func("int __stdcall IsProcessInJob(void *, void *, void *)"),
     close: kernel.func("int __stdcall CloseHandle(void *)"),
   };
 }
@@ -60,16 +58,9 @@ function withProcess(kernel: Kernel, pid: number, use: (handle: unknown) => void
   if (failures.length > 1) throw new AggregateError(failures, "job-child-cleanup-failed");
 }
 
-function member(kernel: Kernel, job: unknown, handle: unknown) {
-  const inside = Buffer.alloc(4);
-  if (kernel.contains(handle, job, inside) === 0) throw new Error("job-membership-unproved");
-  return inside.readUInt32LE() !== 0;
-}
-
 export function createWindowsJob() {
   const kernel = api ??= bindings();
-  const handle: unknown = kernel.create(null, null);
-  if (handle === null) throw new Error("worker-job-create-failed");
+  const handle = kernel.create();
   let closed = false;
   function close() {
     if (closed) return false;
@@ -78,17 +69,12 @@ export function createWindowsJob() {
     return true;
   }
   try {
-    const extendedLimitInformation = Buffer.alloc(144);
-    const killOnJobClose = 0x2000;
-    extendedLimitInformation.writeUInt32LE(killOnJobClose, 16);
-    if (kernel.configure(handle, 9, extendedLimitInformation, extendedLimitInformation.length) === 0) throw new Error("worker-job-limit-failed");
+    kernel.limit(handle);
   } catch (error) {
     unwind(error, close);
   }
   function assign(pid: number) {
-    withProcess(kernel, pid, child => {
-      if (kernel.assign(handle, child) === 0 || !member(kernel, handle, child)) throw new Error("job-child-assignment-failed");
-    });
+    withProcess(kernel, pid, child => kernel.assign(handle, child));
   }
   function activeProcesses() {
     const basicAccounting = Buffer.alloc(48);

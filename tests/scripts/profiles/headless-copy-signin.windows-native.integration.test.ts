@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tracingChannel } from "node:diagnostics_channel";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFailed, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { resolveCheckoutProfile } from "../../../scripts/dev/checkout-profile.js";
 import { allocate, runNode } from "../../../scripts/dev/seeded.js";
@@ -19,6 +20,28 @@ afterEach(() => {
   vi.unstubAllEnvs();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 });
+
+function trackChildren() {
+  const trace = tracingChannel<{ process: ReturnType<typeof launch>["child"] }>("child_process.spawn");
+  const events: string[] = [];
+  const paths = [...roots, process.cwd(), tmpdir(), realpathSync.native(tmpdir())];
+  const record = ({ process: child }: { process: ReturnType<typeof launch>["child"] }) => {
+    const id = String(child.pid);
+    events.push(id + " spawned");
+    child.once("disconnect", () => events.push(id + " disconnected"));
+    child.once("exit", (code, signal) => events.push(id + " exited " + String(signal ?? code)));
+    child.once("close", (code, signal) => events.push(id + " closed " + String(signal ?? code)));
+    child.once("error", error => events.push(id + " " + error.message));
+  };
+  trace.end.subscribe(record);
+  onTestFinished(() => { trace.end.unsubscribe(record); });
+  onTestFailed(() => {
+    let text = events.join(", ");
+    for (const root of paths) text = text.replaceAll(root, "<fixture>");
+    process.stderr.write("Windows child events: " + text + "\n");
+  });
+  return (stage: string) => { events.push(stage); };
+}
 
 function workspace() {
   const home = mkdtempSync(join(tmpdir(), "relay-copy-home-"));
@@ -38,7 +61,7 @@ function workspace() {
   vi.stubEnv("NPM_CONFIG_OFFLINE", "true");
   vi.stubEnv("NPM_CONFIG_AUDIT", "false");
   vi.stubEnv("NPM_CONFIG_UPDATE_NOTIFIER", "false");
-  const repository = initGitCheckout("development");
+  const repository = realpathSync.native(initGitCheckout("development"));
   roots.push(repository);
   const local = join(repository, "Données & 東京");
   mkdirSync(local);
@@ -86,6 +109,7 @@ describe.skipIf(process.platform !== "win32")("Windows development copies", () =
 
   it("serves the signed-out seeded dashboard and releases all three ports on stop", async () => {
     const { local } = workspace();
+    const stage = trackChildren();
     const store = join(local, "Échantillon");
     const bundle = join(local, "Aperçu");
     mkdirSync(store);
@@ -106,8 +130,10 @@ describe.skipIf(process.platform !== "win32")("Windows development copies", () =
         }, { timeout: 18000 }),
       ]);
     } finally {
+      stage("stopping seeded dashboard");
       controller.abort();
       await serving;
+      stage("checking released ports");
     }
     for (const port of [binding.backendPort, binding.frontendPort, binding.lockPort]) await (await acquireRuntimeLifetimeLock(port)).close();
     expect(existsSync(join(store, ".tracker"))).toBe(false);
@@ -116,6 +142,7 @@ describe.skipIf(process.platform !== "win32")("Windows development copies", () =
 
   it("limits a headless backend that ignores disconnect to one stop deadline", async () => {
     const { local } = workspace();
+    const stage = trackChildren();
     const processes = dashboardProcesses(local, { branch: undefined, ports: runtimeProfiles.development, workspace: local });
     mkdirSync(join(local, ".tracker", "control"), { recursive: true });
     mkdirSync(join(local, ".tracker", "data"));
@@ -127,12 +154,15 @@ describe.skipIf(process.platform !== "win32")("Windows development copies", () =
     `], true);
     try {
       await vi.waitFor(() => expect(existsSync(join(local, "ready"))).toBe(true), { timeout: 10000 });
+      stage("backend ready");
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const stopping = haltDashboard(processes);
       expect(haltDashboard(processes)).toBe(stopping);
       vi.advanceTimersByTime(LAUNCHER_STOP_MS);
       vi.useRealTimers();
+      stage("stop deadline expired");
       expect(await stopping).toBe(false);
+      stage("waiting for forced backend exit");
       expect(await backend.closed).toBe(false);
       expect(existsSync(join(local, ".tracker", "data", "stop-incomplete"))).toBe(true);
     } finally {
@@ -144,6 +174,7 @@ describe.skipIf(process.platform !== "win32")("Windows development copies", () =
 
   it("drains the headless backend and stops only the seeded preparation tree", async () => {
     const { local } = workspace();
+    const stage = trackChildren();
     const processes = dashboardProcesses(local, { branch: undefined, ports: runtimeProfiles.development, workspace: join(local, "Relay-development") });
     const backend = launch(processes, ["-e", `
       process.on("disconnect", () => require("node:fs").writeFileSync("drained", process.env.LOCALAPPDATA));
@@ -163,12 +194,14 @@ describe.skipIf(process.platform !== "win32")("Windows development copies", () =
       expect(folder).toBe(local);
       expect(existsSync(join(local, "injected"))).toBe(false);
       expect(process.kill(pid, 0)).toBe(true);
+      stage("stopping preparation");
       controller.abort();
       await preparation;
       await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(/ESRCH/u));
       expect(backend.child.connected).toBe(true);
     } finally {
       controller.abort();
+      stage("draining backend");
       expect(await haltDashboard(processes)).toBe(true);
       await Promise.all([preparation, backend.closed]);
     }

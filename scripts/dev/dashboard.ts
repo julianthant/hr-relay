@@ -1,8 +1,8 @@
 import { LAUNCHER_STOP_MS, reportIncompleteStop } from "../../src/backend/app/bootstrap/stop-limit.js";
-import { checkedLocalAppData, ownedNodeArgs, stopDevelopmentChild } from "./windows-launch.js";
+import { checkedLocalAppData, onDevelopmentChildClose, spawnDevelopmentChild, stopDevelopmentChild } from "./windows-launch.js";
 import { forceLauncherStop } from "./launcher-stop.js";
 import { runSeededDashboard, type SeededRequest } from "./seeded.js";
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { parseArgs } from "node:util";
@@ -189,11 +189,11 @@ class DashboardSession {
   private launch(name: string, args: readonly string[], { ipc = false, command = process.execPath } = {}): ChildProcess {
     const { childEnvironment, writeError } = this.config;
     const owned = command === process.execPath && this.config.profile !== "production";
-    const child = spawn(command, owned ? ownedNodeArgs(args) : args, {
+    const child = spawnDevelopmentChild(command, args, {
       cwd: repositoryRoot,
       stdio: ipc ? ["inherit", "inherit", "inherit", "ipc"] : "inherit",
       env: childEnvironment,
-    });
+    }, owned);
     const item: Managed = { name, child, closed: false };
     this.managed.push(item);
     child.on("error", (error) => {
@@ -213,7 +213,7 @@ class DashboardSession {
         else if (signal !== null && signal !== this.forwardedSignal) this.result = 1;
       }
     });
-    child.on("close", () => {
+    onDevelopmentChildClose(child, () => {
       item.closed = true;
       this.completeIfClosed();
     });

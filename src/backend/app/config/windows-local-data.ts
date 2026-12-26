@@ -17,12 +17,17 @@ function resolveDirectory(local: string): string | undefined {
   return realpathSync.native(local);
 }
 
-export function existingWindowsLocalFolder(local: string, localDrive = windowsLocalDrive, resolveFolder = resolveDirectory): boolean {
+export function existingWindowsLocalFolder(local: string, options: {
+  localDrive?: typeof windowsLocalDrive;
+  resolveFolder?: typeof resolveDirectory;
+  exact?: boolean;
+} = {}): boolean {
+  const { localDrive = windowsLocalDrive, resolveFolder = resolveDirectory, exact } = options;
   if (!canonicalWindowsFolder(local)) return false;
   const root = win32.parse(local).root;
   if (!localDrive(root)) return false;
   const target = resolveFolder(local);
-  if (target === undefined) return false;
+  if (target === undefined || (exact && target !== local)) return false;
   const targetRoot = win32.parse(target).root;
   return canonicalWindowsFolder(target) && (root === targetRoot || localDrive(targetRoot));
 }

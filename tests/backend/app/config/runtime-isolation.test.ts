@@ -240,7 +240,7 @@ it("selects the Windows LOCALAPPDATA container instead of the OS home", () => {
     Object.defineProperty(process, "platform", { ...platform, value: "win32" });
     const check = windowsData.existingWindowsLocalFolder;
     const drive = vi.fn((root: string) => root === "C:\\");
-    vi.spyOn(windowsData, "existingWindowsLocalFolder").mockImplementation(path => check(path, drive, local => local));
+    vi.spyOn(windowsData, "existingWindowsLocalFolder").mockImplementation(path => check(path, { localDrive: drive, resolveFolder: local => local }));
     workspace = applicationDataWorkspace();
     assert.deepEqual(drive.mock.calls, [["C:\\"]]);
     homeReads = vi.mocked(os.userInfo).mock.calls.length;
@@ -257,9 +257,15 @@ it("selects the Windows LOCALAPPDATA container instead of the OS home", () => {
 it("refuses a Windows application data folder on a nonlocal drive", () => {
   const drive = vi.fn((root: string) => root !== "Z:\\");
   const resolveFolder = vi.fn((local: string) => local);
-  assert.equal(windowsData.existingWindowsLocalFolder("Z:\\Local", drive, resolveFolder), false);
+  assert.equal(windowsData.existingWindowsLocalFolder("Z:\\Local", { localDrive: drive, resolveFolder }), false);
   assert.deepEqual(drive.mock.calls, [["Z:\\"]]);
   assert.equal(resolveFolder.mock.calls.length, 0);
+});
+
+it("rejects an alias for a development data folder even when both drives are local", () => {
+  const options = { localDrive: () => true, resolveFolder: () => "D:\\Local" };
+  assert.equal(windowsData.existingWindowsLocalFolder("C:\\Local", options), true);
+  assert.equal(windowsData.existingWindowsLocalFolder("C:\\Local", { ...options, exact: true }), false);
 });
 
 function assertWorkspaceRefused(localAppData: string | undefined): void {

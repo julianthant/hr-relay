@@ -1,5 +1,5 @@
 import { onTerminalStop } from "../../src/backend/app/host/closed-terminal.js";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -9,7 +9,7 @@ import { RuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetim
 import { defineSeededLaunch, type SeededLaunch } from "../../src/models/config/define-runtime-isolation.js";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { npmCommand } from "../ci/npm-command.js";
-import { checkedLocalAppData, ownedNodeArgs } from "./windows-launch.js";
+import { checkedLocalAppData, spawnDevelopmentChild } from "./windows-launch.js";
 
 const BUILD = `
 import { build } from "vite";
@@ -88,7 +88,7 @@ function stopPreparation(child: ChildProcess): void {
 
 async function runStep(command: string, args: readonly string[], step: Step): Promise<void> {
   if (step.signal.aborted) return;
-  const child = spawn(command, ownedNodeArgs(args), {
+  const child = spawnDevelopmentChild(command, args, {
     cwd: step.cwd, env: step.env, detached: process.platform !== "win32",
     stdio: step.ipc === true ? ["ignore", "inherit", "inherit", "ipc"] : ["ignore", "inherit", "inherit"],
   });

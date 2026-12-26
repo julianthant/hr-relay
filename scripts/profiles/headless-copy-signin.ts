@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { userInfo } from "node:os";
@@ -16,7 +16,7 @@ import { DEVELOPMENT_DEBUG_MIRROR_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvir
 import { DASHBOARD_LAUNCH_NONCE_ENV } from "../../src/models/dashboard/dashboard-frontend-owner.js";
 import type { ProfileRegistryDocument } from "../../src/models/profiles/profile.js";
 import { forceLauncherStop } from "../dev/launcher-stop.js";
-import { checkedLocalAppData, ownedNodeArgs, stopDevelopmentChild } from "../dev/windows-launch.js";
+import { checkedLocalAppData, onDevelopmentChildClose, spawnDevelopmentChild, stopDevelopmentChild } from "../dev/windows-launch.js";
 import { branchEnvironment, resolveCheckoutProfile, type CheckoutProfile } from "../dev/checkout-profile.js";
 import { assertCopySigninTarget, readCopyWorkspace, waitForFrontend } from "./copy-signin.js";
 import { CopySigninError } from "./copy-signin-credentials.js";
@@ -117,7 +117,7 @@ export function dashboardProcesses(checkout: string, { branch, ports, workspace 
   const signal = parent === undefined ? stop.signal : AbortSignal.any([parent, stop.signal]);
   const nonce = randomBytes(32).toString("hex");
   const env = headlessChildEnvironment(undefined, branch, nonce);
-  const children: { process: ReturnType<typeof spawn>; ipc: boolean; closed: Promise<boolean> }[] = [];
+  const children: { process: ChildProcess; ipc: boolean; closed: Promise<boolean> }[] = [];
   return { checkout, ports, workspace, env, children, signal, stop, nonce, stopping: false, closed: Promise.withResolvers<boolean>() };
 }
 
@@ -151,14 +151,18 @@ function stopped() {
 
 export function launch(processes: Processes, args: readonly string[], ipc = false) {
   const { checkout, env, stop, children } = processes;
-  const child = spawn(process.execPath, ownedNodeArgs(args), { cwd: checkout, env, stdio: ipc ? ["inherit", "inherit", "inherit", "ipc"] : "inherit" });
+  const child = spawnDevelopmentChild(process.execPath, args, { cwd: checkout, env, stdio: ipc ? ["inherit", "inherit", "inherit", "ipc"] : "inherit" });
+  let failed = false;
   const closed = new Promise<boolean>(resolve => {
-    child.once("close", (code, childSignal) => {
+    onDevelopmentChildClose(child, (code, childSignal) => {
       if (!processes.stopping) stop.abort(stopped());
-      resolve(code === 0 || childSignal === "SIGTERM");
+      resolve(!failed && (code === 0 || childSignal === "SIGTERM"));
     });
   });
-  child.once("error", () => { stop.abort(stopped()); });
+  child.on("error", () => {
+    failed = true;
+    stop.abort(stopped());
+  });
   children.push({ process: child, ipc, closed });
   return { child, closed };
 }
