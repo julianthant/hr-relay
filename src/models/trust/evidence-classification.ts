@@ -40,6 +40,7 @@ const compensationFields = new Set(compensationRows.map(classification));
 const otherRows = [
   ...ucpathWriteWorkflowRows,
   ...payRuleRows,
+  ...ucpathReadEvidence.processEidEvidence,
   ...ocrAndIntakeRows,
   ...onboardingRows,
   ...onbaseRows,

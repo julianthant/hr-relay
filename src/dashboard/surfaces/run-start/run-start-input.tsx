@@ -109,7 +109,8 @@ function ReferenceSpreadsheet({ scope, typeId, check }: { scope: InputScope; typ
       onWorksheets: sheetIds => {
         const sources = worksheetSources.filter(candidate => sheetIds.includes(candidate.sheetId));
         const [source] = sources;
-        if (source !== undefined) update(current => launchOptions.pickWorksheet(current, typeId, { libraryId: source.libraryId, sheetIds: sources.map(picked => picked.sheetId) }));
+        update(current => source === undefined ? launchOptions.removeReference(current, typeId)
+          : launchOptions.pickWorksheet(current, typeId, { libraryId: source.libraryId, sheetIds: sources.map(picked => picked.sheetId) }));
       },
       onRemove: () => update(current => launchOptions.removeReference(current, typeId)) }} />;
 }
@@ -166,6 +167,7 @@ function InputSource({ scope }: { scope: InputScope }) {
       <EmptyState className="p-[var(--ds-space-base)]" icon={<Keyboard aria-hidden className={dsIcon.lg} />} title="No typed start for this workflow" description={inputRun.reason} />
     </Well>;
   }
+  if (inputRun.surface.worksheetInput !== undefined) return null;
   return <TypedInput
     surface={inputRun.surface}
     key={view.workflowId}

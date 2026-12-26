@@ -3,6 +3,7 @@ import type { EidSchema } from "../../rules/identity/ids.js";
 import type { CompensationTarget, CompensationSourceSchema, CompensationStagedSchema, CompensationProbeReadSchema } from "./ucpath-compensation.js";
 import type { SctProof, SctTarget, SctStaged, SctPayrollSnapshot, SctVerdict } from "./ucpath-salary-cost-transfer.js";
 import type { SalaryCostTransferRequest } from "../workflows/salary-cost-transfer/input.js";
+import type { TransactionEmployeeInput, TransactionEmployeeResult } from "../systems/ucpath/read-transaction-employee.js";
 import type { UcpathHireDriver } from "./ucpath-hire.js";
 import type { UcpathOathDriver } from "./ucpath-oath-signature.js";
 import type { UcpathPayPathDriver, UcpathPayPathObservations } from "./ucpath-paypath.js";
@@ -46,6 +47,7 @@ export type UcpathStoreDriver =
   & Pick<UcpathPersonOrgDriver, "searchPersonOrg" | "searchPersonMatch" | "readJobSummary">
   & UcpathSmartHrTerminationDriver
   & { readExactTransaction(input: UcpathExactTransactionInput): Promise<UcpathExactTransactionRead> }
+  & { readTransactionEmployee(input: z.input<typeof TransactionEmployeeInput>): Promise<z.output<typeof TransactionEmployeeResult>> }
   & UcpathEmergencyContactDriver
   & UcpathHireDriver
   & UcpathOathDriver

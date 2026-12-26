@@ -94,7 +94,7 @@ _34 registered stores · 154 bound tasks · 0 pending contracts._
 
 ### `ucpath`
 
-**Kind:** browser store · **Browser system:** `ucpath` · **Driver declaration:** `semantic-ready` · **Tasks:** 53 (34 read · 8 prepare · 11 commit)
+**Kind:** browser store · **Browser system:** `ucpath` · **Driver declaration:** `semantic-ready` · **Tasks:** 54 (35 read · 8 prepare · 11 commit)
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
@@ -150,6 +150,7 @@ _34 registered stores · 154 bound tasks · 0 pending contracts._
 | `ucpath/read-pending-termination-set` | Read Exact Pending UCPath Termination Set | read | read | `ucpath` (read) | — | `emplId`, `expectedName` | `kind`, `emplId`, `eligible`, `protected`, `observedAt`, `source` | 0 (re-read every run) | bound |
 | `ucpath/read-transaction-findings` | Read UCPath Transaction Findings | read | read | `ucpath` (read) | — | `emplId`, `expectedName` | `state`, `emplId`, `rows`, `scannedRowCount`, `completeness`, `observedAt`, `source` | 0 (re-read every run) | bound |
 | `ucpath/read-exact-transaction` | Read exact UCPath transaction | read | read | `ucpath` (read) | — | `emplId`, `transactionNumber` | `state="saved"` / `"not-saved"` / `"withdrawn"` / `"denied"` with `status`, `savedDate`, or `state="transaction-not-found"` | 0 (re-read every run) | bound |
+| `ucpath/read-transaction-employee` | Read transaction employee | read | read | `ucpath` (read) | — | `transactionNumber` | `state`, `transactionNumber` and, when found, `ucpathName`, nullable `emplId`, `approvalStatus`, `effectiveDate` | 0 | bound |
 | `ucpath/search-transactions` | Search SS Smart HR transactions | read | search | `ucpath` (read) | — | `source="smart-hr"`, `emplId`, optional `transactionNumber`, `status`, `action`, `from`, `through` | `state="matched"`, `"no-match"` or `"filtered-no-match"` with `rows`, `scannedRowCount`, `appliedFilters` and `excludedByFilter`, or `state="unknown"` with `reason` and `checkInUcpath`. All include `source`, `emplId` and `observedAt`. | 0 (re-read every run) | bound |
 | `ucpath/match-pending-terminations` | Probe Pending UCPath Terminations | read | match | `ucpath` (read) | — | `emplId`, `expectedName`, `observedSet` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
 | `ucpath/stage-pending-termination-sweep` | Select Pending UCPath Terminations | prepare | stage | `ucpath` (transaction) | — | `emplId`, `expectedName`, `observedSet` | `stagedPageState`, `emplId`, `observedName`, `selected`, `observedAt` | — | bound |
@@ -527,6 +528,19 @@ payroll selection before the [first Save](write-safety.md#current-write-keys).
 
 The workflow binds the UCPath browser store’s `ucpath/search-transactions` read in
 `tasks/search-transactions.ts`. The `steps/search/step.ts` module owns wiring and result projection.
+
+### `workflow:process-eid`, `workflow:process-eid-row` and `workflow:process-eid-results`
+
+The roster and row stores run three sessionless reads. The row workflow also calls
+`ucpath/read-transaction-employee`, which requires a unique exact transaction and refuses
+incomplete or capped grids. The results child uses `workbooks/read-result` to publish only
+a new local workbook. It has no private tasks.
+
+| Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| `workflow:process-eid/read-roster` | Read captured onboarding roster | read | read | — (sessionless) | — | `roster` | `rows`, `skipped`, `hasRows` | ∞ | bound |
+| `workflow:process-eid-row/verify-row` | Check roster row identity | read | verify | — (sessionless) | — | Captured row | Checked row | ∞ | bound |
+| `workflow:process-eid-row/match-employee` | Match both roster names | read | match | — (sessionless) | — | `row`, `lookup` | Row, name comparison and ID outcome | ∞ | bound |
 
 ### Pending contracts (declared by a descriptor, no store implementation)
 

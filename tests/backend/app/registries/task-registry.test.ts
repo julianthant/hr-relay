@@ -89,6 +89,7 @@ describe("Person Lookup task implementations", () => {
         "ucpath/read-paypath-position",
         "ucpath/read-pending-termination-set",
         "ucpath/read-sct-payroll",
+        "ucpath/read-transaction-employee",
         "ucpath/read-transaction-findings",
         "ucpath/read-work-study-assignment",
         "ucpath/save-emergency-contact",
@@ -161,6 +162,10 @@ describe("Person Lookup task implementations", () => {
 
         "workflow:person-lookup/read-active-status",
         "workflow:person-lookup/read-resolved-identity",
+
+        "workflow:process-eid-row/match-employee",
+        "workflow:process-eid-row/verify-row",
+        "workflow:process-eid/read-roster",
 
         "workflow:salary-cost-transfer/read-selection",
         "workflow:separations/match-active-employment",

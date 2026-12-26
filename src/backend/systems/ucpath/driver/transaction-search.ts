@@ -11,7 +11,7 @@ import type { UcpathSsSmartHrSettlementDiagnostic } from "../../../../models/ui/
 import { UCPATH_SS_SMART_HR_RECEIPT_DISPLAY } from "../../../../models/ui/ucpath-ss-smart-hr.js";
 import { resolveUcpathElement, ucpathElementById, waitForUcpathState } from "./registry-locators.js";
 
-const SEARCH_URL = "https://ucphrprdpub.universityofcalifornia.edu/psc/ucphrprd/EMPLOYEE/HRMS/c/UC_EXTENSIONS.UC_SS_TBH.GBL";
+export const SEARCH_URL = "https://ucphrprdpub.universityofcalifornia.edu/psc/ucphrprd/EMPLOYEE/HRMS/c/UC_EXTENSIONS.UC_SS_TBH.GBL";
 export const DRIVER_ANCHOR = Object.freeze({
   searchEmplIdOperator: '[id="UC_SS_TBH_DVW_EMPLID$op"]',
   searchCriteriaBanner: "#PTS_CRITTEXT_DISP",

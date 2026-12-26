@@ -179,6 +179,9 @@ describe("the workflow explorer projection", () => {
     assert.deepEqual(roles.get("person-lookup"), { kind: "composition" });
     assert.deepEqual(roles.get("onboarding"), { kind: "composition" });
     assert.deepEqual(roles.get("comp-update"), { kind: "composition" });
+    assert.deepEqual(roles.get("process-eid"), { kind: "composition" });
+    assert.deepEqual(roles.get("process-eid-row"), { kind: "composition" });
+    assert.deepEqual(roles.get("process-eid-results"), { kind: "composition" });
     assert.deepEqual(roles.get("emergency-contact"), { kind: "composition" });
     assert.deepEqual(roles.get("oath-upload"), { kind: "composition" });
     assert.deepEqual(roles.get("oath-signature"), { kind: "composition" });
@@ -194,7 +197,7 @@ describe("the workflow explorer projection", () => {
           )
           .map(({ id }) => `${String(workflow.id)}:${String(id)}`),
       ),
-      ["onboarding:i9-lookup-child", "onboarding:i9-route", "salary-cost-transfer:route", "i9-check-start:read-documents", "i9-check-start:check-people", "emergency-contact:read-document", "emergency-contact:members",
+      ["process-eid:members", "process-eid:read-results", "onboarding:i9-lookup-child", "onboarding:i9-route", "salary-cost-transfer:route", "i9-check-start:read-documents", "i9-check-start:check-people", "emergency-contact:read-document", "emergency-contact:members",
         "oath-signature:signer-route", "oath-upload:read-document", "oath-upload:members", "onbase-import:read-document", "onbase-import:members",
         "comp-update:eligibility-route", "comp-update:work-history-route",
         "kronos-pay-rule:election-route", "emergency-contact-member:onbase-filing",

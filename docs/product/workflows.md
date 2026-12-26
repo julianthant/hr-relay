@@ -9,6 +9,7 @@ What a workflow is, which ones exist and how bigger workflows hand work to small
 | Person Lookup | Finds an employee by name or employee ID and reports whether they are active | UCPath, CRM | Running |
 | Search Smart HR Transactions | Reads one employee’s Smart HR transactions by exact T-number, status, action or start-date range | UCPath | In review |
 | Kronos Pay Rules | Matches each employee ID to the July 2026 election roster, checks the current pay rule and verifies any change | New Kronos | In review |
+| Process EID | Checks missing employee IDs against Smart HR transactions and saves a separate result workbook | UCPath | Built |
 | Separations | Processes a separation request end to end: reads the request, checks timecards, files the termination, completes the request | Kuali, Kronos, UCPath | Running |
 | OnBase Import | Files approved Emergency Contact PDF pages without changing contacts | OnBase | Development only |
 | OnBase Document Lookup | Checks for Emergency Contact documents of that type by employee ID and reports whether retrieval proves an outcome | OnBase | In review |
@@ -27,6 +28,15 @@ touches real records. "Dry run only" means the dashboard offers it, but Relay re
 start. "Built" means the code is there and the dashboard does not offer it yet.
 
 Work-Study appears on development lists only. If PayPath refuses a date, a dry run can preview a verified hire date. A live run stops.
+
+### Process EID
+
+Choose a saved worksheet with Lived name, Transaction number and Employee ID mapped.
+Map Legal name to check a second spelling. Relay skips assigned IDs and invalid transaction
+numbers, records the reason and keeps the worksheet and row identity. Repeated transactions,
+unreadable results and name mismatches leave the employee ID blank. An exact transaction
+without an ID stays pending. A new results workbook preserves the source and any earlier results.
+
 
 Oath Upload holds live runs until ServiceNow can verify the ticket and its saved attachment
 together. Relay checks the hold when it plans the run, when I confirm it and when the run executes,

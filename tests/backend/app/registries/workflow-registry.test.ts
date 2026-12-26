@@ -1,4 +1,5 @@
 import { salaryCostTransferWorkflow } from "../../../../src/workflows/salary-cost-transfer/workflow.js";
+import { processEidWorkflow } from "../../../../src/workflows/process-eid/workflow.js";
 import { crmDocDownloadModule, emergencyContactModule, i9CheckStartModule, onboardingModule, personLookupModule, registeredModule, separationsModule } from "../../../support/helpers/registered-workflows.js";
 import { describe,expect,it } from "vitest";
 import { CHILD_ONLY_WORKFLOW_MODULES, childWorkflowModuleOf, createWorkflowRegistry, DESCRIPTORS, listedWorkflowModules,
@@ -45,13 +46,13 @@ describe("workflow descriptor registry", () => {
 
   it("preserves the public module identities and order", () => {
     expect(WORKFLOW_MODULES).toEqual([
-      personLookupModule, registeredModule(ucpathTransactionLookupWorkflow), separationsModule, onboardingModule,
+      personLookupModule, registeredModule(ucpathTransactionLookupWorkflow), registeredModule(processEidWorkflow), separationsModule, onboardingModule,
       registeredModule(workStudyWorkflow), registeredModule(salaryCostTransferWorkflow), i9CheckStartModule, crmDocDownloadModule, emergencyContactModule,
       registeredModule(oathSignatureWorkflow), registeredModule(oathUploadWorkflow), registeredModule(onbaseImportWorkflow), registeredModule(onbaseLookupWorkflow),
       registeredModule(compensationWorkflow), registeredModule(kronosPayRuleWorkflow), registeredModule(ucpathCheckWorkflow),
     ]);
     expect(Object.keys(SERVER_REGISTRY)).toEqual([
-      "person-lookup", "ucpath-transaction-lookup", "separations", "onboarding",
+      "person-lookup", "ucpath-transaction-lookup", "process-eid", "separations", "onboarding",
       "work-study", "salary-cost-transfer", "i9-check-start", "crm-doc-download", "emergency-contact", "oath-signature", "oath-upload", "onbase-import", "onbase-lookup", "comp-update", "kronos-pay-rule", "ucpath-check",
     ]);
 

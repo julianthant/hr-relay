@@ -3,6 +3,7 @@ import { it } from "vitest";
 import snapshot from "./run-dialog-bootstrap.json" with { type: "json" };
 import workStudy from "./run-dialog-work-study.json" with { type: "json" };
 import separations from "./run-dialog-separations.json" with { type: "json" };
+import processEid from "./run-dialog-process-eid.json" with { type: "json" };
 import onboarding from "./run-dialog-onboarding.json" with { type: "json" };
 import { FIXTURE_BOOTSTRAP } from "./fixture-bootstrap.js";
 import { REGENERATE_RUN_DIALOG_WORKFLOWS, serializeRunDialogWorkflow } from "./run-dialog-workflow-fixtures.js";
@@ -21,4 +22,8 @@ it("the Separations entry saved for the Steps stories is the served one", async 
 
 it("the Onboarding steps and rows saved for the worksheet stories are the served ones", async () => {
   assert.deepEqual(onboarding, JSON.parse(await serializeRunDialogWorkflow("onboarding")), `Regenerate with ${REGENERATE_RUN_DIALOG_WORKFLOWS}`);
+});
+
+it("uses the registered worksheet input in the Process EID dialog", async () => {
+  assert.deepEqual(processEid, JSON.parse(await serializeRunDialogWorkflow("process-eid")), `Regenerate with ${REGENERATE_RUN_DIALOG_WORKFLOWS}`);
 });

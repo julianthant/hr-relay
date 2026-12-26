@@ -1,8 +1,7 @@
 import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "./error-catalog.js";
 const UNLISTED_STORAGE_FAILURES: ReadonlySet<ErrorCatalogCode> = new Set<ErrorCatalogCode>([
   "WORKBOOK_OPERATION_CONFLICT", "WORKBOOK_METADATA_UNSUPPORTED", "WORKBOOK_REVISION_UNAVAILABLE", "WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE",
-  "WORKBOOK_STORAGE_FAILED", "WORKBOOK_STORAGE_CORRUPT", "WORKBOOK_NOT_FOUND", "WORKBOOK_INVALID", "WORKBOOK_VERSION_CONFLICT",
-  "WORKBOOK_PROVIDER_UNAVAILABLE",
+  "WORKBOOK_STORAGE_FAILED", "WORKBOOK_STORAGE_CORRUPT", "WORKBOOK_NOT_FOUND", "WORKBOOK_INVALID", "WORKBOOK_VERSION_CONFLICT", "WORKBOOK_PROVIDER_UNAVAILABLE",
 ]);
 const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   ADDRESS_CHOICE_UNRESOLVED: "Contact address not chosen",
@@ -128,6 +127,10 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   PERSON_LOOKUP_MULTIPLE_MATCHES: "Several people, none chosen",
   PERSON_LOOKUP_NOT_FOUND: "Person not found",
   PERSON_LOOKUP_UCPATH_SEARCH_FAILED: "UCPath search failed",
+  PROCESS_EID_NAME_MISMATCH: "Transaction name differs",
+  PROCESS_EID_ROSTER_CONFLICT: "Repeated roster transaction",
+  PROCESS_EID_ROSTER_INVALID: "Roster unreadable",
+  PROCESS_EID_TRANSACTION_UNREADABLE: "Transaction unreadable",
   PROVIDER_UNAVAILABLE: "Reading service unavailable",
   REASON_CODE_NOT_OFFERED: "Reason not offered",
   RELATIONSHIP_UNMAPPED: "Relationship not offered",
