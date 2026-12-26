@@ -72,6 +72,7 @@ describe("real mounted dashboard through the typed mock transport", () => {
     await act(async () => input.blur());
     await vi.waitFor(() => assert.equal(readbackStarted, true), { timeout: 3000 });
     assert.equal(liveToasts().length, 0, "nothing is shown while the save is read back");
+    assert.equal(saveRows()[0]?.textContent, "Could not confirm the save");
     const row = input.closest("[data-settings-path]");
     if (stored) {
       assert.ok(row);
@@ -83,11 +84,11 @@ describe("real mounted dashboard through the typed mock transport", () => {
         await act(async () => {});
         assert.equal(row?.querySelector('[role="status"][aria-label="Saving"]') === null, true);
       }, { timeout: 3000 });
-    } else await settledRow(/Settings weren't saved/u);
+    } else await settledRow(/Settings not saved/u);
     assert.equal(liveToasts().length, 0, "the failure is no toast");
     const rows = saveRows();
     assert.equal(rows.length, stored ? 0 : 1, stored ? "a save found by reading back shows no message" : "one failure row");
-    if (!stored) assert.match(rows[0]?.textContent ?? "", /The previous value is back\./u);
+    if (!stored) assert.match(rows[0]?.textContent ?? "", /^Settings not saved$/u);
     assert.doesNotMatch(document.body.textContent ?? "", /unconfirmed|outcome is uncertain|Command result|private-transport-sentinel/u);
     assert.equal([...document.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry exact attempt"), false);
     assert.equal(input.value, stored ? "240" : original);
@@ -95,9 +96,13 @@ describe("real mounted dashboard through the typed mock transport", () => {
     assert.equal(commands.length, 1, "a lost reply is read back, never resent");
   });
 
-  for (const settlement of ["confirmed", "conflict", "refused"] as const) it(`settles an ordinary Settings save on a ${settlement} reply with one message`, async () => {
+  it("shows one success message for a confirmed ordinary Settings save", () => ordinaryReply("confirmed"));
+  it.each(["conflict", "refused"] as const)("shows one inline refusal for an ordinary Settings save on a %s reply", ordinaryReply);
+
+  async function ordinaryReply(settlement: "confirmed" | "conflict" | "refused") {
     const commands: unknown[] = [];
-    const authority = await syntheticSettingsAuthority(); disposers.push(authority.close);
+    const authority = await syntheticSettingsAuthority();
+    disposers.push(authority.close);
     const h = await mount({ search: "settings=performance", settingsRead: authority.read, command: body => {
       commands.push(body);
       const command = CommandRequestSchema.parse(body);
@@ -124,7 +129,8 @@ describe("real mounted dashboard through the typed mock transport", () => {
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     assert.equal(input.value, "240", "the new value shows at once");
-    await act(async () => input.blur()); await settle();
+    await act(async () => input.blur());
+    await settle();
     assert.equal(commands.length, 1);
     const toasts = [...document.querySelectorAll('[data-slot="toast"]')].filter(node => !node.hasAttribute("data-ending-style"));
     const messages = [...toasts, ...saveRows()];
@@ -134,13 +140,14 @@ describe("real mounted dashboard through the typed mock transport", () => {
       assert.match(toasts[0]?.textContent ?? "", /Saved Task/u);
       assert.equal(input.value, "240");
     } else {
-      assert.match(saveRows()[0]?.textContent ?? "", /Settings weren't saved/u);
-      assert.match(saveRows()[0]?.textContent ?? "", /The previous value is back\./u);
+      assert.match(saveRows()[0]?.textContent ?? "", /Settings not saved/u);
+      assert.match(saveRows()[0]?.textContent ?? "", /^Settings not saved$/u);
       assert.equal(input.value, original);
     }
     assert.equal([...document.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry exact attempt"), false);
-    await settle(); assert.equal(commands.length, 1, "a settled save is never retried");
-  });
+    await settle();
+    assert.equal(commands.length, 1, "a settled save is never retried");
+  }
 
   it("shows each refused Settings save as a new message, so a second failure is announced again", async () => {
     const commands: unknown[] = [];
@@ -152,7 +159,7 @@ describe("real mounted dashboard through the typed mock transport", () => {
       return Promise.resolve(Response.json({ state: "rejected", commandId: command.commandId, code: "invalid-value", message: "Synthetic refusal" }));
     } });
     await editField(h.host, "Task", "240");
-    await settledRow(/Settings weren't saved/u);
+    await settledRow(/Settings not saved/u);
     const [first] = saveRows();
     await editField(h.host, "Task", "250");
     await vi.waitFor(async () => {
@@ -160,7 +167,7 @@ describe("real mounted dashboard through the typed mock transport", () => {
       assert.equal(commands.length, 2);
       assert.equal(first?.isConnected, false);
     }, { timeout: 3000 });
-    await settledRow(/Settings weren't saved/u);
+    await settledRow(/Settings not saved/u);
     assert.equal(liveToasts().length, 0);
   });
 
@@ -174,14 +181,25 @@ describe("real mounted dashboard through the typed mock transport", () => {
     } });
     await act(async () => { h.settingsRow(authority.read()); });
     assert.equal(preferences.snapshot().state, "ready");
+    const animations = !preferences.snapshot().value.animations;
     let saving: ReturnType<typeof preferences.change> | undefined;
-    await act(async () => { saving = preferences.change({ "preferences.animations": { set: !preferences.snapshot().value.animations } }); });
+    await act(async () => { saving = preferences.change({ "preferences.animations": { set: animations } }); });
     await settle();
     assert.equal(commands, 1); assert.equal(preferences.snapshot().state, "saving");
     await h.stop();
     assert.equal(preferences.snapshot().state, "ready", "the stop ends the wait, not its bound");
     assert.equal(await saving, false);
-    assert.ok(liveToasts().some(node => /Settings not saved, the old value is back/u.test(node.textContent ?? "")));
+    assert.equal(preferences.snapshot().problem, "Could not confirm the save");
+    const notices = () => [...document.querySelectorAll("[data-notice]")].filter(row => row.textContent === "Could not confirm the save");
+    assert.equal(notices().length, 1);
+    assert.equal(liveToasts().length, 0);
+    const settings = h.host.querySelector<HTMLButtonElement>('button[aria-label="Settings"]');
+    assert.ok(settings);
+    await act(async () => settings.click());
+    await vi.waitFor(() => assert.equal(preferences.snapshot().problem, undefined));
+    assert.equal(preferences.snapshot().value.animations, animations);
+    assert.equal(notices().length, 0);
+    assert.equal(liveToasts().length, 0);
   });
 
   for (const landed of [true, false]) it(`reads a lost credentials save back without resending it (${landed ? "landed" : "not landed"}) and the next save reaches Relay`, async () => {
@@ -259,7 +277,7 @@ describe("real mounted dashboard through the typed mock transport", () => {
     } });
     const edit = (field: string, value: string) => editField(h.host, field, value);
     await edit("Task", "240");
-    await settledRow(/Settings weren't saved/u);
+    await settledRow(/Settings not saved/u);
     const credentials = [...h.host.querySelectorAll<HTMLAnchorElement>("a")].find(button => button.textContent?.trim() === "Account");
     assert.ok(credentials); await act(async () => credentials.click()); await settle();
     await edit("UCSD username", "Synthetic credential");

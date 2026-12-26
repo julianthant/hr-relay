@@ -121,10 +121,12 @@ export function Switch({
   className,
   hideLabel = false,
   locked = false,
+  busy,
 }: {
   name?: string;
   hideLabel?: boolean;
   locked?: boolean;
+  busy?: boolean;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   label: ReactNode;
@@ -133,7 +135,13 @@ export function Switch({
   className?: string;
 }) {
   return (
-    <HeroSwitch name={name} isSelected={checked} onChange={onCheckedChange} isDisabled={disabled} className={cn("ds-switch-row relative flex items-start gap-[var(--ds-space-base)] [&_span:has(>input)]:!absolute [&_span:has(>input)]:!z-10 [&_span:has(>input)]:!inset-0 [&_span:has(>input)]:!m-0 [&_span:has(>input)]:!h-full [&_span:has(>input)]:!w-full [&_span:has(>input)]:![clip:auto] [&_span:has(>input)]:![clip-path:none] [&_span:has(>input)]:!overflow-visible [&_input]:!absolute [&_input]:!inset-0 [&_input]:!m-0 [&_input]:!h-full [&_input]:!w-full [&_input]:!opacity-0", className)}>
+    <HeroSwitch inputRef={busy === undefined ? undefined : input => { if (input) input.ariaBusy = String(busy); }}
+      name={name} isSelected={checked} onChange={onCheckedChange} isDisabled={disabled} className={cn(
+        "ds-switch-row relative flex items-start gap-[var(--ds-space-base)] [&_span:has(>input)]:!absolute [&_span:has(>input)]:!z-10 [&_span:has(>input)]:!inset-0",
+        "[&_span:has(>input)]:!m-0 [&_span:has(>input)]:!h-full [&_span:has(>input)]:!w-full [&_span:has(>input)]:![clip:auto] [&_span:has(>input)]:![clip-path:none]",
+        "[&_span:has(>input)]:!overflow-visible [&_input]:!absolute [&_input]:!inset-0 [&_input]:!m-0 [&_input]:!h-full [&_input]:!w-full [&_input]:!opacity-0",
+        className,
+      )}>
       <HeroSwitch.Content className="ds-switch-content flex min-w-0 flex-1 flex-row-reverse items-center justify-between">
         <HeroSwitch.Control onClick={event => {
           event.preventDefault();

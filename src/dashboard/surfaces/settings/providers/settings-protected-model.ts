@@ -53,6 +53,7 @@ function useProtectedDrafts(input: ProtectedInput, busy: RefObject<boolean>, pen
     setFailedNames(previous => previous.filter(name => !names.includes(name)));
   };
   const markFailed = (names: readonly ProtectedSettingsName[]): void => {
+    if (document.visibilityState === "hidden") return clearDraft(names);
     setFailedNames(previous => [...new Set([...previous, ...names])]);
   };
   return [{ draft, errors, failedNames, dirtyCount: Object.keys(draft).length, update, clear, reset, discard }, clearDraft, markFailed] as const;
@@ -86,11 +87,25 @@ function usePencilSave() {
   return [open, open ? undefined : pencilSave, setPencilSave, setExplicitSave] as const;
 }
 
+function useProtectedVisit(failed: readonly ProtectedSettingsName[], clear: (names: readonly string[]) => void) {
+  const live = useRef(true);
+  const onVisibility = useEffectEvent(() => {
+    if (document.visibilityState === "hidden" && failed.length) clear(failed);
+  });
+  useEffect(() => {
+    live.current = true;
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      live.current = false;
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+  return live;
+}
+
 export function useProtectedSettings(input: ProtectedInput, { pending: discardPending, ref: discardRef }: Readonly<{ pending?: boolean; ref?: RefObject<boolean> }> = {}) {
   const binding = useDashboardCommandBinding();
   const scope = binding?.scope;
-  const live = useRef(true);
-  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const [save, setSave] = useState<SettingsSaveState>({ state: "idle" });
   const [explicitSave, deferredField, setPencilSave, setExplicitSave] = usePencilSave();
   const [savingNames, setSavingNames] = useState<readonly string[]>([]);
@@ -104,6 +119,7 @@ export function useProtectedSettings(input: ProtectedInput, { pending: discardPe
   const available = input.document?.protectedSettings;
   const [drafts, clearDraft, markFailed] = useProtectedDrafts(input, busy, pending, setSave);
   const { draft, errors, failedNames } = drafts;
+  const live = useProtectedVisit(failedNames, clearDraft);
   const [publish, settleUnknown, release] = createProtectedSaver(binding, input, [live, pending, readingBack], [setSave, clearDraft, markFailed]);
   const submit = (name?: ProtectedSettingsName): void => {
     const selected = selectedDraft(draft, name);
