@@ -1,5 +1,5 @@
-import { CalendarDays, TriangleAlert } from "lucide-react";
-import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { CalendarDays, PanelLeft, TriangleAlert } from "lucide-react";
+import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { EmptyState, FailureNotice, Notice, Panel, PanelBody, Switch } from "../../../../../../src/dashboard/ds/ui.js";
 import { deletionNoticeText } from "../../../../../../src/dashboard/app/deletion-notice-model.js";
@@ -7,6 +7,10 @@ import "../../../../../../src/dashboard/surfaces/shared/codex-text.css";
 import { QueueSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
 import { KeptDayMark } from "../../../../../../src/dashboard/app/workspace-queue-column.js";
 import { groupChoices } from "../../../../../../src/dashboard/surfaces/queue/queue-grouping-model.js";
+import { queueCards, filterQueueSurfaces } from "../../../../../../src/dashboard/surfaces/queue/queue-filter-model.js";
+import { FocusQueueHeader } from "../../../../../../src/dashboard/surfaces/queue/queue-focus.js";
+import { QueuePanel } from "../../../../../../src/dashboard/surfaces/queue/queue.js";
+import type { StatusBucket } from "../../../../../../src/dashboard/surfaces/shell/shell-model.js";
 import { QueueHeader } from "../../../../../../src/dashboard/surfaces/queue/queue-header.js";
 import { QuitDialog } from "../../../../../../src/dashboard/surfaces/queue/queue-toolbar.js";
 import { StartupLoading } from "../../../../../../src/dashboard/surfaces/shell/startup-loading.js";
@@ -18,12 +22,11 @@ import { SLOW_STARTUP_MS } from "../../../../../../src/dashboard/app/startup/fir
 import {
   SEARCH_STORY_DATA, SEARCH_STORY_WORKFLOWS, SHELL_STORY_COUNTS_IDLE, SHELL_STORY_COUNTS_RUNNING, SHELL_STORY_WORKFLOWS, inertDashboardClient,
 } from "../../../../fixtures/dashboard/shell-story-fixtures.js";
-import { queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
+import { QUEUE_STORY_NOW, queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
 
 const noop = () => undefined;
-const PALETTE_FOCUS_BREAK = { "named-and-focusable": "#532" } as const;
 
 function LateNotice(props: ComponentProps<typeof Notice>) {
   const [mounted, setMounted] = useState(false);
@@ -50,27 +53,32 @@ const BANNER = {
     render: () => <StoryFrame><LateNotice sticky tone="warning" title="Person Lookup has no worker, open Sessions" /></StoryFrame> },
 } satisfies Record<Banner, Story>;
 
-type QueueSlot = "failed" | "deletion-withdrawn" | "loading" | "invalid-date" | "no-workflows" | "workflow-unavailable";
+type QueueSlot = "dismiss-failed" | "failed" | "deletion-withdrawn" | "loading" | "invalid-date" | "no-workflows" | "workflow-unavailable";
 const slot = (title: string, body: () => React.ReactNode, extra: Partial<Story> = {}): Story => ({ title,
   render: () => <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns"><div className="dashboard-queue-column">
     <h1 className="sr-only">Person Lookup queue</h1>{body()}</div><div className="dashboard-log-column" /></div></main></StoryFrame>, ...extra });
-const emptyPanel = (icon: ReactNode, title: string, description: string) => <Panel className="min-h-0">
-  <PanelBody className="grid place-items-center p-[var(--ds-space-page)]"><EmptyState icon={icon} title={title} description={description} /></PanelBody></Panel>;
+const emptyPanel = (icon: ReactNode, title: string) => <Panel className="min-h-0">
+  <PanelBody className="grid place-items-center p-[var(--ds-space-page)]"><EmptyState icon={icon} title={title} /></PanelBody></Panel>;
 const QUEUE_SLOT = {
+  "dismiss-failed": slot("Dismissal failed", () => <FailureNotice form="row" sentence="Could not dismiss the notice" action={{ label: "Retry", onClick: noop }} />),
   failed: slot("The queue could not be loaded", () => <Panel className="min-h-0"><PanelBody className="grid place-items-center p-[var(--ds-space-page)]">
     <FailureNotice empty sentence="Could not load the queue" action={{ label: "Retry", onClick: noop }} /></PanelBody></Panel>, { ready: 'text="Could not load the queue"' }),
   "deletion-withdrawn": slot("An account deletion that did not finish", () => <Panel className="min-h-0"><PanelBody className="p-[var(--ds-space-page)]">
-    <FailureNotice {...deletionNoticeText({ noticeId: "00000000-0000-4000-8000-000000000001", reason: "storage-full", assistant: "unconfirmed" })} onDismiss={noop} /></PanelBody></Panel>, { ready: 'text="Account not deleted: disk full."' }),
+    <FailureNotice form="row" {...deletionNoticeText({ noticeId: "00000000-0000-4000-8000-000000000001", reason: "storage-full", assistant: "unconfirmed" })} onDismiss={noop} /></PanelBody></Panel>,
+    { ready: 'text="Could not delete account · disk full"' }),
   loading: slot("The queue loading", () => <QueueSkeleton />, { slowFetch: { region: '[aria-label="Queue"]' } }),
-  "invalid-date": slot("A date that is not a date", () => emptyPanel(<CalendarDays aria-hidden />, "Choose a valid date", "Enter a date as month, day and year.")),
-  "no-workflows": slot("A server with no workflows", () => emptyPanel(<TriangleAlert aria-hidden />, "No workflows available", "Check Settings.")),
-  "workflow-unavailable": slot("A workflow this build does not serve", () => emptyPanel(<TriangleAlert aria-hidden />, "Workflow unavailable", "Workflow person-lookup is not served by this build.")),
+  "invalid-date": slot("A date that is not a date", () => emptyPanel(<CalendarDays aria-hidden />, "Choose a valid date")),
+  "no-workflows": slot("A server with no workflows", () => emptyPanel(<TriangleAlert aria-hidden />, "No workflows available")),
+  "workflow-unavailable": slot("A workflow this build does not serve", () => emptyPanel(<TriangleAlert aria-hidden />, "Workflow unavailable")),
 } satisfies Record<QueueSlot, Story>;
 
 type RailState = "expanded" | "collapsed" | "running" | "collapsed-running" | "start-hover" | "start-focus";
-const rail = (title: string, counts: typeof SHELL_STORY_COUNTS_IDLE, collapsed: boolean, play?: Story["play"]): Story => ({ title, ready: '[aria-label="Workflows"]', ...(play === undefined ? {} : { play }),
-  render: () => <StoryFrame><aside aria-label="Workspace" className="workspace-rail" {...(collapsed ? { "data-collapsed": true } : {})}><div className="workspace-rail-body">
-    <WorkflowRail workflows={SHELL_STORY_WORKFLOWS} counts={counts} active="person-lookup" onSelect={noop} collapsed={collapsed} onStart={noop} canStart={() => true} /></div></aside></StoryFrame> });
+const rail = (title: string, counts: typeof SHELL_STORY_COUNTS_IDLE, collapsed: boolean, play?: Story["play"]): Story => ({
+  title, ready: collapsed ? '[aria-label="Expand sidebar"]' : '[aria-label="Workflows"]', ...(play === undefined ? {} : { play }),
+  render: () => <StoryFrame><aside aria-label="Workspace" className="workspace-rail" {...(collapsed ? { "data-collapsed": true } : {})}>
+    {collapsed && <header className="workspace-rail-header"><button type="button" aria-label="Expand sidebar"><PanelLeft aria-hidden /></button></header>}
+    <div className="workspace-rail-body">
+    <WorkflowRail workflows={SHELL_STORY_WORKFLOWS} counts={counts} active="person-lookup" onSelect={noop} onStart={noop} canStart={() => true} /></div></aside></StoryFrame> });
 const RAIL = {
   expanded: rail("The sidebar open, no run going", SHELL_STORY_COUNTS_IDLE, false),
   collapsed: rail("The sidebar minimized, no run going", SHELL_STORY_COUNTS_IDLE, true),
@@ -80,20 +88,64 @@ const RAIL = {
   "start-focus": rail("The sidebar with keyboard focus on a workflow's Start run +", SHELL_STORY_COUNTS_IDLE, false, page => page.locator(".workflow-rail-start").first().focus()),
 } satisfies Record<RailState, Story>;
 
-type HeaderState = "kept-day" | "closed" | "options-open" | "options-changed" | "options-changed-open";
+const batch = { session: { state: "present", itemScope: "session", sessionId: "00000000-0000-4000-8000-000000000090",
+  presentation: { layout: "batch", groupInQueue: true, version: 1, startedAt: QUEUE_STORY_NOW } } };
+const mixed = [queueStoryRow("done", 1), queueStoryRow("awaiting-approval", 2, { ...batch, title: "Sam Lee" }),
+  queueStoryRow("blocked", 3, { ...batch, title: "Morgan Bell" }), queueStoryRow("blocked", 4, { title: "Alex Park" })];
+const decisionDays: Record<string, typeof mixed> = {
+  "2026-08-14": mixed,
+  "2026-08-15": mixed.slice(0, 3),
+  "2026-08-16": mixed.slice(0, 1),
+};
+
+function DecisionQueue() {
+  const [active, onFilter] = useState<readonly StatusBucket[]>(["done"]);
+  const [day, setDay] = useState("2026-08-14");
+  const rows = useMemo(() => decisionDays[day] ?? [], [day]);
+  const mixedCards = useMemo(() => queueCards(rows), [rows]);
+  const { surfaces, counts, hidden } = filterQueueSurfaces(rows, active, mixedCards);
+  return <StoryFrame>
+    <aside aria-label="Workspace" className="workspace-rail"><header className="workspace-rail-header">Relay</header>
+      <div className="workspace-rail-body"><WorkflowRail workflows={SHELL_STORY_WORKFLOWS} counts={mixedCards.running} active="person-lookup" onSelect={noop} /></div>
+    </aside>
+    <main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
+      <div className="dashboard-queue-column">
+        <QueueHeader title="Person Lookup" startId="story-start-run" onStartRun={noop}
+          days={{ day, today: "2026-08-16", onDay: setDay }}
+          options={{ sort: "attention", order: "newest", onSort: noop, group: "status", groups: groupChoices(rows), onGroup: noop, active, counts, hidden, onFilter }} />
+        <QueuePanel renderBody={body => <FocusQueueHeader>{body}</FocusQueueHeader>} surfaces={surfaces} panel={{ panelLabel: "Person Lookup" }} handlers={{ onSelect: noop }}
+          workflowLabelOf={() => "Person Lookup"}
+          state={{ openWells: new Set(), nowIso: QUEUE_STORY_NOW, panelWorkflowId: "person-lookup" }} />
+      </div>
+      <div className="dashboard-log-column">{emptyPanel(<CalendarDays aria-hidden />, "Select a run")}</div>
+    </div></main>
+  </StoryFrame>;
+}
+
+type HeaderState = "decisions" | "kept-day" | "closed" | "options-open" | "options-changed" | "options-changed-open" | "date-open" | "status-open" | "sort-open" | "group-open";
 const header = (title: string, changed: boolean, play?: Story["play"], { ready, dayMark }: { ready?: string; dayMark?: ReactNode } = {}): Story => ({
   title, ready: ready ?? '[aria-label="Queue header"]', ...(play === undefined ? {} : { play }),
   render: () => <StoryFrame><QueueHeader title="Person Lookup" startId="story-start-run" onStartRun={noop}
     days={{ day: changed ? "2026-10-29" : "2026-10-30", today: "2026-10-30", onDay: noop }}
     options={{ sort: changed ? "oldest" : "attention", order: changed ? "oldest" : "newest", onSort: noop,
       group: changed ? "started-by" : "status", groups: groupChoices([queueStoryRow("done", 1)]), onGroup: noop,
-      active: changed ? ["failed"] : ["all"], counts: [], onFilter: noop }} {...(dayMark === undefined ? {} : { dayMark })} /></StoryFrame> });
+      active: changed ? ["failed"] : ["all"], counts: new Map([["all", 2], ["running", 1], ["failed", 1], ["needsYou", 1]]),
+      onFilter: noop }} {...(dayMark === undefined ? {} : { dayMark })} /></StoryFrame> });
 const openOptions: Story["play"] = async page => {
   await page.getByRole("button", { name: /^Options/ }).press("Enter");
   await page.getByRole("menu", { name: "Queue options" }).waitFor();
   await page.keyboard.press("End");
 };
+const submenu = (name: string): Story["play"] => async page => {
+  await openOptions(page);
+  await page.getByRole("menuitem", { name: new RegExp("^" + name) }).press("ArrowRight");
+};
 const HEADER = {
+  decisions: { title: "A filter hides a mixed batch and one blocked run", render: () => <DecisionQueue />, ready: ".queue-decisions" },
+  "sort-open": header("Sort choices", false, submenu("Sort by"), { ready: '[aria-label="Sort by"]' }),
+  "group-open": header("Grouping choices", false, submenu("Group by"), { ready: '[aria-label="Group by"]' }),
+  "date-open": header("Date choices", false, submenu("Date"), { ready: ".queue-date-today" }),
+  "status-open": header("Status choices", false, submenu("Status"), { ready: '[aria-label="Filter by status"]' }),
   "kept-day": header("The queue header over a kept day, the spinner beside Options once the read is slow", false, undefined, { ready: '[data-queue-stale] [role="status"]', dayMark: <KeptDayMark /> }),
   closed: header("The queue header with Options closed", false),
   "options-open": header("The Options menu open: Date, Group by, Sort by, Status, Attention first, Reset", false, openOptions),
@@ -133,12 +185,16 @@ const TOGGLE = {
   "disabled-off": toggle("A toggle that is off and unavailable", false, true), "disabled-on": toggle("A toggle that is on and unavailable", true, true),
 } satisfies Record<ToggleState, Story>;
 
-function searchStory(title: string, data: keyof typeof SEARCH_STORY_DATA, play: Story["play"], ready = 'input[aria-label="Search Relay"]'): Story {
-  return { title, ready, play, knownFailures: PALETTE_FOCUS_BREAK, render: () => <StoryFrame><aside className="workspace-rail"><div className="workspace-rail-header"><div className="workspace-rail-actions"><RailSearch data={SEARCH_STORY_DATA[data]} workflows={SEARCH_STORY_WORKFLOWS} startKey="N" onAction={noop} onWorkflow={noop} onResult={noop} /></div></div></aside></StoryFrame> };
+function searchScene(title: string, data: keyof typeof SEARCH_STORY_DATA, play: NonNullable<Story["play"]>, ready = 'input[aria-label="Search Relay"]'): Story {
+  return { title, ready, play, render: () => <StoryFrame>
+    <aside className="workspace-rail"><div className="workspace-rail-header"><div className="workspace-rail-actions">
+      <RailSearch data={SEARCH_STORY_DATA[data]} workflows={SEARCH_STORY_WORKFLOWS} startKey="N" onAction={(_action, _sheet, close) => close?.()} onWorkflow={noop}
+        onResult={(_run, _opened, refuse) => refuse("Could not open this run")} />
+    </div></div></aside></StoryFrame> };
 }
 const opening: Story["play"] = page => page.getByRole("button", { name: "Search", exact: true }).click();
 const FILTER_LABEL = Object.fromEntries(PALETTE_FILTERS.map(({ id, label }) => [id, label])) as Record<PaletteFilter, string>;
-const filterStory = (filter: PaletteFilter): Story => searchStory(`Search narrowed to ${FILTER_LABEL[filter]}`, "results", async page => {
+const filterStory = (filter: PaletteFilter): Story => searchScene(`Search narrowed to ${FILTER_LABEL[filter]}`, "results", async page => {
   await opening(page);
   await page.getByRole("button", { name: FILTER_LABEL[filter], exact: true }).click();
 });
@@ -146,14 +202,33 @@ const SEARCH_FILTER = {
   all: filterStory("all"), actions: filterStory("actions"), runs: filterStory("runs"), workflows: filterStory("workflows"), spreadsheets: filterStory("spreadsheets"),
 } satisfies Record<PaletteFilter, Story>;
 
+const SEARCH_FILTER_STATES = {
+  "runs-unavailable": searchScene("Only runs, unavailable", "unavailable", async page => {
+    await opening(page);
+    await page.getByRole("button", { name: "Runs", exact: true }).click();
+  }, ".search-palette-empty"),
+  "sheets-unavailable": searchScene("Only spreadsheets, unavailable", "sheets-unavailable", async page => {
+    await opening(page);
+    await page.getByRole("button", { name: "Spreadsheets", exact: true }).click();
+  }, ".search-palette-empty"),
+  refused: searchScene("A run that could not open", "results", async page => {
+    await opening(page);
+    await page.getByRole("button", { name: "Runs", exact: true }).click();
+    await page.getByRole("option").first().click();
+  }, ".search-palette-notice"),
+} satisfies Record<string, Story>;
+
 type SearchAnswer = keyof typeof SEARCH_STORY_DATA | "no-match";
 const SEARCH_ANSWER = {
-  results: searchStory("Search with runs, workflows and spreadsheets", "results", opening),
-  "more-runs": searchStory("Search with more runs than it lists", "more-runs", opening, 'text="Show all 23 runs"'),
-  loading: { ...searchStory("Search waiting for the served runs", "loading", opening, '[aria-label="Loading runs"]'), slowFetch: { region: '[aria-label="Loading runs"]' } },
-  unavailable: searchStory("Search that could not be reached", "unavailable", opening, 'text="Search is unavailable. Try again shortly."'),
-  "sheets-unavailable": searchStory("Search with spreadsheets unavailable", "sheets-unavailable", opening, 'text="Spreadsheets are unavailable."'),
-  "no-match": searchStory("Search that matches nothing", "results", async page => { await opening(page); await page.getByRole("combobox", { name: "Search Relay" }).fill("zzzz"); }, 'text="No matches"'),
+  results: searchScene("Search with runs, workflows and spreadsheets", "results", opening),
+  "more-runs": searchScene("Search with more runs than it lists", "more-runs", opening, 'text="Show all 23 runs"'),
+  loading: { ...searchScene("Search waiting for the served runs", "loading", opening, '[aria-label="Loading runs"]'), slowFetch: { region: '[aria-label="Loading runs"]' } },
+  unavailable: searchScene("Search that could not be reached", "unavailable", opening, 'text="Could not load runs"'),
+  "sheets-unavailable": searchScene("Search with spreadsheets unavailable", "sheets-unavailable", opening, 'text="Could not load spreadsheets"'),
+  "no-match": searchScene("Search that matches nothing", "results", async page => {
+    await opening(page);
+    await page.getByRole("combobox", { name: "Search Relay" }).fill("zzzz");
+  }, 'text="No matches"'),
 } satisfies Record<SearchAnswer, Story>;
 
 type ShellDialog = "quit";
@@ -163,4 +238,4 @@ const DIALOG = {
 } satisfies Record<ShellDialog, Story>;
 
 export const SHELL_STORIES = defineSurface("shell", { startup: STARTUP, banner: BANNER, queue: QUEUE_SLOT, rail: RAIL, header: HEADER, launcher: LAUNCHER,
-  toggle: TOGGLE, filter: SEARCH_FILTER, search: SEARCH_ANSWER, dialog: DIALOG });
+  toggle: TOGGLE, filter: SEARCH_FILTER, "filtered-search": SEARCH_FILTER_STATES, search: SEARCH_ANSWER, dialog: DIALOG });

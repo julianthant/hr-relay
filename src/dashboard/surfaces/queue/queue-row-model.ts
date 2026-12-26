@@ -159,11 +159,12 @@ function needLine(surface: QueueSurfaceWire, status: ProposedStatus, need: Membe
   return [...person, ...stated(outcome?.label), ...warningLine(warningChip(surface, status, undefined))];
 }
 
-type Rollup = Readonly<{ total: number; terminal: number; failed: number; interrupted?: number; cancelled?: number }>;
+type Rollup = Readonly<{ total: number; terminal: number; failed: number; interrupted?: number; cancelled?: number; partial?: boolean }>;
 
-export function rollupLine({ total, terminal, failed, interrupted = 0, cancelled }: Rollup): CardRollup {
+export function rollupLine({ total, terminal, failed, interrupted = 0, cancelled, partial }: Rollup): CardRollup {
   const rest = [[failed, "failed"], [interrupted, "interrupted"], [cancelled ?? 0, "cancelled"]] as const;
-  return { done: cancelled === undefined ? `${String(terminal)} of ${String(total)} finished` : `${String(terminal - failed - interrupted - cancelled)} of ${String(total)} done`,
+  const word = cancelled === 0 && !failed && !interrupted && !partial ? "done" : "ended";
+  return { done: `${String(terminal)} of ${String(total)} ${word}`,
     rest: rest.flatMap(([count, word]) => count > 0 ? [`${String(count)} ${word}`] : []) };
 }
 
