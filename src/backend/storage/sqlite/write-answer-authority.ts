@@ -81,6 +81,8 @@ function checkMatches(run: RunRecord, intent: Answered, command: Check, audit: C
 function answerOrder(run: RunRecord, intent: Answered, command: CommandRequest, audit: CommandAuditRecord) {
   if (command.family === "worker-browser" && command.type === "check-parked-write") {
     if (command.target.writeAttemptId !== intent.currentAttemptId && command.target.writeIntentId !== intent.writeIntentId) return "other";
+    if (command.target.intentGeneration < intent.generation && command.target.writeAttemptId !== intent.currentAttemptId
+      && command.target.occurrenceKeyDigest === intent.idempotencyKeyDigest && command.target.intentVersion < intent.version) return command;
     return checkMatches(run, intent, command, audit) ? "check" : "invalid";
   }
   if (command.family !== "run" || (command.type !== "recheck-write" && command.type !== "resolve-write-absent" && command.type !== "fail-read-back")) return "invalid";
@@ -90,7 +92,20 @@ function answerOrder(run: RunRecord, intent: Answered, command: CommandRequest, 
   return command.target.writeAttemptId === intent.currentAttemptId ? "earlier" : "other";
 }
 
+type PriorChecks = Map<string, { command: Check; audit: CommandAuditRecord }[]>;
+
+function closePriorChecks(repositories: AuthorityRepositories, run: RunRecord, prior: PriorChecks, command: CommandRequest) {
+  if (command.type !== "resolve-write-absent") return true;
+  const checks = prior.get(command.target.writeAttemptId);
+  if (checks === undefined) return true;
+  const proof = writeAnswerVersion(repositories, run, command.commandId);
+  if (proof === false || !checks.every(check => checkMatches(run, proof.intent, check.command, check.audit))) return false;
+  prior.delete(command.target.writeAttemptId);
+  return true;
+}
+
 function latestAnswer(repositories: AuthorityRepositories, run: RunRecord, intent: Answered) {
+  const prior: PriorChecks = new Map();
   let found = false;
   for (const { command, audit } of repositories.commands.listSaveDecisions(intent.runId, intent.currentAttemptId)) {
     if (audit === undefined) {
@@ -100,11 +115,21 @@ function latestAnswer(repositories: AuthorityRepositories, run: RunRecord, inten
     if (canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)) return false;
     if (audit.result.state !== "applied") continue;
     const order = answerOrder(run, intent, command, audit);
-    if (order === "other") continue;
+    if (typeof order === "object") {
+      if (found) return false;
+      const checks = prior.get(order.target.writeAttemptId) ?? [];
+      checks.push({ command: order, audit });
+      prior.set(order.target.writeAttemptId, checks);
+      continue;
+    }
+    if (order === "other") {
+      if (!closePriorChecks(repositories, run, prior, command)) return false;
+      continue;
+    }
     if (found || order === "invalid") return false;
     found = order === "current";
   }
-  return found;
+  return found && prior.size === 0;
 }
 
 function provedAnswer(repositories: AuthorityRepositories, run: RunRecord, intent: Parked) {
