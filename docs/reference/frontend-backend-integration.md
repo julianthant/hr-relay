@@ -285,7 +285,7 @@ opaque keys of identified rows. The nullable `job` object has `kind` (`position-
 `employment-record-number`) and `number` (a digit string). Both export formats use separate
 `Job kind` and `Job number` columns. Unreadable current evidence fails the day, range, month or
 export with `DAILY_RECORDS_RUN_UNREADABLE` and names the run's ID and workflow when known. The
-dashboard displays the short ID and workflow label so the operator can find its Logs.
+dashboard shows the workflow label when available and uses the run ID only to open that run’s Logs.
 A receipt can expose a `verified-submission`,
 a `verified-recovery` (for any write verified by a `recovery-probe`) or an
 `observed-existing` item. A write settled on the operator's word alone (`operator-attestation`)

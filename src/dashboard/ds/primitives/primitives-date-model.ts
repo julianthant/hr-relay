@@ -78,8 +78,7 @@ export function rangeSelection(start: CalendarDate | null, end: CalendarDate | n
 }
 
 export function rangeCommittable(start: CalendarDate | null, end: CalendarDate | null, minimum: CalendarDate | undefined, maximum: CalendarDate | undefined): boolean {
-  if (start && end && start.compare(end) > 0) return false;
-  return !outOfBounds(start, minimum, maximum) && !outOfBounds(end, minimum, maximum);
+  return (!start || start.year >= 1000) && (!end || end.year >= 1000) && !rangeInvalid(start, end, minimum, maximum);
 }
 
 export function pickerTriggerLabel(label: string, triggerLabel: string | undefined, textEntry: boolean): string {

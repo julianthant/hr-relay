@@ -1,6 +1,19 @@
 import type { Page } from "@playwright/test";
-import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
+import { expect, test as gallery } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 import { LONG_RECORD_NAME, UNBROKEN_RECORD_NAME } from "../support/fixtures/dashboard/daily-records-fixture.js";
+
+const test = gallery.extend<{ mount: (story: string) => Promise<void> }>({
+  mount: async ({ page }, use) => {
+    await use(async story => {
+      await page.goto("/");
+      await page.evaluate(id => {
+        const mount: unknown = Reflect.get(window, "mount");
+        if (typeof mount !== "function") throw new Error("The gallery has no mount function");
+        Reflect.apply(mount, window, [{ story: id }]);
+      }, story);
+    });
+  },
+});
 
 async function openRecords(page: Page, mount: (story: string) => Promise<unknown>, story: string) {
   await mount(`spreadsheets/records/${story}`);
@@ -37,6 +50,8 @@ test("keeps the column names in view and names the person on every one of 96 rec
 test("opens a row as one surface over the full table without moving a column", async ({ mount, page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openRecords(page, mount, "people");
+  await expect(page.getByRole("button", { name: "Show evidence for Sample Avery Lin", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show evidence for Sample Avery Lin, record 2", exact: true })).toBeVisible();
   const frame = await page.locator(".records-frame").boundingBox();
   const columns = () => page.locator(".records-frame thead th").evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().x));
   const before = await columns();
@@ -188,4 +203,20 @@ test("draws the line under a person's last record without a gap", async ({ mount
   await page.mouse.move(1, 1);
   const last = page.locator(".records-frame tbody tr:last-child:not(:first-child) > .ds-table-cell:first-child").first();
   await expect(last).toHaveCSS("border-bottom-left-radius", "0px");
+});
+
+test("keeps the failed download toast clear of the Records heading at minimum width", async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await openRecords(page, mount, "export-failed");
+  await page.getByRole("button", { name: "All workflows Workflow" }).press("Enter");
+  await page.getByRole("menuitemradio", { name: "Person Lookup" }).press("Enter");
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Excel (.xlsx)" }).first().click();
+  await expect(page.getByText("Could not download records").first()).toBeVisible();
+  const end = await page.getByRole("heading", { name: "Records", exact: true }).evaluate(element => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return range.getBoundingClientRect().right;
+  });
+  expect(await page.locator('[data-slot="toast-viewport"]').evaluate(element => element.getBoundingClientRect().left)).toBeGreaterThan(end);
 });

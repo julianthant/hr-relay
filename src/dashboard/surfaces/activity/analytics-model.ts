@@ -56,6 +56,6 @@ export function analyticsPeriodLabel(range: ActivityDateRange): string {
 
 export const analyticsClock = (seconds: number | null) => seconds === null ? "—" : formatDuration(seconds);
 export function countScale(max: number) {
-  const top = Math.max(6, Math.ceil(max / 6) * 6);
+  const top = max <= 3 ? 3 : Math.ceil(max / 6) * 6;
   return { top, ticks: [top, top * 2 / 3, top / 3, 0].map(value => ({ value, label: String(value) })) };
 }

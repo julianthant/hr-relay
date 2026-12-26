@@ -75,11 +75,14 @@ export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery 
     snapshot = next;
     notify?.();
   };
-  const read = () => {
-    if (!query || !notify) return;
+  const cancel = () => {
     controller?.abort();
     cancelRead?.();
     exportController?.abort();
+  };
+  const read = () => {
+    if (!query || !notify) return;
+    cancel();
     const request = new AbortController();
     controller = request;
     publish({ value: snapshot.value, loading: true, retrying: !!snapshot.failure });
@@ -101,15 +104,13 @@ export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery 
       .then(() => settle(), (error: unknown) => settle(recordsFailure(error)));
   };
   return {
-    snapshot: () => snapshot, read, download,
+    snapshot: () => snapshot, read, download, cancel,
     subscribe(this: void, listener: () => void) {
       notify = listener;
       read();
       return () => {
         notify = undefined;
-        controller?.abort();
-        cancelRead?.();
-        exportController?.abort();
+        cancel();
       };
     },
   };

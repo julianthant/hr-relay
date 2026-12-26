@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, it, onTestFinished, vi } from "vitest";
-import { Button, DateInput } from "../../../../src/dashboard/ds/ui.js";
+import { Button, DateInput, DateRangeInput } from "../../../../src/dashboard/ds/ui.js";
 import { typeDateKeys } from "../../../support/helpers/dashboard/date-keys.js";
 import { pressMouse, settleFocus } from "../../../support/helpers/dashboard/mouse-press.js";
 
@@ -97,4 +97,18 @@ it.each(["Escape", "a press on empty page"])("finishes nothing on %s while the c
   }
   assert.ok(document.querySelector('[role="grid"]') === null, "the calendar stayed open");
   assert.deepEqual(events, ["change "]);
+});
+
+it("keeps short range years private until all four digits are typed", async () => {
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const onChange = vi.fn();
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    document.body.replaceChildren();
+  });
+  await act(async () => root.render(createElement(DateRangeInput, {
+    label: "Dates", value: { from: "2025-10-05", to: "2026-10-20" }, onChange,
+  })));
+  await typeDateKeys(found('[role="spinbutton"][data-type="year"]'), ["2", "0", "2", "4"], false);
+  assert.deepEqual(onChange.mock.calls, [[{ from: "2024-10-05", to: "2026-10-20" }]]);
 });

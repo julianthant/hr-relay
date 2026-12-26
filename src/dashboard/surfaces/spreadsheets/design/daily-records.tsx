@@ -1,5 +1,5 @@
 import { toastSentence } from "../../../ds/primitives/toast-model.js";
-import { Fragment, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { Fragment, memo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { AlertTriangle, ArrowUpRight, ChevronDown, ClipboardList } from "lucide-react";
 import {
   Button, ChoicePicker, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState,
@@ -18,7 +18,7 @@ import { useDashboardCommandBinding } from "../../../state/client-context-model.
 import { READ_ONLY_REASONS } from "../../../state/dashboard-access-model.js";
 import { canExportRecords, failureText } from "./daily-records-read.js";
 import { useDailyRecords, useSidewaysScroll, useUnreadableRun, type DailyRecordsViewModel } from "./daily-records-model.js";
-import { emptyRecordsTitle, evidenceNames, exportGroups, identityExceptions, NOTHING_KEPT,
+import { emptyRecordsTitle, evidenceNames, exportGroups, exportUnavailable, identityExceptions,
   recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordTime, useRecordDates } from "./daily-records-presentation.js";
 import "../spreadsheet-library.css";
 const FAILURE_HEIGHT = "min-h-[calc(100vh-14rem)]";
@@ -47,7 +47,7 @@ function RecordsToolbar({ model, dates }: { model: DailyRecordsViewModel; dates:
         onChange={value => change({ workflow: value === "" ? undefined : WorkflowIdSchema.parse(value) })} />
       <ChoicePicker hideLabel label="Result" value={query.outcome ?? ""} options={RESULTS}
         onChange={value => change({ outcome: value === "" ? undefined : DailyRecordSchema.shape.outcome.parse(value) })} />
-      <RecordExport model={model} />
+      <RecordExport model={model} draft={dates.draft} />
     </div>
   </div>;
 }
@@ -66,18 +66,14 @@ function ExportChoices({ model }: { model: DailyRecordsViewModel }) {
   });
 }
 
-function exportUnavailable({ query, snapshot }: DailyRecordsViewModel) {
-  return !query.workflow && (snapshot.loading || !!snapshot.failure || !snapshot.value?.workflows.length);
-}
-
-function RecordExport({ model }: { model: DailyRecordsViewModel }) {
-  const { snapshot: { exporting, failure, loading, value }, readOnly } = model;
-  const nothingKept = !loading && !failure && value?.coverage.firstDay === null;
+function RecordExport({ model, draft }: { model: DailyRecordsViewModel; draft: RecordDates["draft"] }) {
+  const { query, snapshot: { exporting }, readOnly } = model;
+  const changed = draft && (draft.from !== query.from || draft.to !== query.to);
   const unavailable = exportUnavailable(model);
-  const reason = nothingKept ? NOTHING_KEPT : unavailable ? loading ? "Wait for records to load" : "No records to export" : readOnly;
-  const trigger = <DropdownMenuTrigger asChild><Button className="ds-menu-trigger" disabled={unavailable || exporting || readOnly !== undefined || nothingKept}
+  const reason = unavailable ?? readOnly;
+  const trigger = <DropdownMenuTrigger asChild><Button className="ds-menu-trigger" disabled={changed || exporting || reason !== undefined}
       iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button></DropdownMenuTrigger>;
-  return <DropdownMenu key={String(unavailable)}>
+  return <DropdownMenu key={String(changed || unavailable !== undefined)}>
     <Tooltip content={reason === READ_ONLY_REASONS.sample ? undefined : reason}>
       <span role={reason ? "group" : undefined} aria-label={reason} className="inline-flex">{trigger}</span></Tooltip>
     <DropdownMenuContent align="end" aria-label="Export records" className="min-w-[220px]"><ExportChoices model={model} /></DropdownMenuContent>
@@ -143,7 +139,7 @@ function RecordsSummary({ value, previous }: { value: RecordsValue; previous: bo
 function RecordsPager({ model, value }: { model: DailyRecordsViewModel; value: RecordsValue }) {
   const { offset, nextOffset, rows, totals } = value;
   if (offset === 0 && nextOffset === null) return null;
-  const locked = isStale(model.snapshot) || model.snapshot.exporting;
+  const locked = model.searching || isStale(model.snapshot) || model.snapshot.exporting;
   const turn = (target: number | null) => () => {
     if (!locked && target !== null) model.page(target);
   };
@@ -164,23 +160,23 @@ function RecordsTableFrame({ selection: { from, to, workflow }, label, children,
   </Table></TableScroll>;
 }
 
-function RecordsFrame({ selection, children }: { selection: RecordsSelection; children: ReactNode }) {
+const RecordsFrame = memo(function RecordsFrame({ value, stale, onOpenRun }: { value: RecordsValue; stale: boolean; onOpenRun?: OpenRun }) {
   const { scrolls, frame } = useSidewaysScroll();
+  const { selection, workflows, rows } = value;
+  const names = evidenceNames(rows);
+  const evidence = { stale, onOpenRun };
   return <RecordsTableFrame ref={frame} selection={selection} label="Daily record worksheet" region={scrolls ? "Record rows" : undefined}
-    className={scrolls ? `max-h-[min(70vh,640px)] overflow-y-auto ${dsFocus}` : "overflow-visible"}>{children}</RecordsTableFrame>;
-}
+    className={scrolls ? `max-h-[min(70vh,640px)] overflow-y-auto ${dsFocus}` : "overflow-visible"}>
+    {rows.map(row => <RecordRow key={row.id} row={row} name={names.get(row.id)} time={recordTime(row, selection)} evidence={evidence}
+      workflow={selection.workflow ? undefined : workflows.find(workflow => workflow.workflowId === row.workflowId)?.label ?? UNAVAILABLE_WORKFLOW_LABEL} />)}
+  </RecordsTableFrame>;
+});
 
 function RecordsTable({ model, value, onOpenRun }: { model: DailyRecordsViewModel; value: RecordsValue; onOpenRun?: OpenRun }) {
-  const { selection, workflows, rows } = value;
-  if (rows.length === 0) return <div role="status"><EmptyState className="min-h-[60vh]"
+  if (value.rows.length === 0) return <div role="status"><EmptyState className="min-h-[60vh]"
     icon={<ClipboardList aria-hidden className="size-6 text-ui-muted" />} title={emptyRecordsTitle(value, model.today, model.shownSearch)} /></div>;
-  const names = evidenceNames(rows);
-  const evidence = { stale: isStale(model.snapshot), onOpenRun };
   return <>
-    <RecordsFrame key={value.offset} selection={selection}>
-      {rows.map(row => <RecordRow key={row.id} row={row} name={names.get(row.id)} time={recordTime(row, selection)} evidence={evidence}
-        workflow={selection.workflow ? undefined : workflows.find(workflow => workflow.workflowId === row.workflowId)?.label ?? UNAVAILABLE_WORKFLOW_LABEL} />)}
-    </RecordsFrame>
+    <RecordsFrame key={value.offset} value={value} stale={isStale(model.snapshot)} onOpenRun={onOpenRun} />
     <RecordsPager model={model} value={value} />
   </>;
 }
@@ -201,8 +197,8 @@ type RecordsProblem = NonNullable<DailyRecordsViewModel["snapshot"]["failure"]>;
 type FailureProps = { metadata: DailyRecordsViewModel["metadata"]; exporting?: boolean; retry: () => void; onOpenRun?: OpenRun };
 
 function UnreadableRecordsFailure({ failure, metadata, exporting, onOpenRun }: FailureProps & { failure: Extract<RecordsProblem, { kind: "unreadable" }> }) {
-  const { run, label } = useUnreadableRun(failure, metadata);
-  return <FailureNotice empty={!exporting} className={exporting ? undefined : FAILURE_HEIGHT} sentence={`Could not read run ${run}${label ? ` in ${label}` : ""}`}
+  const label = useUnreadableRun(failure, metadata);
+  return <FailureNotice empty={!exporting} className={exporting ? undefined : FAILURE_HEIGHT} sentence={`Could not read a run${label ? ` in ${label}` : ""}`}
     action={onOpenRun && { label: "Open Logs", onClick: () => onOpenRun(failure.runId) }} />;
 }
 

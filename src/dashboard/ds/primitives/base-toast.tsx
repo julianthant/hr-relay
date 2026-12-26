@@ -10,7 +10,7 @@ function ToastViewport({ className, ...props }: ToastPrimitive.Viewport.Props) {
     <ToastPrimitive.Viewport
       data-slot="toast-viewport"
       className={cn(
-        "pointer-events-none fixed top-3 left-1/2 w-[400px] max-w-[calc(100vw-2rem)] -translate-x-1/2 outline-none",
+        "pointer-events-none fixed top-3 left-[max(50%,min(600px,100vw-216px))] w-[400px] max-w-[calc(100vw-2rem)] -translate-x-1/2 outline-none",
         dsLayer.toastViewport,
         className
       )}

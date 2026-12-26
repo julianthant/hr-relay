@@ -227,7 +227,7 @@ it.each(["spreadsheets", "records"] as const)("keeps default Records dates after
   }
 });
 
-it("uses the run footer ID and workflow label on an unreadable first read", async () => {
+it("names the workflow without a run ID on an unreadable first read", async () => {
   const transport = recordsTransport();
   const response = Promise.withResolvers<never>();
   const dailyRecords = vi.fn(() => response.promise);
@@ -243,7 +243,8 @@ it("uses the run footer ID and workflow label on an unreadable first read", asyn
     expect.soft(picker()).toBeTruthy();
     await act(async () => response.reject(RECORDS_UNREADABLE));
     const short = runDisplayId(RECORD_RUN, "pl");
-    await vi.waitFor(() => expect(alert()).toContain(`run ${short} in Person Lookup`));
+    await vi.waitFor(() => expect(alert()).toContain("Could not read a run in Person Lookup"));
+    expect(alert()).not.toContain(short);
     expect(alert()).not.toContain(RECORD_RUN);
     expect(picker()).toBeTruthy();
   } finally {

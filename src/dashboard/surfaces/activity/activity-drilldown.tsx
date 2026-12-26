@@ -6,6 +6,7 @@ import { ArrowDownUp, Search } from 'lucide-react';
 import { Button, ButtonLink, EmptyState, FailureNotice, PageBreadcrumbs, SearchInput, Select, TBody, TD, TH, THead, TR, Table, TableStatus, Tooltip } from '../../ds/ui.js';
 import { DS_STATUS, statusExplanation } from '../../ds/primitives/status-model.js';
 import { dsFocus, dsIcon, dsText } from '../../ds/theme/tokens.js';
+import { formatDay } from "../../lib/date-format.js";
 import { LogPanel } from '../run-detail/log-panel.js';
 import { activityDuration, type ActivitySummary } from './activity-view-model.js';
 import { activityDrilldown, activityDrilldownTitle, activityOrderValue, setActivityOrder, useActivityRunsRetry,
@@ -36,17 +37,16 @@ export function ActivityBreadcrumbs({ report, selection, onSelection, browse }: 
 type LoadedDrilldown = Extract<ActivityDrilldownData, { state: 'loaded' }>;
 type RunsTableProps = Readonly<{ result: LoadedDrilldown; selection: ActivityBrowse; onSelection: ActivitySelectionHandler; title: string; locked: boolean }>;
 
-function RunName({ run, selection, onSelection, locked }: Readonly<{ run: ActivityRunRecord; selection: ActivityBrowse; onSelection: ActivitySelectionHandler; locked: boolean }>) {
-  return <ButtonLink href="#" variant="ghost" aria-label={`Open logs for ${run.subject}, ${run.displayId}`} aria-disabled={locked || undefined}
+function RunName({ run, row, selection, onSelection, locked }: Readonly<{ row: number; run: ActivityRunRecord; selection: ActivityBrowse; onSelection: ActivitySelectionHandler; locked: boolean }>) {
+  const date = formatDay(run.day, "UTC");
+  return <ButtonLink href="#" variant="ghost" aria-label={`Open logs for ${run.subject}, ${date}, row ${row}`} aria-disabled={locked || undefined}
     className="!h-auto max-w-full !justify-start !p-0 text-left text-ui-primary hover:underline"
     onClick={event => {
       event.preventDefault();
       if (!locked) onSelection({ ...selection, run: run.id });
     }}>
-    <span className="flex min-w-0 flex-col">
-      <span className="text-control font-medium">{run.subject}</span>
-      <span className="text-body font-normal tabular-nums text-ui-muted">{run.displayId}</span>
-    </span>
+    <span className="truncate text-control font-medium">{run.subject}</span>
+    <span className="shrink-0 text-body font-normal tabular-nums text-ui-muted"> · {date}</span>
   </ButtonLink>;
 }
 
@@ -56,8 +56,8 @@ function RunsTable({ result, selection, onSelection, title, locked }: RunsTableP
   return <Table label={title} on="page" layout="fixed">
     <colgroup><col />{showWorkflow && <col className="w-[27%]" />}{showStatus && <col className="w-[20%]" />}<col className="w-[18%]" /></colgroup>
     <THead><TR>{['Name', ...(showWorkflow ? ['Workflow'] : []), ...(showStatus ? ['Status'] : []), 'Duration'].map(label => <TH key={label} align={label === 'Duration' ? 'right' : 'left'}>{label}</TH>)}</TR></THead>
-    <TBody>{result.rows.map(run => <TR key={run.id}>
-      <TD><RunName run={run} selection={selection} onSelection={onSelection} locked={locked} /></TD>
+    <TBody>{result.rows.map((run, index) => <TR key={run.id}>
+      <TD><RunName row={result.start + index + 1} run={run} selection={selection} onSelection={onSelection} locked={locked} /></TD>
       {showWorkflow && <TD>{run.workflowLabel}</TD>}{showStatus && <TD><RunStatus run={run} /></TD>}<TD align="right" className="tabular-nums">{activityDuration(run.seconds)}</TD>
     </TR>)}</TBody>
   </Table>;

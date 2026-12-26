@@ -3,7 +3,6 @@ import { DailyRecordsQuerySchema, type DailyRecord, type DailyRecordsWire } from
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/queue-fields.js";
 import { sameDailyRecordsSelection } from "../../../client/index.js";
 import { useDashboardClient, useDashboardCommandBinding, useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
-import { runDisplayId } from "../../shared/status/run-display-model.js";
 import { createRecordsRead, type Snapshot } from "./daily-records-read.js";
 import { useRecordsQuery } from "./daily-records-selection.js";
 import { useRecordsToday } from "./daily-records-today.js";
@@ -15,24 +14,35 @@ function useServedRecords(storeOwner: object, search: string | undefined, value:
   return { metadata: served.current?.metadata, shownSearch: served.current?.shownSearch };
 }
 
+function useRecordsSnapshot(store: ReturnType<typeof createRecordsRead>, { query, searchField, saveDefault }: ReturnType<typeof useRecordsQuery>) {
+  const committed = query.search ?? "";
+  const typing = searchField.text.trim() !== committed;
+  const subscribe = useCallback((listener: () => void) => {
+    saveDefault();
+    return typing ? () => undefined : store.subscribe(listener);
+  }, [saveDefault, store, typing]);
+  const snapshot = useSyncExternalStore(subscribe, store.snapshot, store.snapshot);
+  const type = (text: string) => {
+    if (text.trim() !== committed) store.cancel();
+    searchField.type(text);
+  };
+  return { snapshot, typing, searchField: { text: searchField.text, type } };
+}
+
 export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   const client = useDashboardClient();
   const authority = useDashboardCommandBinding()?.authority.epoch;
   const readOnly = useDashboardReadOnlyReason();
-  const { query, today: clockDay, opened, change, page: setPage, saveDefault, searchField } = useRecordsQuery(client);
-  const parsed = DailyRecordsQuerySchema.safeParse(query);
+  const selection = useRecordsQuery(client);
+  const { query, today: clockDay, opened, change, page: setPage } = selection;
   const owner = useMemo(() => ({ client, authority, readOnly }), [client, authority, readOnly]);
-  const valid = parsed.success;
+  const valid = DailyRecordsQuerySchema.safeParse(query).success;
   const onSettled = useRef<(result: Snapshot) => void>(undefined);
   const store = useMemo(() => createRecordsRead(owner, valid ? query : undefined, result => onSettled.current?.(result)),
     [owner, query, valid]);
-  const subscribe = useCallback((listener: () => void) => {
-    saveDefault();
-    return store.subscribe(listener);
-  }, [saveDefault, store]);
-  const snapshot = useSyncExternalStore(subscribe, store.snapshot, store.snapshot);
+  const { snapshot, typing, searchField } = useRecordsSnapshot(store, selection);
   const { metadata, shownSearch } = useServedRecords(owner, query.search, snapshot.value);
-  const searching = shownSearch !== query.search;
+  const searching = typing || shownSearch !== query.search;
   const { today, settled, showToday, forget } = useRecordsToday({
     clockDay, served: metadata, opened, query, select: day => change({ month: day.slice(0, 7), from: day, to: day }),
   });
@@ -43,7 +53,7 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
     settled(result);
   };
   const page = (offset: number) => {
-    if (!snapshot.loading && !snapshot.failure && snapshot.exportFailure?.kind !== "stale" && snapshot.value) {
+    if (!searching && !snapshot.loading && !snapshot.failure && snapshot.exportFailure?.kind !== "stale" && snapshot.value) {
       turned.current = offset;
       setPage(offset, snapshot.value.selectionDigest);
     }
@@ -83,10 +93,10 @@ export function useSidewaysScroll() {
   return { scrolls, frame };
 }
 
-export function useUnreadableRun({ runId, workflow: id }: Extract<NonNullable<Snapshot["failure"]>, { kind: "unreadable" }>, metadata: DailyRecordsWire | undefined) {
+export function useUnreadableRun({ workflow: id }: Extract<NonNullable<Snapshot["failure"]>, { kind: "unreadable" }>, metadata: DailyRecordsWire | undefined) {
   const workflow = useDashboardCommandBinding()?.authority.epoch.bootstrap.workflows.find(candidate => candidate.id === id);
   const served = metadata?.workflows.find(candidate => candidate.workflowId === id)?.label;
-  return { run: runDisplayId(runId, workflow?.code ?? ""), label: workflow?.label ?? (served === UNAVAILABLE_WORKFLOW_LABEL ? undefined : served) };
+  return workflow?.label ?? (served === UNAVAILABLE_WORKFLOW_LABEL ? undefined : served);
 }
 
 export function recordIdentityLabel({ person, identityRestricted, unavailableReason }: DailyRecord): string {

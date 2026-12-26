@@ -13,6 +13,7 @@ import { runDisplayId, workflowDisplayCode } from '../../../../src/dashboard/sur
 export const ACTIVITY_SAMPLE_TODAY = "2026-09-26";
 export const ACTIVITY_SAMPLE_RANGE: ActivityDateRange = { from: "2026-09-20", to: ACTIVITY_SAMPLE_TODAY };
 export const ACTIVITY_SAMPLE_STATES = [
+  { id: "one-run", label: "One run" }, { id: "long-name", label: "Long workflow name" },
   { id: "normal", label: "Full report" }, { id: "empty", label: "Empty period" },
   { id: "incomplete", label: "Missing evidence" }, { id: "loading", label: "Loading" },
   { id: "unavailable", label: "Unavailable" },
@@ -78,13 +79,18 @@ function sampleAnalytics(rows: typeof records, range: ActivityDateRange, incompl
         return { date: day, done: dayRows.filter(row => row.status === "completed").length, failed: dayRows.filter(row => row.status === "failed").length, attention: dayRows.filter(row => row.status === "waiting").length, seconds: incomplete ? null : median(dayTimed) }; }) }];
   });
   return { running: rows.filter(row => row.status === "running").length, typicalSeconds: incomplete ? null : median(rows.filter(row => row.status === "completed" && row.duration !== null).map(row => row.duration ?? 0)), workflows,
-    assistant: { messages: days.map((date, index) => ({ date, count: rows.length === 0 ? 0 : (index * 3) % 7 })), actions: days.map((date, index) => ({ date, proposed: rows.length === 0 ? 0 : index % 3 })) } };
+    assistant: {
+      messages: days.map((date, index) => ({ date, count: rows.length <= 1 ? 0 : (index * 3) % 7 })),
+      actions: days.map((date, index) => ({ date, proposed: rows.length <= 1 ? 0 : index % 3 })),
+    } };
 }
 
 export function activitySample(range: ActivityDateRange, scenario: ActivitySampleState): ActivityViewState {
   if (scenario === "loading") return { state: "loading" };
   if (scenario === "unavailable") return { state: "unavailable", reason: "The report is unavailable. Try another period or return later." };
-  const rows = scenario === "empty" ? [] : records.filter(row => row.day >= range.from && row.day <= range.to);
+  const matching = records.filter(row => row.day >= range.from && row.day <= range.to);
+  const rows = scenario === "empty" ? [] : scenario === "one-run" ? matching.slice(0, 1) : matching;
+  const analytics = sampleAnalytics(rows, range, scenario === "incomplete");
   const successfulTimings = successfulWorkflowTimings(rows.map(row => ({
     id: row.id, workflowId: row.workflow, parentRunId: row.parentRunId,
     status: row.status as 'completed' | 'failed' | 'running' | 'waiting', seconds: scenario === 'incomplete' ? null : row.duration,
@@ -117,7 +123,8 @@ export function activitySample(range: ActivityDateRange, scenario: ActivitySampl
         successfulTiming: successfulTimings.get(workflow.id) ?? { totalSeconds: 0, measured: 0, unmeasured: 0 },
         failed: group.filter(row => row.status === "failed").length, outstanding: group.filter(row => row.status === "running" || row.status === "waiting").length }] : [];
     }),
-    analytics: sampleAnalytics(rows, range, scenario === "incomplete"),
+    analytics: scenario === "long-name" ? { ...analytics, workflows: analytics.workflows.map(row => row.id === "sample-separations"
+      ? { ...row, label: "Separations for academic employees with appointments in multiple departments and campuses" } : row) } : analytics,
     transactions: [
       { id: "sample-ucpath", label: "UCPath terminations", count: rows.filter(row => row.ucpath).length, environment: "test" },
       { id: "sample-kuali", label: "Kuali finalizations", count: rows.filter(row => row.kuali).length, environment: "test" },

@@ -66,6 +66,7 @@ it('resets the workflow filter to All when the selected workflow leaves the peri
   await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' })); });
   const option = [...document.querySelectorAll('[role="menuitemradio"]')].find(item => item.textContent === first.label) as HTMLElement | undefined; assert(option);
   await act(async () => option.click());
+  assert.equal(trigger.getAttribute("aria-expanded"), "false");
   assert(![...document.querySelectorAll('button')].some(item => item.textContent === 'All workflows'));
   await render(loaded({ ...data, report: { ...data.report, analytics: { ...data.report.analytics, workflows: [second] } } }));
   assert([...document.querySelectorAll('button')].some(item => item.textContent === 'All workflows'));
@@ -307,4 +308,17 @@ it("keeps typed search out of navigation and restores it on Back from Logs", asy
   assert.ok(search() === null);
   await show(list);
   assert.equal(search()?.value, "Jordan");
+});
+
+it("keeps a keyboard stop in the runs chart after shortening the period", async () => {
+  await render();
+  const last = document.querySelector<HTMLElement>('[aria-label="Runs per day"] [role="gridcell"]:last-child');
+  assert.ok(last);
+  await act(async () => last.focus());
+  const range = { from: ACTIVITY_SAMPLE_TODAY, to: ACTIVITY_SAMPLE_TODAY };
+  await act(async () => root?.render(createElement(ActivityView, { data: activitySample(range, "normal"), period: samplePeriod(range) })));
+  const cells = document.querySelectorAll('[role="grid"][aria-label="Runs per day"] [role="gridcell"]');
+  assert.equal(cells.length, 1);
+  assert.equal(cells[0]?.getAttribute("tabindex"), "0");
+  assert.ok(document.querySelector(".ds-chart-tip") === null);
 });

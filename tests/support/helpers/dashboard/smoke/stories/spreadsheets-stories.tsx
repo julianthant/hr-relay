@@ -147,7 +147,8 @@ const IMPORT = {
     story: { ready: "text=/Choose a supported workbook/" } }),
 } satisfies Record<Import, Story>;
 
-type RecordsState = "retrying" | "loading" | "loaded" | "light" | "empty" | "no-match" | "failed" | "unreadable" | "paged"
+type RecordsState = "exporting" | "export-stale" | "export-unreadable" | "today-empty" | "period-empty"
+  | "retrying" | "loading" | "loaded" | "light" | "empty" | "no-match" | "failed" | "unreadable" | "paged"
   | "stale" | "export-failed" | "future-date" | "long-names" | "people" | "row-open" | "search" | "search-none";
 
 const PEOPLE_STATES: ReadonlySet<RecordsState> = new Set(["people", "row-open", "search", "search-none"]);
@@ -174,6 +175,7 @@ const chooseWorkbook = async (page: Page): Promise<void> => {
 function recordsResult(state: RecordsState, query: Parameters<typeof dailyRecordsFixture>[0]) {
   if (state === "long-names") return longNameRecordsFixture(query);
   if (PEOPLE_STATES.has(state)) return peopleRecordsFixture(query);
+  if (state === "today-empty" || state === "period-empty") return dailyRecordsFixture(query, "no-match");
   const population = state === "empty" || (state === "no-match" && query.outcome === "failed") ? state : "records";
   const records = dailyRecordsFixture(query, population);
   return state === "future-date" ? { ...records, today: "2026-12-22" } : records;
@@ -195,6 +197,9 @@ function recordsScene(state: RecordsState, ready: string, advance?: (page: Page)
         if (query.to > "2026-12-21") throw RECORDS_FUTURE;
         return recordsResult(state, query);
       }, exportDailyRecords: async () => {
+        if (state === "exporting") return new Promise<never>(() => {});
+        if (state === "export-stale") throw RECORDS_STALE;
+        if (state === "export-unreadable") throw RECORDS_UNREADABLE;
         throw new Error("Synthetic download refusal");
       } } }} />;
     },
@@ -202,7 +207,11 @@ function recordsScene(state: RecordsState, ready: string, advance?: (page: Page)
     ready,
   };
 }
+const downloadRecords = then(chooseWorkbook, click("Export"), click("Excel (.xlsx)", "menuitem"));
+const customDates = then(click(/ Dates$/u), click("Custom date", "menuitemradio"));
 const RECORDS = {
+  "today-empty": recordsScene("today-empty", 'text="No records today"'),
+  "period-empty": recordsScene("period-empty", 'text="No records in this period"', then(click(/ Dates$/u), click("Last 7 days", "menuitemradio"))),
   retrying: { ...recordsScene("retrying", '[aria-label="Loading records"]', then(async page => {
     await page.locator('[aria-label="Daily record worksheet"]').waitFor();
   }, click(/ Dates$/u), click("Today", "menuitemradio"), click("Retry"))), slowFetch: { region: '[aria-label="Daily records"]' } },
@@ -225,12 +234,13 @@ const RECORDS = {
     await page.getByRole("button", { name: /December 22, 2026/ }).click();
   }),
   failed: recordsScene("failed", "text=/Could not load records/"),
-  unreadable: recordsScene("unreadable", "text=/Could not read run .*[0-9]{8} in Person Lookup/", chooseWorkbook),
+  unreadable: recordsScene("unreadable", 'text="Could not read a run in Person Lookup"', chooseWorkbook),
   paged: recordsScene("paged", "text=/101–101 of 101/", click("Next")),
   stale: recordsScene("stale", 'text="Records changed"', click("Next")),
-  "export-failed": recordsScene("export-failed", "text=/Could not download records/", then(
-    async page => page.getByRole("table", { name: "Daily record worksheet" }).waitFor(), chooseWorkbook, click("Export"), async page => page.getByRole("menuitem", { name: "Excel (.xlsx)" }).first().click(),
-  )),
+  exporting: recordsScene("exporting", 'text="Preparing download…"', downloadRecords),
+  "export-stale": recordsScene("export-stale", 'text="Records changed"', downloadRecords),
+  "export-unreadable": recordsScene("export-unreadable", 'text="Could not read a run in Person Lookup"', downloadRecords),
+  "export-failed": recordsScene("export-failed", 'text="Could not download records"', downloadRecords),
 } satisfies Record<RecordsState, Story>;
 
 const lastRow = (page: Page) => page.locator("li[data-sheet]").last();
@@ -254,9 +264,16 @@ const interactions = {
     })), story: { ready: "role=dialog" } }),
   "disabled-export": { ...RECORDS.empty, title: "Disabled Export label", ready: "role=tooltip",
     play: async (page: Page) => page.getByRole("group", { name: "No records yet" }).hover() },
-  "record-focus": recordsScene("loaded", "tbody button:focus", async page => page.locator("tbody button").first().focus()),
+  "record-focus": recordsScene("loaded", "tbody button:focus-visible", async page => {
+    await page.keyboard.press("Tab");
+    await page.locator("tbody button").first().focus();
+  }),
+  "record-hover": { ...RECORDS.people, play: async (page: Page) => page.locator("tbody tr").first().hover() },
+  "record-identities": recordsScene("loaded", 'text="Identity restricted"', click(/not fully identified/u)),
+  "record-month": recordsScene("loaded", 'text="November 2026"', then(customDates, click(/^Choose start date/u), click("Previous month"))),
+  "record-formats": recordsScene("loaded", 'role=menuitem[name="Excel (.xlsx)"]', then(chooseWorkbook, click("Export"))),
   dates: recordsScene("loaded", "role=menu", openMenu(/ Dates$/u)),
-  custom: recordsScene("loaded", 'button[aria-label^="Choose end date"]', then(click(/ Dates$/u), click("Custom date", "menuitemradio"))),
+  custom: recordsScene("loaded", 'button[aria-label^="Choose end date"]', customDates),
   workflows: recordsScene("loaded", "role=menu", openMenu("All workflows Workflow")),
   results: recordsScene("loaded", "role=menu", openMenu("All results Result")),
   export: recordsScene("loaded", "role=menu", openMenu("Export")),

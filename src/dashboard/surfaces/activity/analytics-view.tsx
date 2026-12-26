@@ -2,7 +2,7 @@ import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { Fragment, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import {
   BodySection, Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
-  DropdownMenuTrigger, DelayedSpinner, PageHeading, StatusDot, Table, TableDetails, TableOpener, TBody, TD, TH, THead, TR, type DsStatus,
+  DropdownMenuTrigger, DelayedSpinner, PageHeading, StatusDot, Table, TableDetails, TableOpener, TBody, TD, TH, THead, Tooltip, TR, type DsStatus,
 } from "../../ds/ui.js";
 import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { DateRangeChoice, DateRangeProblem } from "../shared/date-range-choice.js";
@@ -44,6 +44,8 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
 }) {
   const dates = useDateRangeChoice({ range, today, shortcuts: presetRanges(today), problemOf: periodProblem, onRange });
   const { draft, finished } = dates;
+  const selected = workflow === "all" ? "All workflows" : workflows.find(row => row.id === workflow)?.label;
+  const triggerLabel = <Tooltip content={selected} whenCut variant="wrap"><span className="truncate">{selected}</span></Tooltip>;
   const told = draft?.from === shown.from && draft.to === shown.to;
   return <>
     <PageHeading title="Analytics" actions={exportButton} />
@@ -55,12 +57,12 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
         <ReadingSpinner reading={reading} />
       </span>
       <span className="ml-auto flex items-center gap-2"><DropdownMenu>
-        <DropdownMenuTrigger asChild><Button variant="outline" className="ds-menu-trigger" iconAfter={<ChevronDown aria-hidden className="size-3.5" />}>
-          {workflow === "all" ? "All workflows" : workflows.find(row => row.id === workflow)?.label}
+        <DropdownMenuTrigger asChild><Button variant="outline" className="ds-menu-trigger max-w-[220px]" iconAfter={<ChevronDown aria-hidden className="size-3.5" />}>
+          {triggerLabel}
         </Button></DropdownMenuTrigger>
-        <DropdownMenuContent ref={toolbarFocus?.menu} align="end" className="w-[220px]"><DropdownMenuRadioGroup value={workflow} onValueChange={onWorkflow}>
-          <DropdownMenuRadioItem value="all">All workflows</DropdownMenuRadioItem><DropdownMenuSeparator />
-          {workflows.map(row => <DropdownMenuRadioItem key={row.id} value={row.id}>{row.label}</DropdownMenuRadioItem>)}
+        <DropdownMenuContent ref={toolbarFocus?.menu} align="end" className="min-w-[var(--anchor-width)]"><DropdownMenuRadioGroup value={workflow} onValueChange={onWorkflow}>
+          <DropdownMenuRadioItem closeOnClick value="all">All workflows</DropdownMenuRadioItem><DropdownMenuSeparator />
+          {workflows.map(row => <DropdownMenuRadioItem closeOnClick key={row.id} value={row.id}>{row.label}</DropdownMenuRadioItem>)}
         </DropdownMenuRadioGroup></DropdownMenuContent>
       </DropdownMenu></span>
       <DateRangeProblem dates={dates} problem={periodProblem(finished, finished.day)} />
