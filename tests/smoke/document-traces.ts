@@ -166,7 +166,7 @@ export async function repairContactAddress({ dashboard, seeded, page, failures }
   await checkRepairLayout(review, street, states);
   const other = second.locator('input[name="contact.name"]');
   await other.fill("Taylor Example");
-  await review.getByRole("button", { name: "Discard local changes", exact: true }).click();
+  await review.getByRole("button", { name: "Discard changes", exact: true }).click();
   await expect(include).toBeEnabled();
   await expect(other).toHaveValue("Taylor Example");
   await checkSmallTop();

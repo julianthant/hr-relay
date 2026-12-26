@@ -20,7 +20,7 @@ for (const viewport of [{ width: 1024, height: 700 }, { width: 512, height: 420 
 const instruction = "Make Reviewed contact address match the address under Emergency Information or Employee";
 
 async function checkConflict(review: Locator, record: number, scrolls: boolean) {
-  const action = review.getByRole("button", { name: "Discard local changes" });
+  const action = review.getByRole("button", { name: "Discard changes", exact: true });
   const message = review.getByRole("alert").getByText(`Record ${record}: ${instruction}`, { exact: true });
   await expect(message).toBeInViewport({ ratio: 1 });
   expect(await message.evaluate(node => node.getBoundingClientRect().height)).toBeLessThanOrEqual(40);
@@ -53,7 +53,7 @@ async function checkConflict(review: Locator, record: number, scrolls: boolean) 
 }
 
 for (const viewport of [{ width: 1024, height: 700 }, { width: 512, height: 420 }]) {
-  for (const story of ["conflict", "refreshing", "unlisted", "second"] as const) {
+  for (const story of ["conflict", "refreshing", "unlisted", "second", "conflict-stale"] as const) {
     test(`review keeps Discard visible during an address conflict: ${story} at ${viewport.width}`, async ({ mount, page }) => {
       await page.setViewportSize(viewport);
       await mount(`run-panel/review-notice/${story}`);
@@ -65,7 +65,9 @@ for (const viewport of [{ width: 1024, height: 700 }, { width: 512, height: 420 
         await expect(review.getByRole("region", { name: "Record 1" }).getByText(instruction)).toBeVisible();
         if (record === 2) await expect(review.getByRole("region", { name: "Record 2" }).getByText(instruction)).toBeVisible();
       }
-      const scrolls = viewport.width === 512 || refreshing;
+      const stale = story === "conflict-stale";
+      await expect(review.getByText("Refresh failed", { exact: true })).toHaveCount(stale ? 1 : 0);
+      const scrolls = viewport.width === 512 || refreshing || stale;
       const checkTop = await watchListTop(review);
       await checkConflict(review, record, scrolls);
       await checkTop();
@@ -76,7 +78,7 @@ for (const viewport of [{ width: 1024, height: 700 }, { width: 512, height: 420 
       await checkConflict(review, record, scrolls);
       await exit.click();
       const checkRecovery = await watchListTop(review);
-      const action = review.getByRole("button", { name: "Discard local changes" });
+      const action = review.getByRole("button", { name: "Discard changes", exact: true });
       await action.click();
       await expect(action).toHaveCount(0);
       await checkRecovery();

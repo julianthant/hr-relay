@@ -550,7 +550,8 @@ shown on its card. While the notice shows, each card's caption says Selected or 
 of its checkbox. The disabled checkbox returns while you type and until the next save attempt. Cards
 keep their place and height.
 Keyboard focus on the record stays there when a repair starts or ends.
-Discard local changes restores that record's last saved choice, moves focus to
+If the review cannot refresh during a repair, Refresh failed appears beside the notice.
+Discard changes restores that record's last saved choice, moves focus to
 that record and lets other records' edits save. Saving normalizes spacing and recognized US state
 names. A blank Address 2 stays explicitly blank.
 Approval remains blocked until the selected records have consistent, complete address evidence.

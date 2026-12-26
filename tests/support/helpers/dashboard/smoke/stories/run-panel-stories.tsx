@@ -255,8 +255,8 @@ const editedCards = REVIEW_CARDS.ready.map(card => ({ ...card, original: card.re
 }));
 const REVIEW_NOTICE = {
   second: reviewStory("The second of two matching conflicts", REVIEW_CARDS["address-conflict"].flatMap(card => [
-    card, { ...card, record: { ...card.record, id: "second" } },
-  ]), { notice: conflict.replace("Record 1", "Record 2") }),
+    card, { ...card, record: { ...card.record, id: "second" } } ]), { notice: conflict.replace("Record 1", "Record 2") }),
+  "conflict-stale": reviewStory("Address conflict after a failed refresh", REVIEW_CARDS["address-conflict"], { notice: conflict, stale: true }),
   conflict: reviewStory("Address conflict", REVIEW_CARDS["address-conflict"], { notice: conflict }),
   refreshing: reviewStory("Address conflict during refresh", REVIEW_CARDS["address-conflict"], { notice: conflict, loading: true }),
   unlisted: reviewStory("A new conflict absent from the saved record", REVIEW_CARDS["separate-address"], { notice: conflict, loading: true }),
@@ -287,7 +287,7 @@ const REVIEW_NOTICE = {
       </DashboardClientProvider></StoryFrame>;
     },
   },
-} satisfies Record<"second" | "conflict" | "refreshing" | "unlisted" | "fullscreen" | "refresh-failed" | "check-result" | "loading" | "unavailable" | "record-unavailable", Story>;
+} satisfies Record<"second" | "conflict-stale" | "conflict" | "refreshing" | "unlisted" | "fullscreen" | "refresh-failed" | "check-result" | "loading" | "unavailable" | "record-unavailable", Story>;
 const stageNames = ["Kuali extraction", "Identity check", "Kronos timecard", "Identity approval", "Pending terminations", "UCPath transaction", "Kuali finalization"];
 const TIMELINE = {
   "seven-steps": panel("Seven steps including two identity stages", { steps: [], timeline: stageNames.map(label => ({ id: label, label, state: "pending", substeps: [] })) }),

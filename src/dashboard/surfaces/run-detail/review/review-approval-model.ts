@@ -29,6 +29,11 @@ export function reviewActions(resource: OcrEditor, cards: readonly RecordReviewC
   };
 }
 
+export function reviewStatus(state: OcrEditor["state"] | undefined, reload: OcrEditor["reload"]) {
+  if (state === "loading") return "Refreshing";
+  return state === "failed" && reload ? "Refresh failed" : undefined;
+}
+
 export function reviewMessage(feedback: string | undefined, failed: boolean) {
   const text = feedback?.replace(/\.$/u, "");
   if (!failed) return text;

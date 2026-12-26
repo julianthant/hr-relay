@@ -47,7 +47,7 @@ async function watchCardLayout(review: Locator) {
 }
 
 export async function checkRepairLayout(review: Locator, street: Locator, states: Locator) {
-  const discard = review.getByRole("button", { name: "Discard local changes", exact: true });
+  const discard = review.getByRole("button", { name: "Discard changes", exact: true });
   await expect(discard).toBeVisible();
   await expect(review.getByText("Record 2 · Not selected", { exact: true })).toHaveCSS("white-space", "nowrap");
   const layouts = await watchCardLayout(review);

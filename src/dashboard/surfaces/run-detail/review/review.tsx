@@ -10,7 +10,7 @@ import { LogSkeleton } from "../../shared/loading/loading.js";
 import { cn } from "../../../lib/class-names.js";
 import { useProgressiveCount } from "./review-progressive.js";
 import { ocrReviewCards } from "./review-model.js";
-import { approvalSummary, reviewActions, reviewMessage, type OcrEditor } from "./review-approval-model.js";
+import { approvalSummary, reviewActions, reviewMessage, reviewStatus, type OcrEditor } from "./review-approval-model.js";
 import { refocusRecord, useReviewFocus } from "./review-focus-model.js";
 import { ReviewRecordCard } from "./review-record-card.js";
 import { ReviewSourcePreview } from "./review-source-preview.js";
@@ -32,13 +32,14 @@ export function ReviewNotice({ feedback, check, reload, repairRecordId, state, r
   "feedback" | "check" | "reload" | "repairRecordId" | "state" | "reread">>) {
   const failed = state === "failed";
   const recover = check ?? reload ?? (failed ? reread : undefined);
-  const message = reviewMessage(feedback, failed);
-  const label = check ? "Check result" : reload ? "Discard local changes" : "Retry";
-  const refreshing = state === "loading" && <Badge tone="neutral" className="absolute right-14 top-4">Refreshing</Badge>;
-  if (!message) return refreshing;
-  if (message === "Pending") return <>{refreshing}<span role="status" className="sr-only">Pending</span></>;
-  return <>{refreshing}<div data-review-notice="" className={cn("absolute left-6 top-9 -translate-y-1/2 md:left-60",
-    state === "loading" ? "right-36" : "right-16")}>
+  const status = reviewStatus(state, reload);
+  const message = reviewMessage(feedback, failed && !status);
+  const label = check ? "Check result" : reload ? "Discard changes" : "Retry";
+  const badge = status && <Badge role="status" tone="neutral" className="absolute right-14 top-4">{status}</Badge>;
+  if (!message) return badge;
+  if (message === "Pending") return <>{badge}<span role="status" className="sr-only">Pending</span></>;
+  return <>{badge}<div data-review-notice="" className={cn("absolute left-6 top-9 -translate-y-1/2 md:left-60",
+    status ? "right-40" : "right-16")}>
       <FailureNotice form="row" className="max-md:px-2 max-md:py-1 [&_span]:block [&_span]:max-h-10 [&_span]:overflow-y-auto"
         sentence={message}
         {...(recover && { action: { label, onClick: event => {
