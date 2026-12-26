@@ -136,6 +136,7 @@ async function bundledBrowser() {
   const context = await DEFAULT_BROWSER_LAUNCHER.launch({
     profileDirectory: join(root, "profile"), extensionDirectory: join(root, "extension"), headless: true,
     acceptDownloads: false, downloadsPath: root, viewport: null, timeoutMs: 7_000,
+    ownedProcess: owned => jobs.add(() => owned.stop(2_000)),
   });
   await context.setOffline(true);
   const extension = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker", { timeout: 5_000 });
@@ -191,7 +192,13 @@ function targetId(reply: unknown) {
 }
 
 if (["backend", "shared", "before-ready", "before-byte", "ignore-closed-pipe", "disconnect", "launcher"].includes(mode)) await backend();
-else if (mode === "bundled") await bundledBrowser();
+else if (mode === "bundled") {
+  try {
+    await bundledBrowser();
+  } finally {
+    await jobs.stop();
+  }
+}
 else if (mode === "forbidden") writeFileSync(join(root, "started"), "escaped");
 else if (mode === "ignore-pipe" || mode === "close-pipe") await detachedTree();
 else if (mode === "middle") {
