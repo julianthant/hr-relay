@@ -104,6 +104,7 @@ export function spawnInWindowsJob<Child extends ChildProcess>(job: ReturnType<ty
   let failure: { error: unknown } | undefined;
   let forced = false;
   function closeJob() {
+    if (job.closed()) return false;
     try {
       const closed = job.close();
       if (closed) failure = undefined;
