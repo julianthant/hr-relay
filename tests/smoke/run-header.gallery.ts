@@ -25,7 +25,9 @@ for (const story of ["conflict", "refreshing", "unlisted"] as const) {
     const checkTop = await watchListTop(review);
     const action = review.getByRole("button", { name: "Discard local changes" });
     const alert = review.getByRole("alert");
+    await expect(review.getByText("Refreshing", { exact: true })).toHaveCount(story === "conflict" ? 0 : 1);
     const instruction = "Make Reviewed contact address match the address under Emergency Information or Employee";
+    await action.hover();
     const before = await action.boundingBox();
     if (story === "unlisted") {
       const message = alert.getByText(`Record 1: ${instruction}`, { exact: true });
@@ -36,7 +38,7 @@ for (const story of ["conflict", "refreshing", "unlisted"] as const) {
       await expect.poll(() => message.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
       await page.keyboard.press("Tab");
     } else {
-      const summary = alert.getByText("Fix address", { exact: true });
+      const summary = alert.getByText("Address conflict", { exact: true });
       await expect(review.getByRole("region", { name: "Record 1" }).getByText(instruction)).toBeVisible();
       expect(await summary.evaluate(node => node.getBoundingClientRect().height)).toBeLessThanOrEqual(20);
       await review.getByRole("button", { name: "Close", exact: true }).focus();

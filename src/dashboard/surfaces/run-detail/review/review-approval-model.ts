@@ -28,3 +28,11 @@ export function reviewActions(resource: OcrEditor, cards: readonly RecordReviewC
     onRestore: resource.readOnly ? undefined : resource.restore,
   };
 }
+
+export function reviewMessage(feedback: string | undefined, cardMessage: string | undefined, failed: boolean) {
+  const prompt = feedback?.replace(/^Record \d+: /u, "");
+  const text = prompt && cardMessage?.includes(prompt) ? "Address conflict" : feedback?.replace(/\.$/u, "");
+  if (!failed) return text;
+  if (!text || text === "Pending") return "Could not refresh review";
+  return `${text === "Not confirmed yet" ? "Save unclear" : text} · Could not refresh review`;
+}
