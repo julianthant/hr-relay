@@ -263,6 +263,13 @@ export function loadNative() {
   return {
     inspect, securityWitness, custodyProbe: custodyProbe(bindings, handles, facts),
     koffi, kernel,
+    pinIdentity(path: string, resources: DisposableStack) {
+      const item = open(path);
+      resources.defer(() => usingHandle(item, () => undefined));
+      const observed = facts(item.handle);
+      requireFact(observed.security.directory || observed.links === 1, "native-link-count-refused");
+      return `${String(observed.device)}/${String(observed.inode)}`;
+    },
     rejectReparse(path: string): void { ancestry(path); usingHandle(open(path), handle => { facts(handle); }); },
     flush(path: string): void {
       ancestry(path);

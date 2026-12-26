@@ -110,6 +110,7 @@ foreach ($p in (Get-CimInstance Win32_Process -Property ProcessId,CommandLine,Na
     if ($failure -match "^(ProcessIdentity|GetProcessId|GetProcessTimes|GetExitCodeProcess):") { exit 38 }
     if ([CommandReader]::Exited) { continue }
   }
+  if ($requireProfileCommands -and $p.ProcessId -gt 4 -and [string]::IsNullOrWhiteSpace($command)) { exit 39 }
   if (!$command -and $p.ProcessId -gt 4 -and $p.SessionId -eq $session) {
     $refusal = 0
     try {

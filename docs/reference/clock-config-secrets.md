@@ -564,9 +564,21 @@ reported. Any closure failure, mixed aggregate or unproved source custody retain
 uncertain-runtime handling and lifetime. Authenticated account deletion refuses before logout,
 leaving the current session and credentials intact.
 
-The Windows check in `storage/maintenance/windows-root-custody.ts` runs only in native tests.
-No maintenance operation uses it. Both platforms take snapshots. Neither detects every open and
-close between snapshots.
+The Windows root and stopped profile checks run only in native tests. No maintenance operation
+uses them. Both platforms take snapshots. Neither detects every open and close between snapshots.
+
+`proveWindowsProfileClosed` in `storage/maintenance/profile-inventory.ts` checks a registered
+person under the caller’s offline operation and installation lease. It uses the root check below
+for the person’s state and any registered browser directory outside it. For this proof, a command
+that remains unreadable above PID 4 blocks closure in every session, including protected processes.
+The root check alone uses the narrower owner and session rules in the table.
+
+The profile check requires closed launch records with no pending native action. It holds metadata
+handles for the observed NTFS identities through a fresh browser probe. It then releases the handles
+and repeats the root check. The installation, session, person, directory identities and registry
+rows must match. Only the probe batch may advance the registry revision and generation counters.
+These shared handles preserve identity while the browser opens files. They do not reserve the tree
+against new visitors or authorize a later write.
 
 | Observation | Mac | Windows |
 | --- | --- | --- |

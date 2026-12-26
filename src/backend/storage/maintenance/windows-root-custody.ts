@@ -1,13 +1,13 @@
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import type { OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
 import { loadNative } from "../windows-native-path.js";
-import { profileProcessQuery } from "./process-closure.js";
-import { processScript } from "./windows-process-query.js";
+import { windowsCommandState } from "./process-closure.js";
 
 type Native = ReturnType<typeof loadNative>;
-type Reason = "busy" | "changed" | "command" | "unproved";
+type Reason = "busy" | "changed" | "command" | "unproved" | "unreadable";
 
 class CustodyError extends Error {
   constructor(reason: Reason) {
@@ -17,16 +17,6 @@ class CustodyError extends Error {
 
 function requireProof(value: unknown): asserts value {
   if (!value) throw new CustodyError("unproved");
-}
-
-function checkCommands(root: string): void {
-  const result = profileProcessQuery.spawnSync("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", processScript], {
-      input: Buffer.from(root).toString("base64"), encoding: "utf8", timeout: 10_000, windowsHide: true,
-    });
-  requireProof(result.error === undefined && result.signal === null && result.stderr === "");
-  if (result.status === 27 && result.stdout === "") throw new CustodyError("command");
-  requireProof(result.status === 0 && result.stdout === "clear");
 }
 
 function restartManager(native: Native) {
@@ -128,21 +118,31 @@ function inventory(native: Native, root: string, checks: ReturnType<typeof rootC
   return { entries, files, busy };
 }
 
-function census(root: string) {
+function pinEntries(native: Native, entries: Map<string, string>, pins: DisposableStack) {
+  for (const [path, id] of entries) {
+    if (native.pinIdentity(path, pins) !== id) throw new CustodyError("changed");
+  }
+}
+
+function census(root: string, scope: "profile" | "root") {
   const native = loadNative();
   const hasUsers = restartManager(native);
   const checks = rootChecks(native);
   let baseline: Map<string, string> | undefined;
-  return () => {
+  return (pins?: DisposableStack) => {
     let clear = false;
     for (let attempt = 0; attempt < 5; attempt++) {
       const { entries, files, busy } = inventory(native, root, checks);
       baseline ??= entries;
       if (baseline.size !== entries.size) throw new CustodyError("changed");
       for (const [path, id] of entries) if (baseline.get(path) !== id) throw new CustodyError("changed");
-      checkCommands(root);
+      const commands = windowsCommandState(root, scope);
+      if (commands !== "clear") throw new CustodyError(commands);
       const available = !busy && !hasUsers(files);
-      if (clear && available) return;
+      if (clear && available) {
+        if (pins) pinEntries(native, entries, pins);
+        return;
+      }
       clear = available;
     }
     throw new CustodyError("busy");
@@ -159,6 +159,24 @@ function guarded<T>(admission: RuntimeAdmission, observe: () => T): T {
     }
     throw error instanceof CustodyError ? error : new CustodyError("unproved");
   }
+}
+
+export function windowsClosureCensus(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, roots: readonly string[]) {
+  return rootObservers(admission, operation, roots, "profile");
+}
+
+function rootObservers(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, roots: readonly string[], scope: "profile" | "root") {
+  const observers = guarded(admission, () => {
+    admission.machine.assertOfflineMaintenance(operation);
+    const context = admission.readInstallationContext();
+    requireProof(context && roots.length && roots.every(root => root.startsWith(context.workspace + "\\")));
+    return roots.map(root => census(root, scope));
+  });
+  return (pins?: DisposableStack) => guarded(admission, () => {
+    admission.machine.assertOfflineMaintenance(operation);
+    for (const observe of observers) observe(pins);
+    admission.machine.assertOfflineMaintenance(operation);
+  });
 }
 
 function checkedStep(step: (check: () => void) => undefined, check: () => void): void {
@@ -182,16 +200,7 @@ export function withWindowsRootCustody(admission: RuntimeAdmission, root: string
   resources.defer(() => {
     if (!retained) guarded(admission, () => operation.release());
   });
-  const observe = guarded(admission, () => {
-    const context = admission.readInstallationContext();
-    requireProof(context && root.startsWith(context.workspace + "\\"));
-    return census(root);
-  });
-  const check = () => guarded(admission, () => {
-    admission.machine.assertOfflineMaintenance(operation);
-    observe();
-    admission.machine.assertOfflineMaintenance(operation);
-  });
+  const check = rootObservers(admission, operation, [root], "root");
   try {
     check();
     checkedStep(step, check);
