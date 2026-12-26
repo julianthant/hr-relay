@@ -4,9 +4,9 @@ import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixture
 async function mount(page: Page, story: string) {
   await page.goto("/");
   await page.evaluate(id => {
-    const render: unknown = Reflect.get(window, "mount");
-    if (typeof render !== "function") throw new Error("Missing gallery mount");
-    render({ story: id });
+    const mount: unknown = Reflect.get(window, "mount");
+    if (typeof mount !== "function") throw new Error("Missing gallery mount");
+    Reflect.apply(mount, window, [{ story: id }]);
   }, story);
 }
 
