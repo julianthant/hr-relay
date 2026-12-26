@@ -54,17 +54,17 @@ type QueueSlot = "failed" | "deletion-withdrawn" | "loading" | "invalid-date" | 
 const slot = (title: string, body: () => React.ReactNode, extra: Partial<Story> = {}): Story => ({ title,
   render: () => <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns"><div className="dashboard-queue-column">
     <h1 className="sr-only">Person Lookup queue</h1>{body()}</div><div className="dashboard-log-column" /></div></main></StoryFrame>, ...extra });
-const emptyPanel = (icon: ReactNode, title: string, description: string) => <Panel className="min-h-0">
-  <PanelBody className="grid place-items-center p-[var(--ds-space-page)]"><EmptyState icon={icon} title={title} description={description} /></PanelBody></Panel>;
+const emptyPanel = (icon: ReactNode, title: string) => <Panel className="min-h-0">
+  <PanelBody className="grid place-items-center p-[var(--ds-space-page)]"><EmptyState icon={icon} title={title} /></PanelBody></Panel>;
 const QUEUE_SLOT = {
   failed: slot("The queue could not be loaded", () => <Panel className="min-h-0"><PanelBody className="grid place-items-center p-[var(--ds-space-page)]">
     <FailureNotice empty sentence="Could not load the queue" action={{ label: "Retry", onClick: noop }} /></PanelBody></Panel>, { ready: 'text="Could not load the queue"' }),
   "deletion-withdrawn": slot("An account deletion that did not finish", () => <Panel className="min-h-0"><PanelBody className="p-[var(--ds-space-page)]">
     <FailureNotice {...deletionNoticeText({ noticeId: "00000000-0000-4000-8000-000000000001", reason: "storage-full", assistant: "unconfirmed" })} onDismiss={noop} /></PanelBody></Panel>, { ready: 'text="Account not deleted: disk full."' }),
   loading: slot("The queue loading", () => <QueueSkeleton />, { slowFetch: { region: '[aria-label="Queue"]' } }),
-  "invalid-date": slot("A date that is not a date", () => emptyPanel(<CalendarDays aria-hidden />, "Choose a valid date", "Enter a date as month, day and year.")),
-  "no-workflows": slot("A server with no workflows", () => emptyPanel(<TriangleAlert aria-hidden />, "No workflows available", "Check Settings.")),
-  "workflow-unavailable": slot("A workflow this build does not serve", () => emptyPanel(<TriangleAlert aria-hidden />, "Workflow unavailable", "Workflow person-lookup is not served by this build.")),
+  "invalid-date": slot("A date that is not a date", () => emptyPanel(<CalendarDays aria-hidden />, "Choose a valid date")),
+  "no-workflows": slot("A server with no workflows", () => emptyPanel(<TriangleAlert aria-hidden />, "No workflows available")),
+  "workflow-unavailable": slot("A workflow this build does not serve", () => emptyPanel(<TriangleAlert aria-hidden />, "Workflow unavailable")),
 } satisfies Record<QueueSlot, Story>;
 
 type RailState = "expanded" | "collapsed" | "running" | "collapsed-running" | "start-hover" | "start-focus";

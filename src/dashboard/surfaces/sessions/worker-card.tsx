@@ -1,5 +1,6 @@
 import { Loader2, Monitor, Pause, Play, RotateCw, Square, Trash2 } from "lucide-react";
-import { Button, Tooltip } from "../../ds/ui.js";
+import { toastSentence } from "../../ds/primitives/toast-model.js";
+import { Button, FailureNotice, Tooltip } from "../../ds/ui.js";
 import { IconActionButton } from "../shared/actions/icon-action-button.js";
 import { cn } from "../../lib/class-names.js";
 import { systemClock } from "../../../rules/time/clock.js";
@@ -114,5 +115,8 @@ export function IdleRefreshRing({ countdown }: { countdown: IdleSessionCountdown
 }
 
 function WorkerOperationNote({ operation }: { operation?: SessionPreviewOperation }) {
-  return <>{operation && (operation.request.action !== 'refresh' || operation.state === 'refused') && <div role={operation.state === 'refused' ? 'alert' : 'status'} className={cn('mt-2 text-caption', operation.state === 'refused' ? 'text-ui-danger' : 'text-ui-secondary')}>{operation.message}</div>}</>;
+  if (!operation) return null;
+  if (operation.state === "refused") return <FailureNotice form="row" className="my-2" sentence={toastSentence(operation.message, "Could not change this worker")} />;
+  if (operation.request.action === "refresh") return null;
+  return <div role="status" className="my-2 text-caption text-ui-secondary">{operation.message}</div>;
 }

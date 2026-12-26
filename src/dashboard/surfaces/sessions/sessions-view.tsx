@@ -1,7 +1,7 @@
 import type { IdleSessionCountdown } from './session-idle-model.js';
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { ChevronDown, ChevronUp, UsersRound, X } from "lucide-react";
-import { BareButton, DelayedSpinner, IconButton, Skeleton } from "../../ds/ui.js";
+import { BareButton, DelayedSpinner, EmptyState, FailureNotice, IconButton, Skeleton } from "../../ds/ui.js";
 import { dsFocus } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { SESSIONS_CONSOLE_ID } from "./sessions-context.js";
@@ -62,14 +62,6 @@ function sessionsAnnouncement(
   ].filter(Boolean).join(" ");
 }
 
-function NoWorkers({ readOnly }: { readOnly: boolean }) {
-  return <div className="flex min-h-32 flex-col items-center justify-center gap-2 text-center"><UsersRound aria-hidden className="size-5 text-ui-muted" /><h3 className="m-0 text-heading">No workers yet</h3>{!readOnly && <p className="m-0 text-body text-ui-secondary">Add workers to start processing runs.</p>}</div>;
-}
-
-function SessionsUnavailable({ reason }: { reason: string }) {
-  return <div role="alert" className="flex min-h-32 flex-col items-center justify-center gap-2 text-center"><h3 className="m-0 text-heading">Sessions unavailable</h3><p className="m-0 text-body text-ui-secondary">{reason}</p></div>;
-}
-
 function WorkerStrip({ data, pendingAdd, pendingAddLabel, operations, idleCountdowns, onControl }: {
   data: Extract<SessionsViewState, { state: "ready" }>; pendingAdd: PendingAdd | undefined; pendingAddLabel: string | undefined;
   operations: Readonly<Record<string, SessionPreviewOperation>>; idleCountdowns: Readonly<Record<string, IdleSessionCountdown>>;
@@ -78,7 +70,7 @@ function WorkerStrip({ data, pendingAdd, pendingAddLabel, operations, idleCountd
   const stripRef = useRef<HTMLDivElement>(null);
   const adding = pendingAdd !== undefined;
   useLayoutEffect(() => { if (adding && stripRef.current !== null) stripRef.current.scrollLeft = 0; }, [adding]);
-  if (data.workers.length === 0 && !pendingAdd) return <NoWorkers readOnly={data.readOnlyReason !== undefined} />;
+  if (data.workers.length === 0 && !pendingAdd) return <EmptyState icon={<UsersRound aria-hidden />} title="No workers yet" className="min-h-32" />;
   return <div ref={stripRef} data-session-strip role="group" aria-label="Workers" tabIndex={0} className={cn("flex items-stretch gap-3 overflow-x-auto pb-1", dsFocus)}>
     {pendingAdd && <StartingCard workflow={pendingAddLabel ?? pendingAdd.workflow} count={pendingAdd.count} />}
     {data.workers.map(worker => <WorkerCard key={worker.id} countdown={idleCountdowns[worker.id]} worker={worker} operation={operations[worker.id]}
@@ -132,7 +124,7 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
     {!collapsed && <div id={`${SESSIONS_CONSOLE_ID}-body`} role="region" aria-label="Sessions" className="session-body">
       <div className="session-body-cards">
       {data.state === "ready" ? <WorkerStrip data={data} pendingAdd={pendingAdd} pendingAddLabel={pendingAddLabel} operations={operations} idleCountdowns={idleCountdowns} onControl={onWorkerControl} />
-        : data.state === "loading" ? <SessionsSkeleton /> : <SessionsUnavailable reason={data.reason} />}
+        : data.state === "loading" ? <SessionsSkeleton /> : <FailureNotice empty sentence="Could not load sessions" className="min-h-32" />}
       </div>
     </div>}
   </section>;

@@ -46,7 +46,7 @@ it("maps unavailable served authority/catalog to fixed text while retaining diag
   const base = h.binding();
   try {
     await act(async () => root.render(createElement(SessionPanelWithToasts, { catalog, open: true, onOpenChange() {}, binding: { ...base, dayState: { ...base.dayState, day: { state: "failed", error } } } })));
-    assert.match(document.body.textContent ?? "", /Sessions are unavailable/); assert.doesNotMatch(document.body.textContent ?? "", /private transport diagnostic/);
+    assert.match(document.body.textContent ?? "", /Could not load sessions/); assert.doesNotMatch(document.body.textContent ?? "", /private transport diagnostic/);
     assert.equal(error.message, "private transport diagnostic");
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
 });
@@ -60,7 +60,7 @@ it("maps a cached ready card to fixed unavailable when the mounted catalog remov
     assert.equal(document.querySelectorAll(WORKER_ENTRY).length, 1);
     await act(async () => root.render(createElement(SessionPanelWithToasts, { catalog: [], binding, open: true, onOpenChange() {} })));
     assert.equal(document.querySelectorAll(WORKER_ENTRY).length, 0);
-    assert.match(document.body.textContent ?? "", /Sessions are unavailable/);
+    assert.match(document.body.textContent ?? "", /Could not load sessions/);
     assert.doesNotMatch(document.body.textContent ?? "", /SESSION_WORKFLOW_UNREGISTERED|person-lookup/);
     assert.equal(h.sent.length, 0);
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }

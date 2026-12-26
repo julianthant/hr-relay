@@ -237,7 +237,7 @@ it(`shows the date recovery, not an endless loader, for a cold link to a future 
     assert.ok(app.host.querySelector(".dashboard-queue-column .lucide-calendar-days"));
     const bar = app.host.querySelector('[aria-label="Session actions"]')?.textContent ?? "";
     assert.doesNotMatch(bar, /Loading/u, `the Sessions bar is settled: ${bar}`);
-    if (view !== "") assert.match(app.host.querySelector('[aria-label="Sessions"]')?.textContent ?? "", /Sessions unavailable/u);
+    if (view !== "") assert.match(app.host.querySelector('[aria-label="Sessions"]')?.textContent ?? "", /Could not load sessions/u);
   } finally { await app.stop(); }
 }, 20_000);
 
