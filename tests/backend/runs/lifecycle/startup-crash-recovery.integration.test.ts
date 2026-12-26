@@ -354,6 +354,18 @@ it.each(["first", "last"] as const)("warns once for a lookalike park ordered %s 
   assertUnprovedPark(f, { parked, intent, attempt }, workerId, other);
 });
 
+it("refuses a substituted crash audit ID even when the stored outcome agrees", async () => {
+  const f = await world.interruptedFixture();
+  const evidence = await earlierCrash(f);
+  const { commandId, claim } = f.recoveryRequest;
+  const auditId = randomUUID();
+  using raw = new DatabaseSync(join(f.root, "state.db"));
+  editStoredProof(raw, "command_audits_immutable",
+    "UPDATE command_audits SET id=?, payload_json=json_set(payload_json,'$.auditId',?) WHERE command_id=?", [auditId, auditId, commandId]);
+  editStoredProof(raw, undefined, "UPDATE commands SET outcome_json=json_set(outcome_json,'$.auditId',?) WHERE id=?", [auditId, commandId]);
+  assertUnprovedPark(f, evidence, claim.workerId, claimOtherRun(f));
+});
+
 it.each(["missing rename audit", "duplicate crash owner"] as const)("keeps interrupted evidence with a %s and continues cleanup", async damage => {
   const f = await world.interruptedFixture();
   const evidence = await earlierCrash(f);
