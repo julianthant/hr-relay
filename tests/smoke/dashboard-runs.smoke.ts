@@ -59,3 +59,22 @@ test("switching runs replaces the panel with the newly chosen run", async ({ das
   await expect(dashboard.runPanel.getByText("Cancelled", { exact: true }).first()).toBeVisible();
   await expect(dashboard.runPanel.getByText("Done", { exact: true })).toHaveCount(0);
 });
+
+test("a link with the wrong day opens the exact run on its own day", async ({ dashboard, page }) => {
+  await dashboard.open();
+  const run = dashboard.runId("doneRun");
+  const link = new URL(page.url());
+  const day = link.searchParams.get("day");
+  link.searchParams.set("day", "2025-01-02");
+  link.searchParams.set("run", run);
+  const searches: string[] = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.searchParams.get("q") === run) searches.push(url.pathname);
+  });
+  await page.goto(link.href);
+  await dashboard.expectRunOpen(run);
+  await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("day")).toBe(day);
+  expect(searches).toHaveLength(1);
+});

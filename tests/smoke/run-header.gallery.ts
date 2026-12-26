@@ -13,6 +13,7 @@ for (const viewport of [{ width: 1024, height: 700 }, { width: 512, height: 420 
     const checkTop = await watchListTop(review);
     await check.click();
     await expect(check).toHaveCount(0);
+    await expect(review.getByLabel("Record review cards")).toBeFocused();
     await checkTop();
   });
 }
@@ -204,3 +205,48 @@ for (const [story, title] of [["pick/one-candidate", "Search results"], ["decisi
     expect(apart).toBeLessThanOrEqual(0.5);
   });
 }
+
+test("an unclear answer leaves the first log line in place", async ({ mount, page }) => {
+  const first = page.getByRole("region", { name: "Run logs", exact: true }).locator("time").first();
+  await mount("run-panel/member/loaded");
+  const before = await first.boundingBox();
+  await mount("run-panel/member/unconfirmed");
+  expect(await first.boundingBox()).toEqual(before);
+});
+
+test("Tab reaches distant captures in both directions beyond 200 steps", async ({ mount, page }) => {
+  await mount("run-panel/member/long-run");
+  const region = page.getByRole("region", { name: "Run logs", exact: true });
+  await expect(region.locator(".log-capture-open")).toHaveCount(1);
+  await region.focus();
+  await expect(region.locator(".log-capture-open")).toHaveCount(1);
+  for (const [key, time] of [["Tab", "09:00:01"], ["Tab", "09:02:01"], ["Tab", "09:04:01"], ["Shift+Tab", "09:02:01"]] as const) {
+    await page.keyboard.press(key);
+    await expect(region.getByRole("button", { name: `Enlarge screenshot captured at ${time}` })).toBeFocused();
+  }
+});
+
+test("a replay keeps keyboard focus on its notice", async ({ mount, page }) => {
+  await mount("run-panel/member/replay-focus");
+  await page.getByRole("button", { name: "Send the same answer again" }).press("Enter");
+  await expect(page.getByText("Pending", { exact: true })).toBeVisible();
+  await expect(page.locator("[data-log-notices]")).toBeFocused();
+});
+
+test("run status stands beside the title without a frame", async ({ mount, page }) => {
+  await mount("run-panel/header/done");
+  const status = page.locator('header [data-slot="badge"]').filter({ hasText: "Done" });
+  await expect(status).toHaveCSS("border-top-width", "0px");
+  await expect(status).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  expect(await status.evaluate(node => getComputedStyle(node, "::before").width)).toBe("6px");
+});
+
+test("opening search leaves the log lines in place", async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount("run-panel/log-header/default");
+  const first = page.getByRole("region", { name: "Run logs", exact: true }).locator("time").first();
+  const before = await first.boundingBox();
+  await page.getByRole("button", { name: "Search logs" }).click();
+  await expect(page.getByRole("searchbox", { name: "Search logs" })).toBeFocused();
+  expect(await first.boundingBox()).toEqual(before);
+});

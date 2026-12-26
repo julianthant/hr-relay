@@ -44,10 +44,10 @@ function LogHeader({ title, status, subtitle, notices, refreshing, searching, la
     return () => observer.disconnect();
   }, []);
   const stacked = searching && level === 2;
-  return <header className="shrink-0 border-b border-ui-stroke bg-ui-table px-4 py-[7px] min-h-11">
+  return <header className="shrink-0 border-b border-ui-stroke bg-ui-table px-4 py-[7px] min-h-11 has-[[role=search]]:py-[5px]">
     <div ref={attachRow} className={cn("flex min-h-6 min-w-0 items-center gap-3", stacked && "flex-wrap")}>
       <Tooltip content={title} whenCut variant="wrap"><h2 ref={heading} className={cn("m-0 truncate text-heading", searching ? "min-w-24" : "min-w-16")}>{title}</h2></Tooltip>
-      {status && <span className="flex shrink-0 items-center gap-2">{status}</span>}
+      {status && <span className="log-status flex shrink-0 items-center gap-2">{status}</span>}
       <LogHeaderCompact.Provider value={level > 0}>
         <span className={cn("relative ml-auto flex items-center", level > 0 ? "gap-0.5" : "gap-2", searching ? "min-w-0 [&>:not([role=search])]:shrink-0" : "shrink-[9999] [&>:not(.log-group-back)]:shrink-0", stacked && "w-full flex-wrap justify-end [&>[role=search]]:w-auto [&>[role=search]]:min-w-[300px] [&>[role=search]]:flex-1")}>
           {refreshing && <span className="absolute inset-y-0 -left-2 flex items-center [&>span]:flex [&_svg]:size-3"><DelayedSpinner /></span>}

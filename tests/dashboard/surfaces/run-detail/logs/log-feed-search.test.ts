@@ -68,7 +68,10 @@ it("searches both sections of a parked stage without dimming the question", asyn
   const enter = (shiftKey: boolean) => act(async () => {
     field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey, bubbles: true }));
   });
+  const scans = vi.spyOn(document, "createTreeWalker");
   await act(async () => tools?.setQuery(title));
+  assert.equal(scans.mock.calls.filter(([root]) => root === document.querySelector('[aria-label="Run logs"]')).length, 1);
+  scans.mockRestore();
   assert.equal(tools?.total, 2);
   assert.deepEqual(Array.from(document.querySelectorAll("section[aria-labelledby] > time"), node => node.parentElement?.classList.contains("opacity-45")), [true, false, false]);
   await enter(false);

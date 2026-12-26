@@ -39,3 +39,11 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     expect(await edge(60), "the edge shows with animations off").toBe("1");
   });
 }
+
+test("one question names the selected transaction on its confirmation button", async ({ mount, page }) => {
+  await mount("run-panel/found/selected");
+  await page.getByRole("radio", { name: "Select transaction T009000001" }).check();
+  const card = page.getByRole("form");
+  await expect(card).toHaveCount(1);
+  await expect(card.getByRole("button", { name: "Saved as T009000001", exact: true })).toBeEnabled();
+});

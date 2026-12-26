@@ -43,10 +43,8 @@ type PauseState = "paused" | "pause-pending";
 type FailureCase = "SUBJECT_MISMATCH" | "EMPLOYMENT_RECORD_MISMATCH" | "PROTECTED_SUBJECT_DISPLAY_REFUSED" | "DOCUMENT_READ_TIMEOUT" | "other";
 type CaptureProblem = "load-error" | "dimension-mismatch" | "unavailable";
 type LogsResource = "loading" | "refreshing" | "refresh-failed" | "refresh-failed-empty" | "answer-unclear" | "captures-missing" | "answers-withheld" | "not-starting" | "load-failed" | "unavailable" | "empty" | "needs-duo" | "claimed";
-type ReviewCase = keyof typeof REVIEW_CARDS;
 type DryRunState = DryRunPreviewStage["state"];
-const reading = logTimelineSample("reading");
-const readingSteps = separationLogs.slice(0, 6);
+const reading = logTimelineSample("reading"), readingSteps = separationLogs.slice(0, 6);
 const exampleStory = (title: string, id: string): Story => {
   const { steps, timeline } = exampleScenario(id);
   return panel(title, { steps, timeline, initialStepId: steps.at(-1)?.id }, DECISION_READY);
@@ -249,11 +247,12 @@ const REVIEW = {
   "no-page": reviewStory("A record without a source page", REVIEW_CARDS["no-page"]),
   approved: reviewStory("Records already approved", REVIEW_CARDS.approved, { settled: true }),
   empty: reviewStory("A review with no records", REVIEW_CARDS.empty),
-} satisfies Record<ReviewCase, Story>;
+} satisfies Record<keyof typeof REVIEW_CARDS, Story>;
 const editedCards = REVIEW_CARDS.ready.map(card => ({ ...card, original: card.record,
   record: { ...card.record, fields: card.record.fields.map(field => field.kind === "relationship" ? { ...field, value: "Sibling" } : field) },
 }));
 const REVIEW_NOTICE = {
+  "field-menu": { ...REVIEW.ready, play: async page => { await page.getByRole("combobox", { name: "Relationship" }).press("Enter"); } },
   second: reviewStory("The second of two matching conflicts", REVIEW_CARDS["address-conflict"].flatMap(card => [
     card, { ...card, record: { ...card.record, id: "second" } } ]), { notice: conflict.replace("Record 1", "Record 2") }),
   "conflict-stale": reviewStory("Address conflict after a failed refresh", REVIEW_CARDS["address-conflict"], { notice: conflict, stale: true }),
@@ -287,7 +286,8 @@ const REVIEW_NOTICE = {
       </DashboardClientProvider></StoryFrame>;
     },
   },
-} satisfies Record<"second" | "conflict-stale" | "conflict" | "refreshing" | "unlisted" | "fullscreen" | "refresh-failed" | "check-result" | "loading" | "unavailable" | "record-unavailable", Story>;
+} satisfies Record<"field-menu" | "second" | "conflict-stale" | "conflict" | "refreshing" | "unlisted" | "fullscreen" | "refresh-failed" | "check-result" | "loading" | "unavailable"
+  | "record-unavailable", Story>;
 const stageNames = ["Kuali extraction", "Identity check", "Kronos timecard", "Identity approval", "Pending terminations", "UCPath transaction", "Kuali finalization"];
 const TIMELINE = {
   "seven-steps": panel("Seven steps including two identity stages", { steps: [], timeline: stageNames.map(label => ({ id: label, label, state: "pending", substeps: [] })) }),
@@ -295,6 +295,6 @@ const TIMELINE = {
 } satisfies Record<"hover-card" | "seven-steps", Story>;
 export const RUN_PANEL_STORIES = defineSurface("run-panel", {
   timeline: TIMELINE, header: HEADER, "log-header": LOG_HEADER, pause: PAUSE, logs: LOGS, decision: DECISION, pick: PICK, found: FOUND, compare: COMPARE, card: CARD,
-  command: COMMAND, member: MEMBER, answered: ANSWERED,
-  write: WRITE, failure: FAILURE, capture: CAPTURE, "capture-problem": CAPTURE_PROBLEM, entry: ENTRY, note: NOTE, "dry-run": DRY_RUN, review: REVIEW, "review-notice": REVIEW_NOTICE,
+  command: COMMAND, member: MEMBER, answered: ANSWERED, write: WRITE, failure: FAILURE, capture: CAPTURE, "capture-problem": CAPTURE_PROBLEM,
+  entry: ENTRY, note: NOTE, "dry-run": DRY_RUN, review: REVIEW, "review-notice": REVIEW_NOTICE,
 });

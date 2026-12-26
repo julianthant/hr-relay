@@ -86,11 +86,12 @@ function useFound(find: () => Match[], needle: string, served: ServedSearch | un
     const search = () => {
       const matches = find();
       setFound(matches.length ? { matches, stepIds: matchedSteps(matches, headings.current) } : NOTHING_FOUND);
+      return matches[0];
     };
-    search();
+    const first = search();
     if (revealed.current !== needle) {
       revealed.current = needle;
-      if (needle) reveal(() => elementOf(find()[0]));
+      if (first) reveal(() => elementOf(first instanceof Range ? first : find()[0]));
     }
     if (!root || !needle) return;
     let frame: number | undefined;

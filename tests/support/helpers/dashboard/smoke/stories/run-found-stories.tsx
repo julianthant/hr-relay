@@ -13,6 +13,8 @@ const found = (title: string, findings: UcpathFoundPresentation) => panel(title,
 }, "[aria-label='UCPath found transactions']");
 
 export const FOUND = {
+  selected: { ...found("An exact transaction selected", FOUND_TRANSACTIONS),
+    play: async page => { await page.getByRole("radio", { name: "Select transaction T009000001" }).check(); } },
   "five-rows": found("Transactions found in UCPath after an unclear submit", FOUND_TRANSACTIONS),
   loading: found("Reading transactions", { state: "loading" }),
   checking: found("Checking a submission again", { state: "checking" }),

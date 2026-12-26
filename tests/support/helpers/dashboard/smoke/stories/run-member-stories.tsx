@@ -1,10 +1,11 @@
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { Pause, Square } from "lucide-react";
 import { logTimelineSample, separationLogs } from "../../../../fixtures/dashboard/log-preview/log-fixture.js";
 import { LogHeaderButton } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-action-button.js";
 import type { UnconfirmedAnswer } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { LogNotices, LogsNotLoaded, RunNotices, RunToolbar } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-sample-parts.js";
 import { RunStateChips } from "../../../../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
+import { captureOf, captureStep } from "../../../../fixtures/dashboard/run-panel-story-fixtures.js";
 import { queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
 import { queueParentFixture } from "../../queue-parent-fixture.js";
 import type { Story } from "../story-catalogue.js";
@@ -26,7 +27,24 @@ const member = (title: string, { unconfirmed, refreshFailed, ...notices }: Membe
     <LogHeaderButton label={`Stop ${name}`} icon={<Square aria-hidden className="size-4" />} onClick={noop} /></>,
 });
 
+function ReplayNotice() {
+  const [replaying, replay] = useState(false);
+  return <LogNotices unconfirmed={{ replaying, replay: () => replay(true) }} />;
+}
+
+const longRun = Array.from({ length: 241 }, (_, index) => {
+  const id = String(index);
+  const title = `Read record ${index + 1}`;
+  const time = `09:0${Math.floor(index / 60)}:01`;
+  const entries = index % 120 === 0
+    ? captureStep({ ...captureOf("browser", title), time }).entries.map(entry => ({ ...entry, id }))
+    : [{ id, kind: "note" as const, time, message: "Record read" }];
+  return { id, title, time, entries };
+});
+
 export const MEMBER = {
+  "long-run": panel("Screenshots far apart in a long run", { steps: longRun, timeline: [] }),
+  "replay-focus": panel("Sending an answer again by keyboard", { steps: separationLogs.slice(0, 6), timeline: logTimelineSample("reading"), logNotices: <ReplayNotice /> }),
   loaded: member("A running child run", {}),
   refreshing: member("A running child run while its logs refresh", {}, { refreshing: true }),
   "refresh-failed": member("A running child run whose logs could not refresh", { refreshFailed: true }),
