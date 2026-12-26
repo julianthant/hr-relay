@@ -128,6 +128,20 @@ describe("Settings > Account details rows", () => {
     assert.equal(dialog()?.querySelector('[role="alert"]') === null, true);
   });
 
+  it("keeps a reopened name draft when the previous save returns", async () => {
+    const reply = Promise.withResolvers<ProfileDetailsChangeResult>();
+    await mount(() => reply.promise);
+    await click("Edit timekeeper name");
+    await typeInto("Timekeeper name", "Earlier");
+    await press("Save");
+    await press("Cancel");
+    await click("Edit timekeeper name");
+    await typeInto("Timekeeper name", "Later");
+    await act(async () => reply.resolve({ state: "changed", account: account({ timekeeper: "Earlier" }) }));
+    assert.equal(dialog()?.querySelector("input")?.value, "Later");
+    assert.match(text(), /Timekeeper nameEarlier/u);
+  });
+
   it("closes the dialog once a retried value is saved", async () => {
     let result: ProfileDetailsChangeResult = { state: "refused", code: "PROFILE_INITIALS_REFUSED" };
     await mount(async () => result);

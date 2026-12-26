@@ -80,7 +80,7 @@ function record(state: SettingsState, patch: SettingsPatch) {
 function readSettings(state: SettingsState) {
   const { read } = state;
   state.reads += 1;
-  if (read === "never") return never();
+  if (read === "never" || state.save === "lost" && state.commands.length > 0) return never();
   if (read === "fail" || (read === "fail-once" && state.reads === 1)) return json({ code: "SETTINGS_READ_UNAVAILABLE" }, 500);
   if (read === "hold-later" && state.answered) return new Promise<Response>(answer => { Reflect.set(globalThis, "releaseSettingsRead", () => { answer(json(documentOf(state))); }); });
   state.answered = true;

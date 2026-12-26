@@ -74,21 +74,23 @@ describe("Settings > Account Security group", () => {
     { fields: "saved", saved: true, line: undefined },
     { fields: "missing", saved: false, line: "UCSD username and password required" },
   ])("shows Not set up beside Set up Duo with $fields UCSD fields", async ({ saved, line }) => {
-    await mount({ duoNotSetUp: true }, saved);
+    await mount({ duoNotSetUp: true, onDuoSetup: async () => "Setup is busy. Try later." }, saved);
     const row = duoRow();
     assert.ok(row);
     assert.equal(row.querySelector(".ds-field-description")?.textContent, line);
     assert.equal(row.querySelector(".ds-result-row-value")?.textContent, "Not set upSet up Duo");
     assert.deepEqual([...row.querySelectorAll("a, button")].map(control => control.textContent), ["Set up Duo"]);
     assert.equal(row.querySelector("button")?.disabled, !saved);
+    await act(async () => row.querySelector("button")?.click());
+    assert.equal(row.querySelector('[role="alert"]')?.textContent, saved ? "Setup is busy" : undefined);
   });
 
   it("shows why Duo setup did not open in place of Not set up", async () => {
     const reason = "Duo setup is still open for this profile. Finish or cancel it.";
     await mount({ duoNotSetUp: true, onDuoSetup: async () => reason }, true);
     await act(async () => duoRow()?.querySelector("button")?.click());
-    assert.equal(duoRow()?.querySelector('[role="alert"]')?.textContent, reason);
-    assert.equal(duoRow()?.querySelector(".ds-result-row-value")?.textContent, `${reason}Set up Duo`);
+    assert.equal(duoRow()?.querySelector('[role="alert"]')?.textContent, "Duo setup is still open for this profile");
+    assert.equal(duoRow()?.querySelector(".ds-result-row-value")?.textContent, "Duo setup is still open for this profileSet up Duo");
   });
 
   it("holds first Duo setup in sample or unavailable access and ignores an earlier Begin", async () => {
@@ -132,7 +134,8 @@ describe("Settings > Account Security group", () => {
   it("shows a refusal as a failure with the backend's reason and leaves the row as it was", async () => {
     await mount({ onDuoSetup: async () => "Duo setup is still open for this profile. Finish or cancel it." });
     await act(async () => { button("Set up again")?.click(); });
-    assert.match(text(), /Duo setup is still open for this profile/u);
+    assert.equal(host?.querySelector('[role="alert"]')?.textContent, "Duo setup is still open for this profile");
+    assert.ok(!document.querySelector('[data-slot="toast"]'));
     assert.doesNotMatch(text(), /Finish or cancel it/u);
     assert.ok(button("Set up again"));
   });

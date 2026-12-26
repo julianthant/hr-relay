@@ -18,7 +18,7 @@ function inputNamed(host: HTMLElement, name: string): HTMLInputElement {
   assert(input, `Missing ${name} input`);
   return input;
 }
-const FAILURE = { tone: 'danger', title: "Settings weren't saved. The previous value is back.", key: 'settings-save' } as const;
+const FAILURE = { tone: 'danger', title: "Settings not saved", key: 'settings-save' } as const;
 describe('confirmed Settings feedback through the current editor', () => {
   it("toasts a failure and reverts when the ordinary envelope cannot be composed before dispatch", async () => {
     const h = await setup();

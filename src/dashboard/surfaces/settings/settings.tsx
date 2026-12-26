@@ -140,7 +140,8 @@ export function SettingsPage(page: SettingsPageProps) {
       <div id="dashboard-settings-content" data-settings-target={target} aria-describedby={accessNoticeId} tabIndex={-1} ref={content}
         className={cn("settings-content outline-none flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-[var(--ds-space-section)] py-[var(--ds-space-page)]", dsSurface.bodyPage)}>
         <SettingsSearchTargetContext.Provider value={searchContext}><DsBodyScope className={cn("settings-tab-body flex flex-col gap-[var(--ds-space-page)]")}>
-        <SettingsNotices saveProblem={problem} stale={showStaleSettings(editor, activeId)} checkName={check.name} missingTarget={showMissingTarget(searchTarget, settingsDocument, target)} />
+        <SettingsNotices saveProblem={editor.uncertain ? { ...problem, title: "Could not confirm the save" } : problem} stale={showStaleSettings(editor, activeId)}
+          checkName={check.name} missingTarget={showMissingTarget(searchTarget, settingsDocument, target)} />
         <SettingsBody page={page} editor={editor} resolution={resolution} isDataSection={isDataSection} saveProblem={problem} requestExit={exit.requestExit} leaveSheet={leaveSheet} />
         </DsBodyScope></SettingsSearchTargetContext.Provider>
       </div>

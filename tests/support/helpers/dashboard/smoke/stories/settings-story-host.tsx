@@ -57,6 +57,7 @@ export const DUO_WORK_KEY = { id: "a".repeat(64), shortId: "aB12cd34", name: "Wo
   lastUsedAt: "2026-09-13T12:00:00.000Z" } satisfies DuoKeysSnapshot["keys"][number];
 
 export interface AccountStub {
+  readonly firstDuo?: boolean;
   readonly blank?: boolean;
   readonly values?: AccountValues;
   readonly pending?: boolean;
@@ -72,7 +73,7 @@ export function accountPageStub(stub: AccountStub = {}): AccountPage {
   const keys = stub.duoKeys ?? [DUO_WORK_KEY];
   let snapshot: DuoKeysSnapshot = { revision: 1, keys: typeof keys === "string" ? [] : keys };
   return {
-    values: stub.values ?? ACCOUNT,
+    values: stub.values ?? ACCOUNT, duoNotSetUp: stub.firstDuo === true,
     details: () => stub.pending ? new Promise(() => undefined) : Promise.resolve(stub.details ?? { state: "changed", account: ACCOUNT }),
     onDuoSetup: () => Promise.resolve(stub.duo),
     duoKeys: {

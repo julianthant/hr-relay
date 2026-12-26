@@ -1,9 +1,5 @@
 import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { usePersonPreferences } from "../../../lib/person-preferences.js";
-import { deriveSettingsPatchFingerprint } from "../../../../models/config/settings.js";
-import type { EditableSettingsLeafWire, EditableSettingsWire } from "../../../../models/dashboard/settings-editor.js";
-import { SettingsCommandRequestSchema } from "../../../../rules/commands/commands.js";
-import { deepFreeze } from "../../../../rules/validation/immutability.js";
+import type { EditableSettingsWire } from "../../../../models/dashboard/settings-editor.js";
 import type { DashboardCommandBinding } from "../../../app/dashboard-app-model.js";
 import { readWithDeadline } from "../../../client/read-deadline.js";
 import { settingsRowAt } from "../../../client/subscriptions/row-store.js";
@@ -15,9 +11,8 @@ import { settingTitle } from "../settings-presentation.js";
 import { keepNewerProtected, settingsSaveFailure, settingsSaveNotice, type OrdinarySettingsAttempt, type SettingsSaveListener, type SettingsSaveProblemListener, type SettingsSaveState } from "./settings-attempt-model.js";
 import { blurredSettingsPath, type SettingsBlurEvent } from "./settings-autosave-model.js";
 import { useSettingsClient } from "./settings-client.js";
-import { patchFromSettingsDraft, type SettingsDraft } from "./settings-draft-model.js";
 import { useSettingsDrafts } from "./settings-editor-drafts.js";
-import { runOrdinarySave, type EditorPorts } from "./settings-editor-save.js";
+import { ordinaryCommand, orderedSave, runOrdinarySave, type EditorPorts } from "./settings-editor-save.js";
 import { currentDocument, editorShowing, failureText, INITIAL_READ_UNAVAILABLE, useEditorObservation, type EditableSettingsState } from "./settings-editor-reads.js";
 export type { SettingsSaveState } from "./settings-attempt-model.js";
 export type { EditableSettingsState } from "./settings-editor-reads.js";
@@ -83,6 +78,7 @@ function useEditorReads(input: EditorInput, binding: Binding) {
   const isLive = useCallback(() => generation.current === request, [generation, request]);
   const accept = useCallback((document: EditableSettingsWire, clearProblem = true): void => {
     acceptedRequest.current = generation.current;
+    document = keepNewerProtected(document, resource.snapshot().value);
     resource.accept(document);
     setEditor(editorShowing(document));
     if (clearProblem) setReadProblem(undefined);
@@ -119,44 +115,42 @@ function useEditorReads(input: EditorInput, binding: Binding) {
   return [editor, accepted && observed === "loaded" && current, editor.state === "loaded" && accepted || current, reportedProblem, refreshProblem, observed === "loading", ports] as const;
 }
 
-function ordinaryCommand(binding: DashboardCommandBinding, document: EditableSettingsWire, leaves: readonly EditableSettingsLeafWire[], draft: SettingsDraft): OrdinarySettingsAttempt {
-  const patch = patchFromSettingsDraft(leaves, draft);
-  return deepFreeze(SettingsCommandRequestSchema.parse({ commandId: crypto.randomUUID(), requestedAt: binding.authority.now(), requestedBy: binding.scope.actorId, source: "settings-surface", family: "settings", type: "apply-settings",
-    target: { expectedRevision: document.revision }, payload: { settingsSchemaHash: document.settingsSchemaHash, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } }));
-}
-
 function useOrdinarySave(binding: Binding, input: EditorInput, ports: EditorPorts, [{ draft, leaves }, , settle]: ReturnType<typeof useSettingsDrafts>) {
   const [savingPaths, setSavingPaths] = useState<readonly string[]>([]);
   const busy = useRef(false);
-  const refresh = ports[2];
-  const failed = (held = false): void => {
+  const [uncertain, setUncertain] = useState<EditableSettingsWire>();
+  const saved = (command: OrdinarySettingsAttempt) => (replayed: boolean, document: EditableSettingsWire | undefined) => {
     settle(draft);
-    input.onSaveProblem?.(settingsSaveFailure());
-    if (!held) void refresh().catch(() => undefined);
+    const savedLeaves = leaves.filter(leaf => leaf.path in command.payload.patch);
+    const titles = savedLeaves.map(leaf => leaf.path.startsWith("urls.") ? `${routePresentation(leaf).name} routes` : settingTitle(leaf));
+    input.onSaved?.(settingsSaveNotice(titles, replayed, document?.runtimeStatus.state === "restart-required"));
   };
-  const perform = async (command: OrdinarySettingsAttempt, owner: DashboardCommandBinding): Promise<void> => {
+  const save = async (document: EditableSettingsWire): Promise<void> => {
+    const failed = (held = false, unknown = false): void => {
+      settle(draft);
+      setUncertain(unknown ? document : undefined);
+      input.onSaveProblem?.(settingsSaveFailure(unknown));
+      if (!held) refresh = ports[2]().catch(() => undefined);
+    };
+    let refresh: Promise<unknown> | undefined;
+    if (!binding) return failed();
     busy.current = true;
     setSavingPaths(Object.keys(draft));
     try {
-      await runOrdinarySave(owner, command, ports, [() => settle(draft), (replayed, document) => {
-        settle(draft);
-        const saved = leaves.filter(leaf => leaf.path in command.payload.patch);
-        const titles = saved.map(leaf => leaf.path.startsWith("urls.") ? `${routePresentation(leaf).name} routes` : settingTitle(leaf));
-        input.onSaved?.(settingsSaveNotice(titles, replayed, document?.runtimeStatus.state === "restart-required"));
-      }, failed]);
+      await orderedSave(binding.executor, async () => {
+        if (!ports[0]()) return;
+        document = ports[3](document);
+        let command: OrdinarySettingsAttempt;
+        try { command = ordinaryCommand(binding, document, leaves, draft); } catch { return failed(); }
+        await runOrdinarySave(binding, command, ports, [() => settle(draft), saved(command), failed, () => setUncertain(document)]);
+        await refresh;
+      });
     } finally {
       busy.current = false;
       setSavingPaths([]);
     }
   };
-  const save = (document: EditableSettingsWire): void => {
-    if (binding === undefined) {
-      failed();
-      return;
-    }
-    try { void perform(ordinaryCommand(binding, document, leaves, draft), binding); } catch { failed(); }
-  };
-  return [savingPaths, busy, save] as const;
+  return [savingPaths, busy, save, uncertain] as const;
 }
 
 export function useEditableSettings(input: EditorInput) {
@@ -175,12 +169,12 @@ export function useEditableSettings(input: EditorInput) {
   const discard = useMemo(() => ({ pending: discardPending, ref: discardPendingRef }), [discardPending]);
   const drafts = useSettingsDrafts(editable, document);
   const [{ draft, errors, dirtyCount }, saveAtOnce] = drafts;
-  const [savingPaths, busy, save] = useOrdinarySave(binding, input, ports, drafts);
+  const [savingPaths, busy, save, uncertain] = useOrdinarySave(binding, input, ports, drafts);
   const protectedEditor = useProtectedSettings({ ...input, readReady: installed && readReady && reportedProblem === undefined, editable: installed && verified && reportedProblem === undefined,
     document, refresh, readCurrent: signal => refresh(false, signal),
     acceptReadback: readback => { if (isLive()) accept(readback); } }, discard);
-  const ready = usePersonPreferences().state !== "saving" && installed && readReady && readProblem === undefined && dirtyCount > 0 && Object.values(errors).every(error => error === undefined);
-  const submit = (): void => { if (!discardPendingRef.current && ready && !busy.current && document !== undefined) save(document); };
+  const ready = installed && readReady && readProblem === undefined && dirtyCount > 0 && Object.values(errors).every(error => error === undefined);
+  const submit = (): void => { if (!discardPendingRef.current && ready && !busy.current && document !== undefined) void save(document); };
   const autosave = useEffectEvent(submit);
   useEffect(() => {
     if (discardPending || !ready || savingPaths.length > 0 || saveAtOnce.current === "when-left") return;
@@ -195,6 +189,7 @@ export function useEditableSettings(input: EditorInput) {
       if (protectedEditor.save.state === "idle" && !protectedEditor.explicitSave) protectedEditor.submit();
     } else if (Object.keys(draft).some(key => path === key || path.startsWith(`${key}.`))) submit();
   };
-  return Object.freeze({ ...drafts[0], editor, savingPaths, refreshing, save: IDLE_SAVE, protectedEditor, readProblem, locked: !editable, submit, onFieldBlur, setDiscardChecking,
+  return Object.freeze({ ...drafts[0], editor, savingPaths, refreshing, uncertain: !!document && uncertain === document, save: IDLE_SAVE,
+    protectedEditor, readProblem, locked: !editable, submit, onFieldBlur, setDiscardChecking,
     reload: (): void => { void refresh().catch(() => undefined); }, readCurrent: () => refresh() });
 }

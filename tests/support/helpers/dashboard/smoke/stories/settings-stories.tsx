@@ -19,7 +19,7 @@ type SearchState = "no-shortcuts" | "results" | "none" | "reading" | "unavailabl
 type DialogName = "edit-timekeeper-name" | "edit-timekeeper-name-refused"
   | "edit-credential" | "disconnect-chatgpt" | "delete-account" | "discard-changes" | "edit-shortcut" | "edit-shortcut-two-keys" | "edit-shortcut-refused";
 
-type AccountAction = "timekeeper-name-not-saved" | "duo-not-opened" | "duo-key-removed" | "duo-key-not-removed";
+type AccountAction = "first-duo-refused" | "timekeeper-name-not-saved" | "duo-not-opened" | "duo-key-removed" | "duo-key-not-removed";
 type Notice = "sample" | "read-only-failed-read" | "environment-loading" | "restart-required" | "opened-for-check" | "setting-unavailable";
 
 interface Scene {
@@ -111,9 +111,9 @@ const SAVE = {
   idle: scene("A setting with nothing changed", { play: loaded }),
   saving: scene("A save sent, no answer yet", { server: { save: "never" }, play: chooseWindow, story: { ready: WINDOW } }),
   applied: saveStory("A save that lands", { save: "applied" }, 'text=/Saved /'),
-  refused: saveStory("A save the server refused", { save: "rejected" }, 'text=/Settings weren.t saved/'),
-  conflict: saveStory("A save over settings that changed elsewhere", { save: "conflict" }, 'text=/Settings weren.t saved/'),
-  unconfirmed: saveStory("A save whose answer was lost", { save: "lost" }, 'text=/Settings weren.t saved/'),
+  refused: saveStory("A save the server refused", { save: "rejected" }, 'text=/Settings not saved/'),
+  conflict: saveStory("A save over settings that changed elsewhere", { save: "conflict" }, 'text=/Settings not saved/'),
+  unconfirmed: saveStory("A save whose answer was lost", { save: "lost" }, 'text=/Could not confirm the save/'),
 } satisfies Record<SettingsSaveState["state"], Story>;
 
 type SaveCombo = "replayed" | "restart-required";
@@ -217,11 +217,14 @@ const DIALOG = {
     story: { ready: 'role=dialog[name="Edit Next run shortcut"]' } }),
   "edit-shortcut-refused": scene("A shortcut the page refused", { section: "keyboard",
     play: then(click("Edit Next run shortcut"), async page => { await page.getByLabel("Next run shortcut 1", { exact: true }).press("r"); }, click("Save")),
-    story: { ready: 'text="This shortcut is already assigned to another action."' } }),
+    story: { ready: 'text="Shortcut already assigned"' } }),
 } satisfies Record<DialogName, Story>;
 
 const ACTION = {
-  "timekeeper-name-not-saved": onAccount("A name change whose answer was lost", then(click("Edit timekeeper name"), type("Timekeeper name", "Jordan Q Lee"), click("Save")), 'text="Timekeeper name not saved"', { host: { account: { details: { state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" } } } }),
+  "timekeeper-name-not-saved": onAccount("A name change whose answer was lost", then(click("Edit timekeeper name"), type("Timekeeper name", "Jordan Q Lee"), click("Save")),
+    'text="Could not confirm the save"', { host: { account: { details: { state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" } } } }),
+  "first-duo-refused": onAccount("First Duo setup refused", click("Set up Duo"), 'text="Setup is busy"',
+    { server: { credentials: "saved" }, host: { account: { firstDuo: true, duo: "Setup is busy. Try later." } } }),
   "duo-not-opened": onAccount("Duo setup could not be opened", click("Set up again"), 'text=/Could not open Duo setup/', { host: { account: { duo: "Could not open Duo setup" } } }),
   "duo-key-removed": onAccount("A security key removed", then(click("Remove Work security key"), click("Remove")), 'text="Security key removed"'),
   "duo-key-not-removed": onAccount("A security key removal that was refused", then(click("Remove Work security key"), click("Remove")), 'text="Security key not removed"', { host: { account: { duoChange: { state: "refused", code: "DUO_CREDENTIAL_UNAVAILABLE" } } } }),

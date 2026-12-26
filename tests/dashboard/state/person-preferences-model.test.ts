@@ -111,7 +111,7 @@ it("cannot publish an in-flight A save into B and settles an unknown outcome by 
   assert.equal(await again.owner.change({ "preferences.animations": { set: false } }), false);
   assert.equal(again.owner.snapshot().state, "ready", "the served value settles it; the control is enabled again");
   assert.equal(again.owner.snapshot().value.animations, NEUTRAL_PERSON_PREFERENCES.animations, "the previous value is back");
-  assert.equal(again.owner.snapshot().problem, "Settings weren't saved. The previous value is back.");
+  assert.equal(again.owner.snapshot().problem, "Settings not saved");
   assert.equal(w.writes(), 1); assert.equal(unknown.writes(), 1, "a lost reply is read back, never resent");
   unknown.write(undefined); await again.owner.change({ "preferences.animations": { set: false } });
   assert.equal(unknown.writes(), 2, "the read-back freed the lock: the next change reaches Relay"); again.close();
@@ -143,6 +143,26 @@ it("stores the send shortcut per person and serves it back after a renderer rest
   assert.equal(restarted.owner.snapshot().value.sendShortcut, "mod-enter"); restarted.close();
 });
 
+it("keeps the newer window document when an earlier preference readback finishes", async () => {
+  const w = world();
+  const a = w.select("A");
+  await ready(a.owner);
+  const reply = Promise.withResolvers<ReturnType<typeof fixtureSettingsDocument>>();
+  const started = Promise.withResolvers<void>();
+  w.read(() => {
+    started.resolve();
+    return reply.promise;
+  });
+  const saving = a.owner.change({ "preferences.animations": { set: false } });
+  await started.promise;
+  a.editor.accept(fixtureSettingsDocument({ preferences: { animations: true } }, 3));
+  reply.resolve(fixtureSettingsDocument({ preferences: { animations: false } }, 2));
+  await saving;
+  assert.equal(a.owner.snapshot().value.animations, true);
+  assert.equal(a.editor.snapshot().value?.revision, 3);
+  a.close();
+});
+
 it("ends a save unresolved at once when the stream stops while it waits for its row", async () => {
   const w = world(); const a = w.select("A", true); await ready(a.owner);
   const saving = a.owner.change({ "preferences.animations": { set: false } });
@@ -153,7 +173,7 @@ it("ends a save unresolved at once when the stream stops while it waits for its 
   assert.equal(await saving, false);
   assert.equal(a.owner.snapshot().state, "ready");
   assert.equal(a.owner.snapshot().value.animations, NEUTRAL_PERSON_PREFERENCES.animations);
-  assert.equal(a.owner.snapshot().problem, "Settings weren't saved. The previous value is back.");
+  assert.equal(a.owner.snapshot().problem, "Could not confirm the save");
   assert.equal(a.unresolved(), false, "the next change is not locked out"); a.close();
 });
 it("frees the lock of a save whose stream was replaced, even after its connection closed", async () => {

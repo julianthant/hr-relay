@@ -134,7 +134,7 @@ it.each(['Cancel', 'Escape'])('drops the changes on %s and returns to the pencil
   } finally { done(); }
 });
 
-it('keeps Save on and focused while a save has no answer yet', async () => {
+it('locks the submitted shortcut and keeps focus while a save has no answer yet', async () => {
   const port = createPersonPreferences('preview');
   const { host, done } = await mountKeyboard([], { ...port, change: async patch => {
     await port.change(patch);
@@ -146,7 +146,11 @@ it('keeps Save on and focused while a save has no answer yet', async () => {
     dialogButton('Save').focus();
     await click(dialogButton('Save'));
     expect(port.snapshot().value.shortcuts.bindings.next).toEqual(['x', 'ArrowDown']);
-    expect(dialogButton('Save').disabled).toBe(false);
+    expect(dialogButton('Save').disabled).toBe(true);
+    expect(byLabel(document.body, 'Remove Next run shortcut 2').disabled).toBe(true);
+    await press(keyFields()[1], { key: 'y' });
+    expect(keyFields().map(field => field.value)).toEqual(['x', '↓']);
+    expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('Shortcut changed');
     expect(document.activeElement).toBe(dialogButton('Save'));
   } finally { done(); }
 });
@@ -167,11 +171,11 @@ it.each(['Cancel', 'Escape'])('leaves no refusal on the page after %s', async wa
     await click(byLabel(host, 'Edit Search shortcut'));
     await press(keyFields()[0], { key: 'r' });
     await click(dialogButton('Save'));
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('This shortcut is already assigned to another action.');
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Shortcut already assigned');
     if (way === 'Cancel') await click(dialogButton('Cancel'));
     else await press(keyFields()[0], { key: 'Escape' });
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(host.textContent).not.toContain('This shortcut is already assigned to another action.');
+    expect(host.textContent).not.toContain('Shortcut already assigned');
   } finally { done(); }
 });
 
@@ -226,7 +230,7 @@ it('shows a duplicate shortcut as one plain sentence', async () => {
     await act(async () => { keys.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true, cancelable: true })); });
     await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === 'Save')!.click());
     const text = document.querySelector('[role="dialog"]')?.textContent ?? '';
-    expect(text).toContain('This shortcut is already assigned to another action.');
+    expect(text).toContain('Shortcut already assigned');
     expect(text).not.toContain('{');
   } finally { done(); }
 });

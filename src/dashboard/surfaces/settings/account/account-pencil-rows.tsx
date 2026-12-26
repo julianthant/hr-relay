@@ -10,15 +10,15 @@ export function PencilRow<P extends object>({ label, description, shown, pencilL
   label: string; description?: string; shown: string; pencilLabel: string; title: string;
   Form: ComponentType<P & Close>; formProps: P;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<object>();
   const readOnly = useContext(DashboardAccessContext) !== "installed";
-  if (readOnly && open) setOpen(false);
+  if (readOnly && open) setOpen(undefined);
   const pencil = useRef<HTMLButtonElement>(null);
-  const close = (): void => setOpen(false);
+  const close = (): void => setOpen(current => current === open ? undefined : current);
   return <>
     <ResultRow label={label} description={description} value={<span className="inline-flex max-w-full items-center justify-end gap-3">
       <Tooltip content={shown} whenCut variant="wrap"><span className="min-w-0 truncate">{shown}</span></Tooltip>
-      <IconButton ref={pencil} type="button" label={pencilLabel} variant="ghost" size="sm" disabled={readOnly} icon={<Pencil aria-hidden className={dsIcon.sm} />} onClick={() => setOpen(true)} />
+      <IconButton ref={pencil} type="button" label={pencilLabel} variant="ghost" size="sm" disabled={readOnly} icon={<Pencil aria-hidden className={dsIcon.sm} />} onClick={() => setOpen({})} />
     </span>} />
     {open && !readOnly && <Dialog open onOpenChange={next => { if (!next) close(); }}>
       <DialogContent size="sm" className="settings-edit-dialog" title={title} onCloseAutoFocus={event => {

@@ -82,6 +82,7 @@ export async function sendKeyChange(change: PendingKey, revision: number, deps: 
 }
 
 export function useDuoKeyList(port: DuoKeysPort | undefined) {
+  const queued = useRef<Promise<number>>(Promise.resolve(0));
   const [list, setList] = useState<KeyList>();
   const [readAttempt, retry] = useState(0);
   const [unclearKeys, setUnclearKeys] = useState<ReadonlySet<string>>(new Set());
@@ -106,5 +107,5 @@ export function useDuoKeyList(port: DuoKeysPort | undefined) {
     setList(undefined);
     retry(value => value + 1);
   };
-  return { list, setList, currentOwner, refresh, unclear: unclearKeys.size > 0, setUnclear };
+  return { queued, list, setList, currentOwner, refresh, unclear: unclearKeys.size > 0, setUnclear };
 }

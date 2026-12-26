@@ -53,18 +53,26 @@ export function AccountSettings({ page, saveProblem, ucpath, credentialsNotice, 
   const revealed = useContext(FirstScreenRevealedContext);
   const { target } = useContext(SettingsSearchTargetContext);
   const [saved, setSaved] = useState<{ readonly base: string; readonly values: AccountValues } | undefined>();
+  const latest = useRef(new Map<string, object>());
   const base = JSON.stringify(page.values);
   const values = saved?.base === base ? saved.values : page.values;
   const save = async (request: ProfileDetailsChangeRequest, title: string): Promise<string | undefined> => {
+    latest.current.set(title, request);
     saveProblem.clear();
     let result: ProfileDetailsChangeResult;
     try { result = await page.details(request); } catch { result = { state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" }; }
-    if (result.state === "changed") { setSaved({ base, values: { ...values, ...result.account } }); return undefined; }
+    if (latest.current.get(title) !== request) return;
+    const field = request.timekeeperName === undefined ? "timekeeperInitials" : "timekeeper";
+    const apply = (account: AccountValues) => setSaved(current => ({ base, values: {
+      ...(current?.base === base ? current.values : values), [field]: account[field],
+    } }));
+    if (result.state === "changed") return apply(result.account);
     if (result.code !== "PROFILE_DETAILS_CHANGE_UNKNOWN") return operatorFailureSentence(result.code);
     const read = page.readAccount;
     const served = read === undefined ? undefined : await readBack(read, account => showsChange(request, account));
-    if (showsChange(request, served)) { setSaved({ base, values: { ...values, ...served } }); return undefined; }
-    saveProblem.report({ key: `account-details-${title}`, tone: "danger", title: `${title} not saved` });
+    if (latest.current.get(title) !== request) return;
+    if (showsChange(request, served)) return apply(served);
+    saveProblem.report({ key: `account-details-${title}`, tone: "danger", title: served ? `${title} not saved` : "Could not confirm the save" });
     return undefined;
   };
   const details = (label: string, value: string | undefined, request: (next: string) => ProfileDetailsChangeRequest, settingsPath?: string) => {
@@ -117,7 +125,7 @@ function FirstDuoSetup({ ready, begin }: { ready: boolean; begin: NonNullable<Ac
     finally { setOpening(false); }
   };
   return <span className="inline-flex items-center justify-end gap-3">
-    {failure ? <span role="alert"><span tabIndex={-1} ref={focusDuoFailure}>{failure}</span></span> : <span>Not set up</span>}
+    {failure ? <span role="alert"><span tabIndex={-1} ref={focusDuoFailure}>{toastSentence(failure, "Could not open Duo setup")}</span></span> : <span>Not set up</span>}
     <Button variant="ghost" size="sm" disabled={!ready || opening} onClick={event => void start(event.currentTarget)}>{opening ? "Opening…" : "Set up Duo"}</Button>
   </span>;
 }
@@ -149,11 +157,12 @@ function DuoKeyRow({ securityKey, onSelect, disabled }: { securityKey: SecurityK
     </span>} />;
 }
 
-function setupOpener(onSetup: AccountPage["onDuoSetup"], toast: ReturnType<typeof useToasts>["toast"], present: () => boolean): (() => void) | undefined {
+function setupOpener(onSetup: AccountPage["onDuoSetup"], report: (message?: string) => void, present: () => boolean): (() => void) | undefined {
   if (onSetup === undefined) return undefined;
   return () => {
     if (!present()) return;
-    void onSetup(present).then(failure => { if (present() && failure !== undefined) toast({ tone: "danger", title: toastSentence(failure, "Could not open Duo setup") }); });
+    report();
+    void onSetup(present).then(failure => { if (present() && failure !== undefined) report(toastSentence(failure, "Could not open Duo setup")); });
   };
 }
 
@@ -162,7 +171,7 @@ function UnclearDuoChange({ shown }: { shown: boolean }) {
 }
 
 function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: AccountPage["onDuoSetup"] }) {
-  const { list, setList, currentOwner, refresh, unclear, setUnclear } = useDuoKeyList(port);
+  const { queued, list, setList, currentOwner, refresh, unclear, setUnclear } = useDuoKeyList(port);
   const [selected, select] = useState<KeyDialog>();
   const readOnly = useContext(DashboardAccessContext) !== "installed";
   const row = useRef<HTMLDivElement>(null);
@@ -170,7 +179,6 @@ function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: Acco
   const setup = useRef<HTMLButtonElement>(null);
   const { toast } = useToasts();
   const [pending, setPending] = useState<readonly PendingKey[]>([]);
-  const queued = useRef<Promise<number>>(Promise.resolve(0));
   const state = list?.owner === port ? list : undefined;
   const snapshot = state?.state === "ready" ? state.snapshot : undefined;
   const dialog = !readOnly && selected?.owner === port ? selected : undefined;
@@ -182,10 +190,12 @@ function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: Acco
     queued.current = before.then(revision => present() ? sendKeyChange(next, revision, { currentOwner, setList, refresh, setUnclear, toast }) : revision)
       .finally(() => setPending(current => current.filter(item => item !== next)));
   };
-  const openSetup = setupOpener(onSetup, toast, present);
+  const [failure, report] = useState<string>();
+  const openSetup = setupOpener(onSetup, report, present);
   const failedRead = state?.state === "failed";
   return <>
     <UnclearDuoChange shown={unclear} />
+    {failure && <FailureNotice form="row" sentence={failure} />}
     <div ref={row} data-settings-path={DUO_SECURITY_TARGET} tabIndex={-1}><ResultRow label="Duo" value={<DuoRowValue loaded={snapshot !== undefined} unavailable={failedRead || port === undefined}
       failedRead={failedRead} ready={keys.length > 0} setupRef={setup} onSetup={openSetup} onRetry={refresh} disabled={readOnly} />} /></div>
     {port !== undefined && keys.map(key => <DuoKeyRow key={key.id} securityKey={key} disabled={readOnly} onSelect={(kind, trigger) => select({ owner: port, kind, key, trigger })} />)}

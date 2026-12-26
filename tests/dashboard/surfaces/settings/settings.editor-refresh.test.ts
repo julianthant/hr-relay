@@ -254,7 +254,7 @@ it.each([
 it.each(["empty", "saved"] as const)("uses fresh credential facts for first Duo after a failed read with %s fields", async credentials => {
   const story = settingsStoryServer({ credentials });
   const retry = Promise.withResolvers<Response>();
-  const begin = vi.fn(async () => undefined);
+  const begin = vi.fn(async () => "Setup is busy. Try later.");
   let reads = 0;
   const client = createDashboardClient({ baseUrl: "http://relay.story.test", fetchImpl: async (url) => {
     assert.equal(new URL(url).pathname, "/api/v1/settings/editable");
@@ -280,6 +280,9 @@ it.each(["empty", "saved"] as const)("uses fresh credential facts for first Duo 
   await act(async () => retry.resolve(fresh));
   assert.equal(setup()?.disabled, credentials === "empty");
   assert.equal(missing.test(duo()?.textContent ?? ""), credentials === "empty");
+  await act(async () => setup()?.click());
+  assert.equal(begin.mock.calls.length, credentials === "saved" ? 1 : 0);
+  assert.equal(duo()?.querySelector('[role="alert"]')?.textContent, credentials === "saved" ? "Setup is busy" : undefined);
 });
 
 it("withdraws the missing-fields instruction while refreshing and after an unavailable protected read", async () => {

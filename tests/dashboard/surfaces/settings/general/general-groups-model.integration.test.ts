@@ -75,7 +75,7 @@ describe("Settings > General groups", () => {
     await settingsAction(() => saved?.click());
     assert.equal(leafValue(h.authority, path), false);
   });
-  it("saves the edited date against the revision returned by Full access", async () => {
+  it.each(["date", "Full access"])("saves both changes against successive revisions with %s first", async first => {
     const h = await setup(true);
     const pending = Promise.withResolvers<void>();
     const path = "annualDates.FY2027.jobEndDate";
@@ -85,10 +85,13 @@ describe("Settings > General groups", () => {
       await pending.promise;
       return h.authority.execute(request);
     };
-    await settingsAction(() => toggle.click());
-    await settingsAction(() => h.controller().update(path, "6/29/2027", true));
+    const date = () => h.controller().update(path, "6/29/2027", true);
+    const access = () => toggle.click();
+    await settingsAction(first === "date" ? date : access);
+    await settingsAction(first === "date" ? access : date);
     assert.equal(h.commands.length, 1);
     await settingsAction(() => pending.resolve());
+    assert.equal(h.commands.length, 2);
     assert.equal(leafValue(h.authority, path), "6/29/2027");
     assert.equal(leafValue(h.authority, "preferences.assistantFullAccess"), true);
     assert.deepEqual(h.problems, []);
