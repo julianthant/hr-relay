@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, linkSync, lstatSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { rename, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +16,7 @@ import { update } from "../../../support/helpers/database-foundation/fixtures.js
 
 vi.mock("node:fs", async original => {
   const fs = await original<typeof import("node:fs")>();
-  return { ...fs, renameSync: vi.fn(fs.renameSync), mkdtempSync: vi.fn(fs.mkdtempSync) };
+  return { ...fs, rmdirSync: vi.fn(fs.rmdirSync), renameSync: vi.fn(fs.renameSync), mkdtempSync: vi.fn(fs.mkdtempSync) };
 });
 vi.mock("node:fs/promises", async original => {
   const fs = await original<typeof import("node:fs/promises")>();
@@ -25,13 +25,14 @@ vi.mock("node:fs/promises", async original => {
 
 afterEach(() => { vi.resetAllMocks(); });
 
-async function fixture() {
+async function fixture(twoStages = false) {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "crm-claim-")), directory = join(root, "documents");
   const admission = RuntimeAdmission.issue.syntheticRoots(root, join(root, "artifacts"));
   const artifacts = createContentAddressedArtifactWriter({ admission });
   await artifacts.ready;
   const artifact = await artifacts.put(Buffer.from("archive"), { mediaType: "application/zip" });
-  const value = await fixtureArtifactCollection(artifacts, [{ relativePath: "archive.zip", artifact }]);
+  const names = twoStages ? ["archive.zip", "second.zip"] : ["archive.zip"];
+  const value = await fixtureArtifactCollection(artifacts, names.map(relativePath => ({ relativePath, artifact })));
   const base = update();
   const row = { ...base, projectionId: "crm-run-archives", sinkId: `documents-file-${base.sourceRunId}`, payload: { ...base.payload, value } };
   const sink = createNamedFileOutputSink({ artifacts, documentsDirectory: () => directory });
@@ -132,22 +133,46 @@ it("blocks another CRM claimant while the public lock name is vacant", async () 
   } finally { f.close(); }
 });
 
+function failingProjector(f: Awaited<ReturnType<typeof fixture>>, assertAvailable: () => never, writerLockPath = f.sink.writerLockPath) {
+  const unexpected = (): never => { throw new Error("unexpected authority mutation"); };
+  return createArtifactSinkProjector({
+    authority: {
+      artifactOutbox: { get: () => f.row, listPending: () => [f.row], markProjected: unexpected },
+      artifactSinkHeads: { get: () => undefined, record: unexpected },
+      generatedArtifacts: { get: unexpected, publication: {
+        assertAvailable, assertPrepared: unexpected, prepare: unexpected, fail: unexpected,
+      } },
+    },
+    withAuthorityTransaction: unexpected, clock: manualClock(new Date(f.row.createdAt)),
+    lockDir: join(f.root, "locks"), sinks: { "documents-file": { ...f.sink, writerLockPath } },
+  });
+}
+
+it("refuses a CRM writer that selected its path before a live claim appeared", async () => {
+  const f = await fixture();
+  try {
+    let admitted = false;
+    const projector = failingProjector(f, () => {
+      admitted = true;
+      throw new Error("writer admitted");
+    }, async row => {
+      const path = await f.sink.writerLockPath(row);
+      mkdtempSync(`${path}.claim-${String(process.pid)}-`);
+      return path;
+    });
+    await assert.rejects(projector.projectOutbox([f.row.outboxId]), /lock-claim-busy/u);
+    assert.equal(admitted, false);
+    assert.equal(existsSync(f.lock), false);
+    assert.equal(existsSync(f.stage), false);
+  } finally { f.close(); }
+});
+
 it("retains a substituted CRM lock and both failures when the projector releases its writer", async () => {
   const f = await fixture();
   try {
     const primary = new Error("projection interrupted");
-    const unexpected = (): never => { throw new Error("unexpected authority mutation"); };
-    const projector = createArtifactSinkProjector({
-      authority: {
-        artifactOutbox: { get: () => f.row, listPending: () => [f.row], markProjected: unexpected },
-        artifactSinkHeads: { get: () => undefined, record: unexpected },
-        generatedArtifacts: { get: unexpected, publication: {
-          assertAvailable() { throw primary; }, assertPrepared: unexpected, prepare: unexpected, fail: unexpected,
-        } },
-      },
-      withAuthorityTransaction: unexpected, clock: manualClock(new Date(f.row.createdAt)),
-      lockDir: join(f.root, "locks"), sinks: { "documents-file": f.sink },
-    });
+    const projector = failingProjector(f, () => { throw primary; });
+    mkdtempSync(`${f.lock}.claim-2147483647-`);
     const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
     vi.mocked(renameSync).mockImplementationOnce((source, claimed) => {
       assert.equal(source, f.lock);
@@ -189,5 +214,86 @@ it.each(["rename", "verification"] as const)("retains the named stage %s error w
     });
     assert.equal(existsSync(join(f.directory, "archive.zip")), true);
     if (point === "verification") assert.equal(readFileSync(f.stage, "utf8"), "replacement");
+  } finally { f.close(); }
+});
+
+it("stops dead writer cleanup on a rewritten lock and retains the earlier stage failure", async () => {
+  const f = await fixture(true);
+  try {
+    const second = join(f.directory, `.relay-${f.row.outboxId}-1.tmp`);
+    writeFileSync(second, "second", { mode: 0o600 });
+    const { dev, ino } = lstatSync(second, { bigint: true });
+    const record = f.dead() + `${String(dev)}:${String(ino)}\n`;
+    writeFileSync(f.lock, record);
+    const failure = new Error("stage rename failed");
+    vi.mocked(renameSync).mockImplementationOnce(() => {
+      writeFileSync(f.lock, "next writer");
+      throw failure;
+    });
+    assert.throws(f.reclaim, error => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.errors[0], failure);
+      assert.match(String(error.errors[1]), /lock-owner-changed/u);
+      return true;
+    });
+    assert.equal(readFileSync(f.lock, "utf8"), "next writer");
+    assert.equal(readFileSync(second, "utf8"), "second");
+  } finally { f.close(); }
+});
+
+it("retains a rewritten CRM owner record at normal release", async () => {
+  const f = await fixture();
+  try {
+    const primary = new Error("projection interrupted");
+    const projector = failingProjector(f, () => {
+      writeFileSync(f.lock, "next writer");
+      throw primary;
+    });
+    await assert.rejects(projector.projectOutbox([f.row.outboxId]), error => {
+      assert.ok(error instanceof AggregateError && hasUnprovedSourceClosure(error));
+      assert.equal(error.errors[0], primary);
+      assert.match(String(error.errors[1]), /lock-custody-changed/u);
+      return true;
+    });
+    assert.equal(readFileSync(f.lock, "utf8"), "next writer");
+  } finally { f.close(); }
+});
+
+it("keeps the stage and directory errors when dead writer claim cleanup fails", async () => {
+  const f = await fixture();
+  try {
+    const record = f.dead(), primary = new Error("rename failed"), cleanup = new Error("directory removal failed");
+    vi.mocked(renameSync).mockImplementationOnce(() => { throw primary; });
+    vi.mocked(rmdirSync).mockImplementationOnce(() => { throw cleanup; });
+    assert.throws(f.reclaim, error => {
+      assert.ok(error instanceof AggregateError);
+      const failure: unknown = error.errors[0];
+      assert.ok(failure instanceof AggregateError);
+      assert.deepEqual(failure.errors, [primary, cleanup]);
+      assert.equal(failure.cause, primary);
+      return true;
+    });
+    assert.equal(readFileSync(f.stage, "utf8"), "owned");
+    assert.equal(readFileSync(f.lock, "utf8"), record);
+  } finally { f.close(); }
+});
+
+it("stops named stage cleanup after a fatal lock check even if the next check would pass", async () => {
+  const f = await fixture(true);
+  try {
+    const primary = new Error("prepare failed"), lost = new Error("lock lost");
+    let checks = 0, cleaning = false;
+    await assert.rejects(f.sink.project({
+      row: f.row, lockPath: f.lock, head: undefined, previousArtifact: undefined,
+      prepare() { cleaning = true; throw primary; }, assertPrepared() {},
+      async assertCurrent() { if (cleaning && ++checks === 1) throw lost; },
+    }), error => {
+      assert.ok(error instanceof AggregateError);
+      assert.deepEqual(error.errors, [primary, lost]);
+      return true;
+    });
+    assert.equal(checks, 1);
+    assert.equal(readFileSync(f.stage, "utf8"), "archive");
+    assert.equal(readFileSync(join(f.directory, `.relay-${f.row.outboxId}-1.tmp`), "utf8"), "archive");
   } finally { f.close(); }
 });
