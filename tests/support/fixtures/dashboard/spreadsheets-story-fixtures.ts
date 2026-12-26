@@ -23,7 +23,7 @@ export interface SheetsStoryServerOptions {
   readonly action?: SheetsAction;
   readonly sync?: "fail";
   readonly save?: SheetsSave;
-  readonly add?: "refused";
+  readonly add?: "refused" | "lost" | "duplicate";
   readonly beforeRequest?: (url: URL, init?: RequestInit) => void;
 }
 
@@ -191,6 +191,8 @@ function addWorkbook(state: SheetsState, pathname: string, body: unknown) {
   const { options, libraries, addLibrary, saved } = state;
   if (pathname === "/api/v1/workbooks/import") {
     const request = WorkbookLibraryImportRequestSchema.parse(body);
+    if (options.add === "lost") throw new TypeError("Failed to fetch");
+    if (options.add === "duplicate") return refusal("WORKBOOK_NAME_EXISTS", "The name is in use.");
     if ('workbook' in request) {
       if (options.add === "refused") return refusal("WORKBOOK_INVALID", "The library refused the spreadsheet.");
       const id = request.importId === undefined ? undefined : workbookLocalImportLibraryId(request.importId);

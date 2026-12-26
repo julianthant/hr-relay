@@ -104,8 +104,8 @@ it('shows each served sync state under the SharePoint link and offers Retry sync
     await act(async () => { await new Promise(done => setTimeout(done, 700)); });
     return document.body.querySelector('[role="tooltip"]')?.textContent ?? '';
   };
-  assert.match(await why('Bad.xlsx'), /^The saved workbook changed\. Load its current version before saving\. \(Nov 2/u);
-  assert.match(await why('Odd.xlsx'), /^Sync did not finish\. Start Sync again\. \(Nov 2/u);
+  assert.match(await why('Bad.xlsx'), /^Workbook changed, sync again \(Nov 2/u);
+  assert.match(await why('Odd.xlsx'), /^Could not sync the spreadsheet \(Nov 2/u);
   assert.doesNotMatch(host.textContent ?? '', /WORKBOOK_/u);
   assert.equal(status('New.xlsx'), 'Not synced yet');
   assert.equal(status('Local.xlsx'), undefined);
@@ -229,7 +229,7 @@ it('says an uncertain change is not confirmed, not that it failed', async () => 
   assert.deepEqual(wiring.adapter.changeLibrary?.mock.calls.map(call => call[1] as unknown), [{ kind: 'remove' }]);
   assert.deepEqual(wiring.adapter.settleLibrary?.mock.calls, [['keys']]);
   const text = document.body.textContent ?? '';
-  assert.match(text, /is not confirmed yet/u);
+  assert.match(text, /Save not confirmed/u);
   assert.doesNotMatch(text, /Could not save the change/u);
 });
 
@@ -542,7 +542,7 @@ it('shows only the failure after a failed post-write refresh, keeps an open rena
   await act(async () => { pending.reject(new DashboardClientError({ kind: 'http', status: 503, message: 'synthetic catalog failure' })); });
   await vi.waitFor(() => {
     assert.match(host.textContent ?? '', /Could not load spreadsheets/u);
-    assert.match(document.body.textContent ?? '', /is not confirmed yet/u);
+    assert.match(document.body.textContent ?? '', /Save not confirmed/u);
     assert.equal(status.mock.calls.length, 1);
   });
   assert.equal(search() === null, true);

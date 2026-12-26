@@ -10,8 +10,7 @@ import type { SpreadsheetDraft } from '../../../state/spreadsheet-draft.js';
 import { MappingGrid } from './sheets-v2-grid.js';
 import { sameHeaderWorksheets, spreadsheetHeaderDiagnostics } from '../../../../rules/spreadsheets/column-mapping.js';
 import { cellText } from '../../../../rules/spreadsheets/cell-text.js';
-import { stamp, type Field, type Sheet } from './sheets-v2-model.js';
-import { SYNC_FAILED } from './sheets-v2-sentences.js';
+import { stamp, syncFailureWhy, type Field, type Sheet } from './sheets-v2-model.js';
 import { datasetOf, mappingOf, matchedCount, type Mapping } from './sheets-v2-dataset-model.js';
 import { TOOLBAR_ROW, TOOLBAR_SEARCH, TOOLBAR_TRACKS } from './sheets-v2-menu.js';
 import { PinButton, SheetChips, SheetMenu, V2Button, type MenuAction } from './sheets-v2-ui.js';
@@ -122,8 +121,8 @@ export function WorkbookGrid({ document, fields, onMap, onCopy, readOnly, repair
 export function SheetDetailGrid({ sheet, draft, ...grid }: { sheet: Sheet; draft: SpreadsheetDraft } & Omit<Parameters<typeof WorkbookGrid>[0], 'document' | 'draft'>) {
   const { toast } = useToasts();
   const readOnlyDashboard = useDashboardReadOnlyReason() !== undefined;
-  const failed = sheet.sync?.lastResult === 'failed';
-  useEffect(() => { if (failed) toast({ tone: 'danger', key: `sheets-sync-${sheet.id}`, title: SYNC_FAILED }); }, [failed, sheet.sync?.lastFinishedAt, sheet.id, toast]);
+  const failed = syncFailureWhy(sheet);
+  useEffect(() => { if (failed) toast({ tone: 'danger', key: `sheets-sync-${sheet.id}`, title: failed }); }, [failed, sheet.sync?.lastFinishedAt, sheet.id, toast]);
   return <WorkbookGrid {...grid} document={draft.document} draft={draft} previewOnly={readOnlyDashboard || uneditableReason(draft.document) !== undefined} />;
 }
 

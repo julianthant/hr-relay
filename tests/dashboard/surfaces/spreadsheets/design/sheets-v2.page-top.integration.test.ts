@@ -264,7 +264,7 @@ it('shows an unconfirmed Add in place of the employee ID count, because the oper
   await pickFile();
   await vi.waitFor(() => assert.ok(titleLine('status')));
   await click(button('Add to library', host));
-  await vi.waitFor(() => assert.equal(titleLine('alert'), 'Not confirmed yet, choose Add to library to check New hires'));
+  await vi.waitFor(() => assert.equal(titleLine('alert'), 'Choose Add to library to check the save'));
   assert.equal(titleLine('status'), undefined);
   assert.ok(gridUnderTitle());
 });
@@ -272,9 +272,9 @@ it('shows an unconfirmed Add in place of the employee ID count, because the oper
 const refusedImport = (code: ErrorCatalogCode) => new DashboardClientError({ kind: 'http', code, status: 422, message: ERROR_CATALOG[code].text });
 
 it.each([
-  ['may already be added when the answer is lost', new TypeError('Failed to fetch'), 'Roster 2 may already be added; check the list first'],
-  ['has no direct link', refusedImport('SHAREPOINT_LINK_UNSUPPORTED'), 'Use a direct workbook file link from the SharePoint site'],
-  ['is too large', refusedImport('SHAREPOINT_DOWNLOAD_TOO_LARGE'), 'The SharePoint workbook is over the 20 MiB download limit'],
+  ['may already be added when the answer is lost', new TypeError('Failed to fetch'), 'Check the list before adding again'],
+  ['has no direct link', refusedImport('SHAREPOINT_LINK_UNSUPPORTED'), 'Choose a direct workbook link'],
+  ['is too large', refusedImport('SHAREPOINT_DOWNLOAD_TOO_LARGE'), 'The workbook is too large'],
 ])('keeps the SharePoint dialog open without a toast and says there that the spreadsheet %s', async (_case, failure, sentence) => {
   const { client } = sheetsStoryServer();
   await renderLibrary({ ...client, workbookImport: async () => { throw failure; } }, 'installed');
@@ -284,7 +284,12 @@ it.each([
   await type(document.body.querySelector('input[aria-label="Workbook link"]'), 'https://example.test/roster.xlsx');
   await type(document.body.querySelector('[role="dialog"] input[aria-label="Name"]'), 'Roster 2');
   await click(button('Add', dialog() ?? undefined));
-  await vi.waitFor(() => assert.match(dialog()?.textContent ?? '', new RegExp(sentence, 'u')));
+  await vi.waitFor(() => assert.equal(dialog()?.querySelector('[data-notice]')?.textContent, sentence));
+  if (failure instanceof TypeError) {
+    assert.ok(!button('Add', dialog() ?? undefined));
+    await click(button('Check list', dialog() ?? undefined));
+    await vi.waitFor(() => assert.ok(!dialog()));
+  }
   assert.deepEqual(toasts(), []);
 });
 
@@ -295,8 +300,9 @@ it('keeps an unconfirmed library change on the page until a read settles it', as
   await renderLibrary(served, 'installed');
   await vi.waitFor(() => assert.ok(host.querySelector('button[aria-label="Pin Hiring tracker.xlsx"]')));
   await click(host.querySelector<HTMLElement>('button[aria-label="Pin Hiring tracker.xlsx"]'));
-  const row = () => [...host.querySelectorAll('[data-notice]')].find(notice => notice.textContent?.includes('Change to Hiring tracker.xlsx is not confirmed yet'));
-  await vi.waitFor(() => assert.ok(row()));
+  const row = () => host.querySelector('li[aria-label="Hiring tracker.xlsx"] [data-notice]');
+  await vi.waitFor(() => assert.equal(row()?.textContent, 'Save not confirmed'));
+  assert.deepEqual(toasts(), []);
   const reads = status.mock.calls.length;
   await click(row()?.querySelector<HTMLElement>('button[aria-label="Retry"]'));
   await vi.waitFor(() => assert.equal(status.mock.calls.length, reads + 1));
@@ -306,7 +312,7 @@ it('keeps an unconfirmed library change on the page until a read settles it', as
   await vi.waitFor(() => assert.ok(row(), 'the row is back when the operator returns to Spreadsheets'));
   status.mockImplementation(async () => ({ state: 'retired', code: 'WORKBOOK_ACTION_RETIRED', message: ERROR_CATALOG.WORKBOOK_ACTION_RETIRED.text }));
   await click(row()?.querySelector<HTMLElement>('button[aria-label="Retry"]'));
-  await vi.waitFor(() => assert.equal(row() === undefined, true));
+  await vi.waitFor(() => assert.ok(row() === null));
   assert.deepEqual(toasts(), ['The change was not saved, make it again']);
 });
 
@@ -342,6 +348,6 @@ it('reports an import refusal without the workbook name', async () => {
   await pickFile();
   await vi.waitFor(() => assert.ok(gridUnderTitle()));
   await click(button('Add to library', host));
-  await vi.waitFor(() => assert.deepEqual(toasts(), ['Could not import the spreadsheet']));
+  await vi.waitFor(() => assert.deepEqual(toasts(), ['That name is already in use']));
   assert.equal(draftName()?.value, 'New hires');
 });

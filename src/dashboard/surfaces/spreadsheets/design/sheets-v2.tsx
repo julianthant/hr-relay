@@ -1,6 +1,6 @@
-import { Search, TriangleAlert } from 'lucide-react';
+import { RotateCcw, Search, TriangleAlert } from 'lucide-react';
 import type { ComponentProps, RefObject } from 'react';
-import { Button, ConfirmDialog, EmptyState, FailureNotice, PageHeading, PageTop, SearchInput } from '../../../ds/ui.js';
+import { Button, ConfirmDialog, EmptyState, FailureNotice, IconButton, PageHeading, PageTop, SearchInput } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
 import type { SpreadsheetDraft } from '../../../state/spreadsheet-draft.js';
 import { TagFilter } from './sheets-v2-tagfilter.js';
@@ -40,11 +40,6 @@ function columnSavePresentation(draft: SpreadsheetDraft | undefined, readOnly: b
   return { readOnly: true, notice: <ColumnNotice sentence={discard ? 'Newer version available' : unsettled} action={readOnly ? undefined : action} /> };
 }
 
-function UnconfirmedChanges({ sheets, readOnly, onRecheck }: { sheets: readonly Sheet[]; readOnly: boolean; onRecheck: (id: string) => void }) {
-  return sheets.map(sheet => <FailureNotice key={sheet.id} form="row" className="mb-3" sentence={`Change to ${sheet.name} is not confirmed yet`}
-    {...(readOnly ? {} : { action: { label: 'Retry', onClick: () => onRecheck(sheet.id) } })} />);
-}
-
 function renderDiscardConfirmation(open: Sheet | undefined, discard: Discard, restoreFocus: () => void) {
   return open && discard?.open && <ConfirmDialog open onOpenChange={discard.setOpen} title="Discard column changes?"
     confirmLabel="Discard" destructive onConfirm={discard.confirm}
@@ -61,11 +56,12 @@ function tableHeading(title: string, tableCount: number): string {
 
 type SheetFilter = ReturnType<typeof useSheetFilter>;
 
-function SheetLibrary({ status, filter, actions }: {
-  status: ComponentProps<typeof SheetCatalogStatus>; filter: SheetFilter; actions: RowActions;
+function SheetLibrary({ status, filter, actions, unconfirmed }: {
+  status: ComponentProps<typeof SheetCatalogStatus>; filter: SheetFilter; actions: RowActions; unconfirmed: readonly Sheet[];
 }) {
   const { tables, search, tagFilter } = filter;
   return <div>
+    {status.error && unconfirmed.map(sheet => <div key={sheet.id}>{actions.pending?.(sheet)}</div>)}
     <SheetCatalogStatus {...status} />
     {(status.loading || !status.empty) && !status.error && <div className="ds-table-list">
       <div className="ds-toolbar-row mb-3 [--ds-row-control-h:32px] flex items-center gap-2">
@@ -100,7 +96,13 @@ export function SheetsV2({ onOpenRun, leaveSheet }: { onOpenRun?: (runId: string
     recovery.reload();
   };
   const columnSave = columnSavePresentation(draft, readOnly, { onReload, discard, standing: recovery.standing });
+  const pending = (sheet: Sheet) => unconfirmed.includes(sheet) && <span role="alert" data-notice=""
+    className="flex h-6 items-center justify-between gap-2 whitespace-nowrap rounded-[var(--ds-row-radius)] border border-ui-stroke px-2 ds-text-meta">
+    Save not confirmed
+    {!readOnly && <IconButton label="Retry" size="xs" variant="ghost" icon={<RotateCcw aria-hidden className={dsIcon.sm} />} onClick={() => recheck(sheet.id)} />}
+  </span>;
   const rows: RowActions = {
+    pending,
     open: id => {
       focus.open(id);
       setOpenId(id);
@@ -117,15 +119,13 @@ export function SheetsV2({ onOpenRun, leaveSheet }: { onOpenRun?: (runId: string
   if (leaveSheet) leaveSheet.current = openId === null ? undefined : onBack;
 
   const importMenu = readOnly ? undefined : <ImportMenu {...menuProps} />;
-  const shown = open ? 'sheet' : importDraft ? 'draft' : 'library';
   const status = { error: catalogError, loading: catalogLoading, empty: sheets.length === 0, retry: () => void adapter.refreshCatalog(), importMenu };
   return <section ref={focus.section} onFocus={focus.track} onPointerDownCapture={focus.pointer} tabIndex={-1}
     aria-label="Spreadsheets" className="hub-sheets-library settings-compact-page min-w-0">
-    {shown === 'library' && <PageTop><PageHeading title="Spreadsheets" /></PageTop>}
+    {!open && !importDraft && <PageTop><PageHeading title="Spreadsheets" /></PageTop>}
     <ImportFile {...importFile} />
-    <UnconfirmedChanges sheets={unconfirmed} readOnly={readOnly} onRecheck={recheck} />
     {open ? (<SheetDetail key={open.id} sheet={open} onBack={onBack} onMenu={readOnly ? undefined : action => menu(open.id, action)}
-      focusRef={focus.detail} mappingReadOnly={columnSave.readOnly} notice={columnSave.notice}>
+      focusRef={focus.detail} mappingReadOnly={columnSave.readOnly} notice={pending(open) || columnSave.notice}>
       {draft ? <SheetDetailGrid sheet={open} draft={draft} fields={workbookFields} {...mapping} {...setup} readOnly={columnSave.readOnly} />
         : openFailure?.id === open.id ? <div data-open-failure ref={element => focus.failure(element)} onKeyDown={event => {
           if (event.key === 'Enter' && event.repeat) event.preventDefault();
@@ -138,7 +138,7 @@ export function SheetsV2({ onOpenRun, leaveSheet }: { onOpenRun?: (runId: string
         : <SheetDetailGridSkeleton name={open.name} />}
     </SheetDetail>) : importDraft
     ? <DraftDetail bank={bank} fields={fields} {...importDraft} />
-    : <div ref={element => focus.list(element)}><SheetLibrary status={status} filter={filter} actions={rows} /></div>}
+    : <div ref={element => focus.list(element)}><SheetLibrary unconfirmed={unconfirmed} status={status} filter={filter} actions={rows} /></div>}
     <ConfirmDialog open={discardOnBack.open} onOpenChange={open => { if (!open) discardOnBack.close(); }} title="Discard unsaved column edits?"
       description="Your unsaved column edits will be lost." confirmLabel="Discard edits" destructive onConfirm={discardOnBack.confirm} />
     {dialog && <SheetDialog {...dialog} />}

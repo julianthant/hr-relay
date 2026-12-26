@@ -1,10 +1,10 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { closeDraft, copyMapping, dropImport, editMapping, changesUnavailable, importWorkbook, pendingImportName, useShownTags } from './sheets-v2-writes.js';
+import { closeDraft, copyMapping, dropImport, editMapping, changesUnavailable, importWorkbook, useShownTags } from './sheets-v2-writes.js';
 import { useToasts } from '../../../ds/primitives/toast-model.js';
 import type { useSpreadsheetWiringAdapter } from '../../../state/spreadsheet-wiring-adapter.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { fieldsOf, sheetOf, useImportDraft, type Field } from './sheets-v2-model.js';
-import { refusalSentence } from './sheets-v2-sentences.js';
+import { refusalSentence, workbookFailure } from './sheets-v2-sentences.js';
 import type { SheetAccess } from './sheets-v2-access-model.js';
 import { MAX_WORKBOOK_FILE_BYTES, MAX_WORKBOOK_FILE_MEGABYTES } from '../../../../rules/spreadsheets/workbook-size.js';
 import { prepareSpreadsheetColumns } from '../../../../rules/spreadsheets/column-mapping.js';
@@ -67,13 +67,10 @@ function useBackNavigation(adapter: Adapter, openId: string | null, setOpenId: S
 
 const IMPORTED = 'Spreadsheet imported';
 
-async function addSharePoint(adapter: Adapter, toasts: SheetToasts, { url, name }: { url: string; name: string }, current: () => boolean): Promise<string | undefined> {
-  const result = await adapter.importSharePoint({ source: 'sharepoint', url, name }).catch(() => ({
-    state: 'uncertain' as const,
-    message: 'The spreadsheet may not have been added. Check the list before trying again.',
-  }));
-  if (result.state === 'uncertain') return `${name} may already be added; check the list first`;
-  if (result.state !== 'confirmed') return result.message.replace(/\.$/u, '');
+async function addSharePoint(adapter: Adapter, toasts: SheetToasts, { url, name }: { url: string; name: string }, current: () => boolean): Promise<string | null | undefined> {
+  const result = await adapter.importSharePoint({ source: 'sharepoint', url, name }).catch(() => ({ state: 'uncertain' as const }));
+  if (result.state === 'uncertain') return null;
+  if (result.state !== 'confirmed') return workbookFailure(result.code, 'Could not import the spreadsheet');
   if (current()) toasts.added(IMPORTED);
   return undefined;
 }
@@ -84,8 +81,8 @@ async function addImport(adapter: Adapter, toasts: SheetToasts, { importId, docu
     toasts.added(IMPORTED);
     return { saved: true };
   }
-  if (outcome.state === 'pending') return { saved: false, pendingNote: `Not confirmed yet, choose Add to library to check ${pendingImportName(adapter)}` };
-  toasts.failed('Could not import the spreadsheet');
+  if (outcome.state === 'pending') return { saved: false, pendingNote: 'Choose Add to library to check the save' };
+  toasts.failed(workbookFailure(outcome.code, 'Could not import the spreadsheet'));
   return { saved: false };
 }
 
@@ -140,6 +137,7 @@ export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { readOnly
     importMenu: { onBrowse: () => { if (canEdit()) input.current?.click(); }, onSharePoint: () => { if (canEdit()) setSharePoint(true); } },
     sharePoint: !readOnly && sharePoint && {
       onClose: () => setSharePoint(false),
+      onCheck: () => void adapter.refreshCatalog(),
       onAdd: (source: { url: string; name: string }, current: () => boolean) =>
         canEdit() ? addSharePoint(adapter, toasts, source, () => current() && canEdit()) : Promise.resolve(changesUnavailable.message),
     },

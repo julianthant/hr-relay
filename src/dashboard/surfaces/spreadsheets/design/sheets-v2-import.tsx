@@ -77,14 +77,14 @@ export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, 
   </div>;
 }
 
-export function SharePointImport({ onClose, onAdd }: {
-  onClose: () => void;
-  onAdd: (request: { url: string; name: string }, current: () => boolean) => Promise<string | undefined>;
+export function SharePointImport({ onClose, onAdd, onCheck }: {
+  onClose: () => void; onCheck: () => void;
+  onAdd: (request: { url: string; name: string }, current: () => boolean) => Promise<string | null | undefined>;
 }) {
   const [link, setLink] = useState('');
   const [name, setName] = useState('');
   const [working, setWorking] = useState(false);
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useState<string | null>();
   const active = useRef<HTMLDivElement>(null);
   const close = () => {
     active.current = null;
@@ -103,9 +103,12 @@ export function SharePointImport({ onClose, onAdd }: {
     setWorking(false);
     setProblem(answer);
   };
-  const footer = <><V2Button onClick={close}>Cancel</V2Button><V2Button look="primary" disabled={working || !name.trim() || !/^https:\/\//u.test(link.trim())}
+  const footer = problem === null ? <V2Button onClick={() => {
+    close();
+    onCheck();
+  }}>Check list</V2Button> : <><V2Button onClick={close}>Cancel</V2Button><V2Button look="primary" disabled={working || !name.trim() || !/^https:\/\//u.test(link.trim())}
     onClick={() => void add()}>Add</V2Button></>;
-  return <SpreadsheetDialog title="Add a SharePoint link" onClose={close} footer={footer} refusal={problem}>
+  return <SpreadsheetDialog title="Add a SharePoint link" onClose={close} footer={footer} refusal={problem === null ? 'Check the list before adding again' : problem}>
     <div ref={active} className="grid gap-3">
       <WorkbookLink value={link} onChange={setLink} />
       <FormField label="Name"><Input aria-label="Name" value={name} onChange={event => setName(event.target.value)} /></FormField>

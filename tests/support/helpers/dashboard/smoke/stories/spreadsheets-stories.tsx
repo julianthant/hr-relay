@@ -81,9 +81,9 @@ const OUTCOME = {
   linked: scene("A SharePoint link added", { play: done(menu("Link to SharePoint…"), fill("Workbook link", LINK), click("Link")), story: { ready: 'text="Spreadsheet linked"' } }),
   deleted: scene("A spreadsheet deleted", { play: done(menu("Delete"), click("Delete spreadsheet")), story: { ready: 'ul[aria-label="Spreadsheets"]' } }),
   refused: scene("A change the library refused", { server: { action: "refused" }, play: done(pin()), story: { ready: 'text=/Could not save the change/' } }),
-  pending: scene("A change whose result is not yet known", { server: { action: "lost" }, play: done(pin()), story: { ready: 'text=/Change to Onboarding list.xlsx is not confirmed yet/' } }),
+  pending: scene("A change whose result is not yet known", { server: { action: "lost" }, play: done(pin()), story: { ready: 'text=/Save not confirmed/' } }),
   "sync-failed": scene("A sync the library could not finish", { server: { sync: "fail" }, play: done(menu("Retry sync", "Hiring tracker.xlsx")),
-    story: { ready: "text=/Could not sync the spreadsheet/" } }),
+    story: { ready: "text=/Choose a supported workbook/" } }),
   synced: scene("A linked spreadsheet synced", { play: done(menu("Retry sync", "Hiring tracker.xlsx")), story: { ready: 'text=/Spreadsheet synced/' } }),
 } satisfies Record<Outcome, Story>;
 
@@ -120,13 +120,14 @@ const DETAIL = {
   back: scene("Back to the library", { ...OPEN(then(loaded, openRow(SHEET), backToLibrary)), story: { ready: 'ul[aria-label="Spreadsheets"]' } }),
 } satisfies Record<Detail, Story>;
 
-type Import = "menu" | "draft" | "draft-without-ids" | "draft-discard" | "draft-tags" | "added" | "sharepoint" | "sharepoint-refused";
+type Import = "menu" | "draft" | "draft-without-ids" | "draft-discard" | "draft-tags" | "added" | "duplicate" | "pending" | "sharepoint-pending" | "sharepoint" | "sharepoint-refused";
 const CSV = "Employee ID,Name\n10000001,\"Sample, Person 1\"\n10000002,\"Sample, Person 2\"\n";
 const pickCsv = (csv: string) => then(loaded, async page => {
   await page.locator('input[type="file"]').first().setInputFiles({ name: "New hires.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
 });
 const pickFile = pickCsv(CSV);
 const importSharePoint = (link: string) => then(loaded, click("Import"), click(/SharePoint link/, "menuitem"), fill("Workbook link", link), fill("Name", "Roster.xlsx"), click("Add"));
+const addFile = then(pickFile, async page => { await page.locator('[aria-label="Preview"]').waitFor(); }, click("Add to library"));
 const IMPORT = {
   menu: scene("The Import menu", { play: then(loaded, click("Import")), story: { ready: 'role=menu' } }),
   draft: scene("A picked file as a draft page", { play: pickFile, story: { ready: '[aria-label="Preview"]' } }),
@@ -134,10 +135,14 @@ const IMPORT = {
     story: { ready: 'text="2 rows without a usable employee ID"' } }),
   "draft-discard": scene("The question before an edited draft is discarded", { play: then(pickFile, fill("Name", "December hires"), click("Discard")), story: { ready: 'role=dialog' } }),
   "draft-tags": scene("A draft's tag menu", { play: then(pickFile, click("Add a tag to New hires")), story: { ready: 'role=menu' } }),
-  added: scene("A draft added to the library", { play: then(pickFile, async page => { await page.locator('[aria-label="Preview"]').waitFor(); }, click("Add to library")),
+  added: scene("A draft added to the library", { play: addFile,
     story: { ready: 'text=/Spreadsheet imported/' } }),
+  duplicate: scene("A name already in use", { server: { add: "duplicate" }, play: addFile, story: { ready: 'text="That name is already in use"' } }),
+  pending: scene("A local import with no reply", { server: { add: "lost" }, play: addFile, story: { ready: 'text="Choose Add to library to check the save"' } }),
+  "sharepoint-pending": scene("A SharePoint import with no reply", { server: { add: "lost" }, play: importSharePoint(LINK), story: { ready: 'text="Check the list before adding again"' } }),
   sharepoint: scene("A SharePoint workbook added", { play: importSharePoint(LINK), story: { ready: 'text=/Spreadsheet imported/' } }),
-  "sharepoint-refused": scene("A SharePoint workbook the library refused", { server: { add: "refused" }, play: then(importSharePoint(LINK), still), story: { ready: "text=/The downloaded file is not a supported workbook/" } }),
+  "sharepoint-refused": scene("A SharePoint workbook the library refused", { server: { add: "refused" }, play: then(importSharePoint(LINK), still),
+    story: { ready: "text=/Choose a supported workbook/" } }),
 } satisfies Record<Import, Story>;
 
 const AUDIT_FIXES = "#532";
