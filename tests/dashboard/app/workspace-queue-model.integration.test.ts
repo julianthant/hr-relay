@@ -1,0 +1,112 @@
+// @vitest-environment jsdom
+import assert from "node:assert/strict";
+import { act, createElement } from "react";
+import { afterEach, it, vi } from "vitest";
+import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
+import { DashboardDayWireSchema } from "../../../src/models/dashboard/projection.js";
+import { createDashboardAppMount } from "../../support/helpers/dashboard/dashboard-app-mount.js";
+import { FIXTURE_DAY_WIRE, FIXTURE_IDS } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
+import { createDashboardClient } from "../../../src/dashboard/client/index.js";
+import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js";
+import { servedLogsComposition } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
+import { createRunJourneyWorld } from "../../support/helpers/dashboard/run-journey-world.js";
+import { EXECUTOR_EID } from "../../support/helpers/executor-sessions.js";
+
+const world = createRunJourneyWorld();
+const screen = createDashboardAppMount();
+afterEach(world.cleanup, 60_000);
+
+function failedCard(label: string, person: string) {
+  const cards = document.querySelectorAll('[data-queue-scroll] .queue-row[role="group"]');
+  assert.equal(cards.length, 1);
+  const card = cards[0];
+  assert.ok(card.textContent?.includes(person));
+  assert.ok(card.textContent?.includes(`${label} · No run was created`));
+  assert.ok(card.querySelector('[data-queue-mark="failed"]'));
+  assert.ok(card.querySelector('button, a, [tabindex], [data-queue-open]') === null);
+  assert.equal(document.querySelector('[data-queue-band="failed"] span')?.textContent, "1");
+}
+
+async function openStatuses() {
+  const trigger = document.querySelector('header[aria-label="Queue header"] button[aria-label^="Options"]');
+  assert.ok(trigger);
+  await act(async () => { trigger.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown" })); });
+  const status = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.startsWith("Status"));
+  assert.ok(status);
+  await act(async () => {
+    status.focus();
+    status.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowRight" }));
+  });
+}
+
+function option(name: string) {
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(node => node.querySelector(".flex-1")?.textContent === name);
+  assert.ok(item, name);
+  assert.equal(item.querySelector(".queue-options-count")?.textContent, "1");
+  return item;
+}
+
+it.each([true, false])("keeps a failed Start visible for an unavailable workflow with a retained done run: %s", async retained => {
+  vi.stubGlobal("IntersectionObserver", class {
+    observe() {}
+    disconnect() {}
+  });
+  const workflowId = "retired-workflow";
+  const done = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.runId === FIXTURE_IDS.doneRun);
+  assert.ok(done?.status === "done");
+  const statusCounts = [{ status: "failed", count: 1 }, ...(retained ? [{ status: "done", count: 1 }] : [])];
+  const { app } = createFixtureBff();
+  const client = { ...createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) }) };
+  client.subscribeDay = input => {
+    input.onDay(DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, day: input.day,
+      queueSurfaces: retained ? [{ ...done, workflowId }] : [],
+      workflowCounts: [{ workflowId, count: statusCounts.length, statusCounts },
+        { workflowId: "i9-lookup", count: 1, statusCounts: [{ status: "failed", count: 1 }] }],
+      statusCounts: statusCounts.map(entry => entry.status === "failed" ? { ...entry, count: 2 } : entry),
+      failedStarts: [
+        { commandId: FIXTURE_IDS.failedRun, workflowId, status: "failed", people: ["Sky Example"] },
+        { commandId: FIXTURE_IDS.queuedRun, workflowId: "i9-lookup", status: "failed", people: ["Hidden Example"] },
+      ] }));
+    input.onState({ state: "live" });
+    return { select() {}, close() {} };
+  };
+  const view = JSON.stringify({ queueFilter: ["failed"] });
+  window.history.replaceState(null, "", `/?day=${FIXTURE_DAY_WIRE.day}&view=${encodeURIComponent(view)}`);
+  try {
+    await screen.mountSurface(client, createElement(DashboardApp, { workflowComposition: servedLogsComposition }));
+    failedCard("Unavailable workflow", "Sky Example");
+    await openStatuses();
+    assert.equal(option("Failed").getAttribute("aria-checked"), "true");
+    option("Needs you or failed");
+  } finally {
+    await screen.dispose();
+  }
+});
+
+it("receives a refused Start in the open Queue and keeps Failed and Needs you counts with its workflow", async () => {
+  const relay = await world.open();
+  await relay.show();
+  const workflows = () => document.querySelector('nav[aria-label="Workflows"]');
+  await relay.press(workflows, /^Person Lookup/u);
+  const queue = () => document.querySelector('[data-queue-scroll]');
+  await relay.waitFor(() => queue()?.textContent?.includes("No runs on this day") || undefined, "the empty subscribed Queue");
+  await relay.failRunInsert(async () => {
+    await assert.rejects(relay.start("person-lookup", { mode: "search", crmCheck: true, keepNonHdh: false, includeCrmDates: true, emplId: EXECUTOR_EID }), /commands refused/u);
+  });
+  await relay.waitFor(() => queue()?.querySelector('[data-queue-mark="failed"]'), "the streamed failure");
+  failedCard("Person Lookup", EXECUTOR_EID);
+  await relay.press(workflows, /^Separations/u);
+  assert.equal(document.querySelector(".queue-header-title")?.textContent, "Separations");
+  assert.equal(queue()?.querySelectorAll("[data-queue-body]").length, 0);
+  await relay.press(workflows, /^Person Lookup/u);
+  await openStatuses();
+  for (const name of ["Failed", "Needs you or failed"]) {
+    await act(async () => { option(name).click(); });
+    assert.equal(option(name).getAttribute("aria-checked"), "true");
+    failedCard("Person Lookup", EXECUTOR_EID);
+    await act(async () => { option("All").click(); });
+  }
+  assert.deepEqual(relay.stored.startOutcomes(), [{ workflow: "person-lookup", state: "rejected", code: "RUN_START_FAILED" }]);
+  assert.deepEqual(relay.stored.runs(), []);
+  assert.equal(relay.stored.writeIntents(), 0);
+}, 180_000);

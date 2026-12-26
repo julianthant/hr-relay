@@ -142,6 +142,8 @@ If Relay registers a Start and an unexpected failure prevents it from creating a
 shows the planned people under Failed for that workflow and day. The card has no Logs or run
 actions. Startup records the same failure for an interrupted Start. Resending its command ID
 returns the recorded refusal. A request that never registered leaves no card.
+If the workflow is no longer available, its failed starts stay in the Queue under Unavailable
+workflow, even on a day with no runs. Failed and Needs you or failed include them in their counts.
 
 Queue rows, worker cards, run summaries, search source rows and notification display use confirmed run state.
 The run-state facts store keeps the admission title and actor, claims and step executions. Queue day

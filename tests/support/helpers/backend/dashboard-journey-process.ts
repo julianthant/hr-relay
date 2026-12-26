@@ -37,6 +37,10 @@ function storedRows(path: string) {
     return database.prepare(sql).all(...values);
   };
   return {
+    startOutcomes: () => read(`SELECT json_extract(payload_json,'$.request.target.workflowId') AS workflow,
+      json_extract(payload_json,'$.result.state') AS state, json_extract(payload_json,'$.result.code') AS code
+      FROM command_audits WHERE json_extract(payload_json,'$.request.family')='start'`)
+      .map(({ workflow, state, code }) => ({ workflow, state, code })),
     runs: () => read("SELECT id, state, outcome FROM runs ORDER BY rowid")
       .map(row => ({ runId: String(row.id), state: String(row.state), outcome: row.outcome === null ? null : String(row.outcome) })),
     failures: () => read("SELECT run_id, code, json_extract(payload_json, '$.nodeId') AS node, json_extract(payload_json, '$.summary') AS summary FROM run_failures ORDER BY rowid")
@@ -83,6 +87,15 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
   });
   const failure = join(controls, "fail-ucpath");
   return { origin, output: () => output.join(""), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
+    async failRunInsert(start: () => Promise<void>) {
+      using raw = new DatabaseSync(profile.path, { timeout: 5000 });
+      raw.exec("CREATE TRIGGER fail_start BEFORE INSERT ON runs BEGIN SELECT RAISE(ABORT, 'synthetic-start-failure'); END");
+      try {
+        await start();
+      } finally {
+        raw.exec("DROP TRIGGER fail_start");
+      }
+    },
     breakUcpath(earlierWriteIntentId = "") { writeFileSync(failure, earlierWriteIntentId); },
     repairUcpath() { rmSync(failure); } };
 }
