@@ -11,7 +11,8 @@ it("refuses a plain gate answer claiming an unseen transaction on an empty revie
   const h = await world.executionFixture(false, { match: "unique", dryRun: true });
   const root = h.start();
   await h.rawExecution.execute(root, new AbortController().signal);
-  assert.equal(h.approve(root, { decision: "new-hire", ruledOut: [], transactionIds: ["T009000009"] }).state, "rejected");
+  const result = h.approve(root, { decision: "new-hire", ruledOut: [], transactionIds: ["T009000009"] });
+  assert.ok(result.state === "rejected" && result.code === "invalid-state");
   assert.equal(h.approve(root, { decision: "new-hire", ruledOut: [] }).state, "applied");
 });
 

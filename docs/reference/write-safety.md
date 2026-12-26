@@ -571,22 +571,25 @@ parked save or this hire is already saved. It checks again inside the fence tran
 The same person means the same Employee ID, SSN or email, or the same birth date with the same first and
 last name. While the earlier hire is unresolved, an equal birth date alone is enough. After a saved hire, an equal
 birth date with an equal first or last name is enough. These values come from the
-earlier run's `write-plan` checkpoint and, for a saved hire, its proof. Without either, an equal email or an equal
-subject name refuses. A save with no email or subject name to compare also refuses.
+earlier run's `write-plan` checkpoint and, for a saved hire, its proof. When no matching plan has valid comparison
+fields, an equal email in the write key or an equal subject name digest also blocks Submit, even with a saved proof.
+A save with no usable comparison blocks Submit. If the history read fails, the refusal identifies the earlier intent.
 
 Another UCPath transaction of the person with a different date or position opens the hire review.
-The approval keeps the transaction IDs shown. The write plan and the read before Submit refuse any other one with `TRANSACTION_NOT_REVIEWED`.
+The gate accepts only the transaction IDs in the stored review, once each in display order.
+An empty review grants no transaction credit. Missing or unreadable evidence blocks approval. The write plan and the read before Submit refuse any other one with `TRANSACTION_NOT_REVIEWED`.
 On a parked hire, the same finding keeps it parked and tells the operator to check that transaction.
 
 These cases remain open:
 
-- Relay cannot detect a hire entered outside Relay that the UCPath search does not show.
+- Relay can miss an outside hire that the UCPath search omits or that someone enters between the last scan and Submit.
 - An unresolved hire reads as another person when birth date and email were both corrected and no SSN or
   Employee ID is shared. Without its checkpoint, a different email and a different form of the name are enough.
 - A saved hire reads as another person when email was corrected, no SSN or Employee ID is shared, and either the
   birth date or both the first and last name changed too.
-- Deleting the earlier run removes its SSN and stored name. Relay then compares a saved hire only by its proof, so a
-  shared SSN no longer refuses. A hire found in UCPath has no SSN to compare either.
+- Deleting the earlier run removes its SSN and stored name. The key email, attempt's name digest and saved proof
+  still count. If the email and name digest differ and the proof does not match, a shared SSN alone cannot block
+  Submit. A hire found in UCPath has no SSN or attempt digest to compare.
 
 After Mark as failed, Relay has no way to hire the person again. Check UCPath, and hire the person there if nothing
 was saved. If it was saved, file any other hire for the person there.
