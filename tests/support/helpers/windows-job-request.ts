@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { isNativeKoffi } from "../../../src/backend/native-koffi.js";
+import { isNativeKoffi } from "../../../src/backend/app/host/native-koffi.js";
 import { once } from "node:events";
 import { join, resolve } from "node:path";
 import { z } from "zod";
@@ -22,6 +22,7 @@ export function jobRequest(root: string, mode: string) {
 
 export function ownJobs() {
   const stops: (() => Promise<void>)[] = [];
+  const containment: (() => Promise<void>)[] = [];
   function start(root: string, mode: string) {
     const request = jobRequest(root, mode);
     if (mode === "stalled") request.args.unshift("--require", resolve(root, "stall.cjs"));
@@ -37,10 +38,11 @@ export function ownJobs() {
   }
   async function stop() {
     const results = await Promise.allSettled(stops.map(cleanup => cleanup()));
+    results.push(...await Promise.allSettled(containment.map(cleanup => cleanup())));
     const errors = results.filter(result => result.status === "rejected");
     if (errors.length) throw new AggregateError(errors.map((result): unknown => result.reason), "job cleanup failed");
   }
-  return { start, stop, add: (cleanup: () => Promise<void>) => stops.push(cleanup) };
+  return { start, stop, contain: (cleanup: () => Promise<void>) => containment.push(cleanup), add: (cleanup: () => Promise<void>) => stops.push(cleanup) };
 }
 
 export async function workerReply(child: ReturnType<typeof spawnWorkerProcess>["child"]) {
@@ -84,7 +86,7 @@ export function containFixture(pid: number | undefined, jobs: ReturnType<typeof 
   const terminate = kernel.func("int __stdcall TerminateJobObject(void *, uint32)");
   const job: unknown = kernel.func("void * __stdcall CreateJobObjectW(void *, str16)")(null, null);
   assert.ok(job);
-  jobs.add(async () => {
+  jobs.contain(async () => {
     try {
       assert.ok(terminate(job, 1));
     } finally {

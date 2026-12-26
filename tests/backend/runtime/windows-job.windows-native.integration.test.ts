@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { isNativeKoffi } from "../../../src/backend/native-koffi.js";
+import { isNativeKoffi } from "../../../src/backend/app/host/native-koffi.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { spawnBrowserLauncher } from "../../../src/backend/runtime/browser/windows-browser.js";
 import { ownWorkerChild } from "../../support/helpers/owned-child.js";
@@ -73,7 +73,18 @@ describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
     const jobs = ownJobs();
     try {
       const backend = await startJobFixture(root, mode, jobs);
-      jobs.add(backend.stop);
+      let output = "";
+      backend.child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+        output = (output + chunk).slice(-2048);
+      });
+      jobs.add(async () => {
+        try {
+          await backend.stop();
+        } catch (cause) {
+          const { pid, exitCode, signalCode } = backend.child;
+          throw new Error(`Backend ${pid} during ${mode} exited with ${signalCode ?? exitCode}, last stderr: ${output || "(empty)"}`, { cause });
+        }
+      });
       const launcher = Number(readFileSync(join(root, "launcher"), "utf8"));
       assert.ok(Number.isSafeInteger(launcher) && launcher > 0 && alive(launcher));
       const pids = descendants(root);

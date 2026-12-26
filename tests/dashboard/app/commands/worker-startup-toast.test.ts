@@ -98,16 +98,12 @@ describe("stopped worker toast", () => {
     ["setup-refused", "forced"],
   ])("shows a forced stop alongside %s and %s without hiding setup refusal", (first, second) => {
     const failed = day("forced");
-    const workerCards = [first, second].map((stopReason, index) => {
-      const ordinal = index + 1;
-      const workerId = `person-lookup-sample-${String(ordinal)}`;
-      return {
-        ...failed.workerCards[0], workerId, stopReason, sample: true,
-        member: { workflowId: "person-lookup", workerId, ordinal, poolIndex: ordinal },
-        ...(stopReason === "setup-refused" ? { failureCode: "DUO_READY_CREDENTIAL_REQUIRED" } : {}),
-      };
-    });
-    const warnings = stoppedWorkerToasts(DashboardDayWireSchema.parse({ ...failed, workerCards }), label);
+    const workerCards = [first, second].map((stopReason, index) => ({
+      ...failed.workerCards[index], stopReason,
+      ...(stopReason === "setup-refused" ? { failureCode: "DUO_READY_CREDENTIAL_REQUIRED" } : {}),
+    }));
+    const workerAuthority = { ...failed.workerAuthority, members: failed.workerAuthority.members.slice(0, workerCards.length) };
+    const warnings = stoppedWorkerToasts(DashboardDayWireSchema.parse({ ...failed, workerCards, workerAuthority }), label);
     assert.deepEqual(warnings.map(warning => warning.title), [
       "Person Lookup worker was forced to stop, open Sessions",
       ...([first, second].includes("setup-refused") ? ["Duo isn't set up"] : []),

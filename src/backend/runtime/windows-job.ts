@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { Writable } from "node:stream";
 import { createRequire } from "node:module";
-import { isNativeKoffi } from "../native-koffi.js";
+import { isNativeKoffi } from "../app/host/native-koffi.js";
 
 function bindings() {
   const native: unknown = createRequire(import.meta.url)("koffi");

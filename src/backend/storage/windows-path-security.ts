@@ -101,4 +101,4 @@ export function exact(value: number | bigint): bigint {
   return BigInt(value);
 }
 
-export { isNativeKoffi, NATIVE_BRIDGE_VERSION } from "../native-koffi.js";
+export { isNativeKoffi, NATIVE_BRIDGE_VERSION } from "../app/host/native-koffi.js";

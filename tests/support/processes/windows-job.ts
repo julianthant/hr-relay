@@ -155,6 +155,15 @@ async function workerTree() {
     sessionGeneration: 3, browserSystems: [], activity: { state: "idle" } });
 }
 
+function targetId(reply: unknown) {
+  assert.ok(reply && typeof reply === "object" && "result" in reply);
+  const result = reply.result;
+  assert.ok(result && typeof result === "object" && "targetInfo" in result);
+  const info = result.targetInfo;
+  assert.ok(info && typeof info === "object" && "targetId" in info && typeof info.targetId === "string");
+  return info.targetId;
+}
+
 if (["backend", "shared", "before-ready", "before-byte", "ignore-closed-pipe", "disconnect", "launcher"].includes(mode)) await backend();
 else if (mode === "forbidden") writeFileSync(join(root, "started"), "escaped");
 else if (mode === "ignore-pipe" || mode === "close-pipe") await detachedTree();
@@ -177,13 +186,7 @@ else if (mode === "middle") {
       assert.ok(message && typeof message === "object" && "kind" in message);
       if (message.kind === "workflow-browser-response" && "outcome" in message) process.send?.({ kind: "fixture-answer", value: message.outcome });
       if (message.kind !== "workflow-browser-message" || !("message" in message)) return;
-      const reply = message.message;
-      assert.ok(reply && typeof reply === "object" && "result" in reply);
-      const result = reply.result;
-      assert.ok(result && typeof result === "object" && "targetInfo" in result);
-      const info = result.targetInfo;
-      assert.ok(info && typeof info === "object" && "targetId" in info && typeof info.targetId === "string");
-      process.send?.({ kind: "fixture-answer", value: info.targetId });
+      process.send?.({ kind: "fixture-answer", value: targetId(message.message) });
     }
   });
   process.send?.("ready");
