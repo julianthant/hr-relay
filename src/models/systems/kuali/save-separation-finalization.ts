@@ -27,7 +27,7 @@ export function kualiFinalizationIdempotencyKey<T extends Pick<z.output<typeof K
 export const KualiSaveSeparationFinalization = defineTaskContract({
   id: taskId("kuali/save-separation-finalization"),
   title: "Save Kuali Separation Finalization",
-  effect: "commit",
+  effect: "commit", launch: { state: "live" },
   input: KualiFinalizationTargetSchema,
   output: KualiSaveSeparationFinalizationOutputSchema,
   errorCodes: ["save-refused"],

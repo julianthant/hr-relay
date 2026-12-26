@@ -112,6 +112,7 @@ async function createHarness(wrap?: RepositoryWrap): Promise<GuardHarness> {
   const database = AuthorityDatabase.open(fixture.admission,
     { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "command-guard" }, { clock, credentials: boundProfileCredentials(fixture.admission) });
 
+  RunRecordService.registerRunFixture(database);
   seedSyntheticRuntimeConfig(database);
   openDatabases.push(database);
   const seamFailure = (seam: string) => () => {

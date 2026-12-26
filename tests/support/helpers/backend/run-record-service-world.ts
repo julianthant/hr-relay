@@ -140,7 +140,7 @@ function fixtureFactory(cleanups: (() => void | Promise<void>)[], serviceDatabas
       configFingerprint: snapshot.fingerprint,
       configSnapshotId: snapshot.configSnapshotId,
       resolvedInstance: RunRecordSchema.parse(QUEUED_RUN).envelope.resolvedInstance,
-      priority: "bulk", shape: "single", dryRun: true,
+      priority: "bulk", shape: "single", dryRun: QUEUED_RUN.envelope.dryRun,
       input: QUEUED_RUN.input, runtimeConfig,
     };
     return { database, service, clock, request, runtimeConfig, published, root, lifetime: profile.lifetime, admission: profile.admission, machine: profile.machine,

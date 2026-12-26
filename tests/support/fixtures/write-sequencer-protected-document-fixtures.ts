@@ -35,7 +35,7 @@ export const ProtectedDocumentFixtureProbe = defineTaskContract({
 export const ProtectedDocumentFixtureCommit = defineTaskContract({
   id: WriteFixtureCommit.id,
   title: "Submit Protected Document Fixture",
-  effect: "commit" as const,
+  effect: "commit" as const, launch: { state: "live" },
   input: ProtectedDocumentInput,
   output: WriteFixtureProofSchema,
   errorCodes: ["submit-failed"] as const,

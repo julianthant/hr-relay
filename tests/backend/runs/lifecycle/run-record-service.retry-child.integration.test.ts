@@ -8,10 +8,15 @@ import { personLookupDescriptor } from "../../../support/helpers/registered-work
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });
 async function fixture() { const f = await settingsFixture(); cleanups.push(f.close); return f; }
-it("retry selects saved configuration without changing inputs or source and replays exactly", async () => {
-  const f = await fixture(); const source = f.create();
+async function cancelledLookup(dryRun: boolean) {
+  const f = await fixture();
+  const source = f.create({ dryRun });
   const terminal = requireLifecycleApplied(f.service.transition({ commandId: randomUUID(), runId: source.envelope.runId,
     expectedVersion: source.version, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: f.clock.now().toISOString() } }));
+  return { f, source, terminal };
+}
+it("retry selects saved configuration without changing inputs or source and replays exactly", async () => {
+  const { f, source, terminal } = await cancelledLookup(false);
   assert.equal(f.save({ "timeouts.taskMs": { set: 90_000 } }).state, "applied");
   const request = { commandId: randomUUID(), runId: terminal.envelope.runId, expectedVersion: terminal.version,
     runtimeConfig: selectRunRuntime(f.database.authority) };
@@ -26,6 +31,16 @@ it("retry selects saved configuration without changing inputs or source and repl
   const generation = f.database.getMeta().authorityGeneration;
   assert.deepEqual(requireLifecycleApplied(f.service.retry(request, personLookupDescriptor)), next);
   assert.equal(f.database.getMeta().authorityGeneration, generation);
+});
+it("refuses a retained Person Lookup preview without converting the retry to live", async () => {
+  const { f, terminal } = await cancelledLookup(true);
+  const request = { commandId: randomUUID(), runId: terminal.envelope.runId, expectedVersion: terminal.version,
+    runtimeConfig: selectRunRuntime(f.database.authority) };
+  const result = f.service.retry(request, personLookupDescriptor);
+  assert.ok(result.state === "refused" && result.refusal.reason === "policy-refused");
+  assert.match(result.refusal.message ?? "", /has no transaction node/u);
+  assert.deepEqual(f.database.authority.runs.listByWorkflow(personLookupDescriptor.id), [terminal]);
+  assert.equal(f.database.authority.lifecycleJournal.getCommand(request.commandId), undefined);
 });
 it("a later parent-linked creation selects current settings while the existing parent retains its own", async () => {
   const f = await fixture(); const parent = f.create();

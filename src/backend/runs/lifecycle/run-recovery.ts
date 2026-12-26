@@ -1,3 +1,4 @@
+import { launchRefusal } from "../start/launch-modes.js";
 import type { z } from "zod";
 import type { RunExistence } from "../../../models/config/authority.js";
 import { nextAttemptEnvelope } from "../../../models/run/envelope.js";
@@ -40,12 +41,11 @@ import type {
   RunRecoveryOutcome,
 } from "./run-record-service.js";
 type RecoveryDependencies = Pick<RunRecordServiceDependencies,
-  "clock" | "ids" | "admitQueuedRun" | "publishQueued" | "resolveDescriptor"> & {
+  "clock" | "ids" | "admitQueuedRun" | "inquiryReceipt" | "publishQueued" | "resolveDescriptor"> & {
   readonly database: Pick<AuthorityDatabase, "authority" | "withAuthorityTransaction"> & Readonly<{ runLifecycle: Pick<AuthorityDatabase["runLifecycle"], "evidenceSchemaHash"> }>;
 };
 type RecoveryPort = Pick<RunRecordOperationPort,
   "read" | "inspectJournal" | "recordJournal" | "replayRun" | "transitionRun" | "enqueue" | "pause">;
-
 export function requeue(dependencies: RecoveryDependencies, port: RecoveryPort, input: unknown): RunRecoveryOutcome {
   const request = CanonicalRequeueRequestSchema.parse(input);
   return dependencies.database.withAuthorityTransaction((repositories): RunRecoveryOutcome => {
@@ -277,7 +277,6 @@ function recoverAttempt(source: AttemptSource, request: z.infer<typeof Canonical
     continuationOwner: request.continuationOwner, appVersion: request.appVersion, publication,
   });
 }
-
 type SuccessorAttempt = {
   command: z.infer<typeof RunLifecycleCommandRecordSchema>;
   delegation: ReturnType<typeof prepareDelegationRetry> | undefined;
@@ -291,11 +290,12 @@ type SuccessorAttempt = {
     continuationOwner: z.infer<typeof DelegationRetryRequestSchema>["continuationOwner"];
   }
 );
-
 function enqueueSuccessorAttempt(source: AttemptSource, attempt: SuccessorAttempt): RunMutationOutcome {
   const { dependencies, port, repositories, run, descriptor } = source;
   const { command, delegation, continuation, appVersion, publication } = attempt;
   const { workflow, itemId } = run.envelope;
+  const message = launchRefusal(descriptor, run.envelope.dryRun, { reader: dependencies.inquiryReceipt, delegated: run.envelope.parent !== undefined, inputs: [run.input.parsed.value] });
+  if (message !== undefined) return refused({ reason: "policy-refused", message });
   const item = { workflow, itemId };
   if (descriptor.enqueue === "reject-active" && repositories.runs.listByItem(item)
     .some(entry => entry.lifecycle.state !== "terminal")) return refused({ reason: "policy-refused" });

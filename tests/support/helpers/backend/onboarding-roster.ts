@@ -10,8 +10,7 @@ import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/
 import { encodeEditableWorkbook } from "../../../../src/models/dashboard/workbooks.js";
 import { ONBOARDING_ROSTER_FIELDS, ONBOARDING_ROSTER_GATE_ID } from "../../../../src/models/workflows/onboarding/roster.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
-import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
-import { onboardingWorkflow } from "../../../../src/workflows/onboarding/workflow.js";
+import { syntheticOnboarding } from "../../fixtures/onboarding-module.js";
 import { createProfileFixtureSet } from "../admission-fixture.js";
 import { createCommandKernelTestWorld } from "./command-kernel-harness.js";
 import { unexpectedWorkbookSync } from "./workbook-sync.js";
@@ -23,7 +22,7 @@ import type { ProtectedInputBinding } from "../../../../src/models/write-safety/
 import { REFERENCE_CHECK_ID } from "../../../../src/models/processing/workbooks/reference-fields.js";
 
 export function createWorld() {
-  const descriptor = compileWorkflow(onboardingWorkflow).descriptor;
+  const { descriptor } = syntheticOnboarding;
   const managers: Awaited<ReturnType<typeof sessionManagerFor>>[] = [];
   const fixtureProfiles = createProfileFixtureSet();
   const world = createCommandKernelTestWorld(fixtureProfiles.create);

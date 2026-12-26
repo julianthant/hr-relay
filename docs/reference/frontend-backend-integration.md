@@ -51,6 +51,21 @@ inputs. A changed or new presentation requires operator approval, a UI-only impl
 mock data and references, then wiring. Workflow-varying counts, order, text, branches, and sources
 use existing components. Served Explorer timelines come from registered backend definitions.
 
+## Start and Rerun modes
+
+The bootstrap response includes `workflows[].start.launchModes` for each served workflow.
+`supportsDryRun` describes the graph. The state describes which choices Relay can admit.
+
+| State | Choices |
+| --- | --- |
+| `live` | Keep the ordinary default and offer a dry run when supported. |
+| `preview-only` | Show the reason and stop point. Only a matching `liveInputMode` on every entry permits a live start. |
+| `unverified` | Neither mode is available. |
+
+When every input requires a dry run, `start.liveHold` carries the reason for the Start and Rerun
+switch. Send the requested `dryRun` value unchanged. Sample access, workbook readiness and
+environment checks remain separate. See [Launch availability](write-safety.md#launch-availability).
+
 ## Assistant setup and preference transport
 
 `AssistantQueries` exposes the respond, turn queue, history, conversation, attachment and activity routes, plus the model catalog and

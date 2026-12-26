@@ -251,6 +251,7 @@ Paths in this table are relative to `src/backend/`.
 | `runs/queries/run-logs.ts` | Admits run notes and spans. `run-log-snapshots.ts` retains pages and `run-log-rows.ts` projects operator fields and rows. |
 | `runs/queries/search.ts` | Coordinates cross-date search. `search-tokens.ts` signs and validates selections and `search-pages.ts` projects results and replays prior pages. |
 | `runs/queries/stored-notification.ts` | Supplies neutral notification summaries for retired workflows. |
+| `runs/start/launch-modes.ts` | Derives Start and Rerun choices from reachable commits and checks the requested mode before queueing. |
 | `runs/start/plan.ts` | Plans entries in submission order. `plan-input.ts` parses each entry and binds its workbook sources. |
 | `runs/start/recovery-plan.ts` | Admits recovery sources. `transaction-scope.ts` reconstructs dependency values and `transaction-continuation.ts` verifies completed transactions against settlement evidence. |
 | `runs/queries/run-logs-dry-run.ts` | Private to `run-logs.ts`: the dry-run stage summary in the backend Logs response. An already-present transaction is exercised, with UCPath- or OnBase-specific detail for those commit systems and generic detail otherwise. |

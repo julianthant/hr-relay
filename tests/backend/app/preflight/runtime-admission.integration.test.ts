@@ -146,7 +146,7 @@ async function harness(beforeCrmEndpoint?: () => Promise<void>) {
     runnerFactory:input=>createRuntimePreflightRunners({...input,browserExecutablePath:()=>f.executable,dashboard:f.input.dashboard,providerAvailability:f.input.providerAvailability}).map(runner=>({...runner,run(context){probes++;return runner.check === "endpoint.crm.prod" && beforeCrmEndpoint !== undefined ? (beforeCrmEndpoint()).then(() => runner.run(context)) : runner.run(context);}}))});
   let publications = 0;
   const lifecycle = new RunRecordService({ database, clock, ids: sequentialIdFactory("b"), publishQueued: run => { publications += 1; createTimelineEmitter({repository:database.authority.timelineEvents,clock}).emit(runQueuedSpanEvent({run,actorId:ActorIdSchema.parse("local-operator"),title:"Synthetic Setup admission proof"})); },
-    admitQueuedRun: run => preflight.admission.assertReady(preflight.runScope(run.envelope)) });
+    admitQueuedRun: run => preflight.admission.assertReady(preflight.runScope(run.envelope, run.input.parsed.value)) });
   const plans = createStartPlanService({ authority: database, authorityRead: database, descriptors, clock, ids: sequentialIdFactory("a"),
     planTtlMs: 600_000, ...identity, plannedBy: "local-operator", preflight: preflight.admission });
   const unexpected = (): never => { throw new Error("Unexpected unrelated effect"); };
@@ -180,7 +180,7 @@ it("opens CRM during authority writes while the full doctor still rejects mixed 
     assert.equal(h.kernel.execute(h.command(plan)).state, "applied");
     const run = h.database.authority.runs.listByWorkflow(plan.workflowId)[0];
     assert.ok(run);
-    const scope = h.preflight.runScope(run.envelope);
+    const scope = h.preflight.runScope(run.envelope, run.input.parsed.value);
     testWorkerPorts(h.database, h.clock, { path: h.f.databasePath, descriptor: personLookupDescriptor, poolIndex: 1 });
     const workerId = h.database.authority.workerSlots.list(personLookupDescriptor.id)[0].workerId;
     assert.equal((await claimWithPreflight({ candidateCurrent: () => true, prepareRun: async () => undefined, preflight: h.preflight, signal: signal(), claim: admit => h.lifecycle.claimNext({ commandId: "ffffffff-ffff-4fff-8fff-ffffffffffff", workflow: plan.workflowId, workerId,
@@ -279,9 +279,14 @@ try {
   const generation=h.database.getMeta().authorityGeneration;
   assertBlockedRefusal(await claimWithPreflight({ candidateCurrent: () => true,prepareRun:async()=>undefined,preflight:h.preflight,signal:signal(),claim:admit=>h.lifecycle.claimNext(request,admit)}), original.envelope.runId);
   assert.equal(h.database.getMeta().authorityGeneration,generation);assert.deepEqual(h.database.authority.runs.get(original.envelope.runId),original);
-  renameSync(`${h.f.executable}.parked`,h.f.executable);await h.preflight.admission.prepare(h.preflight.runScope(original.envelope),signal());
+  renameSync(`${h.f.executable}.parked`,h.f.executable);
+  await h.preflight.admission.prepare(h.preflight.runScope(original.envelope, original.input.parsed.value), signal());
   assert.equal((await claimWithPreflight({ candidateCurrent: () => true,prepareRun:async()=>undefined,preflight:h.preflight,signal:signal(),claim:admit=>h.lifecycle.claimNext(request,admit)})).state,"applied");
-  let opens=0;const factory=preflightSessionFactory({probeProfile:async()=>undefined,open:async()=>{opens++;throw new Error("counted browser effect");}},h.preflight,h.preflight.runScope(original.envelope));
+  let opens = 0;
+  const factory = preflightSessionFactory({ probeProfile: async () => undefined, open: async () => {
+    opens += 1;
+    throw new Error("counted browser effect");
+  } }, h.preflight, h.preflight.runScope(original.envelope, original.input.parsed.value));
   const open={workerId:workerId,workflowId:personLookupDescriptor.id,system:"ucpath" as const,instance:"prod",configFingerprint:original.envelope.configFingerprint,acceptDownloads:false,exclusive:false,signal:signal(),duoCeremony:{} as Parameters<typeof factory.open>[0]["duoCeremony"]};
   await assert.rejects(factory.open(open),/counted browser effect/u);assert.equal(opens,1);
   renameSync(h.f.executable, `${h.f.executable}.parked`);

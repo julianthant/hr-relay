@@ -72,7 +72,7 @@ function commands(database: AuthorityDatabase, descriptors: { resolve(id: string
 async function prepare(arm: "read" | "write" | "preview" = "read") {
   const root = arm === "read" ? childExecutionRoot : childCrashWriteRoot;
   const modules = arm === "read" ? childExecutionModules : childCrashWriteModules(createWriteFixtureWorld()).modules;
-  if (arm === "preview") createWorkflowDescriptorRegistry([root.descriptor], modules.filter(module => module.descriptor !== root.descriptor).map(module => module.descriptor));
+  createWorkflowDescriptorRegistry([root.descriptor], modules.filter(module => module.descriptor !== root.descriptor).map(module => module.descriptor));
   const profile = await createBoundProfileFixture({ sharedMachine: true });
   copyFileSync(join(process.cwd(), "package.json"), join(profile.workspace, "package.json"));
   copyFileSync(join(process.cwd(), "package-lock.json"), join(profile.workspace, "package-lock.json"));

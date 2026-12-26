@@ -14,7 +14,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import ts from "typescript";
 import { afterEach, describe, it } from "vitest";
-import { RunLifecycleRefusedError, isOwnerLost, lifecycleCommandId, requireLifecycleApplied, runContinuationPort, workerRunLifecyclePort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import {
+  RunRecordService, RunLifecycleRefusedError, isOwnerLost, lifecycleCommandId, requireLifecycleApplied, runContinuationPort, workerRunLifecyclePort,
+} from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { deriveWriteBindingProofDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { LATER, NOW, UUID_1, UUID_5, UUID_6, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -121,6 +123,7 @@ describe("canonical run-record service", () => {
       return result;
     };
 
+    measure("registerRunFixture", 0, () => RunRecordService.registerRunFixture(database));
     const historyCommand = { commandId: commandId() };
     assert.deepEqual(measure("clearHistoryResult", 0, () => service.clearHistoryResult(historyCommand)),
       { state: "not-recorded", commandId: historyCommand.commandId });
@@ -532,7 +535,7 @@ describe("current settings selection",()=>{
   it("retry selects active settings and preserves source and journal replay",async ()=>{
     const f=await settingsFixture();
     try{
-      const source=f.create(),terminal=requireLifecycleApplied(f.service.transition({commandId:UUID_5,
+      const source=f.create({ dryRun: false }),terminal=requireLifecycleApplied(f.service.transition({commandId:UUID_5,
         runId:source.envelope.runId,expectedVersion:source.version,lifecycle:{state:"terminal",outcome:"cancelled",endedAt:f.clock.now().toISOString()}}));
       assert.equal(f.save({"timeouts.taskMs":{set:90000}}).state,"applied");
       const selected=f.database.authority.runtimeConfig.get();assert.ok(selected);

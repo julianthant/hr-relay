@@ -439,17 +439,21 @@ try {
   const generation = h.database.getMeta().authorityGeneration;
   assertBlockedRefusal(await claimWithPreflight({ candidateCurrent: () => true, prepareRun: async () => undefined, preflight: h.preflight, signal: signal(), claim: admit => h.lifecycle.claimNext(request, admit) }), original.envelope.runId);
   assert.deepEqual(h.database.authority.runs.get(original.envelope.runId), original); assert.equal(h.database.getMeta().authorityGeneration, generation);
-  h.faults.clear(); await h.preflight.admission.prepare(h.preflight.runScope(original.envelope), signal());
+  h.faults.clear();
+  await h.preflight.admission.prepare(h.preflight.runScope(original.envelope, original.input.parsed.value), signal());
   const claimed = await claimWithPreflight({ candidateCurrent: () => true, prepareRun: async () => undefined, preflight: h.preflight, signal: signal(), claim: admit => h.lifecycle.claimNext(request, admit) }); assert.equal(claimed.state, "applied");
   let opens = 0;
-  const factory = preflightSessionFactory({ probeProfile: async () => undefined, open: async () => { opens += 1; throw new Error("counted browser effect"); } }, h.preflight, h.preflight.runScope(original.envelope));
+  const factory = preflightSessionFactory({ probeProfile: async () => undefined, open: async () => {
+    opens += 1;
+    throw new Error("counted browser effect");
+  } }, h.preflight, h.preflight.runScope(original.envelope, original.input.parsed.value));
   const open = { workerId, workflowId: personLookupDescriptor.id,
     system: "ucpath" as const, instance: "prod", configFingerprint: original.envelope.configFingerprint, acceptDownloads: false, exclusive: false, signal: signal(),
     duoCeremony: {} as Parameters<typeof factory.open>[0]["duoCeremony"] };
   await assert.rejects(factory.open(open), /counted browser effect/); assert.equal(opens, 1);
   h.faults.add("endpoint.ucpath.prod"); await assert.rejects(factory.open(open), PreflightAdmissionRefusal); assert.equal(opens, 1);
   const stale = RunRecordSchema.parse({ ...original, envelope: { ...original.envelope, contractFingerprint: "f".repeat(64) } });
-  assert.throws(() => h.preflight.runScope(stale.envelope), PreflightAdmissionRefusal);
+  assert.throws(() => h.preflight.runScope(stale.envelope, stale.input.parsed.value), PreflightAdmissionRefusal);
 
 } finally {
 await dispose();

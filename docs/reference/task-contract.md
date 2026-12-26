@@ -46,7 +46,18 @@ The effect adds these fields and capabilities.
 | --- | --- | --- |
 | `read` | Required `freshness` and `provenance`. Optional `artifacts: "content-addressed"`. | Observes data. Generic read retry is optional. |
 | `prepare` | `checkpoint: "in-memory-only"`. | Stages ephemeral browser state within a transaction. No mutation token. |
-| `commit` | Required `writeSafety`. | Receives `MutationCapability` through the protected transaction path. |
+| `commit` | Required `writeSafety`, optional `launch`. | Receives `MutationCapability` through the protected transaction path. |
+
+The commit-only `launch` declaration uses `CommitLaunch` from
+`src/models/task/task-definition.ts`. Declare `{ state: "live" }` for a supported live commit,
+or `{ state: "preview-only", reason, stopPoint }` while live execution is unavailable.
+Both preview strings must be nonblank after trimming. The stop point describes the actual
+workflow behavior before the external effect, including whether preparation stages a form or
+only reads a selection. The declaration does not implement the stop.
+An omitted declaration is valid contract metadata but leaves the reaching workflow unverified.
+Declare the capability on the exact sealed task contract used by the installed store.
+`composeWorkflowModule` checks contract identity against its installed task bindings.
+[Write safety](write-safety.md#launch-availability) owns graph-wide admission and preview enforcement.
 
 For a one-time commit, set `writeSafety.idempotency.repeat` to `"forbidden"`.
 The natural key must cover every attempt at that operation. A repeat acknowledgment cannot
