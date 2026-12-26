@@ -24,6 +24,16 @@ const snapshot = RerunValuesSnapshotSchema.parse({
   steps: typed.steps.map(step => ({ key: step.key, state: "completed", nodes: [{ nodeId: step.key, state: "completed", reason: "checkpoint" }] })),
   values: [], transactions: [],
 });
+export function assertCheckingStart() {
+  const matches = h.buttons().filter(button => h.buttonName(button) === "Start run");
+  assert.equal(matches.length, 1);
+  const [start] = matches;
+  assert.ok(start);
+  assert.equal(document.activeElement === start, true);
+  assert.equal(start.getAttribute("aria-busy"), "true");
+  assert.equal(start.getAttribute("aria-disabled"), "true");
+}
+
 async function settleAll() { for (let wait = 0; wait < 6; wait += 1) await h.settle(); }
 async function settleLong() { for (let wait = 0; wait < 6; wait += 1) await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); }); }
 function planFor(request: unknown) {

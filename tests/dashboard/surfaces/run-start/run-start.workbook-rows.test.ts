@@ -150,13 +150,21 @@ it("sends the original envelope again after an unknown result and plans again af
     commands.push(input);
     throw new Error("Reply lost after dispatch");
   } }), { workflows: [workflow], panelWorkflowId: descriptor.id });
-  const startAgain = () => vi.waitFor(() => assert.equal(dialog.disabled("Start live run"), false), { timeout: 10_000 });
+  const startAgain = () => vi.waitFor(() => {
+    assert.equal(dialog.disabled("Start live run"), false);
+    const start = h.buttons().find(button => h.buttonName(button) === "Start live run");
+    assert.ok(start);
+    assert.equal(start.hasAttribute("aria-busy"), false);
+    assert.equal(start.hasAttribute("aria-disabled"), false);
+  }, { timeout: 10_000 });
   await h.settle();
   await chooseCurrent();
   await mode("new-hire");
   await dialog.press("Next");
   await dialog.press("Start live run");
   await startAgain();
+  assert.equal(commands.length, 1);
+  assert.equal(planned.length, 1);
   assert.equal(window.sessionStorage.length, 0);
   await dialog.press("Start live run");
   await startAgain();
