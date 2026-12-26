@@ -82,5 +82,11 @@
     "title": "disables sample keyboard changes and emits no saved notice",
     "line": "expect(remove.disabled).toBe(true);",
     "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8037654311"
+  },
+  {
+    "path": "tests/backend/app/composition/dashboard/notification-sources.integration.test.ts",
+    "title": "reuses inbox projections across a pool change and refreshes them after a notification update",
+    "line": "expect(unchanged.collections).toBe(first.collections);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3831#issuecomment-8084636991"
   }
 ]

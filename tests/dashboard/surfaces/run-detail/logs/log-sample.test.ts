@@ -37,7 +37,7 @@ function assertFoundTransactions(container: HTMLElement): void {
   const table = container.querySelector('[aria-label="UCPath found transactions"]'); assert.ok(table);
   assert.equal(container.querySelectorAll('[aria-label="UCPath found transactions"]').length, 1);
   assert.match(table.textContent ?? '', /T123456/); assert.match(table.textContent ?? '', /11\/01\/26 1:02:03\.123456PM/);
-  assert.match(table.textContent ?? '', /authority unverified/);
+  assert.match(table.textContent ?? '', /Could not verify the list/);
   for (const label of ['Submitted', 'Not submitted']) {
     const button: HTMLButtonElement | undefined = [...table.querySelectorAll('button')].find(candidate => candidate.textContent === label);
     assert.ok(button?.disabled);
@@ -244,7 +244,9 @@ describe('compact run headers', () => {
       useRunWiring.mockReturnValue(loadedWithoutSteps({ header: { title: 'Dry run' }, availableSections: ['logs'] },
         { dryRunPreview: DryRunPreviewWireSchema.parse({ state: 'unavailable', reason }) }));
       const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
-      assert.match(markup, /Dry-run preview unavailable/); assert.match(markup, text);
+      assert.match(markup, /Dry-run preview unavailable/);
+      assert.match(markup, text);
+      assert.doesNotMatch(markup, /No actions yet/);
     }
   });
 
@@ -256,6 +258,7 @@ describe('compact run headers', () => {
     const container = document.createElement('div');
     container.innerHTML = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
     assert.equal(container.querySelectorAll('[aria-label="Full dry-run preview"]').length, 1);
+    assert.doesNotMatch(container.textContent, /No actions yet/);
   });
 
   it('lists a system completion as a Done row and keeps the count and Not clicked row', () => {

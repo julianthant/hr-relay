@@ -77,10 +77,10 @@ const LOG_HEADER = {
     play: search("employment"), ready: "text=/\\d+ of \\d+/" },
   "assistant-started": panel("The run header of a run the assistant started", { steps: readingSteps, timeline: reading,
     status: <RunStateChips row={queueStoryRow("done", 42, { startedBy: { kind: "assistant", readOnly: true } })} />,
-    subtitle: <StartedByLine surface={{ startedBy: { kind: "assistant", readOnly: true } }} wrap className="mt-0.5" />, rerun: { label: "Rerun", run: noop } }),
+    subtitle: <StartedByLine surface={{ startedBy: { kind: "assistant", readOnly: true } }} className="mt-0.5 block" />, rerun: { label: "Rerun", run: noop } }),
   "assistant-started-long": { ...panel("The run header of an assistant-started dry run for an operator with a long name", { steps: readingSteps, timeline: reading,
     status: <RunStateChips row={queueStoryRow("running", 43, { dryRun: true, resolvedInstances: [{ system: "ucpath", instance: "test" }], startedBy: { kind: "assistant", readOnly: true } })} />,
-    subtitle: <StartedByLine surface={{ startedBy: { kind: "assistant", readOnly: true } }} wrap className="mt-0.5" />,
+    subtitle: <StartedByLine surface={{ startedBy: { kind: "assistant", readOnly: true } }} className="mt-0.5 block" />,
     toolbar: <LogActionButton variant="ghost" label="Back to Emergency Contact batch" aria-label="Back to Emergency Contact batch" className="max-w-48" icon={<ArrowLeft aria-hidden className="size-4 shrink-0" />} text={<span className="min-w-0 truncate">Emergency Contact batch</span>} />,
     headerActions: <><LogHeaderButton label="Pause Alex Morgan" icon={<Pause aria-hidden className="size-4" />} onClick={noop} /><LogHeaderButton label="Stop Alex Morgan" icon={<Square aria-hidden className="size-4" />} onClick={noop} /></>,
     rerun: { label: "Rerun", run: noop }, operator: "Alexandria Montgomery-Rivera of the Office of Academic Personnel Operations" }) },
@@ -214,8 +214,8 @@ const preview = (state: DryRunState): Story => {
     { id: "read", label: "Read the request", state: "exercised", detail: "Request read" },
     { id: "write", label: "File the termination", state, detail: state === "not-clicked" ? "Submit not clicked" : state === "skipped" ? "Not needed" : state === "unavailable" ? "Not exercised" : state === "done" ? "Already in UCPath; the form was not staged." : "Filled" },
   ];
-  const content = <div className="mt-4 min-w-0 p-4"><FullDryRunPreview stages={stages} facts={[{ label: "Read the request", value: "Morgan, Alex", sample: true }]} /></div>;
-  return panel(`A dry-run plan with a ${state} step`, { steps: [], timeline: [], content }, "section[aria-label='Full dry-run preview'], [role='region'][aria-label='Full dry-run preview']");
+  const trailingContent = <div className="mt-4 min-w-0 p-4"><FullDryRunPreview stages={stages} facts={[{ label: "Read the request", value: "Morgan, Alex", sample: true }]} /></div>;
+  return panel(`A dry-run plan with a ${state} step`, { steps: [], timeline: [], trailingContent }, "section[aria-label='Full dry-run preview'], [role='region'][aria-label='Full dry-run preview']");
 };
 const DRY_RUN = { exercised: preview("exercised"), "not-clicked": preview("not-clicked"), done: preview("done"), unavailable: preview("unavailable"), skipped: preview("skipped") } satisfies Record<DryRunState, Story>;
 const reviewStory = (title: string, cards: RecordReviewProps["cards"],
@@ -223,11 +223,10 @@ const reviewStory = (title: string, cards: RecordReviewProps["cards"],
   function ReviewExample() {
     const [feedback, setFeedback] = useState(notice);
     const recover = () => setFeedback(undefined);
-    const held = Boolean(feedback && !check);
     const shown = notice && !feedback && !check ? REVIEW_CARDS["employee-address"] : cards;
     return <StoryFrame><ReviewDialog open onOpenChange={noop} subject="Emergency Contact">
       <ReviewNotice state={stale && feedback ? "failed" : "loaded"} feedback={feedback} {...(check ? { check: recover } : { reload: recover })} />
-      <RecordReview runId="run-1" subject="Alex Morgan" cards={shown.map(card => ({ ...card, selectionHeld: held }))} readOnly={settled}
+      <RecordReview runId="run-1" subject="Alex Morgan" cards={shown.map(card => ({ ...card, selectionHeld: Boolean(feedback) }))} readOnly={settled}
         discarded={false} disabled={Boolean(check && feedback)} actionsDisabled={Boolean(feedback)}
         approval={{ selectedCount: shown.filter(card => card.approvalError === undefined).length, error: approvalError }}
         actions={{ onEditField: noop, onCommit: noop, onChange: noop, ...(!settled && { onApprove: noop, onDiscard: noop }) }} />
@@ -248,11 +247,15 @@ const REVIEW = {
   approved: reviewStory("Records already approved", REVIEW_CARDS.approved, { settled: true }),
   empty: reviewStory("A review with no records", REVIEW_CARDS.empty),
 } satisfies Record<ReviewCase, Story>;
+const editedCards = REVIEW_CARDS.ready.map(card => ({
+  ...card, original: card.record,
+  record: { ...card.record, fields: card.record.fields.map(field => field.kind === "relationship" ? { ...field, value: "Sibling" } : field) },
+}));
 const REVIEW_NOTICE = {
   fullscreen: { ...reviewStory("Source page at full size", REVIEW_CARDS.ready),
     play: page => page.getByRole("button", { name: "Full screen", exact: true }).click() },
-  "refresh-failed": reviewStory("A failed refresh with a draft awaiting confirmation", REVIEW_CARDS.ready, { notice: "Not confirmed yet.", check: true, stale: true }),
-  "check-result": reviewStory("Review waiting for confirmation", REVIEW_CARDS.ready, { notice: "Not confirmed yet.", check: true }),
+  "refresh-failed": reviewStory("A failed refresh with a draft awaiting confirmation", editedCards, { notice: "Not confirmed yet.", check: true, stale: true }),
+  "check-result": reviewStory("Review waiting for confirmation", editedCards, { notice: "Not confirmed yet.", check: true }),
   loading: { title: "Reading records", slowFetch: { region: '[role="dialog"]' },
     render: () => <StoryFrame><ReviewDialog open onOpenChange={noop} subject="Emergency Contact"><LogSkeleton /></ReviewDialog></StoryFrame> },
   unavailable: {
@@ -278,9 +281,12 @@ const REVIEW_NOTICE = {
     },
   },
 } satisfies Record<"fullscreen" | "refresh-failed" | "check-result" | "loading" | "unavailable" | "record-unavailable", Story>;
+const stageNames = ["Kuali extraction", "Identity check", "Kronos timecard", "Identity approval", "Pending terminations", "UCPath transaction", "Kuali finalization"];
 const TIMELINE = {
+  "seven-steps": panel("Seven steps including two identity stages", { steps: [], timeline: stageNames.map(label => ({ id: label, label, state: "pending", substeps: [] })) }),
   "hover-card": panel("A running step with substeps, and a step with none", { steps: readingSteps, timeline: reading.map((stage, index) => index === 4 ? { ...stage, substeps: [] } : stage) }),
-} satisfies Record<"hover-card", Story>;
+} satisfies Record<"hover-card" | "seven-steps", Story>;
+
 export const RUN_PANEL_STORIES = defineSurface("run-panel", {
   timeline: TIMELINE, header: HEADER, "log-header": LOG_HEADER, pause: PAUSE, logs: LOGS, decision: DECISION, pick: PICK, found: FOUND, compare: COMPARE, card: CARD,
   command: COMMAND, member: MEMBER, answered: ANSWERED,

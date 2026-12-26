@@ -269,5 +269,8 @@ describe("parked write resolution under another build", () => {
     const held = h.database.authority.writeIntents.get(intent.writeIntentId);
     assert.ok(held?.status === "parked");
     assert.match(held.message, /Relay was updated since this save and cannot save it again/u);
+    assert.match(held.message, /Finish this record in .+?, then choose Mark as failed\./u);
+    assert.equal(held.currentAttemptId, intent.currentAttemptId);
+    assert.equal(h.database.authority.writeAttempts.listByIntent(intent.writeIntentId).length, 1);
   });
 });

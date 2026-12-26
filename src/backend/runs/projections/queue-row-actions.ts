@@ -28,6 +28,7 @@ export interface QueueRowActionFacts {
   readonly rowRevision: number;
   readonly dryRun: boolean;
   readonly isChild: boolean;
+  readonly damaged?: boolean;
   readonly parkedWrite: boolean;
   readonly unresolvedWrite?: boolean;
   readonly writeInFlight?: boolean;
@@ -45,7 +46,7 @@ type ServedCommand = "cancel" | "bump" | "rename" | "delete";
 
 
 const KERNEL_ADMITS: Readonly<Record<ServedCommand, (facts: QueueRowActionFacts) => boolean>> = {
-  cancel: (facts) => !TERMINAL_QUEUE_STATUSES.has(facts.status) && !facts.parkedWrite,
+  cancel: (facts) => !facts.damaged && !TERMINAL_QUEUE_STATUSES.has(facts.status),
 
   bump: (facts) => facts.status === "queued",
 
@@ -85,6 +86,7 @@ function placementOf(command: ServedCommand): ActionDescriptorWire["placement"] 
 
 function cancelBody(facts: QueueRowActionFacts): string {
   const scope = facts.memberCount > 0 ? `Cancels the group and its ${String(facts.memberCount)} delegated members. ` : "";
+  if (facts.parkedWrite) return `${scope}This run will end. You can still answer the save question in Logs.`;
   return `${scope}Final: a cancelled run is never resumed.`;
 }
 

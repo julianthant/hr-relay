@@ -66,7 +66,7 @@ function productServices({ database, clock, descriptors, productWorkflows }: Ser
       history: input => database.authority.assistantHistory.apply(AssistantHistoryOperationSchema.parse(input), clock.now().toISOString()),
     };
     return {
-      notifications: composeNotificationRoutes({ database, clock, lifecycle, descriptors: strictDescriptors, assertCurrent: () => undefined, notificationObserver: observer, notificationTarget }),
+      notifications: composeNotificationRoutes({ database, clock, lifecycle, descriptors: strictDescriptors, notificationObserver: observer, notificationTarget }),
       workbooks: { library, workflows: modules.map(module => module.descriptor) },
       assistant,
     };

@@ -1,4 +1,4 @@
-import { useId, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
+import { useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { ArrowUp, ChevronDown, Hand, Table, Plus, ShieldAlert, Square, X } from 'lucide-react';
 import { Skeleton, InputGroup, InputGroupTextarea, InputGroupAddon, InputGroupButton, DropdownMenu, DropdownMenuTrigger,
@@ -26,7 +26,10 @@ function handleEnter(event: KeyboardEvent<HTMLTextAreaElement>, sendShortcut: Pa
   const action = composerEnterAction(sendShortcut, event.nativeEvent);
   if (action === 'native') return;
   event.preventDefault();
-  if (action === 'send') { send(); return; }
+  if (action === 'send') {
+    if (!event.repeat) send();
+    return;
+  }
   const field = event.currentTarget, start = field.selectionStart, next = `${field.value.slice(0, start)}\n${field.value.slice(field.selectionEnd)}`;
   flushSync(() => setText(next));
   field.setSelectionRange(start + 1, start + 1);
@@ -47,7 +50,6 @@ type ComposerSubmitControls = { onStop?: () => void; sending?: boolean; sendDisa
 const NO_DRAFT: ComposerDraftControls = {};
 const NO_MODEL: ComposerModelControls = {};
 const NO_SUBMISSION: ComposerSubmitControls = {};
-const sendHeld = ({ sending, sendDisabled }: ComposerSubmitControls) => sending === true || sendDisabled === true;
 
 type ComposerInputProps = Pick<AssistantPorts, 'onAttachFile'> & {
   onSend: ComposerSend; disabled?: boolean; autoFocus?: boolean;
@@ -56,20 +58,24 @@ type ComposerInputProps = Pick<AssistantPorts, 'onAttachFile'> & {
 };
 
 type MessageFormProps = {
-  name: string; label: string; composer: Pick<ReturnType<typeof useComposer>, 'text' | 'textarea'>; setText: (text: string) => void; send: () => void;
-  above: ReactNode; controls: ReactNode; autoFocus?: boolean | undefined; disabled?: boolean | undefined; placeholder?: string;
+  name: string; label: string; composer: ReturnType<typeof useComposer>; onEdit: ((text: string) => void) | undefined; send: () => void;
+  above: ReactNode; controls: ReactNode; autoFocus?: boolean | undefined; disabled?: boolean | "readonly" | undefined; placeholder?: string;
 };
 
-function MessageForm({ name, label, composer: { text, textarea }, setText, send, above, controls, autoFocus, disabled, placeholder }: MessageFormProps) {
-  const { sendShortcut } = usePersonPreferences().value, id = useId();
+function MessageForm({ name, label, composer: { text, textarea, setText }, onEdit, send, above, controls, autoFocus, disabled, placeholder }: MessageFormProps) {
+  const { sendShortcut } = usePersonPreferences().value;
+  const change = (next: string) => {
+    setText(next);
+    onEdit?.(next);
+  };
   return <InputGroup aria-label={name} onSubmit={event => {
     event.preventDefault();
     send();
   }}>
     {above}
-    <label className="hub-sr-only" htmlFor={id}>{label}</label>
-    <InputGroupTextarea id={id} name="message" autoFocus={autoFocus} ref={textarea} autoComplete="off" rows={1} maxLength={4000} placeholder={placeholder} value={text} disabled={disabled}
-      onChange={event => setText(event.target.value)} onKeyDown={event => handleEnter(event, sendShortcut, send, setText)} />
+    <InputGroupTextarea aria-label={label} name="message" autoFocus={autoFocus} ref={textarea} autoComplete="off" rows={1} maxLength={4000} placeholder={placeholder} value={text}
+      disabled={disabled === true} readOnly={disabled === "readonly"}
+      onChange={event => change(event.target.value)} onKeyDown={event => !event.currentTarget.readOnly && handleEnter(event, sendShortcut, send, change)} />
     <InputGroupAddon aria-label="Message controls">{controls}</InputGroupAddon>
   </InputGroup>;
 }
@@ -92,27 +98,25 @@ const leftQueue = (files: readonly string[]) => files.length === 0
   ? 'Original already left the queue.'
   : `Original already left the queue. ${files.join(', ')} ${files.length === 1 ? 'is' : 'are'} not attached.`;
 
-export function QueuedMessageEditor({ edit: { item, queued }, disabled, onEdit, onSend, onCancel, children }: QueuedEditorProps) {
-  const composer = useComposer({ onSend, initialText: item.message, awaitsReply: settlesAtOnce });
+export function QueuedMessageEditor({ edit: { item, queued, initialText, conflict }, disabled, onEdit, onSend, onCancel, children }: QueuedEditorProps) {
+  const composer = useComposer({ onSend, initialText, awaitsReply: settlesAtOnce });
   const empty = !composer.text.trim();
   const send = () => { if (!disabled && !empty) void composer.send(); };
-  const setText = (next: string) => {
-    composer.setText(next);
-    onEdit(next);
-  };
   return <div className="hub-composer-wrap" onKeyDown={event => {
-    if (event.key !== 'Escape') return;
+    if (disabled || event.key !== 'Escape') return;
     event.preventDefault();
     onCancel();
   }}>
     {children}
-    <MessageForm name={queued ? 'Edit queued message' : 'New message'} label={queued ? 'Queued message' : 'Message Relay'} composer={composer} setText={setText} send={send} autoFocus
+    {conflict && <div role="status" className="hub-chat-notice">Changed in another window</div>}
+    <MessageForm disabled={disabled && "readonly"} name={queued ? 'Edit queued message' : 'New message'} label={queued ? 'Queued message' : 'Message Relay'}
+      composer={composer} onEdit={onEdit} send={send} autoFocus
       above={<>
         <div role="status" className="hub-queue-left">{!queued && leftQueue(item.attachments.map(({ name }) => name))}</div>
         {queued && item.attachments.length > 0 && <ul className="hub-files" aria-label="Attached files">{item.attachments.map(file => <FileTile key={file.id} name={file.name} />)}</ul>}
       </>}
       controls={<>
-        <InputGroupButton size="sm" className="ml-auto" onClick={onCancel}>Cancel</InputGroupButton>
+        <InputGroupButton size="sm" className="ml-auto" disabled={disabled} onClick={onCancel}>Cancel</InputGroupButton>
         <SendButton label={queued ? 'Save message' : undefined} empty={empty} disabled={disabled} />
       </>} />
   </div>;
@@ -143,22 +147,24 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, child
   const [picked, setPicked] = usePickedModel(modelPreference);
   const attachments = useAttachments(composer, onAttachFile ?? readAssistantAttachment), { attaching, attach, dropFailed } = attachments;
   const empty = !text.trim(), stop = onStop !== undefined && empty;
-  const blocked = disabled || sendHeld(submission) || attaching || picked !== undefined;
+  const blocked = disabled || submission.sending || sendDisabled || attaching || picked !== undefined;
   const send = () => {
     if (blocked || empty) return;
     void composer.send(dropFailed);
   };
-  const setText = (next: string) => { composer.setText(next); onEdit?.(next); };
-  const menu = (kind: ComposerMenu, label: string, trigger: ReactNode, children: ReactNode) => <DropdownMenu open={composer.menu === kind} onOpenChange={open => composer.setMenu(open ? kind : null)}>
-    <Tooltip content={kind === 'model' ? undefined : label} {...(kind === 'approval' && approvalMode === 'full-access' ? { open: false } : {})}><DropdownMenuTrigger asChild><InputGroupButton id={`hub-${kind}-trigger`}
-      size={kind === 'model' || kind === 'approval' && approvalMode === 'full-access' ? 'sm' : 'icon-sm'} aria-label={label}
-      className={kind === 'approval' && approvalMode === 'full-access' ? 'hub-full-access' : undefined}
-      disabled={disabled || attaching || kind === 'approval' && modelPreference === undefined}>{trigger}</InputGroupButton></DropdownMenuTrigger></Tooltip>
-    <DropdownMenuContent ref={composer.popup} side="top" align="start"
-      sideOffset={8} collisionAvoidance={{ side: 'none', align: 'shift' }} collisionPadding={8} className="hub-assistant-menu hub-menu" data-menu={kind}>
-      <DropdownMenuGroup>{children}</DropdownMenuGroup>
-    </DropdownMenuContent>
-  </DropdownMenu>;
+  const menu = (kind: ComposerMenu, label: string, trigger: ReactNode, children: ReactNode) => {
+    const full = kind === 'approval' && approvalMode === 'full-access';
+    return <DropdownMenu open={composer.menu === kind} onOpenChange={open => composer.setMenu(open ? kind : null)}>
+      <Tooltip content={kind === 'model' ? undefined : label} {...(full ? { open: false } : {})}><DropdownMenuTrigger asChild><InputGroupButton id={`hub-${kind}-trigger`}
+        size={kind === 'model' || full ? 'sm' : 'icon-sm'} aria-label={label}
+        className={full ? 'hub-full-access' : undefined}
+        disabled={disabled || attaching || kind === 'approval' && modelPreference === undefined}>{trigger}</InputGroupButton></DropdownMenuTrigger></Tooltip>
+      <DropdownMenuContent ref={composer.popup} side="top" align="start"
+        sideOffset={8} collisionAvoidance={{ side: 'none', align: 'shift' }} collisionPadding={8} className="hub-assistant-menu hub-menu" data-menu={kind}>
+        <DropdownMenuGroup>{children}</DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>;
+  };
   const modelMenu = () => {
     if (modelLoading) return <span className="hub-model-text"><Skeleton className="h-3.5 w-28" /></span>;
     const shown = picked ?? modelPreference, saving = picked !== undefined;
@@ -199,11 +205,12 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, child
     <DropdownMenuItem className="hub-menu-option" onSelect={() => fileInput.current?.click()}><Plus aria-hidden />{optionCopy('Attach file')}</DropdownMenuItem>);
   return <div className="hub-composer-wrap">
     {children?.(approvalMode)}
-    <MessageForm name="Message composer" label="Message Relay" composer={composer} setText={setText} send={send} autoFocus={autoFocus} disabled={disabled} placeholder="Ask Relay"
+    <MessageForm name="Message composer" label="Message Relay" composer={composer} onEdit={onEdit} send={send} autoFocus={autoFocus} disabled={disabled} placeholder="Ask Relay"
       above={<><CapturedRows /><AttachedFiles composer={composer} attachments={attachments} submission={submission} /></>}
       controls={<>{attachMenu()}{approvalMenu()}{modelMenu()}<SendButton stop={stop} empty={empty} disabled={stop ? sendDisabled : blocked} onStop={onStop} /></>} />
     <input type="file" hidden ref={fileInput} onChange={event => {
-      const file = event.target.files?.[0]; event.target.value = '';
+      const file = event.target.files?.[0];
+      event.target.value = '';
       if (file) void attach(file);
     }} />
   </div>;

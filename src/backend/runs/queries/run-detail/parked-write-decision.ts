@@ -13,7 +13,7 @@ function savedChoiceHint(action: ActionDescriptorWire | undefined, record: Parke
 }
 
 export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCode: string; readBack: boolean; acceptsTransactionId: boolean;
-  recordId?: string; system?: string; batchStopped?: boolean; earlierSave?: EarlierSave }>,
+  cancelled?: boolean; recordId?: string; system?: string; batchStopped?: boolean; earlierSave?: EarlierSave }>,
   actions: readonly ActionDescriptorWire[]): RunDecisionWire {
   const find = (command: string) => actions.find(action => action.kind === "command" && action.command === command);
   const sending = (id: string, action: ActionDescriptorWire | undefined, text: Readonly<{ label?: string; hint?: string }>, input?: DecisionInputWire) => action === undefined ? []
@@ -21,12 +21,17 @@ export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCod
       ...(action.kind === "command" && action.confirm !== undefined ? { confirm: action.confirm } : {}) }];
   const saved = actions.find(action => action.key === SAVED_ANSWER_KEY);
   const record = PARKED_WRITE_RECORDS[parked.taskId];
+  const details = (readBack: boolean) => {
+    const text: { title?: string; context?: string } = record === undefined ? {} : parkedWriteText(record, readBack, parked.recordId);
+    return withEarlierSave(parked.cancelled ? { ...text, context: ["Save unclear", text.context].filter(Boolean).join(". ") } : text, parked.earlierSave);
+  };
   const transaction = parked.acceptsTransactionId ? { kind: "text" as const, label: "Transaction number", placeholder: "T00000000", pattern: "^T\\d+$" } : undefined;
   const savedHint = savedChoiceHint(saved, record, transaction !== undefined);
   const staysParked = savedHint.hint === SAVED_STAYS_PARKED_HINT;
   const check = find("check-parked-write");
   const notSaved = (label: string | undefined) => sending("not-saved", find("resolve-write-absent"),
-    parked.batchStopped === true ? { label: "Not saved", hint: BATCH_STOPPED_HINT } : label === undefined ? {} : { label });
+    parked.cancelled === true ? { label: "Not saved", hint: "Checks again without submitting." }
+      : parked.batchStopped === true ? { label: "Not saved", hint: BATCH_STOPPED_HINT } : label === undefined ? {} : { label });
   if (parked.readBack) {
     const system = record?.system ?? parked.system;
     return projectDecision("read-back-failed", [
@@ -34,7 +39,7 @@ export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCod
       ...sending("saved", saved, staysParked ? { label: "Saved", ...savedHint } : savedHint, transaction),
       ...notSaved(system === undefined ? undefined : withdrawnFileAgainLabel(system)),
       ...sending("mark-as-failed", find("fail-read-back"), {}),
-    ], withEarlierSave(record === undefined ? {} : parkedWriteText(record, true, parked.recordId), parked.earlierSave));
+    ], details(true));
   }
   return projectDecision(parked.parkedCode === "unknown" ? "write-unknown" : "write-parked", [
     ...sending("check-again", check, {}),
@@ -44,7 +49,7 @@ export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCod
     }, transaction),
     ...notSaved(record === undefined ? undefined : `Not saved, ${record.again}`),
     ...sending("mark-as-failed", find("fail-read-back"), {}),
-  ], { ...withEarlierSave(record === undefined ? {} : parkedWriteText(record, false, parked.recordId), parked.earlierSave),
+  ], { ...details(false),
     ...(staysParked ? { recommend: check === undefined ? null : "check-again" } : {}) });
 }
 

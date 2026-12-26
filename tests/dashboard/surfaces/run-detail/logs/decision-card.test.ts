@@ -52,8 +52,20 @@ describe("the answer's state at its question", () => {
     await show({ state: "refused", feedback: "Refused." });
     await show({ state: "refused", feedback: "Refused." });
     assert.deepEqual(seen, [{ block: "nearest" }]);
+    host.setAttribute("role", "region");
+    const nextFrame = () => act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
     await show({ state: "refused", feedback: "Refused." }, "reopened");
+    await nextFrame();
     assert.equal(seen.length, 1);
+    const bounds = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return new DOMRect(0, 0, 400, this === host ? 200 : 300);
+    });
+    await show({ state: "refused", feedback: "Refused." }, "clipped");
+    await nextFrame();
+    await show({ state: "refused", feedback: "Refused." }, "clipped");
+    await nextFrame();
+    assert.deepEqual(seen, [{ block: "nearest" }, { block: "nearest" }]);
+    bounds.mockRestore();
     assert.ok(document.activeElement === document.body);
     Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   });
