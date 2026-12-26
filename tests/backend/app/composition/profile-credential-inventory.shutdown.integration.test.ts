@@ -11,7 +11,10 @@ import { createContentAddressedArtifactWriter, decodeStoredArtifact } from "../.
 import { createDiagnosticCaptureService } from "../../../../src/backend/logs/diagnostics/diagnostic-capture.js";
 import { failure, foundationFixture, terminalizeFixtureFailure } from "../../../support/helpers/database-foundation/fixtures.js";
 import { stopSyntheticDatabaseWorkers } from "../../../support/helpers/synthetic-database-admission.js";
-import { manualClock } from "../../../../src/rules/time/clock.js";
+import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
+import { OcrPageInputSchema } from "../../../../src/models/workflows/ocr/source-manifest.js";
+import { donePage, sourceFixture } from "../../../support/fixtures/ocr/source-pages.js";
+import { manualClock, systemClock } from "../../../../src/rules/time/clock.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
 async function shutdownFixture() {
@@ -169,5 +172,145 @@ it.skipIf(process.platform === "win32").each([
     await context.account.close();
     context.database.close();
     await f.close();
+  }
+});
+
+it.each(["rollback", "second attachment"])("stops after screenshot publication fails at %s", async scenario => {
+  const f = await foundationFixture({ sharedMachine: true });
+  const { admission } = f.profile;
+  try {
+    let published = 0;
+    const artifacts = createContentAddressedArtifactWriter({
+      admission,
+      injectFault(step) {
+        if (step !== "published") return;
+        published++;
+        if (published === 2) throw new Error("second attachment");
+      },
+    });
+    const service = createDiagnosticCaptureService({ artifacts, authority: f.db.authority, clock: f.clock, ids: { uuid: randomUUID } });
+    const screenshot = (text: string) => ({
+      kind: "screenshot" as const, mediaType: "image/png" as const, sensitivity: "restricted" as const, bytes: Buffer.from(text), width: 1, height: 1,
+    });
+    const request = {
+      trigger: "operator-request" as const, requestedBy: "local-operator" as const, runId: f.run.envelope.runId,
+      configFingerprint: f.snapshot.fingerprint, descriptorFingerprint: f.run.envelope.contractFingerprint, fields: [],
+      attachments: [screenshot("first screenshot")],
+    };
+    if (scenario === "rollback") {
+      const prepared = await service.prepare(request);
+      assert.throws(() => f.db.withAuthorityTransaction(() => {
+        service.persist(prepared);
+        throw new Error("rollback");
+      }), /rollback/u);
+      service.discard(prepared);
+    } else {
+      await assert.rejects(service.capture({ ...request, attachments: [...request.attachments, screenshot("next screenshot")] }), /second attachment/u);
+    }
+    assert.equal(published, scenario === "rollback" ? 1 : 2);
+    assert.deepEqual(f.db.authority.diagnosticBundles.listByRun(f.run.envelope.runId), []);
+    const names = fs.readdirSync(admission.artifactRoot);
+    assert.equal(names.length, published * 2);
+    for (const name of names) assert.equal(lstatSync(join(admission.artifactRoot, name)).nlink, 2);
+    terminalizeFixtureFailure(f, f.run, failure());
+    stopSyntheticDatabaseWorkers({ database: f.db, path: f.path });
+    await composeProfileClosureInventory({ admission, database: f.db, clock: f.clock, hostFacts: { primaryDisplay: null } }).prepareShutdown();
+    assert.deepEqual(fs.readdirSync(admission.artifactRoot), []);
+  } finally {
+    await f.dispose();
+  }
+});
+
+async function abandonedScreenshot(pinned = false) {
+  const fixture = await shutdownFixture();
+  const { admission } = fixture.f;
+  const writer = createContentAddressedArtifactWriter({ admission });
+  const stage = await writer.stageDiagnostic(Buffer.from("abandoned screenshot"), { mediaType: "image/png" }, pinned ? "pinned" : "ordinary");
+  const ref = stage.publish();
+  stage.release();
+  const root = admission.artifactRoot;
+  const final = join(root, `${ref.sha256}.artifact`);
+  const name = fs.readdirSync(root).find(entry => entry.endsWith(".diagnostic.tmp"));
+  assert.ok(name);
+  let stopped = false;
+  const stop = async () => {
+    if (stopped) return;
+    await fixture.context.account.close();
+    fixture.context.database.close();
+    stopped = true;
+  };
+  const close = async () => {
+    await stop();
+    await fixture.f.close();
+  };
+  return { ...fixture, root, ref, final, stage: join(root, name), stop, close };
+}
+
+it("keeps a referenced screenshot and removes only its staging name at shutdown", async () => {
+  const pair = await abandonedScreenshot();
+  try {
+    const stored = readFileSync(pair.final);
+    const page = OcrPageInputSchema.parse({ ...sourceFixture(1).inputs[0], image: pair.ref });
+    pair.context.database.authority.ocrExtractions.insert(donePage(page).output);
+    await pair.inventory.prepareShutdown();
+    assert.deepEqual(readFileSync(pair.final), stored);
+    assert.equal(lstatSync(pair.final).nlink, 1);
+    assert.equal(fs.existsSync(pair.stage), false);
+  } finally {
+    await pair.close();
+  }
+});
+
+it.each(["pinned", "replaced", "third link"])("refuses shutdown and preserves both names for a %s screenshot", async scenario => {
+  const pair = await abandonedScreenshot(scenario === "pinned");
+  try {
+    if (scenario === "replaced") {
+      unlinkSync(pair.final);
+      writeFileSync(pair.final, readFileSync(pair.stage), { mode: 0o600 });
+    }
+    if (scenario === "third link") linkSync(pair.final, join(pair.root, "extra"));
+    const before = fs.readdirSync(pair.root).map(name => [name, lstatSync(join(pair.root, name)).ino, readFileSync(join(pair.root, name))]);
+    await assert.rejects(pair.inventory.prepareShutdown(), /profile-inventory-|diagnostic-stage-/u);
+    assert.deepEqual(fs.readdirSync(pair.root).map(name => [name, lstatSync(join(pair.root, name)).ino, readFileSync(join(pair.root, name))]), before);
+  } finally {
+    await pair.close();
+  }
+});
+
+it.each(["both names", "interrupted removal"])("repairs %s before a stopped profile upgrade checks its files", async scenario => {
+  const pair = await abandonedScreenshot();
+  const unlink = fs.unlinkSync;
+  try {
+    const profileId = pair.f.admission.profileBinding.profileId;
+    const stored = readFileSync(pair.stage);
+    if (scenario === "interrupted removal") {
+      const spy = vi.spyOn(fs, "unlinkSync").mockImplementation(path => {
+        if (path === pair.stage) throw new Error("interrupted between removals");
+        unlink(path);
+      });
+      try {
+        syncBuiltinESMExports();
+        await assert.rejects(pair.inventory.prepareShutdown(), /interrupted between removals/u);
+        assert.equal(fs.existsSync(pair.final), false);
+        assert.deepEqual(readFileSync(pair.stage), stored);
+        assert.equal(lstatSync(pair.stage).nlink, 1);
+      } finally {
+        spy.mockRestore();
+        syncBuiltinESMExports();
+      }
+    }
+    await pair.stop();
+    const restore = pair.f.machine.machine.acquireOfflineMaintenance();
+    try {
+      const owner = await pair.f.machine.upgrade.forStartupProfileUpgrade({
+        browserClosure: profileBrowserClosure, profileId, restore, clock: systemClock, hostFacts: { primaryDisplay: null },
+      });
+      owner.release();
+      assert.deepEqual(fs.readdirSync(pair.root), []);
+    } finally {
+      restore.release();
+    }
+  } finally {
+    await pair.close();
   }
 });
