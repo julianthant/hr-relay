@@ -4,7 +4,7 @@ import { DatabaseSync, StatementSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { holdsWriteAnswer } from "../../../../src/backend/storage/sqlite/write-answer-authority.js";
+import { canRestoreQueuedWrite } from "../../../../src/backend/storage/sqlite/write-answer-authority.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKER_ID, unknownProbeVerdict } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { recoverInterruptedTestRun } from "../../../support/helpers/backend/run-record-service-world.js";
@@ -91,7 +91,7 @@ it("reads after an earlier Check again but holds a later check for the same atte
   assert.deepEqual(parkedIntent(h.database), before);
 });
 
-it.each(["present", "missing"] as const)("checks %s closure proof for an expired Check again across generations", async proof => {
+it("requires closure proof for an expired Check again across generations", async () => {
   const { h, runId, check } = await waiting();
   check(runId, true);
   assert.equal(answerParkedSave(h, runId, "resolve-write-absent").state, "applied");
@@ -102,17 +102,20 @@ it.each(["present", "missing"] as const)("checks %s closure proof for an expired
   assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
   assert.equal(parkedSaveOf(h.database, runId).intent.generation, first.generation + 1);
   assert.equal(answerParkedSave(h, runId, "recheck-write").state, "applied");
-  if (proof === "missing") editOpenStore(DatabaseSync, h, raw => {
+  h.world.events.length = 0;
+  const claim = () => claimAnsweredRun({ database: h.database, lifecycle: testRunService(h.database, h.clock) }, runId);
+  assert.throws(() => h.database.withAuthorityTransaction(() => {
+    assert.equal(claim().state, "applied");
+    throw new Error("restore queued answer");
+  }), /restore queued answer/u);
+  assert.deepEqual(h.world.events, []);
+  editOpenStore(DatabaseSync, h, raw => {
     editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [commandId]);
     editStoredProof(raw, undefined, "DELETE FROM commands WHERE id=?", [commandId]);
   });
-  h.world.events.length = 0;
   const before = parkedIntent(h.database);
-  const claim = claimAnsweredRun({ database: h.database, lifecycle: testRunService(h.database, h.clock) }, runId);
-  if (proof === "missing") {
-    assert.deepEqual(claim, { state: "refused", refusal: { reason: "none-eligible" } });
-    assert.deepEqual(parkedIntent(h.database), before);
-  } else assert.equal(claim.state, "applied");
+  assert.deepEqual(claim(), { state: "refused", refusal: { reason: "none-eligible" } });
+  assert.deepEqual(parkedIntent(h.database), before);
   assert.deepEqual(h.world.events, []);
 });
 
@@ -239,13 +242,15 @@ it("returns only matching decision rows before and after a proof cache invalidat
   const { database } = h;
   const run = database.authority.runs.get(runId);
   assert.ok(run);
+  const intent = parkedIntent(database);
+  assert.ok(intent.status === "parked");
   database.withAuthorityTransaction(authority => {
     for (let i = 0; i < 8; i++) check(randomUUID(), true, randomUUID());
     const reads = vi.spyOn(StatementSync.prototype, "all");
     try {
-      assert.equal(holdsWriteAnswer(authority, run), false);
+      assert.equal(canRestoreQueuedWrite(authority, { ...run, cancelRequested: true }, intent), true);
       check(randomUUID(), true, randomUUID());
-      assert.equal(holdsWriteAnswer(authority, run), false);
+      assert.equal(canRestoreQueuedWrite(authority, { ...run, cancelRequested: true }, intent), true);
       const counts = reads.mock.contexts.flatMap((statement, index) => {
         if (!(statement instanceof StatementSync) || !statement.sourceSQL.includes("check-parked-write")) return [];
         const result = reads.mock.results[index];
@@ -266,15 +271,15 @@ it.each(["outer transaction", "savepoint"])("discards a conflicting check proof 
   const intent = parkedIntent(database);
   assert.ok(intent.status === "parked");
   const rollback = () => assert.throws(() => database.withAuthorityTransaction(authority => {
-    assert.equal(holdsWriteAnswer(authority, run), false);
+    assert.equal(canRestoreQueuedWrite(authority, { ...run, cancelRequested: true }, intent), true);
     check(randomUUID());
-    assert.equal(holdsWriteAnswer(authority, run), true);
+    assert.equal(canRestoreQueuedWrite(authority, { ...run, cancelRequested: true }, intent), false);
     throw new Error("rollback conflicting check");
   }), /rollback conflicting check/u);
   if (boundary === "outer transaction") rollback();
   database.withAuthorityTransaction(authority => {
     if (boundary === "savepoint") rollback();
-    assert.equal(holdsWriteAnswer(authority, run), false);
+    assert.equal(canRestoreQueuedWrite(authority, { ...run, cancelRequested: true }, intent), true);
     assert.equal(authority.commands.listSaveDecisions(runId, intent.currentAttemptId).length, 1);
   });
 });
