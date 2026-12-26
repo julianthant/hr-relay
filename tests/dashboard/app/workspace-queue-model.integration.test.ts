@@ -84,15 +84,13 @@ it.each([true, false])("keeps a failed Start visible for an unavailable workflow
 });
 
 it("receives a refused Start in the open Queue and keeps Failed and Needs you counts with its workflow", async () => {
-  const relay = await world.open();
+  const relay = await world.open("fail-run-insert");
   await relay.show();
   const workflows = () => document.querySelector('nav[aria-label="Workflows"]');
   await relay.press(workflows, /^Person Lookup/u);
   const queue = () => document.querySelector('[data-queue-scroll]');
   await relay.waitFor(() => queue()?.textContent?.includes("No runs on this day") || undefined, "the empty subscribed Queue");
-  await relay.failRunInsert(async () => {
-    await assert.rejects(relay.start("person-lookup", { mode: "search", crmCheck: true, keepNonHdh: false, includeCrmDates: true, emplId: EXECUTOR_EID }), /commands refused/u);
-  });
+  await assert.rejects(relay.start("person-lookup", { mode: "search", crmCheck: true, keepNonHdh: false, includeCrmDates: true, emplId: EXECUTOR_EID }), /commands refused/u);
   await relay.waitFor(() => queue()?.querySelector('[data-queue-mark="failed"]'), "the streamed failure");
   failedCard("Person Lookup", EXECUTOR_EID);
   await relay.press(workflows, /^Separations/u);
