@@ -25,3 +25,21 @@ test("a notice under the drag strip of the Mac window takes the click", async ({
   await asMacWindow(page);
   await expect(notice).toHaveCSS("-webkit-app-region", "no-drag");
 });
+
+test("keeps a refused save above the Mac settings scroll area", async ({ page }) => {
+  await page.goto("/");
+  await asMacWindow(page);
+  await page.evaluate(() => {
+    const mount: unknown = Reflect.get(window, "mount");
+    if (typeof mount !== "function") throw new Error("Missing gallery mount");
+    Reflect.apply(mount, window, [{ story: "settings/save/refused" }]);
+  });
+  await page.locator('[data-settings-path="preferences.notifications.failures"] [role="switch"]').click();
+  const notice = page.locator(".settings-save-problem");
+  await expect(notice).toHaveText("Settings not saved");
+  const box = await notice.boundingBox();
+  const content = await page.locator(".settings-content").boundingBox();
+  if (!box || !content) throw new Error("Missing settings notice or page");
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(content.y);
+});

@@ -10,6 +10,18 @@ const rows = (...items: readonly NotificationItem[]) => noticeSections(items).fl
 const ids = (...items: readonly NotificationItem[]) => rows(...items).map(row => row.items.map(item => item.id));
 const PEOPLE = ["Morrow, Bea", "Okafor, Ines", "Abara, Femi", "Castellan, Rui", "Lind, Nora"];
 
+it("classifies each notice once with standing notices ahead of history", () => {
+  const standing = done("active", "Example", { standing: true, readOnlyHistory: true });
+  const items = [standing, done("earlier", "Example", { readOnlyHistory: true })];
+  let reads = 0;
+  Object.defineProperty(items, 0, { get() {
+    reads++;
+    return standing;
+  } });
+  assert.deepEqual(noticeSections(items).map(section => section.label), ["Needs you", "History"]);
+  assert.equal(reads, 1);
+});
+
 describe("one row for one event", () => {
   it.each([
     [1, "Bea Morrow in Onboarding"],

@@ -7,7 +7,7 @@ import type { HeldNotificationStatus } from "../client/subscriptions/row-store.j
 import type { NotificationItem, NotificationsState } from "../surfaces/notifications/notifications-view-model.js";
 import { clearAllNotices, clearNotice, type ClearedRows, type InboxLive, type InboxRequest, type InboxSession } from "./inbox-commands.js";
 import { openNotice, readAllNotices, type NoticeNavigation } from "./inbox-control.js";
-import { foldRows, inboxMessage, inboxProjection, notificationItem, notificationTargetMatches, shownRows } from "./inbox-rows.js";
+import { NO_MODES, foldRows, inboxMessage, inboxProjection, notificationItem, notificationTargetMatches, shownRows } from "./inbox-rows.js";
 import type { RunModes } from "./notice-events.js";
 
 export { foldRows, inboxMessage, inboxProjection, notificationPolicy, notificationTargetMatches } from "./inbox-rows.js";
@@ -90,11 +90,17 @@ function useInboxState({ list, rows }: InboxRows, { authority: { now, dayState }
 type DayView = DashboardCommandBinding["authority"]["dayState"]["day"];
 
 function useRunModes(day: DayView): RunModes {
-  const held = useRef<{ modes: RunModes; day?: Extract<DayView, { state: "loaded" }>["value"] }>({ modes: new Map() });
+  const held = useRef<{ modes: RunModes; day?: Extract<DayView, { state: "loaded" }>["value"] }>({ modes: NO_MODES });
   if (day.state === "loaded" && held.current.day !== day.value) {
     const { modes } = held.current;
-    const changed = day.value.queueSurfaces.map(run => [run.runId, run.dryRun ? "dry-run" : "live"] as const).filter(([run, mode]) => modes.get(run) !== mode);
-    held.current = { day: day.value, modes: changed.length === 0 ? modes : new Map([...modes, ...changed]) };
+    let changed: Map<string, "dry-run" | "live"> | undefined;
+    for (const run of day.value.queueSurfaces) {
+      const mode = run.dryRun ? "dry-run" : "live";
+      if ((changed ?? modes).get(run.runId) === mode) continue;
+      changed ??= new Map(modes);
+      changed.set(run.runId, mode);
+    }
+    held.current = { day: day.value, modes: changed ?? modes };
   }
   return held.current.modes;
 }
@@ -159,7 +165,7 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
 
   const arrivals = useArrivals(request, live, dayState.subscribePublications);
   const { overlay } = served;
-  const session = useMemo<InboxSession>(() => ({ request, live, ...grouped, refresh: () => live.current.binding.authority.dayState.refresh(),
+  const session = useMemo<InboxSession>(() => ({ request, live, groups: grouped.groups, refresh: () => live.current.binding.authority.dayState.refresh(),
     notify: text => updateCommandNotice(() => text), overlay, setCleared: next => updateCleared(() => next),
     markGone: id => updateGone(previous => new Set([...(previous ?? []), id])) }), [request, grouped, overlay, updateCommandNotice, updateCleared, updateGone]);
   return useInboxActions(session, { state: useInboxState(served, binding, grouped, gone), usable, clearsNow,

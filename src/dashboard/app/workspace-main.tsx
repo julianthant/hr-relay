@@ -1,5 +1,5 @@
 import { usePersonPreferences } from "../lib/person-preferences.js";
-import { FailureNotice, Notice } from "../ds/ui.js";
+import { DelayedSpinner, FailureNotice } from "../ds/ui.js";
 import { BulkCommandFeedback } from "../surfaces/queue/queue-toolbar.js";
 import { SessionPanel } from "../surfaces/sessions/session-panel.js";
 import { DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js";
@@ -14,25 +14,27 @@ import { DashboardPageBoundary } from "./dashboard-page-boundary.js";
 import { DashboardTakeovers } from "./dashboard-takeovers.js";
 import type { WorkspaceInput } from "./workspace-input.js";
 import { WorkspaceLogColumn } from "./workspace-log-column.js";
+import { usePreflightAttention } from "./workspace-signals-model.js";
 import type { Workspace } from "./workspace-model.js";
 import { WorkspaceQueueColumn } from "./workspace-queue-column.js";
 
-function WorkspaceNotices({ workspace: { route, takeover, boot, application, dayView, workflow } }: { workspace: Workspace }) {
+function WorkspaceNotices({ workspace: { takeover, boot, application, dayView, workflow, commandScope, recovery } }: { workspace: Workspace }) {
+  const check = usePreflightAttention(commandScope.client);
   const day = dayView.state.day;
   const { problem, state } = usePersonPreferences();
-  return <>
-    {takeover !== "settings" && state !== "failed" && problem && <div className="fixed left-1/2 top-2 z-50 -translate-x-1/2 rounded-lg bg-background">
-      <FailureNotice form="row" sentence={problem} />
-    </div>}
-    <StorageNotice key={JSON.stringify([takeover, route.settings, route.run, route.explore])} storage={boot.storage} />
-    {application.quitting && <Notice sticky tone="info" title="Relay quits after runs pause" />}
+  const unsaved = takeover !== "settings" && state !== "failed" && problem;
+  return <div className="workspace-notices">
+    {unsaved && <FailureNotice form="row" sentence={unsaved} />}
+    {recovery.map(entry => <FailureNotice key={entry.inFlightKey} form="row" sentence={recoveryToastTitle(entry)} />)}
+    {check && <FailureNotice form="row" {...check} />}
+    {application.quitting && <FailureNotice form="row" sentence="Relay quits after runs pause" />}
     <ConnectionNotices frozenIso={boot.serverClock.now} streamDown={dayView.streamDown} dayFailed={dayView.failed} lifecycleFailed={application.lifecycleFailed} />
     {day.state === "loaded" && stoppedWorkerToasts(day.value, workflow.labelOf)
-      .map(warning => <Notice key={warning.title} sticky tone={warning.tone} title={warning.title} name={warning.name} />)}
-  </>;
+      .map(warning => <FailureNotice key={warning.title} form="row" sentence={warning.title} />)}
+  </div>;
 }
 
-function WorkspaceFeedback({ workspace: { recovery, commands, bulk, navigation, openNotification, toast } }: { workspace: Workspace }) {
+function WorkspaceFeedback({ workspace: { commands, bulk, navigation, openNotification, toast } }: { workspace: Workspace }) {
   const selectBulkRun = (runId: string): void => {
     if (bulk.opened === null) {
       navigation.selectRun(runId);
@@ -47,19 +49,20 @@ function WorkspaceFeedback({ workspace: { recovery, commands, bulk, navigation, 
     openNotification({ kind: "run", runId: RunIdSchema.parse(runId), day }, () => undefined, refuse);
   };
   return <>
-    {recovery.map(entry => <Notice key={entry.inFlightKey} tone="warning" sticky title={recoveryToastTitle(entry)} />)}
     <BulkCommandFeedback bulkOutcome={bulk.opened ?? bulk.latest} reviewing={bulk.reviewing} onReviewed={bulk.finishReview} onSelectRun={selectBulkRun} />
     <CommandResultFeed results={commands.commandResults} />
   </>;
 }
 
 function WorkspaceColumns({ workspace }: { workspace: Workspace }) {
-  return <div className="flex min-h-0 flex-1 flex-col">
-    <div className="relative min-h-0 min-w-0 flex-1">
-      <div className="dashboard-panel-columns">
-        <WorkspaceQueueColumn workspace={workspace} />
-        <WorkspaceLogColumn workspace={workspace} />
-      </div>
+  const { checking, dateFailed, clock } = workspace.dayView;
+  return <div className="relative min-h-0 min-w-0 flex-1">
+    {checking && <div className="absolute inset-0 grid place-items-center">
+      {dateFailed ? <FailureNotice form="row" sentence="Could not check the date" action={{ label: "Retry", onClick: clock.retry }} /> : <DelayedSpinner label="Checking date" />}
+    </div>}
+    <div className="dashboard-panel-columns aria-busy:invisible" aria-busy={checking}>
+      <WorkspaceQueueColumn workspace={workspace} />
+      <WorkspaceLogColumn workspace={workspace} />
     </div>
   </div>;
 }
@@ -71,7 +74,7 @@ export function WorkspaceMain({ workspace, input }: { workspace: Workspace; inpu
   return <main id={DASHBOARD_MAIN_REGION_ID} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col">
     <DashboardPageBoundary resetKey={JSON.stringify(route)} onRecover={() => setRoute({ start: false }, "replace")}>
       {input.profile.deletionNotice}
-      <WorkspaceNotices workspace={workspace} />
+      <StorageNotice key={JSON.stringify([takeover, route.settings, route.run, route.explore])} storage={workspace.boot.storage} />
       <div className="flex min-h-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <DashboardTakeovers workspace={workspace} profile={input.profile} appearance={input.appearance}>
@@ -82,6 +85,7 @@ export function WorkspaceMain({ workspace, input }: { workspace: Workspace; inpu
           {!pageCovered && <SessionPanel open={sessionsOpen} onOpenChange={setSessionsOpen} />}
         </div>
       </div>
+      <WorkspaceNotices workspace={workspace} />
     </DashboardPageBoundary>
   </main>;
 }

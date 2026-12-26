@@ -4,8 +4,7 @@ import type { DashboardDayWire } from "../../../models/dashboard/projection.js";
 import { WORKER_STOP_REASON_LABEL } from "../../surfaces/sessions/worker-stop-reason-label.js";
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
 
-const QUEUEING_RUN = new Set(["resume", "retry"]);
-const QUEUEING_BULK = new Set(["resume", "retry"]);
+const QUEUEING = new Set(["resume", "retry"]);
 
 export interface WorkerStartupToast {
   readonly tone: "warning";
@@ -48,10 +47,10 @@ function bulkWorkerStartupToast(results: NonNullable<StartupReply["results"]>): 
 export function appliedWorkerStartupToast(request: StartupRequest, reply: StartupReply | undefined): WorkerStartupToast | undefined {
   if (reply === undefined) return undefined;
   if (request.targets !== undefined) {
-    if (!QUEUEING_BULK.has(request.type) || reply.results === undefined) return undefined;
+    if (!QUEUEING.has(request.type) || reply.results === undefined) return undefined;
     return bulkWorkerStartupToast(reply.results);
   }
-  if (request.family !== "run" || !QUEUEING_RUN.has(request.type)) return undefined;
+  if (request.family !== "run" || !QUEUEING.has(request.type)) return undefined;
   if ((reply.state !== "applied" && reply.state !== "already-applied") || reply.workerStartup === undefined) return undefined;
   return workerStartupToast(reply.workerStartup);
 }

@@ -6,6 +6,13 @@ export function inMacWindow(agent: string): boolean {
   return /\bMacintosh\b.*\bElectron\//u.test(agent);
 }
 
+export function macAuthorizationWindow() {
+  return {
+    navigate(url: string) { window.open(url, "_blank", "noopener,noreferrer"); },
+    close: () => undefined,
+  };
+}
+
 export const SIDEBAR_TOGGLE_ID = "sidebar-toggle";
 
 export function visibleFocusTarget(target: HTMLElement): HTMLElement {

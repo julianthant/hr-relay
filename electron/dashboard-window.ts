@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog } from "electron";
+import { BrowserWindow, dialog, shell } from "electron";
 import { UNREADABLE_SAVE_QUIT_EFFECT, unreadableSaveMessage } from "../src/models/runtime/dashboard-control.ts";
 
 const LIFECYCLE_TIMEOUT_MS = 5_000;
@@ -19,6 +19,45 @@ export function noticePage(title: string, detail: string): string {
 <p style="white-space:pre-wrap">${escape(detail)}</p></body>`)}`;
 }
 
+const SIGN_IN_FIELDS = {
+  client_id: /^(?:dynamic_agent_client|oaiapp_[A-Za-z0-9_-]+)$/u,
+  ext_agent_host_id: /^urn:uuid:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u,
+  response_type: /^code$/u,
+  redirect_uri: /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/auth\/callback$/u,
+  scope: /^openid profile email(?: offline_access resource\.invoke chatgpt\.tokens\.use\.direct)?$/u,
+  resource: /^https:\/\/api\.openai\.com\/v1$/u,
+  state: /^[A-Za-z0-9_-]{43}$/u,
+  nonce: /^[A-Za-z0-9_-]{43}$/u,
+  code_challenge_method: /^S256$/u,
+  code_challenge: /^[A-Za-z0-9_-]{43}$/u,
+};
+
+function prepareSignIn(link: URL): boolean {
+  const params = link.searchParams;
+  if (!URL.canParse(params.get("redirect_uri") ?? "")) return false;
+  for (const [key, pattern] of Object.entries(SIGN_IN_FIELDS)) {
+    if (params.getAll(key).length !== 1 || !pattern.test(params.get(key) ?? "")) return false;
+  }
+  for (const key of [...params.keys()]) {
+    if (Object.hasOwn(SIGN_IN_FIELDS, key)) continue;
+    if (params.getAll(key).length !== 1) return false;
+    if (key === "agent_name_hint" && params.get(key) === "Relay") continue;
+    if (key === "prompt" && params.get(key) === "consent") continue;
+    params.delete(key);
+  }
+  return true;
+}
+
+function openMacLink(url: string): void {
+  if (process.platform !== "darwin" || !URL.canParse(url)) return;
+  const link = new URL(url);
+  if (link.protocol !== "https:" || link.username || link.password || link.port || link.hash) return;
+  if (link.href !== "https://chatgpt.com/settings/usage"
+    && !(link.hostname === "auth.openai.com" && link.pathname === "/api/accounts/authorize" && prepareSignIn(link))
+    && link.hostname !== "sharepoint.com" && !link.hostname.endsWith(".sharepoint.com")) return;
+  void shell.openExternal(link.href).catch(() => dialog.showErrorBox("Relay", "Could not open the link"));
+}
+
 export function openDashboardWindow({ show, origin, onCredential }: DashboardWindowOptions): BrowserWindow {
   const window = new BrowserWindow({ width: 1280, height: 800, title: "Relay", show, ...(process.platform === "darwin" ? MAC_FRAME : {}),
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
@@ -29,7 +68,10 @@ export function openDashboardWindow({ show, origin, onCredential }: DashboardWin
   const guard = (event: Electron.Event, url: string) => { if (outside(url)) event.preventDefault(); };
   window.webContents.on("will-navigate", guard);
   window.webContents.on("will-redirect", guard);
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    openMacLink(url);
+    return { action: "deny" };
+  });
   window.webContents.session.webRequest.onSendHeaders(({ url, requestHeaders }) => {
     if (outside(url)) return;
     const credential = Object.entries(requestHeaders).find(([name]) => name.toLowerCase() === "x-relay-session")?.[1];

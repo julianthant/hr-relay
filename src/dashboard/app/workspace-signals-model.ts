@@ -5,10 +5,9 @@ import { readWithDeadline } from "../client/read-deadline.js";
 import { observeResource } from "../state/async-resource.js";
 import { buildSettingsNav, resolveSettingsSection } from "../surfaces/settings/settings-model.js";
 import { assistantNeeds } from "../surfaces/shell/assistant-launcher-model.js";
-import { preflightAttentionToast } from "./commands/preflight-attention-toast.js";
+import { preflightAttention } from "./commands/preflight-attention.js";
 import type { ActiveTakeover, AppRouteState } from "./navigation/url-state.js";
 import { STARTUP_READ_DEADLINE_MS } from "./startup/first-screen.js";
-import type { ShowToast } from "./workspace-input.js";
 
 const TAKEOVER_PAGES: Readonly<Partial<Record<ActiveTakeover, string>>> = Object.freeze({ archive: "Archive", activity: "Analytics", explore: "Explorer" });
 
@@ -58,17 +57,19 @@ export function useSetupCode(wanted: boolean): SetupCode {
   return useSyncExternalStore(wanted ? code.subscribe : subscribeToNothing, code.snapshot);
 }
 
-export function usePreflightAttention(client: DashboardClient, toast: ShowToast): void {
+export function usePreflightAttention(client: DashboardClient) {
+  const [notice, setNotice] = useState<{ client: DashboardClient; sentence: string }>();
   const shown = useRef(new Set<string>());
   useEffect(() => observeResource(() => client.readPreflight(), wire => {
     if (wire.state !== "present") return;
-    const attention = preflightAttentionToast(wire.report);
+    const attention = preflightAttention(wire.report);
     if (attention === undefined) return;
     const key = `${wire.report.configFingerprint}:${wire.report.descriptorFingerprint ?? ""}:${wire.report.checkedAt}`;
     if (shown.current.has(key)) return;
     shown.current.add(key);
-    toast(attention);
-  }, () => undefined), [client, toast]);
+    setNotice({ client, ...attention });
+  }, () => setNotice({ client, sentence: "Could not load checks" })), [client]);
+  return notice?.client === client ? { sentence: notice.sentence, onDismiss: () => setNotice(undefined) } : undefined;
 }
 
 export function useWindowSignals(page: string, priorityNotifications: number): void {

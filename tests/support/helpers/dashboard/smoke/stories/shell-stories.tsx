@@ -1,7 +1,7 @@
 import { CalendarDays, PanelLeft, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
-import { EmptyState, FailureNotice, Notice, Panel, PanelBody, Switch } from "../../../../../../src/dashboard/ds/ui.js";
+import { DelayedSpinner, EmptyState, FailureNotice, Notice, Panel, PanelBody, Switch } from "../../../../../../src/dashboard/ds/ui.js";
 import { deletionNoticeText } from "../../../../../../src/dashboard/app/deletion-notice-model.js";
 import "../../../../../../src/dashboard/surfaces/shared/codex-text.css";
 import { QueueSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
@@ -25,6 +25,10 @@ import {
 import { QUEUE_STORY_NOW, queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
+import { SettingsHost } from "./settings-story-host.js";
+import { settingsStoryServer } from "../../../../fixtures/dashboard/settings-story-fixtures.js";
+import { UNREADABLE_SAVE_QUIT_EFFECT, unreadableSaveMessage } from "../../../../../../src/models/runtime/dashboard-control.js";
+import "../../../../../../src/dashboard/surfaces/shell/mac-window.css";
 
 const noop = () => undefined;
 
@@ -35,22 +39,43 @@ function LateNotice(props: ComponentProps<typeof Notice>) {
 }
 const CLIENT = inertDashboardClient();
 
-type StartupState = "starting" | "slow";
+type StartupState = "starting" | "slow" | "waking" | "date-failed";
 const STARTUP = {
+  "date-failed": { title: "Today unavailable after sleep", render: () => <StoryFrame>
+    <div className="absolute inset-0 grid place-items-center"><FailureNotice form="row" sentence="Could not check the date" action={{ label: "Retry", onClick: noop }} /></div>
+  </StoryFrame> },
+  waking: { title: "Checking Today after sleep", render: () => <StoryFrame>
+    <div className="absolute inset-0 grid place-items-center"><DelayedSpinner label="Checking date" /></div>
+  </StoryFrame> },
   starting: { title: "Relay starting, nothing slow yet", render: () => <StoryFrame><DashboardClientProvider client={CLIENT}><StartupLoading /></DashboardClientProvider></StoryFrame>,
     ready: "[data-startup-loading]" },
   slow: { title: "Relay starting, taking longer than usual", render: () => <StoryFrame><DashboardClientProvider client={CLIENT}><StartupLoading /></DashboardClientProvider></StoryFrame>,
     ready: 'text="Taking longer than usual"', clock: true, play: page => page.clock.runFor(SLOW_STARTUP_MS) },
 } satisfies Record<StartupState, Story>;
 
-type Banner = "unreachable" | "quitting" | "no-worker";
+type Banner = "check" | "checks-unavailable" | "unknown" | "reconnected" | "lifecycle" | "unreachable" | "quitting" | "no-worker" | "combined";
+const problemRow = (title: string, dismiss = false): Story => ({ title, render: () => <StoryFrame>
+  <div className="workspace-notices"><FailureNotice form="row" sentence={title} {...(dismiss ? { onDismiss: noop } : {})} /></div>
+</StoryFrame> });
 const BANNER = {
-  unreachable: { title: "Relay cannot be reached, reconnecting", ready: 'text=/Could not reach Relay/',
-    render: () => <StoryFrame><LateNotice sticky tone="warning" title="Could not reach Relay, reconnecting" /></StoryFrame> },
-  quitting: { title: "Relay will quit once runs pause", ready: 'text=/Relay quits after runs pause/',
-    render: () => <StoryFrame><LateNotice sticky tone="info" title="Relay quits after runs pause" /></StoryFrame> },
-  "no-worker": { title: "Queued runs and no worker to take them", ready: 'text=/Person Lookup has no worker/',
-    render: () => <StoryFrame><LateNotice sticky tone="warning" title="Person Lookup has no worker, open Sessions" /></StoryFrame> },
+  check: problemRow("Check failed · Network ports", true),
+  "checks-unavailable": problemRow("Could not load checks", true),
+  unknown: problemRow("Delete not confirmed for 1 run"),
+  reconnected: { title: "Relay connected again", ready: 'text="Reconnected"',
+    render: () => <StoryFrame><LateNotice tone="success" title="Reconnected" /></StoryFrame> },
+  lifecycle: problemRow("Reopen the app to pause or quit Relay"),
+  unreachable: problemRow("Could not reach Relay, reconnecting"),
+  quitting: problemRow("Relay quits after runs pause"),
+  "no-worker": problemRow("Person Lookup has no worker, open Sessions"),
+  combined: { title: "Mac Settings with a refused save, two unresolved commands and a result", ready: ".settings-save-problem",
+    play: page => page.locator('[data-settings-path="preferences.notifications.failures"] [role="switch"]').click(),
+    render: () => <SettingsHost section="general" server={settingsStoryServer({ save: "rejected" })} windowNotices={<>
+      <div className="workspace-notices">
+        <FailureNotice form="row" sentence="Delete not confirmed for 1 run" />
+        <FailureNotice form="row" sentence="Person Lookup has no worker, open Sessions" />
+      </div>
+      <LateNotice tone="success" title="Reconnected" />
+    </>} /> },
 } satisfies Record<Banner, Story>;
 
 type QueueSlot = "dismiss-failed" | "failed" | "deletion-withdrawn" | "loading" | "invalid-date" | "no-workflows" | "workflow-unavailable";
@@ -219,8 +244,16 @@ const SEARCH_FILTER_STATES = {
 } satisfies Record<string, Story>;
 
 type SearchAnswer = keyof typeof SEARCH_STORY_DATA | "no-match";
+const onlyRuns: NonNullable<Story["play"]> = async page => {
+  await opening(page);
+  await page.getByRole("button", { name: "Runs", exact: true }).click();
+};
 const SEARCH_ANSWER = {
+  single: searchScene("One long run name", "single", onlyRuns),
+  disabled: searchScene("A run without a page", "disabled", onlyRuns),
+  missing: searchScene("Runs and spreadsheets unavailable", "missing", opening, 'text="Could not load runs or spreadsheets"'),
   results: searchScene("Search with runs, workflows and spreadsheets", "results", opening),
+  "more-failed": searchScene("A failed second page of runs", "more-failed", onlyRuns, 'text="Could not load more runs"'),
   "more-runs": searchScene("Search with more runs than it lists", "more-runs", opening, 'text="Show all 23 runs"'),
   loading: { ...searchScene("Search waiting for the served runs", "loading", opening, '[aria-label="Loading runs"]'), slowFetch: { region: '[aria-label="Loading runs"]' } },
   unavailable: searchScene("Search that could not be reached", "unavailable", opening, 'text="Could not load runs"'),
@@ -231,8 +264,12 @@ const SEARCH_ANSWER = {
   }, 'text="No matches"'),
 } satisfies Record<SearchAnswer, Story>;
 
-type ShellDialog = "quit";
+type ShellDialog = "quit" | "quit-unreadable" | "quit-disabled";
 const DIALOG = {
+  "quit-unreadable": { title: "Quit with an unreadable save", ready: '[role="dialog"]',
+    render: () => <StoryFrame><QuitDialog requested canQuit problem={unreadableSaveMessage("quit", "23")} effect={UNREADABLE_SAVE_QUIT_EFFECT} onDismiss={noop} onQuit={noop} /></StoryFrame> },
+  "quit-disabled": { title: "Quit disabled after a failed check", ready: '[role="dialog"]',
+    render: () => <StoryFrame><QuitDialog requested canQuit={false} problem="Could not check the saves" onDismiss={noop} onQuit={noop} /></StoryFrame> },
   quit: { title: "Asked to pause everything and quit", ready: '[role="dialog"]',
     render: () => <StoryFrame><QuitDialog requested canQuit onDismiss={noop} onQuit={noop} /></StoryFrame> },
 } satisfies Record<ShellDialog, Story>;

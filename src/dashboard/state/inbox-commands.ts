@@ -7,7 +7,6 @@ import { attemptUnresolved } from "../app/commands/command-outcome.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
 import { inboxMessage, type ListedRow } from "./inbox-rows.js";
-import type { RunModes } from "./notice-events.js";
 
 export type ClearedRows = ReadonlyMap<string, number>;
 type ClearEntry = readonly [string, number];
@@ -33,7 +32,6 @@ export interface InboxSession {
   readonly request: InboxRequest;
   readonly live: RefObject<InboxLive>;
   readonly groups: readonly RowGroup[];
-  readonly modes: RunModes;
   readonly refresh: () => void;
   readonly notify: (text: string) => void;
   readonly overlay: (rows: readonly NotificationWire[]) => void;

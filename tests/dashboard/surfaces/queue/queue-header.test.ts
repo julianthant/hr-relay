@@ -52,6 +52,13 @@ const menuItem = (role: string, text: string) => {
   return found;
 };
 
+it("names an explicit date while the clock cannot confirm Today", async () => {
+  await render(setup({ days: { held: true } }).element);
+  assert.equal(document.querySelector(".queue-header-day")?.textContent, "Oct 30");
+  await openOptions();
+  assert.equal(menuItem("menuitem", "Date").querySelector(".queue-options-value")?.textContent, "Oct 30");
+});
+
 it("keeps the keyboard-reachable Start run inside the queue header and leaves no room for another control", async () => {
   const { element, onStartRun } = setup();
   await render(element);

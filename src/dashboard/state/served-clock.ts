@@ -57,33 +57,36 @@ export function visibleInterval(tickMs: number, advance: () => void, onReturn?: 
   };
 }
 
-export function createServedClock(servedInstant: string, tickMs: number = SERVED_CLOCK_TICK_MS, readInstant?: () => Promise<string>): ServedClock {
+export function createServedClock(servedInstant: string, tickMs: number = SERVED_CLOCK_TICK_MS, readInstant?: () => Promise<string>) {
   let reading = servedReading(servedInstant);
   let rereading: "idle" | "pending" | "failed" = "idle";
   const now = (): string => reading.now();
   let current = now();
   const listeners = new Set<() => void>();
   let stop: (() => void) | undefined;
-  const advance = (): void => {
-    current = now();
-    for (const listener of listeners) listener();
-    if (readInstant === undefined || rereading !== "idle" || !reading.drifted()) return;
+  const refresh = (retry: boolean): void => {
+    if (readInstant === undefined || rereading === "pending" || !(rereading === "failed" ? retry : reading.drifted())) return;
     rereading = "pending";
     const origins = clockOrigins();
     void readInstant().then(instant => {
       reading = servedReading(instant, origins);
       rereading = "idle";
+    }, () => { rereading = "failed"; }).then(() => {
       if (stop !== undefined && document.visibilityState === "visible") advance();
-    }, () => { rereading = "failed"; });
+    });
   };
-  const returned = (): void => {
-    if (rereading === "failed") rereading = "idle";
-    advance();
+  const advance = (retry = false): void => {
+    refresh(retry);
+    current = now();
+    for (const listener of listeners) listener();
   };
+  const returned = (): void => advance(true);
   return {
     now,
+    checking: () => rereading,
+    retry: () => { if (rereading === "failed") returned(); },
     current: () => current,
-    subscribe: (listener) => {
+    subscribe: (listener: () => void) => {
       listeners.add(listener);
       if (stop === undefined) {
         current = now();

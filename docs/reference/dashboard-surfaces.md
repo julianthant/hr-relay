@@ -47,16 +47,18 @@ The workspace rail contains the product heading, notification bell, search entry
 rail. The bell opens notifications in a popover anchored to it; the rail keeps the workflow list. The main region has
 `id="dashboard-main-region"` and programmatic focus; Skip to content bypasses navigation.
 In a browser, hiding the sidebar frees its width. The controls sit above Queue or above the first workspace notice.
-In the Mac app `surfaces/shell/mac-window.tsx` puts the sidebar toggle, the bell, Back and Forward beside the window buttons at the
-top of the rail. Back and Forward step through the window's own history. Page headers stay in their pages. Settings shows
+In the Mac app `surfaces/shell/mac-window.tsx` puts the bell beside Relay and the sidebar toggle, Back and Forward beside the window buttons.
+Back and Forward step through the window's own history. Page headers stay in their pages. Settings shows
 only the window buttons, above its section list. Collapsing hides the whole sidebar there: `useSidebarPeek` floats it from the
 window edge, `visibleFocusTarget` sends focus meant for a control in it to the sidebar toggle, and the same row stands above the Queue panel.
-The shell includes `StorageNotice` above the main content on dashboard and takeover views. It
+On Mac, approved SharePoint, ChatGPT usage and sign-in links open in the system browser. Relay denies new app windows.
+Connect and Reopen pass only the sign-in fields and loopback callback to the browser. Relay drops the email hint.
+Startup check failures, unconfirmed commands and missing workers stay in neutral rows below the workspace. The shell includes `StorageNotice` above the main content on dashboard and takeover views. It
 appears for unavailable authority and links to Settings rather than performing repair.
 
 Sessions stays at the bottom across views. Its Settings gear opens the guarded Settings page.
-Toasts sit top centre, 12px from the top. Command recovery, bulk feedback,
-and the result feed sit above the Queue/Logs region and retain results when a target changes.
+Toasts sit top centre, 12px from the top. Command recovery stays visible across pages. Bulk feedback and the result feed
+sit above Queue and Logs and retain results when a target changes.
 
 The bottom-right corner label names what is running. The build stamps the branch and short commit
 into the page; a build with `--ref` takes the branch from that ref. The backend serves
@@ -105,6 +107,7 @@ A catalog label is presentation; backend admission still requires registered cap
 `searchRuns` across the served search corpus and checks snapshot consistency and result count
 before displaying results. Each result carries workflow, subject, status, and an exact run/day
 destination. Missing destinations refuse with a message.
+If another page fails, All and Runs keep the loaded results and offer Retry at the end of the run list.
 
 Search shows run loading and paging only under All and Runs. Each filter shows failures for
 its own sources. All reports both run and spreadsheet failures when both reads fail. A failed
@@ -120,10 +123,10 @@ date produces Choose a valid date. Date changes clear the served run selection. 
 values use `state/served-clock.ts`, calibrated from the bootstrap server instant with monotonic
 browser time. A completed duration uses its terminal bound rather than advancing with now.
 The clock stops while hidden. On return it immediately adds elapsed monotonic time.
-If that timer paused during sleep across midnight, Today can still show yesterday until the
-server answers. When the clock finds itself 5 seconds
-or more apart from the browser's wall time, it reads the server instant again. A failed read keeps the
-old instant and is tried again when the window next becomes visible or gets the focus.
+While the clock checks the date after sleep, Relay hides the Queue and Logs for Today in place. An explicitly chosen day stays visible.
+When the clock finds itself 5 seconds
+or more apart from the browser's wall time, it reads the server instant again. If the read fails, Today stays hidden behind
+“Could not check the date” with Retry. Relay checks again when the stream reconnects or the window returns to view or focus.
 
 `app/navigation/url-state.ts` is the single public route owner. Top-level coordinates include
 `day`, `run`, `section`, `start`, `explore`, `activity`, and `settings`. `view` serializes

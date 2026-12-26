@@ -235,6 +235,33 @@ it("sends one search after the operator pauses, not one per keystroke", async ()
   assert.deepEqual(requests, ["archer", ""]);
 });
 
+it("keeps loaded runs and retries only the failed cursor on demand", async () => {
+  const requests: (string | undefined)[] = [];
+  const client = { ...createDashboardClient({ baseUrl: "http://fixture.test" }),
+    searchRuns: async (input: CrossDateSearchQueryInput) => {
+      requests.push(input.cursor);
+      if (requests.length === 2) throw new Error("next page unavailable");
+      return input.cursor ? page(2) : page(1, true);
+    } };
+  const epoch = {}, workflows: Parameters<typeof workspaceSearchQuery>[1] = [];
+  let data: NavbarData | undefined;
+  function Probe() {
+    data = useSearchWiring({ client, enabled: true, query: "", today: "2026-08-03", epoch, workflows });
+    return null;
+  }
+  root = createRoot(document.createElement("div"));
+  await act(async () => root?.render(createElement(Probe)));
+  await pause();
+  await act(async () => data?.more?.());
+  assert.deepEqual(data?.results.map(row => row.id), [result(1).runId]);
+  assert.equal(data?.more, undefined);
+  assert.deepEqual(requests, [undefined, cursor]);
+  await act(async () => data?.retryMore?.());
+  assert.deepEqual(requests, [undefined, cursor, cursor]);
+  assert.deepEqual(data?.results.map(row => row.id), [result(1).runId, result(2).runId]);
+  assert.equal(data?.retryMore, undefined);
+});
+
 it("opens with one page request and reads the next only when asked", async () => {
   const requests: (string | null)[] = [];
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async url => { const cursorParam = new URL(url).searchParams.get("cursor"); requests.push(cursorParam); return Response.json(cursorParam === null ? page(1, true) : page(2)); } });

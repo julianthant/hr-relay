@@ -123,9 +123,10 @@ export function NotificationsPopover({ state, view: { open, onOpenChange, show, 
 }>) {
   const reason = useDashboardReadOnlyReason();
   const all = listedItems(state);
-  const unread = all.filter(item => !item.read).length;
-  const items = show === "unread" ? all.filter(item => !item.read) : all;
-  const clearable = items.filter(item => itemSweepable(item) && handlers.canClear(item.id));
+  const unreadItems = all.filter(item => !item.read);
+  const unread = unreadItems.length;
+  const items = show === "unread" ? unreadItems : all;
+  const clearable = open ? items.filter(item => itemSweepable(item) && handlers.canClear(item.id)) : [];
   const headRef = useRef<HTMLElement>(null), scrollRef = useRef<HTMLDivElement>(null);
   const focusedRow = useRef<HTMLElement | null>(null), focusedId = useRef<string | undefined>(undefined);
   const [moveFocus, setMoveFocus] = useState<FocusMove>();

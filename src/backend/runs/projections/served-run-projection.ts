@@ -22,7 +22,8 @@ export function privateRunTitle(run: RunRecord, resolve: (workflow: string) => A
     const { workflow, parent, runId } = current.envelope;
     if (seen.has(runId)) throw new Error("cyclic-run-parent");
     seen.add(runId);
-    if (resolve(workflow)?.presentation?.hideSubject) {
+    const owner = current === run ? descriptor : resolve(workflow);
+    if (owner?.presentation?.hideSubject || owner?.surfaces.uploadRun !== undefined || workflow === "ocr") {
       const label = descriptor?.label ?? "Run";
       return run.runNumber === undefined ? label : `${label} ${run.runNumber}`;
     }

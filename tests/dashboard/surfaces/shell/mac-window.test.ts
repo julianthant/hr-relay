@@ -10,7 +10,7 @@ import { DashboardClientProvider } from "../../../../src/dashboard/state/client-
 import { createPersonPreferences } from "../../../../src/dashboard/state/person-preferences-model.js";
 import { AddWorkers } from "../../../../src/dashboard/surfaces/sessions/add-workers.js";
 import { MacSidebar } from "../../../../src/dashboard/surfaces/shell/mac-window.js";
-import { inMacWindow, MacWindowContext, visibleFocusTarget } from "../../../../src/dashboard/surfaces/shell/mac-window-model.js";
+import { inMacWindow, macAuthorizationWindow, MacWindowContext, visibleFocusTarget } from "../../../../src/dashboard/surfaces/shell/mac-window-model.js";
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
 import { FIXTURE_DAY_WIRE } from "../../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { MOCK_WORKFLOW_COMPOSITION } from "../../../support/helpers/dashboard/mock-world/workflow-composition.js";
@@ -71,6 +71,16 @@ it.each([
   ["the Windows app", MAC.replace("Macintosh; Intel Mac OS X 10_15_7", "Windows NT 10.0; Win64; x64"), false],
 ])("tells %s apart", (_name, agent, expected) => {
   assert.equal(inMacWindow(agent), expected);
+});
+
+it("sends the sign-in link to the Mac window without opening a blank popup", () => {
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  const popup = macAuthorizationWindow();
+  assert.equal(open.mock.calls.length, 0);
+  const url = "https://auth.openai.com/api/accounts/authorize?example=1";
+  popup.navigate(url);
+  popup.close();
+  assert.deepEqual(open.mock.calls, [[url, "_blank", "noopener,noreferrer"]]);
 });
 
 async function render(element: ReactElement) {

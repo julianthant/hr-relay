@@ -153,6 +153,7 @@ const BELL_COLLAPSED = {
 
 const macHidden = () => <PopoverScene state={POPOVER_FEW} mac collapsed open={false} />;
 const MAC = {
+  inbox: { title: "Notifications from the Relay row", render: () => <PopoverScene state={POPOVER_FEW} mac />, ready: POPOVER_SURFACE },
   open: { title: "Bell in the Relay row", render: () => <PopoverScene state={POPOVER_FEW} mac open={false} /> },
   hidden: { title: "Window controls over Queue", render: macHidden },
   peek: { title: "Keyboard focus inside the floating sidebar", render: macHidden, ready: ".window-sidebar button:focus:not(.window-edge)",
@@ -169,4 +170,7 @@ const MAC = {
 } satisfies Record<string, Story>;
 
 export const NOTIFICATIONS_STORIES = defineSurface("notifications", { popover: POPOVER_STATE, tone: TONE, kind: KIND, combination: COMBINATION, bell: BELL,
-  "bell-collapsed": BELL_COLLAPSED, toast: TOAST, mac: MAC });
+  "bell-collapsed": BELL_COLLAPSED, toast: TOAST, mac: MAC, result: {
+    upload: toast({ ...NOTICE_BY_TONE.positive, subject: "", workflow: "OCR" }, 'text="Done: OCR"'),
+    long: toast({ ...NOTICE_BY_TONE.positive, subject: "Morgan Rivera Anderson Campbell Montgomery Ellis Cooper Walker Taylor" }, 'text=/^Done:/'),
+  } });

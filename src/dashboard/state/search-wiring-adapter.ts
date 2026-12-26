@@ -139,7 +139,7 @@ export function useSearchWiring({ client, enabled, query, today, epoch, workflow
   const openable = useMemo(() => new Set(workflows.map(flow => flow.id)), [workflows]);
   const more = useCallback(() => {
     const current = settled;
-    if (current?.request !== active.current || current.snapshot?.cursor === undefined || current.more === "failed" || paging.current) return;
+    if (current?.request !== active.current || current.snapshot?.cursor === undefined || paging.current) return;
     const controller = reading.current;
     if (controller === undefined || controller.signal.aborted) return;
     paging.current = true;
@@ -159,6 +159,6 @@ export function useSearchWiring({ client, enabled, query, today, epoch, workflow
     if (current.snapshot === undefined) return { today, counts: {}, results: [], unavailable: searchMessage("SEARCH_UNAVAILABLE") };
     const { snapshot } = current;
     return { today, counts: {}, results: withQueueRows(searchResults(snapshot, openable), queue), totalMatches: snapshot.totalMatches,
-      ...(snapshot.cursor !== undefined && current.more !== "failed" ? { more } : {}) };
+      ...(current.more ? { retryMore: more } : snapshot.cursor ? { more } : {}) };
   }, [settled, request, today, queue, openable, more]);
 }

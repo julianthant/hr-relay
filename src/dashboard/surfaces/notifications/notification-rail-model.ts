@@ -28,7 +28,7 @@ export type NotificationRailModel = Readonly<{
   onOpenItem: (item: NotificationItem) => void;
 }>;
 export function alertSwitch(item: NotificationItem, preferences: PersonPreferences["notifications"]): boolean {
-  if (item.read || item.quiet === true || item.event?.kind === "write-parked") return false;
+  if (item.kind === "command" || item.read || item.quiet === true || item.event?.kind === "write-parked") return false;
   if (item.tone === "positive") return preferences.runFinished !== "never";
   if (item.tone === "warning") return preferences.needsYou;
   if (item.tone === "danger") return preferences.failures;
@@ -70,7 +70,8 @@ function useNotificationIntent({ scope, setOpen, onOpenNotification, served }: N
         if (!current()) return;
         ignored();
         const title = item.kind === "run" ? "Could not open this run" : "Could not open this notification";
-        setFailure({ ...intent, revision: ++refusalRevision.current, message: message === inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE") ? title : `${title}. ${message}` });
+        const reason = message === inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE") ? title : `${title} · ${message.replace(/\.$/u, "")}`;
+        setFailure({ ...intent, revision: ++refusalRevision.current, message: reason });
       },
     });
   };
@@ -109,9 +110,10 @@ export function useNotificationRailModel(input: NotificationRailInput): Notifica
     onClearAll: show => { void served.clearAll(show); },
   };
 }
-function alertLine({ title, subject, event }: NotificationItem): { title: string; name?: string } {
+function alertLine({ title, subject, event, workflow, kind }: NotificationItem): { title: string; name?: string } {
   const line = event?.kind === "verified-done" ? event.text : title.replace(/\.$/u, "");
-  return subject === "" ? { title: line } : { title: `${line}: ${subject}`, name: subject };
+  const name = subject || (kind === "run" ? workflow : "");
+  return name ? { title: `${line}: ${name}`, name } : { title: line };
 }
 function playNotificationSound(): void {
   const Context = typeof AudioContext === "undefined" ? undefined : AudioContext;

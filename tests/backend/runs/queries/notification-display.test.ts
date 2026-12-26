@@ -1,5 +1,5 @@
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
-import { onboardingModule, separationsDescriptor } from '../../../support/helpers/registered-workflows.js';
+import { emergencyContactModule, i9CheckStartModule, ocrModule, onboardingModule, separationsDescriptor } from '../../../support/helpers/registered-workflows.js';
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { notificationDisplayContext } from "../../../../src/backend/runs/queries/notification-display.js";
@@ -62,6 +62,16 @@ it.each([false, true])("withholds a private subject before rename and checkpoint
     descriptor: id => hosted && id === run.envelope.workflow ? descriptor : owner });
   assert.deepEqual(display, { state: "workflow-only", workflow: run.runNumber ? `${descriptor.label} ${run.runNumber}` : descriptor.label });
 });
+
+it.each([ocrModule.descriptor, emergencyContactModule.descriptor, i9CheckStartModule.descriptor])(
+  "keeps upload names out of $id notifications", async workflow => {
+    const regular = await deps([]);
+    const upload = RunRecordSchema.parse({ ...run, displayName: "Example.pdf", envelope: { ...run.envelope,
+      workflow: workflow.id, descriptorVersion: workflow.version, contractFingerprint: workflow.contractFingerprint } });
+    const display = notificationDisplayContext(row, { ...regular, descriptor: () => workflow,
+      read: () => ({ state: "present", disposition: "live", run: upload }) });
+    assert.deepEqual(display, { state: "workflow-only", workflow: upload.runNumber ? `${workflow.label} ${upload.runNumber}` : workflow.label });
+  });
 
 it("does not reconstruct absent run context", async () => {
   const regular = await deps([checkpoint()]);
