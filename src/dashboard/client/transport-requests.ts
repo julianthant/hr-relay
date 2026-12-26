@@ -15,9 +15,6 @@ export interface TransportContext {
 type BoundedRead = Readonly<{ code: ErrorCatalogCode; deadline: number; attempts: number }>;
 type FailureReport = Readonly<{ path: string; body: unknown; status?: number; method?: string | undefined; reason?: string }>;
 
-const EXPECTED_REFUSALS: Readonly<Record<string, readonly number[]>> = Object.freeze({
-  "POST /api/v1/preflight/rerun": Object.freeze([429]),
-});
 const XLSX_ACCEPT = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 export const unansweredReason = (error: unknown): string => readDeadlineExpired(error) ? "read-deadline"
   : error instanceof DashboardClientError && error.kind === "http" ? "response-json-invalid" : "network-failed";
@@ -129,15 +126,15 @@ async function readBounded(context: TransportContext, path: string, init: Reques
   }
 }
 
-function superseded(status: number, body: unknown): boolean {
+function expectedRefusal(status: number, body: unknown, method: string, path: string): boolean {
+  if (status === 429) return method === "POST" && path.split("?")[0] === "/api/v1/preflight/rerun";
   if (status !== 409) return false;
   const parsed = WIRE_ERROR_BODY.safeParse(body);
   return parsed.success && parsed.data.code === "READ_SUPERSEDED";
 }
 
 function reportFailure(context: TransportContext, { path, body, status = 200, method = "GET", reason }: FailureReport): void {
-  if (path === "/api/v1/debug/errors" || superseded(status, body)) return;
-  if (EXPECTED_REFUSALS[`${method.toUpperCase()} ${path.split("?")[0] ?? path}`]?.includes(status) === true) return;
+  if (path === "/api/v1/debug/errors" || expectedRefusal(status, body, method.toUpperCase(), path)) return;
   if (unreportedRefusal(body)) return;
   const readRoute = method.toUpperCase() === "GET" ? path.split(/[?#]/u)[0] : undefined;
   for (const failure of debugFailureOutcomes(body, status, readRoute)) {
