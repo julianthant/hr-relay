@@ -206,6 +206,7 @@
   {"code":"EARLIER_HIRE_UNREADABLE","text":"Relay could not read earlier hire history. Ask support to repair it before starting this hire again.","parameterKeys":[]},
   {"code":"EARLIER_RUN_DELETED","text":"The earlier run was deleted. Start a new run.","parameterKeys":[]},
   {"code":"EARLIER_SAVE_NOT_REVIEWED","text":"Check the earlier transaction in UCPath.","parameterKeys":[]},
+  {"code":"EARLIER_SAVE_UNREADABLE","text":"Relay could not read an earlier save. Ask support to check it.","parameterKeys":[]},
   {"code":"EARLIER_SAVE_UNRESOLVED","text":"An earlier run may already have saved this record.","parameterKeys":[]},
   {"code":"EMPLID_NOT_RECOGNIZED","text":"UCPath did not recognize the employee ID. Check the document.","parameterKeys":[]},
   {"code":"EMPLOYEE_ID_ABSENT","text":"The separation document has no Employee ID.","parameterKeys":[]},

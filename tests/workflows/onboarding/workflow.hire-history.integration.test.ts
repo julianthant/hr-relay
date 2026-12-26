@@ -9,7 +9,7 @@ import { afterEach, it } from "vitest";
 import { earlierSaveBlocksRetry, earlierSaveContext, earlierSaveOf } from "../../../src/backend/runs/queries/run-detail/failure-retry.js";
 import { DateOnlySchema, ErrorCodeSchema, RunIdSchema, WriteIntentIdSchema } from "../../../src/rules/identity/ids.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
-import { createOnboardingWriteWorld } from "../../support/helpers/backend/onboarding-write-world.js";
+import { createOnboardingWriteWorld, withHirePlan } from "../../support/helpers/backend/onboarding-write-world.js";
 
 const world = createOnboardingWriteWorld();
 afterEach(world.cleanup);
@@ -69,11 +69,11 @@ it("gives manual instructions when an attempting hire has a terminal or missing 
   const [save] = writeIntents.listBySystem("ucpath", "recorded");
   assert.ok(save?.status === "committed");
   const reader = testRunService(h.database, h.clock);
-  const failure = { code: ErrorCodeSchema.parse("EARLIER_SAVE_UNRESOLVED"), earlierWriteIntentId: save.writeIntentId };
+  const failure = { runId: run.envelope.runId, code: ErrorCodeSchema.parse("EARLIER_SAVE_UNRESOLVED"), earlierWriteIntentId: save.writeIntentId };
   let runId = save.runId;
   const database = {
     withAuthorityReadSnapshot: h.database.withAuthorityReadSnapshot.bind(h.database),
-    authority: { ...h.database.authority, writeIntents: { ...writeIntents, get: () => ({ ...save, status: "attempting" as const, runId }) } },
+    authority: { ...withHirePlan(h.database, run).authority, writeIntents: { ...writeIntents, get: () => ({ ...save, status: "attempting" as const, runId }) } },
   };
   const earlier = () => earlierSaveOf({ database, reader }, failure);
   const ended = earlier();
@@ -90,7 +90,7 @@ it("gives manual instructions when an attempting hire has a terminal or missing 
   assert.equal(earlierSaveBlocksRetry(unavailable), true);
   assert.equal(unavailable.run, undefined);
   assert.equal(earlierSaveContext(unavailable, { writeState: "not-attempted" }),
-    "Relay could not check the earlier run. Wait until you know the other save has ended.");
+    "Relay could not check the earlier run. Ask support to check the save.");
   runId = run.envelope.runId;
   reader.read = () => ({ state: "present", disposition: "live", run: { ...run, lifecycle: { state: "queued" } } });
   assert.equal(earlier()?.state, "attempting");
@@ -173,4 +173,35 @@ it.each([true, false])("waits for every matching attempt even after the other sa
   assert.ok(unavailable?.state === "unavailable");
   assert.equal(earlierSaveBlocksRetry(unavailable), true);
   assert.doesNotMatch(earlierSaveContext(unavailable, { writeState: "not-attempted" }), /file|retry/iu);
+});
+
+it.each([true, false])("checks each possible hire before giving filing advice, parked first %s", async parkedFirst => {
+  const h = await world.harness({}, { submitFailure: new Error("lost response") });
+  const run = await h.run();
+  const other = await world.harness({}, {});
+  await other.run();
+  const [parked] = h.database.authority.writeIntents.listBySystem("ucpath", "recorded");
+  const [saved] = other.database.authority.writeIntents.listBySystem("ucpath", "recorded");
+  assert.ok(parked?.status === "parked" && saved?.status === "committed");
+  const id = WriteIntentIdSchema.parse(randomUUID());
+  const second = { ...parked, writeIntentId: id };
+  const plan = withHirePlan(h.database, run);
+  const reader = testRunService(h.database, h.clock);
+  const failure = { runId: run.envelope.runId, code: ErrorCodeSchema.parse("EARLIER_SAVE_UNRESOLVED"), taskId: UcpathCreateHire.id, earlierWriteIntentId: parked.writeIntentId };
+  const { authority } = plan;
+  const check = (records: ReturnType<typeof authority.writeIntents.listBySystem>, complete: boolean) => {
+    const writeIntents = { ...authority.writeIntents, listBySystem: () => records };
+    const database = { ...plan, authority: { ...(complete ? authority : h.database.authority), writeIntents } };
+    const shown = earlierSaveOf({ database, reader }, failure);
+    assert.ok(shown);
+    assert.equal(earlierSaveBlocksRetry(shown), true);
+    assert.equal(earlierSaveContext(shown, { writeState: "not-attempted" }),
+      "Several earlier saves may match, so check each one in UCPath first and confirm this hire is separate and still missing.");
+  };
+  for (const next of [second, { ...saved, writeIntentId: id }]) {
+    check(parkedFirst ? [parked, next] : [next, parked], true);
+  }
+  check([parked], false);
+  const single = earlierSaveOf({ database: plan, reader }, failure);
+  assert.equal(single?.state, "waiting");
 });

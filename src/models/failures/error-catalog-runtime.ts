@@ -7,6 +7,7 @@ export const RUNTIME_ERRORS = Object.freeze({
   EARLIER_SAVE_NOT_REVIEWED: catalogEntry("Check the earlier transaction in UCPath.", EmptyParametersSchema),
   TRANSACTION_NOT_REVIEWED: catalogEntry("UCPath shows another transaction for this person. Start the run again to review it.", EmptyParametersSchema),
   EARLIER_RUN_DELETED: catalogEntry("The earlier run was deleted. Start a new run.", EmptyParametersSchema),
+  EARLIER_SAVE_UNREADABLE: catalogEntry("Relay could not read an earlier save. Ask support to check it.", EmptyParametersSchema),
   EARLIER_SAVE_UNRESOLVED: catalogEntry("An earlier run may already have saved this record.", EmptyParametersSchema),
   WRITE_BUILD_CHANGED: catalogEntry("Relay was updated after approval. Retry the run to approve it again.", EmptyParametersSchema),
   RUNTIME_LIFETIME_LOCK_RELEASED: catalogEntry("Relay has closed. Restart it to continue.", EmptyParametersSchema),

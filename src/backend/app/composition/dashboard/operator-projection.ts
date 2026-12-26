@@ -1,6 +1,6 @@
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
 import { hasUnreadableEnding } from "../../../storage/sqlite/write-answer-authority.js";
-import { earlierSaveBlocksRetry, earlierSaveOf } from "../../../runs/queries/run-detail/failure-retry.js";
+import { queueEarlierSave } from "../../../runs/queries/run-detail/failure-retry.js";
 import { aggregateMemberRetryAvailable, batchMemberRetryAvailable, resumeAwaitsRetriedMembers } from "../../../runs/queries/run-retry.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
@@ -38,10 +38,7 @@ function writeFacts(input: Parameters<typeof operatorAuthority>[0]): Pick<Projec
     writeInFlight: runId => database.authority.writeIntents.listByRun(runId).some(intent => intent.status === "attempting"),
     writeUnresolved: runId => hasUnresolvedWrite(database.authority.writeIntents.listByRun(runId)),
     requiresDaySnapshot: queueDaySnapshotRun,
-    earlierSave: failure => {
-      const earlier = earlierSaveOf(input, failure);
-      return { runId: earlier?.run?.runId, blocksRetry: earlierSaveBlocksRetry(earlier) };
-    },
+    earlierSave: failure => queueEarlierSave(input, failure),
     batchMemberRetryAvailable: run => batchMemberRetryAvailable(database.authority, run, descriptors.resolve(run.envelope.workflow), workflowQueueCapabilities(run.envelope.workflow)),
     aggregateMemberRetryAvailable: run => aggregateMemberRetryAvailable(database.authority, input.reader, run, id => descriptors.resolve(id)),
   };

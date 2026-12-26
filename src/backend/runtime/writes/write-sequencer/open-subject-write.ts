@@ -1,24 +1,12 @@
-import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+import { readEarlierSave, unreadableSave } from "../../execution/run-execution-write.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
 import type { WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { savedRecordSystem } from "../../../runs/decisions/decision-catalog.js";
-import { subjectMatches, UnreadableWrite, type OpenWriteRepositories, type SubjectWrite } from "../../../storage/sqlite/subject-writes.js";
+import { subjectMatches, type OpenWriteRepositories, type SubjectWrite } from "../../../storage/sqlite/subject-writes.js";
 import type { TransactionRuntimeNode } from "../write-resolution-binding.js";
 
 export type { SubjectWrite };
-
-function unreadable(contract: AnyCommitTaskContract, earlierWriteIntentId?: string) {
-  return new TaskError(contract.id, "EARLIER_HIRE_UNREADABLE", ERROR_CATALOG.EARLIER_HIRE_UNREADABLE.text, { earlierWriteIntentId });
-}
-
-function recordedWrites(repositories: OpenWriteRepositories, { system, commitContract }: SubjectWrite) {
-  try {
-    return repositories.writeIntents.listBySystem(system, "recorded").filter(other => other.taskId === commitContract.id);
-  } catch (error) {
-    throw unreadable(commitContract, error instanceof UnreadableWrite ? error.intentId : undefined);
-  }
-}
 
 function reusableWrite(other: WriteIntentRecord, { key, owner }: SubjectWrite) {
   if (other.idempotencyKey !== key) return false;
@@ -29,16 +17,16 @@ function reusableWrite(other: WriteIntentRecord, { key, owner }: SubjectWrite) {
 export function refuseOpenSubjectWrite(repositories: OpenWriteRepositories, write: SubjectWrite): void {
   const { commitContract } = write;
   if (commitContract.writeSafety.idempotency.oneOpenWrite === undefined) return;
-  const recorded = recordedWrites(repositories, write);
+  const recorded = readEarlierSave(commitContract.id, () => repositories.writeIntents.listBySystem(write.system, "recorded"));
   let damaged: TaskError | undefined;
   let unclear: WriteIntentRecord | undefined;
   let saved: WriteIntentRecord | undefined;
   for (const other of recorded) {
-    if (reusableWrite(other, write)) continue;
+    if (other.taskId !== commitContract.id || reusableWrite(other, write)) continue;
     try {
       if (!subjectMatches(repositories, write, other)) continue;
     } catch {
-      damaged ??= unreadable(commitContract, other.writeIntentId);
+      damaged ??= unreadableSave(commitContract.id, other.writeIntentId);
       continue;
     }
     if (other.status === "attempting") throw earlierWriteError(commitContract, other);

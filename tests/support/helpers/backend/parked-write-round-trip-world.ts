@@ -50,6 +50,7 @@ interface RoundTrip {
   readonly resume: (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>, beforeFence?: () => Promise<void>) => Promise<WorkerLoopReport>;
   readonly restart: (updated?: typeof writeFixtureDescriptor) => { database: AuthorityDatabase; resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport> };
   readonly restoreBackup: () => Promise<{ database: AuthorityDatabase; resume: () => Promise<WorkerLoopReport> }>;
+  readonly logs: ReturnType<typeof recordingLogger>["entries"];
   readonly spans: RecordingEmitter["events"];
 }
 
@@ -188,7 +189,7 @@ function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<
   const sessions = writeFixtureSessions(world);
   const scheduler = new ManualScheduler(clock);
   const ids = sequentialIdFactory("c");
-  const log = recordingLogger().log;
+  const { log, entries: logs } = recordingLogger();
   const recorded = recordingEmitter(), emitter = recorded.emitter;
 
   const kernel = createCommandKernel({
@@ -213,7 +214,7 @@ function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<
     }),
     workerRuntime: { pool: unusedWorkerPool() },
   });
-  return { database, clock, profile, active, world, stores, sessions, scheduler, ids, log, recorded, emitter, kernel };
+  return { database, clock, profile, active, world, stores, sessions, scheduler, ids, log, logs, recorded, emitter, kernel };
 }
 
 function workerResume({ database, clock, profile, stores, sessions, scheduler, ids, log, emitter }: ReturnType<typeof prepareWorker>,
@@ -291,7 +292,7 @@ export function createParkedWriteRoundTripTestWorld(queuedRun = writeFixtureQueu
       const successor = await reopenFromBackup(database, clock);
       return { database: successor, resume: workerResume({ ...prepared, database: successor }, executionDescriptor) };
     };
-    return { profile, database, clock, world, kernel, scheduler, enqueue, park, resume, restart, restoreBackup, spans: recorded.events };
+    return { profile, database, clock, world, kernel, scheduler, enqueue, park, resume, restart, restoreBackup, logs: prepared.logs, spans: recorded.events };
   }
 
   return { roots, openDatabases, cleanup, roundTrip, parkedIntent, ...resolutionCommands(openDatabases) };

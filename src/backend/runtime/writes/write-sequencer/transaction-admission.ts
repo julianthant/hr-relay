@@ -15,7 +15,7 @@ import { readRunCheckpoint } from "../../../storage/sqlite/run-continuation.js";
 import { currentBuildId } from "../../build-id.js";
 import { RunCancellationRequestedError } from "../../execution/run-execution-outcome.js";
 import { refuseOpenSubjectWrite, refuseStoredAbsence } from "./open-subject-write.js";
-import { requestedParkedWriteRecheck, unresolvedSaveRefusal, type WriteSequencerContext } from "../../execution/run-execution-write.js";
+import { requestedParkedWriteRecheck, readEarlierSave, unresolvedSaveRefusal, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { decideDurableIntent } from "../../policies/durable-intent.js";
 import type { recoverOwnIntent } from "./inline-write-recovery.js";
 import { validateSettledCheckpoint, type createSettledWriteReuse } from "./settled-write-reuse.js";
@@ -62,7 +62,7 @@ export function requireCurrentPermanentKey(deps: Pick<AdmissionDeps, "authority"
       );
     }
     seen.add(key);
-    const intent = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
+    const intent = readEarlierSave(commitContract.id, () => deps.authority.authority.writeIntents.findByPermanentKey(system, key));
     if (intent === undefined) continue;
     const digest = deriveIdempotencyKeyDigest(system, key);
     throw unresolvedSaveRefusal({ taskId: commitContract.id, runId }, [intent],
@@ -171,7 +171,7 @@ type PermanentWriteKey = ReturnType<typeof derivePermanentWriteKey>;
 function assertOccurrenceConsent(deps: ReplayDeps, input: ReplayBinding, identity: PermanentWriteKey): void {
   const { sourceBound, envelope } = input;
   const { system, businessKeyDigest, key, consent, repeatBindings } = identity;
-  const siblings = deps.authority.authority.writeIntents.listByBusinessKey(system, businessKeyDigest);
+  const siblings = readEarlierSave(input.commitContract.id, () => deps.authority.authority.writeIntents.listByBusinessKey(system, businessKeyDigest));
   const unresolved = siblings.filter((intent) => intent.idempotencyKey !== key && intent.status !== "committed" && intent.status !== "observed-present");
   if (unresolved.length > 0) {
     throw unresolvedSaveRefusal({ taskId: input.commitContract.id, runId: envelope.runId }, unresolved, "business key has an unresolved write occurrence");
@@ -227,7 +227,7 @@ export function validateReviewWrite(
 function requireNoDriftedUnresolvedAttempt(deps: AdmissionDeps, input: Admission, keyDigest: string) {
   const { envelope, node } = input;
   const path = `${envelope.traceId}/${node.id}/prepare`;
-  const drifted = deps.authority.authority.writeIntents.listByRun(envelope.runId).some(intent =>
+  const drifted = readEarlierSave(input.commitContract.id, () => deps.authority.authority.writeIntents.listByRun(envelope.runId)).some(intent =>
     (intent.status === "attempting" || intent.status === "parked") && intent.runAttempt === envelope.attempt
     && intent.bindingProof.afterPrepareSpanPath === path && intent.idempotencyKeyDigest !== keyDigest);
   if (drifted) throw new Error("The transaction target changed after its original attempt. Resolve the existing write before continuing.");
@@ -236,7 +236,7 @@ function requireNoDriftedUnresolvedAttempt(deps: AdmissionDeps, input: Admission
 async function decideExistingWrite(deps: AdmissionDeps, ports: AdmissionPorts, input: Admission, identity: PermanentWriteKey) {
   const { context, commitContract, commitInput, prepareInput, envelope, recheck, savedAnswer, absenceOperator } = input;
   const { system, key, keyDigest } = identity;
-  const durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
+  const durable = readEarlierSave(commitContract.id, () => deps.authority.authority.writeIntents.findByPermanentKey(system, key));
   refuseStoredAbsence(input, durable);
   if (recheck !== undefined) {
     if (durable?.status !== "parked" || durable.writeIntentId !== recheck.intent.writeIntentId || durable.version !== recheck.intent.version) {

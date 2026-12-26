@@ -1,3 +1,5 @@
+import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
+import { UnreadableWrite } from "../../storage/sqlite/subject-writes.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import type { RunClaimToken } from "../../../models/run/worker.js";
 import type { DryRunBinding } from "../../../models/workflow/dry-run.js";
@@ -15,13 +17,26 @@ import type { WriteIntentParkCode } from "../../storage/sqlite/write-commit-cont
 
 type TransactionRuntimeNode = Extract<RuntimeFlowNode, { kind: "transaction" }>;
 
+export function unreadableSave(taskId: AnyCommitTaskContract["id"], earlierWriteIntentId?: string) {
+  const code = taskId === "ucpath/create-hire" ? "EARLIER_HIRE_UNREADABLE" : "EARLIER_SAVE_UNREADABLE";
+  return new TaskError(taskId, code, ERROR_CATALOG[code].text, { earlierWriteIntentId });
+}
+
+export function readEarlierSave<T>(taskId: AnyCommitTaskContract["id"], read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    throw unreadableSave(taskId, error instanceof UnreadableWrite ? error.intentId : undefined);
+  }
+}
+
 export function requestedParkedWriteRecheck(
   repositories: Pick<AuthorityRepositories, "writeIntents"> & Parameters<typeof authenticateStoredParkedWriteRecheck>[0],
   run: RunRecord,
   node: TransactionRuntimeNode,
 ) {
   if (run.envelope.dryRun || run.envelope.startAt !== node.id) return undefined;
-  const matches = repositories.writeIntents.listByRun(run.envelope.runId).filter(intent => intent.status === "parked"
+  const matches = readEarlierSave(node.commit.uses.id, () => repositories.writeIntents.listByRun(run.envelope.runId)).filter(intent => intent.status === "parked"
     && intent.taskId === node.commit.uses.id && intent.runAttempt === run.envelope.attempt && intent.recheck?.nodeId === node.id);
   if (matches.length > 1) throw new RunContinuationRefusedError("parked-write-recheck-intent-ambiguous");
   const [intent] = matches;

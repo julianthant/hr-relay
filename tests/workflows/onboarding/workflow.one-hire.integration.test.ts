@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, it } from "vitest";
-import { createOnboardingWriteWorld } from "../../support/helpers/backend/onboarding-write-world.js";
+import { createOnboardingWriteWorld, withHirePlan } from "../../support/helpers/backend/onboarding-write-world.js";
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { workflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
 import { TaskError } from "../../../src/workflow-kit/errors.js";
@@ -46,7 +46,7 @@ describe("one hire Submit per person", () => {
     assert.deepEqual(failureCodes(h, second), ["EARLIER_SAVE_UNRESOLVED"]);
     const [failure] = h.database.authority.failures.listByRun(second.envelope.runId);
     assert.ok(failure);
-    const earlier = earlierSaveOf({ database: h.database, reader: testRunService(h.database, h.clock) }, failure);
+    const earlier = earlierSaveOf({ database: withHirePlan(h.database, second), reader: testRunService(h.database, h.clock) }, failure);
     assert.ok(earlier?.state === "waiting");
     assert.equal(earlier.next, "Check both people in UCPath. If they differ, file the intended hire there. If they match, answer the earlier save.");
   });
@@ -103,7 +103,7 @@ describe("one hire Submit per person", () => {
     assert.ok(failure);
     assert.equal(failure.code, "EARLIER_SAVE_NOT_REVIEWED");
     const reader = testRunService(h.database, h.clock);
-    const earlier = earlierSaveOf({ database: h.database, reader }, failure);
+    const earlier = earlierSaveOf({ database: withHirePlan(h.database, second), reader }, failure);
     assert.ok(earlier?.state === "ended");
     assert.equal(earlier.run?.runId, first.envelope.runId);
     assert.equal(`${earlier.sentence} ${earlier.next}`, "Check the earlier transaction in UCPath. "
@@ -120,6 +120,13 @@ describe("one hire Submit per person", () => {
     const second = await h.run(false, { ...h.example, firstName: "Corrected", expectedName: `Corrected ${h.example.lastName}`, email: "corrected@example.test" });
     assert.equal(submits(h), 1);
     assert.deepEqual(failureCodes(h, second), ["EARLIER_SAVE_NOT_REVIEWED"]);
+    const [failure] = h.database.authority.failures.listByRun(second.envelope.runId);
+    assert.ok(failure);
+    const shown = earlierSaveOf({ database: withHirePlan(h.database, second), reader: service }, failure);
+    assert.ok(shown?.state === "ended");
+    assert.equal(shown.run, undefined);
+    assert.equal(shown.sentence, "Check the earlier transaction in UCPath.");
+    assert.equal(shown.next, "File by hand only if this is a different hire and no earlier save is still open.");
   });
 
   it("allows a concurrent hire after a saved hire that the operator reviewed", async () => {

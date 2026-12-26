@@ -1,3 +1,5 @@
+import { OnboardingReadWritePlan } from "../../../../src/models/workflows/onboarding/read-write-plan.js";
+import { JsonValueSchema } from "../../../../src/rules/validation/canonical-json.js";
 import { currentBuildId } from "../../../../src/backend/runtime/build-id.js";
 import { OnboardingReadI9ProfilePlan } from "../../../../src/models/workflows/onboarding/read-i9-profile-plan.js";
 import { OnboardingReadHirePlan } from "../../../../src/models/workflows/onboarding/read-hire-plan.js";
@@ -132,6 +134,18 @@ function queuedRun({ descriptor, runId, itemId, attempt, dryRun, input, now, wit
   input: { raw: input, parsed: { schemaHash: deriveSchemaHash(canonicalInput, "output"), value: input, protectedBindings: [] },
     ingressSchemaHash: deriveSchemaHash(Input, "input") }, lifecycle: { state: "queued" }, claimGeneration: 0,
   version: 1, createdAt: now, updatedAt: now });
+}
+
+export function withHirePlan(database: AuthorityDatabase, { envelope, input }: ReturnType<typeof queuedRun>) {
+  const { authority } = database;
+  const { workflow, itemId, runId, attempt } = envelope;
+  const [row] = authority.runCheckpoints.listByRunAttempt(workflow, itemId, runId, attempt);
+  assert.ok(row);
+  const { profileId: _profileId, comments: _comments, ...hire } = hireTarget(Input.parse(input.raw), "900001");
+  const value = JsonValueSchema.parse({ ...OnboardingReadWritePlan.example, hire });
+  const runCheckpoints = { ...authority.runCheckpoints, listByRunNodeAttempt: (key: { runId: string }) =>
+    key.runId === runId ? [{ ...row, output: { schemaHash: row.output.schemaHash, value } }] : [] };
+  return { authority: { ...authority, runCheckpoints }, withAuthorityReadSnapshot: database.withAuthorityReadSnapshot.bind(database) };
 }
 
 export function createOnboardingWriteWorld() {

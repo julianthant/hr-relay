@@ -17,11 +17,11 @@ export class UnreadableWrite extends Error {
   }
 }
 
-export function readListedWrite(row: unknown, recorded: boolean, read: () => WriteIntentRecord) {
+export function readListedWrite(row: unknown, protectRead: boolean, read: () => WriteIntentRecord) {
   try {
     return read();
   } catch (error) {
-    if (!recorded) throw error;
+    if (!protectRead) throw error;
     throw new UnreadableWrite(row);
   }
 }

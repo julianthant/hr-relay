@@ -14,7 +14,7 @@ import { descriptorRuntimeNodes } from "../../../../workflow-kit/workflow.js";
 import type { z } from "zod";
 import { rethrowIfOwnerLost } from "../../../runs/lifecycle/run-record-service.js";
 import { refuseOpenSubjectWrite } from "./open-subject-write.js";
-import { unresolvedSaveRefusal, type WriteSequencerContext } from "../../execution/run-execution-write.js";
+import { readEarlierSave, unresolvedSaveRefusal, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
 import { parseMatchingProof, type createTransactionProbe, indeterminateProbeError } from "./transaction-probe.js";
 import type { createTransactionTaskSteps } from "./transaction-task-steps.js";
@@ -100,7 +100,7 @@ function readPreviewState(deps: PreviewDeps, services: PreviewServices, input: P
   const repeatBindings = source?.protectedBindings ?? retainedRunProtectedBindings(context.run);
   const consent = source?.warnings.filter((warning) => warning.nodeId === node.id && warning.taskId === commitContract.id
     && warning.system === system && warning.businessKeyDigest === keyDigest);
-  const siblings = deps.authority.authority.writeIntents.listByBusinessKey(system, keyDigest);
+  const siblings = readEarlierSave(commitContract.id, () => deps.authority.authority.writeIntents.listByBusinessKey(system, keyDigest));
   const unresolved = siblings.filter((intent) => intent.idempotencyKey !== key
     && intent.status !== "committed" && intent.status !== "observed-present");
   if (unresolved.length > 0) {
@@ -111,7 +111,7 @@ function readPreviewState(deps: PreviewDeps, services: PreviewServices, input: P
       && warning.evidenceDigest === repeatEvidenceDigest(intent, repeatBindings))))) {
     throw new Error("confirmation-required: preview completion evidence changed");
   }
-  const durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
+  const durable = readEarlierSave(commitContract.id, () => deps.authority.authority.writeIntents.findByPermanentKey(system, key));
   return { ...input, completion, proofSchemaHash, outputSchemaHash, keyDigest, source, repeatBindings, consent, durable };
 }
 

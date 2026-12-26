@@ -93,8 +93,9 @@ are `not-attempted`, `prepared`, `attempting`, `committed`, `verified`, and `unk
 A run stopped by another run's unresolved save records `EARLIER_SAVE_UNRESOLVED` and that save's intent ID.
 `EARLIER_SAVE_NOT_REVIEWED` does the same for a possible hire match outside the approved review.
 `EARLIER_HIRE_UNREADABLE` covers unreadable UCPath listings, publication evidence, plans and attempts.
-It identifies the earlier intent when Relay has a valid ID.
-It carries a fixed diagnostic and makes no claim about the person's identity or a previous Submit.
+`EARLIER_SAVE_UNREADABLE` covers a failed earlier-save read for another write.
+Both use fixed diagnostics without the decoder error or its cause and identify the intent when Relay
+has a valid ID. Neither identifies a person or confirms a previous Submit.
 
 The schema requires exactly one primary cause, and the record's `transient` flag must match that
 cause. A subject, page, or action block cannot be empty. `attempting` and `unknown` require an action

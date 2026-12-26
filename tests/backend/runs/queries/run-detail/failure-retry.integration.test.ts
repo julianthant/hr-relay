@@ -1,4 +1,11 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { withTriggersDropped } from "../../../../support/fixtures/storage/predecessor-worker-custody.js";
+import { attemptingIntentFixture } from "../../../../support/helpers/backend/write-sequencer-intent.js";
+import { fenceWriteFixture } from "../../../../support/helpers/write-fence-fixture.js";
+import { releaseSeededWriteOwners } from "../../../../support/helpers/timeline-write-fixture.js";
+import { queueEarlierSave, earlierSaveOf, earlierSaveBlocksRetry } from "../../../../../src/backend/runs/queries/run-detail/failure-retry.js";
+import { UcpathCreateHire } from "../../../../../src/models/systems/ucpath/create-hire.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, it } from "vitest";
 import { createOperatorProjection } from "../../../../../src/backend/app/composition/dashboard/queue.js";
@@ -6,10 +13,10 @@ import { createOperatorRunDetail } from "../../../../../src/backend/app/composit
 import { buildReceiptFailureSection } from "../../../../../src/backend/runs/queries/run-detail/receipts-failures.js";
 import type { RunDetailQueryDeps } from "../../../../../src/backend/runs/queries/run-detail-types.js";
 import { FailureRecordSchema } from "../../../../../src/models/trust/failure.js";
-import { RunIdSchema } from "../../../../../src/rules/identity/ids.js";
-import { testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
+import { ErrorCodeSchema, RunIdSchema } from "../../../../../src/rules/identity/ids.js";
+import { testAdmittedWorker, testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { WRITE_FIXTURE_EID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID } from "../../../../support/fixtures/write-sequencer-contracts.js";
-import { writeFixtureParallelDescriptor as descriptor } from "../../../../support/fixtures/write-sequencer-descriptors.js";
+import { writeFixtureParallelDescriptor as descriptor, writeFixtureQueuedRun } from "../../../../support/fixtures/write-sequencer-descriptors.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../../support/helpers/backend/parked-write-round-trip-world.js";
 
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
@@ -23,7 +30,7 @@ async function waitingSave() {
   const harness = await roundTrip(descriptor, undefined, descriptor);
   await harness.park();
   const intent = parkedIntent(harness.database);
-  assert.equal(intent.status, "parked");
+  assert.ok(intent.status === "parked");
   return { harness, intent };
 }
 
@@ -146,4 +153,105 @@ describe("the served text follows the earlier save", () => {
     assert.equal(decision?.earlierRun, undefined);
     assert.ok(retry);
   });
+});
+
+const damagedWorld = createParkedWriteRoundTripTestWorld(options => writeFixtureQueuedRun({ ...options, itemId: options?.runId }));
+afterEach(damagedWorld.cleanup);
+
+it.each([
+  ["parked", false], ["attempting", false], ["parked", true], ["attempting", true],
+] as const)("keeps a damaged %s save on another item private, preview %s", async (status, dryRun) => {
+  const h = await damagedWorld.roundTrip(descriptor, undefined, descriptor);
+  const fence = attemptingIntentFixture(randomUUID());
+  testAdmittedWorker(h.database, h.clock, { path: h.profile.path, workflow: descriptor.id, poolIndex: 2, browserSystems: ["ucpath"] });
+  h.enqueue(fence.intent.runId);
+  assert.equal(fenceWriteFixture(h.database, fence).state, "fenced");
+  if (status === "parked") releaseSeededWriteOwners(h.database, WRITE_FIXTURE_NOW);
+  const { writeIntents, failures } = h.database.authority;
+  const id = fence.intent.writeIntentId;
+  assert.equal(writeIntents.get(id)?.status, status);
+  const secret = "private-synthetic-quill-6721";
+  const raw = new DatabaseSync(h.profile.path);
+  try {
+    withTriggersDropped(raw, ["write_intents"], () => {
+      const result = raw.prepare("UPDATE write_intents SET payload_json=json_set(payload_json, ?, 1) WHERE id=?").run(`$."${secret}"`, id);
+      assert.equal(result.changes, 1);
+    });
+  } finally {
+    raw.close();
+  }
+  assert.throws(() => writeIntents.get(id), new RegExp(secret, "u"));
+  const runId = randomUUID();
+  h.enqueue(runId, 1, undefined, dryRun);
+  await h.resume();
+  const [failure] = failures.listByRun(runId);
+  assert.ok(failure);
+  assert.equal(failure.code, "EARLIER_SAVE_UNREADABLE");
+  assert.equal(failure.earlierWriteIntentId, id);
+  assert.deepEqual(failure.debug?.causes, []);
+  assert.equal(failure.transient, false);
+  const output = served(h, runId);
+  assert.equal(output.retry, undefined);
+  assert.match(output.decision?.context ?? "", /Ask support/u);
+  assert.equal(JSON.stringify([failure, h.logs(), h.spans(), output]).includes(secret), false);
+  assert.deepEqual(h.world.events, []);
+});
+
+it("keeps a settled non-hire eligible for Retry after its owner was deleted", async () => {
+  const h = await roundTrip(descriptor, undefined, descriptor);
+  await h.park(false);
+  const intent = parkedIntent(h.database);
+  assert.ok(intent.status === "committed");
+  const reader = testRunService(h.database, h.clock);
+  const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(run);
+  const failure = { code: ErrorCodeSchema.parse("EARLIER_SAVE_UNRESOLVED"), earlierWriteIntentId: intent.writeIntentId };
+  assert.equal(reader.delete({ runId: WRITE_FIXTURE_RUN_ID, expectedVersion: run.version, commandId: randomUUID() }).state, "deleted");
+  const shown = earlierSaveOf({ database: h.database, reader }, failure);
+  assert.equal(shown?.state, "settled");
+  assert.equal(shown.run, undefined);
+  assert.equal(earlierSaveBlocksRetry(shown), false);
+  const { authority } = h.database;
+  const writeIntents = { ...authority.writeIntents, get: () => ({ ...intent, status: "attempting" as const }) };
+  const database = { authority: { ...authority, writeIntents }, withAuthorityReadSnapshot: h.database.withAuthorityReadSnapshot.bind(h.database) };
+  const uncertain = earlierSaveOf({ database, reader }, failure);
+  assert.equal(uncertain?.state, "unavailable");
+  assert.equal(uncertain.run, undefined);
+  assert.equal(earlierSaveBlocksRetry(uncertain), true);
+  assert.equal(uncertain.sentence, "Relay could not check the earlier run. Ask support to check the save.");
+});
+
+it("never lists saves or reads plans for Queue rows naming earlier hires", async () => {
+  const { harness, intent } = await waitingSave();
+  const { failure } = await refusedRun(harness, false);
+  const { authority } = harness.database;
+  const calls: string[] = [];
+  const writeIntents = {
+    ...authority.writeIntents,
+    get: () => {
+      calls.push("get");
+      return intent;
+    },
+    listBySystem: () => {
+      calls.push("system");
+      return [intent];
+    },
+    listUnresolved: () => {
+      calls.push("unresolved");
+      return [intent];
+    },
+  };
+  const runCheckpoints = { ...authority.runCheckpoints, listByRunNodeAttempt: () => {
+    calls.push("plans");
+    return [];
+  } };
+  const database = { authority: { ...authority, writeIntents, runCheckpoints }, withAuthorityReadSnapshot: harness.database.withAuthorityReadSnapshot.bind(harness.database) };
+  const reader = testRunService(harness.database, harness.clock);
+  for (let index = 0; index < 20; index++) {
+    const row = queueEarlierSave({ database, reader }, { ...failure, taskId: UcpathCreateHire.id });
+    assert.equal(row.blocksRetry, true);
+  }
+  assert.deepEqual(calls, []);
+  assert.deepEqual(queueEarlierSave({ database, reader }, failure), { runId: WRITE_FIXTURE_RUN_ID, blocksRetry: false });
+  assert.deepEqual(calls, ["get"]);
 });

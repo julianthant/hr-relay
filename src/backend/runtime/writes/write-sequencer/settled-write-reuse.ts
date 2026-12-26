@@ -10,7 +10,7 @@ import { canonicalJsonStringify, JsonValueSchema } from "../../../../rules/valid
 import { TransactionOutcomeSchema, type TransactionOutcome, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { taskImplFingerprint } from "../../../../workflow-kit/fingerprints.js";
 import { refuseStoppedRun } from "../../../runs/lifecycle/run-record-service.js";
-import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
+import { readEarlierSave, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { parseMatchingProof, type createTransactionProbe } from "./transaction-probe.js";
 import { TRANSACTION_OUTCOME_SCHEMA_HASH } from "./write-commit.js";
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
@@ -77,7 +77,8 @@ function checkPublication(deps: ReuseDeps, stored: RunCheckpointRecord, intent: 
     if (disposition !== "already-present" || link !== undefined) throw new Error("Missing committed write publication");
     return;
   }
-  const publication = validateConfirmationPublication(intent, deps.authority.authority.writeIntents.getPublication(intent.writeIntentId));
+  const storedPublication = readEarlierSave(intent.taskId, () => deps.authority.authority.writeIntents.getPublication(intent.writeIntentId));
+  const publication = validateConfirmationPublication(intent, storedPublication);
   if (disposition === "committed") {
     if (canonicalJsonStringify(publication.checkpoint) !== canonicalJsonStringify(stored)) {
       throw new Error("Transaction checkpoint disagrees with its confirmation publication");
@@ -92,7 +93,7 @@ function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput)
   const { context, commitContract, stored, system, key, keyDigest } = input;
   assertNoCheckpointDrift(context, commitContract, stored);
   const outcome = TransactionOutcomeSchema.parse(stored.output.value);
-  const durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
+  const durable = readEarlierSave(commitContract.id, () => deps.authority.authority.writeIntents.findByPermanentKey(system, key));
   const reference = idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run));
   if (durable === undefined) {
     throw new Error(

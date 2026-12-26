@@ -216,13 +216,13 @@ function listAttemptingByItem(connection: WriteIntentConnection, input: unknown)
   }));
 }
 
-function listWriteIntents(connection: WriteIntentConnection, where: string, value: string, recorded = false) {
+function listWriteIntents(connection: WriteIntentConnection, where: string, value: string, protectRead = false) {
   const rows = connection.prepare(`SELECT * FROM write_intents WHERE ${where} ORDER BY created_at, id`).all(value);
-  return Object.freeze(rows.map(row => readListedWrite(row, recorded, () => connection.parseNativeRow("write_intents", row, WriteIntentRecordSchema))));
+  return Object.freeze(rows.map(row => readListedWrite(row, protectRead, () => connection.parseNativeRow("write_intents", row, WriteIntentRecordSchema))));
 }
 
 function listUnresolved(connection: WriteIntentConnection) {
-  return listWriteIntents(connection, "status IN ('attempting', ?)", "parked").map(intent => {
+  return listWriteIntents(connection, "status IN ('attempting', ?)", "parked", true).map(intent => {
     if (intent.status !== "attempting" && intent.status !== "parked") throw new Error("unresolved intent index disagrees with its record");
     return intent;
   });
@@ -279,7 +279,7 @@ function createWriteIntentRepository(connection: WriteIntentConnection): WriteRe
     listBySystem: (system: string, settlement: "settled" | "unresolved" | "recorded") => listWriteIntents(connection, {
       settled: "system = ? AND status IN ('committed', 'observed-present')", unresolved: "system = ? AND status IN ('attempting', 'parked')",
       recorded: "system = ?",
-    }[settlement], BrowserSystemIdSchema.parse(system), settlement === "recorded"),
+    }[settlement], BrowserSystemIdSchema.parse(system), settlement !== "settled"),
     listByRun: (runId: string) => listWriteIntents(connection, "json_extract(payload_json, '$.runId') = ?", RunIdSchema.parse(runId)),
     listUnresolved: () => listUnresolved(connection),
     countDryRunEvidenceByRun: (runId: string) => countDryRunEvidenceByRun(connection, runId),
