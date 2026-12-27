@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { OcrSourceUploadSchema } from "../../../models/ocr/review.js";
 import type { UploadRunSurface } from "../../../models/workflow/ingress.js";
@@ -129,7 +129,10 @@ function checkPdfFiles(surface: UploadRunSurface, files: readonly File[]): void 
 async function uploadPdfs(client: DashboardClient, files: readonly File[], actorId: string, signal: AbortSignal): Promise<Pdf[]> {
   const uploaded: Pdf[] = [];
   for (const file of files) {
-    const source = OcrSourceUploadSchema.parse(await client.uploadOcrSource({ fileName: file.name, bytes: new Uint8Array(await file.arrayBuffer()) }, signal));
+    signal.throwIfAborted();
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    signal.throwIfAborted();
+    const source = OcrSourceUploadSchema.parse(await client.uploadOcrSource({ fileName: file.name, bytes }, signal));
     if (source.uploadedBy !== actorId || source.fileName !== file.name || source.artifact.bytes !== file.size) throw refused();
     uploaded.push({ source, readingId: crypto.randomUUID() });
   }
@@ -153,15 +156,24 @@ export function usePdfRunInput(client: DashboardClient, binding: DashboardComman
   const [picks, setPicks] = useState<PdfRunPicks>({});
   const [loading, setLoading] = useState(false), [error, setError] = useState<string | null>(null);
   const current = useRef<AbortController | null>(null);
-  const failed = useRef<{ surface: UploadRunSurface; files: readonly File[] } | null>(null);
+  const [failed, setFailed] = useState<{ surface: UploadRunSurface; files: readonly File[] } | null>(null);
+  const scope = binding?.scope;
+  const [identity, setIdentity] = useState({ client, scope });
   const authority = useRef(binding); authority.current = binding;
-  const reset = useCallback(() => { current.current?.abort(); current.current = null; failed.current = null; setLoading(false); setDraft(null); setPicks({}); setError(null); }, []);
-  useEffect(() => () => { current.current?.abort(); current.current = null; }, []);
-  useEffect(reset, [client, binding?.scope, reset]);
+  const clearInput = useCallback(() => {
+    setFailed(null); setLoading(false); setDraft(null); setPicks({}); setError(null);
+  }, []);
+  if (identity.client !== client || identity.scope !== scope) {
+    setIdentity({ client, scope });
+    clearInput();
+  }
+  const cancel = useCallback(() => { current.current?.abort(); current.current = null; }, []);
+  const reset = useCallback(() => { cancel(); clearInput(); }, [cancel, clearInput]);
+  useLayoutEffect(() => cancel, [client, scope, cancel]);
   const choose = useCallback(async (surface: UploadRunSurface, files: readonly File[]) => {
     const owner = authority.current;
-    if (owner === undefined || owner.scope.client !== client || surface.pdfInput === undefined || current.current !== null) return;
-    const operation = new AbortController(); current.current = operation; failed.current = null; setLoading(true); setError(null);
+    if (owner === undefined || owner.scope !== scope || owner.scope.client !== client || surface.pdfInput === undefined || current.current !== null) return;
+    const operation = new AbortController(); current.current = operation; setFailed(null); setLoading(true); setError(null);
     try {
       checkPdfFiles(surface, files);
       const uploaded = await uploadPdfs(client, files, owner.scope.actorId, operation.signal);
@@ -169,12 +181,12 @@ export function usePdfRunInput(client: DashboardClient, binding: DashboardComman
       setDraft(combinedDraft(draftRef.current, uploaded, owner));
     } catch (cause) {
       if (current.current !== operation || operation.signal.aborted) return;
-      if (cause instanceof DashboardClientError) failed.current = { surface, files };
+      if (cause instanceof DashboardClientError) setFailed({ surface, files });
       setError(pdfFailureText(cause));
     } finally { if (current.current === operation) { current.current = null; setLoading(false); } }
-  }, [client]);
+  }, [client, scope]);
   const restore = useCallback((restored: { draft: PdfRunDraft; picks: PdfRunPicks }) => { reset(); setDraft(restored.draft); setPicks(restored.picks); }, [reset]);
-  return { draft, picks, restore, pick: (field: string, value: string | boolean) => setPicks(previous => ({ ...previous, [field]: value })), loading, error, reset, choose, retryable: error !== null && failed.current !== null, retry: () => { const last = failed.current; if (last !== null) void choose(last.surface, last.files); }, clear: () => { setError(null); setDraft(previous => previous === null ? null : { ...previous, files: [] }); }, remove: (index: number) => {
+  return { draft, picks, restore, pick: (field: string, value: string | boolean) => setPicks(previous => ({ ...previous, [field]: value })), loading, error, reset, choose, retryable: error !== null && failed !== null, retry: () => { if (failed !== null) void choose(failed.surface, failed.files); }, clear: () => { setError(null); setDraft(previous => previous === null ? null : { ...previous, files: [] }); }, remove: (index: number) => {
     setError(null);
     setDraft(previous => previous === null ? null : { ...previous, files: previous.files.filter((_file, position) => position !== index) });
   } };
