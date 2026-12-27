@@ -8,7 +8,7 @@ import { z } from "zod";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { isOfflineMaintenanceOperationActive, type OfflineMaintenanceOperation, RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { profileProcessQuery } from "../../../../src/backend/storage/maintenance/process-closure.js";
-import { withWindowsRootCustody } from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
+import { custodyFailureStage, withWindowsRootCustody } from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
 import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import * as windowsPath from "../../../../src/backend/storage/windows-native-path.js";
 import { startOwnedChild } from "../../../support/helpers/owned-child.js";
@@ -294,31 +294,32 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
       const db = new DatabaseSync(file);
       let bytes: Buffer;
       try {
-        db.exec("PRAGMA journal_mode=WAL");
-        db.exec("INSERT INTO sample VALUES(3)");
+        db.exec("PRAGMA journal_mode=WAL; INSERT INTO sample VALUES(3)");
         bytes = readFileSync(path);
         assert.ok(bytes.length > 0);
-      } finally {
-        db.close();
-      }
+      } finally { db.close(); }
       writeFileSync(path, bytes);
     }
     const visitor = await hold(path, mode);
     resources.defer(visitor.stop);
-    if (mode === "wal") {
-      assert.ok(statSync(file + "-wal").size > 0);
-      assert.ok(statSync(file + "-shm").size > 0);
-    }
+    if (mode === "wal") for (const suffix of ["-wal", "-shm"]) assert.ok(statSync(file + suffix).size > 0);
     const calls = vi.spyOn(profileProcessQuery, "spawnSync");
     resources.defer(() => calls.mockRestore());
     const step = vi.fn(() => undefined);
-    assert.throws(() => run(step), { message: mode === "command" ? "windows-root-command" : "windows-root-busy" });
+    const probe = (phase: "held" | "released") => {
+      try { run(step); }
+      catch (error) {
+        if (target !== "-shm" || !(error instanceof Error) || error.message !== "windows-root-unproved") throw error;
+        assert.fail(`windows-root-unproved ${phase} ${custodyFailureStage(error) ?? "unknown"}`);
+      }
+    };
+    assert.throws(() => probe("held"), { message: mode === "command" ? "windows-root-command" : "windows-root-busy" });
     assert.equal(step.mock.calls.length, 0);
     assert.equal(calls.mock.calls.length, mode === "command" ? 1 : 5);
     lifetime.assertRuntimeAvailable();
     await visitor.stop();
     calls.mockClear();
-    run(step);
+    probe("released");
     assert.ok(calls.mock.calls.length >= 4);
     assert.equal(step.mock.calls.length, 1);
   });
