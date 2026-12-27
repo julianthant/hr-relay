@@ -71,7 +71,6 @@ export function previewPdfRun(surface: UploadRunSurface, draft: PdfRunDraft | nu
       [input.asOfField]: draft.asOf, [input.reviewerField]: draft.reviewer,
     })] };
 }
-
 const JsonObjectSchema = z.record(z.string(), JsonValueSchema);
 type PdfInputSpec = NonNullable<UploadRunSurface["pdfInput"]>;
 type JsonRecord = z.infer<typeof JsonObjectSchema>;
@@ -107,7 +106,6 @@ export function restorePdfRun(surface: UploadRunSurface, value: unknown, actorId
   }));
   return { draft: { files, ...about, input: record }, picks };
 }
-
 function checkPdfFiles(surface: UploadRunSurface, files: readonly File[]): void {
   const accepted = surface.accepts.find(accept => accept.mediaType === "application/pdf");
   for (const file of files) {
@@ -139,7 +137,6 @@ function pdfFailureText(cause: unknown): string {
   if (cause instanceof DashboardClientError) return "Could not upload the PDF";
   return cause instanceof WrongPdfType ? cause.message : refused().message;
 }
-
 type FailedPick = { surface: UploadRunSurface; files: readonly File[] };
 type PdfState = { draft: PdfRunDraft | null; picks: PdfRunPicks; error: string | null; failed: FailedPick | null; operation: AbortController | null; generation: symbol };
 const emptyPdfState = (): PdfState => ({ draft: null, picks: {}, error: null, failed: null, operation: null, generation: Symbol() });
@@ -170,7 +167,10 @@ export function usePdfRunInput(client: DashboardClient, binding: DashboardComman
     committed.current = store;
     return () => {
       committed.current = null;
-      store.read().operation?.abort();
+      const { operation } = store.read();
+      if (operation === null) return;
+      store.update({ operation: null });
+      operation.abort();
     };
   }, [store]);
   const { draft, picks, operation: active, error, failed, generation } = useSyncExternalStore(store.subscribe, store.read, store.read);
