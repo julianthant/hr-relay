@@ -3,13 +3,18 @@ import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, it, vi } from 'vitest';
-import type { DashboardClient } from '../../../../src/dashboard/client/index.js';
+import { ASSISTANT_UNKNOWN_NOTICE } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
+import { createAssistantController } from "../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js";
+import { historyFor } from "../../../../src/dashboard/surfaces/assistant/assistant-controller-state.js";
+import { createAssistantHistory } from "../../../../src/dashboard/surfaces/assistant/assistant-history-model.js";
+import { assistantHistoryServer } from "../../../support/helpers/dashboard/assistant-history-server.js";
+import type { AssistantQueries, DashboardClient } from '../../../../src/dashboard/client/index.js';
 import { ToastProvider, TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { DashboardClientProvider } from '../../../../src/dashboard/state/client-context.js';
 import { ChatGptAccountContext } from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
 import { assistantOpen } from '../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js';
 import { HubShell } from '../../../../src/dashboard/surfaces/shell/hub-shell.js';
-import { ASSISTANT_MODEL_COMMAND, type AssistantHistoryOperation, type AssistantM1Request } from '../../../../src/models/dashboard/assistant.js';
+import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_MODEL_COMMAND, type AssistantHistoryOperation, type AssistantM1Request } from '../../../../src/models/dashboard/assistant.js';
 import { assistantAccountPort } from '../../../support/fixtures/dashboard/assistant-story-fixtures.js';
 import { FIXTURE_CHATGPT_OCR_AVAILABLE } from '../../../support/fixtures/dashboard/fixture-chatgpt-account.js';
 import { createRunJourneyWorld } from '../../../support/helpers/dashboard/run-journey-world.js';
@@ -42,7 +47,7 @@ async function openShell(mode: string) {
       return write(operation, signal);
     },
     async assistantConversation(id, signal) {
-      if ((mode === 'lost' || mode === 'refresh') && requests.length) await release.promise;
+      if ((mode === 'lost' || mode === 'refresh' || mode === 'replacement') && requests.length) await release.promise;
       return read(id, signal);
     },
     async assistantRespond(request) {
@@ -255,4 +260,155 @@ it('discards a hidden candidate when another window saves the same title before 
     assert.equal((await screen.read(conversationId)).revision, 4);
     assert.equal(screen.requests.length, 1);
   } finally { await screen.close(); }
+});
+
+it('publishes creation authority to the first listener after a held pre-create poll', async () => {
+  const server = assistantHistoryServer();
+  const held = Promise.withResolvers<void>(), captured = Promise.withResolvers<void>(), created = Promise.withResolvers<void>();
+  let polling = false;
+  try {
+    const history = await createAssistantHistory({
+      ...server.client,
+      async assistantHistory() {
+        const list = await server.client.assistantHistory();
+        if (polling) {
+          captured.resolve();
+          await held.promise;
+        }
+        return list;
+      },
+      async assistantHistoryWrite(operation) {
+        const result = await server.client.assistantHistoryWrite(operation);
+        if (polling && operation.operation === 'create') created.resolve();
+        return result;
+      },
+    }, sessionStorage, server.profileId, new AbortController().signal);
+    const first = history.chats.selectedId?.();
+    const published: boolean[] = [];
+    history.subscribe(() => {
+      const id = history.chats.selectedId?.();
+      if (id && id !== first) published.push(Boolean(history.title(id)));
+    });
+    polling = true;
+    const poll = history.poll();
+    await captured.promise;
+    const creating = history.chats.create();
+    await created.promise;
+    held.resolve();
+    await poll;
+    const chat = await creating;
+    assert.deepEqual(published, [true]);
+    assert.ok(history.title(chat.id));
+  } finally {
+    held.resolve();
+    server.close();
+  }
+});
+
+function queuedChat(mode: string) {
+  const server = assistantHistoryServer();
+  const { repository, now } = server;
+  const sent: string[] = [];
+  const release = Promise.withResolvers<void>(), captured = Promise.withResolvers<void>();
+  let hold = false;
+  const client = {
+    ...server.client,
+    async assistantConversation(id: string) {
+      const view = { ...await server.client.assistantConversation(id), turnQueue: repository.queueView(id, now()) };
+      if (hold) {
+        hold = false;
+        captured.resolve();
+        await release.promise;
+      }
+      return view;
+    },
+    async assistantRespond(): Promise<never> { throw Error('Unexpected direct send'); },
+    async assistantChangeTurn(operation) {
+      if (operation.operation === 'enqueue') {
+        sent.push(operation.request.messageId);
+        if (sent.length === 1 && mode === 'unreceived') throw Error('Request lost');
+        if (sent.length === 1 && mode === 'rejected') return { state: 'refused', code: 'ASSISTANT_CONVERSATION_BUSY' };
+      }
+      assert.ok(operation.operation === 'enqueue' || operation.operation === 'edit');
+      repository.changeQueue(operation, now(), { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT });
+      if (operation.operation === 'enqueue' && sent.length === 1 && mode === 'ambiguous') {
+        const { conversationId, messageId } = operation.request;
+        repository.changeQueue({ operation: 'remove', conversationId, messageId, expectedQueueRevision: operation.expectedQueueRevision + 1 }, now());
+        throw Error('Response lost after removal');
+      }
+      return { state: 'updated' };
+    },
+  } satisfies AssistantQueries;
+  function settle(id: string, refused = false) {
+    const head = repository.queueHead(id, now());
+    assert.ok(head);
+    const { message: text, messageId, expectedRevision } = head.request;
+    const accepted = repository.accept({ conversationId: id, messageId, expectedRevision, text, modelText: text,
+      subjectRef: null, attachments: [], proposalAnswer: null, now: now(), queued: true });
+    assert.ok(accepted.state === 'accepted');
+    const usage = { state: 'measured' as const, callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 };
+    assert.ok(repository.settle(accepted, refused ? { delivery: 'refused', code: 'ASSISTANT_UNAVAILABLE', usage } : {
+      delivery: 'answered', usage, reply: { id: crypto.randomUUID(), kind: 'answer', modelText: answer,
+        parts: [{ kind: 'text', runs: [{ kind: 'plain', text: answer }] }] },
+    }, now()));
+  }
+  return { server, client, sent, settle, holdNext() { hold = true; }, captured: captured.promise, release: release.resolve };
+}
+
+it.each(['reverse', 'edit', 'unreceived', 'rejected', 'ambiguous', 'refused'])('binds the title to the first verified queued prompt through %s', async mode => {
+  const queue = queuedChat(mode);
+  const { server, client, sent } = queue;
+  const session = {}, { signal } = new AbortController();
+  try {
+    const history = await createAssistantHistory(client, sessionStorage, server.profileId, signal);
+    const id = history.chats.selectedId?.();
+    assert.ok(id);
+    const controller = createAssistantController(client, { authority: 1, session }, historyFor(history, id));
+    const refresh = () => controller.refreshQueue(signal);
+    const send = (text: string) => controller.enqueue(text, 'ask', []);
+    await refresh();
+    if (['unreceived', 'rejected', 'ambiguous'].includes(mode)) {
+      await assert.rejects(send(prompt), mode === 'rejected' ? { code: 'ASSISTANT_CONVERSATION_BUSY' } : { message: ASSISTANT_UNKNOWN_NOTICE });
+      assert.deepEqual(server.repository.queueView(id, server.now())?.items, []);
+    } else if (mode === 'edit') {
+      await send('Discard this text');
+      const view = controller.snapshot().turnQueue;
+      assert.ok(view);
+      await controller.editQueued(sent[0], prompt, view.revision);
+    } else {
+      await send(prompt);
+      queue.settle(id, mode === 'refused');
+      await refresh();
+    }
+    if (mode === 'reverse') {
+      queue.holdNext();
+      const old = refresh();
+      await queue.captured;
+      controller.bind({ authority: 2, session });
+      await send('Second prompt');
+      queue.settle(id);
+      assert.equal((await refresh())?.revision, 5);
+      queue.release();
+      await old;
+    } else {
+      if (mode !== 'edit') await send(prompt);
+      queue.settle(id);
+      await refresh();
+    }
+    assert.equal(sent.length, mode === 'edit' ? 1 : 2);
+    assert.equal(new Set(sent).size, sent.length);
+    const writes: Promise<void>[] = [];
+    const reveal = () => controller.showTitle?.(session, (name, revision) => writes.push(history.chats.rename(id, name, revision)));
+    assert.equal(server.writes.length, 1);
+    reveal()?.();
+    await Promise.all(writes);
+    reveal();
+    const veto = mode === 'refused' || mode === 'ambiguous';
+    assert.deepEqual(server.writes.slice(1), veto ? [] : [{ operation: 'rename', conversationId: id, expectedRevision: mode === 'reverse' ? 5 : 3, title }]);
+    assert.equal((await client.assistantConversation(id)).title, veto ? 'New chat' : title);
+    controller.retire();
+  } finally {
+    queue.release();
+    server.close();
+  }
 });
