@@ -1,5 +1,7 @@
 import { refusePayRuleOperations } from "../new-kronos.js";
-import { executorStores } from "../integration/executor-contracts.js";
+import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
+import { UcpathSubmitCompensation } from "../../../../src/models/systems/ucpath/submit-compensation.js";
+import { executorSteps, executorStores } from "../integration/executor-contracts.js";
 import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { compensationWorkflow } from "../../../../src/workflows/comp-update/workflow.js";
 import { ucpathStore } from "../../../../src/backend/systems/ucpath/task-registry.js";
@@ -12,12 +14,22 @@ import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { defineBrowserStore } from "../../../../src/workflow-kit/task-registry.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backend/systems/ucpath/driver/fake.js";
 import { assertMintedMutationCapability } from "../../../../src/workflow-kit/mutation-capability.js";
-import { CompensationSourceSchema, CompensationStagedSchema, CompensationProofSchema, COMPENSATION_STAGED, type CompensationTarget } from "../../../../src/models/ui/ucpath-compensation.js";
+import { CompensationSourceSchema, CompensationStagedSchema, CompensationProofSchema, COMPENSATION_STAGED, type CompensationProof, type CompensationTarget } from "../../../../src/models/ui/ucpath-compensation.js";
 import { COMP_JOB, COMP_HISTORY } from "./job-history.js";
 
 export const compensationExecutorDescriptor = compileWorkflow({ ...compensationWorkflow, surfaces: {} }).descriptor;
 
+const { __sealed: _seal, ...submission } = UcpathSubmitCompensation;
+const syntheticSubmission = defineTaskContract({ ...submission, writeSafety: { ...submission.writeSafety,
+  savedRecovery: { membership: "complete-and-stable",
+    identify: (proof: CompensationProof) => ["ucpath", "compensation", proof.emplId, proof.transactionId] as const },
+} });
+const syntheticSubmit = defineTask(ucpathDriver, syntheticSubmission, ucpathStore.tasks.submitCompensation.impl);
+export const syntheticSavedDescriptor = compileWorkflow({ ...compensationWorkflow, surfaces: {},
+  steps: executorSteps(compensationWorkflow.steps, { "save-compensation": syntheticSubmission }) }).descriptor;
+
 type CompensationFixtureOptions = {
+  syntheticSavedRecovery?: boolean;
   lastDateWorked?: string; lastClockInDate?: string;
   noJob?: boolean; noHours?: boolean; oldClockIn?: boolean; afterSubmit?: "lost" | "missing" | "wrong-detail" | "verify-wrong-detail";
   preview?: boolean; cancelled?: boolean; initialAbsence?: boolean; staleAbsence?: boolean; recoverPositive?: boolean;
@@ -96,6 +108,7 @@ function compensationSyntheticStore(options: CompensationFixtureOptions, events:
       } });
     },
   });
-  const replacement = defineBrowserStore("ucpath", ucpathDriver, ucpathSession, { ...ucpathStore.tasks, matchCompensation: match });
+  const submitCompensation = options.syntheticSavedRecovery ? syntheticSubmit : ucpathStore.tasks.submitCompensation;
+  const replacement = defineBrowserStore("ucpath", ucpathDriver, ucpathSession, { ...ucpathStore.tasks, submitCompensation, matchCompensation: match });
   return executorStores(replacement);
 }
