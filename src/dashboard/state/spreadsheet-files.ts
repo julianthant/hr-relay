@@ -8,19 +8,13 @@ import { draftKey, draftRow, libraryRow, moveDraft, publishLibrary, showDraft, s
 async function requestList(library: SpreadsheetLibrary, passive: boolean) {
   const group = beginRead(library, 'list', passive);
   const { client, drafts } = library, request = ++library.listing;
+  library.discovery.begin(drafts.values());
   library.readReady = false;
   publishLibrary(library, { loading: !library.listed, refreshing: true, error: '' });
   try {
-    const revisions = Array.from(drafts.values(), draft => draft.opened);
     const records = await libraryRead(group, signal => client.workbookList(signal));
     if (request !== library.listing) return;
-    const summaries = new Map(records.map(record => [record.libraryId, record]));
-    for (const opened of revisions) {
-      if (!opened) continue;
-      const record = summaries.get(opened.libraryId);
-      if (record?.createdAt === opened.createdAt && record.version === opened.version && record.savedAt === opened.savedAt) library.staleMappings.delete(opened);
-      else library.staleMappings.add(opened);
-    }
+    library.discovery.complete(records);
     const files = records.map(record => {
       const key = draftKey(library, record.libraryId), draft = drafts.get(key);
       return draft ? draftRow(library, key, draft) : withOrigin(library, summaryRow(key, record), record.libraryId);
@@ -58,8 +52,8 @@ export function prepareMapping(library: SpreadsheetLibrary, id: string) {
     const pending = library.pendingList && listFiles(library, 'command');
     const revision = library.listing;
     if (pending && !await pending) return;
-    return () => current() && library.listing === revision && library.readReady && library.drafts.get(key) === draft
-      && !library.staleMappings.has(opened) && !library.libraryIntents.has(opened.libraryId);
+    return () => current() && library.listing === revision && library.drafts.get(key) === draft
+      && library.readReady && library.discovery.matches(opened) && !library.libraryIntents.has(opened.libraryId);
   };
 }
 
@@ -96,19 +90,22 @@ export async function openPanel(library: SpreadsheetLibrary, id: string, owner: 
   if (library.ordinaryOpen && draftKey(library, library.ordinaryOpen.id) === key) library.ordinaryOpen = undefined;
   if (library.drafts.has(key)) return publishLibrary(library, cleared);
   publishLibrary(library, { ...cleared, opening: id });
+  const observe = library.discovery.opening();
   try {
     const opened = await readPanel(library, id, controller.signal);
     if (controller.signal.aborted) return;
-    acceptOpen(library, key, opened);
+    acceptOpen(library, key, opened, observe);
     publishLibrary(library, cleared);
   } catch (cause) {
     if (!controller.signal.aborted) publishLibrary(library, openFailure(id, cause));
   }
 }
 
-function acceptOpen(library: SpreadsheetLibrary, key: string, opened: SavedWorkbook) {
+function acceptOpen(library: SpreadsheetLibrary, key: string, opened: SavedWorkbook, observe: (record: SavedWorkbook) => void) {
+  if (library.drafts.has(key)) return;
+  observe(opened);
   library.readReady = true;
-  if (!library.drafts.has(key)) moveDraft(library, key, { type: 'opened', opened });
+  moveDraft(library, key, { type: 'opened', opened });
 }
 
 function openFailure(id: string, cause: unknown) {
@@ -134,6 +131,7 @@ export async function openFile(library: SpreadsheetLibrary, id: string | null): 
   const request = selected ? acquirePanel(library, panel.id, panel.owner) : { id };
   library.ordinaryOpen = request;
   if (!panel || selected) publishLibrary(library, { ...cleared, opening: request.id });
+  const observe = library.discovery.opening();
   let opened: SavedWorkbook;
   try {
     opened = await library.client.workbookOpen(id);
@@ -143,7 +141,7 @@ export async function openFile(library: SpreadsheetLibrary, id: string | null): 
   }
   const target = finishOpen(library, request);
   if (target === 'superseded') return;
-  acceptOpen(library, key, opened);
+  acceptOpen(library, key, opened, observe);
   publishLibrary(library, target === 'visible' ? cleared : {});
 }
 

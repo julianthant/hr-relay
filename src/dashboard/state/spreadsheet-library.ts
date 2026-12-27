@@ -35,7 +35,7 @@ export interface SpreadsheetLibrary {
   readonly consumers: Map<AbortController, LibraryDemand>;
   readonly passive: Partial<Record<LibraryDemand, Set<AbortController>>>;
   readAuthority: object;
-  readonly staleMappings: WeakSet<SavedWorkbook>;
+  readonly discovery: ReturnType<typeof mappingDiscovery>;
   readReady: boolean;
   listing: number;
   listed: boolean;
@@ -52,7 +52,7 @@ const UNREAD: LibrarySnapshot = { files: [], loading: true, refreshing: false, o
 
 export function createSpreadsheetLibrary(client: WorkbookLibraryQueries): SpreadsheetLibrary {
   return { client, listeners: new Set(), drafts: new Map(), aliases: new Map(), origins: new Map(), libraryIntents: new Map(), typeIntents: new Map(),
-    staleMappings: new WeakSet(), consumers: new Map(), passive: {}, snapshot: UNREAD, readAuthority: client, readReady: true, listing: 0, listed: false, catalogRequest: 0 };
+    discovery: mappingDiscovery(), consumers: new Map(), passive: {}, snapshot: UNREAD, readAuthority: client, readReady: true, listing: 0, listed: false, catalogRequest: 0 };
 }
 
 function operatorReason(error: unknown): string | undefined {
@@ -133,9 +133,38 @@ export function stepDraft(library: SpreadsheetLibrary, key: string, event: Draft
   return next;
 }
 
+function mappingDiscovery() {
+  let revisions = new WeakMap<SavedWorkbook, 'retained' | 'opened'>();
+  let summaries: ReadonlyMap<string, WorkbookSummary> | undefined;
+  return {
+    begin(drafts: Iterable<SpreadsheetDraft>) {
+      summaries = undefined;
+      revisions = new WeakMap();
+      for (const { opened } of drafts) if (opened) revisions.set(opened, 'retained');
+    },
+    complete(records: readonly WorkbookSummary[]) {
+      summaries = new Map(records.map(record => [record.libraryId, record]));
+    },
+    opening() {
+      const prior = summaries;
+      return (opened: SavedWorkbook) => {
+        if (!prior || prior !== summaries) revisions.set(opened, 'opened');
+      };
+    },
+    matches(opened: SavedWorkbook) {
+      const source = revisions.get(opened);
+      if (!source) return true;
+      if (!summaries) return source === 'opened';
+      const record = summaries.get(opened.libraryId);
+      return record?.createdAt === opened.createdAt && record.version === opened.version && record.savedAt === opened.savedAt;
+    },
+  };
+}
+
 export function resetLibraryReads(library: SpreadsheetLibrary, authority: object): void {
   if (library.readAuthority === authority) return;
   library.readAuthority = authority;
+  library.discovery.begin(library.drafts.values());
   library.readReady = false;
   library.listed = false;
   library.listing++;
