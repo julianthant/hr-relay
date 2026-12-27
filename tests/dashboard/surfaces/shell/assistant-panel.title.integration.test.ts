@@ -481,6 +481,9 @@ async function revealAfterRefresh(switching: boolean, manual: string | undefined
     const revision = switching ? 4 : 3;
     function saveElsewhere() {
       if (manual === undefined) return;
+      const conversationId = crypto.randomUUID();
+      const created = server.repository.apply({ operation: 'create', conversationId, title: 'Remote chat' }, server.now());
+      assert.deepEqual(created, { state: 'saved', conversationId, revision: 1 });
       const saved = server.repository.apply({ operation: 'rename', conversationId: id, expectedRevision: revision, title: manual }, server.now());
       assert.deepEqual(saved, { state: 'saved', conversationId: id, revision: revision + 1 });
     }
@@ -503,6 +506,7 @@ async function revealAfterRefresh(switching: boolean, manual: string | undefined
     }
     assert.equal(history.chats.selectedId?.(), id);
     assert.deepEqual(history.chats.read().map(chat => chat.id), members);
+    assert.equal(history.chats.read().find(chat => chat.id === id)?.title, manual ?? 'New chat');
     const before = server.writes.length;
     const attempts: AssistantHistoryOperation[] = [];
     const writes: Promise<void>[] = [];
