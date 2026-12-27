@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { SETTINGS_READ_DEADLINE_MS } from '../../../../src/dashboard/client/read-deadline.js';
+import { readDeadlineExpired, SETTINGS_READ_DEADLINE_MS } from '../../../../src/dashboard/client/read-deadline.js';
+import { createListReads } from '../../../../src/dashboard/surfaces/assistant/assistant-chat-reads-model.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import { createAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { historyFor } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-state.js';
@@ -72,6 +73,122 @@ it('takes the unavailable notice away once the list can be read again', async ()
   expect(history.notice()).toBe(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
   expect(await history.poll()).toBe(true);
   expect(history.notice()).toBe('');
+});
+
+it.each(['resolve', 'reject'])('discards a held history list after panel close on %s', async result => {
+  const assistantHistory = vi.fn(server.client.assistantHistory.bind(server.client));
+  const assistantConversation = vi.fn(server.client.assistantConversation.bind(server.client));
+  const history = await openWindow({ ...server.client, assistantHistory, assistantConversation });
+  const own = history.chats.selectedId?.();
+  assert.ok(own);
+  const second = await openWindow();
+  const replacement = await second.chats.create();
+  await second.chats.remove(own);
+  const list = await server.client.assistantHistory();
+  const held = Promise.withResolvers<typeof list>();
+  const started = Promise.withResolvers<AbortSignal>();
+  assistantConversation.mockClear();
+  assistantHistory.mockImplementationOnce(signal => {
+    assert.ok(signal);
+    started.resolve(signal);
+    return held.promise;
+  });
+  const heard = vi.fn();
+  history.subscribe(heard);
+  const read = vi.fn(history.poll);
+  const close = createListReads({ read, timer: () => assert.fail('unexpected list retry') })(true, undefined);
+  const signal = await started.promise;
+  expect(signal.aborted).toBe(false);
+  close();
+  if (result === 'resolve') held.resolve(list);
+  else held.reject(new Error('late failure'));
+  await expect(read.mock.results[0]?.value).rejects.toMatchObject({ name: 'AbortError' });
+  expect(signal.aborted).toBe(true);
+  expect(assistantConversation).not.toHaveBeenCalled();
+  expect(heard).not.toHaveBeenCalled();
+  expect(history.notice()).toBe('');
+  expect(history.chats.selectedId?.()).toBe(own);
+  expect(history.has(own)).toBe(true);
+  await history.poll();
+  expect(history.chats.selectedId?.()).toBe(replacement.id);
+  expect(history.has(replacement.id)).toBe(true);
+});
+
+it('skips a superseded queued panel poll between required history reads', async () => {
+  const assistantHistory = vi.fn(server.client.assistantHistory.bind(server.client));
+  const history = await openWindow({ ...server.client, assistantHistory });
+  const list = await server.client.assistantHistory();
+  const held = Promise.withResolvers<typeof list>();
+  const started = Promise.withResolvers<void>();
+  assistantHistory.mockClear().mockImplementationOnce(() => {
+    started.resolve();
+    return held.promise;
+  });
+  const first = history.poll();
+  await started.promise;
+  const panel = new AbortController();
+  const obsolete = history.poll(panel.signal);
+  const next = history.poll();
+  panel.abort(new Error('panel closed'));
+  const rejected = expect(obsolete).rejects.toBe(panel.signal.reason);
+  held.resolve(list);
+  await rejected;
+  expect(await first).toBe(true);
+  expect(await next).toBe(true);
+  expect(assistantHistory).toHaveBeenCalledTimes(2);
+  expect(history.notice()).toBe('');
+});
+
+it('aborts a missing conversation on panel close without replacing the selected chat', async () => {
+  const assistantConversation = vi.fn(server.client.assistantConversation.bind(server.client));
+  const history = await openWindow({ ...server.client, assistantConversation });
+  const own = history.chats.selectedId?.();
+  assert.ok(own);
+  const second = await openWindow();
+  const replacement = await second.chats.create();
+  await second.chats.remove(own);
+  const chat = await server.client.assistantConversation(replacement.id);
+  const held = Promise.withResolvers<typeof chat>();
+  const started = Promise.withResolvers<AbortSignal>();
+  assistantConversation.mockImplementationOnce((id, signal) => {
+    assert.equal(id, replacement.id);
+    assert.ok(signal);
+    started.resolve(signal);
+    return held.promise;
+  });
+  const panel = new AbortController();
+  const reading = history.poll(panel.signal);
+  const signal = await started.promise;
+  panel.abort(new Error('panel closed'));
+  held.resolve(chat);
+  await expect(reading).rejects.toBe(panel.signal.reason);
+  expect(signal.aborted).toBe(true);
+  expect(history.chats.selectedId?.()).toBe(own);
+  expect(history.has(replacement.id)).toBe(false);
+  expect(history.notice()).toBe('');
+});
+
+it('gives a replacement panel its own deadline immediately after cancellation', async () => {
+  const assistantHistory = vi.fn(server.client.assistantHistory.bind(server.client));
+  const history = await openWindow({ ...server.client, assistantHistory });
+  vi.useFakeTimers();
+  assistantHistory.mockClear().mockReturnValue(Promise.withResolvers<never>().promise);
+  const closing = new AbortController();
+  const panel = new AbortController();
+  const settled = Promise.allSettled([history.poll(closing.signal), history.poll(panel.signal)]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(assistantHistory).toHaveBeenCalledTimes(1);
+  closing.abort(new Error('panel closed'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(assistantHistory).toHaveBeenCalledTimes(2);
+  expect(history.notice()).toBe('');
+  await vi.advanceTimersByTimeAsync(SETTINGS_READ_DEADLINE_MS);
+  const [cancelled, expired] = await settled;
+  expect(cancelled).toEqual({ status: 'rejected', reason: closing.signal.reason });
+  assert.equal(expired.status, 'rejected');
+  expect(readDeadlineExpired(expired.reason)).toBe(true);
+  expect(panel.signal.aborted).toBe(false);
+  expect(history.notice()).toBe(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
 });
 
 it('applies list reads in the order they were asked for', async () => {
