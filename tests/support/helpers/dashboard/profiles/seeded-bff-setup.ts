@@ -112,7 +112,9 @@ function queueProjection(authority: Authority, input: ServerInput, { dateNavigat
       : input.scriptedRuns === true ? scriptedDescriptorOf(workflowId) : undefined,
   };
   const reader = input.dateNavigation === true ? dateNavigationReader(database, clock) : sqliteRunReader(database, clock);
-  const { reviewAvailable, delegationWait, aggregateMemberRetryAvailable } = operatorAuthority({ database, reader, descriptors });
+  const operator = operatorAuthority({ database, reader, descriptors });
+  const delegationWait = operator.delegationWait?.bind(operator);
+  const aggregateMemberRetryAvailable = operator.aggregateMemberRetryAvailable?.bind(operator);
   const projection = createRunQueueProjection({
     timeline,
     reader,
@@ -127,7 +129,7 @@ function queueProjection(authority: Authority, input: ServerInput, { dateNavigat
       readReplayEvent: (eventId, runId) => database.authority.timelineEvents.get(eventId, runId),
       listGateResults: runId => database.authority.gateResults.listByRun(runId),
       runStateFacts: database.authority.runStateFacts,
-      reviewAvailable: runId => reviewAvailable?.(runId) === true,
+      reviewAvailable: runId => operator.reviewAvailable?.(runId) === true,
       ...(input.scriptedRuns === true && delegationWait !== undefined ? { delegationWait } : {}),
       ...(input.scriptedRuns === true && aggregateMemberRetryAvailable !== undefined ? { aggregateMemberRetryAvailable } : {}),
       listWorkerSlots: () => database.authority.workerSlots.list(),
