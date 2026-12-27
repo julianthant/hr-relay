@@ -7,7 +7,7 @@ import { join, relative } from "node:path";
 import { beforeAll, describe, it, vi } from "vitest";
 import { initializeDashboard } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import * as windowsPaths from "../../../../src/backend/storage/windows-private-path.js";
-import { custodyFailureStage } from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
+import { backupFailure, checkTraceCleanup, traceBackup } from "./custody-availability.windows-diagnostics.js";
 import { backupRefusalMessage } from "../../../../src/backend/storage/maintenance/windows-backup-custody.js";
 import { readPendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
@@ -151,17 +151,6 @@ function databaseFiles(root: string) {
     return { name, dev, ino, size, mtimeNs, ctimeNs, digest: createHash("sha256").update(readFileSync(path)).digest("hex") };
   });
 }
-function backupFailure(error: unknown) {
-  const seen = new Set<Error>();
-  let stage: ReturnType<typeof custodyFailureStage>, cause = error;
-  while (cause instanceof Error && !seen.has(cause)) {
-    seen.add(cause);
-    stage ??= custodyFailureStage(cause);
-    if (cause.cause === undefined) return { stage, cause };
-    cause = cause.cause;
-  }
-  return { stage, cause: undefined };
-}
 function refused(error: unknown, reason: string, injected?: boolean) {
   const { stage, cause } = backupFailure(error);
   const wrapped = error instanceof Error && error.name === "AutomaticShutdownBackupError" && error.cause !== undefined;
@@ -171,6 +160,7 @@ function refused(error: unknown, reason: string, injected?: boolean) {
   return true;
 }
 describe.skipIf(process.platform !== "win32")("actual Windows maintenance custody", () => {
+  it("releases unfinished backup tracing without replacing a later query hook", checkTraceCleanup);
   const profiles = useWindowsProfileTemplate(clock);
   const openProfile = profiles.openProfile.bind(profiles);
   it("keeps current Windows control usable and refuses a stray upgrade intent under the held lease", () => checkWindowsControlIntent(openProfile, workspaceSnapshot));
@@ -282,8 +272,10 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     assert.equal(length === 0, scenario === "checkpoint");
     if (scenario === "torn frame") nativeFs.truncateSync(wal, length - 1);
     const before = databaseFiles(f.stateRoot);
+    using trace = traceBackup("wal-shutdown");
     const settled = await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock)
-      .catch((error: unknown) => assert.fail(`Windows WAL shutdown failed. ${backupRefusalMessage(error)}`));
+      .catch((error: unknown) => assert.fail(`Windows WAL shutdown failed. ${backupRefusalMessage(error)} stage=${backupFailure(error).stage ?? "unknown"}`));
+    trace.phase("wal-readback");
     assert.deepEqual(settled, new Set([profiles.profileId]));
     const directory = join(f.stateRoot, "backups", "authority");
     const file = readdirSync(directory).find(name => name.endsWith(log ? ".sqlite.timeline.db" : ".shutdown.sqlite"));
@@ -449,6 +441,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   });
   it.each([false, true])("releases the Windows runtime and restarts after a busy backup %s", async busy => {
     await using f = await openProfile();
+    using trace = traceBackup("runtime-start");
     const port = f.lifetime.port;
     f.admission.release(); f.machine.release();
     await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
@@ -459,24 +452,30 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     const writer = busy ? nativeFs.openSync(f.path, "r+") : undefined;
     const warnings = vi.spyOn(process.stderr, "write");
     try {
+      trace.phase("runtime-stop");
       await application.stop();
       if (busy) assert.equal(warnings.mock.calls.filter(([message]) => String(message).includes("Backup not made. A file is busy.")).length, 1);
     } finally {
+      trace.warning = warnings.mock.calls.some(([message]) => /Backup not made|Backup could not be confirmed|Backup made/u.test(String(message)));
       warnings.mockRestore();
       if (writer !== undefined) nativeFs.closeSync(writer);
     }
+    trace.phase("runtime-release");
     assert.throws(() => machine.assertLive());
     await assert.rejects(fetch(`http://127.0.0.1:${application.port}/api/v1/profile`));
     await f.lifetime.close();
+    trace.phase("port-reacquire");
     const restarted = await RuntimeLifetimeLock.acquire(port);
     try {
       restarted.assertHeld();
       if (busy) {
         assert.deepEqual(readPendingShutdownBackup(f.workspace), new Set([profiles.profileId]));
+        trace.phase("busy-replay");
         await initializeDashboard(f.workspace, () => restarted, async () => ({ primaryDisplay: null }));
         assert.equal(readPendingShutdownBackup(f.workspace), undefined);
       }
     } finally { await restarted.close(); }
+    trace.phase("manifest");
     assert.ok(readdirSync(join(f.stateRoot, "backups", "authority")).some(name => name.endsWith(".shutdown.sqlite.manifest.json")));
   });
   it("refuses a readable public restore before payload capture and preserves UNKNOWN evidence", async () => {

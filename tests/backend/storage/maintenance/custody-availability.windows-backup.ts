@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs, { existsSync, readdirSync, readFileSync } from "node:fs";
 import * as windowsPaths from "../../../../src/backend/storage/windows-private-path.js";
 import { dirname, join, relative } from "node:path";
+import { checkCloseFailure, childDiagnostics, maskedChild, traceBackup } from "./custody-availability.windows-diagnostics.js";
 import { vi } from "vitest";
 import { initializeDashboard } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import { backupNotedPeopleAtCleanShutdown, backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
@@ -35,6 +36,7 @@ export async function crashBackup(workspace: string, directory: string, point: "
       if (process.argv[3] !== "move" || !target.endsWith(".manifest.json")) return publishWindowsPrivateFile(stage, target);
       fs.writeFileSync(resolve(process.argv[1], process.argv[2], "../../dashboard.db-wal"), "", { flag: "wx" });
       publishWindowsPrivateFile(stage, target);
+      report("move-published");
       process.exit(73);
     };
     registerHooks({ resolve(specifier, context, next) {
@@ -43,6 +45,7 @@ export async function crashBackup(workspace: string, directory: string, point: "
       }
       return next(specifier, context);
     } });
+    ${point === "move" ? childDiagnostics : ""}
     const { RuntimeLifetimeLock } = await import("./src/backend/storage/admission/lifetime-lock.ts");
     const { backupRegisteredPeopleAtCleanShutdown } = await import("./src/backend/app/composition/shutdown-backup.ts");
     const chmod = fs.chmodSync;
@@ -52,12 +55,18 @@ export async function crashBackup(workspace: string, directory: string, point: "
     };
     syncBuiltinESMExports();
     const lock = await RuntimeLifetimeLock.acquire(0);
+    if (process.argv[3] === "move") report("move-start");
     try { await backupRegisteredPeopleAtCleanShutdown(process.argv[1], lock); }
+    catch (error) {
+      if (process.argv[3] === "move") report("move-refused", error);
+      throw error;
+    }
     finally { await lock.close(); }
   `, workspace, relative(workspace, directory), point];
   const root = dirname(dirname(directory)).toLowerCase();
   assert.ok(!args.join(" ").replaceAll("/", "\\").toLowerCase().includes(root), "windows-root-command");
-  await assert.rejects(captureNode(args, { env: credentialKeychainTestEnvironment(process.env), timeoutMs: 60_000 }), { code: 73 });
+  const child = captureNode(args, { env: credentialKeychainTestEnvironment(process.env), timeoutMs: 60_000 });
+  await assert.rejects(point === "move" ? maskedChild(child) : child, { code: 73 });
 }
 
 function checkSetAside(stage: string) {
@@ -76,13 +85,16 @@ function checkDirectReads(good: string, final: string, stage: string) {
   fs.renameSync(stage, final);
 }
 
-async function checkDashboardRecovery(workspace: string, first: RuntimeLifetimeLock, id: string, check: () => void) {
+async function checkDashboardRecovery(workspace: string, first: RuntimeLifetimeLock, id: string,
+  { check, trace }: { check: () => void; trace: ReturnType<typeof traceBackup> }) {
+  trace.phase("dashboard-start");
   const start = startup.initializeRegisteredPersonStores;
   using stores = vi.spyOn(startup, "initializeRegisteredPersonStores").mockImplementation(async (...args) => {
     assert.ok(args[0] === workspace && args[1] === first);
     await start(...args);
     assert.deepEqual(readPendingShutdownBackup(workspace), new Set([id]));
     check();
+    trace.phase("dashboard-replay");
   });
   await initializeDashboard(workspace, () => first, async () => ({ primaryDisplay: null }));
   assert.equal(stores.mock.calls.length, 1);
@@ -93,7 +105,9 @@ async function checkFinalMove(f: Profile, id: string, directory: string, previou
   const good = join(directory, previous), bytes = readFileSync(good);
   const database = good.slice(0, -".manifest.json".length), original = readFileSync(database);
   writePendingShutdownBackup(f.workspace, [id]);
+  using trace = traceBackup("move-child");
   await crashBackup(f.workspace, directory, "move");
+  trace.phase("move-files");
   const interrupted = manifests().find(name => name !== previous), note = readdirSync(directory).find(name => name.endsWith(".attempt"));
   assert.ok(interrupted && note);
   assert.ok(existsSync(join(f.stateRoot, "dashboard.db-wal")));
@@ -108,21 +122,25 @@ async function checkFinalMove(f: Profile, id: string, directory: string, previou
   check();
   const first = await RuntimeLifetimeLock.acquire(0);
   try {
-    await checkDashboardRecovery(f.workspace, first, id, check);
+    await checkDashboardRecovery(f.workspace, first, id, { check, trace });
     assert.equal(readPendingShutdownBackup(f.workspace), undefined);
     assert.equal(manifests().length, 3);
-    await backupRegisteredPeopleAtCleanShutdown(f.workspace, first, clock);
+    trace.phase("explicit-backup");
+    await backupRegisteredPeopleAtCleanShutdown(f.workspace, first, clock).catch(trace.failed);
     assert.equal(manifests().length, 4);
     check();
   } finally { await first.close(); }
   fs.renameSync(good, good + ".retiring");
   const second = await RuntimeLifetimeLock.acquire(0);
   try {
+    trace.phase("occupied-start");
     await startup.initializeRegisteredPersonStores(f.workspace, second, { primaryDisplay: null }, clock);
     assert.deepEqual(readFileSync(good + ".retiring"), bytes);
     assert.deepEqual(readFileSync(database), original);
     assert.equal(readFileSync(stage, "utf8"), "occupied");
+    trace.phase("free-stage");
     fs.unlinkSync(stage);
+    trace.phase("freed-start");
     await startup.initializeRegisteredPersonStores(f.workspace, second, { primaryDisplay: null }, clock);
     assert.equal(existsSync(final), false);
     assert.equal(existsSync(join(directory, note)), false);
@@ -133,7 +151,9 @@ async function checkFinalMove(f: Profile, id: string, directory: string, previou
 }
 
 async function checkLinkedMove(f: Profile, directory: string, previous: string) {
+  using trace = traceBackup("move-child");
   await crashBackup(f.workspace, directory, "move");
+  trace.phase("move-files");
   const names = readdirSync(directory);
   const interrupted = names.find(name => name.endsWith(".manifest.json") && name !== previous);
   const note = names.find(name => name.endsWith(".attempt"));
@@ -150,6 +170,7 @@ async function checkLinkedMove(f: Profile, directory: string, previous: string) 
   const restart = () => startup.initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock);
   const proof = vi.spyOn(closure, "windowsCommandState").mockReturnValue("unproved");
   try {
+    trace.phase("linked-start");
     const linked = snapshot();
     await restart();
     assert.deepEqual(snapshot(), linked);
@@ -158,11 +179,13 @@ async function checkLinkedMove(f: Profile, directory: string, previous: string) 
     fs.unlinkSync(broken + ".attempt");
     fs.unlinkSync(broken + ".sqlite.tmp");
     const pending = snapshot();
+    trace.phase("unproved-start");
     proof.mockClear();
     await restart();
     assert.ok(proof.mock.calls.some(([root]) => root === f.stateRoot));
     assert.deepEqual(snapshot(), pending);
     checkSetAside(final);
+    trace.phase("clear-start");
     proof.mockReturnValue({ protected: "clear" });
     await restart();
     assert.equal(existsSync(final), false);
@@ -233,40 +256,6 @@ export async function checkInterruptedBackup(f: Profile, id: string, scenario: "
   } finally { warnings.mockRestore(); }
 }
 
-async function checkCloseFailure(f: Profile) {
-  await f.closeController();
-  const { stderr } = await captureNode(["--import", testProcessImport(), "--input-type=module", "-e", `
-    import assert from "node:assert/strict";
-    import fs from "node:fs";
-    import { syncBuiltinESMExports } from "node:module";
-    import { RuntimeLifetimeLock } from "./src/backend/storage/admission/lifetime-lock.ts";
-    import { backupNotedPeopleAtCleanShutdown } from "./src/backend/app/composition/shutdown-backup.ts";
-    import { hasUnprovedSourceClosure } from "./src/backend/storage/source-closure.ts";
-    import { systemClock } from "./src/rules/time/clock.ts";
-    const stream = fs.createReadStream;
-    const close = fs.close;
-    let target;
-    let injected = false;
-    fs.createReadStream = (path, options) => {
-      const reader = stream(path, options);
-      if (String(path).endsWith(".sqlite.tmp")) reader.once("open", fd => { target = fd; });
-      return reader;
-    };
-    fs.close = (fd, callback) => close(fd, error => {
-      if (fd !== target) return callback(error);
-      injected = true;
-      target = undefined;
-      callback(error ?? new Error("close failed"));
-    });
-    syncBuiltinESMExports();
-    const lock = await RuntimeLifetimeLock.acquire(0);
-    await assert.rejects(backupNotedPeopleAtCleanShutdown(process.argv[1], lock, systemClock), hasUnprovedSourceClosure);
-    assert.ok(injected);
-    await assert.rejects(lock.close(), hasUnprovedSourceClosure);
-    process.exit(0);
-  `, f.workspace], { env: credentialKeychainTestEnvironment(process.env), timeoutMs: 60_000 });
-  assert.doesNotMatch(stderr, /Backup not made|Backup made/u);
-}
 export async function checkBackupFailure(f: Profile, id: string, scenario: "close" | "retention" | "retry" | "identity") {
   f.admission.release();
   f.machine.release();
@@ -281,8 +270,10 @@ export async function checkBackupFailure(f: Profile, id: string, scenario: "clos
   });
   if (scenario === "retention" || scenario === "retry") retain.mockRejectedValueOnce(new Error("retention failed"));
   try {
-    if (scenario === "close") await checkCloseFailure(f);
-    else {
+    if (scenario === "close") {
+      await f.closeController();
+      await checkCloseFailure(f.workspace);
+    } else {
       if (scenario === "retry") await initializeDashboard(f.workspace, () => f.lifetime, async () => ({ primaryDisplay: null }));
       else await backupNotedPeopleAtCleanShutdown(f.workspace, f.lifetime, clock);
       const made = scenario !== "identity";
