@@ -38,7 +38,14 @@ export function alertSwitch(item: NotificationItem, preferences: PersonPreferenc
 const unreadCount = (state: NotificationsState) => state.state === "ready" || state.local !== undefined ? listedItems(state).filter(item => !item.read).length : undefined;
 
 export type NotificationOpenError = Readonly<{ message: string; revision: number }>;
-type OpenAttempt = Readonly<{ item: NotificationItem; scope: object | undefined }>;
+type OpenAttempt = Readonly<{ item: NotificationItem; scope: object | undefined; controller: AbortController }>;
+type Pending = RefObject<OpenAttempt | undefined>;
+
+function dispose(pending: Pending): void {
+  const attempt = pending.current;
+  pending.current = undefined;
+  attempt?.controller.abort();
+}
 
 function visibleAttempt(served: InboxWiring, scope: object | undefined, attempt: OpenAttempt): boolean {
   if (attempt.scope !== scope) return false;
@@ -48,23 +55,24 @@ function visibleAttempt(served: InboxWiring, scope: object | undefined, attempt:
 }
 
 function useNotificationIntent({ scope, setOpen, onOpenNotification, served }: NotificationRailInput,
-  pending: RefObject<OpenAttempt | undefined>, mounted: RefObject<boolean>) {
+  pending: Pending, mounted: RefObject<boolean>) {
   const [failure, setFailure] = useState<OpenAttempt & NotificationOpenError>();
   const refusalRevision = useRef(0);
   const changeOpen = (next: boolean): void => {
-    pending.current = undefined;
+    dispose(pending);
     setFailure(undefined);
     setOpen(next);
   };
   const onOpenItem = (item: NotificationItem): void => {
     if ((pending.current?.item.id === item.id && pending.current.scope === scope) || !served.canAct(item.id)) return;
-    const intent = { item, scope };
+    dispose(pending);
+    const intent = { item, scope, controller: new AbortController() };
     pending.current = intent;
     setFailure(undefined);
     const current = () => mounted.current && pending.current === intent;
-    const ignored = () => { if (current()) pending.current = undefined; };
+    const ignored = () => { if (current()) dispose(pending); };
     served.open(item, {
-      navigate: onOpenNotification, current, ignored,
+      navigate: onOpenNotification, current, ignored, controller: intent.controller,
       opened: () => { if (current()) changeOpen(false); },
       refused: message => {
         if (!current()) return;
@@ -89,7 +97,7 @@ export function useNotificationRailModel(input: NotificationRailInput): Notifica
   useLayoutEffect(() => {
     mounted.current = true;
     const attempt = pending.current;
-    if (attempt && (!served.canAct(attempt.item.id) || !visibleAttempt(served, input.scope, attempt))) pending.current = undefined;
+    if (attempt && (!served.canAct(attempt.item.id) || !visibleAttempt(served, input.scope, attempt))) dispose(pending);
     const unsubscribe = served.onPublication(({ item }) => {
       if (live.current.open || !alertSwitch(item, live.current.switches)) return;
       alert.current?.(item, live.current.switches.sound !== "none");
@@ -97,6 +105,7 @@ export function useNotificationRailModel(input: NotificationRailInput): Notifica
     return () => {
       mounted.current = false;
       unsubscribe();
+      if (pending.current) queueMicrotask(() => { if (!mounted.current) dispose(pending); });
     };
   }, [served, input.scope]);
   const intent = useNotificationIntent(input, pending, mounted);
