@@ -894,6 +894,11 @@ value-free toast; a refusal, conflict or save that did not land is one row that 
 after toast expiry. Blur never retries a failed/uncertain attempt. Text fields keep native undo,
 while unsaved date/folder choices revert within their field.
 
+Reopening Settings during a credential save follows the same attempt. If Relay cannot read the
+outcome, it says “Could not confirm the save.” A confirmed save keeps the reopened controls locked
+until a fresh read matches that attempt. Retry reads credentials under the original authority and
+never sends the save again.
+
 Paths retains native pickers for ordinary document, download, and report folders. Runtime state
 and evidence roots are read-only; no location-changing action is offered. Performance and Routes retain their existing metadata/authority, and missing
 served values remain unavailable.

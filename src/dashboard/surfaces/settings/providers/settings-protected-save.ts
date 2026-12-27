@@ -62,21 +62,26 @@ export function codedState(state: "refused" | "unconfirmed", code: "PROTECTED_SE
 
 type Recovery = { landed: boolean; document: EditableSettingsWire | undefined };
 const recoveries = new WeakMap<Retained["request"], Promise<Recovery | undefined>>();
+const evidence = new WeakMap<Retained["request"], "mismatch" | "unavailable" | "verifying">();
 
 function protectedRecovery(binding: DashboardCommandBinding, attempt: ProtectedReadbackAttempt, read: ProtectedInput["readCurrent"]) {
   const { executor } = binding;
   const retained = executor.retainedAttempts().find(item => item.request.commandId === attempt.commandId);
   if (!retained || !attemptUnresolved(retained) || !executor.isCurrentAuthority(retained.scope)) return;
+  const current = () => executor.isCurrentAuthority(retained.scope)
+    && executor.retainedAttempts().some(item => item.request === retained.request && attemptUnresolved(item));
   const active = recoveries.get(retained.request);
   if (active) return active;
   const recovery = readBack<EditableSettingsWire | undefined>(
-    signal => executor.isCurrentAuthority(retained.scope) ? read(signal) : Promise.resolve(undefined),
+    signal => current() ? read(signal) : Promise.resolve(undefined),
     document => document === undefined || protectedSaveLanded(attempt, document),
   ).then(document => {
     recoveries.delete(retained.request);
-    if (!executor.isCurrentAuthority(retained.scope)) return;
+    if (!current()) return;
     const landed = protectedSaveLanded(attempt, document);
-    if (executor.resolve(attempt.commandId, landed, retained.scope)) return { landed, document };
+    if (!executor.resolve(attempt.commandId, landed, retained.scope)) return;
+    if (!landed) evidence.set(retained.request, document?.protectedSettings.state === "available" ? "mismatch" : "unavailable");
+    return { landed, document };
   });
   recoveries.set(retained.request, recovery);
   return recovery;
@@ -86,7 +91,7 @@ export function createProtectedSaver(binding: DashboardCommandBinding | undefine
   const release = (landed: boolean, names: readonly string[], unknown = false): void => {
     pending.current = undefined;
     setSave({ state: "idle" });
-    if (landed) clearDraft(names);
+    clearDraft(names);
     if (unknown) input.onUnconfirmed?.();
     if (!landed) input.onSaveProblem?.(unknown ? settingsSaveFailure(true) : { ...settingsSaveFailure(), title: "Credentials weren't saved" });
   };
@@ -102,9 +107,7 @@ export function createProtectedSaver(binding: DashboardCommandBinding | undefine
       if (!result || !live.current || pending.current !== attempt.commandId || !binding.executor.isCurrentAuthority(binding.scope)) return;
       const { landed, document } = result;
       if (document !== undefined) input.acceptReadback(document);
-      const names = Object.keys(attempt.payload.entries);
-      if (!landed) clearDraft(names);
-      release(landed, names, document?.protectedSettings.state !== "available");
+      release(landed, Object.keys(attempt.payload.entries), document?.protectedSettings.state !== "available");
     });
   };
   const announce = (names: readonly string[], next: SettingsSaveState, document: EditableSettingsWire | undefined): void => {
@@ -134,7 +137,7 @@ export function createProtectedSaver(binding: DashboardCommandBinding | undefine
 }
 
 export function retainedProtectedAttempt(binding: DashboardCommandBinding | undefined): Retained | undefined {
-  return binding?.executor.retainedAttempts().find(attempt => attemptUnresolved(attempt) && attempt.scope.actorId === binding.scope.actorId
+  return binding?.executor.retainedAttempts().find(attempt => (attemptUnresolved(attempt) || evidence.get(attempt.request) === "verifying") && attempt.scope.actorId === binding.scope.actorId
     && attempt.request.family === "settings" && attempt.request.type === "apply-protected-settings");
 }
 
@@ -156,19 +159,13 @@ function verifiedAdoption(attempt: ProtectedReadbackAttempt, outcome: CommandOut
 }
 
 type Adoption = {
-  current: () => boolean;
-  read: ProtectedInput["readCurrent"];
-  accept: ProtectedInput["acceptReadback"];
+  current: () => boolean; read: ProtectedInput["readCurrent"]; accept: ProtectedInput["acceptReadback"];
   release: ReturnType<typeof createProtectedSaver>[2];
   unconfirmed: () => void;
 };
 
-export async function adoptRetained(
-  binding: DashboardCommandBinding,
-  retained: Retained,
-  settleUnknown: (attempt: ProtectedReadbackAttempt) => void,
-  visit: Adoption,
-): Promise<void> {
+export async function adoptRetained(binding: DashboardCommandBinding, retained: Retained,
+  settleUnknown: (attempt: ProtectedReadbackAttempt) => void, visit: Adoption): Promise<void> {
   const { executor } = binding;
   const { request, scope } = retained;
   if (request.family !== "settings" || request.type !== "apply-protected-settings") return;
@@ -178,16 +175,26 @@ export async function adoptRetained(
   if (!after || !current()) return;
   if (attemptUnresolved(after)) return settleUnknown(request);
   const confirmed = after.outcome?.kind === "confirmed" ? after.outcome : undefined;
+  const recovery = evidence.get(request) ?? retained.outcome?.kind;
+  const unknown = !confirmed && (recovery === "unavailable" || recovery === "uncertain");
+  return verifySettlement(request, confirmed, unknown, { ...visit, current });
+}
+
+async function verifySettlement(request: Extract<Retained["request"], { type: "apply-protected-settings" }>,
+  confirmed: CommandOutcome | undefined, unknown: boolean, visit: Adoption): Promise<void> {
+  if (confirmed) evidence.set(request, "verifying");
   const names = Object.keys(request.payload.entries);
   let document: EditableSettingsWire;
   try {
     document = await visit.read();
   } catch {
-    if (!current()) return;
-    return confirmed ? visit.unconfirmed() : visit.release(false, names);
+    if (!visit.current()) return;
+    return confirmed ? visit.unconfirmed() : visit.release(false, names, unknown);
   }
-  if (!current()) return;
+  if (!visit.current()) return;
   if (confirmed && !verifiedAdoption(request, confirmed, document)) return visit.unconfirmed();
+  const landed = confirmed !== undefined || (unknown && protectedSaveLanded(request, document));
+  evidence.delete(request);
   visit.accept(document);
-  visit.release(confirmed !== undefined, names);
+  visit.release(landed, names, unknown && !landed);
 }

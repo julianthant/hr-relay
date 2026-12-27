@@ -1,3 +1,4 @@
+import { sameAuthority } from "../../../app/commands/command-attempt.js";
 import type { CommandExecutionScope } from "../../../app/commands/command-executor.js";
 import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
@@ -40,8 +41,7 @@ function useProtectedDrafts(input: ProtectedInput, busy: RefObject<boolean>, pen
     if (Object.keys(draft).every(key => key === name)) idle();
   };
   const discard = (): void => {
-    if (busy.current) return;
-    pending.current = undefined;
+    if (blocked()) return;
     setDraft({});
     setErrors({});
     setFailedNames([]);
@@ -103,6 +103,20 @@ function useProtectedVisit(failed: readonly ProtectedSettingsName[], clear: (nam
   return live;
 }
 
+function useAdoption(scope: CommandExecutionScope | undefined, retained: ReturnType<typeof retainedProtectedAttempt>,
+  save: SettingsSaveState, adopt: () => Promise<void>) {
+  const checking = useRef(false);
+  const verify = () => {
+    if (checking.current) return;
+    checking.current = true;
+    void adopt().finally(() => { checking.current = false; });
+  };
+  const adopted = useEffectEvent(verify);
+  useEffect(() => { adopted(); }, [scope, retained?.request]);
+  if (save.state !== "unconfirmed" || retained?.outcome?.kind !== "confirmed") return;
+  return { retry: sameAuthority(scope, retained.scope) ? verify : undefined };
+}
+
 export function useProtectedSettings(input: ProtectedInput, { pending: discardPending, ref: discardRef }: Readonly<{ pending?: boolean; ref?: RefObject<boolean> }> = {}) {
   const binding = useDashboardCommandBinding();
   const scope = binding?.scope;
@@ -141,15 +155,15 @@ export function useProtectedSettings(input: ProtectedInput, { pending: discardPe
     const timer = window.setTimeout(() => autosave(), 1200);
     return () => window.clearTimeout(timer);
   }, [available, deferredField, discardPending, draft, errors, explicitSave, failedNames, input.readReady, save.state]);
-  const adopted = useEffectEvent(() => {
+  const verification = useAdoption(scope, retained, save, async () => {
     if (!binding || !retained || (busy.current && attemptScope.current === scope)) return;
-    void adoptRetained(binding, retained, settleUnknown, {
+    await adoptRetained(binding, retained, settleUnknown, {
       current: () => live.current && pending.current === retained.request.commandId,
       read: input.readCurrent, accept: input.acceptReadback, release,
       unconfirmed: () => setSave(codedState("unconfirmed", "COMMAND_OUTCOME_UNCERTAIN")),
     });
   });
-  useEffect(() => { adopted(); }, [scope, retained?.request]);
-  return { ...drafts, save: pending.current !== undefined && attemptScope.current !== scope ? settingsScopeRecoveryState() : save, savingNames,
+  const replaced = pending.current !== undefined && attemptScope.current && !sameAuthority(scope, attemptScope.current);
+  return { ...drafts, verification, save: replaced ? settingsScopeRecoveryState() : save, savingNames,
     locked: !input.editable || save.state === "saving" || pending.current !== undefined, deferredField, explicitSave, setExplicitSave, submit };
 }

@@ -375,6 +375,14 @@ it("holds a confirmed in-flight save when the reopened editor cannot verify it",
   assert.deepEqual(h.accepted, []);
   assert.equal(h.controller().locked, true);
   assert.equal(h.controller().save.state, "unconfirmed");
+  const retry = h.controller().verification?.retry;
+  assert.ok(retry);
+  await h.replaceAuthority();
+  assert.equal(h.controller().verification?.retry, undefined);
+  await h.action(retry);
+  assert.equal(reads, 2);
+  assert.deepEqual(h.accepted, []);
+  assert.equal(h.controller().locked, true);
   assert.equal(h.sent.length, 1);
 });
 

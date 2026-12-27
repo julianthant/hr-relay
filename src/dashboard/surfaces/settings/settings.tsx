@@ -105,6 +105,8 @@ function showMissingTarget(searchTarget: string | undefined, document: EditableS
 
 function settingsProblem(editor: ReturnType<typeof useEditableSettings>, problem: ReturnType<typeof useSettingsSaveProblem>, account: boolean) {
   const { attempt } = problem;
+  const verification = editor.protectedEditor.verification;
+  if (verification) return { attempt, title: "Could not confirm the save", ...(verification.retry && { retry: verification.retry }) };
   if (editor.credentialsUncertain) return { attempt, title: "Could not confirm the save", retry: editor.reload };
   if (editor.save.state === "conflict") return { attempt, title: editor.save.message };
   if (editor.uncertain) return { attempt, title: "Could not confirm the save" };
