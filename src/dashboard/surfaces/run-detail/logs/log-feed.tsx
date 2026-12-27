@@ -94,11 +94,12 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
   const [browsing, setBrowsing, watchReverseTab] = useFeedBrowsing();
   const [query, setQuery] = useState("");
   const [copyState, setCopyState] = useState<LogTools["copyState"]>("idle");
-  const { drafts, visual, many, opening, starts, stops, long } = useFeedSteps(steps);
+  const model = useFeedSteps(steps);
+  const { drafts, visual, opening, starts } = model;
   const needle = query.trim();
-  const reach = feedReach(many && stops.length === 0, long, needle, browsing);
+  const { reach, entering, stops } = feedReach(model, needle, browsing);
   const windowed = reach === "listed";
-  const scroll = useLogScroll(visual, reach, many && !browsing && !needle ? [] : stops, openingReady ? initialStepId ?? opening : null);
+  const scroll = useLogScroll(visual, reach, stops, openingReady ? initialStepId ?? opening : null);
   const search = useLogSearch(needle, visual, searchNotes, scroll);
   const tools: LogTools = {
     query, position: search.position, total: search.total, searchFailed: search.searchFailed, step: search.step, copyState, canCopy: visual.length > 0,
@@ -128,16 +129,16 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
     </div>}
     <div className="@container min-w-0 flex-1 px-4 pb-16 pt-5 overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ui-info"
       onScroll={scroll.onScroll} onKeyDown={event => {
-        if (many && event.key === "Tab" && !event.shiftKey && event.target === event.currentTarget) setBrowsing(true);
+        if (entering && event.key === "Tab" && !event.shiftKey && event.target === event.currentTarget) setBrowsing(true);
         scroll.onKeyDown?.(event);
       }}
       onFocus={event => {
-        if (!windowed && (!many || event.target !== event.currentTarget)) setBrowsing(true);
+        if (!windowed && (!entering || event.target !== event.currentTarget)) setBrowsing(true);
         scroll.onFocus(event);
       }} ref={scroll.attachScroller} role="region" aria-label="Run logs" tabIndex={0}>
       {feedSteps(visual, windowed, scroll, ctx)}
       {feedEnd(area, visual.length === 0)}
-      <div ref={many && !browsing ? watchReverseTab : undefined} />
+      <div ref={entering ? watchReverseTab : undefined} />
     </div>
     </div>
   </div></ServedDraftsContext.Provider>;

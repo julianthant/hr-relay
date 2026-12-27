@@ -37,7 +37,8 @@ export function useFeedBrowsing() {
   return [browsing, setBrowsing, watchReverseTab] as const;
 }
 
-export function feedReach(many: boolean, long: boolean, needle: string, browsing: boolean) {
-  if (many && !needle && !browsing) return "listed";
-  return long ? "near" : "every";
+export function feedReach({ many, long, stops }: ReturnType<typeof useFeedSteps>, needle: string, browsing: boolean) {
+  const entering = many && !needle && !browsing;
+  const reach = entering && stops.length === 0 ? "listed" : long ? "near" : "every";
+  return { reach, entering, stops: entering ? [] : stops } as const;
 }
