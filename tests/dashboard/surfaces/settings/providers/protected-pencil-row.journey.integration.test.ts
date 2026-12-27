@@ -187,7 +187,7 @@ it("settles one served Account Save across restored access and isolates the repl
   }
 }, 180_000);
 
-function loseAccountReply(origin: string) {
+function loseAccountReply(origin: string, competing: boolean) {
   const send = globalThis.fetch;
   const gates = new Map([2, 4, 6].map(index => [index, Promise.withResolvers<void>()] as const));
   let reads = 0;
@@ -199,7 +199,12 @@ function loseAccountReply(origin: string) {
     if (route.pathname === "/api/v1/commands") {
       writes++;
       assert.equal(route.origin, origin);
-      const result = CommandResultSchema.parse(await (await send(url, init)).json());
+      assert.ok(typeof init?.body === "string");
+      const request = ProtectedSettingsCommandRequestSchema.parse(JSON.parse(init.body));
+      const command = competing ? { ...request, commandId: crypto.randomUUID(), payload: { ...request.payload, writeId: crypto.randomUUID() } } : request;
+      const result = CommandResultSchema.parse(await (await send(url, { ...init, body: JSON.stringify(command) })).json());
+      assert.equal(result.commandId, command.commandId);
+      assert.equal(result.commandId !== request.commandId, competing);
       applied = result.state === "applied";
       throw new Error("lost synthetic command reply");
     }
@@ -216,11 +221,11 @@ function loseAccountReply(origin: string) {
   return { reads: () => reads, writes: () => writes, applied: () => applied, gates, signals };
 }
 
-it("keeps a lost Account save private across profiles and accepts only the returning owner's current read", async () => {
+it.each([false, true])("keeps a lost Account save private and locked across profiles with an identical competing write %s", async competing => {
   const first = await owner();
   const other = await owner();
   assert.ok(first.profileId !== other.profileId && first.boot.actor.id === other.boot.actor.id);
-  const held = loseAccountReply(first.origin);
+  const held = loseAccountReply(first.origin, competing);
   const screen = accountMount(true);
   const waitReads = async (count: number) => vi.waitFor(async () => {
     await act(async () => undefined);
@@ -258,7 +263,7 @@ it("keeps a lost Account save private across profiles and accepts only the retur
     await waitReads(6);
     assertPencilsLocked();
     await act(async () => held.gates.get(6)?.resolve());
-    await ready();
+    assertPencilsLocked();
     assert.ok(visible());
     const stored = (await first.client.editableSettings()).protectedSettings;
     assert.ok(stored.state === "available" && stored.entries.ucpathUserId?.value === username);

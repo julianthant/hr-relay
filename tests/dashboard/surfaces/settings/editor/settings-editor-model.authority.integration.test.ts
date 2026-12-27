@@ -53,6 +53,7 @@ async function setup() {
       children: createElement(FixtureCommandBinding, { actorId, requestKey, rows,
         children: createElement(Harness, { actorId, descriptorFingerprint }) }) })));
   };
+  let active: ReturnType<typeof useWorkspaceScope>["binding"] | undefined;
   function Workspace({ epoch }: { epoch: { client: DashboardClient; bootstrap: typeof FIXTURE_BOOTSTRAP; profileTarget: { profileId: string; epoch: number } } }) {
     const { bootstrap, profileTarget } = epoch;
     const catalog = useWorkspaceCatalog(bootstrap, () => ({ ...MOCK_WORKFLOW_COMPOSITION([]), servedDay: false }));
@@ -61,6 +62,7 @@ async function setup() {
     const authority = { epoch, profileTarget, route, catalog: catalog.workflowCatalog, workflowId: "" };
     const dayView = useWorkspaceDay(epoch, route, catalog);
     const { binding } = useWorkspaceScope({ authority, actorId, dayView, toast: () => "" });
+    active = binding;
     const children = createElement(Harness, { actorId, descriptorFingerprint: bootstrap.descriptorHash });
     return createElement(DashboardCommandBindingProvider, { binding, children });
   }
@@ -69,7 +71,10 @@ async function setup() {
     await act(async () => root.render(createElement(DashboardClientProvider, { client: currentClient, children: createElement(Workspace, { epoch }) })));
   };
   await render();
-  return { workspace, problems, authority, initial, newer, client, writes, render, deliver: () => deliverSettingsRow(rows, authority.read()),
+  return { binding: () => {
+    assert.ok(active);
+    return active;
+  }, workspace, problems, authority, initial, newer, client, writes, render, deliver: () => deliverSettingsRow(rows, authority.read()),
     controller: () => { assert.ok(controller); return controller; },
     setRead(value: typeof read) { read = value; } };
 }
@@ -82,7 +87,7 @@ for (const replacement of ["client", "actor", "descriptor"] as const) {
       h.controller().protectedEditor.update("ucpathUserId", "Retained credential draft");
     });
     const draft = structuredClone(h.controller().draft);
-    const protectedDraft = structuredClone(h.controller().protectedEditor.draft);
+    assert.equal(h.controller().protectedEditor.dirtyCount, 1);
     let settleOld: ((value: EditableSettingsWire) => void) | undefined;
     h.setRead(() => new Promise(resolve => { settleOld = resolve; }));
     await act(async () => h.controller().reload());
@@ -99,7 +104,8 @@ for (const replacement of ["client", "actor", "descriptor"] as const) {
     await act(async () => settleOld?.(h.newer));
     const editor = h.controller().editor; assert.ok(editor.state === "loaded");
     assert.equal(editor.document.revision, h.initial.revision);
-    assert.deepEqual(h.controller().draft, draft); assert.deepEqual(h.controller().protectedEditor.draft, protectedDraft);
+    assert.deepEqual(h.controller().draft, draft);
+    assert.deepEqual(h.controller().protectedEditor.draft, {});
     assert.deepEqual(h.writes, []);
   });
 }
@@ -131,6 +137,22 @@ for (const problem of ["rollback", "divergent-fingerprint", "divergent-values", 
     assert.deepEqual(h.writes, []);
   });
 }
+
+it("drops both pencil and autosave drafts on direct same-profile client replacement", async () => {
+  const h = await setup();
+  const owner = crypto.randomUUID();
+  await h.workspace(h.client, owner, 1);
+  const control = () => h.controller().protectedEditor;
+  await act(async () => {
+    control().update("ucpathUserId", "synthetic-user");
+    control().update("ucpathPassword", "synthetic-password", true);
+  });
+  assert.equal(control().dirtyCount, 2);
+  await h.workspace({ ...h.client }, owner, 2);
+  assert.deepEqual(control().draft, {});
+  assert.equal(control().dirtyCount, 0);
+  assert.deepEqual(h.writes, []);
+});
 
 it("reads back an unknown protected save across actor replacement without resending it", async () => {
   const h = await setup();
@@ -179,37 +201,39 @@ it("reads back an unknown protected save across actor replacement without resend
   held();
   const fresh = Promise.withResolvers<EditableSettingsWire>();
   let reads = 0;
-  h.setRead(async () => ++reads === 1 ? h.authority.read() : fresh.promise);
+  h.setRead(async () => ++reads === 1 ? h.newer : fresh.promise);
   await h.workspace(client, owner, 4);
   await vi.waitFor(() => assert.equal(reads, 2));
   assert.equal(control().locked, true);
   await act(async () => fresh.resolve(h.authority.read()));
-  await vi.waitFor(() => assert.equal(control().locked, false));
-  await act(async () => h.controller().reload());
+  held();
   const editor = h.controller().editor;
   assert.ok(editor.state === "loaded");
   assert.ok(editor.document.protectedSettings.state === "available");
   assert.equal(editor.document.protectedSettings.entries.sharepointOnboardingRosterUrl?.value, value);
   assert.equal(control().dirtyCount, 0);
-  assert.equal(control().save.state, "idle");
+  h.setRead(async () => h.authority.read());
+  await act(async () => h.controller().reload());
+  held();
   assert.deepEqual(h.problems, []);
   assert.equal(h.writes.length, 1);
   assert.equal("retry" in control(), false, "the protected editor offers no replay action");
 });
 
-it("hides old authority and retains drafts while blocking writes when replacement reads fail", async () => {
+it("hides old authority and keeps only ordinary drafts while blocking writes when replacement reads fail", async () => {
   const h = await setup();
   await act(async () => {
     h.controller().update("actor.label", "Retained ordinary draft");
     h.controller().protectedEditor.update("ucpathUserId", "Retained protected draft");
   });
   const draft = structuredClone(h.controller().draft);
-  const protectedDraft = structuredClone(h.controller().protectedEditor.draft);
+  assert.equal(h.controller().protectedEditor.dirtyCount, 1);
   h.setRead(() => Promise.reject(new Error("replacement unavailable")));
   await h.render({ ...h.client });
   assert.equal(h.controller().locked, true); assert.equal(h.controller().protectedEditor.locked, true);
   const editor = h.controller().editor; assert.equal(editor.state, "failed");
-  assert.deepEqual(h.controller().draft, draft); assert.deepEqual(h.controller().protectedEditor.draft, protectedDraft);
+  assert.deepEqual(h.controller().draft, draft);
+  assert.deepEqual(h.controller().protectedEditor.draft, {});
   assert.deepEqual(h.writes, []);
 });
 
@@ -416,35 +440,47 @@ it.each([
   }, { timeout: 5000, interval: 50 });
 });
 
-it.each(["failed", "unchanged", "missing", "mismatch"] as const)("checks a late lost protected reply against fresh owner evidence when the read is %s", async problem => {
+it.each(["failed", "unchanged", "missing", "mismatch", "identical", "skipped", "lost", "applied"] as const)(
+  "checks a late protected reply against fresh owner evidence when the read is %s", async problem => {
   const h = await setup();
   const owner = crypto.randomUUID();
   const reply = Promise.withResolvers<void>();
   const control = () => h.controller().protectedEditor;
   const client = { ...h.client, executeCommand: async (request: unknown) => {
     h.writes.push(request);
-    if (problem !== "mismatch") h.authority.execute(request);
+    const result = problem === "identical" || problem === "mismatch"
+      ? h.authority.protectedApply({ ucpathUserId: { set: problem === "identical" ? "synthetic-original" : "synthetic-competitor" } })
+      : h.authority.execute(request);
+    assert.equal(result.state, "applied");
     await reply.promise;
+    if (problem === "applied") return result;
     throw new Error("lost after replacement");
   } };
   await h.workspace(client, owner, 1);
   await act(async () => control().update("ucpathUserId", "synthetic-original"));
   await act(async () => control().submit());
+  const { executor } = h.binding();
+  const original = executor.retainedAttempts()[0];
+  assert.ok(original && original.state === "pending");
+  const id = original.request.commandId;
   assert.equal(h.writes.length, 1);
-  if (problem === "mismatch") h.authority.protectedApply({ ucpathUserId: { set: "synthetic-competitor" } });
+  if (problem === "skipped") h.authority.protectedApply({ ucpathUserId: { set: "synthetic-original" } });
   const saved = h.authority.read();
-  h.setRead(async () => saved);
   await h.workspace(client, crypto.randomUUID(), 2);
   assert.equal(control().locked, true);
   assert.deepEqual(control().draft, {});
   const replacement = h.controller().editor;
   assert.ok(replacement.state === "loaded" && replacement.document.protectedSettings.state === "unknown");
   await h.workspace(client, owner, 3);
+  const before = h.controller().editor;
+  assert.ok(before.state === "loaded");
+  assert.deepEqual(before.document, h.newer);
   assert.equal(control().locked, true);
+  assert.equal(control().verification?.retry, undefined);
   let checks = 0;
   h.setRead(async () => {
     checks++;
-    if (problem === "failed") throw new Error("unavailable");
+    if (problem === "failed" || problem === "applied") throw new Error("unavailable");
     if (problem === "unchanged") return h.newer;
     if (problem === "missing") return EditableSettingsWireSchema.parse({ ...saved, protectedSettings: {
       state: "unknown", rows: saved.protectedSettings.rows, reason: "credential-store-unavailable" } });
@@ -452,20 +488,67 @@ it.each(["failed", "unchanged", "missing", "mismatch"] as const)("checks a late 
   });
   await act(async () => reply.resolve());
   await vi.waitFor(() => assert.equal(checks, 1));
-  if (problem === "mismatch") {
-    assert.deepEqual(h.problems, ["Credentials weren't saved"]);
+  const retained = () => executor.retainedAttempts().find(item => item.request === original.request);
+  assert.equal(retained()?.outcome?.commandId, id);
+  assert.equal(retained()?.outcome?.kind, "uncertain");
+  assert.equal(control().locked, true);
+  assert.equal(control().save.state, "unconfirmed");
+  assert.deepEqual(h.problems, []);
+  h.setRead(async () => {
+    checks++;
+    return saved;
+  });
+  if (problem === "applied") {
+    const retry = control().verification?.retry;
+    assert.ok(retry);
+    await act(async () => retry());
+    assert.equal(checks, 2);
+    assert.equal(retained()?.outcome?.kind, "confirmed");
     assert.equal(control().locked, false);
     const editor = h.controller().editor;
-    assert.ok(editor.state === "loaded" && editor.document.protectedSettings.state === "available");
-    assert.equal(editor.document.protectedSettings.entries.ucpathUserId?.value, "synthetic-competitor");
+    assert.ok(editor.state === "loaded");
+    assert.deepEqual(editor.document, saved);
   } else {
-    assert.equal(control().locked, true);
-    assert.equal(control().save.state, "unconfirmed");
-    assert.deepEqual(h.problems, []);
-    h.setRead(async () => saved);
+    assert.equal(control().verification?.retry, undefined);
+    const { scope } = h.binding();
+    assert.equal(executor.resolve(id, true, scope, saved), undefined);
+    assert.equal(executor.resolve(id, false, scope, saved), undefined);
     await act(async () => h.controller().reload());
-    await vi.waitFor(() => assert.equal(control().locked, false));
+    assert.equal(control().locked, true);
+    assert.equal(retained()?.outcome?.kind, "uncertain");
   }
   assert.equal(h.writes.length, 1);
   assert.equal(control().dirtyCount, 0);
+});
+
+it.each(["identical", "skipped", "unavailable", "mismatch", "stale"] as const)(
+  "holds a same-owner lost save when the read is %s", async problem => {
+  const h = await setup();
+  const client = { ...h.client, executeCommand: async (request: unknown) => {
+    h.writes.push(request);
+    const competitor = h.authority.protectedApply({ ucpathUserId: { set: problem === "mismatch" ? "another-user" : "synthetic-user" } });
+    assert.equal(competitor.state, "applied");
+    if (problem === "skipped") h.authority.protectedApply({ ucpathUserId: { set: "synthetic-user" } });
+    throw new Error("lost");
+  } };
+  await h.workspace(client, crypto.randomUUID(), 1);
+  const { executor, scope } = h.binding();
+  const control = () => h.controller().protectedEditor;
+  let reads = 0;
+  h.setRead(async () => {
+    reads++;
+    if (problem === "unavailable") throw new Error("unavailable");
+    return problem === "stale" ? h.newer : h.authority.read();
+  });
+  await act(async () => control().update("ucpathUserId", "synthetic-user"));
+  await act(async () => control().submit());
+  await vi.waitFor(() => assert.equal(reads, 1));
+  const attempt = executor.retainedAttempts()[0];
+  assert.ok(attempt && attempt.outcome?.kind === "uncertain");
+  assert.equal(executor.resolve(attempt.request.commandId, true, scope, h.authority.read()), undefined);
+  assert.equal(executor.resolve(attempt.request.commandId, false, scope), undefined);
+  assert.equal(control().verification?.retry, undefined);
+  assert.equal(control().locked, true);
+  assert.equal(control().save.state, "unconfirmed");
+  assert.equal(h.writes.length, 1);
 });
