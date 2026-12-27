@@ -386,7 +386,8 @@ it("refuses browser drift after flat archive publication before writing intent o
   const sync = privatePath.fsyncPath;
   const spy = vi.spyOn(privatePath, "fsyncPath").mockImplementation((path, mode) => {
     sync(path, mode);
-    if (path === archives) queueMicrotask(() => nativeFs.mkdirSync(join(f.stateRoot, "browsers"), { mode: 0o700 }));
+    if (path !== archives || !readdirSync(path).some(id => existsSync(join(path, id, "backup.json")))) return;
+    queueMicrotask(() => nativeFs.mkdirSync(join(f.stateRoot, "browsers"), { mode: 0o700 }));
   });
   try {
     const before = [f.databasePath, f.artifact, f.protectedPath].map(path => readFileSync(path));
