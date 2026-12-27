@@ -7,7 +7,7 @@ import { join, relative } from "node:path";
 import { beforeAll, describe, it, vi } from "vitest";
 import { initializeDashboard } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import * as windowsPaths from "../../../../src/backend/storage/windows-private-path.js";
-import { backupFailure, traceBackup } from "./custody-availability.windows-diagnostics.js";
+import { backupFailure, checkTraceCleanup, traceBackup } from "./custody-availability.windows-diagnostics.js";
 import { backupRefusalMessage } from "../../../../src/backend/storage/maintenance/windows-backup-custody.js";
 import { readPendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
@@ -160,6 +160,7 @@ function refused(error: unknown, reason: string, injected?: boolean) {
   return true;
 }
 describe.skipIf(process.platform !== "win32")("actual Windows maintenance custody", () => {
+  it("releases unfinished backup tracing without replacing a later query hook", checkTraceCleanup);
   const profiles = useWindowsProfileTemplate(clock);
   const openProfile = profiles.openProfile.bind(profiles);
   it("keeps current Windows control usable and refuses a stray upgrade intent under the held lease", () => checkWindowsControlIntent(openProfile, workspaceSnapshot));

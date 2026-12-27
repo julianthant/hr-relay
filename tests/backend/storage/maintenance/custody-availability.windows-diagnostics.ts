@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { channel } from "node:diagnostics_channel";
-import { onTestFailed } from "vitest";
+import { onTestFailed, onTestFinished } from "vitest";
 import { profileProcessQuery, queryOutcomes } from "../../../../src/backend/storage/maintenance/process-closure.js";
 import { custodyFailureStage } from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
 import { testProcessImport } from "../../../support/compiled-process.js";
@@ -24,6 +24,23 @@ const stages = new Set(["inventory", "process-query", "protected-set-drift", "re
 
 function maskedStage(value: unknown) {
   return typeof value === "string" && stages.has(value) ? value : "unknown";
+}
+
+export function checkTraceCleanup() {
+  const original = profileProcessQuery.spawnSync;
+  const later = new Proxy(original, {});
+  onTestFinished(() => {
+    try {
+      assert.equal(profileProcessQuery.spawnSync, original);
+      profileProcessQuery.spawnSync = later;
+      trace[Symbol.dispose]();
+      assert.equal(profileProcessQuery.spawnSync, later);
+    } finally {
+      profileProcessQuery.spawnSync = original;
+    }
+  });
+  const trace = traceBackup("move-child");
+  assert.notEqual(profileProcessQuery.spawnSync, original);
 }
 
 export function traceBackup(initial: "wal-shutdown" | "move-child" | "runtime-start") {
