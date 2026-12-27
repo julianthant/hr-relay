@@ -1,6 +1,6 @@
 import type { createAssistantController } from "./assistant-controller-model.js";
 import type { AccountAccess } from "./assistant-account-model.js";
-import type { AssistantAction } from "./assistant-model.js";
+import type { AssistantAction, AssistantState } from "./assistant-model.js";
 import { commandAttemptView } from '../../app/commands/command-outcome.js';
 import { AssistantModelPreferenceCommandRequestSchema } from '../../../rules/commands/commands.js';
 import { LOCAL_OPERATOR_ACTOR_ID } from '../../../rules/identity/ids.js';
@@ -74,14 +74,21 @@ export async function stageAttachment(ctx: ControllerContext, file: Readonly<{ n
   return ctx.client.assistantStageAttachment(ctx.conversationId, file);
 }
 
-export function controllerActions(controller: ReturnType<typeof createAssistantController>, { readOnlyReason, readChecking }: AccountAccess, canDispatch: (textOnly?: boolean) => boolean) {
+function textRetry({ turn, messages }: AssistantState) {
+  return turn.state === 'failed' && !turn.staged?.length && !messages.at(-1)?.attachments?.length;
+}
+
+export function controllerActions(controller: ReturnType<typeof createAssistantController>, { readOnlyReason, readChecking }: AccountAccess, canDispatch: (textOnly?: boolean) => boolean,
+  filesBlocked: boolean) {
   const writable = readOnlyReason === undefined;
   return {
+    filesBlocked,
+    retryBlocked: filesBlocked && !textRetry(controller.snapshot()),
     stageAttachment: (file: Parameters<ReturnType<typeof createAssistantController>["stage"]>[0]) =>
       canDispatch() ? controller.stage(file) : Promise.reject(Error(readOnlyReason ?? ASSISTANT_FAILURES.ASSISTANT_UNAVAILABLE)),
     chooseModel: (preference: AssistantModelPreference) => !writable || readChecking() ? Promise.resolve() : controller.choose(preference),
     onAction: (action: AssistantAction) => {
-      if (!writable || action.type === 'retry' && !canDispatch()) return;
+      if (!writable || action.type === 'retry' && !canDispatch(textRetry(controller.snapshot()))) return;
       if (action.type === 'send' && !canDispatch(!action.staged?.length && !action.attachments?.length)) return;
       controller.action(action);
     },

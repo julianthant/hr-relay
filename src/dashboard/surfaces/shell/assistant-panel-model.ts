@@ -166,7 +166,7 @@ export function useAssistantPanel({ conversationPort, ports, served, onOpenTarge
     return attached === null || file === undefined ? attached : { ...attached, stage: attachedStage(file), preview: await filePreview(file) };
   }
   async function send(value: ComposerValue, onReceived?: () => void): Promise<ComposerResult> {
-    if (refuseAttachments(value)) return 'stopped';
+    if (served.pendingText === value.text || refuseAttachments(value)) return 'stopped';
     const identity = generation.current;
     const progress: SendProgress = { requested: false, result: 'stopped' };
     const isShown = () => shown(identity);
@@ -174,7 +174,7 @@ export function useAssistantPanel({ conversationPort, ports, served, onOpenTarge
     let committed = false;
     const received = (upload: AssistantUpload, queued = false): boolean => {
       if (committed || !served.ownsSession()) return false;
-      if (served.defer(() => received(upload))) return false;
+      if (served.defer(value.text, () => received(upload))) return false;
       committed = true;
       if (upload.sent.length) retain(upload.sent, identity);
       if (queued) return true;
