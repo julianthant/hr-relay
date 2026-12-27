@@ -12,6 +12,7 @@ import { createErrorCatalogFailure,formatErrorCatalogFailure } from "../../../..
 import { FixtureCommandBinding } from "../../../../support/helpers/dashboard/command-binding.js";
 import { dropKeptResults } from "../../../../../src/dashboard/state/async-resource.js";
 import { createDashboardClient, createRowStore, type RowStoreWriter } from "../../../../../src/dashboard/client/index.js";
+import { ProtectedSettingsCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
 import { StreamRowSchema } from "../../../../../src/models/dashboard/subscription.js";
 import { syntheticSettingsAuthority } from "../../../../support/helpers/dashboard/settings-harness.js";
 import { useWorkspaceCatalog } from "../../../../../src/dashboard/app/workspace-catalog-model.js";
@@ -184,7 +185,7 @@ it("reads back an unknown protected save across actor replacement without resend
   assert.equal(h.writes.length, 1);
   assert.equal(control().dirtyCount, 2);
   assert.deepEqual(control().draft.sharepointOnboardingRosterUrl, { kind: "set", raw: value });
-  h.setRead(async () => h.authority.read());
+  h.setRead(async () => h.newer);
   await h.workspace(client, other, 2);
   const held = () => {
     assert.equal(control().save.state, "unconfirmed");
@@ -550,5 +551,26 @@ it.each(["identical", "skipped", "unavailable", "mismatch", "stale"] as const)(
   assert.equal(control().verification?.retry, undefined);
   assert.equal(control().locked, true);
   assert.equal(control().save.state, "unconfirmed");
+  assert.equal(h.writes.length, 1);
+});
+
+it.each([true, false])("requires the exact protected command identity for a refusal with matching ID %s", async matches => {
+  const h = await setup();
+  const client = { ...h.client, executeCommand: async (request: unknown) => {
+    h.writes.push(request);
+    const commandId = matches ? ProtectedSettingsCommandRequestSchema.parse(request).commandId : crypto.randomUUID();
+    return { state: "rejected" as const, commandId, code: "not-editable" as const, message: "Cannot save" };
+  } };
+  await h.workspace(client, crypto.randomUUID(), 1);
+  const control = () => h.controller().protectedEditor;
+  await act(async () => control().update("ucpathUserId", "synthetic-user"));
+  await act(async () => control().submit());
+  const attempt = h.binding().executor.retainedAttempts()[0];
+  assert.ok(attempt && attempt.state === "settled");
+  assert.equal(attempt.outcome?.commandId, ProtectedSettingsCommandRequestSchema.parse(h.writes[0]).commandId);
+  assert.equal(attempt.outcome?.kind, matches ? "refused" : "uncertain");
+  assert.equal(control().locked, !matches);
+  assert.equal(control().verification?.retry, undefined);
+  assert.deepEqual(h.problems, matches ? ["Credentials not saved, your draft is kept"] : []);
   assert.equal(h.writes.length, 1);
 });
