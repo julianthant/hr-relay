@@ -9,6 +9,7 @@ import { readRunLogs } from "./run-log-adapter.js";
 import { projectRunLogs } from "./run-wiring-adapter.js";
 import { SettingsReadSuperseded, type SettingsRead } from "./settings-read-model.js";
 import { runRecord } from "./activity-population.js";
+import { subscribeRunData } from "./run-data-changes.js";
 import type { DashboardClient } from "../client/index.js";
 
 type ActivityBrowseClient = Pick<DashboardClient, "dashboardDay" | "runDetail" | "runSection" | "artifactUrl">;
@@ -68,7 +69,7 @@ interface BrowseOptions {
   refresh: boolean;
   current: () => boolean;
   settle: (result: ActivityDrilldownData) => void;
-  fail: (error: unknown) => void;
+  expire: () => void;
 }
 
 async function readBrowse(client: BrowseClient, options: BrowseOptions, signal: AbortSignal): Promise<BrowseResult> {
@@ -85,7 +86,21 @@ function startBrowse(client: BrowseClient, resource: SettingsRead<BrowseResult>,
   const controller = new AbortController();
   const pending = resource.read(signal => readBrowse(client, options, signal), "DASHBOARD_READ_FAILED", undefined, controller.signal);
   const flight = { resource, base, controller, pending };
-  if (options.refresh) refreshes.set(client, flight);
+  if (options.refresh) {
+    refreshes.set(client, flight);
+    const { from, to } = options.selection.report;
+    const unsubscribe = subscribeRunData(client, { from, to, version: 0 }, () => controller.abort());
+    const release = () => {
+      unsubscribe();
+      controller.signal.removeEventListener("abort", release);
+      if (refreshes.get(client) === flight) refreshes.delete(client);
+    };
+    controller.signal.addEventListener("abort", release, { once: true });
+    void pending.then(release, release);
+  }
+  void pending.catch((error: unknown) => {
+    if (!(error instanceof SettingsReadSuperseded) && !controller.signal.aborted && options.current()) options.expire();
+  });
   return flight;
 }
 
@@ -113,9 +128,8 @@ export function watchActivityBrowse(client: BrowseClient, resource: SettingsRead
     const active = () => !observer.signal.aborted && !flight.controller.signal.aborted && options.current();
     void flight.pending.then(
       value => { if (active()) options.settle(value.data); },
-      (error: unknown) => { if (active() && !(error instanceof SettingsReadSuperseded)) options.fail(error); },
+      (error: unknown) => { if (active() && !(error instanceof SettingsReadSuperseded)) options.settle(browseFailure(error)); },
     ).finally(() => {
-      if (refreshes.get(client) === flight) refreshes.delete(client);
       if (!flight.controller.signal.aborted) document.removeEventListener("visibilitychange", visible);
     });
   };

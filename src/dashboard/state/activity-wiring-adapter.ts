@@ -106,11 +106,8 @@ function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, 
       setObserved(next);
       setRefusal(previous => rememberRefusal(previous, next));
     };
-    const fail = (error: unknown) => {
-      expirePopulation(client, owner, rangeKey, selection);
-      settle(browseFailure(error));
-    };
-    return watchActivityBrowse(client, browseResource, base, { selection, browse: browseInput.data, sources, refresh, current, settle, fail });
+    const expire = () => expirePopulation(client, owner, rangeKey, selection);
+    return watchActivityBrowse(client, browseResource, base, { selection, browse: browseInput.data, sources, refresh, current, settle, expire });
   }, [base, client, selection, browseInput, browseRequest, sources, browseResource, owner, rangeKey, resource, reset, pairResource]);
   const retainedRefusal = refusal !== undefined && sameBrowseSelection(refusal.request, browseRequest) ? refusal.result : undefined;
   const currentFailure = useMemo(() => base.state === "loaded" && cachedBrowse.state === "failed"
