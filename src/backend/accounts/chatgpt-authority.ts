@@ -110,7 +110,9 @@ async function revoke(ctx: AccountContext, prepared: Parameters<typeof request>[
 
 const hasSignIn = (record: ChatGptCredentialRecord | undefined, cleared: boolean) => cleared || record?.registration != null;
 
-export async function disconnect(ctx: AccountContext, prepareBoundary?: () => Promise<(remoteRevocation: ChatGptSignedOut["remoteRevocation"], signedIn: boolean) => void>): Promise<ChatGptSignedOut> {
+export async function disconnect(ctx: AccountContext, prepareBoundary?: (
+  record?: { revision: number; clearedSignIn: boolean },
+) => Promise<(remoteRevocation: ChatGptSignedOut["remoteRevocation"], signedIn: boolean) => void>): Promise<ChatGptSignedOut> {
   active(ctx);
   const attempt = ctx.lifecycle.phase === "signing-in" ? ctx.lifecycle.attempt : undefined, lifetime = Promise.withResolvers<PromiseSettledResult<ChatGptSignedOut>>();
   ctx.lifecycle = nextChatGptLifecycle(ctx.lifecycle, { kind: "sign-out", lifetime: lifetime.promise });
@@ -126,7 +128,7 @@ export async function disconnect(ctx: AccountContext, prepareBoundary?: () => Pr
     return ctx.repository.withLock(async (transaction, clearedSignIn) => {
       assertCurrent();
       const current = transaction.read();
-      const commit = prepareBoundary === undefined ? undefined : await prepareBoundary();
+      const commit = prepareBoundary === undefined ? undefined : await prepareBoundary(current && { revision: current.revision, clearedSignIn });
       assertCurrent();
       const refreshToken = current?.session?.refreshToken, clientId = current?.clientId;
       const renewable = refreshToken != null && clientId != null;
