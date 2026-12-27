@@ -148,8 +148,8 @@ it.each([false, true])("checks queued work after a same-fingerprint preview rest
     assert.equal(h.browserOpens(), 0);
     assert.deepEqual(h.world.events, []);
     if (result.state === "applied") {
-      h.lifecycle.requeue({ commandId: h.ids.uuid(), runId: result.run.envelope.runId, expectedVersion: result.run.version,
-        claim: { workerId, claimGeneration: result.run.claimGeneration }, cause: "reassign" });
+      assert.equal(h.lifecycle.requeue({ commandId: h.ids.uuid(), runId: result.run.envelope.runId, expectedVersion: result.run.version,
+        claim: { workerId, claimGeneration: result.run.claimGeneration }, cause: "reassign" }).state, "applied");
     }
   } finally { await h.dispose(); }
 });
