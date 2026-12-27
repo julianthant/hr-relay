@@ -3,7 +3,7 @@ import { ChatGptAuthorizationUrlSchema } from "../../../../models/dashboard/chat
 import type { ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
 import type { ChatGptAuthorizationWindow } from "./chatgpt-account-model.js";
 import { checkCompleted, completeSignIn } from "./chatgpt-account-reads.js";
-import { accept, begin, closePopup, finish, isCurrent, problem, queryAccount, reconcileProblem, scheduleSignInExpiry, signingIn, UNAVAILABLE, type ServedAccount } from "./chatgpt-account-served.js";
+import { accept, begin, closePopup, finish, isCurrent, msUntil, problem, queryAccount, reconcileProblem, scheduleSignInExpiry, signingIn, UNAVAILABLE, type ServedAccount } from "./chatgpt-account-served.js";
 
 type SignInInput = { readonly usePlan: boolean };
 
@@ -76,10 +76,18 @@ export async function signInAccount(m: ServedAccount, input: SignInInput): Promi
   }
 }
 
+function connectedDeadlinePassed(m: ServedAccount): boolean {
+  const resource = m.resource;
+  return resource.state === "loaded" && resource.account.state === "connected" && msUntil(m, resource.account.expiresAt) === 0;
+}
+
 export async function signOutAccount(m: ServedAccount): Promise<ErrorCatalogCode | undefined> {
   const shown = pendingAccount(m)?.state;
   if (m.disposed || m.busy || shown !== "connected" && shown !== "expired") return undefined;
+  const original = m.resource;
   const request = begin(m);
+  const disconnect = { request, expiryDue: false };
+  m.disconnecting = disconnect;
   try {
     const result = await requestSignOut(m);
     if (!isCurrent(m, request)) return undefined;
@@ -92,7 +100,14 @@ export async function signOutAccount(m: ServedAccount): Promise<ErrorCatalogCode
   } catch {
     await reread(m, request);
     return UNAVAILABLE;
-  } finally { finish(m, request); }
+  } finally {
+    if (m.disconnecting === disconnect) m.disconnecting = undefined;
+    const deferred = m.resource === original && disconnect.expiryDue;
+    if (isCurrent(m, request) && (deferred || connectedDeadlinePassed(m))) {
+      m.expiry();
+      void m.refresh();
+    } else finish(m, request);
+  }
 }
 
 async function afterCancelled(m: ServedAccount, request: number): Promise<void> {

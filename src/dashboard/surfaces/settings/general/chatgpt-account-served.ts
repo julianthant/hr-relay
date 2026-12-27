@@ -17,6 +17,7 @@ export type ServedAccount = {
   disposed?: boolean;
   busy?: boolean;
   loaded?: boolean;
+  disconnecting?: { request: number; expiryDue: boolean } | undefined;
   cancelling?: number | undefined;
   checking?: number | undefined;
   popup?: ChatGptAuthorizationWindow | undefined;
@@ -107,7 +108,10 @@ export function accept(m: ServedAccount, account: ChatGptAccountState): void {
   if (account.state === "connected") {
     const remaining = msUntil(m, account.expiresAt);
     if (remaining === 0) m.snapshot = { state: "expired" };
-    else m.expiry(() => { void m.refresh(); }, remaining);
+    else m.expiry(() => {
+      if (m.disconnecting?.request === m.epoch) m.disconnecting.expiryDue = true;
+      else void m.refresh();
+    }, remaining);
   }
   notifyAccount(m);
 }
