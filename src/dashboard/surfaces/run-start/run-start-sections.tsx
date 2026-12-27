@@ -141,6 +141,12 @@ function confirmationFacts(view: RunDialogView) {
   return items.length > 0 && <KeyValueList items={items} />;
 }
 
+function confirmationRows({ onLastStage, input }: RunDialogView) {
+  if (!onLastStage) return false;
+  const { workbookRows } = input.savedRows;
+  return workbookRows.state === "ready" && <WorksheetRows rows={workbookRows.choices} preview={input.preview} />;
+}
+
 export function RunStartSections({ view, actions, reportRef }: { view: RunDialogView; actions: SectionActions; reportRef?: ComponentProps<typeof DialogBody>["ref"] }) {
   const { input, stepsView, currentStage, isRerun, steps, checks, onLastStage, warning, plan, showInput, showSteps, showChecks } = view;
   const { update, fixCheck, recheck } = actions;
@@ -159,7 +165,7 @@ export function RunStartSections({ view, actions, reportRef }: { view: RunDialog
         {showSteps && workflow !== undefined && <RunStartSteps view={stepsView} workflow={workflow} isRerun={isRerun} sending={sending} stepLabel={stepLabel} update={update} />}
         {showChecks && <RunChecksStage checks={checks} onFix={fixCheck} onRecheck={recheck} />}
         {!input.spreadsheets.rosterChoice && facts}
-        {onLastStage && input.savedRows.workbookRows.state === "ready" && <WorksheetRows rows={input.savedRows.workbookRows.choices} preview={input.preview} />}
+        {confirmationRows(view)}
       </section>
     </DialogBody>
   );
