@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement, Profiler, type ReactElement } from "react";
+import { act, createElement, Profiler, useReducer, type ReactElement } from "react";
 import { afterEach, describe, it } from "vitest";
-import { ViewNavigationContext, type ViewRoute } from "../../../../src/dashboard/app/navigation/view-route-model.js";
+import { ViewNavigationProvider } from "../../../../src/dashboard/app/navigation/view-navigation.js";
+import type { AppRouteState } from "../../../../src/dashboard/app/navigation/url-state.js";
 import { RUN_DIALOG_RERUN_SOURCE } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
 import { h, snapshot, typed } from "./run-start.dialog-plan.js";
 import { StartPlanRequestSchema } from "../../../../src/models/dashboard/start-plan.js";
@@ -16,15 +17,19 @@ const stageNames = (): string[] => [...document.body.querySelectorAll('ol[aria-l
   .map(item => (item.textContent ?? "").replace(/^\d+/u, "").trim());
 
 function stageCommits() {
-  const stages: string[] = [];
+  const stages: { stage: string | undefined; text: string | undefined }[] = [];
   const record = () => {
     const rail = document.querySelector('ol[aria-label="Run configuration path"]');
-    if (rail) stages.push(rail.querySelector('[aria-current="step"]')?.textContent?.replace(/^\d+/u, "").trim() ?? "missing");
+    if (rail) stages.push({
+      stage: rail.querySelector('[aria-current="step"]')?.textContent?.replace(/^\d+/u, "").trim(),
+      text: document.querySelector("textarea")?.value,
+    });
   };
   return {
     wrap: (child: ReactElement) => createElement(Profiler, { id: "launch", onRender: record }, child),
-    expectFirst(stage: RunStartStage) {
-      assert.equal(stages[0], stage);
+    expectFirst(stage: RunStartStage, text?: string) {
+      assert.equal(stages[0]?.stage, stage);
+      if (text !== undefined) assert.equal(stages[0]?.text, text);
       stages.length = 0;
     },
   };
@@ -32,20 +37,26 @@ function stageCommits() {
 
 it("selects the first reachable stage immediately on rerun and drops its Steps when returning to a new run", async () => {
   const commits = stageCommits();
-  const dialog = await h.openDialog(h.stubClient({ rerunValues: async () => ({ state: "available", snapshot }) }),
+  const calls: string[] = [];
+  const dialog = await h.openDialog(h.stubClient({
+    rerunValues: async () => ({ state: "available", snapshot }),
+    submitStartPlan: async () => { calls.push("plan"); return h.planResponse(PLAN_ID); },
+    executeCommand: async () => { calls.push("command"); return h.APPLIED; },
+  }),
     { workflows: [typed], panelWorkflowId: typed.workflowId }, undefined, commits.wrap);
   commits.expectFirst("Input");
   await dialog.rerender({ rerun: { source: RUN_DIALOG_RERUN_SOURCE } });
   commits.expectFirst("Steps");
   assert.deepEqual(stageNames(), ["Steps", "Start"]);
   await dialog.rerender({ rerun: undefined });
-  commits.expectFirst("Input");
+  commits.expectFirst("Input", "");
   assert.equal(dialog.disabled("Next"), true);
+  assert.deepEqual(calls, []);
   await dialog.type(h.TYPED);
   commits.expectFirst("Input");
   await dialog.press("Next");
   commits.expectFirst("Start");
-  for (const primary of ["Next", "Start run", "Next"]) {
+  for (const primary of ["Next", "Start live run", "Next"]) {
     await dialog.press("Customize steps");
     commits.expectFirst("Start");
     assert.equal(dialog.disabled(primary), false);
@@ -58,20 +69,55 @@ it("selects the first reachable stage immediately on rerun and drops its Steps w
 
 it("uses the restored path immediately on Back and preserves a valid customized stage", async () => {
   const commits = stageCommits();
-  let view: ViewRoute = { launchStage: "Steps", launchCustomize: true };
-  const dialog = await h.openDialog(h.stubClient({}), undefined, undefined, child =>
-    createElement(ViewNavigationContext.Provider, { value: { view, start: true, setStart() {}, update() {} }, children: commits.wrap(child) }));
+  let route: AppRouteState = { start: true, view: { launchStage: "Steps", launchCustomize: true } };
+  function Routed({ children }: { children: ReactElement }) {
+    const [, refresh] = useReducer((revision: number) => revision + 1, 0);
+    return createElement(ViewNavigationProvider, { route, children, setRoute(next) {
+      route = typeof next === "function" ? next(route) : next;
+      refresh();
+    } });
+  }
+  const dialog = await h.openDialog(h.stubClient({ rerunValues: async () => ({ state: "available", snapshot }) }),
+    { workflows: [typed], panelWorkflowId: typed.workflowId }, undefined, child =>
+      createElement(Routed, { children: commits.wrap(child) }));
   commits.expectFirst("Steps");
-  view = { launchStage: "Steps", launchCustomize: false };
+  route = { start: true, view: { launchStage: "Steps", launchCustomize: false } };
   await dialog.rerender({});
-  commits.expectFirst("Input");
+  commits.expectFirst("Input", "");
   assert.equal(dialog.disabled("Next"), true);
-  view = { launchStage: "Start", launchCustomize: false };
+  route = { start: true, view: { launchStage: "Start", launchCustomize: false } };
   await dialog.rerender({});
   commits.expectFirst("Start");
-  view = { launchStage: "Steps", launchCustomize: true };
+  route = { start: true, view: { launchStage: "Steps", launchCustomize: true } };
   await dialog.rerender({});
   commits.expectFirst("Steps");
+  await dialog.press("1 Input");
+  commits.expectFirst("Input", "");
+  await dialog.type(h.TYPED);
+  commits.expectFirst("Input");
+  await dialog.press("Next");
+  commits.expectFirst("Start");
+  await dialog.press("Customize steps");
+  commits.expectFirst("Start");
+  await dialog.press("Customize steps");
+  commits.expectFirst("Start");
+  await dialog.press("Next");
+  commits.expectFirst("Steps");
+  assert.equal(dialog.stage(), "Steps");
+  const customized = route;
+  route = { start: true, view: { launchRerun: RUN_DIALOG_RERUN_SOURCE } };
+  await dialog.rerender({ rerun: { source: RUN_DIALOG_RERUN_SOURCE } });
+  commits.expectFirst("Steps");
+  assert.deepEqual(stageNames(), ["Steps", "Start"]);
+  route = customized;
+  await dialog.rerender({ rerun: undefined });
+  commits.expectFirst("Steps");
+  assert.equal(dialog.stage(), "Steps");
+  assert.deepEqual(stageNames(), ["Input", "Start", "Steps"]);
+  assert.equal(route.view?.launchCustomize, true);
+  await dialog.press("1 Input");
+  commits.expectFirst("Input", "");
+  assert.equal(dialog.disabled("Next"), true);
 });
 
 describe("Run dialog stage contents", () => {
