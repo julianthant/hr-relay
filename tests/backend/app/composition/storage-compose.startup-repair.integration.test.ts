@@ -1,3 +1,6 @@
+import { projectionWitness } from "../../../support/fixtures/storage/projection-witness.js";
+import { requireStoreWitness } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
+import { witnessDigest } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
 import { inventoryRowOrder } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
@@ -527,4 +530,61 @@ it("opens at startup and restore exactly the upgradeable stopped versions plus t
   assert.deepEqual(UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS, range(8, CURRENT_AUTHORITY_SCHEMA_VERSION - 1));
   assert.deepEqual(OPENABLE_AUTHORITY_SCHEMA_VERSIONS, range(8, CURRENT_AUTHORITY_SCHEMA_VERSION));
   assert.equal(SUPPORTED_STOPPED_AUTHORITY_SCHEMA_VERSIONS.at(-1), CURRENT_AUTHORITY_SCHEMA_VERSION - 1);
+});
+
+function verifyProjectionRecovery(path: string, lifetime: RuntimeLifetimeLock, proof: ReturnType<typeof projectionWitness>) {
+  assert.equal(startupStandingForProfile(lifetime, proof.profileId)?.standing, "open");
+  assertRepairedDatabase(path, undefined);
+  assert.equal(searchState(path), "ready");
+  const current = requireStoreWitness(proof.store, path);
+  assert.equal(current.version, 2);
+  using database = new DatabaseSync(path, { readOnly: true });
+  assert.equal(current.fences, witnessDigest(database, 2));
+  assert.equal(witnessDigest(database, proof.prior.version), proof.prior.fences);
+}
+
+it.each([
+  [1, "matching"], [1, "changed"], [1, "locked"], [1, "pending"], [1, "missing"],
+  [2, "matching"], [2, "changed"], [2, "locked"], [2, "pending"], [2, "missing"],
+] as const)("checks the v%i witness before missing search repair with %s evidence", async (version, scenario) => {
+  const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
+  const restore = vi.spyOn(OfflineAuthorityRestoreService.prototype, "restoreNewest");
+  const backup = vi.spyOn(AuthorityBackupService.prototype, "request");
+  const start = (lifetime: RuntimeLifetimeLock) => initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock);
+  try {
+    {
+      using database = new DatabaseSync(f.path);
+      damageAuthority(database, "projection-missing", "");
+    }
+    const proof = projectionWitness(f, version);
+    f.machine.release();
+    proof.disturb(scenario);
+    const before = proof.snapshot();
+    let tick = 0;
+    const now = vi.spyOn(performance, "now");
+    if (scenario === "locked") now.mockImplementation(() => ++tick * 10_001);
+    try { await start(f.lifetime); }
+    finally { now.mockRestore(); }
+    if (scenario === "matching") verifyProjectionRecovery(f.path, f.lifetime, proof);
+    else {
+      const standing = startupStandingForProfile(f.lifetime, proof.profileId);
+      assert.ok(standing?.standing === "held");
+      assert.equal(standing.code, "STORAGE_STOPPED_STORE_WITNESS_REFUSED");
+      assert.equal(restore.mock.calls.length, 0);
+      assert.equal(backup.mock.calls.length, 0);
+      assert.deepEqual(proof.snapshot(), before);
+      await f.closeController();
+      proof.recover();
+      const lifetime = await RuntimeLifetimeLock.acquire(0);
+      try {
+        await start(lifetime);
+        verifyProjectionRecovery(f.path, lifetime, proof);
+      } finally { await lifetime.close(); }
+    }
+    assert.equal(restore.mock.calls.length, 0);
+  } finally {
+    backup.mockRestore();
+    restore.mockRestore();
+    await f.close();
+  }
 });
