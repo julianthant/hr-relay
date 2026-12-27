@@ -15,6 +15,9 @@ import { createDashboardClient, createRowStore, type RowStoreWriter } from "../.
 import { StreamRowSchema } from "../../../../../src/models/dashboard/subscription.js";
 import { syntheticSettingsAuthority } from "../../../../support/helpers/dashboard/settings-harness.js";
 
+import { SettingsWorkspace } from "../../../../support/helpers/dashboard/settings-workspace.js";
+import { FIXTURE_BOOTSTRAP } from "../../../../support/fixtures/dashboard/fixture-bootstrap.js";
+
 function deliverSettingsRow(rows: RowStoreWriter, document: EditableSettingsWire): void {
   rows.apply([StreamRowSchema.parse({ model: "settings", key: "editable", value: { state: "available", value: document } })]);
 }
@@ -47,8 +50,14 @@ async function setup() {
       children: createElement(FixtureCommandBinding, { actorId, requestKey, rows,
         children: createElement(Harness, { actorId, descriptorFingerprint }) }) })));
   };
+  const workspace = async (currentClient: DashboardClient, profileId: string, epoch: number) => {
+    const boot = structuredClone(FIXTURE_BOOTSTRAP);
+    const children = createElement(Harness, { actorId: boot.actor.id, descriptorFingerprint: boot.descriptorHash });
+    await act(async () => root.render(createElement(DashboardClientProvider, { client: currentClient,
+      children: createElement(SettingsWorkspace, { boot, profileTarget: { profileId, epoch }, children }) })));
+  };
   await render();
-  return { authority, initial, newer, client, writes, render, deliver: () => deliverSettingsRow(rows, authority.read()),
+  return { workspace, authority, initial, newer, client, writes, render, deliver: () => deliverSettingsRow(rows, authority.read()),
     controller: () => { assert.ok(controller); return controller; },
     setRead(value: typeof read) { read = value; } };
 }
@@ -121,21 +130,51 @@ it("reads back an unknown protected save across actor replacement without resend
     applied.push(h.authority.execute(request).state);
     throw new Error("reply lost after save");
   } };
-  await h.render(client);
-  await act(async () => control().update("sharepointOnboardingRosterUrl", value));
+  const owner = crypto.randomUUID();
+  const other = crypto.randomUUID();
+  await h.workspace(client, owner, 1);
+  await act(async () => {
+    control().update("sharepointOnboardingRosterUrl", value);
+    control().update("ucpathUserId", "other-unsent-draft");
+  });
+  const started = Promise.withResolvers<void>();
   const readback = Promise.withResolvers<EditableSettingsWire>();
-  h.setRead(() => readback.promise);
-  await act(async () => control().submit());
+  h.setRead(() => {
+    started.resolve();
+    return readback.promise;
+  });
+  await act(async () => control().submit("sharepointOnboardingRosterUrl"));
+  await started.promise;
   assert.equal(control().save.state, "unconfirmed");
   assert.deepEqual(applied, ["applied"]);
   assert.equal(h.writes.length, 1);
-  const draft = structuredClone(control().draft);
-  await h.render(client, "other-operator");
-  assert.equal(control().save.state, "unconfirmed"); assert.equal(control().locked, true);
-  assert.deepEqual(control().draft, draft);
+  assert.equal(control().dirtyCount, 2);
+  h.setRead(async () => h.authority.read());
+  await h.workspace(client, other, 2);
+  const held = () => {
+    assert.equal(control().save.state, "unconfirmed");
+    assert.equal(control().locked, true);
+    assert.deepEqual(control().draft, {});
+    assert.equal(control().verification?.retry, undefined);
+    assert.equal(h.writes.length, 1);
+  };
+  held();
   await act(async () => readback.resolve(h.authority.read()));
-  await vi.waitFor(async () => { await act(async () => undefined); assert.equal(control().locked, false); });
-  const editor = h.controller().editor; assert.ok(editor.state === "loaded");
+  await act(async () => h.controller().reload());
+  held();
+  await h.workspace({ ...client }, owner, 3);
+  held();
+  const fresh = Promise.withResolvers<EditableSettingsWire>();
+  let reads = 0;
+  h.setRead(async () => ++reads === 1 ? h.authority.read() : fresh.promise);
+  await h.workspace(client, owner, 4);
+  await vi.waitFor(() => assert.equal(reads, 2));
+  assert.equal(control().locked, true);
+  await act(async () => fresh.resolve(h.authority.read()));
+  await vi.waitFor(() => assert.equal(control().locked, false));
+  await act(async () => h.controller().reload());
+  const editor = h.controller().editor;
+  assert.ok(editor.state === "loaded");
   assert.ok(editor.document.protectedSettings.state === "available");
   assert.equal(editor.document.protectedSettings.entries.sharepointOnboardingRosterUrl?.value, value);
   assert.equal(control().dirtyCount, 0); assert.equal(control().save.state, "idle");
@@ -360,4 +399,56 @@ it.each([
     assert.equal(commands.length, 2, "the reservation was released, so the next edit reaches Relay");
     assert.equal(label(), "Next edit");
   }, { timeout: 5000, interval: 50 });
+});
+
+it.each(["failed", "unchanged", "missing", "mismatch"] as const)("checks a late lost protected reply against fresh owner evidence when the read is %s", async problem => {
+  const h = await setup();
+  const owner = crypto.randomUUID();
+  const reply = Promise.withResolvers<void>();
+  const control = () => h.controller().protectedEditor;
+  const client = { ...h.client, executeCommand: async (request: unknown) => {
+    h.writes.push(request);
+    if (problem !== "mismatch") h.authority.execute(request);
+    await reply.promise;
+    throw new Error("lost after replacement");
+  } };
+  await h.workspace(client, owner, 1);
+  await act(async () => control().update("ucpathUserId", "synthetic-original"));
+  await act(async () => control().submit());
+  assert.equal(h.writes.length, 1);
+  if (problem === "mismatch") h.authority.protectedApply({ ucpathUserId: { set: "synthetic-competitor" } });
+  const saved = h.authority.read();
+  h.setRead(async () => saved);
+  await h.workspace(client, crypto.randomUUID(), 2);
+  assert.equal(control().locked, true);
+  assert.deepEqual(control().draft, {});
+  const replacement = h.controller().editor;
+  assert.ok(replacement.state === "loaded" && replacement.document.protectedSettings.state === "unknown");
+  await h.workspace(client, owner, 3);
+  assert.equal(control().locked, true);
+  let checks = 0;
+  h.setRead(async () => {
+    checks++;
+    if (problem === "failed") throw new Error("unavailable");
+    if (problem === "unchanged") return h.newer;
+    if (problem === "missing") return EditableSettingsWireSchema.parse({ ...saved, protectedSettings: {
+      state: "unknown", rows: saved.protectedSettings.rows, reason: "credential-store-unavailable" } });
+    return saved;
+  });
+  await act(async () => reply.resolve());
+  await vi.waitFor(() => assert.equal(checks, 1));
+  if (problem === "mismatch") {
+    assert.equal(control().locked, false);
+    const editor = h.controller().editor;
+    assert.ok(editor.state === "loaded" && editor.document.protectedSettings.state === "available");
+    assert.equal(editor.document.protectedSettings.entries.ucpathUserId?.value, "synthetic-competitor");
+  } else {
+    assert.equal(control().locked, true);
+    assert.equal(control().save.state, "unconfirmed");
+    h.setRead(async () => saved);
+    await act(async () => h.controller().reload());
+    await vi.waitFor(() => assert.equal(control().locked, false));
+  }
+  assert.equal(h.writes.length, 1);
+  assert.equal(control().dirtyCount, 0);
 });
