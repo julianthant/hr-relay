@@ -34,6 +34,15 @@ function keepsApproval(approval: RerunApproval, navigation: RerunApproval["origi
   return navigation?.start === true && sameRerun(approval.source, navigation.view.launchRerun);
 }
 
+export function useLaunchMounted() {
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  return mounted;
+}
+
 export function useRunLaunch(initialOpen: boolean, mainRegionId: string, authority?: object, settingsOpen = false) {
   const navigation = useViewNavigation();
   const [localOpen, setLocalOpen] = useState(initialOpen);
@@ -54,8 +63,7 @@ export function useRunLaunch(initialOpen: boolean, mainRegionId: string, authori
   const rerunKey = routedRerunSource === undefined ? undefined : JSON.stringify(routedRerunSource);
   const rerunSource = useMemo(() => rerunKey === undefined ? undefined : JSON.parse(rerunKey) as RerunLaunchSource, [rerunKey]);
   const launcher = useRef<HTMLElement | null>(null);
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const mounted = useLaunchMounted();
   const rememberLauncher = useCallback(() => {
     launcher.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }, []);
@@ -78,7 +86,7 @@ export function useRunLaunch(initialOpen: boolean, mainRegionId: string, authori
     if (!mounted.current) return;
     if (launcher.current?.isConnected) launcher.current.focus();
     else restoreDashboardTakeoverFocus(document, RUN_START_DOOR_ID, mainRegionId);
-  }, [mainRegionId]);
+  }, [mainRegionId, mounted]);
   const rerunInputText = draftTextFor(rerunDraft, rerunSource, authority);
   const rerunInOneClick = allowOneClick && open && sameRerun(oneClick?.source, rerunSource);
   return { open, setOpen, openStart, rerunInOneClick, openRerun, rerunSource, rerunInputText, closeFocus, rememberLauncher };

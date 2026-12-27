@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useCallback, useContext, useMemo, useRef, useState, type RefObject } from "react";
 import type { DashboardCommandBinding } from "../../app/dashboard-app-model.js";
 import { useViewNavigation, useViewState } from "../../app/navigation/view-route-model.js";
 import { useToasts } from "../../ds/primitives/toast-model.js";
@@ -16,7 +16,7 @@ import { typedControlAvailable, typedInputDefaults } from "./run-start-typed-dra
 import { usePdfRunInput } from "./run-start-pdfs.js";
 import { runStartRequestFingerprint } from "./run-start-request-model.js";
 import { useRunStartSpreadsheets, useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
-import { reconcileRunStartStage, runStartStages, type RunStartStage } from "./run-start-timeline.js";
+import { reconcileRunStartStage, runStartStages } from "./run-start-timeline.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import { rowFieldsOpen, startRowsOf, type StepRow } from "./run-steps-model.js";
 
@@ -31,6 +31,7 @@ export type RunStartLifecycleOptions = {
   rerunSource: RerunLaunchSource | undefined;
   rerunInputText: string | undefined;
   rerunInOneClick: boolean;
+  retire: (() => void) | undefined;
 };
 
 const EMPTY_STEPS: RunStartWorkflow["steps"] = Object.freeze([]);
@@ -63,7 +64,6 @@ function boundNow(bindingRef: RefObject<DashboardCommandBinding | undefined>, cl
 function useLaunchService(client: DashboardClient, actorId: string, commandBinding: DashboardCommandBinding | undefined) {
   const commandBindingRef = useRef(commandBinding);
   const installed = useContext(DashboardAccessContext) === "installed";
-  commandBindingRef.current = installed ? commandBinding : undefined;
   const launchService = useMemo(() => createRunLaunchService(client, actorId, { uuid: () => crypto.randomUUID(), now: () => boundNow(commandBindingRef, client, actorId) }), [client, actorId]);
   return { commandBindingRef, launchService, installed };
 }
@@ -79,16 +79,24 @@ function useSelectedWorkflowRef(workflowId: string) {
   return { selectedWorkflowRef, lastOpenedWorkflow };
 }
 
-function useDraftState(initial: () => LaunchDraft) {
-  const [draft, setDraft] = useState(initial);
+function useDraftState(fresh: () => LaunchDraft, sourceOwner: object | undefined, routed: boolean) {
+  const [stored, setDraft] = useState(fresh);
+  const [customized, setCustomizeSteps] = useViewState("launchCustomize", false);
+  const [owner, setOwner] = useState(sourceOwner);
+  const returning = owner !== sourceOwner;
+  const draft = returning ? fresh() : stored;
+  if (returning) {
+    setOwner(sourceOwner);
+    setDraft(draft);
+    if (!routed) setCustomizeSteps(false);
+  }
   const draftRef = useRef(draft);
-  draftRef.current = draft;
   const update = useCallback((change: (current: LaunchDraft) => LaunchDraft) => {
     const next = change(draftRef.current);
     draftRef.current = next;
     setDraft(next);
   }, []);
-  return { draft, setDraft, draftRef, update };
+  return { draft, setDraft, draftRef, update, customizeSteps: sourceOwner !== undefined || customized && (routed || !returning), setCustomizeSteps };
 }
 
 function typedValuesOf(typedDeclaration: TypedInputSurface | undefined, typedDraft: TypedInputDraft, steps: RunStartWorkflow["steps"], chosenKeys: readonly string[] | undefined): TypedInputDraft {
@@ -136,48 +144,45 @@ function inputFacts(workflow: RunStartWorkflow | undefined, draft: LaunchDraft) 
   return { inputRun, pdfSurface, typedDeclaration, declaredInput: typedDeclaration !== undefined, supportsDryRun };
 }
 
-function useStageReconcile(isRerun: boolean, customizeSteps: boolean, setCurrentStage: Dispatch<SetStateAction<RunStartStage>>) {
-  const launchStages = useMemo(() => runStartStages(isRerun, customizeSteps), [isRerun, customizeSteps]);
-  useEffect(() => {
-    setCurrentStage((current) => reconcileRunStartStage(launchStages, current));
-  }, [launchStages, setCurrentStage]);
-  return launchStages;
-}
-
-export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, rerunSource }: RunStartLifecycleOptions) {
+export function useRunStartDraft(options: RunStartLifecycleOptions, open: boolean) {
+  const { catalog, panelWorkflowId, actorId, rerunSource, rerunInputText } = options;
   const workflows = useMemo(() => servedLaunchWorkflows(catalog), [catalog]);
   const routed = useViewNavigation() !== undefined;
   const [pickerQuery, setPickerQuery] = useState("");
   const client = useDashboardClient();
   const commandBinding = useDashboardCommandBinding();
   const today = commandBinding?.authority.today;
-  const pdfInput = usePdfRunInput(client, commandBinding);
+  const pdfInput = usePdfRunInput(client, open ? commandBinding : undefined, rerunSource);
   const service = useLaunchService(client, actorId, commandBinding);
+  const scope = commandBinding?.scope;
+  const sourceOwner = useMemo(() => open && rerunSource !== undefined ? { rerunSource, rerunInputText, scope, service: service.launchService } : undefined,
+    [open, rerunSource, rerunInputText, scope, service.launchService]);
   const { toast } = useToasts();
   const isRerun = rerunSource !== undefined;
   const [workflowId, setWorkflowId] = useViewState("launchServed", () => defaultWorkflowId(workflows, panelWorkflowId));
   const selection = useSelectedWorkflowRef(workflowId);
-  const [currentStage, setCurrentStage] = useViewState("launchStage", "Input");
-  const draftState = useDraftState(() => launchDraft.freshLaunchDraft(workflowById(workflows, defaultWorkflowId(workflows, panelWorkflowId)), today));
-  const { draft } = draftState;
+  const [requestedStage, setCurrentStage] = useViewState("launchStage", "Input");
+  const draftState = useDraftState(() => launchDraft.freshLaunchDraft(workflowById(workflows, workflowId), sourceOwner === undefined ? today : undefined), sourceOwner, routed);
+  const { draft, customizeSteps } = draftState;
   const spreadsheets = useRunStartSpreadsheets(open, workflows, workflowId, draft);
   const workflow = spreadsheets.selectedWorkflow;
   const typedDraft = launchDraft.typedDraftOf(draft, workflowId, workflow, today);
-  const [customizeSteps, setCustomizeSteps] = useViewState("launchCustomize", false);
   const customizedStepKeys = useMemo(() => [...launchDraft.selectedStepKeys(draft, workflow)], [draft, workflow]);
   const input = inputFacts(workflow, draft);
   const { typedDeclaration, declaredInput } = input;
-  const chosenStepKeys = customizeSteps || isRerun ? customizedStepKeys : undefined;
+  const chosenStepKeys = customizeSteps ? customizedStepKeys : undefined;
   const typedValues = useMemo(() => typedValuesOf(typedDeclaration, typedDraft, draft.interruptedRerun ? EMPTY_STEPS : workflow?.steps ?? EMPTY_STEPS, chosenStepKeys),
     [typedDeclaration, typedDraft, workflow, chosenStepKeys, draft.interruptedRerun]);
   const defaultStepKeys = useMemo(() => defaultStepKeysOf(workflow, declaredInput, typedValues), [workflow, declaredInput, typedValues]);
-  const base = { client, commandBinding, isRerun, workflowId, workflow, spreadsheets, customizeSteps, ...draftState, ...input };
-  const launchStages = useStageReconcile(isRerun, customizeSteps, setCurrentStage);
+  const base = { open, sourceOwner, client, commandBinding, isRerun, workflowId, workflow, spreadsheets, ...draftState, ...input };
+  const launchStages = useMemo(() => runStartStages(isRerun, customizeSteps), [isRerun, customizeSteps]);
+  const currentStage = reconcileRunStartStage(launchStages, requestedStage);
+  if (!routed && currentStage !== requestedStage) setCurrentStage(currentStage);
   const form = {
     ...base, ...service, ...selection, ...useLaunchSteps(base, typedValues, chosenStepKeys ?? defaultStepKeys),
     savedRows: useRunStartWorkbookRows(base, open, actorId), dryRun: workflow?.liveHold !== undefined || input.supportsDryRun && draft.dryRunRequested,
     captureBrowserScreenshots: true,
-    workflows, routed, pickerQuery, setPickerQuery, pdfInput, toast, setWorkflowId, currentStage, setCurrentStage, setCustomizeSteps,
+    workflows, routed, pickerQuery, setPickerQuery, pdfInput, toast, setWorkflowId, currentStage, setCurrentStage,
     typedValues, defaultStepKeys, launchStages,
   };
   return { ...form, requestFingerprint: runStartRequestFingerprint(form, rerunSource) };

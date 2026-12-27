@@ -2,7 +2,14 @@
 import { SavedWorkbookSchema } from "../../../../src/models/dashboard/workbooks.js";
 import { emergencyContactModule, i9CheckStartModule } from "../../../support/helpers/registered-workflows.js";
 import assert from "node:assert/strict";
-import { act } from "react";
+import { act, createElement, Profiler } from "react";
+import { createRoot } from "react-dom/client";
+import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
+import { useDashboardCommandBinding } from "../../../../src/dashboard/state/client-context-model.js";
+import { FixtureCommandBinding } from "../../../support/helpers/dashboard/command-binding.js";
+import { WorkflowPdfInput } from "../../../../src/dashboard/surfaces/run-start/run-start-pdf-input.js";
+import { RetryNotice, RunSwitchRow } from "../../../../src/dashboard/surfaces/run-start/run-launch-layout.js";
+import { restorePdfRun, usePdfRunInput } from "../../../../src/dashboard/surfaces/run-start/run-start-pdfs.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { FIXTURE_CHATGPT_OCR_SIGNED_OUT } from "../../../support/fixtures/dashboard/fixture-chatgpt-account.js";
@@ -471,4 +478,119 @@ it("lists five PDFs of a large pick until the rest are asked for", async () => {
   expect(listed()).toBe(5);
   await dialog.press("Show 2 more");
   expect(listed()).toBe(7);
+});
+
+function PdfControls({ served }: { served: DashboardClient }) {
+  const input = usePdfRunInput(served, useDashboardCommandBinding());
+  const surface = emergencyContactModule.descriptor.surfaces.uploadRun;
+  assert.ok(surface);
+  const restore = () => {
+    const restored = restorePdfRun(surface, { document: { id: "00000000-0000-4000-8000-000000000001",
+      mediaType: "application/pdf", bytes: 12, sha256: "1".repeat(64) }, fileName: "saved.pdf", extractWithOcr: false }, h.ACTOR_ID);
+    assert.ok(restored);
+    input.restore(restored);
+  };
+  return createElement("section", null,
+    createElement(WorkflowPdfInput, { files: input.draft?.files.map(({ source }) => ({ name: source.fileName, size: source.artifact.bytes })) ?? [],
+      busy: input.loading, onChoose: files => void input.choose(surface, files), onRemove: input.remove }),
+    createElement(RunSwitchRow, { label: "Extract with OCR", locked: false, checked: input.picks.extractWithOcr !== false,
+      onChange: value => input.pick("extractWithOcr", value) }),
+    createElement("button", { onClick: restore }, "Restore"),
+    input.error === null ? null : createElement(RetryNotice, { sentence: input.error, onRetry: input.retryable ? input.retry : undefined }));
+}
+
+function mountPdfControls(served: DashboardClient) {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const snapshot = () => ({
+    empty: host.textContent?.includes("No PDFs selected"),
+    saved: host.textContent?.includes("saved.pdf"),
+    reading: host.textContent?.includes("Reading PDFs"),
+    failed: host.textContent?.includes("Could not upload the PDF"),
+    retry: host.querySelector('button[aria-label="Retry"]') !== null,
+    checked: host.querySelector<HTMLInputElement>('[role="switch"]')?.checked,
+  });
+  const render = async (next: DashboardClient, requestKey: number, stopped = false) => {
+    const commits: ReturnType<typeof snapshot>[] = [];
+    await act(async () => root.render(createElement(DashboardClientProvider, { client: served,
+      children: createElement(FixtureCommandBinding, { actorId: h.ACTOR_ID, requestKey, stopped,
+        children: createElement(Profiler, { id: "pdf", onRender: () => { commits.push(snapshot()); } },
+          createElement(PdfControls, { served: next })) }) })));
+    return commits;
+  };
+  const press = async (label: string) => {
+    const button = [...host.querySelectorAll("button")].find(node => h.buttonName(node) === label);
+    assert.ok(button);
+    await act(async () => button.click());
+  };
+  return { render, snapshot, press, unmount: () => act(async () => root.unmount()) };
+}
+
+it.each(["client", "scope"])("isolates restored PDFs, picks and failed retries on the first commit after a %s change", async change => {
+  const attempts: string[] = [];
+  const served = client({ uploadOcrSource: async request => {
+    attempts.push(request.fileName);
+    throw new DashboardClientError({ kind: "http", message: "unavailable", status: 503 });
+  } });
+  const view = mountPdfControls(served);
+  try {
+    const [initial] = await view.render(served, 0);
+    expect(initial).toEqual({ empty: true, saved: false, reading: false, failed: false, retry: false, checked: true });
+    await view.press("Restore");
+    expect(view.snapshot()).toMatchObject({ saved: true, checked: false });
+    const toggle = document.querySelector<HTMLInputElement>('[role="switch"]');
+    assert.ok(toggle);
+    await act(async () => toggle.click());
+    expect(view.snapshot().checked).toBe(true);
+    await act(async () => toggle.click());
+    await attach([pdf("retry.pdf", "%PDF retry")]);
+    await view.render(served, 0, true);
+    expect(view.snapshot()).toMatchObject({ saved: true, checked: false, failed: true, retry: true });
+    await view.press("Retry");
+    expect(attempts).toEqual(["retry.pdf", "retry.pdf"]);
+    const commits = change === "client" ? await view.render(client({}), 0) : await view.render(served, 1);
+    expect(commits[0]).toEqual(initial);
+    expect(view.snapshot()).toEqual(initial);
+    await view.render(served, 0);
+    expect(view.snapshot()).toEqual(initial);
+  } finally { await view.unmount(); }
+});
+
+it.each([
+  { change: "client", result: "success" }, { change: "scope", result: "success" },
+  { change: "client", result: "failure" }, { change: "scope", result: "failure" },
+  { change: "scope", result: "partial batch" },
+])("drops pending PDF $result from the first commit after a $change change", async ({ change, result }) => {
+  const pending = Promise.withResolvers<ReturnType<typeof OcrSourceUploadSchema.parse>>();
+  const signals: (AbortSignal | undefined)[] = [];
+  const served = client({ uploadOcrSource: (_request, signal) => {
+    signals.push(signal);
+    return signals.length === 1 ? pending.promise : new Promise<never>(() => undefined);
+  } });
+  const view = mountPdfControls(served);
+  try {
+    const [initial] = await view.render(served, 0);
+    const file = pdf("late.pdf", "%PDF late");
+    await attach(result === "partial batch" ? [file, pdf("remaining.pdf", "%PDF remaining")] : [file]);
+    await view.render(served, 0, true);
+    expect(view.snapshot().reading).toBe(true);
+    expect(signals[0]?.aborted).toBe(false);
+    const commits = change === "client" ? await view.render(client({}), 0) : await view.render(served, 1);
+    expect(commits[0]).toEqual(initial);
+    expect(signals[0]?.aborted).toBe(true);
+    await act(async () => {
+      if (result === "failure") pending.reject(new DashboardClientError({ kind: "http", message: "unavailable", status: 503 }));
+      else pending.resolve(OcrSourceUploadSchema.parse({ fileName: file.name, uploadedBy: h.ACTOR_ID, uploadedAt: "2026-08-03T00:00:00.000Z",
+        artifact: { id: "00000000-0000-4000-8000-000000000002", mediaType: "application/pdf", bytes: file.size, sha256: "2".repeat(64) } }));
+    });
+    expect(signals).toHaveLength(1);
+    expect(document.body.textContent).not.toContain(file.name);
+    expect(view.snapshot()).toEqual(initial);
+    await view.render(served, 0);
+    await view.press("Restore");
+    expect(view.snapshot()).toEqual({ ...initial, empty: false, saved: true, checked: false });
+    await attach([pdf("unmount.pdf", "%PDF unmount")]);
+  } finally { await view.unmount(); }
+  expect(signals[1]?.aborted).toBe(true);
 });

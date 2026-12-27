@@ -115,6 +115,7 @@ describe("the Run dialog's Checks section", () => {
     const slow = await h.openDialog(h.stubClient({ readPreflight: () => pending.promise, submitStartPlan }));
     await slow.type(h.TYPED);
     await slow.press("Next");
+    assert.equal(slow.disabled("Start run"), false);
     assertCheckingStart();
     await slow.press("Start run");
     assert.equal(await slow.enter({ on: document.body }), false);

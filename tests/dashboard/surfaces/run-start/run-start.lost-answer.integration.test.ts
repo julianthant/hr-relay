@@ -1,8 +1,18 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act } from "react";
+import { act, createElement, startTransition, Suspense } from "react";
+import { createRoot } from "react-dom/client";
+import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
+import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
+import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
+import { useRunLaunch } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
+import { RunLaunchHost } from "../../../../src/dashboard/surfaces/run-start/run-launch.js";
+import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
+import { servedFixtureSources } from "../../../support/helpers/dashboard/mock-world/workflow-composition.js";
+import { FixtureCommandBinding } from "../../../support/helpers/dashboard/command-binding.js";
 import { afterAll, afterEach, describe, it, vi } from "vitest";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
+import * as lookup from "../../../../src/dashboard/surfaces/run-start/run-launch-lookup.js";
 import { READBACK_WAITS_MS } from "../../../../src/dashboard/app/commands/command-readback.js";
 import { StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
@@ -29,7 +39,6 @@ const typed = () => {
   return box;
 };
 const drawn = () => document.querySelector('[role="dialog"]') !== null;
-
 async function enter(eid: string) {
   await fill(typed(), eid);
   await press("Next");
@@ -56,6 +65,82 @@ function counted(h: Harness, read: DashboardClient["startCommandResult"] = (id, 
     return read(id, signal);
   };
   return { seen, client: { ...h.client, startCommandResult } };
+}
+function heldResult(h: Harness) {
+  const proof = Promise.withResolvers<void>();
+  const result = counted(h, async (id, signal) => {
+    await proof.promise;
+    return h.client.startCommandResult(id, signal);
+  });
+  return { ...result, proof };
+}
+function fallbackScreen(h: Harness, backend: DashboardClient, source: Awaited<ReturnType<Harness["completeSource"]>> | undefined) {
+  const answer = Promise.withResolvers<never>();
+  const client: DashboardClient = { ...backend, executeCommand: async input => {
+    await h.client.executeCommand(input);
+    return answer.promise;
+  } };
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const feedback = vi.fn(), applied = vi.fn(), close = vi.fn();
+  const actorId = "local-operator";
+  const catalog = buildWorkflowCatalog([h.workflow], servedFixtureSources([h.workflow]));
+  const blocked = Promise.withResolvers<void>();
+  const Suspend = vi.fn((): never => { throw blocked.promise; });
+  function Launcher() {
+    const controller = useRunLaunch(false, "launch-main");
+    const launch = () => source === undefined ? controller.openStart()
+      : controller.openRerun({ runId: source.envelope.runId, expectedVersion: source.version }, undefined, true);
+    const setOpen = (open: boolean) => {
+      if (!open) close();
+      controller.setOpen(open);
+    };
+    return createElement("main", { id: "launch-main", tabIndex: -1 },
+      createElement("button", { onClick: launch }, source ? "Rerun source" : "Run workflow"),
+      createElement(RunLaunchHost, { controller: { ...controller, setOpen }, catalog, panelWorkflowId: h.descriptor.id, actorId, onApplied: applied }));
+  }
+  async function render(hidden: boolean, replacement?: DashboardClient) {
+    const content = createElement(Suspense, { fallback: "Launch hidden" }, createElement(Launcher), hidden && createElement(Suspend));
+    const binding = createElement(FixtureCommandBinding, { actorId, nowIso: h.clock.now().toISOString(), feedback, children: content });
+    const draw = () => root.render(createElement(DashboardClientProvider, { client: replacement ?? client,
+      children: createElement(DashboardAccessContext, { value: "installed" }, createElement(ToastProvider, { children: binding })) }));
+    await act(async () => replacement ? startTransition(draw) : draw());
+  }
+  return { render, client, answer, Suspend, feedback, applied, close, dispose: async () => act(async () => root.unmount()) };
+}
+async function loseAcrossFallback(h: Harness, oneClick: boolean) {
+  const source = oneClick ? await h.completeSource(true) : undefined;
+  const before = h.queueRoots.length;
+  const stored = () => h.database.authority.runs.listByWorkflow(h.descriptor.id);
+  const original = stored().length;
+  const { client, seen, proof } = heldResult(h);
+  const screen = fallbackScreen(h, client, source);
+  try {
+    await screen.render(false);
+    await press(oneClick ? "Rerun source" : "Run workflow");
+    if (!oneClick) {
+      await enter("10812345");
+      await press(START);
+    }
+    await vi.waitFor(() => assert.equal(h.queueRoots.length, before + 1), WAIT);
+    assert.equal(h.finalCommands.length, 1);
+    await screen.render(true);
+    assert.match(text(), /Launch hidden/u);
+    await act(async () => screen.answer.reject(new Error("connection lost")));
+    await vi.waitFor(() => assert.ok(seen.reads > 0), WAIT);
+    assert.match(text(), /Launch hidden/u);
+    await screen.render(false);
+    assert.doesNotMatch(text(), /Launch hidden/u);
+    assert.equal(says(), true);
+    assert.equal(button(START).disabled, true);
+    assert.equal(button(oneClick ? "1 Steps" : "1 Input").disabled, true);
+    assert.equal(h.finalCommands.length, 1);
+    const warning = button(START).closest("footer")?.querySelector('[role="status"]')?.textContent;
+    return { ...screen, proof, warning, before, stored, original };
+  } catch (error) {
+    proof.resolve();
+    await screen.dispose();
+    throw error;
+  }
 }
 async function stillLocked(seen: Readonly<{ reads: number }>, start = START, first = "1 Input") {
   const past = seen.reads + READBACK_WAITS_MS.length + 1;
@@ -92,6 +177,87 @@ describe("a Start whose answer is lost", () => {
     assert.equal(h.finalCommands.length, 1);
     assert.equal(h.queueRoots.length, 1);
     assert.equal(window.sessionStorage.length, 0);
+  });
+
+  it("reads an unanswered rerun through the committed backend during a suspended client change", async () => {
+    const h = await setup();
+    const source = await h.completeSource(true);
+    const { client, seen } = counted(h);
+    const screen = fallbackScreen(h, client, source);
+    const original = lookup.lookUpStart;
+    let committed = false;
+    const recovery = vi.spyOn(lookup, "lookUpStart").mockImplementation((command, owner) => {
+      committed = owner.binding()?.scope.client === screen.client;
+      return original(command, owner);
+    });
+    try {
+      await screen.render(false);
+      await press("Rerun source");
+      await vi.waitFor(() => assert.equal(h.finalCommands.length, 1), WAIT);
+      await screen.render(true, h.client);
+      assert.ok(screen.Suspend.mock.calls.length > 0);
+      assert.doesNotMatch(text(), /Launch hidden/u);
+      await act(async () => screen.answer.reject(new Error("connection lost")));
+      await vi.waitFor(() => assert.equal(screen.applied.mock.calls.length, 1), WAIT);
+      assert.ok(seen.reads > 0);
+      assert.equal(committed, true);
+      assert.equal(h.finalCommands.length, 1);
+    } finally {
+      recovery.mockRestore();
+      await screen.dispose();
+    }
+  });
+
+  it.each(["Start", "one-click Rerun"])("keeps %s locked across a committed fallback until the lost answer is recorded", async mode => {
+    const h = await setup();
+    const screen = await loseAcrossFallback(h, mode === "one-click Rerun");
+    try {
+      await act(async () => screen.proof.resolve());
+      await closed();
+      assert.equal(h.finalCommands.length, 1);
+      assert.equal(h.submissions.length, 1);
+      assert.equal(h.queueRoots.length, screen.before + 1);
+      assert.equal(screen.stored().length, screen.original + 1);
+      if (mode === "Start") runOf(h);
+      assert.equal(screen.feedback.mock.calls.length, 1);
+      assert.equal(screen.applied.mock.calls.length, 1);
+      assert.equal(screen.close.mock.calls.length, 1);
+      assert.equal(screen.warning, UNANSWERED);
+    } finally { await screen.dispose(); }
+  });
+
+  it.each(["Close", "unmount"])("retires the pending Start lookup on %s after fallback", async action => {
+    const h = await setup();
+    const recovery = vi.spyOn(lookup, "lookUpStart");
+    let screen: Awaited<ReturnType<typeof loseAcrossFallback>> | undefined;
+    try {
+      screen = await loseAcrossFallback(h, false);
+      const { proof } = screen;
+      const [, owner] = recovery.mock.calls[0];
+      assert.equal(owner.wanted(), true);
+      if (action === "Close") await press("Close");
+      else await screen.dispose();
+      assert.equal(owner.wanted(), false);
+      assert.equal(screen.close.mock.calls.length, action === "Close" ? 1 : 0);
+      screen.close.mockClear();
+      await act(async () => {
+        proof.resolve();
+        const result = recovery.mock.results[0];
+        assert.ok(result.type === "return");
+        await result.value;
+      });
+      assert.equal(drawn(), false);
+      assert.equal(h.finalCommands.length, 1);
+      assert.equal(h.queueRoots.length, 1);
+      assert.equal(screen.feedback.mock.calls.length, 0);
+      assert.equal(screen.applied.mock.calls.length, 0);
+      assert.equal(screen.close.mock.calls.length, 0);
+      assert.equal(screen.warning, UNANSWERED);
+    } finally {
+      recovery.mockRestore();
+      screen?.proof.resolve();
+      if (action === "Close") await screen?.dispose();
+    }
   });
 
   it("stays open with its input when the request was lost, and Start again sends the same command", async () => {

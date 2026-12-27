@@ -1,21 +1,26 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
 import { DashboardClientError } from "../../client/errors.js";
 import type { CommandOutcome } from "../../app/commands/command-executor.js";
 import { commandAttemptView } from "../../app/commands/command-outcome.js";
 import type { RunDialogEffect, RunDialogEffects, RunDialogEvent, RunDialogState, RunDialogStep, RunStartStage } from "./run-dialog-model.js";
 import { runDialogTransition } from "./run-dialog-transition.js";
-import { catalogText, heldFingerprint, initialRunDialogState, stillSubmitting } from "./run-dialog-state.js";
+import { catalogText, cleared, heldFingerprint, IDLE, initialRunDialogState, stillSubmitting } from "./run-dialog-state.js";
+import { useLaunchMounted } from "./run-launch-model.js";
 import { sourceFailure } from "./run-source-failure.js";
 
-type MachineInput = Readonly<{ stage: RunStartStage; setStage: (stage: RunStartStage) => void; fingerprint: string; effects: RunDialogEffects }>;
+type SourceOwner = Readonly<{ rerunSource: Parameters<RunDialogEffects["loadSource"]>[0] }>;
+type MachineInput = Readonly<{ commitBinding?: () => void; sourceOwner?: SourceOwner | undefined;
+  stage: RunStartStage; setStage: (stage: RunStartStage) => void; fingerprint: string; effects: RunDialogEffects }>;
 
 type Machine = {
   live: RunDialogState;
   latest: MachineInput;
   outcome: CommandOutcome | undefined;
   autoStart: boolean;
-  mounted: boolean;
+  readonly mounted: ReturnType<typeof useLaunchMounted>;
+  connected: boolean;
+  droppedSource?: RunDialogState["source"];
   readonly setState: (state: RunDialogState) => void;
 };
 
@@ -37,7 +42,7 @@ function sourceLoaded(machine: Machine, request: number, snapshot: RerunValuesSn
 
 function submit(machine: Machine, fx: RunDialogEffects, effect: Extract<RunDialogEffect, { kind: "submit" }>): void {
   const { request } = effect;
-  const wanted = () => machine.mounted && stillSubmitting(machine.live, request);
+  const wanted = () => machine.mounted.current && stillSubmitting(machine.live, request);
   void fx.submit(effect, wanted, waiting => dispatch(machine, { type: "submit-unanswered", request, waiting })).then(settled => {
     const reply = settled.reply !== undefined && "state" in settled.reply && "commandId" in settled.reply ? settled.reply : undefined;
     machine.outcome = settled;
@@ -46,14 +51,27 @@ function submit(machine: Machine, fx: RunDialogEffects, effect: Extract<RunDialo
   }).catch(() => dispatch(machine, { type: "submit-threw", request, message: catalogText("COMMAND_DISPATCH_FAILED") }));
 }
 
+function loadSource(machine: Machine, fx: RunDialogEffects, request: number): void {
+  const { source } = machine.live;
+  const { sourceOwner } = machine.latest;
+  if (source.kind !== "rerun" || sourceOwner?.rerunSource !== source.request) return;
+  const wanted = () => {
+    if (machine.latest.sourceOwner !== sourceOwner || machine.live.source !== source) return false;
+    if (!machine.connected) machine.droppedSource = source;
+    return machine.droppedSource !== source;
+  };
+  void fx.loadSource(source.request, wanted).then(snapshot => {
+    if (wanted()) sourceLoaded(machine, request, snapshot);
+  }, (caught: unknown) => {
+    if (wanted()) dispatch(machine, { type: "source-failed", request, ...sourceFailure(caught) });
+  });
+}
+
 function runEffect(machine: Machine, fx: RunDialogEffects, effect: RunDialogEffect): void {
   switch (effect.kind) {
-    case "load-source": {
-      const { request } = effect, source = machine.live.source;
-      if (source.kind === "rerun") void fx.loadSource(source.request).then(snapshot => sourceLoaded(machine, request, snapshot),
-        (caught: unknown) => dispatch(machine, { type: "source-failed", request, ...sourceFailure(caught) }));
+    case "load-source":
+      loadSource(machine, fx, effect.request);
       break;
-    }
     case "request-plan": {
       const { request, planRequest } = effect;
       void fx.requestPlan(planRequest).then(plan => dispatch(machine, { type: "plan-settled", request, plan, planRequest }),
@@ -79,6 +97,7 @@ function runEffect(machine: Machine, fx: RunDialogEffects, effect: RunDialogEffe
 }
 
 function dispatch(machine: Machine, event: RunDialogEvent): RunDialogStep {
+  if (!machine.mounted.current) return { refused: "superseded" };
   const result = runDialogTransition(machine.live, event, heldFingerprint(machine.live, machine.latest.fingerprint));
   if ("refused" in result) return result;
   machine.live = result.next;
@@ -89,23 +108,48 @@ function dispatch(machine: Machine, event: RunDialogEvent): RunDialogStep {
   return result;
 }
 
+function presentedState(machine: Machine, input: MachineInput): RunDialogState {
+  const { live, latest } = machine;
+  const state = live.stage === input.stage ? live : { ...live, stage: input.stage };
+  if (state.source.kind !== "rerun") return state;
+  if (latest.sourceOwner === input.sourceOwner && machine.droppedSource !== state.source) return state;
+  const next = cleared({
+    ...state, activity: state.activity.kind === "submitting" ? state.activity : IDLE,
+    detached: state.detached.filter(entry => entry.kind === "submitting"),
+  }, ["unattended", "shown", "problem", "warningsFor"]);
+  if (input.sourceOwner?.rerunSource !== state.source.request) return { ...next, source: { kind: "start" } };
+  if (state.source.load.state === "failed" && !state.source.load.retryable) return next;
+  return { ...next, source: { ...state.source, load: {
+    state: "failed", message: catalogText("DASHBOARD_AUTHORITY_REPLACED"), retryable: true, expired: true,
+  } } };
+}
+
 export function useRunDialogMachine(input: MachineInput): { readonly state: RunDialogState; readonly send: (event: RunDialogEvent) => RunDialogStep } {
   const [state, setState] = useState<RunDialogState>(() => ({ ...initialRunDialogState, stage: input.stage }));
+  const mounted = useLaunchMounted();
   const held = useRef<Machine | null>(null);
-  held.current ??= { live: state, latest: input, outcome: undefined, autoStart: false, mounted: true, setState };
+  held.current ??= { live: state, latest: input, outcome: undefined, autoStart: false, mounted, connected: false, setState };
   const machine = held.current;
-  machine.latest = input;
-  if (machine.live.stage !== input.stage) machine.live = { ...machine.live, stage: input.stage };
+  const presented = presentedState(machine, input);
   const send = useCallback((event: RunDialogEvent): RunDialogStep => dispatch(machine, event), [machine]);
 
-  useEffect(() => {
-    machine.mounted = true;
-    if (machine.autoStart) {
-      machine.autoStart = false;
-      machine.latest.effects.autoStart();
+  useLayoutEffect(() => {
+    input.commitBinding?.();
+    if (machine.latest.sourceOwner !== input.sourceOwner) machine.autoStart = false;
+    machine.live = presentedState(machine, input);
+    if (machine.droppedSource !== undefined) {
+      if (presented.source === machine.droppedSource) machine.setState(machine.live);
+      delete machine.droppedSource;
     }
-    return () => { machine.mounted = false; };
+    machine.latest = input;
+    machine.connected = true;
+    if (machine.autoStart) queueMicrotask(() => {
+      if (!machine.connected || machine.latest !== input || !machine.autoStart) return;
+      machine.autoStart = false;
+      input.effects.autoStart();
+    });
+    return () => { machine.connected = false; };
   });
 
-  return { state: machine.live === state ? state : machine.live, send };
+  return { state: presented, send };
 }

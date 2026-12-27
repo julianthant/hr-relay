@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement, useState } from "react";
+import { act, createElement, Profiler, useState } from "react";
 import { afterEach, describe, it, vi } from "vitest";
 import { createRoot } from "react-dom/client";
+import * as requests from "../../../../src/dashboard/surfaces/run-start/run-start-request-model.js";
 import { useRunLaunch } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { RunLaunchHost } from "../../../../src/dashboard/surfaces/run-start/run-launch.js";
 import { SettingsPage } from "../../../../src/dashboard/surfaces/settings/settings.js";
@@ -292,6 +293,46 @@ describe("what a rerun keeps of its source", () => {
   const artifact = { id: "00000000-0000-4000-8000-000000000001", mediaType: "application/pdf", bytes: 12, sha256: "b".repeat(64) };
   const pdfSource = (value: unknown) => RerunValuesSnapshotSchema.parse({ ...finished, sourceInput: { state: "available", value },
     source: { ...finished.source, workflow: pdf.workflowId, descriptorVersion: pdf.version }, steps: [] });
+  it("drops the rerun PDF and its choices on the first ordinary Input commit", async () => {
+    const source = pdfSource({ document: artifact, fileName: "previous.pdf", extractWithOcr: false, form: "w4" });
+    const calls: string[] = [];
+    const fingerprint = vi.spyOn(requests, "runStartRequestFingerprint");
+    const latest = () => fingerprint.mock.calls.at(-1)?.[0].pdfInput;
+    const commits: { stage: string | undefined; text: string; picks: unknown }[] = [];
+    const record = () => {
+      const stage = document.querySelector('ol[aria-label="Run configuration path"] [aria-current="step"]')?.textContent?.replace(/^\d+/u, "").trim();
+      commits.push({ stage, text: document.body.textContent ?? "", picks: latest()?.picks });
+    };
+    try {
+      const dialog = await h.openDialog(h.stubClient({
+        rerunValues: async () => ({ state: "available", snapshot: source }),
+        submitStartPlan: async request => {
+          calls.push("plan");
+          return planFor(request);
+        },
+        executeCommand: async () => {
+          calls.push("command");
+          return h.APPLIED;
+        },
+      }), { workflows: [pdf], panelWorkflowId: pdf.workflowId, rerunSource: RUN_DIALOG_RERUN_SOURCE }, undefined,
+      child => createElement(Profiler, { id: "pdf", onRender: record }, child));
+      await settleAll();
+      assert.equal(dialog.stage(), "Steps");
+      assert.equal(latest()?.draft?.files[0]?.source.fileName, "previous.pdf");
+      assert.deepEqual(latest()?.picks, { extractWithOcr: false, form: "w4" });
+      commits.length = 0;
+      await dialog.rerender({ rerun: undefined });
+      assert.equal(commits[0]?.stage, "Input");
+      assert.match(commits[0].text, /No PDFs selected/u);
+      assert.doesNotMatch(commits[0].text, /previous\.pdf/u);
+      assert.deepEqual(commits[0].picks, {});
+      assert.equal(dialog.disabled("Next"), true);
+      assert.deepEqual(calls, []);
+    } finally {
+      fingerprint.mockRestore();
+    }
+  });
+
   it("sends the original PDF and its choices again under a new reading", async () => {
     const value = { document: artifact, fileName: "one.pdf", readingId: "00000000-0000-4000-8000-0000000000ff", extractWithOcr: false, form: "w4" };
     const { plans } = await openOneClick({}, { workflow: pdf, source: pdfSource(value) });
