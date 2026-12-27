@@ -129,6 +129,7 @@
 :is(.queue-options-menu, .queue-options-sub) .ds-menu-separator { margin: var(--ds-space-base) -4px; }
 .queue-options-menu .ds-menu-label { padding: 4px 12px; color: var(--ui-secondary); font-weight: 600; }
 .queue-options-menu .ds-menu-item { padding-inline: var(--ds-space-cozy); white-space: nowrap; }
+.queue-options-menu [data-slot="dropdown-menu-sub-trigger"] { --ds-focus-ring-offset: calc(-1 * var(--ds-focus-ring-w)); }
 .queue-options-value {
   display: inline-flex; min-width: 0; margin-left: auto; align-items: center; gap: 6px;
   color: var(--ui-secondary); font-size: 13px; line-height: 18px; text-align: right; white-space: normal;

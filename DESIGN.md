@@ -239,6 +239,7 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   separators are the inset 1px hairline. A row is one line with no description. Queue options uses the 300px popover
   with full-width hairlines between Filters, Arrangement and the quiet reset action. Names start at the
   left inset. Values sit beside slim chevrons at the right. Attention first ends in one compact switch.
+  Draw the focus ring inside each submenu trigger so it stays visible whichever side the submenu opens on.
   Status, Group by and Sort by fit their widest row, from 96px up to the smaller of 300px and the
   available width. Long fact names wrap at that limit. Short menus keep ordinary choices on one line.
   Group by and Sort by mark the current choice with a dot in the same leading gutter as the Status
