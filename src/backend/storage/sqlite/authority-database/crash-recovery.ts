@@ -18,7 +18,7 @@ import { isNativeRecordIntegrityFailure } from "../native-record-row.js";
 import { commandFromRow } from "../command-record-row.js";
 import { RunContinuationRefusedError } from "../run-continuation.js";
 import { WriteFenceRecordsSchema } from "../write-commit-contracts.js";
-import { CanonicalTransitionRequestSchema, CanonicalWorkerTransitionRequestSchema } from "../run-store-contracts.js";
+import { provedCrashHistory } from "./crash-history.js";
 import type { AuthorityRepositories, AuthorityTerminalizationHooks } from "../authority-repositories.js";
 
 type RecoveryRepository = {
@@ -143,41 +143,22 @@ function appliedAudit(connection: CrashRecoveryConnection, commandId: string) {
   return audit.result.kind === "run" && audit.result.terminal === undefined ? audit.result : undefined;
 }
 
-function crashRequest(connection: CrashRecoveryConnection, run: RunRecord) {
-  const [row, ...renames] = crashRecoveryReads.crashThroughCurrent(connection, run.envelope.runId, run.version);
-  if (row === undefined) return undefined;
-  const command = commandFromRow(row);
-  if (!("kind" in command) || command.kind !== "run-lifecycle" || command.operation !== "recover-crash") return undefined;
-  const request = CanonicalCrashRecoveryRequestSchema.parse(command.request);
-  const applied = request.expectedVersion + 1;
-  if (request.runId !== run.envelope.runId || applied > run.version || Number(request.claim.claimGeneration) !== Number(run.claimGeneration)
-    || run.lifecycle.state !== "parked-write" || request.now !== run.lifecycle.parkedAt) return undefined;
-  const result = appliedAudit(connection, command.commandId);
-  if (result?.runId !== request.runId || result.appliedVersion !== applied) return undefined;
-  if (renames.length !== run.version - applied) return undefined;
-  return renames.every((rename, index) => provedRename(connection, rename, request.runId, applied + index)) ? request : undefined;
-}
+type Command = z.infer<typeof RunLifecycleCommandAuditRecordSchema>["request"];
 
-function provedRename(connection: CrashRecoveryConnection, row: unknown, runId: string, expectedVersion: number) {
-  const command = commandFromRow(row);
-  if (!("kind" in command) || command.kind !== "run-lifecycle" || command.operation !== "transition") return false;
-  const request = CanonicalTransitionRequestSchema.parse(command.request);
-  if (!("displayName" in request) || request.runId !== runId || request.expectedVersion !== expectedVersion) return false;
-  const result = appliedAudit(connection, command.commandId);
-  return result?.runId === runId && result.appliedVersion === expectedVersion + 1;
-}
-
-function runningOwner(connection: CrashRecoveryConnection, repositories: AuthorityRepositories, request: RecoveryRequest) {
-  const { runId, claim, expectedVersion } = request;
-  const journal = repositories.lifecycleJournal;
-  const owner = journal.findDelegationOwner(runId, claim.claimGeneration, expectedVersion);
-  if (owner?.operation !== "worker-transition") return false;
-  const running = CanonicalWorkerTransitionRequestSchema.parse(owner.request);
-  const result = appliedAudit(connection, owner.commandId);
-  return running.runId === runId && running.lifecycle.state === "running" && running.lifecycle.workerId === claim.workerId
-    && running.claim.workerId === claim.workerId && running.claim.claimGeneration === claim.claimGeneration
-    && result?.runId === runId && result.appliedVersion <= expectedVersion
-    && (running.expectedVersion === undefined || running.expectedVersion + 1 === result.appliedVersion);
+function provedCrash(connection: CrashRecoveryConnection, run: RunRecord) {
+  const { runId } = run.envelope;
+  const rows = crashRecoveryReads.runningThroughCurrent(connection, runId, run.claimGeneration, run.version);
+  const commands: Command[] = [];
+  let version = run.version - rows.length;
+  for (const row of rows) {
+    const command = commandFromRow(row);
+    if (!("kind" in command) || command.kind !== "run-lifecycle") return false;
+    const result = appliedAudit(connection, command.commandId);
+    version += 1;
+    if (result?.runId !== runId || result.appliedVersion !== version) return false;
+    commands.push(command);
+  }
+  return provedCrashHistory(commands, run);
 }
 
 const invalidJournal = new Set(["command-row-identity-mismatch", "command-row-outcome-mismatch", "command-row-outcome-missing",
@@ -200,9 +181,7 @@ function proveEarlierPark(connection: CrashRecoveryConnection, repositories: Aut
   const { lifecycle } = run;
   if (lifecycle.state !== "parked-write") return "park-missing";
   try {
-    const request = crashRequest(connection, run);
-    if (request === undefined) return "crash-audit-unproved";
-    if (!runningOwner(connection, repositories, request)) return "running-owner-unproved";
+    if (!provedCrash(connection, run)) return "crash-audit-unproved";
     connection.authenticatePristineRetry(run);
     return earlierAttempt(repositories, run, lifecycle);
   } catch (error) {

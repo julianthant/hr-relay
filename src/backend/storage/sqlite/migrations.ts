@@ -1417,15 +1417,16 @@ export const crashRecoveryReads = {
     return connection.prepare(`SELECT a.id, a.created_at, a.code, a.payload_json, c.outcome_json
     FROM command_audits a JOIN commands c ON c.id=a.command_id WHERE a.command_id=? LIMIT 2`).all(commandId);
   },
-  crashThroughCurrent(connection: RecoveryReader, runId: string, version: number) {
+  runningThroughCurrent(connection: RecoveryReader, runId: string, generation: number, version: number) {
     return connection.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
     AND (target_id=? OR json_extract(outcome_json,'$.result.runId')=?)
     AND json_extract(outcome_json,'$.result.appliedVersion') BETWEEN (
-      SELECT max(json_extract(outcome_json,'$.result.appliedVersion')) FROM commands
-      WHERE family='run-lifecycle' AND target_id=? AND json_extract(request_json,'$.operation')='recover-crash'
-      AND json_extract(outcome_json,'$.result.kind')='run' AND json_type(outcome_json,'$.result.terminal') IS NULL
-      AND json_extract(outcome_json,'$.result.appliedVersion')<=?
-    ) AND ? ORDER BY json_extract(outcome_json,'$.result.appliedVersion')`).all(runId, runId, runId, version, version);
+      SELECT min(json_extract(outcome_json,'$.result.appliedVersion')) FROM commands
+      WHERE family='run-lifecycle' AND target_id=? AND json_extract(request_json,'$.operation')='worker-transition'
+      AND json_extract(request_json,'$.request.claim.claimGeneration')=?
+      AND json_extract(request_json,'$.request.lifecycle.state')='running'
+      AND json_type(request_json,'$.request.lifecycle.currentNodeId')='text'
+    ) AND ? ORDER BY json_extract(outcome_json,'$.result.appliedVersion')`).all(runId, runId, runId, generation, version);
   },
   hasAttemptingPark(database: RecoveryReader) {
     return database.prepare(`SELECT 1 FROM write_intents AS intent JOIN runs ON runs.id=intent.run_id
