@@ -133,6 +133,10 @@ export function stepDraft(library: SpreadsheetLibrary, key: string, event: Draft
   return next;
 }
 
+function newerDetail(opened: SavedWorkbook, record: WorkbookSummary | undefined) {
+  return record?.createdAt === opened.createdAt && record.version < opened.version;
+}
+
 function mappingDiscovery() {
   let revisions = new WeakMap<SavedWorkbook, 'retained' | 'opened'>();
   let summaries: ReadonlyMap<string, WorkbookSummary> | undefined;
@@ -148,12 +152,11 @@ function mappingDiscovery() {
     opening() {
       const prior = summaries;
       return (opened: SavedWorkbook) => {
-        if (!prior || prior !== summaries || prior.get(opened.libraryId)?.version === opened.version) revisions.set(opened, 'opened');
+        if (prior !== summaries || !newerDetail(opened, prior?.get(opened.libraryId))) revisions.set(opened, 'opened');
       };
     },
     needsRefresh(opened: SavedWorkbook) {
-      const record = summaries?.get(opened.libraryId);
-      return revisions.get(opened) === 'opened' && record?.createdAt === opened.createdAt && record.version < opened.version;
+      return revisions.get(opened) === 'opened' && newerDetail(opened, summaries?.get(opened.libraryId));
     },
     matches(opened: SavedWorkbook) {
       const source = revisions.get(opened);
