@@ -508,7 +508,7 @@ function mountPdfControls(served: DashboardClient) {
     saved: host.textContent?.includes("saved.pdf"),
     reading: host.textContent?.includes("Reading PDFs"),
     failed: host.textContent?.includes("Could not upload the PDF"),
-    retry: host.textContent?.includes("Retry"),
+    retry: host.querySelector('button[aria-label="Retry"]') !== null,
     checked: host.querySelector<HTMLInputElement>('[role="switch"]')?.checked,
   });
   const render = async (next: DashboardClient, requestKey: number, stopped = false) => {
@@ -520,7 +520,7 @@ function mountPdfControls(served: DashboardClient) {
     return commits;
   };
   const press = async (label: string) => {
-    const button = [...host.querySelectorAll("button")].find(node => node.textContent === label);
+    const button = [...host.querySelectorAll("button")].find(node => h.buttonName(node) === label);
     assert.ok(button);
     await act(async () => button.click());
   };
@@ -556,8 +556,11 @@ it.each(["client", "scope"])("isolates restored PDFs, picks and failed retries o
   } finally { await view.unmount(); }
 });
 
-
-it.each(["client", "scope"])("drops pending PDF results from the first commit after a %s change", async change => {
+it.each([
+  { change: "client", result: "success" }, { change: "scope", result: "success" },
+  { change: "client", result: "failure" }, { change: "scope", result: "failure" },
+  { change: "scope", result: "partial batch" },
+])("drops pending PDF $result from the first commit after a $change change", async ({ change, result }) => {
   const pending = Promise.withResolvers<ReturnType<typeof OcrSourceUploadSchema.parse>>();
   const signals: (AbortSignal | undefined)[] = [];
   const served = client({ uploadOcrSource: (_request, signal) => { signals.push(signal); return signals.length === 1 ? pending.promise : new Promise<never>(() => undefined); } });
@@ -565,7 +568,7 @@ it.each(["client", "scope"])("drops pending PDF results from the first commit af
   try {
     const [initial] = await view.render(served, 0);
     const file = pdf("late.pdf", "%PDF late");
-    await attach([file, pdf("remaining.pdf", "%PDF remaining")]);
+    await attach(result === "partial batch" ? [file, pdf("remaining.pdf", "%PDF remaining")] : [file]);
     await view.render(served, 0, true);
     expect(view.snapshot().reading).toBe(true);
     expect(signals[0]?.aborted).toBe(false);
@@ -573,7 +576,7 @@ it.each(["client", "scope"])("drops pending PDF results from the first commit af
     expect(commits[0]).toEqual(initial);
     expect(signals[0]?.aborted).toBe(true);
     await act(async () => {
-      if (change === "scope") pending.reject(new DashboardClientError({ kind: "http", message: "unavailable", status: 503 }));
+      if (result === "failure") pending.reject(new DashboardClientError({ kind: "http", message: "unavailable", status: 503 }));
       else pending.resolve(OcrSourceUploadSchema.parse({ fileName: file.name, uploadedBy: h.ACTOR_ID, uploadedAt: "2026-08-03T00:00:00.000Z",
         artifact: { id: "00000000-0000-4000-8000-000000000002", mediaType: "application/pdf", bytes: file.size, sha256: "2".repeat(64) } }));
     });
