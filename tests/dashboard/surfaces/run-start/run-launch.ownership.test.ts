@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement } from "react";
+import { act, createElement, startTransition, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { ViewNavigationProvider } from "../../../../src/dashboard/app/navigation/view-navigation.js";
@@ -11,6 +11,8 @@ import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { useDashboardCommandBinding } from "../../../../src/dashboard/state/client-context-model.js";
 import { RunLaunchHost } from "../../../../src/dashboard/surfaces/run-start/run-launch.js";
+import * as transitions from "../../../../src/dashboard/surfaces/run-start/run-dialog-transition.js";
+import { dialogControls } from "../../../support/helpers/dashboard/run-start-dialog-controls.js";
 import * as requests from "../../../../src/dashboard/surfaces/run-start/run-start-request-model.js";
 import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
@@ -36,19 +38,24 @@ let routing: Routing;
 const root = () => createRoot(document.body.appendChild(document.createElement("div")));
 let mounted: ReturnType<typeof root>;
 
-function Host(props: Routing) {
+const ordinaryCatalog = buildWorkflowCatalog(h.WORKFLOWS, servedFixtureSources(h.WORKFLOWS));
+type Display = { ordinary: boolean; closing: boolean };
+
+function Host(props: Routing & Display) {
   const binding = useDashboardCommandBinding();
   assert.ok(binding);
-  controller = useWorkspaceLaunch(props, binding.authority.epoch, workflow.workflowId, vi.fn()).controller;
-  return createElement(RunLaunchHost, { controller, catalog, actorId: binding.scope.actorId, panelWorkflowId: workflow.workflowId });
+  const panelWorkflowId = props.ordinary ? h.WORKFLOW_ID : workflow.workflowId;
+  controller = useWorkspaceLaunch(props, binding.authority.epoch, panelWorkflowId, vi.fn()).controller;
+  return createElement(RunLaunchHost, { controller: props.closing ? { ...controller, open: false } : controller,
+    catalog: props.ordinary ? ordinaryCatalog : catalog, actorId: binding.scope.actorId, panelWorkflowId });
 }
 
-function Workspace() {
+function Workspace(display: Display) {
   routing = useDashboardRouting({ profile: undefined });
-  return createElement(ViewNavigationProvider, { route: routing.route, setRoute: routing.setRoute, children: createElement(Host, routing) });
+  return createElement(ViewNavigationProvider, { route: routing.route, setRoute: routing.setRoute, children: createElement(Host, { ...routing, ...display }) });
 }
 
-function launchFixture() {
+function launchFixture(ordinary = false) {
   mounted = root();
   const preview = vi.spyOn(requests, "useRunStartInputPreview");
   const read = vi.fn<DashboardClient["rerunValues"]>().mockResolvedValue({ state: "available", snapshot: restored });
@@ -58,17 +65,32 @@ function launchFixture() {
   const client = h.stubClient({ rerunValues: read, readPreflight: checks, rerunPreflight: unexpected, submitStartPlan: unexpected,
     executeCommand: unexpected, previewRerunWarnings: unexpected, workbookCatalog: books, workbookList: books,
     workbookCompatibility: async () => projectWorkbookCompatibility([{ ...workflow, id: workflow.workflowId }], []), workbookTypes: books, workbookOpen: unexpected });
+  const blocked = Promise.withResolvers<void>();
+  const suspended = vi.fn((): never => { throw blocked.promise; });
+  function draw(actorId: string, rollover: boolean, pending?: "close" | "scope") {
+    const workspace = createElement(Workspace, { ordinary, closing: pending === "close" });
+    mounted.render(createElement(ToastProvider, null, createElement(DashboardClientProvider, { client,
+      children: createElement(FixtureCommandBinding, { actorId, requestKey: pending === "scope" ? 1 : 0,
+        ...(rollover ? { nowIso: "2026-08-05T17:05:00.000Z" } : {}),
+        children: createElement(Suspense, { fallback: "Launch hidden" }, workspace, pending ? createElement(suspended) : null) }) })));
+  }
   async function render(actorId = h.ACTOR_ID, rollover = false) {
-    await act(async () => mounted.render(createElement(ToastProvider, null, createElement(DashboardClientProvider, { client,
-      children: createElement(FixtureCommandBinding, { actorId, ...(rollover ? { nowIso: "2026-08-05T17:05:00.000Z" } : {}),
-        children: createElement(Workspace) }) }))));
+    await act(async () => draw(actorId, rollover));
     await settleAll();
+  }
+  async function suspend(pending: "close" | "scope") {
+    const calls = preview.mock.calls.length;
+    await act(async () => startTransition(() => draw(h.ACTOR_ID, false, pending)));
+    assert.ok(suspended.mock.calls.length > 0);
+    assert.ok(preview.mock.calls.length > calls);
+    assert.doesNotMatch(document.body.textContent ?? "", /Launch hidden/u);
+    assert.ok(document.querySelector(".launch-dialog"));
   }
   async function launch(text?: string, oneClick = false) {
     await act(async () => controller.openRerun({ ...source }, text, oneClick));
     await settleAll();
   }
-  return { preview, read, unexpected, checks, books, render, launch };
+  return { preview, read, unexpected, checks, books, render, launch, suspend, dialog: dialogControls(async () => render()) };
 }
 
 afterEach(async () => {
@@ -148,5 +170,50 @@ it("clears restored identity, date facts and workbook picks before the first exp
   }
   assert.ok(view.preview.mock.results.every(result => result.type === "return" && result.value.submissions.length === 0));
   assert.equal(view.read.mock.calls.length, 1);
+  assert.equal(view.unexpected.mock.calls.length, 0);
+});
+
+it.each(["close", "scope"] as const)("edits the restored rerun while a speculative %s is suspended", async pending => {
+  const view = launchFixture();
+  await view.render();
+  await view.launch();
+  await act(async () => routing.setRoute(current => ({ ...current, view: { ...current.view, launchStage: "Start" } })));
+  const before = view.preview.mock.calls.at(-1)?.[0];
+  assert.ok(before);
+  assert.deepEqual(before.snapshot, restored);
+  assert.equal(before.draft.priority, "interactive");
+  assert.equal(before.draft.text, "10000001");
+  assert.equal(before.typedValues.effectiveDate, "2026-08-03");
+  assert.ok(before.draft.stepSelection?.keys.length);
+  assert.deepEqual(before.draft.referenceSelections, { roster: { libraryId: "people", sheetIds: ["a"] } });
+  assert.deepEqual(before.draft.checkPicks, { extra: { sheetIds: ["b"] } });
+  await view.suspend(pending);
+  assert.equal(view.preview.mock.calls.at(-1)?.[0].draft.text, "");
+  assert.match(view.dialog.text(), /08\/03\/2026/u);
+  await view.dialog.choosePriority("bulk");
+  await view.render();
+  const after = view.preview.mock.calls.at(-1)?.[0];
+  assert.deepEqual(after?.snapshot, restored);
+  assert.deepEqual(after?.typedValues, before.typedValues);
+  assert.deepEqual(after?.draft, { ...before.draft, priority: "bulk" });
+  assert.match(view.dialog.text(), /08\/03\/2026/u);
+  assert.equal(view.read.mock.calls.length, 1);
+  assert.equal(view.unexpected.mock.calls.length, 0);
+});
+
+it("advances ordinary Input once on Enter while a speculative close is suspended", async () => {
+  const view = launchFixture(true);
+  const transition = vi.spyOn(transitions, "runDialogTransition");
+  await view.render();
+  await act(async () => controller.openStart());
+  await view.dialog.type(h.TYPED);
+  await view.suspend("close");
+  assert.equal(view.dialog.stage(), "Input");
+  assert.equal(view.dialog.disabled("Next"), false);
+  assert.equal(await view.dialog.enter(), true);
+  assert.equal(view.dialog.stage(), "Start");
+  await view.render();
+  assert.equal(view.dialog.stage(), "Start");
+  assert.deepEqual(transition.mock.calls.flatMap(([, event]) => event.type === "continue" || event.type === "start" ? [event.type] : []), ["continue"]);
   assert.equal(view.unexpected.mock.calls.length, 0);
 });
