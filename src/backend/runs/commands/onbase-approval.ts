@@ -45,7 +45,10 @@ function recordedImports(repositories: AuthorityRepositories) {
   }
 }
 
-function assertRecordedClaims(repositories: AuthorityRepositories, sha256: string, selected: Claims) {
+function assertPageOwners(repositories: AuthorityRepositories, sha256: string, selected: Claims) {
+  for (const owners of selected.values()) {
+    if (owners.size !== 1) throw new OcrReviewRefusedError();
+  }
   const intents = recordedImports(repositories);
   for (const intent of intents) {
     if (intent.status === "retryable") continue;
@@ -118,7 +121,7 @@ export function assertOnbaseApproval(repositories: AuthorityRepositories, host: 
   const claims = approvalClaims(host, revision, snapshot);
   if (claims === undefined || host.envelope.dryRun) return;
   const { document, selected } = claims;
-  assertRecordedClaims(repositories, document.sha256, selected);
+  assertPageOwners(repositories, document.sha256, selected);
   for (const workflow of ONBASE_IMPORT_HOSTS) {
     for (const prior of repositories.runs.listByItem({ workflow, itemId: deriveItemId(workflow, document.sha256) })) {
       if (prior.envelope.runId !== host.envelope.runId && !prior.envelope.dryRun) assertPriorClaims(repositories, prior, selected);

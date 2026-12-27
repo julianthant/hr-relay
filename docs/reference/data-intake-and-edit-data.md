@@ -243,6 +243,10 @@ or when Emergency Contact filed the page. Previews and proven absence leave no f
 #### Approved Emergency Contact consumption
 
 The Emergency Contact PDF operation awaits OCR release before reading or acquiring contacts.
+When the run will file pages in OnBase, approval refuses selected records that assign the same
+source page to different employees. Records for the same employee and page share one filing.
+This check covers selected records only. [Review the entire page](../guides/workflow-authoring.md#15--example-approve-a-pdf-save-and-file)
+before release.
 The local `ocr.approved-snapshot` capability authenticates the current run, attempt, claim and
 registered task, its exact native OCR child, and the reference returned by that child's terminal
 result. Member reads additionally authenticate native membership and exact canonical record/EID

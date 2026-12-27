@@ -28,6 +28,27 @@ function assertHeld(f: Pick<Fixture, "database" | "canonical">, command: ReturnT
   assert.equal(runs.get(runId)?.lifecycle.state, "parked-gate");
 }
 
+it("holds Emergency Contact filing when an operator adds a different employee to the same selected page", async () => {
+  const f = await fixture(false, false, "emergency-contact");
+  const added = addedClaim(f, f, 1);
+  const first = f.review.records[0];
+  assert.ok(first?.assertedEid);
+  assert.notEqual(added.assertedEid, first.assertedEid);
+  const { kernel } = f.canonical;
+  assert.equal(kernel.execute(f.command("correct-ocr-record", 4)).state, "applied");
+  const correction = f.command("correct-ocr-record", 5);
+  assert.equal(kernel.execute({ ...correction, payload: { ...correction.payload, ...added } }).state, "applied");
+  const selected = [first.recordId, added.recordId];
+  assertHeld(f, f.approval(selected));
+  assert.deepEqual(f.children().map(child => child.envelope.workflow), ["ocr"]);
+  for (const system of ["ucpath", "onbase"]) assert.deepEqual(f.database.authority.writeIntents.listBySystem(system, "recorded"), []);
+  assert.equal(f.filing.imports(), 0);
+
+  const sameOwner = f.command("correct-ocr-record", 6);
+  assert.equal(kernel.execute({ ...sameOwner, payload: { ...sameOwner.payload, recordId: added.recordId } }).state, "applied");
+  assert.equal(kernel.execute(f.approval(selected)).state, "applied");
+});
+
 it("holds a single selected claimant until the competing extracted record is discarded", async () => {
   const f = await fixture();
   const added = addedClaim(f, f, 1);
