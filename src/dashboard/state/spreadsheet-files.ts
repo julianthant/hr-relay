@@ -11,10 +11,11 @@ async function requestList(library: SpreadsheetLibrary, passive: boolean) {
   library.readReady = false;
   publishLibrary(library, { loading: !library.listed, refreshing: true, error: '' });
   try {
+    const revisions = Array.from(drafts.values(), draft => draft.opened);
     const records = await libraryRead(group, signal => client.workbookList(signal));
     if (request !== library.listing) return;
     const summaries = new Map(records.map(record => [record.libraryId, record]));
-    for (const { opened } of drafts.values()) {
+    for (const opened of revisions) {
       if (!opened) continue;
       const record = summaries.get(opened.libraryId);
       if (record?.createdAt === opened.createdAt && record.version === opened.version && record.savedAt === opened.savedAt) library.staleMappings.delete(opened);

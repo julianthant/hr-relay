@@ -105,7 +105,7 @@ it('offers column setup only with installed access and keeps the selected previe
   wiring.draft = { document: original, opened: { workbook: original } };
   let dirty = false;
   const settling = Promise.withResolvers<{ state: 'confirmed' }>();
-  wiring.adapter.draft = vi.fn(() => ({ phase: dirty ? 'edited' : 'saved', dirty, document: stored }));
+  wiring.adapter.draft = vi.fn(() => ({ phase: dirty ? 'edited' : 'saved', dirty, document: stored, opened: { workbook: original } }));
   wiring.adapter.change = vi.fn((_id: string, next: EditableWorkbook) => {
     stored = next;
     dirty = true;

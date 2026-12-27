@@ -493,6 +493,7 @@ it('keeps confirmed v2 editable when a delayed revisit lists v1 and saves exactl
   await h.flush();
   h.refresh.pauseSave = true;
   await clearColumn();
+  await h.relay.waitFor(() => h.writes.length || undefined, 'first mapping dispatched');
   assert.deepEqual(h.writes, ['POST ' + h.path + '/save']);
   const second = draft()?.document;
   await h.render({});
@@ -562,6 +563,7 @@ it.each([['edit', 'removed'], ['copy', 'removed'], ['edit', 'failed'], ['copy', 
     await h.flush();
     h.refresh.pauseSave = true;
     await clearColumn();
+    await h.relay.waitFor(() => h.writes.length || undefined, 'other mapping dispatched');
     const expected = h.adapter().draft(a)?.document;
     assert.deepEqual(h.writes, ['POST ' + path + '/save']);
     await h.render(h.view);
@@ -578,6 +580,12 @@ it.each([['edit', 'removed'], ['copy', 'removed'], ['edit', 'failed'], ['copy', 
     assert.equal(h.adapter().snapshot().catalogReadFailed, loss === 'failed');
     assert.ok(!document.body.textContent?.includes('Use for all 2 worksheets'));
     noMappingToast();
-    await h.verify(['POST ' + path + '/save'], [h.path, path, path], loss === 'failed' ? ['network-failed'] : []);
     h.check(2, 2);
+    h.refresh.remove = '';
+    h.refresh.fail = false;
+    await act(async () => { await h.adapter().refreshCatalog(); });
+    assert.ok(document.body.textContent?.includes('Use for all 2 worksheets'));
+    noMappingToast();
+    await h.verify(['POST ' + path + '/save'], [h.path, path, path], loss === 'failed' ? ['network-failed'] : []);
+    h.check(2, 3);
   }, 180_000);

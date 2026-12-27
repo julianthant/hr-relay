@@ -27,10 +27,11 @@ export function useSheetToasts() {
 }
 
 type SetOpenId = Dispatch<SetStateAction<string | null>>;
+const visibleEntry = (entry: Wiring['catalog'][number]) => entry.state.origin.kind !== 'unavailable' && !entry.state.removed;
 
 export function useSheetCatalog({ adapter, catalog, compatibility, mappingFieldIds, catalogLoading, catalogError }: Wiring) {
   const shownTags = useShownTags(adapter);
-  const sheets = useMemo(() => catalog.filter(entry => entry.state.origin.kind !== 'unavailable' && !entry.state.removed)
+  const sheets = useMemo(() => catalog.filter(visibleEntry)
     .map(sheetOf).map(sheet => ({ ...sheet, tags: shownTags.get(sheet.id) ?? sheet.tags })), [catalog, shownTags]);
   const fields = useMemo(() => fieldsOf(compatibility?.workflows.flatMap(workflow => workflow.requiredWorkbookFields) ?? []), [compatibility]);
   const retainedFields = useMemo(() => fieldsOf(mappingFieldIds ?? []), [mappingFieldIds]);
@@ -158,16 +159,25 @@ function mappingUnavailable({ catalogReadFailed, catalogLoading, catalogRefreshi
 }
 
 const CHANGED_ELSEWHERE = 'Changed elsewhere, reopen this spreadsheet';
-
 export function useOpenSheetActions(adapter: Adapter, openId: string | null, { setOpenId, access: { canEdit } }: SheetNavigation, toasts: SheetToasts) {
   const { added, failed } = toasts;
   const { back, resetBack, discardOnBack } = useBackNavigation(adapter, openId, setOpenId, toasts);
+  const available = () => {
+    const state = adapter.snapshot();
+    return canEdit() && !state.catalogReadFailed && state.catalog.some(entry => entry.libraryId === openId && visibleEntry(entry));
+  };
   const onMap = (worksheet: string, patch: Record<string, string | null> | null) => {
     if (!canEdit() || !openId) return;
-    if (patch !== null && mappingUnavailable(adapter.snapshot())) return;
+    const eligible = () => {
+      const draft = adapter.draft(openId);
+      if (draft?.phase === 'unconfirmed') return canEdit();
+      if (!available()) return false;
+      if (patch !== null) return !mappingUnavailable(adapter.snapshot());
+      return Boolean(draft?.opened?.workbook.sheets.some(sheet => sheet.id === worksheet && !sheet.columnBindings));
+    };
     resetBack();
-    void editMapping(adapter, openId, { worksheet, patch, canEdit }).then(({ result, latest }) => {
-      if (!result || result.state === 'confirmed' || !latest) return;
+    void editMapping(adapter, openId, { worksheet, patch, canEdit: eligible }).then(({ result, latest }) => {
+      if (!result || result.state === 'confirmed' || !latest || !available()) return;
       const held = adapter.draft(openId);
       if (held?.phase === 'unconfirmed' || (held?.phase === 'edited' && held.refused)) return;
       failed(refusalSentence(result.reason, { conflict: CHANGED_ELSEWHERE, failure: 'Could not save the columns, try again' }));
@@ -175,7 +185,8 @@ export function useOpenSheetActions(adapter: Adapter, openId: string | null, { s
   };
   const onCopy = (worksheet: string) => {
     if (!canEdit() || !openId) return;
-    void copyMapping(adapter, openId, worksheet, canEdit).then(result => {
+    void copyMapping(adapter, openId, worksheet, available).then(result => {
+      if (!available()) return;
       if (result.state === 'confirmed') added('Columns copied');
       else if (adapter.draft(openId)?.phase !== 'unconfirmed') failed(refusalSentence(result.message, { conflict: CHANGED_ELSEWHERE, failure: 'Columns not copied, reopen this spreadsheet' }));
     });
@@ -184,8 +195,6 @@ export function useOpenSheetActions(adapter: Adapter, openId: string | null, { s
 }
 
 export function mappingSetup(wiring: Wiring, onRepair: (worksheet: string) => void) {
-  return {
-    repair: { onRepair, missing: new Set(wiring.draft?.opened?.workbook.sheets.filter(sheet => !sheet.columnBindings).map(sheet => sheet.id)) },
-    mappingUnavailable: mappingUnavailable(wiring),
-  };
+  const missing = new Set(wiring.draft?.opened?.workbook.sheets.filter(sheet => !sheet.columnBindings).map(sheet => sheet.id));
+  return { repair: { onRepair, missing }, mappingUnavailable: mappingUnavailable(wiring) };
 }
