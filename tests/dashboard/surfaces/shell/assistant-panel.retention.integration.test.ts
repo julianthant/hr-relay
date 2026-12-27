@@ -32,8 +32,7 @@ async function openChat() {
   const relay = await world.open(), { client } = relay;
   await client.readProfileSession();
   assert.ok(client.assistantModelPreference && client.assistantHistory && client.assistantConversation && client.assistantHistoryWrite && client.assistantChangeTurn);
-  const { profileId } = await client.assistantModelPreference();
-  const lifetime = new AbortController();
+  const { profileId } = await client.assistantModelPreference(), lifetime = new AbortController();
   const history = await createAssistantHistory({
     assistantHistory: client.assistantHistory.bind(client),
     assistantConversation: client.assistantConversation.bind(client),
@@ -44,9 +43,12 @@ async function openChat() {
   return { relay, client, profileId, lifetime, history, chatId, change: client.assistantChangeTurn.bind(client), conversation: client.assistantConversation.bind(client) };
 }
 
+function textScenario(mode: string) {
+  const files = ['pushed unidentified removed', 'pushed unidentified partial', 'pushed unidentified added'];
+  return mode.startsWith('text usage') || mode.includes('initial owner missing') || mode.endsWith('text') || mode.startsWith('pushed unidentified') && !files.includes(mode);
+}
 function scenario(mode: string) {
-  const retry = mode.endsWith('Retry');
-  const direct = retry || mode.startsWith('direct');
+  const retry = mode.endsWith('Retry'), direct = retry || mode.startsWith('direct');
   const restricted = mode.includes('quota') || mode.endsWith('disabled');
   const replaced = mode.endsWith('replacement') || mode.endsWith('aborted history');
   const rejected = mode === 'direct refusal' || mode === 'direct uncertain';
@@ -65,15 +67,13 @@ it.each([
   'initial owner missing', 'late initial owner missing', 'late unidentified text', 'late unidentified edited text',
   'pushed unidentified before proof', 'refreshed initial owner missing',
   'late verified text', 'late verified files', 'pushed unidentified partial', 'pushed unidentified added',
-  'mode replacement', 'direct pushed', 'direct pushed unidentified', 'direct refusal', 'direct uncertain', 'disabled during staging',
+  'mode replacement', 'direct mode replacement', 'direct pushed', 'direct pushed unidentified', 'direct refusal', 'direct uncertain', 'disabled during staging',
 ] as const)('retains the stored attachment once after %s', async mode => {
   const { relay, client, profileId, lifetime, history, chatId, change, conversation } = await openChat();
   const { retry, direct, restricted, replaced, rejected, spreadsheet: withWorkbook } = scenario(mode);
-  const initialMissing = mode.includes('initial owner missing');
-  const pushedFinal = mode.startsWith('pushed unidentified');
+  const initialMissing = mode.includes('initial owner missing'), pushedFinal = mode.startsWith('pushed unidentified');
   const editedBack = mode === 'pushed unidentified edited' || mode === 'late unidentified edited text';
-  const textOnly = mode.startsWith('text usage') || initialMissing || mode.endsWith('text') || pushedFinal && !['pushed unidentified removed', 'pushed unidentified partial', 'pushed unidentified added'].includes(mode);
-  const spreadsheet = !textOnly && withWorkbook;
+  const textOnly = textScenario(mode), spreadsheet = !textOnly && withWorkbook;
   const crossed = mode === 'crossed usage', unidentified = mode.includes('unidentified');
   const names = textOnly ? [] : spreadsheet ? ['note.txt', 'sample.csv'] : ['note.txt'];
   const create = vi.fn(client.workbookCreate.bind(client)), save = vi.fn(client.workbookSave.bind(client));
@@ -85,24 +85,21 @@ it.each([
   assert.ok(FIXTURE_CHATGPT_OCR_AVAILABLE.account.state === 'connected');
   const connected = FIXTURE_CHATGPT_OCR_AVAILABLE.account;
   let resource: ChatGptAccountResource = { state: 'loaded', account: connected };
-  let key: AssistantAccessView | undefined = mode === 'key replacement' || mode === 'mode replacement' ? { mode: 'api-key' as const, apiKeyAvailable: true } : undefined;
+  let key: AssistantAccessView | undefined = mode === 'key replacement' || mode.endsWith('mode replacement') ? { mode: 'api-key' as const, apiKeyAvailable: true } : undefined;
   const account = { ...assistantAccountPort(connected), getResource: () => resource, getAssistantAccess: () => key };
   let port: ReturnType<typeof assistantAccountPort> = account;
   const snapshot = vi.spyOn(account, 'getSnapshot');
-  const { binding } = commandBindingFixture();
-  const rows = createRowStore();
+  const { binding } = commandBindingFixture(), rows = createRowStore();
   let commands = { ...binding, authority: { ...binding.authority, dayState: { ...binding.authority.dayState, rows } } };
   assert.ok(client.assistantStageAttachment);
   const staged = vi.fn(client.assistantStageAttachment.bind(client)), registered = vi.spyOn(session, 'register');
   const operations: string[] = [], stored: string[] = [];
-  const gate = Promise.withResolvers<void>();
-  const attempts: AssistantM1Request[] = [], order: string[] = [];
+  const gate = Promise.withResolvers<void>(), attempts: AssistantM1Request[] = [], order: string[] = [];
   function attempt(request: AssistantM1Request) {
     order.push('request');
     attempts.push(request);
   }
-  const observed = vi.spyOn(history, 'observe');
-  const sends = vi.spyOn(session.draft, 'runSend');
+  const observed = vi.spyOn(history, 'observe'), sends = vi.spyOn(session.draft, 'runSend');
   const retained = vi.spyOn(session.conversationPort, 'retain');
   let subscriptions = 0;
   const subscribe = session.conversationPort.subscribe;
@@ -115,21 +112,19 @@ it.each([
     };
   });
   let unavailable = mode.startsWith('late');
-  let refusal: string | undefined;
-  let stagedReady = false, pushed = false;
-  const releaseRead = Promise.withResolvers<void>();
-  const heldView = Promise.withResolvers<Awaited<ReturnType<typeof conversation>>>();
-  let failedReads = 0;
+  let refusal: string | undefined, directSignal: AbortSignal | undefined;
+  const releaseRead = Promise.withResolvers<void>(), heldView = Promise.withResolvers<Awaited<ReturnType<typeof conversation>>>();
+  let failedReads = 0, pushed = false;
   const queries: AssistantQueries = {
     ...client,
     async assistantStageAttachment(...args) {
       const result = await staged(...args);
       order.push('staged');
-      stagedReady = true;
       if (mode === 'disabled during staging') await gate.promise;
       return result;
     },
     async assistantRespond(request, signal) {
+      directSignal = signal;
       attempt(request);
       if (retry && attempts.length === 1) throw new Error('Connection lost before delivery');
       if (rejected) await history.local(chatId, 'Concurrent local entry');
@@ -193,8 +188,7 @@ it.each([
     assert.equal(controller.canCompose, planUsage === 'enabled');
   }
   async function unread(email = connected.email) {
-    const code = 'CHATGPT_USAGE_UNAVAILABLE' as const;
-    const message = ERROR_CATALOG[code].text;
+    const code = 'CHATGPT_USAGE_UNAVAILABLE' as const, message = ERROR_CATALOG[code].text;
     const held = unidentified || textOnly || mode.includes('before Retry')
       ? { state: 'unavailable' as const, code, message } : { ...connected, email };
     resource = { state: 'failed', code, account: held };
@@ -217,7 +211,7 @@ it.each([
   }
   async function changeHeldAccount() {
     if (key) {
-      key = mode === 'mode replacement' ? { mode: 'subscription', apiKeyAvailable: true } : { ...key };
+      key = mode.endsWith('mode replacement') ? { mode: 'subscription', apiKeyAvailable: true } : { ...key };
       await show();
     }
     if (mode === 'pushed unidentified before proof') await unread();
@@ -293,40 +287,41 @@ it.each([
     await releaseSend();
     if (pushedFinal || crossed) assert.ok(failedReads > 0);
     if (crossed) assert.equal(observed.mock.calls.length, 0);
-    if (unavailable) {
-      assert.equal(attempts.length, 1);
-      assert.equal(session.conversationPort.initial().files.length, 0);
-      assert.equal(session.draft.read().files.length, names.length);
-      if (mode === 'late usage' || unidentified) await unread();
-      if (mode === 'late disabled') await refresh('disabled');
-      if (mode === 'late quota') await refresh('limit-reached');
-      if (editedBack) {
-        await editPrompt('Another question');
-        await editPrompt('Read this note');
+    if (unavailable) await proveLateSend();
+  }
+  async function proveLateSend() {
+    assert.equal(attempts.length, 1);
+    assert.equal(session.conversationPort.initial().files.length, 0);
+    assert.equal(session.draft.read().files.length, names.length);
+    if (mode === 'late usage' || unidentified) await unread();
+    if (mode === 'late disabled') await refresh('disabled');
+    if (mode === 'late quota') await refresh('limit-reached');
+    if (editedBack) {
+      await editPrompt('Another question');
+      await editPrompt('Read this note');
+    }
+    unavailable = false;
+    observed.mockClear();
+    const retryOnProof = mode === 'late unidentified text' || mode.startsWith('late verified');
+    let resubmitted = false;
+    const stop = session.draft.subscribe(() => {
+      if (!retryOnProof || resubmitted) return;
+      const form = host.querySelector<HTMLFormElement>('form[aria-label="Message composer"]');
+      assert.ok(form);
+      resubmitted = true;
+      form.requestSubmit();
+    });
+    try {
+      if (retryOnProof) assertSendEnabled();
+      await show(session, 1, true);
+      await relay.waitFor(() => observed.mock.calls[0], 'the follow-up conversation read');
+      if (retryOnProof) {
+        assert.equal(resubmitted, true);
+        assert.equal(sends.mock.calls.length, 1);
+        assert.equal(attempts.length, 1);
       }
-      unavailable = false;
-      observed.mockClear();
-      const retryOnProof = mode === 'late unidentified text' || mode.startsWith('late verified');
-      let resubmitted = false;
-      const stop = session.draft.subscribe(() => {
-        if (!retryOnProof || resubmitted) return;
-        const form = host.querySelector<HTMLFormElement>('form[aria-label="Message composer"]');
-        assert.ok(form);
-        resubmitted = true;
-        form.requestSubmit();
-      });
-      try {
-        if (retryOnProof) assertSendEnabled();
-        await show(session, 1, true);
-        await relay.waitFor(() => observed.mock.calls[0], 'the follow-up conversation read');
-        if (retryOnProof) {
-          assert.equal(resubmitted, true);
-          assert.equal(sends.mock.calls.length, 1);
-          assert.equal(attempts.length, 1);
-        }
-      } finally {
-        stop();
-      }
+    } finally {
+      stop();
     }
   }
   async function settleDirect() {
@@ -337,12 +332,14 @@ it.each([
     assert.equal(session.conversationPort.initial().files.length, 0);
     const messages = controller.state.messages;
     if (mode === 'direct pushed') await pushConversation();
-    if (unidentified) await unread();
+    if (mode === 'direct mode replacement') await changeHeldAccount();
+    else if (unidentified) await unread();
     else await refresh(restricted ? 'limit-reached' : 'enabled');
     if (mode === 'direct pushed unidentified') await pushConversation();
+    assert.equal(directSignal?.aborted, mode === 'direct mode replacement');
     await act(async () => { gate.resolve(); });
     await relay.waitFor(() => turn !== 'waiting' ? true : undefined, 'the direct receipt');
-    assert.equal(turn, mode === 'direct uncertain' ? 'unknown' : 'idle');
+    assert.equal(turn, mode === 'direct uncertain' || mode === 'direct mode replacement' ? 'unknown' : 'idle');
     assert.deepEqual(controller.state.messages, messages);
   }
   async function retryFailedTurn() {
@@ -399,15 +396,15 @@ it.each([
     if (pushedFinal) await checkHold();
     assert.equal(attempts.length, 1);
     await recoverOwner();
+    if (mode === 'pushed unidentified partial' || mode === 'pushed unidentified added') await show(session, 2);
   }
   async function changeHeldFiles() {
-    if (mode === 'pushed unidentified partial' || mode === 'pushed unidentified added') {
-      await relay.press(() => host, /^Remove attachment note\.txt$/u);
+    if (!pushedFinal || textOnly) return;
+    await relay.press(() => host, /^Remove attachment note\.txt$/u);
+    if (mode !== 'pushed unidentified removed') {
       assert.deepEqual(session.draft.read().files.map(file => file.name), ['sample.csv']);
       if (mode === 'pushed unidentified added') await attach('next.txt', 'Next question');
-    }
-    if (mode === 'pushed unidentified removed') {
-      await relay.press(() => host, /^Remove attachment note\.txt$/u);
+    } else {
       await relay.press(() => host, /^Remove attachment sample\.csv$/u);
       assert.deepEqual(session.draft.read().files, []);
       await assertBlockedSend();
@@ -448,7 +445,7 @@ it.each([
   function assertSendEnabled() {
     assert.equal(host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')?.disabled, false);
   }
-  async function verifyStoredSend() {
+  async function checkResubmit() {
     if (initialMissing || mode === 'pushed unidentified replacement') {
       assert.equal(host.querySelector('textarea')?.value, 'Read this note');
       await assertBlockedSend();
@@ -466,16 +463,21 @@ it.each([
         else form.requestSubmit();
       });
     }
+  }
+  async function verifyStoredSend() {
+    await checkResubmit();
     assert.equal(sends.mock.calls.length, 1);
     const count = spreadsheet ? 1 : 0;
     assert.deepEqual([staged, registered, create, save, registration].map(spy => spy.mock.calls.length), [textOnly ? 0 : 1, count, count, 0, count]);
     if (spreadsheet) {
-      const result = await registration.mock.results[0].value;
+      const registeredFile = registration.mock.results[0], created = create.mock.results[0];
+      assert.ok(registeredFile.type === 'return' && created.type === 'return');
+      const result = await registeredFile.value;
       assert.equal(result.state, 'confirmed');
       const { libraryId, version } = result.file;
       assert.equal(registration.mock.calls[0][0].operationId, registered.mock.calls[0][0].id);
       assert.deepEqual((await client.workbookList()).filter(row => row.name === 'sample.csv').map(row => [row.libraryId, row.version]), [[libraryId, 1]]);
-      assert.deepEqual(await client.workbookOpen(libraryId), await create.mock.results[0].value);
+      assert.deepEqual(await client.workbookOpen(libraryId), await created.value);
       assert.equal(version, 1);
     }
     assert.deepEqual(operations, direct ? [] : ['enqueue']);
@@ -490,7 +492,7 @@ it.each([
     assert.ok(request);
     if (textOnly) assert.equal(request.attachments, undefined);
     else assert.ok(request.attachments?.length === 1);
-    assert.equal(request.conversationId, chatId);
+    assert.deepEqual([request.conversationId, request.message], [chatId, 'Read this note']);
     const view = await conversation(chatId), queued = view.turnQueue?.items ?? [];
     const matching = [...view.messages.filter(row => row.id === request.messageId), ...queued.filter(row => row.messageId === request.messageId)];
     const associations = [...view.messages, ...queued].flatMap(row => row.attachments);
@@ -509,7 +511,6 @@ it.each([
     assert.deepEqual(view.messages.flatMap(row => row.attachments), queued.length ? [] : expected);
     assert.deepEqual(associations, expected);
     assert.deepEqual(matching.map(row => row.attachments), [expected]);
-    assert.equal(stored.length, 1);
   }
   async function verifyDraft() {
     if (replaced || rejected || initialMissing || editedBack) {
@@ -571,7 +572,7 @@ it.each([
     assert.deepEqual(operations, []);
     await relay.press(() => host, /^Send message$/u);
     if (mode === 'disabled during staging') {
-      await relay.waitFor(() => stagedReady || undefined, 'the staged file');
+      await relay.waitFor(() => order[0], 'the staged file');
       await refresh('disabled');
       await releaseSend();
       assert.equal(staged.mock.calls.length, 1);

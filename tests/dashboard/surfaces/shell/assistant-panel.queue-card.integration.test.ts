@@ -299,7 +299,7 @@ it.each(['unchanged', 'edited back'])('holds an accepted edit that left the queu
     const connected = FIXTURE_CHATGPT_OCR_AVAILABLE.account;
     assert.ok(connected.state === 'connected');
     let snapshot: ChatGptAccountSnapshot = connected;
-    const code = 'CHATGPT_USAGE_UNAVAILABLE', message = ERROR_CATALOG[code].text;
+    const code = 'CHATGPT_USAGE_UNAVAILABLE' as const, message = ERROR_CATALOG[code].text;
     const port = { ...assistantAccountPort(connected), getSnapshot: () => snapshot,
       getResource: () => snapshot.state === 'unavailable' ? { state: 'failed' as const, code, account: snapshot.account } : { state: 'loaded' as const, account: connected } };
     const conversationPort = { initial: () => ({ id: chatId, title: 'New chat', files: [] }) };
@@ -335,9 +335,11 @@ it.each(['unchanged', 'edited back'])('holds an accepted edit that left the queu
     assert.ok(sent?.operation === 'enqueue');
     snapshot = { state: 'unavailable', code, message, account: { state: 'unavailable', code, message } };
     await show();
+    const sending = sends.mock.results[0];
+    assert.ok(sending?.type === 'return');
     await act(async () => {
       gate.resolve();
-      await sends.mock.results[0].value;
+      await sending.value;
     });
     const button = host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
     assert.ok(button?.form);
