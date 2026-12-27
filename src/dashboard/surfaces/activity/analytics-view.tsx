@@ -47,8 +47,9 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
   const selected = workflow === "all" ? "All workflows" : workflows.find(row => row.id === workflow)?.label;
   const triggerLabel = <Tooltip content={selected} whenCut variant="wrap"><span className="truncate">{selected}</span></Tooltip>;
   const workflowOptions = workflows.map(row => <DropdownMenuRadioItem closeOnClick key={row.id} value={row.id}>{row.label}</DropdownMenuRadioItem>);
+  const chevron = <ChevronDown aria-hidden className="size-3.5" />;
   const workflowMenu = <DropdownMenu>
-    <DropdownMenuTrigger asChild><Button variant="outline" className="ds-menu-trigger max-w-[220px]" iconAfter={<ChevronDown aria-hidden className="size-3.5" />}>
+    <DropdownMenuTrigger asChild><Button variant="outline" className="ds-menu-trigger max-w-[220px]" iconAfter={chevron}>
       {triggerLabel}
     </Button></DropdownMenuTrigger>
     <DropdownMenuContent ref={toolbarFocus?.menu} align="end" className="min-w-[var(--anchor-width)]"><DropdownMenuRadioGroup value={workflow} onValueChange={onWorkflow}>
@@ -145,10 +146,11 @@ function WorkflowRow({ row, isOpen, onToggle, onOpenRuns, openRunsState }: Reado
 function WorkflowTable({ rows, open, toggle, onOpenRuns, openRunsState }: Readonly<{
   rows: readonly AnalyticsWorkflow[]; open: ReadonlySet<string>; toggle: (id: string) => void; onOpenRuns?: OpenRuns; openRunsState: OpenRunsState;
 }>) {
+  const detailsLabel = <span className="sr-only">Details</span>;
   return <Table label="Workflows" on="page" layout="fixed" opens>
     <colgroup><col className="w-9" /><col /><col className="w-[72px]" /><col className="w-[180px]" /><col className="w-[72px]" /><col className="w-[72px]" /><col className="w-[124px]" /></colgroup>
     <THead><TR>
-      <TH className="ds-table-mark"><span className="sr-only">Details</span></TH>
+      <TH className="ds-table-mark">{detailsLabel}</TH>
       <TH>Workflow</TH><TH align="right">Runs</TH><TH>Result</TH><TH align="right">Done</TH><TH align="right">Failed</TH><TH align="right">Typical time</TH>
     </TR></THead>
     <TBody>{rows.map(row => <WorkflowRow key={row.id} row={row} isOpen={open.has(row.id)} onToggle={toggle} onOpenRuns={onOpenRuns} openRunsState={openRunsState} />)}</TBody>
@@ -190,18 +192,19 @@ export function AnalyticsSections({ data, range, workflow, onOpenRuns, openRunsS
   const opens = (metric: "failed" | "outstanding", id?: string) => onOpenRuns && openRunsState !== "held-period" ? () => onOpenRuns(metric, id) : undefined;
   const locked = openRunsState === "unavailable";
   const scope = workflow === "all" ? undefined : workflow;
+  const runsHeader = <dl className="m-0 mb-6 grid grid-cols-5 gap-4">
+    <Figure label="Runs" value={String(total)} />
+    <Figure label="Done" status="verifiedDone" value={String(totals.done)} note={share(totals.done, total)} />
+    <Figure label="Failed" status="failed" value={String(totals.failed)} note={share(totals.failed, total)}
+      onOpen={totals.failed ? opens("failed", scope) : undefined} locked={locked} />
+    <Figure label="Needs attention" status="parked" value={String(totals.attention)} note={share(totals.attention, total)}
+      onOpen={totals.attention ? opens("outstanding", scope) : undefined} locked={locked} />
+    <Figure label="Typical time" value={analyticsClock(typical)} />
+  </dl>;
   return <div className="ds-body-stack">
     <section aria-label="Runs">
       <StackedBars label="Runs per day" days={days} series={series} unit={["run", "runs"]}
-        header={<dl className="m-0 mb-6 grid grid-cols-5 gap-4">
-          <Figure label="Runs" value={String(total)} />
-          <Figure label="Done" status="verifiedDone" value={String(totals.done)} note={share(totals.done, total)} />
-          <Figure label="Failed" status="failed" value={String(totals.failed)} note={share(totals.failed, total)}
-            onOpen={totals.failed ? opens("failed", scope) : undefined} locked={locked} />
-          <Figure label="Needs attention" status="parked" value={String(totals.attention)} note={share(totals.attention, total)}
-            onOpen={totals.attention ? opens("outstanding", scope) : undefined} locked={locked} />
-          <Figure label="Typical time" value={analyticsClock(typical)} />
-        </dl>} />
+        header={runsHeader} />
     </section>
     <BodySection title="Workflows">
       {active.length === 0 ? <p className="m-0 text-body text-ui-secondary">No finished runs in this period</p> :
