@@ -43,6 +43,13 @@ function requests(origin: string, ids: string[]) {
   const writes: string[] = [];
   const diagnostics: ReturnType<typeof DashboardErrorReportSchema.parse>[] = [];
   const reads: { id: string; signal: AbortSignal; reply: PromiseWithResolvers<Response>; served: Promise<Response> }[] = [];
+  function trackReads(route: string, method: string, pathname: string, search: string) {
+    for (const name of ['list', 'catalog', 'compatibility', 'types'] as const) {
+      if (route === 'GET /api/v1/workbooks/' + name) refreshes[name]++;
+    }
+    if (method === 'GET' && pathname.includes('/library-actions/')) statuses.push(route);
+    if (search && ids.some(key => pathname === detail(key))) queries.push(route);
+  }
   const create = () => createDashboardClient({ baseUrl: origin, surface: () => 'settings', fetchImpl: async (url, init) => {
     const { pathname, search } = new URL(url);
     const headers = new Headers(init?.headers);
@@ -62,11 +69,7 @@ function requests(origin: string, ids: string[]) {
       secondAction.resolve(response.clone());
       return response;
     }
-    for (const name of ['list', 'catalog', 'compatibility', 'types'] as const) {
-      if (route === 'GET /api/v1/workbooks/' + name) refreshes[name]++;
-    }
-    if (method === 'GET' && pathname.includes('/library-actions/')) statuses.push(route);
-    if (search && ids.some(key => pathname === detail(key))) queries.push(route);
+    trackReads(route, method, pathname, search);
     const id = ids.find(key => route === 'GET ' + detail(key));
     if (!id) return fetch(url, { ...init, headers });
     assert.ok(init?.signal);
@@ -477,6 +480,15 @@ it.each([
   await unchanged([], latest);
 }, 180_000);
 
+type PinPanel = Awaited<ReturnType<typeof pinAndLeave>>;
+
+async function verifyPins(session: ReturnType<PinPanel['adapter']>, relay: PinPanel['relay'], pins: PinPanel['record'][]) {
+  for (const pin of pins) {
+    assert.equal(session.snapshot().catalog.find(entry => entry.libraryId === pin.libraryId)?.state.pinned, true);
+    assert.deepEqual(await relay.client.workbookLibraryActionStatus(pin.libraryId, pin.action.operationId), { state: 'recorded', record: pin });
+  }
+}
+
 it.each(['held', 'refused'])('keeps the mounted B pin refresh %s across late A settlement', async state => {
   const { reads, secondAction, adapter, a, b, relay, release, record, refreshed, diagnostics, unchanged } = await pinAndLeave();
   await act(async () => reads[1].reply.resolve(await reads[1].served));
@@ -526,10 +538,7 @@ it.each(['held', 'refused'])('keeps the mounted B pin refresh %s across late A s
   assert.deepEqual(reads.map(read => read.id), refused ? [a, b, b, a, b] : [a, b, b, a]);
   assert.deepEqual(diagnostics.map(({ route, code, status, reason }) => [route, code, status, reason]),
     refused ? [['/api/v1/workbooks', 'DASHBOARD_READ_FAILED', 503, 'operation-failed']] : []);
-  for (const pin of [record, second]) {
-    assert.equal(adapter().snapshot().catalog.find(entry => entry.libraryId === pin.libraryId)?.state.pinned, true);
-    assert.deepEqual(await relay.client.workbookLibraryActionStatus(pin.libraryId, pin.action.operationId), { state: 'recorded', record: pin });
-  }
+  await verifyPins(adapter(), relay, [record, second]);
   await unchanged(['POST ' + detail(a) + '/library-actions', 'POST ' + detail(b) + '/library-actions']);
 }, 180_000);
 
