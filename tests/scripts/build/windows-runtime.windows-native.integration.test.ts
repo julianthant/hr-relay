@@ -114,6 +114,8 @@ it("counts packaged warning receipts across the stop request without exposing ch
   expect(backupReceipt(before + after, before.length))
     .toBe("windows-root-unproved process-query timeout startup-replay=present warnings=3 before-ready=1 across-stop=1 after-stop=1");
   const noise = replay + " private text\n" + warning + " private text\n";
+  expect(backupReceipt(noise + "custody:process-query timeout\r\n" + warning + "\r\n", noise.length))
+    .toBe("windows-root-unproved process-query timeout startup-replay=absent warnings=1 before-ready=0 across-stop=0 after-stop=1");
   expect(backupReceipt(noise + "custody:process-query timeout private text\n" + warning, noise.length))
     .toBe("windows-root-unproved startup-replay=absent warnings=1 before-ready=0 across-stop=0 after-stop=1");
   expect(backupReceipt(replay + "\r\n" + warning, 10))
