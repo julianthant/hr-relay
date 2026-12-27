@@ -81,14 +81,17 @@ export function readSession(core: SessionCore, current: () => boolean, settle = 
   });
 }
 
-export function readWaitingSession(core: SessionCore, wait: SessionWait, gate: RetryGate): Promise<void> {
+export function readWaitingSession(core: SessionCore, wait: SessionWait, gate: RetryGate, stop: () => void): Promise<void> {
   const { idle } = gate;
   const current = core.watch(core.generation.current);
-  return core.read().then(value => {
-    if (!current() || !settlesWait(value, wait, idle)) return;
-    if (idle && closureUncertain(value)) gate.idle = false;
+  function settle(value: PublicProfileState) {
+    if (closureUncertain(value)) gate.idle = false;
+    else if (wait.recovering) stop();
     core.settle(value);
+  }
+  return core.read().then(value => {
+    if (current() && settlesWait(value, wait, idle)) settle(value);
   }, (error: unknown) => {
-    if (current() && error instanceof DashboardClientError && error.kind === "schema") core.settle({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" });
+    if (current() && error instanceof DashboardClientError && error.kind === "schema") settle({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" });
   });
 }

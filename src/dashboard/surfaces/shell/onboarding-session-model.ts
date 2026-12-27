@@ -78,7 +78,7 @@ function useStaleSessionReads(core: SessionCore, profileId: RefObject<string | u
   }, [core, profileId]);
 }
 
-export function everySecond(blocked: () => boolean, read: () => Promise<void>, gate?: RetryGate): () => void {
+export function everySecond(blocked: () => boolean, read: (stop: () => void) => Promise<void>, gate?: RetryGate): () => void {
   const origin = systemClock.monotonicMs();
   const start = (delay = 1000) => window.setInterval(delay === 1000 ? tick : align, delay);
   let reading = false, timer: number | undefined = start();
@@ -99,7 +99,7 @@ export function everySecond(blocked: () => boolean, read: () => Promise<void>, g
     if (reading || blocked()) return;
     if (gate) delete gate.resume;
     reading = true;
-    void read().finally(() => {
+    void read(stop).finally(() => {
       reading = false;
       if (gate?.resume !== resume) return;
       if (!gate.idle) resume();
@@ -115,7 +115,7 @@ export function everySecond(blocked: () => boolean, read: () => Promise<void>, g
     tick();
   }
   function stop() {
-    if (gate) delete gate.resume;
+    if (gate?.resume === resume) delete gate.resume;
     window.clearInterval(timer);
     document.removeEventListener("visibilitychange", resume);
   }
@@ -137,7 +137,7 @@ function useSessionPoll(core: SessionCore, { onboarding, wait }: ReturnType<type
     }));
     if (!awaitingSession) return;
     const retry = gate.current;
-    return everySecond(blocked, () => readWaitingSession(core, { loggingOut, pendingLogout, recovering }, retry), retry);
+    return everySecond(blocked, stop => readWaitingSession(core, { loggingOut, pendingLogout, recovering }, retry, stop), retry);
   }, [core, onboarding, awaitingSession, loggingOut, pendingLogout, recovering]);
 }
 
