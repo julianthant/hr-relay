@@ -36,7 +36,7 @@ export function checkTraceCleanup() {
       trace[Symbol.dispose]();
       assert.equal(profileProcessQuery.spawnSync, later);
     } finally {
-      profileProcessQuery.spawnSync = original;
+      if (profileProcessQuery.spawnSync === later) profileProcessQuery.spawnSync = original;
     }
   });
   const trace = traceBackup("move-child");
