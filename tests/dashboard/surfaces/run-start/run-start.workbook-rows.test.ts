@@ -97,12 +97,15 @@ it.each(["late catalog", "sidebar workflow", "restored route"])("shows and previ
   if (path !== "restored route") await act(async () => openOnboarding());
   await h.settle(); await chooseCurrent();
   assert.equal(document.querySelector<HTMLInputElement>('input[value="new-hire"]')?.checked, true, `New hire is selected on the ${path} without a click`);
-  await mode("new-hire");
   const press = async (name: string) => {
     const button = h.buttons().find(button => h.buttonName(button) === name); assert.ok(button, name);
     await act(async () => button.click());
   };
   await press("Next"); for (let wait = 0; wait < 6; wait += 1) await h.settle();
+  const preview = [...document.querySelectorAll<HTMLInputElement>('[role="switch"]')].find(node => node.closest("label")?.textContent === "Dry run");
+  assert.ok(preview?.checked && preview.disabled, `Dry run is selected and locked on the ${path}`);
+  assert.match(document.body.textContent ?? "", /Stops before saving a new I-9 profile or submitting an existing person’s hire/u);
+  assert.equal(h.buttons().some(button => h.buttonName(button) === "Start live run"), false);
   await press("Start dry run");
   assert.ok(planned, document.body.textContent ?? "Planner was not called");
   assert.equal(planned.dryRun, true);
@@ -134,6 +137,7 @@ it("uses saved rows only, requires a common explicit mode and preserves duplicat
   await mode("rehire"); await dialog.press("Next");
   assert.equal(dialog.text().includes("Reference spreadsheet"), false, "row-source reference controls are only in Input");
   await dialog.press("Start live run"); assert.ok(planned);
+  assert.equal(planned.dryRun, false);
   assert.deepEqual(planned.submissions, [{ email: "duplicate@example.test", mode: "rehire" }, { email: "duplicate@example.test", mode: "rehire" }]);
   assert.deepEqual(planned.workbookReferences?.map(reference => [reference.entry, reference.libraryId, reference.expectedVersion, reference.selectedRow]), [
     [1, "roster", 1, { sheetId: "first", rowId: "same-row" }], [2, "roster", 1, { sheetId: "first", rowId: "next-row" }],
@@ -205,7 +209,7 @@ it.each(["new-hire", "rehire"])("checks retained %s input before restarting an i
   const dialog = await h.openDialog(h.stubClient({ ...libraryReads, rerunValues: async () => ({ state: "available", snapshot: retained }) }),
     { workflows: [workflow], panelWorkflowId: descriptorId, rerunSource: source });
   await h.settle();
-  await dialog.press("2 Start");
+  await dialog.press("Next"); assert.equal(dialog.stage(), "Start");
   assert.equal(dialog.disabled("Start live run"), mode === "new-hire");
   if (mode === "new-hire") assert.match(dialog.text(), /Cannot verify remote I-9 creation/u);
 });
@@ -225,7 +229,9 @@ it("reruns the original person and mode with both saved worksheets at the curren
   assert.deepEqual([...document.body.querySelectorAll('[role="menuitemcheckbox"]')].map(item =>
     [item.textContent, item.getAttribute("aria-checked"), item.getAttribute("aria-disabled")]), [["Second", "true", "true"], ["First", "true", "true"]]);
   await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-  await dialog.press("2 Start"); await dialog.press("Start live run"); assert.ok(planned);
+  await dialog.press("Next"); assert.equal(dialog.stage(), "Start");
+  await dialog.press("Start live run"); assert.ok(planned);
+  assert.equal(planned.dryRun, false);
   assert.deepEqual(planned.submissions, [{ email: "source@example.test", mode: "rehire" }]);
   assert.deepEqual(planned.workbookReferences, [
     { entry: 1, libraryId: entry.libraryId, sheetId: "first", expectedVersion: 1 },
@@ -248,7 +254,9 @@ it("preselects the historical worksheet and plans the revised content only on co
   }), { workflows: [workflow], panelWorkflowId: descriptor.id, rerunSource: source });
   await h.settle();
   assert.equal(plans.length, 0);
-  await dialog.press("2 Start"); await dialog.press("Start live run");
+  await dialog.press("Next"); assert.equal(dialog.stage(), "Start");
+  await dialog.press("Start live run");
+  assert.equal(plans[0]?.dryRun, false);
   assert.deepEqual(plans[0]?.workbookReferences, [{ entry: 1, libraryId: entry.libraryId, sheetId: "first", expectedVersion: 2 }]);
 });
 
@@ -323,7 +331,7 @@ it("lists a row without a lookup key as skipped and runs the rest", async () => 
 it("launches OnBase employee submissions from the selected worksheet with exact row identities", async () => {
   const lookup = DESCRIPTORS.find(flow => flow.id === "onbase-lookup");
   assert.ok(lookup?.surfaces.inputRun);
-  const lookupWorkflow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: lookup.id, label: lookup.label, version: lookup.version,
+  const lookupWorkflow: RunStartWorkflow = { ...h.WORKFLOWS[0], launchModes: launchModes(lookup), workflowId: lookup.id, label: lookup.label, version: lookup.version,
     requiredWorkbookFields: [], workbookCheck: lookup.workbookCheck, steps: projectStartSteps(lookup),
     inputRun: { state: "present", surface: lookup.surfaces.inputRun } };
   const roster = SavedWorkbookSchema.parse({ ...currentWorkbook, workbook: { ...currentWorkbook.workbook,

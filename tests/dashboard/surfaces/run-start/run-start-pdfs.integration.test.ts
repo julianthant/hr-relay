@@ -25,7 +25,6 @@ import { WorkbookLibraryEntrySchema, projectWorkbookCompatibility } from "../../
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { standaloneOcrWorkflow } from "../../../../src/workflows/standalone-ocr/workflow.js";
-import { emergencyContactWorkflow } from "../../../../src/workflows/emergency-contact/workflow.js";
 import { EmergencyContactInputSchema } from "../../../../src/models/workflows/emergency-contact/input.js";
 
 const h = createRunStartDialogHarness();
@@ -66,9 +65,10 @@ async function attach(files: readonly File[]) {
 }
 
 it.each([
-  { parent: descriptor, row: "Read I-9 forms", start: "Start live run" },
-  { parent: emergencyContactModule.descriptor, row: "Read emergency contact", start: "Start run" },
-])("starts $parent.label with manual OCR values from the picker while subscription OCR is unavailable", async ({ parent, row, start }) => {
+  { parent: descriptor, row: "Read I-9 forms" },
+  { parent: emergencyContactModule.descriptor, row: "Read emergency contact" },
+])("starts $parent.label with manual OCR values from the picker while subscription OCR is unavailable", async ({ parent, row }) => {
+  const start = "Start live run";
   const plans: unknown[] = [], commands: unknown[] = [];
   const flow: RunStartWorkflow = { ...workflow, launchModes: launchModes(parent), workflowId: parent.id, label: parent.label, version: parent.version,
     steps: projectStartSteps(parent), rows: projectStartRows(parent).map(startRowWire), uploadRun: parent.surfaces.uploadRun,
@@ -114,6 +114,7 @@ it.each([
   expect(dialog.disabled("Include Review extracted records")).toBe(false);
   assert.equal(dialog.disabled(start), false, dialog.text());
   await dialog.press(start);
+  expect(StartPlanRequestSchema.parse(plans.at(-1)).dryRun).toBe(false);
   expect(StartPlanRequestSchema.parse(plans.at(-1)).stepOmissions).toEqual([
     { workflow: "ocr", step: "page-readings", facts: { readings: [reading] } },
   ]);
@@ -320,7 +321,7 @@ it("keeps what was typed after picking a workflow in the list, and says so on re
 });
 
 it("plans one Emergency Contact run per uploaded PDF", async () => {
-  const contact = compileWorkflow(emergencyContactWorkflow).descriptor, uploads: string[] = [], plans: unknown[] = [];
+  const contact = emergencyContactModule.descriptor, uploads: string[] = [], plans: unknown[] = [];
   const served = client({
     uploadOcrSource: async request => {
       uploads.push(request.fileName);
@@ -330,8 +331,7 @@ it("plans one Emergency Contact run per uploaded PDF", async () => {
       return { ...plan, dryRun: true, workflowId: contact.id, planned: ["first.pdf", "second.pdf"].map(title => ({ ...plan.planned[0], title,
         workbookReferences: [{ libraryId: reference.libraryId, version: reference.version, worksheets: [{ sheetId: "history", name: "Action History" }], type: reference.type }] })) }; } }, [...contact.requiredWorkbookFields], contact);
   const flow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: contact.id, label: contact.label, version: contact.version, steps: projectStartSteps(contact),
-    inputRun: { state: "absent", reason: "PDF input" }, launchModes: { state: "live", supportsDryRun: true },
-    uploadRun: contact.surfaces.uploadRun && { ...contact.surfaces.uploadRun, supportsDryRun: true },
+    inputRun: { state: "absent", reason: "PDF input" }, launchModes: launchModes(contact), uploadRun: contact.surfaces.uploadRun,
     requiredWorkbookFields: contact.requiredWorkbookFields, workbookReference: contact.workbookReference };
   const dialog = await h.openDialog(served, { workflows: [flow], panelWorkflowId: flow.workflowId });
   await attach([pdf("first.pdf", "%PDF first"), pdf("second.pdf", "%PDF second")]);
@@ -358,7 +358,7 @@ it("plans one Emergency Contact run per uploaded PDF", async () => {
 });
 
 async function contactDialog(plans: unknown[], options: { withoutOcrFields?: boolean; ocrUnavailable?: boolean } = {}) {
-  const contact = compileWorkflow(emergencyContactWorkflow).descriptor;
+  const contact = emergencyContactModule.descriptor;
   const uploadRun = contact.surfaces.uploadRun; assert.ok(uploadRun);
   const served = client({
     ...(options.ocrUnavailable === true ? { checkChatGptAccount: async (_signal, check) => {
@@ -370,7 +370,7 @@ async function contactDialog(plans: unknown[], options: { withoutOcrFields?: boo
     submitStartPlan: async request => { plans.push(request); const plan = h.planResponse("5a000000-0000-4000-8000-000000000002");
       return { ...plan, workflowId: contact.id, planned: plan.planned.map(entry => ({ ...entry, workbookReferences: [{ libraryId: reference.libraryId, version: reference.version, worksheets: [{ sheetId: "history", name: "Action History" }], type: reference.type }] })) }; } }, [...contact.requiredWorkbookFields], contact);
   const flow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: contact.id, label: contact.label, version: contact.version, steps: projectStartSteps(contact),
-    inputRun: { state: "absent", reason: "PDF input" },
+    inputRun: { state: "absent", reason: "PDF input" }, launchModes: launchModes(contact),
     uploadRun: options.withoutOcrFields ? { ...uploadRun, fields: uploadRun.fields.filter(field => field.kind !== "boolean") } : uploadRun,
     requiredWorkbookFields: contact.requiredWorkbookFields, workbookReference: contact.workbookReference };
   const dialog = await h.openDialog(served, { workflows: [flow], panelWorkflowId: flow.workflowId });
@@ -387,12 +387,12 @@ it("shows unavailable OCR in Checks and keeps manual entry available", async () 
   const plans: unknown[] = [];
   const dialog = await contactDialog(plans, { ocrUnavailable: true });
   expect(dialog.text()).toContain(ERROR_CATALOG.PROVIDER_UNAVAILABLE.text);
-  expect(dialog.disabled("Start run")).toBe(true);
+  expect(dialog.disabled("Start live run")).toBe(true);
   expect(plans).toHaveLength(0);
   const control = ocrSwitch(); assert.ok(control);
   await act(async () => control.click()); await h.settle();
   expect(dialog.text()).not.toContain(ERROR_CATALOG.PROVIDER_UNAVAILABLE.text);
-  expect(dialog.disabled("Start run")).toBe(false);
+  expect(dialog.disabled("Start live run")).toBe(false);
 });
 
 it("offers Extract with OCR on by default as a switch row, and the footer says OCR on", async () => {
@@ -413,14 +413,14 @@ it("turning the switch off changes the footer and the start request carries extr
   expect((ocrSwitch() as HTMLInputElement).checked).toBe(false);
   expect(dialog.text()).toContain("· OCR off");
   expect(dialog.text()).not.toContain("· OCR on");
-  await dialog.press("Start run");
+  await dialog.press("Start live run");
   expect(EmergencyContactInputSchema.parse(StartPlanRequestSchema.parse(plans[0]).submissions[0]).extractWithOcr).toBe(false);
 });
 
 it("sends extractWithOcr true when the switch is left on", async () => {
   const plans: unknown[] = [];
   const dialog = await contactDialog(plans);
-  await dialog.press("Start run");
+  await dialog.press("Start live run");
   expect(EmergencyContactInputSchema.parse(StartPlanRequestSchema.parse(plans[0]).submissions[0]).extractWithOcr).toBe(true);
 });
 
