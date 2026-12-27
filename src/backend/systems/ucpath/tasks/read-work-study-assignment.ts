@@ -22,7 +22,6 @@ export const readWorkStudyAssignmentTask = defineTask(ucpathDriver, ReadWorkStud
       return ctx.fail("work-study-assignment", "PayPath did not verify the reviewed job and date before submission.", { cause });
     });
     ctx.signal.throwIfAborted();
-    if (check.alert !== undefined) ctx.recordData({ direction: "read", field: "alertText", value: check.alert });
     if (check.emplRecord !== job.emplRecord) return ctx.fail("work-study-assignment", "PayPath opened a different employment record.");
     const date = resolveWorkStudyDate(requestedDate, job.hireDate, check);
     if (!date) return ctx.fail("work-study-date", "UCPath did not confirm the hire date for this assignment. Review the date before filing.");
