@@ -12,6 +12,7 @@ import { RunAssistantContext, useRunDialogReportRef } from "./run-assistant-mode
 import { useRunStartDialog, type RunStartDialogProps } from "./run-start-dialog-model.js";
 import { RunStartFooter } from "./run-start-footer.js";
 import { RunWorkflowPicker } from "./run-start-picker.js";
+import { initialWorksheetDraft } from "./run-start-spreadsheets-model.js";
 import { RunStartSections } from "./run-start-sections.js";
 import type { StartStep } from "./run-steps-model.js";
 
@@ -116,6 +117,10 @@ export function RunStartDialog(props: RunStartDialogProps) {
   const view = { ...dialogView, input: { ...dialogView.input, errorId: typedError } };
   const launchRefusal = unavailableReason(catalog, workflowId);
   const reportRef = useRunDialogReportRef(assistant, drawn, launchRefusal === undefined && dialogView.showChecks);
+  if (drawn && !isRerun && view.showInput && launchRefusal === undefined) {
+    const draft = initialWorksheetDraft(lifecycle.draft, lifecycle.spreadsheets);
+    if (draft !== lifecycle.draft) lifecycle.setDraft(draft);
+  }
   return (
     <Dialog open={drawn} onOpenChange={closeAndReset}>
       <DialogContent

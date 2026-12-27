@@ -204,7 +204,6 @@
     "src/dashboard/surfaces/run-start/run-start-lifecycle-model.ts": 4,
     "src/dashboard/surfaces/run-start/run-start-pdfs.ts": 2,
     "src/dashboard/surfaces/run-start/run-start-picker.tsx": 1,
-    "src/dashboard/surfaces/run-start/run-start-spreadsheets-model.ts": 1,
     "src/dashboard/surfaces/run-start/run-workbook-rows-model.ts": 1,
     "src/dashboard/surfaces/sessions/add-workers.tsx": 1,
     "src/dashboard/surfaces/sessions/session-idle-model.ts": 2,

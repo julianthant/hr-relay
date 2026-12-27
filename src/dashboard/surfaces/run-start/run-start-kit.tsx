@@ -1,7 +1,6 @@
 import { RunSection } from "../../ds/primitives/run-list.js";
 import { MAX_SELECTED_WORKBOOK_SOURCES } from "../../../rules/spreadsheets/workbook-size.js";
 import { RetryNotice } from "./run-launch-layout.js";
-import { useNewestWorksheetPick } from "./run-start-spreadsheets-model.js";
 import { SpreadsheetPicker, SpreadsheetRow, SpreadsheetSection, type PickerOption, type SheetWorksheet } from "./run-spreadsheet-picker.js";
 
 export { StepOmissionFactsForm } from "./run-start-omission-facts.js";
@@ -10,15 +9,14 @@ interface ReferenceSheet { readonly libraryId: string; readonly name: string; re
 export interface CheckSheet {
   readonly libraryId: string; readonly name: string; readonly pinned: boolean;
   readonly version: number;
-  readonly worksheets: readonly ReferenceWorksheet[];
+  readonly worksheets: readonly SheetWorksheet[];
   readonly pickedSheetIds?: readonly string[];
 }
-export type ReferenceWorksheet = SheetWorksheet;
 
-export interface RunReferenceSheet {
+interface RunReferenceSheet {
   readonly requiredFields: readonly string[]; readonly sheets: readonly ReferenceSheet[];
   readonly chosenLibraryId?: string | undefined; readonly chosenSheetIds: readonly string[]; readonly several: boolean;
-  readonly worksheets: readonly ReferenceWorksheet[];
+  readonly worksheets: readonly SheetWorksheet[];
   readonly onPick: (libraryId: string) => void; readonly onWorksheets: (sheetIds: readonly string[]) => void; readonly onRemove: () => void;
 }
 
@@ -68,7 +66,6 @@ export function RunSpreadsheets({ reference, check, busy: reading, locked = fals
 }) {
   const busy = reading || locked;
   const chosen = reference?.sheets.find(sheet => sheet.libraryId === reference.chosenLibraryId);
-  useNewestWorksheetPick(reference);
   const title = "References";
   const optional = reference === undefined;
   if (catalogError) {

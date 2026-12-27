@@ -1,11 +1,12 @@
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { DashboardCommandBinding } from "../../app/dashboard-app-model.js";
 import type { DashboardClient } from "../../client/index.js";
 import { useSpreadsheetWiringAdapter } from "../../state/spreadsheet-wiring-adapter.js";
-import * as launchDraft from "./run-launch-draft-model.js";
-import type { CheckSheet, ReferenceWorksheet, RunReferenceSheet } from "./run-start-kit.js";
+import { pickWorksheet } from "./run-launch-draft-options.js";
+import type * as launchDraft from "./run-launch-draft-model.js";
+import type { CheckSheet } from "./run-start-kit.js";
 import { workflowById } from "./run-start-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import { uniqueWorkbookRowChoices, useWorkbookRows } from "./run-workbook-rows-model.js";
@@ -14,16 +15,13 @@ export function newestWorksheet<T>(worksheets: readonly T[]): T | undefined {
   return worksheets.at(-1);
 }
 
-const NO_WORKSHEETS: readonly ReferenceWorksheet[] = [];
-
-export function useNewestWorksheetPick(reference: RunReferenceSheet | undefined) {
-  const onWorksheets = reference?.onWorksheets;
-  const worksheets = reference?.worksheets ?? NO_WORKSHEETS;
-  const unpicked = (reference?.chosenSheetIds ?? []).length === 0;
-  useEffect(() => {
-    const newest = newestWorksheet(worksheets);
-    if (onWorksheets !== undefined && unpicked && newest !== undefined) onWorksheets([newest.sheetId]);
-  }, [unpicked, worksheets, onWorksheets]);
+export function initialWorksheetDraft(draft: launchDraft.LaunchDraft, { referenceId, referenceSources, library }: RunStartSpreadsheets) {
+  if (referenceId === undefined || draft.referenceSelections[referenceId] !== undefined || !catalogSettled(library)) return draft;
+  const libraryId = draft.referenceDrafts[referenceId]?.libraryId;
+  if (libraryId === undefined) return draft;
+  const newest = referenceSources.findLast(source => source.libraryId === libraryId);
+  if (newest === undefined || !localLibraries(library.catalog).some(entry => entry.libraryId === libraryId && entry.version === newest.version)) return draft;
+  return pickWorksheet(draft, referenceId, { libraryId: newest.libraryId, sheetIds: [newest.sheetId] });
 }
 
 type SpreadsheetLibrary = ReturnType<typeof useSpreadsheetWiringAdapter>;

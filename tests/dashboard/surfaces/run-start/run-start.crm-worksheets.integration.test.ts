@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
-import { act } from "react";
+import { act, createElement, Profiler } from "react";
 import { afterAll, afterEach, it } from "vitest";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { createStartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
@@ -52,6 +52,10 @@ it.each([false, true])("captures each chosen worksheet when starting CRM Documen
   const planner = createStartPlanService({ authority: f.database, authorityRead: f.database, clock: f.clock, ids: f.plannerIds,
     descriptors: { resolve: id => id === crm.id ? crm : undefined }, planTtlMs: 600_000, workbooks: library,
     configFingerprint: config.configFingerprint, configSnapshotId: config.configSnapshotId, plannedBy: "local-operator" });
+  let firstLabel: string | undefined;
+  const record = () => {
+    firstLabel ??= h.buttons().map(h.buttonName).find(name => name.startsWith("Contact roster.xlsx worksheets,"));
+  };
   let planned: unknown;
   const dialog = await h.openDialog(h.stubClient({
     workbookList: async () => [], workbookCatalog: async () => repository.catalog(), workbookTypes: async () => repository.types(),
@@ -59,7 +63,8 @@ it.each([false, true])("captures each chosen worksheet when starting CRM Documen
     workbookCompatibility: async () => library.compatibility([{ id: crm.id, label: crm.label, requiredWorkbookFields: crm.requiredWorkbookFields, workbookReference: crm.workbookReference }]),
     submitStartPlan: async input => { planned = StartPlanRequestSchema.parse(input); return StartPlanWireSchema.parse(planner.plan(planned)); },
     executeCommand: async input => CommandResultSchema.parse(f.kernel.execute(StartCommandRequestSchema.parse(input))),
-  }), { workflows: [crmFlow], panelWorkflowId: crm.id });
+  }), { workflows: [crmFlow], panelWorkflowId: crm.id }, undefined,
+  child => createElement(Profiler, { id: "crm-worksheets", onRender: record }, child));
   await h.settle();
   const open = (label: string) => [...document.body.querySelectorAll("button")].find(button => h.buttonName(button) === label);
   const pickSpreadsheet = open("Add spreadsheet"); assert.ok(pickSpreadsheet);
@@ -69,10 +74,14 @@ it.each([false, true])("captures each chosen worksheet when starting CRM Documen
   await act(async () => { setValue?.set?.call(search, "Contact"); search.dispatchEvent(new Event("input", { bubbles: true })); });
   const row = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent?.includes("Contact roster")); assert.ok(row);
   await act(async () => { row.click(); }); await h.settle();
+  assert.equal(firstLabel, "Contact roster.xlsx worksheets, Nov 16");
   const menu = open("Contact roster.xlsx worksheets, Nov 16"); assert.ok(menu, h.buttons().map(button => h.buttonName(button)).join(" / "));
   await act(async () => { menu.click(); });
+  const checked = () => [...document.querySelectorAll('[role="menuitemcheckbox"][aria-checked="true"]')].map(node => node.textContent);
+  assert.deepEqual(checked(), ["Nov 16"]);
   const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(node => node.textContent === "Nov 2"); assert.ok(item);
   await act(async () => { item.click(); }); await h.settle();
+  assert.deepEqual(checked(), ["Nov 16", "Nov 2"]);
   await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   await dialog.type(manual ? `${EMAIL}; ${SECOND_EMAIL}` : EMAIL); await dialog.press("Next");
   const firstRecord = `fixture | | ${EMAIL} |`;
@@ -119,6 +128,7 @@ it.each([false, true])("captures each chosen worksheet when starting CRM Documen
   const runs = f.database.authority.runs.listByWorkflow(crm.id);
   assert.equal(runs.length, 1);
   const references = (runs[0].input.workbookReferences ?? []).map(bound => parseRunWorkbookReference(bound));
+  assert.deepEqual(references.map(reference => reference.snapshot.libraryId), [saved.libraryId, saved.libraryId]);
   assert.deepEqual(references.map(reference => reference.snapshot.worksheets.map(worksheet => worksheet.sheetId)), [["Nov 2"], ["Nov 16"]]);
   assert.deepEqual(references.map(reference => reference.snapshot.rows[0]?.matches.length), [1, 1]);
 });
