@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import { DashboardClientError } from "../../../../src/dashboard/client/errors.js";
 import { createQueueQueries } from "../../../../src/dashboard/client/queries/queue-queries.js";
 import { createDashboardTransport } from "../../../../src/dashboard/client/transport.js";
@@ -34,4 +34,27 @@ it("asks again when the server answers a retryable 503, and fails on the third o
   const refused = served([() => refusal(false), day]);
   await assert.rejects(refused.queries.dashboardDay("2026-08-03"), (error: unknown) => error instanceof DashboardClientError && error.status === 503);
   assert.equal(refused.calls(), 1);
+});
+
+it("clears the pending day retry immediately and preserves the caller cancellation", async () => {
+  vi.useFakeTimers();
+  try {
+    const controller = new AbortController();
+    const fetchImpl = vi.fn(async () => Response.json({
+      state: "error", code: "STORAGE_SNAPSHOT_CHANGED", message: "changed", retryable: true,
+    }, { status: 503 }));
+    const transport = createDashboardTransport({ baseUrl: "http://localhost", fetchImpl });
+    const before = vi.getTimerCount();
+    const read = createQueueQueries(transport).dashboardDay("2026-08-03", controller.signal);
+    await vi.advanceTimersByTimeAsync(0);
+    assert.equal(vi.getTimerCount(), before + 1);
+    const reason = new Error("navigation retired");
+    const cancelled = assert.rejects(read, error => error === reason);
+    controller.abort(reason);
+    assert.equal(vi.getTimerCount(), before);
+    await cancelled;
+    assert.equal(fetchImpl.mock.calls.length, 1);
+  } finally {
+    vi.useRealTimers();
+  }
 });
