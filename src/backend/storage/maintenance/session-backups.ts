@@ -10,6 +10,7 @@ import type { RuntimeAdmission } from "../admission/admission.js";
 import { fsyncPath } from "../private-path.js";
 import { LOG_DATABASE_NAMES } from "../events/log-mutations.js";
 import { AuthorityDatabase } from "../sqlite/authority-database.js";
+import { assertWindowsBackupSelfContained, requireCompletedBackup } from "../sqlite/backup-manifests.js";
 import { AuthorityBackupService, backupLogFileMatches, backupLogPaths, parseBackupManifestFile, type AuthorityBackupSource } from "../sqlite/backup-service.js";
 import { backupThreadIdle, copyAuthorityOffThread } from "../sqlite/backup-inspection-worker.js";
 import type { AuthorityBackupManifest } from "../sqlite/recovery-contracts.js";
@@ -102,15 +103,28 @@ function assertUnchanged(proof: FileProof): void {
   if (fileIdentity(proof.path) !== proof.identity) throw new Error("session-backup-retirement-changed");
 }
 
+function assertWindowsCopies(files: readonly FileProof[]): void {
+  if (process.platform !== "win32") return;
+  for (const proof of files) {
+    assertUnchanged(proof);
+    if (proof.path.endsWith(ManifestSuffix)) requireCompletedBackup(proof.path);
+    if (proof.path.endsWith(".sqlite") || proof.path.endsWith(".db")) assertWindowsBackupSelfContained(proof.path);
+  }
+}
+
 function retire(admission: RuntimeAdmission, directory: string, plan: SessionPlan): void {
   if (plan.keep.length < 2 || plan.keep.slice(0, 2).some(proof => proof.identity === "missing")) throw new Error("session-backup-keeper-unproved");
-  for (const proof of [...plan.keep, ...plan.retire]) assertUnchanged(proof);
+  const files = [...plan.keep, ...plan.retire];
+  if (process.platform === "win32") assertWindowsCopies(files);
+  else for (const proof of files) assertUnchanged(proof);
   const retireOrder = [...plan.retire.filter(proof => !proof.path.endsWith(".sqlite")), ...plan.retire.filter(proof => proof.path.endsWith(".sqlite"))];
   for (const proof of retireOrder) {
     if (proof.identity === "missing") continue;
     assertUnchanged(proof);
     admission.upgrade.assertAuthorityBackupWrite(directory);
-    removeBackupEntry(proof.path); fsyncPath(directory);
+    assertWindowsCopies(plan.keep);
+    removeBackupEntry(proof.path);
+    fsyncPath(directory);
   }
 }
 
@@ -157,11 +171,15 @@ function classifier(context: BackupContext) {
     let newest: VerifiedManifest | undefined, keep: FileProof[] = [];
     for (const candidate of candidates) {
       const [manifest, backup] = candidate.pair, identity = candidate.pair.map(proof => proof.identity).join("|");
-      if (passed.get(manifest.path) !== identity) {
-        passed.delete(manifest.path);
-        if (!await backupBytesMatch(backup.path, candidate.backup)) { retired.push(...candidate.pair); continue; }
-        passed.set(manifest.path, identity);
+      const cached = passed.get(manifest.path) === identity;
+      if (!cached) passed.delete(manifest.path);
+      const matches = cached || await backupBytesMatch(backup.path, candidate.backup);
+      assertWindowsCopies(candidate.pair);
+      if (!matches) {
+        retired.push(...candidate.pair);
+        continue;
       }
+      if (!cached) passed.set(manifest.path, identity);
       if (newest === undefined) { newest = { name: candidate.name, createdAt: candidate.createdAt, authorityGeneration: candidate.authorityGeneration }; keep = candidate.pair; }
       else retired.push(...candidate.pair);
       if (!forRetirement) break;
@@ -221,8 +239,15 @@ function decision(context: BackupContext, state: BackupState) {
     if (state.closureFailure !== undefined) return "failed";
     if (state.stopped) return "stopped";
     const session = await classify(SessionManifest, true);
-    const { newest } = await classify();
-    const settled = (outcome: SessionBackupCheck): SessionBackupCheck => { if (session.newest !== undefined) retire(admission, directory, session); return outcome; };
+    const { newest, keep } = await classify();
+    const settled = (outcome: SessionBackupCheck): SessionBackupCheck => {
+      if (session.newest !== undefined) {
+        const retained = process.platform === "win32" && session.newest.name !== newest?.name ? [...session.keep, ...keep] : session.keep;
+        retire(admission, directory, { keep: retained, retire: session.retire });
+      }
+      assertWindowsCopies(keep);
+      return outcome;
+    };
     if (newest !== undefined) {
       if (clock.nowMs() - Date.parse(newest.createdAt) <= SESSION_BACKUP_INTERVAL_MS) return settled("recent");
       if (newest.authorityGeneration === database.getMeta().authorityGeneration) return settled("unchanged");
