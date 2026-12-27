@@ -91,6 +91,7 @@ it.each([
   let unavailable = mode.startsWith('late');
   let refusal: string | undefined;
   let stagedReady = false;
+  let pushed = false;
   const queries: AssistantQueries = {
     ...client,
     async assistantStageAttachment(...args) {
@@ -115,7 +116,7 @@ it.each([
       return result;
     },
     async assistantConversation(id, signal) {
-      if (unavailable) throw new Error('Readback unavailable');
+      if (unavailable || pushed) throw new Error('Readback unavailable');
       return conversation(id, signal);
     },
     async assistantChangeTurn(operation, signal) {
@@ -160,7 +161,6 @@ it.each([
     snapshot.mockReturnValue({ state: 'unavailable', code, account: held, message: 'Usage unavailable' });
     await show();
     assert.equal(controller.canCompose, true);
-    await assert.rejects(controller.stageAttachment({ name: 'blocked.txt', mediaType: 'text/plain', bytes: new Uint8Array([1]) }));
   }
   async function switchChats() {
     if (other) {
@@ -202,6 +202,7 @@ it.each([
       assert.ok(view.messages.some(row => row.id === stored[0]));
       assert.equal(view.turnQueue?.activeId, null);
       assert.equal(view.turnQueue?.items.length, 0);
+      pushed = true;
     }
     if (mode === 'actor replacement') {
       commands = { ...commands, scope: { ...binding.scope, actorId: 'replacement' } };
@@ -329,6 +330,7 @@ it.each([
     assert.equal(subscriptions, 1);
     if ((restricted || mode.endsWith('usage')) && !retry) {
       assert.equal(controller.canCompose, mode.endsWith('usage'));
+      await assert.rejects(controller.stageAttachment({ name: 'blocked.txt', mediaType: 'text/plain', bytes: new Uint8Array([1]) }));
       await refresh();
     }
     if (other) assert.deepEqual(other.conversationPort.initial().files, []);
