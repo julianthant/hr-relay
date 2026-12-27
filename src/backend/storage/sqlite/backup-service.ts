@@ -9,8 +9,7 @@ import { AuthoritySourceClosureUnprovedError, retainAuthoritySourceClosure } fro
 import { randomUUID } from "node:crypto";
 import {
   chmodSync, closeSync, existsSync, fsyncSync, openSync,
-  readdirSync, readFileSync, rmdirSync, rmSync,
-  statSync,
+  readdirSync, readFileSync, rmdirSync, rmSync, statSync,
 } from "node:fs";
 import { noSymlinkAncestry, readPrivateFile, removeExactPath, statDirectory } from "../configuration/credential-safe-file.js";
 import {
@@ -32,7 +31,7 @@ import { validateFile as validateLogFile } from "./profile-local-databases.js";
 import { verifyStoppedBackupManifestAtPath, type VerifiedBackup } from "./stopped-backup-verification.js";
 import {
   assertBackupInspection, assertExpectedBackupSource, backupLogPaths, expectedBackupLogs, parseCurrentBackupManifest,
-  publishedBackup, sha256File, sqliteCompanions,
+  assertWindowsBackupSelfContained, publishedBackup, sha256File, sqliteCompanions,
 } from "./backup-manifests.js";
 import { activeLogWriter } from "../events/log-writer.js";
 import { LOG_DATABASE_NAMES, PROFILE_LOG_FILES } from "../events/log-mutations.js";
@@ -62,10 +61,7 @@ export type AuthorityBackupSource = Pick<
 >;
 
 function removeReadOnlyInspectionCompanions(backupPath: string): void {
-  if (process.platform === "win32") {
-    if (sqliteCompanions.some(suffix => fileStatus(backupPath + suffix, true))) throw new Error("windows-backup-stage-changed");
-    return;
-  }
+  if (process.platform === "win32") return assertWindowsBackupSelfContained(backupPath);
   const walPath = `${backupPath}-wal`;
   if (existsSync(walPath)) {
     const size = statSync(walPath).size;
@@ -108,6 +104,7 @@ export async function verifyBackupBytesAtPath(
     throw new Error(`${description} byte size does not match verified manifest`);
   }
   const digest = await sha256File(path);
+  if (basename(path) === manifest.backupFileName) assertWindowsBackupSelfContained(path);
   if (digest !== manifest.sha256) {
     throw new Error(`${description} checksum does not match verified manifest`);
   }
@@ -165,6 +162,7 @@ export function readVerifiedBackupManifestAtPath<T>(admissionInput: RuntimeAdmis
   }
   assertExpectedBackupSource(source, manifest);
   const backupPath = join(dirname(manifestPath), manifest.backupFileName);
+  assertWindowsBackupSelfContained(backupPath);
   const copy = admission.copies.verifiedReadOnlyCopy(backupPath, manifest.sha256);
   try {
     const { inspection, value } = withVerifiedBackupTimeline(backupPath, expectedBackupLogs(manifest), timelinePath => withAuthorityDatabaseReadOnly(copy, backupPath, database => {
@@ -179,6 +177,7 @@ export function readVerifiedBackupManifestAtPath<T>(admissionInput: RuntimeAdmis
     }));
     copy.assertLive();
     assertBackupInspection(manifest, inspection, source);
+    assertWindowsBackupSelfContained(backupPath);
     return Object.freeze({ manifestPath, backupPath, manifest, value });
   } finally { copy.release(); }
 }
@@ -200,6 +199,7 @@ export async function verifyBackupManifestAtPath(
   const backupPath = join(dirname(manifestPath), manifest.backupFileName);
   await verifyBackupBytesAtPath(backupPath, manifest);
   await verifyBackupLogFiles(backupPath, manifest);
+  assertWindowsBackupSelfContained(backupPath);
   const copyAdmission = admission.copies.verifiedReadOnlyCopy(backupPath, manifest.sha256);
   let inspection: BackupCopyInspection;
   try { inspection = inspectVerifiedBackupCopyReadOnly(copyAdmission, backupPath, manifest.schemaVersion); }

@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createPrivateDirectory } from "../private-path.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
+import { assertWindowsBackupSelfContained } from "../sqlite/backup-manifests.js";
 import { backupLogNames, loadCustodyNative } from "../windows-backup-handles.js";
 import { publishWindowsPrivateFile } from "../windows-private-path.js";
 import { removeExactPath } from "../configuration/credential-safe-file.js";
@@ -121,6 +122,7 @@ function publishBackupFile(stage: string, path: string, check: (path: string) =>
   verifyWindowsBackup();
   let moved: string | undefined;
   const publish = () => {
+    assertWindowsBackupSelfContained(path.slice(0, -".manifest.json".length));
     const id = check(stage);
     publishWindowsPrivateFile(stage, path);
     moved = id;
@@ -205,6 +207,7 @@ function deferCompletion(path: string, attempt: ReturnType<typeof windowsAttempt
   if (!scope || !attempt || scope.complete) throw new Error("windows-backup-custody-required");
   scope.complete = () => {
     verifyWindowsBackup();
+    assertWindowsBackupSelfContained(path.slice(0, -".manifest.json".length));
     check(path);
     attempt.finish();
     scope.published = true;

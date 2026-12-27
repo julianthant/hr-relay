@@ -1,6 +1,6 @@
 import { publishWindowsPrivateFile } from "../windows-private-path.js";
 import { removeBackupEntry, verifyWindowsBackup } from "./windows-backup-custody.js";
-import { backupCounts, requireCompletedBackup } from "../sqlite/backup-manifests.js";
+import { assertWindowsBackupSelfContained, backupCounts, requireCompletedBackup } from "../sqlite/backup-manifests.js";
 import { fileStatus } from "../file-identity.js";
 import { assertMaintenanceCustodyAvailable } from "./custody-availability.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -62,6 +62,7 @@ async function shutdownBackups(admission: RuntimeAdmission, known: readonly Chec
     const proof = prior ?? await checkedShutdownBackup(admission, join(directory, name));
     assertFilesUnchanged(files);
     if (name !== `${proof.manifest.backupFileName}.manifest.json`) throw new Error("shutdown-backup-retention-invalid");
+    assertWindowsBackupSelfContained(backupPath);
     checked.push({ ...proof, files });
   }
   return checked.sort((left, right) => Date.parse(right.manifest.createdAt) - Date.parse(left.manifest.createdAt)
@@ -100,6 +101,12 @@ async function retirementMembers(backupPath: string, manifest: AuthorityBackupMa
   return members;
 }
 
+function assertRetirementCopies(keepers: readonly CheckedShutdownBackup[], backupPath?: string) {
+  if (process.platform !== "win32") return;
+  for (const keeper of keepers) assertWindowsBackupSelfContained(keeper.backupPath);
+  if (backupPath !== undefined) assertWindowsBackupSelfContained(backupPath);
+}
+
 function retirementManifest(admission: RuntimeAdmission, path: string, current: CheckedShutdownBackup[]) {
   const file = readPrivateFile(path, { label: "lock", maxBytes: 64_000 });
   if (file === undefined) throw new Error("shutdown-backup-retirement-missing");
@@ -127,11 +134,13 @@ export async function resumeShutdownBackupRetirement(input: RuntimeAdmission, _c
       checkRetirementFile(path, file, current);
       assertFilesUnchanged([member]);
       admission.upgrade.assertAuthorityBackupWrite(directory);
+      assertRetirementCopies(current, backupPath);
       removeBackupEntry(member.path, member);
       fsyncPath(directory);
     }
     checkRetirementFile(path, file, current);
     admission.upgrade.assertAuthorityBackupWrite(directory);
+    assertRetirementCopies(current, backupPath);
     removeBackupEntry(path, file.identity);
     fsyncPath(directory);
   }
@@ -155,6 +164,7 @@ export async function retainCleanShutdownBackups(input: RuntimeAdmission, clock:
     for (const keeper of checked) requireCompletedBackup(keeper.manifestPath);
     assertFilesUnchanged(previous.files);
     admission.upgrade.assertAuthorityBackupWrite(directory);
+    assertRetirementCopies(checked);
     if (process.platform === "win32") publishWindowsPrivateFile(previous.manifestPath, target);
     else renameSync(previous.manifestPath, target);
     fsyncPath(directory);

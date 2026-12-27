@@ -16,6 +16,12 @@ import { StoppedAuthorityBackupManifestSchema, type AuthorityBackupManifest, typ
 
 export const sqliteCompanions = ["-wal", "-shm", "-journal"] as const;
 
+export function assertWindowsBackupSelfContained(path: string): void {
+  if (process.platform === "win32" && sqliteCompanions.some(suffix => fileStatus(path + suffix, true) !== undefined)) {
+    throw new Error("windows-backup-stage-changed");
+  }
+}
+
 export function shutdownManifestToken(path: string) {
   return /^authority-g\d+-\d+-([a-f0-9-]{36})\.shutdown\.sqlite\.manifest\.json(?:\.retiring)?$/iu.exec(basename(path))?.[1].toLowerCase();
 }
@@ -119,6 +125,7 @@ export function readStoppedBackupMembership(admissionInput: RuntimeAdmission, ma
       || privateFileNumber(status.size) !== byteSize
       || (rule === "owner" && sqliteCompanions.some(suffix => fileStatus(path + suffix, true) !== undefined))) throw new Error("profile-maintenance-backup-identity-invalid");
   }
+  assertWindowsBackupSelfContained(backupPath);
   return Object.freeze({ manifestPath, backupPath, manifest, files: members.map(member => member.path) });
 }
 

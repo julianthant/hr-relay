@@ -1319,7 +1319,10 @@ entry eviction. Dashboard report evidence expires after 60 seconds or a config c
 empty inventory. Run from the CLI, it inspects each ready person's store in turn and `--json` prints
 `{ profiles: [{ profileId, report }] }`; the Settings storage section reads the selected person's report directly. Protected presence comes from the exact constructor-owned profile store through a passive fixed-name/boolean observer. It authenticates the complete current envelope, key and external erasure head across both observations and refuses missing, pending or repair-needed authority without rewriting bytes. It never creates a credential store or an empty baseline for inspection. [Execution and sessions](execution-and-sessions.md) owns workflow admission and
 worker readiness details.
-`backup-service.ts` removes only its owned read-only inspection companions and refuses nonempty WAL; live database companions are never cleanup targets.
+On Windows, Relay refuses a state backup if any `-wal`, `-shm` or `-journal` entry exists beside the
+copy, even when empty. It checks again before publication completes and before retiring older copies.
+On macOS and Linux, `backup-service.ts` removes only its own empty inspection WAL and shared-memory
+file and refuses a nonempty WAL. Relay never removes live database companions during backup.
 `storage-doctor.ts` reconciles exact run/root, attempt, path, and terminal identities in one inspection; malformed authority withholds absence classifications and never selects a substitute database or row.
 A run's terminal run span closes its stream. A native `run.requeued` reopens it. The doctor also
 accepts a late failed task end from the failed claim's process. A `delegation-refresh` reopens
