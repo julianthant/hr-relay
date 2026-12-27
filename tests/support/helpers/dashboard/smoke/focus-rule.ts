@@ -133,18 +133,28 @@ function readFocus({ look }: ReturnType<typeof focusTools>, indexToFocus?: strin
 
 type ReadFocus = (index?: string) => Promise<FocusStop>;
 
-async function walkWidget(page: Page, read: ReadFocus, members: number, rings: Map<string, boolean>) {
-  for (const key of ["ArrowRight", "ArrowDown"]) {
-    for (let moves = 0; moves < members; moves += 1) {
+async function pressArrow(page: Page, read: ReadFocus, key: string, before: string | null) {
+  await page.keyboard.press(key);
+  let moved = await read();
+  for (let waited = 0; waited < 10 && moved.index === before; waited += 1) {
+    await page.waitForTimeout(20);
+    moved = await read();
+  }
+  return moved;
+}
+
+async function walkWidget(page: Page, read: ReadFocus, members: readonly FocusProbeControl[], rings: Map<string, boolean>) {
+  let remaining = members.length * 2;
+  for (const key of ["ArrowRight", "ArrowDown", "ArrowLeft"]) {
+    const seen = new Set(key === "ArrowLeft" ? [] : rings.keys());
+    for (let moves = 0; moves < members.length && remaining > 0; moves += 1) {
       const before = (await read()).index;
-      await page.keyboard.press(key);
-      let moved = await read();
-      for (let waited = 0; waited < 10 && moved.index === before; waited += 1) {
-        await page.waitForTimeout(20);
-        moved = await read();
-      }
-      if (moved.index === null || rings.has(moved.index)) break;
-      rings.set(moved.index, moved.ring);
+      if (key === "ArrowLeft" && !members.some(member => Number(member.index) < Number(before) && !rings.has(member.index))) break;
+      remaining -= 1;
+      const moved = await pressArrow(page, read, key, before);
+      if (moved.index === null || moved.index === before || seen.has(moved.index)) break;
+      seen.add(moved.index);
+      if (!rings.has(moved.index)) rings.set(moved.index, moved.ring);
     }
   }
 }
@@ -168,7 +178,7 @@ async function walkTabs({ page, recordTabStop }: StateRuleContext, controls: rea
   const rings = new Map<string, boolean>();
   const tabStops = new Set<string>();
   const byIndex = new Map(controls.map(control => [control.index, control]));
-  const members = controls.filter(control => control.composite).length;
+  const members = controls.filter(control => control.composite);
   let wrapped = false;
   let guardsStay = false;
   let lastTabIndex: number | undefined;

@@ -15,12 +15,10 @@ beforeAll(async () => { browser = await chromium.launch({ headless: true }); });
 beforeEach(async () => { page = await browser.newPage(); });
 afterEach(async () => { await page.close(); });
 afterAll(async () => { await browser.close(); });
-
 function context(): StateRuleContext {
   return { page, storyId: "probe/rule/fixture", story: { title: "Fixture", render: () => null },
     diagnostics: { seen: [], settle: async () => undefined }, dialogShapes: new Map() };
 }
-
 it("releases the held file read only after the whole window", async () => {
   await page.clock.install();
   const held = await holdDashboardSkeletonRead(page, { fileName: "fixture.txt" });
@@ -34,20 +32,13 @@ it("releases the held file read only after the whole window", async () => {
   const { windowStartedAt, releasedAt } = await held.evaluate(read => read.timing);
   assert.ok(windowStartedAt !== undefined && releasedAt !== undefined && releasedAt - windowStartedAt >= SKELETON_READ_HOLD_MS);
 });
-
 it("primes only the warm Settings opening and closes it before measurement", async () => {
   await page.setContent('<button id="open">Settings</button><section hidden><button>Close settings</button></section>');
   await page.evaluate(() => {
     const section = document.querySelector("section");
     if (!section) throw new Error("missing Settings");
-    document.querySelector("#open")?.addEventListener("click", () => {
-      section.hidden = false;
-      document.title += "open";
-    });
-    section.querySelector("button")?.addEventListener("click", () => {
-      section.hidden = true;
-      document.title += "close";
-    });
+    document.querySelector("#open")?.addEventListener("click", () => { section.hidden = false; document.title += "open"; });
+    section.querySelector("button")?.addEventListener("click", () => { section.hidden = true; document.title += "close"; });
   });
   const open = page.locator("#open"), content = page.locator("section");
   await primeSettings("first Settings", page, open, content);
@@ -57,7 +48,6 @@ it("primes only the warm Settings opening and closes it before measurement", asy
   await open.click();
   assert.equal(await page.title(), "opencloseopen");
 });
-
 it("exercises the disabled link even where pointer input cannot reach it", async () => {
   await page.setContent('<button disabled style="pointer-events:none">Open runs</button>');
   const button = page.getByRole("button");
@@ -66,7 +56,6 @@ it("exercises the disabled link even where pointer input cannot reach it", async
   assert.equal((await tryDisabledLink(button)).stayedOnReport, true);
   assert.equal(await page.title(), "attempted");
 });
-
 it("ignores toast repositioning between entry and exit", async () => {
   await page.setContent('<div data-slot="toast"></div><aside aria-label="Session Panel"></aside>');
   const moves = await recordMoves(page);
@@ -79,7 +68,6 @@ it("ignores toast repositioning between entry and exit", async () => {
   });
   assert.deepEqual((await moves.jsonValue()).map(move => move.phase), ["enter", "exit"]);
 });
-
 it("allows an ellipsis only with reachable full text", async () => {
   await page.setContent('<div style="width:25px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Full text here</div>');
   const check = () => STATE_RULES["fits-viewport"].check(context());
@@ -93,18 +81,15 @@ it("allows an ellipsis only with reachable full text", async () => {
   });
   assert.deepEqual(await check(), []);
 });
-
 it("exempts one pixel clipping boxes from visible text overflow", async () => {
   await page.setContent('<div style="width:1px;height:1px;overflow:hidden">Accessible description</div>');
   assert.deepEqual(await STATE_RULES["fits-viewport"].check(context()), []);
   await page.locator("div").evaluate(element => { element.setAttribute("style", "width:5px;height:5px;overflow:hidden"); });
   assert.ok((await STATE_RULES["fits-viewport"].check(context())).length > 0);
 });
-
 const ring = "<style>button:focus {outline: 3px solid blue}</style>";
 const tabs = '<div role="tablist" tabindex="-1" aria-label="Sections"><button role="tab" aria-selected="true">First</button></div>';
 const focus = () => STATE_RULES["named-and-focusable"].check(context());
-
 it("finds the focus edge a message field draws on the box around it, and reports a box that draws none", async () => {
   const field = '<form data-slot="input-group"><textarea aria-label="Message" style="outline:none"></textarea></form>';
   await page.setContent(`<style>form:has(textarea:focus-visible) {box-shadow: inset 0 0 0 1px blue}</style>${field}`);
@@ -112,7 +97,6 @@ it("finds the focus edge a message field draws on the box around it, and reports
   await page.setContent(field);
   assert.deepEqual(await focus(), ['"Message" shows no focus ring']);
 });
-
 it("delegates tab list focus only to an enabled selected tab", async () => {
   await page.setContent(ring + tabs);
   assert.deepEqual(await focus(), []);
@@ -142,11 +126,27 @@ it("waits for delayed arrow navigation inside a widget", async () => {
   await page.setContent(ring + tabs.replace("</div>", '<button role="tab" tabindex="-1">Next</button></div>'));
   await page.evaluate(() => {
     const [first, next] = document.querySelectorAll("button");
-    first.onkeydown = event => {
-      if (event.key === "ArrowRight") window.setTimeout(() => next.focus(), 30);
-    };
+    first.onkeydown = event => { if (event.key === "ArrowRight") window.setTimeout(() => next.focus(), 30); };
   });
   assert.deepEqual(await focus(), []);
+});
+
+it.each([2, 1])("walks a bounded grid from index %i and flags only a stranded cell", async start => {
+  await page.setContent(ring + '<div role="grid"><button>First</button><button>Middle</button><button>Last</button></div>');
+  await page.evaluate(initial => {
+    const cells = document.querySelectorAll("button");
+    for (const [i, cell] of cells.entries()) {
+      cell.tabIndex = i === initial ? 0 : -1;
+      cell.onfocus = () => { for (const other of cells) other.tabIndex = other === cell ? 0 : -1; };
+      cell.onkeydown = event => {
+        if (event.key === "ArrowLeft") cells[i - 1]?.focus();
+        if (event.key === "ArrowRight") cells[i + 1]?.focus();
+      };
+    }
+  }, start);
+  assert.deepEqual(await focus(), []);
+  await page.getByRole("grid").evaluate(grid => grid.insertAdjacentHTML("afterbegin", '<button tabindex="-1">Stranded</button>'));
+  assert.deepEqual(await focus(), ['"Stranded" cannot be reached with the keyboard']);
 });
 
 async function openFocusGuards(guards: "leave late" | "stay") {
