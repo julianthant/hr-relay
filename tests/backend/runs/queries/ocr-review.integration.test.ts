@@ -4,9 +4,10 @@ import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import { createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
+import { listedWorkflow } from "../../../../src/backend/app/composition/dashboard/shell-reads.js";
 import { composeShell } from "../../../../src/backend/app/composition/dashboard/shell.js";
 import { projectWorkbookCompatibilityFromRepository } from "../../../../src/backend/workbooks/workbook-library-service.js";
-import { descriptorSetHash, WORKFLOW_MODULES } from "../../../../src/backend/app/registries/workflow-registry.js";
+import { DASHBOARD_CATALOG_MODULES, descriptorSetHash } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { buildOcrReviewSection } from "../../../../src/backend/runs/queries/ocr-review.js";
 import { buildBootstrap } from "../../../../src/backend/runs/queries/bootstrap.js";
@@ -53,7 +54,9 @@ it("projects editable native records, persists corrections/exclusions and freeze
     assert.equal(ocr.start.uploadRun, undefined);
     assert.equal(Object.hasOwn(bootstrap, "featureAvailability"), false);
     assert.equal(workflows.some(workflow => workflow.id === "ocr-page"), false);
-    for (const { descriptor } of WORKFLOW_MODULES) assert.equal(workflows.filter(workflow => workflow.id === descriptor.id).length, 1);
+    const listed = DASHBOARD_CATALOG_MODULES.filter(({ descriptor }) => listedWorkflow(descriptor));
+    assert.deepEqual(workflows.map(workflow => workflow.id), listed.map(({ descriptor }) => descriptor.id));
+    assert.ok(workflows.find(workflow => workflow.id === "standalone-ocr")?.start.uploadRun?.pdfInput);
   } finally { shell.hub.close(); }
   const evidence = structuredClone(initial.ocr.revision.seed);
   const record = initial.ocr.revision.records[0];
