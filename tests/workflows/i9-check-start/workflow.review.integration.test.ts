@@ -17,46 +17,7 @@ import { createRunJourneyWorld } from "../../support/helpers/dashboard/run-journ
 
 const world = createRunJourneyWorld();
 afterEach(world.cleanup, 60_000);
-type Relay = Awaited<ReturnType<typeof openJourney>>;
-
-async function openJourney(journey: "signers" | "missing" | "retry" | "cancel") {
-  const counts = { mounts: 0, dayReads: 0, runReads: 0, commands: 0, storedRuns: 0, peopleReads: 0, workbookReads: 0 };
-  const phase = (stage: string) => console.info("I-9 review", journey, stage, JSON.stringify(counts));
-  phase("open");
-  const relay = await world.open();
-  const send = globalThis.fetch;
-  const observe: typeof fetch = (input, init) => {
-    const url = input instanceof Request ? input.url : String(input);
-    if (url.startsWith(relay.origin + "/api/v1/")) {
-      const { pathname } = new URL(url);
-      if (pathname === "/api/v1/dashboard") counts.dayReads++;
-      if (pathname === "/api/v1/commands") counts.commands++;
-      if ((init?.method ?? "GET") === "GET") {
-        if (pathname.startsWith("/api/v1/runs/")) counts.runReads++;
-        if (pathname.startsWith("/api/v1/workbooks/")) counts.workbookReads++;
-      }
-    }
-    return send(input, init);
-  };
-  vi.stubGlobal("fetch", observe);
-  const runs = relay.stored.runs;
-  relay.stored.runs = () => {
-    counts.storedRuns++;
-    return runs();
-  };
-  const people = relay.stored.i9People;
-  relay.stored.i9People = id => {
-    counts.peopleReads++;
-    return people(id);
-  };
-  phase("setup");
-  return { ...relay, phase, show: (...args: Parameters<typeof relay.show>) => {
-    counts.mounts++;
-    phase("mount review");
-    return relay.show(...args);
-  } };
-}
-
+type Relay = Awaited<ReturnType<typeof world.open>>;
 const empty = { workbooks: [], saves: 0, updates: 0 };
 
 async function packet(relay: Relay, count: number, second = false) {
@@ -87,21 +48,16 @@ async function review(relay: Relay, incomplete: boolean) {
   const roster = await relay.importSpreadsheet({ name: "Action History", sheet: "History", fields: I9_CHECK_REFERENCE.fields,
     rows: ["10000001", "10000002"].map(id => [id, "000012345", "2024-01-01", "TER"]) });
   const count = incomplete ? 4 : 5;
-  relay.phase("prepare packets");
-  const documents = [await packet(relay, count)];
-  relay.phase("start");
-  const id = await relay.start("i9-check-start", { documents, asOf: "2026-11-01", reviewerName: "Example Reviewer" },
+  const id = await relay.start("i9-check-start", { documents: [await packet(relay, count)], asOf: "2026-11-01", reviewerName: "Example Reviewer" },
     { workbookReferences: [roster], dryRun: incomplete });
   const owner = await relay.waitFor(() => relay.stored.reviews()[0], "the PDF review");
   return { id, owner, roster, records: await approve(relay, owner, count) };
 }
 
 async function approve(relay: Relay, owner: string, count: number, employee?: string) {
-  relay.phase("review gate");
   await relay.waitingOnAnswer(owner);
   const section = await relay.client.runSection(owner, "review");
   assert.ok(section.section === "review" && section.payload.ocr);
-  relay.phase("correct records");
   const { revision } = section.payload.ocr;
   assert.equal(revision.records.length, count);
   const selected = employee === undefined ? revision.records.slice(0, -1) : revision.records;
@@ -113,7 +69,6 @@ async function approve(relay: Relay, owner: string, count: number, employee?: st
     assert.equal(result.state, "applied");
   }
   await relay.show(owner, "review");
-  relay.phase("approve");
   if (employee === undefined) await excludeLast(relay, count);
   await relay.press(() => document, /^Approve records$/u);
   await relay.waitFor(() => relay.stored.gateAnswers(owner).find(answer => answer.gateId === "approve-records"), "the approved records");
@@ -125,7 +80,6 @@ async function approve(relay: Relay, owner: string, count: number, employee?: st
     assert.equal(saved.revision.records.at(-1)?.discarded, true);
   }
   assert.deepEqual(saved.approvedSnapshots[0]?.selectedRecordIds, selected.map(record => record.recordId));
-  relay.phase("approved");
   return revision.records;
 }
 
@@ -169,16 +123,14 @@ async function expand(relay: Relay, id: string, disclosure: "optional" | "requir
 }
 
 it("opens both PDFs and each failed signer from Queue without showing conflicting employee facts", async () => {
-  const relay = await openJourney("signers");
+  const relay = await world.open();
   vi.stubGlobal("crypto", webcrypto);
   await relay.client.readProfileSession();
   relay.conflictWithFailedSigners();
   const roster = await relay.importSpreadsheet({ name: "Action History", sheet: "History", fields: I9_CHECK_REFERENCE.fields,
     rows: [["10000002", "000012345", "2024-01-01", "TER"]] });
-  relay.phase("prepare packets");
   const documents = [await packet(relay, 2), await packet(relay, 2, true)];
   assert.notEqual(documents[0].document.sha256, documents[1].document.sha256);
-  relay.phase("start");
   const id = await relay.start("i9-check-start", { documents, asOf: "2026-11-01", reviewerName: "Example Reviewer" },
     { workbookReferences: [roster], dryRun: false });
   const owners = [];
@@ -187,9 +139,7 @@ it("opens both PDFs and each failed signer from Queue without showing conflictin
     const records = await approve(relay, owner, 2, index === 0 ? "10000001" : "10000002");
     owners.push({ owner, records });
   }
-  relay.phase("wait for terminal");
   await relay.ends(id, "done");
-  relay.phase("terminal queue");
   const parent = await relay.waitFor(() => card(id)?.querySelector<HTMLButtonElement>("button[data-queue-open]"), "the I-9 parent");
   await act(async () => { parent.click(); });
   await opened(relay, id, "logs");
@@ -213,7 +163,6 @@ it("opens both PDFs and each failed signer from Queue without showing conflictin
     await act(async () => { line.click(); });
     await opened(relay, signer, "logs");
   }
-  relay.phase("queue facts");
   const [avery, blair] = relay.stored.i9People(id);
   const { queueSurfaces } = await relay.client.dashboardDay(systemClock.todayLocal());
   const averyRow = queueSurfaces.find(row => row.runId === avery.id);
@@ -232,9 +181,7 @@ it("opens both PDFs and each failed signer from Queue without showing conflictin
   await opened(relay, avery.id, "logs");
   await relay.waitFor(() => document.body.textContent?.includes("Employee ID does not match") ? true : undefined, "the conflict in the person’s Logs");
   const output = I9CheckStartResultSchema.parse(RunResultRecordSchema.parse(relay.stored.result(id)).result.value);
-  relay.phase("workbook");
   assert.deepEqual((await relay.spreadsheetRows(output.workbook.libraryId))[0].slice(1, 7), ["", "", "", "", "Employee ID does not match", ""]);
-  relay.phase("complete");
 }, 180_000);
 
 async function opened(relay: Relay, id: string, section: string) {
@@ -245,59 +192,47 @@ async function opened(relay: Relay, id: string, section: string) {
 }
 
 it("shows the missing section and the unresolved page left out in Review", async () => {
-  const relay = await openJourney("missing");
+  const relay = await world.open();
   const batch = await review(relay, true);
-  relay.phase("wait for terminal");
   await relay.ends(batch.id, "done");
-  relay.phase("terminal queue");
   await pages(relay, batch, ["Done", "Done", "Needs review", "Needs lookup"]);
   assert.deepEqual(relay.stored.publications(batch.id), empty);
-  relay.phase("complete");
 }, 180_000);
 
 it.each(["retry", "cancel"] as const)("keeps the approved people on screen through %s", async action => {
-  const relay = await openJourney(action);
+  const relay = await world.open();
   relay.breakUcpath();
   const batch = await review(relay, false);
   const { id, roster } = batch;
-  relay.phase("people");
   const people = () => relay.stored.i9People(id);
   const failed = await relay.waitFor(() => people().find(row => row.outcome === "failed"), "the failed person");
   const first = await relay.waitFor(() => people().find(row => row.outcome === "done"), "the successful person");
   const retained = relay.stored.result(first.id);
   expect(retained).toMatchObject({ result: { value: { row: { action: "Keep", ppsEid: "000012345" } } } });
-  relay.phase("wait for partial");
   await relay.waitFor(() => card(id)?.textContent?.includes("Partial") ? true : undefined, "Partial on the Queue card");
-  relay.phase("partial queue");
   expect(await relay.queueRow(id)).toMatchObject({ status: "blocked", cardLine: "Partial" });
   await pages(relay, batch, ["Done", "Done", "Failed", "Failed", "Needs lookup"]);
   assert.deepEqual(relay.i9Searches().sort(), ["Avery", "Blair"]);
   assert.deepEqual(relay.stored.publications(id), empty);
   relay.repairUcpath();
-  relay.phase("dispatch decision");
   if (action === "retry") {
     await relay.press(() => card(failed.id), /^Retry failed member$/u);
-    relay.phase("wait for terminal");
     await relay.ends(id, "done");
   } else {
     await relay.press(() => card(id)?.querySelector("[data-queue-row-actions]") ?? null, /^Cancel run$/u);
     await relay.press(cancelRunDialog, /^Cancel the run$/u);
-    relay.phase("wait for terminal");
     await relay.ends(id, "cancelled");
   }
-  relay.phase("terminal replay");
   const request = CommandRequestSchema.parse(relay.stored.decision(action === "retry" ? failed.id : id));
   assert.equal(request.type, action);
   assert.equal((await relay.client.executeCommand(request)).state, "already-applied");
   assert.deepEqual(relay.stored.result(first.id), retained);
-  relay.phase("terminal queue");
   if (action === "cancel") {
     const ended = await relay.queueRow(failed.id);
     assert.equal(ended.actions.some(action => action.kind === "command" && action.command === "retry"), false);
     assert.equal((await relay.client.runDetail(failed.id)).childRetry, undefined);
     assert.deepEqual(relay.i9Searches().sort(), ["Avery", "Blair"]);
     assert.deepEqual(relay.stored.publications(id), empty);
-    relay.phase("complete");
     return;
   }
   await pages(relay, batch, ["Done", "Done", "Done", "Done", "Needs lookup"]);
@@ -306,7 +241,5 @@ it.each(["retry", "cancel"] as const)("keeps the approved people on screen throu
   assert.equal(output.reference.snapshot.version, roster.expectedVersion);
   assert.deepEqual(output.tracker.rows.map(row => row.ucpathEmplId), ["10000001", "10000002"]);
   assert.deepEqual(relay.stored.publications(id), { workbooks: [output.workbook.libraryId], saves: 1, updates: 1 });
-  relay.phase("workbook");
   assert.equal((await relay.spreadsheetRows(output.workbook.libraryId)).length, 2);
-  relay.phase("complete");
 }, 180_000);
