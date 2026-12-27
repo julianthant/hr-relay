@@ -53,14 +53,13 @@ function failed() {
 }
 
 it('shows a direct read-only failure and follows external running and recovery without replaying alerts', async () => {
-  const { client, actions } = sheetsStoryServer({ seed: 'sync' });
+  const { client, actions } = sheetsStoryServer();
   const catalog = await client.workbookCatalog();
-  const previous = catalog.find(entry => entry.libraryId === 'failed')?.sync;
-  const recovered = catalog.find(entry => entry.libraryId === 'done')?.sync;
-  assert.ok(previous && recovered);
+  const previous = catalog.find(entry => entry.libraryId === 'linked')?.sync;
+  assert.ok(previous?.lastFinishedAt);
   let current = previous;
-  const served = { ...client, workbookCatalog: async () => catalog.map(entry => entry.libraryId === 'failed' ? { ...entry, sync: current } : entry) };
-  await mount(served, 'failed', 'sample');
+  const served = { ...client, workbookCatalog: async () => catalog.map(entry => entry.libraryId === 'linked' ? { ...entry, sync: current } : entry) };
+  await mount(served, 'linked', 'sample');
   failed();
   assert.ok(document.querySelector('[aria-label="Preview"]'));
   assert.ok(!document.querySelector('button[aria-label^="Actions for"]'));
@@ -73,7 +72,7 @@ it('shows a direct read-only failure and follows external running and recovery w
   failed();
   await act(async () => { status()?.focus(); });
   await vi.waitFor(() => assert.match(document.querySelector('[role="tooltip"]')?.textContent ?? '', /Workbook changed, sync again/u));
-  current = recovered;
+  current = { state: 'idle', lastResult: 'ok', lastFinishedAt: previous.lastFinishedAt };
   await click(named('Refresh catalog'));
   assert.equal(status()?.dataset.sync, 'ok');
   assert.deepEqual(notifications(), []);
