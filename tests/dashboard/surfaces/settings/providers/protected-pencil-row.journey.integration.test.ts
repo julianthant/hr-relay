@@ -11,7 +11,6 @@ import { SettingsPage } from "../../../../../src/dashboard/surfaces/settings/set
 import { CommandResultSchema, ProtectedSettingsCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
 import { FixtureCommandBinding } from "../../../../support/helpers/dashboard/command-binding.js";
 import { createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
-
 import { SettingsWorkspace } from "../../../../support/helpers/dashboard/settings-workspace.js";
 
 const world = createRunJourneyWorld();

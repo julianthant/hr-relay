@@ -14,7 +14,6 @@ import { dropKeptResults } from "../../../../../src/dashboard/state/async-resour
 import { createDashboardClient, createRowStore, type RowStoreWriter } from "../../../../../src/dashboard/client/index.js";
 import { StreamRowSchema } from "../../../../../src/models/dashboard/subscription.js";
 import { syntheticSettingsAuthority } from "../../../../support/helpers/dashboard/settings-harness.js";
-
 import { SettingsWorkspace } from "../../../../support/helpers/dashboard/settings-workspace.js";
 import { FIXTURE_BOOTSTRAP } from "../../../../support/fixtures/dashboard/fixture-bootstrap.js";
 
@@ -35,12 +34,13 @@ async function setup() {
   const newer = authority.read();
   let read = () => Promise.resolve(newer);
   const writes: unknown[] = [];
+  const problems: string[] = [];
   const client = { editableSettings: () => read(),
     executeCommand: (request: unknown) => { writes.push(request); throw new Error("unexpected write"); } } as unknown as DashboardClient;
   const rows = createRowStore();
   let controller: ReturnType<typeof useEditableSettings> | undefined;
   function Harness({ actorId, descriptorFingerprint }: { actorId: string; descriptorFingerprint: string }) {
-    controller = useEditableSettings({ actorId, descriptorFingerprint });
+    controller = useEditableSettings({ actorId, descriptorFingerprint, onSaveProblem: problem => problems.push(problem.title) });
     return null;
   }
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
@@ -57,7 +57,7 @@ async function setup() {
       children: createElement(SettingsWorkspace, { boot, profileTarget: { profileId, epoch }, children }) })));
   };
   await render();
-  return { workspace, authority, initial, newer, client, writes, render, deliver: () => deliverSettingsRow(rows, authority.read()),
+  return { workspace, problems, authority, initial, newer, client, writes, render, deliver: () => deliverSettingsRow(rows, authority.read()),
     controller: () => { assert.ok(controller); return controller; },
     setRead(value: typeof read) { read = value; } };
 }
@@ -149,6 +149,7 @@ it("reads back an unknown protected save across actor replacement without resend
   assert.deepEqual(applied, ["applied"]);
   assert.equal(h.writes.length, 1);
   assert.equal(control().dirtyCount, 2);
+  assert.deepEqual(control().draft.sharepointOnboardingRosterUrl, { kind: "set", raw: value });
   h.setRead(async () => h.authority.read());
   await h.workspace(client, other, 2);
   const held = () => {
@@ -177,7 +178,9 @@ it("reads back an unknown protected save across actor replacement without resend
   assert.ok(editor.state === "loaded");
   assert.ok(editor.document.protectedSettings.state === "available");
   assert.equal(editor.document.protectedSettings.entries.sharepointOnboardingRosterUrl?.value, value);
-  assert.equal(control().dirtyCount, 0); assert.equal(control().save.state, "idle");
+  assert.equal(control().dirtyCount, 0);
+  assert.equal(control().save.state, "idle");
+  assert.deepEqual(h.problems, []);
   assert.equal(h.writes.length, 1);
   assert.equal("retry" in control(), false, "the protected editor offers no replay action");
 });
@@ -438,6 +441,7 @@ it.each(["failed", "unchanged", "missing", "mismatch"] as const)("checks a late 
   await act(async () => reply.resolve());
   await vi.waitFor(() => assert.equal(checks, 1));
   if (problem === "mismatch") {
+    assert.deepEqual(h.problems, ["Credentials weren't saved"]);
     assert.equal(control().locked, false);
     const editor = h.controller().editor;
     assert.ok(editor.state === "loaded" && editor.document.protectedSettings.state === "available");
@@ -445,6 +449,7 @@ it.each(["failed", "unchanged", "missing", "mismatch"] as const)("checks a late 
   } else {
     assert.equal(control().locked, true);
     assert.equal(control().save.state, "unconfirmed");
+    assert.deepEqual(h.problems, []);
     h.setRead(async () => saved);
     await act(async () => h.controller().reload());
     await vi.waitFor(() => assert.equal(control().locked, false));
