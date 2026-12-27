@@ -2,7 +2,8 @@ import type { z } from "zod";
 import type { RunRecord } from "../../../../models/run/record.js";
 import { CanonicalCrashRecoveryRequestSchema } from "../../../../models/run/worker.js";
 import type { RunLifecycleCommandRecordSchema } from "../../../../rules/commands/commands.js";
-import { CanonicalPauseRequestSchema, CanonicalRenewClaimRequestSchema, CanonicalTransitionRequestSchema, CanonicalWorkerTransitionRequestSchema } from "../run-store-contracts.js";
+import { CanonicalClaimNextRequestSchema, CanonicalPauseRequestSchema,
+  CanonicalRenewClaimRequestSchema, CanonicalTransitionRequestSchema, CanonicalWorkerTransitionRequestSchema } from "../run-store-contracts.js";
 
 type Command = z.infer<typeof RunLifecycleCommandRecordSchema>;
 type RecoveryRequest = z.infer<typeof CanonicalCrashRecoveryRequestSchema>;
@@ -12,32 +13,67 @@ function sameClaim(request: Pick<RecoveryRequest, "runId" | "claim">, crash: Rec
     && request.claim.claimGeneration === crash.claim.claimGeneration;
 }
 
-function runningStep(command: Command, crash: RecoveryRequest, version: number) {
-  if (command.operation === "renew-claim") return sameClaim(CanonicalRenewClaimRequestSchema.parse(command.request), crash);
-  const request = CanonicalWorkerTransitionRequestSchema.parse(command.request);
-  return sameClaim(request, crash) && request.lifecycle.state === "running" && request.lifecycle.workerId === crash.claim.workerId
-    && (request.expectedVersion === undefined || request.expectedVersion === version);
+type Entry = Readonly<{ command: Command; version: number }>;
+type Execution = {
+  state: "claimed" | "validating" | "running";
+  node: string | undefined;
+  pauseId: string | undefined;
+  stopped: boolean;
+};
+
+function workerStep(entry: Entry, crash: RecoveryRequest, execution: Execution) {
+  const request = CanonicalWorkerTransitionRequestSchema.parse(entry.command.request);
+  const { lifecycle, expectedVersion } = request;
+  if (!sameClaim(request, crash) || (expectedVersion !== undefined && expectedVersion !== entry.version - 1)) return false;
+  if (lifecycle.state !== "validating" && lifecycle.state !== "running") return false;
+  if (lifecycle.workerId !== crash.claim.workerId) return false;
+  if (lifecycle.state === "validating" ? execution.state === "running" : execution.state === "claimed") return false;
+  execution.state = lifecycle.state;
+  execution.node = lifecycle.state === "running" ? lifecycle.currentNodeId : undefined;
+  return true;
 }
 
-function preservesClaim(commands: readonly Command[], crash: RecoveryRequest, run: RunRecord) {
-  if (commands[0]?.operation !== "worker-transition") return false;
-  let stopped = false;
-  let pauseId: string | undefined;
-  let version = crash.expectedVersion - commands.length;
-  for (const command of commands) {
-    if (command.operation === "worker-transition" || command.operation === "renew-claim") {
-      if (!runningStep(command, crash, version)) return false;
-    } else if (command.operation === "pause" && !stopped) {
-      const pause = CanonicalPauseRequestSchema.parse(command.request);
-      if (pause.runId !== crash.runId || pause.expectedVersion !== version) return false;
-      pauseId = pauseId === undefined ? pause.commandId : undefined;
-    } else if (command.operation === "transition" && !stopped && run.cancelRequested === true) {
-      if (!requestsStop(command, crash.runId, version)) return false;
-      stopped = true;
-    } else return false;
-    version += 1;
+function mutate(entry: Entry, crash: RecoveryRequest, execution: Execution) {
+  const { command, version } = entry;
+  if (command.operation === "worker-transition") return workerStep(entry, crash, execution);
+  if (command.operation === "renew-claim") return sameClaim(CanonicalRenewClaimRequestSchema.parse(command.request), crash);
+  if (execution.stopped) return false;
+  if (command.operation === "pause") {
+    const pause = CanonicalPauseRequestSchema.parse(command.request);
+    if (pause.runId !== crash.runId || pause.expectedVersion !== version - 1) return false;
+    execution.pauseId = execution.pauseId === undefined ? pause.commandId : undefined;
+    return true;
   }
-  return run.pause === undefined ? pauseId === undefined : run.pause.state === "requested" && run.pause.commandId === pauseId;
+  if (command.operation !== "transition" || !requestsStop(command, crash.runId, version - 1)) return false;
+  execution.stopped = true;
+  return true;
+}
+
+function repeatPause(entry: Entry, crash: RecoveryRequest, execution: Execution) {
+  if (entry.command.operation !== "pause" || execution.pauseId === undefined || execution.stopped) return false;
+  const pause = CanonicalPauseRequestSchema.parse(entry.command.request);
+  return pause.runId === crash.runId && pause.expectedVersion === entry.version && pause.commandId !== execution.pauseId;
+}
+
+function preservesClaim(entries: readonly Entry[], crash: RecoveryRequest, run: RunRecord, preparePath: string) {
+  const first = entries[0];
+  if (first?.command.operation !== "claim-next" || first.version < 2) return false;
+  const claim = CanonicalClaimNextRequestSchema.parse(first.command.request);
+  if (claim.workflow !== run.envelope.workflow || claim.workerId !== crash.claim.workerId) return false;
+  const execution: Execution = { state: "claimed", node: undefined, pauseId: undefined, stopped: false };
+  let version = first.version;
+  for (const entry of entries.slice(1)) {
+    if (entry.version === version && repeatPause(entry, crash, execution)) continue;
+    if (entry.version !== version + 1 || !mutate(entry, crash, execution)) return false;
+    version = entry.version;
+  }
+  return version === crash.expectedVersion && matchesPark(execution, run, preparePath);
+}
+
+function matchesPark(execution: Execution, run: RunRecord, preparePath: string) {
+  if (execution.stopped !== (run.cancelRequested === true)) return false;
+  if (execution.node === undefined || preparePath !== `${run.envelope.traceId}/${execution.node}/prepare`) return false;
+  return run.pause === undefined ? execution.pauseId === undefined : run.pause.state === "requested" && run.pause.commandId === execution.pauseId;
 }
 
 function requestsStop(command: Command, runId: string, version: number) {
@@ -52,12 +88,14 @@ function renamed(command: Command, runId: string, version: number) {
   return "displayName" in request && request.runId === runId && request.expectedVersion === version;
 }
 
-export function provedCrashHistory(commands: readonly Command[], run: RunRecord) {
-  const index = commands.findIndex(command => command.operation === "recover-crash");
-  if (index < 1 || run.lifecycle.state !== "parked-write") return false;
-  const crash = CanonicalCrashRecoveryRequestSchema.parse(commands[index].request);
-  if (crash.runId !== run.envelope.runId || crash.expectedVersion !== run.version - commands.length + index
+export function provedCrashHistory(entries: readonly Entry[], run: RunRecord, preparePath: string) {
+  const index = entries.findIndex(({ command }) => command.operation === "recover-crash");
+  if (index < 1 || run.lifecycle.state !== "parked-write" || entries.at(-1)?.version !== run.version) return false;
+  const park = entries[index];
+  const crash = CanonicalCrashRecoveryRequestSchema.parse(park.command.request);
+  if (crash.runId !== run.envelope.runId || crash.expectedVersion !== park.version - 1
     || Number(crash.claim.claimGeneration) !== Number(run.claimGeneration) || crash.now !== run.lifecycle.parkedAt) return false;
-  return preservesClaim(commands.slice(0, index), crash, run)
-    && commands.slice(index + 1).every((command, offset) => renamed(command, crash.runId, crash.expectedVersion + 1 + offset));
+  return preservesClaim(entries.slice(0, index), crash, run, preparePath)
+    && entries.slice(index + 1).every(({ command, version }, offset) =>
+      version === park.version + 1 + offset && renamed(command, crash.runId, version - 1));
 }

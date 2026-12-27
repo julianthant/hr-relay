@@ -18,8 +18,8 @@ first operator action:
 - Startup crash recovery skips the browser-closure probe and the recovery open only when the
   receipt-proved image holds no claimed run, no unclaimed queued run enqueued on an earlier local
   day, no held lease and no parked run with an `attempting` save. A parked run with a parked save
-  can still skip recovery. If Relay cannot prove an earlier crash park, it leaves the save blocked
-  and warns once with a link to the run. Every browser root must be recorded closed without native custody. Each
+  can still skip recovery. After admission, an unproved crash park leaves the save blocked
+  with one warning linked to the run. A failed inspection stops recovery before that warning. Every browser root must be recorded closed without native custody. Each
   browser root is still probed at its own launch, and a launch refuses a root that is not recorded
   closed.
 - Upgrades, backups, restore and shutdown keep their full inspections and closure probes.

@@ -172,11 +172,17 @@ The `recover-crash` lifecycle operation checks run version, worker and claim gen
 controller custody. When a worker exits during a submission, Relay parks the run, intent and
 attempt together with `RUN_CRASH_WRITE_UNRESOLVED`. Logs asks what happened to the save.
 Even when startup accepts the inspection receipt for an identical database, a parked run with an
-`attempting` intent requires recovery. Relay checks the original `recover-crash` command and audit,
-the run versions and park time, the running worker and claim generation, and the matching save
-attempt. A later rename preserves this proof. If proof fails, Relay leaves those records unchanged,
-warns once with a link to the run and continues recovering other runs and leases. A matching parked
-intent needs no repair. Neither recovery path submits again.
+`attempting` intent requires recovery. Relay checks the audited claim, validation and running
+transitions, including any initial step without a node. The worker and claim generation must match,
+and the last running node must match the save attempt’s prepare path. Each version through the latest
+result needs one audited change. A repeated Pause while a request is pending keeps the same version.
+Withdrawing the request advances it. Relay checks the crash command and park time and permits only
+renames after the park.
+
+If the database passes admission but this proof fails, Relay leaves the records unchanged, warns
+once with a link to the run and continues recovering other runs and leases. Damage such as an attempt
+creation time that disagrees with the stored record can stop admission before recovery runs.
+A matching parked intent needs no repair. Neither recovery path submits again.
 
 A run interrupted while
 Relay worked on an answer to a waiting save, before a new save started, surfaces as parked with

@@ -145,20 +145,18 @@ function appliedAudit(connection: CrashRecoveryConnection, commandId: string) {
 
 type Command = z.infer<typeof RunLifecycleCommandAuditRecordSchema>["request"];
 
-function provedCrash(connection: CrashRecoveryConnection, run: RunRecord) {
+function provedCrash(connection: CrashRecoveryConnection, run: RunRecord, intent: Attempting) {
   const { runId } = run.envelope;
-  const rows = crashRecoveryReads.runningThroughCurrent(connection, runId, run.claimGeneration, run.version);
-  const commands: Command[] = [];
-  let version = run.version - rows.length;
+  const rows = crashRecoveryReads.claimThroughLatest(connection, runId, run.claimGeneration);
+  const commands: { command: Command; version: number }[] = [];
   for (const row of rows) {
     const command = commandFromRow(row);
     if (!("kind" in command) || command.kind !== "run-lifecycle") return false;
     const result = appliedAudit(connection, command.commandId);
-    version += 1;
-    if (result?.runId !== runId || result.appliedVersion !== version) return false;
-    commands.push(command);
+    if (result?.runId !== runId) return false;
+    commands.push({ command, version: result.appliedVersion });
   }
-  return provedCrashHistory(commands, run);
+  return provedCrashHistory(commands, run, intent.bindingProof.afterPrepareSpanPath);
 }
 
 const invalidJournal = new Set(["command-row-identity-mismatch", "command-row-outcome-mismatch", "command-row-outcome-missing",
@@ -181,9 +179,11 @@ function proveEarlierPark(connection: CrashRecoveryConnection, repositories: Aut
   const { lifecycle } = run;
   if (lifecycle.state !== "parked-write") return "park-missing";
   try {
-    if (!provedCrash(connection, run)) return "crash-audit-unproved";
+    const intent = earlierAttempt(repositories, run, lifecycle);
+    if (typeof intent === "string") return intent;
+    if (!provedCrash(connection, run, intent)) return "crash-audit-unproved";
     connection.authenticatePristineRetry(run);
-    return earlierAttempt(repositories, run, lifecycle);
+    return intent;
   } catch (error) {
     if (error instanceof RunContinuationRefusedError) return "retry-ancestry-unproved";
     if (error instanceof z.ZodError) return "invalid-recovery-record";
