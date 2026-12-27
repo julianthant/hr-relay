@@ -27,6 +27,17 @@ function displayOrigins() {
 export function checkDisplayOrigins(): void {
   const reviewed = displayOrigins();
   assert.equal(reviewed.length, 16);
+  for (const [surface, prefix] of [
+    ["wire/queue-surface", ""],
+    ["wire/dashboard-day", "queueSurfaces[]."],
+    ["wire/stream-envelope", "payload.queueSurfaces[]."],
+    ["wire/stream-envelope", "day.replacement."],
+  ] as const) {
+    for (const leaf of ["label", "value"]) {
+      reviewed.push({ surface, path: `${prefix}personResults[].${leaf}`, origin: "captured-hr-value" });
+    }
+  }
+  assert.equal(reviewed.length, 24);
   for (const expected of reviewed) {
     const entry = SURFACE_LEAF_ORIGINS.find(entry => entry.surface === expected.surface && entry.path === expected.path);
     assert.ok(entry, `${expected.surface}|${expected.path}`);
