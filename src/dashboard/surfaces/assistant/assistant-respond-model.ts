@@ -120,6 +120,9 @@ function finishReceipt(ctx: ControllerContext, request: Outstanding) {
   if (ctx.binding !== request.binding) publish(ctx, { ...ctx.state, turn: { state: 'idle' } });
 }
 
+const refusedBeforeAcceptance = (envelope: AssistantM1RespondEnvelope) =>
+  envelope.receipt === undefined && envelope.kind === 'result' && envelope.result.state === 'no-reply' && envelope.result.turn === null;
+
 async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: SentTurn): Promise<void> {
   const { prompt: message, approvalMode = 'ask' } = turn;
   const { client, history, conversationId } = ctx;
@@ -133,6 +136,7 @@ async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: Sent
     history?.receipt(receipt);
     finishReceipt(ctx, request);
   } else if (ctx.binding !== request.binding) {
+    if (refusedBeforeAcceptance(envelope)) return publish(ctx, { ...ctx.state, turn: { state: 'idle' } });
     return readBack(ctx, request, { type: 'uncertain', requestId });
   }
   if (!live(ctx, request)) return;
