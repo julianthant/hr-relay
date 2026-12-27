@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement, Suspense } from "react";
+import { act, createElement, startTransition, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
@@ -84,9 +84,7 @@ function fallbackScreen(h: Harness, client: DashboardClient, source: Awaited<Ret
   const actorId = "local-operator";
   const catalog = buildWorkflowCatalog([h.workflow], servedFixtureSources([h.workflow]));
   const blocked = Promise.withResolvers<void>();
-  function Suspend(): never {
-    throw blocked.promise;
-  }
+  const Suspend = vi.fn((): never => { throw blocked.promise; });
   function Launcher() {
     const controller = useRunLaunch(false, "launch-main");
     const launch = () => source === undefined ? controller.openStart()
@@ -99,13 +97,14 @@ function fallbackScreen(h: Harness, client: DashboardClient, source: Awaited<Ret
       createElement("button", { onClick: launch }, source ? "Rerun source" : "Run workflow"),
       createElement(RunLaunchHost, { controller: { ...controller, setOpen }, catalog, panelWorkflowId: h.descriptor.id, actorId, onApplied: applied }));
   }
-  async function render(hidden: boolean) {
+  async function render(hidden: boolean, replacement?: DashboardClient) {
     const content = createElement(Suspense, { fallback: "Launch hidden" }, createElement(Launcher), hidden && createElement(Suspend));
     const binding = createElement(FixtureCommandBinding, { actorId, nowIso: h.clock.now().toISOString(), feedback, children: content });
-    await act(async () => root.render(createElement(DashboardClientProvider, { client,
-      children: createElement(DashboardAccessContext, { value: "installed" }, createElement(ToastProvider, { children: binding })) })));
+    const draw = () => root.render(createElement(DashboardClientProvider, { client: replacement ?? client,
+      children: createElement(DashboardAccessContext, { value: "installed" }, createElement(ToastProvider, { children: binding })) }));
+    await act(async () => replacement ? startTransition(draw) : draw());
   }
-  return { render, feedback, applied, close, dispose: async () => act(async () => root.unmount()) };
+  return { render, Suspend, feedback, applied, close, dispose: async () => act(async () => root.unmount()) };
 }
 
 async function loseAcrossFallback(h: Harness, oneClick: boolean) {
@@ -183,6 +182,31 @@ describe("a Start whose answer is lost", () => {
     assert.equal(h.finalCommands.length, 1);
     assert.equal(h.queueRoots.length, 1);
     assert.equal(window.sessionStorage.length, 0);
+  });
+
+  it("reads an unanswered rerun through the committed backend during a suspended client change", async () => {
+    const h = await setup();
+    const source = await h.completeSource(true);
+    const answer = Promise.withResolvers<never>();
+    const { client, seen } = counted(h);
+    const replacement = counted(h);
+    const screen = fallbackScreen(h, { ...client, executeCommand: async input => {
+      await h.client.executeCommand(input);
+      return answer.promise;
+    } }, source);
+    try {
+      await screen.render(false);
+      await press("Rerun source");
+      await vi.waitFor(() => assert.equal(h.finalCommands.length, 1), WAIT);
+      await screen.render(true, replacement.client);
+      assert.ok(screen.Suspend.mock.calls.length > 0);
+      assert.doesNotMatch(text(), /Launch hidden/u);
+      await act(async () => answer.reject(new Error("connection lost")));
+      await vi.waitFor(() => assert.equal(screen.applied.mock.calls.length, 1), WAIT);
+      assert.ok(seen.reads > 0);
+      assert.equal(replacement.seen.reads, 0);
+      assert.equal(h.finalCommands.length, 1);
+    } finally { await screen.dispose(); }
   });
 
   it.each(["Start", "one-click Rerun"])("keeps %s locked across a committed fallback until the lost answer is recorded", async mode => {
