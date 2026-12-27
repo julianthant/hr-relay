@@ -62,12 +62,16 @@ function reportServed(store: HistoryStore, { needsYou, watchEvents }: AssistantH
   store.watch.announce(watchEvents);
 }
 
-export function publishList(store: HistoryStore, list: AssistantHistoryWire, selectedId: string | null, created?: string): void {
-  const previous = new Map(store.view.chats.map(chat => [chat.id, chat]));
-  const chats = list.chats.map(chat => {
-    const known = previous.get(chat.id);
-    return known && known.revision > chat.revision ? known : chat;
+function mergeSummaries(view: AssistantHistoryView, updates: AssistantHistoryView) {
+  const byId = new Map(updates.chats.map(chat => [chat.id, chat]));
+  return view.chats.map(chat => {
+    const update = byId.get(chat.id);
+    return update && update.revision > chat.revision ? update : chat;
   });
+}
+
+export function publishList(store: HistoryStore, list: AssistantHistoryWire, selectedId: string | null, created?: string): void {
+  const chats = mergeSummaries(list, store.view);
   store.view = { ...list, chats, selectedId };
   if (created && chats.some(chat => chat.id === created && chat.revision === 1 && chat.title === 'New chat')) {
     store.titles.set(created, createChatTitle(created, store));
@@ -150,9 +154,11 @@ async function readChat(store: HistoryStore, id: string): Promise<void> {
 async function readServed(store: HistoryStore): Promise<void> {
   const list = await readServedList(store);
   store.signal.throwIfAborted();
-  const previous = store.needsYou;
+  const previous = store.needsYou, { view } = store;
+  const chats = mergeSummaries(view, list);
+  if (chats.some((chat, index) => chat !== view.chats[index])) store.view = { ...view, chats };
   reportServed(store, list);
-  if (previous !== store.needsYou) changed(store);
+  if (previous !== store.needsYou || store.view !== view) changed(store);
 }
 
 export async function refresh(store: HistoryStore, id: string, scope: 'chat' | 'all' = 'all'): Promise<void> {
