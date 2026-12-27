@@ -520,11 +520,13 @@ it('sends a replacement file with edited text after the earlier message arrived'
     reads.failing = true;
     await act(async () => { await composer.send(); });
     expect(model.error).toBe(ASSISTANT_UNKNOWN_NOTICE);
+    expect(model.conversation.files).toEqual([]);
     reads.failing = false;
     await act(async () => composer.setFiles([attachedPdf('new.pdf').attached]));
     await act(async () => composer.setText('File this'));
     await act(async () => { await composer.send(); });
     expect(model.error).toBeNull();
+    expect(model.conversation.files.map(file => file.name)).toEqual(['gone.pdf', 'new.pdf']);
     expect(uploaded).toHaveLength(2);
     assert.ok(sent[1]?.operation === 'enqueue');
     expect(sent[1].request).toMatchObject({ message: 'File this', attachments: [uploaded[1]] });

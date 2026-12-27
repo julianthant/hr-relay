@@ -538,6 +538,33 @@ it.each(['replace', 'retire', 'remount'])('isolates a pending enqueue across a s
   if (mode === 'retire') expect(panel.chat.draft.read().files).toHaveLength(1);
 });
 
+it('appends a late receipt to the latest session files without replacing a newer draft', async () => {
+  const panel = await mountPanel(stagedUpload, async () => { throw new AssistantTurnDeliveryUnknown(); }, null, [ready('report.pdf')]);
+  await panel.press('Send message');
+  const context = panel.queued.mock.calls[0]?.[3];
+  assert.ok(context?.onReceived);
+  await type(panel.host, 'Keep this draft');
+  await pick(panel.host, 'next.pdf');
+  const port = panel.chat.conversationPort;
+  await act(async () => port.retain({ ...port.initial(), files: [ready('existing.pdf')] }));
+  await act(async () => context.onReceived?.());
+  expect(port.initial().files.map(file => file.name)).toEqual(['existing.pdf', 'report.pdf']);
+  expect(panel.chat.draft.read().files.map(file => file.name)).toEqual(['next.pdf']);
+  expect(panel.host.querySelector('textarea')?.value).toBe('Keep this draft');
+  expect(panel.queued).toHaveBeenCalledTimes(1);
+  expect(panel.uploaded).toEqual(['report.pdf']);
+});
+
+it('does not transfer an earlier acknowledgement to the current submission', async () => {
+  const panel = await mountPanel(stagedUpload, async () => {
+    throw new CatalogedError('ASSISTANT_EARLIER_MESSAGE_RECEIVED', { disposition: 'refused', retryable: true, wireText: 'catalog' });
+  });
+  await panel.press('Send message');
+  expect(panel.queued).toHaveBeenCalledTimes(1);
+  expect(panel.retained).not.toHaveBeenCalled();
+  expect(panel.chat.draft.read().files).toHaveLength(2);
+});
+
 it('keeps a later file reading across confirmation and a chat switch', async () => {
   const gate = Promise.withResolvers<void>();
   const panel = await mountPanel(stagedUpload, () => gate.promise, null, []);
