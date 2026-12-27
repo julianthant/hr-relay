@@ -473,18 +473,19 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     } finally { reads?.close(); database.close(); operation?.release(); }
   });
   it.each(["shutdown", "cached shutdown", "cached session", "session", "late shutdown", "late session",
-    "late shutdown replacement", "late shutdown removal", "older session", "unchanged shutdown"])(
+    "late shutdown replacement", "late shutdown removal", "older session", "unchanged shutdown", "fresh bak", "cached bak", "unchanged bak",
+    "victim directory", "victim link", "victim orphan", "victim substitution"])(
     "refuses unsafe Windows scheduler approval for %s", async scenario => {
       await using f = await openProfile();
       await checkSessionKeeper(f, clock, scenario);
     });
-  it.each(["before journal", "after journal", "before remove state", "before replace timeline", "before replace dashboard",
+  it.each(["native state", "native timeline", "native dashboard", "before journal", "after journal", "before remove state", "before replace timeline", "before replace dashboard",
     "after remove timeline", "after replace state", "after remove dashboard", "after remove state", "after replace dashboard"])(
     "refuses a changed Windows backup member %s", async scenario => {
       await using f = await openProfile();
       await checkPublishedMember(f, clock, scenario);
     });
-  it.each(["missing state", "replaced log"])("keeps the Windows victim manifest before retirement with a %s", async scenario => {
+  it.each(["missing state", "replaced log", "late victim journal"])("keeps the Windows victim manifest before retirement with a %s", async scenario => {
     await using f = await openProfile();
     AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-keeper-change" },
       { clock, credentials: boundProfileCredentials(f.admission) }).close();
@@ -495,6 +496,12 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-keeper-sidecar" },
       { clock, credentials: boundProfileCredentials(f.admission) }).close();
     await checkKeeperSidecar(f, clock, scenario);
+  });
+  it("defers startup retirement with a missing log journal until a clean reopen", async () => {
+    await using f = await openProfile();
+    AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-replay" },
+      { clock, credentials: boundProfileCredentials(f.admission) }).close();
+    await checkKeeperSidecar(f, clock, "replay");
   });
   it("requires offline custody to finish a valid Windows retirement with three newer keepers", async () => {
     await using f = await openProfile();
