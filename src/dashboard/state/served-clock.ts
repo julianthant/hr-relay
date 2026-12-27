@@ -84,7 +84,9 @@ export function createServedClock(servedInstant: string, tickMs: number = SERVED
   return {
     now,
     checking: () => rereading,
-    retry: () => { if (rereading === "failed") returned(); },
+    retry: () => {
+      if (rereading === "failed" && stop !== undefined && document.visibilityState === "visible") returned();
+    },
     current: () => current,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
