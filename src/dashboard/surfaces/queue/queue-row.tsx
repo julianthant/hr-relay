@@ -58,6 +58,7 @@ function reasonedGroup({ surface, outcome = surface.outcome }: QueueRowProps, vi
   if (view.line === "") return false;
   const { status } = view.badge;
   if (outcome !== undefined && outcome.tone !== "success" && ["done", "partial"].includes(surface.status)) return true;
+  if (status === "verifiedDone") return surface.warnings.state === "present";
   return REASONED.has(status) && (surface.liveMessage.state === "present" || surface.warnings.state === "present");
 }
 
