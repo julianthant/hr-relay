@@ -24,6 +24,7 @@ import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runt
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { captureNode } from "../../../support/helpers/owned-child.js";
 import { credentialKeychainTestEnvironment } from "../../../support/helpers/credential-keychain-fake.js";
+import { checkWindowsControlIntent } from "./custody-availability.windows-control.js";
 import { crashBackup, checkInterruptedBackup, checkBackupFailure } from "./custody-availability.windows-backup.js";
 import { useWindowsProfileTemplate, type WindowsProfileCopy } from "../../../support/helpers/windows-profile-template.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
@@ -164,6 +165,7 @@ function refused(error: unknown, reason: string) {
 describe.skipIf(process.platform !== "win32")("actual Windows maintenance custody", () => {
   const profiles = useWindowsProfileTemplate(clock);
   const openProfile = profiles.openProfile.bind(profiles);
+  it("keeps current Windows control usable and refuses a pending intent under the held lease", () => checkWindowsControlIntent(openProfile, workspaceSnapshot));
   it.each(["copy", "prior writer", "new journal", "hot journal"])("preserves stopped Windows WAL files during %s", async scenario => {
     await using f = await openProfile();
     const directory = join(f.stateRoot, "backups", "authority");
