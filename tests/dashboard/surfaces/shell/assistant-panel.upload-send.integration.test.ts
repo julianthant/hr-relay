@@ -497,9 +497,9 @@ it.each(['receipt', 'closed chat', 'reopened chat', 'hidden'])('clears only the 
   expect(panel.uploaded).toEqual(['report.pdf', 'next.pdf']);
   expect(panel.chat.conversationPort.initial().files.map(file => file.name)).toEqual(['report.pdf', 'next.pdf']);
 });
-
-it.each(['suppress', 'refuse', 'accept', 'refresh accept', 'refresh refuse'])('retains direct attachments only after a receipt (%s)', async mode => {
-  const panel = await mountPanel(stagedUpload, undefined, null, [ready('report.pdf')]);
+it.each(['suppress', 'refuse', 'accept', 'refresh accept', 'refresh refuse', 'refresh text accept'])('retains direct attachments only after a receipt (%s)', async mode => {
+  const files = mode === 'refresh text accept' ? [] : [ready('report.pdf')];
+  const panel = await mountPanel(stagedUpload, undefined, null, files);
   const accepted = mode.endsWith('accept');
   await panel.show(false, mode);
   await panel.press('Send message');
@@ -509,9 +509,10 @@ it.each(['suppress', 'refuse', 'accept', 'refresh accept', 'refresh refuse'])('r
   await act(async () => {
     panel.reply.resolve(accepted ? { state: 'answered', text: 'Done' } : { state: 'no-reply', reason: 'ASSISTANT_UNAVAILABLE' });
   });
-  expect(panel.retained).toHaveBeenCalledTimes(accepted ? 1 : 0);
+  expect(panel.retained).toHaveBeenCalledTimes(accepted ? files.length : 0);
   expect(panel.chat.draft.read().files).toHaveLength(accepted ? 0 : 1);
-  if (mode === 'refresh accept') expect(panel.host.textContent).toContain('Done');
+  if (mode.startsWith('refresh') && accepted) expect(panel.host.textContent).toContain('Done');
+  if (mode === 'refresh text accept') expect(panel.button('Send message').disabled).toBe(false);
   if (mode === 'refresh refuse') expect(panel.host.querySelectorAll('.hub-message.operator')).toHaveLength(0);
 });
 

@@ -316,7 +316,7 @@ it.each([
     assert.equal(session.conversationPort.initial().files.length, 0);
     const messages = controller.state.messages;
     await changeDirectOwner();
-    assert.equal(directSignal?.aborted, cancelled || answer || mode === 'direct mode replacement');
+    assert.equal(directSignal?.aborted, cancelled || mode === 'direct mode replacement');
     await act(async () => { gate.resolve(); });
     if (repeated) {
       assert.ok((await heldView.promise).messages.some(row => row.id === stored[0]));
