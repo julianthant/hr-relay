@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { DashboardErrorReportSchema } from "../../../../src/models/events/debug-report.js";
 import { StartPlanRequestSchema, type StartPlanRequest } from "../../../../src/models/dashboard/start-plan.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
@@ -49,12 +50,19 @@ function traffic(origin: string, ids: string[], settings: boolean) {
   const plan = Promise.withResolvers<Response>();
   const reads: { id: string; signal: AbortSignal; served: Promise<Response>; reply: PromiseWithResolvers<Response> }[] = [];
   const writes: string[] = [];
+  const reports: { route: string; reason: string | undefined }[] = [];
   const client = createDashboardClient({ baseUrl: origin, surface: () => "run-start", fetchImpl: async (url, init) => {
     const headers = new Headers(init?.headers);
     headers.set("origin", origin);
     const { pathname, search } = new URL(url);
     const method = init?.method ?? "GET";
     if (method !== "GET") writes.push(method + " " + pathname);
+    if (method === "POST" && pathname + search === "/api/v1/debug/errors") {
+      assert.ok(typeof init?.body === "string");
+      const { route, reason, reportId } = DashboardErrorReportSchema.parse(JSON.parse(init.body));
+      reports.push({ route, reason });
+      return Response.json({ state: "recorded", reportId }, { status: 201 });
+    }
     if (settings && method === "GET" && pathname === "/api/v1/preflight") return Response.json(RUN_DIALOG_READY);
     if (settings && method !== "GET") {
       assert.equal(method + " " + pathname, "POST /api/v1/start-plans");
@@ -69,7 +77,7 @@ function traffic(origin: string, ids: string[], settings: boolean) {
     reads.push({ id, signal: init.signal, served: fetch(url, { ...init, headers, signal: null }), reply });
     return reply.promise;
   } });
-  return { client, reads, writes, plans, plan };
+  return { client, reads, writes, reports, plans, plan };
 }
 
 async function withSettings(client: ReturnType<typeof createDashboardClient>, workflow: RunStartWorkflow) {
@@ -107,7 +115,7 @@ async function launch(settings = false) {
   const second = await relay.client.workbookCreate(roster("second", workflow.requiredWorkbookFields));
   const a = first.libraryId;
   const b = second.libraryId;
-  const { client, reads, writes, plans, plan } = traffic(relay.origin, [a, b], settings);
+  const { client, reads, writes, reports, plans, plan } = traffic(relay.origin, [a, b], settings);
   await client.readProfileSession();
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const show = (state: DocumentVisibilityState) => {
@@ -126,7 +134,7 @@ async function launch(settings = false) {
     assert.deepEqual(await relay.client.workbookOpen(a), first);
     assert.deepEqual(await relay.client.workbookOpen(b), second);
   }
-  return { a, b, reads, dialog, show, unchanged, plans, plan };
+  return { a, b, reads, reports, dialog, show, unchanged, plans, plan };
 }
 
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -294,9 +302,12 @@ it("keeps the held Start plan and its visible row refusal across consecutive Set
 });
 
 it("preserves a settled row failure through Settings and replaces it only for the new source", async () => {
-  const { a, b, reads, dialog, unchanged } = await resumeRead();
+  const { a, b, reads, reports, dialog, unchanged } = await resumeRead();
+  assert.deepEqual(reports, []);
   await reads[1].served;
   await act(async () => reads[1].reply.resolve(Response.json({})));
+  const expectedReports = [{ route: "client:workbookOpen", reason: "response-schema-invalid" }];
+  assert.deepEqual(reports, expectedReports);
   const failed = /Could not read first\. The data sent was not in the expected form/u;
   assert.match(dialog.text(), failed);
   await openSettings(dialog);
@@ -316,5 +327,6 @@ it("preserves a settled row failure through Settings and replaces it only for th
   assert.match(dialog.text(), /second@example\.test/u);
   assert.equal(dialog.disabled("Next"), false);
   assert.deepEqual(reads.map(read => read.id), [a, a, b, b]);
-  await unchanged();
+  assert.deepEqual(reports, expectedReports);
+  await unchanged(["POST /api/v1/debug/errors"]);
 });
