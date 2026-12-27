@@ -129,6 +129,80 @@ describe("classified log screenshot viewer", () => {
     assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Could not load screenshot/u);
     assert.equal(document.querySelectorAll("img").length, 1);
   });
+  it("keeps the selected source through shrinking groups and drops a missing comparison", async () => {
+    const third = { ...captures[0], src: "/third.svg", alt: "Third form" };
+    await mount([...captures, third]);
+    const render = (screenshots: readonly LogScreenshot[]) => act(async () => root?.render(createElement(LogScreenshots, { screenshots })));
+    await click("Enlarge screenshot captured at 09:33:29");
+    await click("Compare captures");
+    await render([captures[1], third]);
+    const panes = () => [...document.querySelectorAll(".log-viewer-image")].map(node => node.getAttribute("alt"));
+    assert.deepEqual(panes(), ["Second form", "Third form"]);
+    await pick("100%");
+    await render([third]);
+    assert.deepEqual(panes(), ["Third form"]);
+    assert.equal(choice("100%").checked, true);
+    assert.equal(document.querySelector('[aria-label="Comparison capture"]'), null);
+    assert.equal(button("Next screenshot").disabled, true);
+    assert.equal(button("Previous screenshot").disabled, true);
+    await render([]);
+    assert.equal(document.querySelector('[role="dialog"]'), null);
+  });
+  it("reuses the selected protected preview and viewer when earlier captures disappear", async () => {
+    const fetchAuthenticatedResource = vi.fn().mockResolvedValue({ url: "blob:retained", release: vi.fn() });
+    const client = { fetchAuthenticatedResource } as unknown as DashboardClient;
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    const retained = { ...captures[1], src: "/artifacts/v1/retained" };
+    const render = (screenshots: readonly LogScreenshot[]) => act(async () => root?.render(createElement(DashboardClientProvider, {
+      client, children: createElement(LogScreenshots, { screenshots }),
+    })));
+    await render([captures[0], retained]);
+    await click("Enlarge screenshot captured at 09:33:29");
+    await pick("100%");
+    const reads = fetchAuthenticatedResource.mock.calls.length;
+    const image = document.querySelector(".log-viewer-image");
+    assert.ok(image);
+    await render([{ ...retained }]);
+    assert.equal(document.querySelector(".log-viewer-image"), image);
+    assert.equal(choice("100%").checked, true);
+    assert.equal(fetchAuthenticatedResource.mock.calls.length, reads);
+  });
+  it("discards pending and failed decodes when the client changes at the same path", async () => {
+    const decode = Promise.withResolvers<void>();
+    vi.stubGlobal("Image", class { src = ""; decode() { return decode.promise; } });
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    const render = (client: DashboardClient) => act(async () => root?.render(createElement(DashboardClientProvider, {
+      client, children: createElement(LogScreenshots, { screenshots: [{ ...captures[0], src: "/artifacts/v1/capture" }] }),
+    })));
+    const first = { url: "blob:first", release: vi.fn() };
+    await render({ fetchAuthenticatedResource: vi.fn().mockResolvedValue(first) } as unknown as DashboardClient);
+    const old = document.querySelector("img");
+    assert.ok(old);
+    await act(async () => old.dispatchEvent(new Event("load")));
+    const next = Promise.withResolvers<typeof first>();
+    const fetchAuthenticatedResource = vi.fn().mockReturnValue(next.promise);
+    const client = { fetchAuthenticatedResource } as unknown as DashboardClient;
+    await render(client);
+    assert.equal(first.release.mock.calls.length, 1);
+    assert.equal(document.querySelector("img"), null);
+    assert.ok(document.querySelector('[aria-label="Loading screenshot"]'));
+    await act(async () => next.resolve({ url: "blob:second", release: vi.fn() }));
+    await act(async () => decode.reject(new Error("old decode")));
+    await render(client);
+    assert.equal(fetchAuthenticatedResource.mock.calls.length, 1);
+    const current = document.querySelector("img");
+    assert.ok(current);
+    assert.equal(current.getAttribute("src"), "blob:second");
+    await act(async () => current.dispatchEvent(new Event("error")));
+    assert.ok(button("Retry"));
+    await render({ fetchAuthenticatedResource: vi.fn().mockResolvedValue({ url: "blob:third", release: vi.fn() }) } as unknown as DashboardClient);
+    assert.equal(document.querySelector('[role="alert"], figcaption button'), null);
+    assert.equal(document.querySelector("img")?.getAttribute("src"), "blob:third");
+  });
   it("has no capture controls for an empty group", async () => {
     await mount([]);
     assert.equal(document.querySelector("button") === null, true);

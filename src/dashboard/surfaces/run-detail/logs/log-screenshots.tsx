@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Reac
 import { ChevronLeft, ChevronRight, Columns2, Expand, ImageOff, LockKeyhole, Minus, Monitor, Plus, RotateCw } from "lucide-react";
 import { Select, Button, Dialog, DialogBody, DialogContent, DialogTrigger, IconButton, SegmentedChoice } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
-import { useAuthenticatedImage } from "../../shared/authenticated-image.js";
+import { useAuthenticatedImage, type AuthenticatedImage } from "../../shared/authenticated-image.js";
 import type { LogScreenshot } from "./log-feed-model.js";
 import { captureGeometry, captureKindLabel, captureLoadProblem, captureSourceDimensions, FULL_FORM_HINT } from "./log-screenshots-model.js";
 import { useCaptureViewer, type CaptureViewer } from "./log-capture-viewer-model.js";
@@ -13,10 +13,10 @@ const LOAD_FAILED = "Could not load screenshot";
 type Preview = { onChoose: (button: HTMLButtonElement) => void; submit: boolean };
 
 function CaptureImage({ screenshot, className, style, preview }: { screenshot: LogScreenshot; className?: string; style?: CSSProperties; preview?: Preview }) {
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useState<{ image: AuthenticatedImage; reason: string }>();
   const [attempt, setAttempt] = useState(0);
   const image = useAuthenticatedImage(screenshot.src, attempt);
-  const failure = problem ?? (image.failed ? LOAD_FAILED : undefined);
+  const failure = problem?.image === image ? problem.reason : image.failed ? LOAD_FAILED : undefined;
   const retry = () => {
     setProblem(undefined);
     setAttempt(value => value + 1);
@@ -29,13 +29,13 @@ function CaptureImage({ screenshot, className, style, preview }: { screenshot: L
   </div>;
   else if (loaded === undefined) content = <div role="status" aria-label="Loading screenshot" className={className} style={{ ...style, aspectRatio: `${screenshot.width} / ${screenshot.height}` }} />;
   else content = <img key={attempt} src={loaded} alt={screenshot.alt} width={screenshot.width} height={screenshot.height} loading={preview ? "lazy" : "eager"}
-    className={className} style={style} onError={() => setProblem(LOAD_FAILED)} onLoad={event => {
+    className={className} style={style} onError={() => setProblem({ image, reason: LOAD_FAILED })} onLoad={event => {
       const element = event.currentTarget;
       void captureSourceDimensions(loaded).then(actual => {
         if (!element.isConnected) return;
         const reason = captureLoadProblem(screenshot, actual);
-        if (reason) setProblem(reason);
-      }, () => { if (element.isConnected) setProblem(LOAD_FAILED); });
+        if (reason) setProblem({ image, reason });
+      }, () => { if (element.isConnected) setProblem({ image, reason: LOAD_FAILED }); });
     }} />;
   return preview ? <CapturePreview {...preview} screenshot={screenshot} retry={failure ? retry : undefined}>{content}</CapturePreview> : content;
 }
@@ -74,9 +74,17 @@ function ImagePane({ capture, viewer, pane }: { capture: LogScreenshot; viewer: 
     </div></div>
   </div>;
 }
-const captureSidebar = (screenshots: readonly LogScreenshot[], selected: number, onSwitch: (index: number) => void) => <aside className="log-capture-sidebar" aria-label="Capture selection">
+function captureKeys(screenshots: readonly LogScreenshot[]) {
+  const counts = new Map<string, number>();
+  return screenshots.map(({ src }) => {
+    const occurrence = counts.get(src) ?? 0;
+    counts.set(src, occurrence + 1);
+    return `${src}-${occurrence}`;
+  });
+}
+const captureSidebar = (screenshots: readonly LogScreenshot[], keys: readonly string[], selected: number, onSwitch: (index: number) => void) => <aside className="log-capture-sidebar" aria-label="Capture selection">
   <p>{screenshots.length} {screenshots.length === 1 ? "capture" : "captures"}</p>
-  {screenshots.map((item, index) => <button key={`${item.src}-${index}`} type="button" className="log-capture-tab"
+  {screenshots.map((item, index) => <button key={keys[index]} type="button" className="log-capture-tab"
     aria-pressed={index === selected} onClick={() => onSwitch(index)}>
     <CaptureThumb src={item.src} />
     <strong>{item.system ?? "Capture"}</strong>
@@ -117,21 +125,29 @@ const viewerCaption = (viewer: CaptureViewer, screenshots: readonly LogScreensho
     {screenshots.map((item, index) => index !== selected && <option key={index} value={index}>{item.system ?? "Capture"} · {item.label ?? index + 1}</option>)}
   </Select></label>}
 </div>;
-function CaptureWorkspace({ screenshots, selected, choose }: { screenshots: readonly LogScreenshot[]; selected: number; choose: (index: number) => void }) {
-  const viewer = useCaptureViewer({ screenshots, selected, choose });
+function CaptureWorkspace({ screenshots, keys, selected, choose }: { screenshots: readonly LogScreenshot[]; keys: readonly string[]; selected: number; choose: (index: number) => void }) {
+  const state = useCaptureViewer({ screenshots, selected, choose });
+  const viewer = screenshots.length === 1 ? { ...state, compare: false } : state;
+  if (screenshots.length > 1 && (viewer.other === selected || !screenshots[viewer.other])) {
+    viewer.setOther(selected === 0 ? 1 : 0);
+  }
   return <div className={cn("log-viewer", screenshots.length === 1 && "log-viewer--single")} onKeyDown={viewer.onKeyDown}>
-    {screenshots.length > 1 && captureSidebar(screenshots, selected, viewer.switchCapture)}
+    {screenshots.length > 1 && captureSidebar(screenshots, keys, viewer.switchCapture)}
     <div className="log-image-workspace">{viewerToolbar(viewer, selected, screenshots.length)}{viewerPanes(viewer, screenshots)}{viewerCaption(viewer, screenshots, selected)}</div>
   </div>;
 }
 export function LogScreenshots({ screenshots, presentation }: { screenshots: readonly LogScreenshot[]; presentation?: "submit" }) {
-  const [selected, setSelected] = useState(0);
+  const [selection, setSelection] = useState<string>();
   const opener = useRef<HTMLButtonElement>(null);
+  const keys = captureKeys(screenshots);
+  const choose = (index: number) => setSelection(keys[index]);
+  const selected = selection === undefined ? 0 : Math.max(0, keys.indexOf(selection));
+  if (selection !== undefined && selection !== keys[selected]) choose(selected);
   if (!screenshots.length) return null;
   const capture = screenshots[selected];
   if (!capture) throw new Error("log-screenshot-selection-missing");
   const browsers = screenshots.length > 1 && screenshots.every(item => item.kind === "browser");
-  return <Dialog><div className={cn("log-capture-group", browsers && "log-capture-group--browsers", screenshots.length === 1 && "log-capture-group--single", presentation === "submit" && "log-capture-group--submit")} aria-label="Screenshots">{screenshots.map((item, index) => <CaptureImage key={`${item.src}-${item.width}-${item.height}-${index}`} screenshot={item} preview={{ submit: presentation === "submit", onChoose: button => { opener.current = button; setSelected(index); } }} />)}</div>
+  return <Dialog><div className={cn("log-capture-group", browsers && "log-capture-group--browsers", screenshots.length === 1 && "log-capture-group--single", presentation === "submit" && "log-capture-group--submit")} aria-label="Screenshots">{screenshots.map((item, index) => <CaptureImage key={`${keys[index]}-${item.width}-${item.height}`} screenshot={item} preview={{ submit: presentation === "submit", onChoose: button => { opener.current = button; choose(index); } }} />)}</div>
     <DialogContent className="log-viewer-dialog font-ui text-ui-primary" size="lg"
       title={`${capture.system ?? "Capture"} · ${capture.label ?? captureKindLabel(capture.kind)}`}
       description={<span className="sr-only">Captured screenshot viewer</span>}
@@ -139,7 +155,7 @@ export function LogScreenshots({ screenshots, presentation }: { screenshots: rea
         event.preventDefault();
         opener.current?.focus();
       }}>
-      <DialogBody><CaptureWorkspace screenshots={screenshots} selected={selected} choose={setSelected} /></DialogBody>
+      <DialogBody><CaptureWorkspace screenshots={screenshots} keys={keys} selected={selected} choose={choose} /></DialogBody>
     </DialogContent>
   </Dialog>;
 }

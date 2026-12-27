@@ -16,11 +16,13 @@ function setup() {
   const pending: Pending[] = [];
   const client = { fetchAuthenticatedResource: vi.fn((url: string, signal: AbortSignal) => new Promise<{ url: string; release: () => void }>((resolve, reject) => pending.push({ url, signal, resolve, reject }))) } as unknown as DashboardClient;
   let latest: AuthenticatedImage | undefined;
-  function Probe({ source }: { source: string }) { latest = useAuthenticatedImage(source); return null; }
+  function Probe({ source, attempt }: { source: string; attempt: number }) { latest = useAuthenticatedImage(source, attempt); return null; }
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  const render = (source: string) => act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(Probe, { source }) })));
+  const render = (source: string, owner = client, attempt = 0) => act(async () => root?.render(createElement(DashboardClientProvider, {
+    client: owner, children: createElement(Probe, { source, attempt }),
+  })));
   return { pending, client, render, latest: () => latest };
 }
 const resource = (url: string) => ({ url, release: vi.fn() });
@@ -49,6 +51,33 @@ describe("authenticated image", () => {
     assert.deepEqual(h.latest(), { src: "blob:two", failed: false });
     await h.render("/artifacts/v1/three");
     assert.equal(two.release.mock.calls.length, 1);
+  });
+  it("drops released bytes on a same-path client round trip and releases late replacements", async () => {
+    const h = setup();
+    const path = "/artifacts/v1/one";
+    const replacement = { ...h.client };
+    await h.render(path);
+    const first = resource("blob:first");
+    await act(async () => h.pending[0].resolve(first));
+    await h.render(path, replacement);
+    assert.deepEqual(h.latest(), { src: undefined, failed: false });
+    assert.equal(first.release.mock.calls.length, 1);
+    await h.render(path);
+    assert.deepEqual(h.latest(), { src: undefined, failed: false });
+    assert.equal(h.pending[1].signal.aborted, true);
+    const late = resource("blob:late");
+    await act(async () => h.pending[1].resolve(late));
+    assert.equal(late.release.mock.calls.length, 1);
+    await act(async () => h.pending[2].reject(new Error("refused")));
+    assert.deepEqual(h.latest(), { src: undefined, failed: true });
+    await h.render(path, replacement);
+    assert.deepEqual(h.latest(), { src: undefined, failed: false });
+    await h.render(path, replacement, 1);
+    await act(async () => h.pending[4].resolve(resource("blob:retry")));
+    await act(async () => h.pending[3].reject(new Error("late refusal")));
+    await h.render(path, replacement, 1);
+    assert.deepEqual(h.latest(), { src: "blob:retry", failed: false });
+    assert.equal(h.pending.length, 5);
   });
   it("reports failure only for the current source", async () => {
     const h = setup();

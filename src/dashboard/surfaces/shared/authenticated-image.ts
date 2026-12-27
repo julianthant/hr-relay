@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useOptionalDashboardClient } from "../../state/client-context-model.js";
 
 export type AuthenticatedImage = Readonly<{ src: string | undefined; failed: boolean }>;
-type Settled = Readonly<{ source: string; attempt: number; url?: string; failed?: true }>;
 
 const PROTECTED = /^\/(?:api\/v1|artifacts)\//u;
 
@@ -10,25 +9,25 @@ function isProtected(url: URL): boolean {
   return PROTECTED.test(url.pathname) && url.protocol !== "data:" && url.protocol !== "blob:";
 }
 
-/** Protected dashboard images use authenticated object URLs. Other valid URLs pass through. */
 export function useAuthenticatedImage(source: string, attempt = 0): AuthenticatedImage {
   const client = useOptionalDashboardClient();
-  const parsed = URL.parse(source, "http://dashboard.invalid");
-  const fetched = client !== undefined && parsed !== null && isProtected(parsed);
-  const [settled, setSettled] = useState<Settled>();
+  const request = useMemo(() => {
+    const parsed = URL.parse(source, "http://dashboard.invalid");
+    const owner = parsed && isProtected(parsed) ? client : undefined;
+    const initial = { src: parsed && !owner ? source : undefined, failed: parsed === null };
+    return { owner, source, attempt, initial };
+  }, [client, source, attempt]);
+  const [settled, setSettled] = useState<{ request: typeof request; image: AuthenticatedImage }>();
   useEffect(() => {
-    if (!fetched) return;
+    if (!request.owner) return;
     const controller = new AbortController();
     let held: { release(): void } | undefined;
-    client.fetchAuthenticatedResource(source, controller.signal).then(resource => {
+    request.owner.fetchAuthenticatedResource(request.source, controller.signal).then(resource => {
       if (controller.signal.aborted) { resource.release(); return; }
       held = resource;
-      setSettled({ source, attempt, url: resource.url });
-    }, () => { if (!controller.signal.aborted) setSettled({ source, attempt, failed: true }); });
+      setSettled({ request, image: { src: resource.url, failed: false } });
+    }, () => { if (!controller.signal.aborted) setSettled({ request, image: { src: undefined, failed: true } }); });
     return () => { controller.abort(); held?.release(); };
-  }, [client, fetched, source, attempt]);
-  if (parsed === null) return { src: undefined, failed: true };
-  if (!fetched) return { src: source, failed: false };
-  if (settled?.source !== source || settled.attempt !== attempt) return { src: undefined, failed: false };
-  return { src: settled.url, failed: settled.failed === true };
+  }, [request]);
+  return settled?.request === request ? settled.image : request.initial;
 }
