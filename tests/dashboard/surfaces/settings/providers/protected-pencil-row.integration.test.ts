@@ -19,12 +19,11 @@ async function heldAccount() {
   const initial = authority.credentials.read();
   const writes: string[][] = [];
   let reads = 0;
-  let release!: () => void;
-  const held = new Promise<void>(resolve => { release = resolve; });
+  const held = Promise.withResolvers<void>();
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     if (url.endsWith("/settings/editable")) {
       reads += 1;
-      if (reads === 2) await held;
+      if (reads === 2) await held.promise;
       return Response.json(authority.read());
     }
     if (!url.endsWith("/commands") || typeof init?.body !== "string") throw new Error("Unexpected Account request");
@@ -45,6 +44,15 @@ async function heldAccount() {
   await render(true);
   assert.equal(reads, 2);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const change = async (next: "installed" | "unavailable" | "sample", page = "account") => {
+    section = page;
+    access = next;
+    await render(true);
+  };
+  return { authority, initial, writes, release: held.resolve, render, change };
+}
+
+async function editUsername() {
   await act(async () => button("Edit UCSD username").click());
   const field = document.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathUserId"]');
   assert.ok(field);
@@ -52,20 +60,20 @@ async function heldAccount() {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, username);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
+}
+
+async function deferredSave() {
+  const h = await heldAccount();
+  await editUsername();
   await act(async () => overlayButton("Save").click());
   assert.ok(visible());
-  assert.equal(writes.length, 0);
-  return { authority, initial, writes, release, render,
-    change: async (next: "installed" | "unavailable" | "sample" | "general") => {
-      section = next === "general" ? "general" : "account";
-      if (next !== "general") access = next;
-      await render(true);
-    } };
+  assert.equal(h.writes.length, 0);
+  assert.ok(button("Edit UCSD username").disabled);
+  return h;
 }
 
 it("keeps both Account pencils locked until one deferred username Save settles", async () => {
-  const h = await heldAccount();
-  assert.ok(button("Edit UCSD username").disabled);
+  const h = await deferredSave();
   const password = button("Edit UCSD password");
   assert.ok(password.disabled);
   await act(async () => password.click());
@@ -83,21 +91,23 @@ it("keeps both Account pencils locked until one deferred username Save settles",
   assert.ok(stored.entries.ucpathPassword?.value === h.initial.entries.ucpathPassword?.value);
   assert.ok(visible());
   await act(async () => button("Edit UCSD password").click());
+  assert.ok(document.querySelector('[role="dialog"] input[name="ucpathPassword"]'));
   await act(async () => overlayButton("Cancel").click());
   await advance(2400);
   assert.deepEqual(h.writes, [["ucpathUserId"]]);
 });
 
 it.each(["discard", "epoch", "sample", "unavailable"] as const)("drops the deferred Account Save on %s without exposure or replay", async loss => {
-  const h = await heldAccount();
+  const h = await deferredSave();
   if (loss === "discard") {
     await act(async () => button("Close settings").click());
     await act(async () => overlayButton("Discard changes").click());
   } else if (loss === "epoch") {
     await h.render(true, "2026-08-28T18:01:00.000Z");
   } else {
-    await h.change("general");
-    await h.change(loss);
+    await h.change("installed", "general");
+    await h.change(loss, "general");
+    await h.change("installed", "general");
   }
   assert.ok(!visible());
   await act(async () => h.release());
@@ -108,6 +118,22 @@ it.each(["discard", "epoch", "sample", "unavailable"] as const)("drops the defer
   const field = document.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathUserId"]');
   assert.ok(field && field.value !== username);
   await act(async () => overlayButton("Cancel").click());
+  assert.equal(h.writes.length, 0);
+  assert.equal(h.authority.credentials.read().revision, h.initial.revision);
+});
+
+it("disposes an open Account pencil when its row leaves the editor", async () => {
+  const h = await heldAccount();
+  await editUsername();
+  await h.change("installed", "general");
+  assert.ok(!document.querySelector('[role="dialog"] input[name="ucpathUserId"]'));
+  await h.change("installed");
+  await act(async () => button("Edit UCSD username").click());
+  const field = document.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathUserId"]');
+  assert.ok(field && field.value !== username);
+  await act(async () => overlayButton("Cancel").click());
+  await act(async () => h.release());
+  await advance(2400);
   assert.equal(h.writes.length, 0);
   assert.equal(h.authority.credentials.read().revision, h.initial.revision);
 });
