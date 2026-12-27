@@ -1,4 +1,12 @@
 import { readFenceTree } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
+import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
+import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
+import { startupStandingForProfile } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
+import { upgradeProfileAtStartup } from "../../../../src/backend/storage/maintenance/upgrade.js";
+import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import { createGeneratedArtifactRepository } from "../../../../src/backend/storage/sqlite/generated-artifacts.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { systemClock } from "../../../../src/rules/time/clock.js";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { existsSync, fstatSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
@@ -11,7 +19,7 @@ import {
   inspectStartupStore, inspectStoppedStore, requireStoreWitness, StoreWitnessRefused, storeOwner,
 } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import * as privatePath from "../../../../src/backend/storage/private-path.js";
-import { authorityContentFingerprint } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
+import { authorityContentFingerprint, inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/sqlite/authority-upgrades.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { readMetaRow } from "../../../../src/backend/storage/sqlite/authority-connection.js";
@@ -19,7 +27,7 @@ import { changeLogHighWater } from "../../../../src/backend/storage/sqlite/autho
 import { captureRestoreWriteFenceProof } from "../../../../src/backend/storage/sqlite/restore-write-fences.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { restoreSchema56LogTables } from "../../../support/fixtures/storage/historical-recent-schema.js";
-import { createBoundProfileFixture, withOfflineMaintenanceSync } from "../../../support/helpers/admission-fixture.js";
+import { createBoundProfileFixture, prepareUnenrolledPredecessor, withOfflineMaintenanceSync } from "../../../support/helpers/admission-fixture.js";
 
 function witnessFiles(store: ReturnType<typeof storeOwner>) {
   const machine = join(store.stateRoot, "machine"), name = `stopped-store-${store.binding.profileId}`;
@@ -395,4 +403,84 @@ it.each(["current", "schema 56", "schema 56 with a changed artifact"])("authenti
       assert.deepEqual(requireStoreWitness(store, path), upgraded);
     }
   } finally { await fixture.close(); }
+});
+
+function registeredExports(database: DatabaseSync) {
+  return createGeneratedArtifactRepository({ database, mutate: work => work().result }).exports;
+}
+
+it.each(["held", "direct", "healthy", "rollback", "completion"] as const)("checks the schema 56 protected export through %s startup", async scenario => {
+  const fixture = await createBoundProfileFixture();
+  const backup = vi.spyOn(AuthorityBackupService.prototype, "request");
+  const closed = vi.spyOn(profileBrowserClosure, "probeClosed").mockResolvedValue(undefined);
+  try {
+    const { machine, path, lifetime, workspace, stateRoot } = fixture;
+    const { profileId } = fixture.admission.profileBinding;
+    const store = storeOwner(machine, profileId), files = witnessFiles(store);
+    const hostFacts = { primaryDisplay: null }, exportId = randomUUID();
+    fixture.admission.release();
+    prepareUnenrolledPredecessor(machine, profileId);
+    {
+      using database = new DatabaseSync(path);
+      restoreSchema56LogTables(database);
+      registeredExports(database).register({ exportId, requestedBy: LOCAL_OPERATOR_ACTOR_ID, requestedAt: "2026-11-02T12:00:00.000Z",
+        request: { requestVersion: 3, selection: { kind: "activity", from: "2026-11-01", to: "2026-11-02", snapshotToken: "as1.synthetic.snapshot" } } });
+    }
+    inspectStoppedStore(store, "enroll");
+    const prior = requireStoreWitness(store, path);
+    assert.equal(prior.schemaVersion, 56);
+    assert.equal(prior.version, 2);
+    const direct = () => upgradeProfileAtStartup(profileBrowserClosure, machine, profileId, { hostFacts, clock: systemClock });
+    const changed = scenario === "held" || scenario === "direct";
+    if (changed) {
+      using database = new DatabaseSync(path);
+      const exports = registeredExports(database);
+      assert.deepEqual(exports.fail(exportId, 1), exports.getFile(exportId));
+      assert.equal(inspectNativeAuthority(database, 56).authorityGeneration, prior.generation);
+      assert.notEqual(readFenceTree(database).digest, prior.fences);
+    }
+    const paths = [path, files.pin, files.enrolled, files.witness], before = evidenceBytes(paths);
+    const backups = join(stateRoot, "backups", "authority");
+    if (scenario === "direct") {
+      await assert.rejects(direct, witnessRefusal("generation"));
+    } else {
+      if (scenario === "rollback" || scenario === "completion") {
+        const replace = privatePath.replacePrivateFile, stop = new Error("interrupted stopped migration");
+        const hook = vi.spyOn(privatePath, "replacePrivateFile").mockImplementation((stage, target) => {
+          replace(stage, target);
+          if (scenario === "completion" && target === files.witness) throw stop;
+          if (scenario === "rollback" && target === files.pin) throw stop;
+        });
+        try { await assert.rejects(direct, stop); } finally { hook.mockRestore(); }
+        assert.throws(() => requireStoreWitness(store, path), witnessRefusal("stale"));
+        using database = new DatabaseSync(path, { readOnly: true });
+        assert.equal(readMetaRow(database).schema_version, scenario === "rollback" ? 56 : CURRENT_AUTHORITY_SCHEMA_VERSION);
+      }
+      machine.release();
+      await initializeRegisteredPersonStores(workspace, lifetime, hostFacts, systemClock);
+      const standing = startupStandingForProfile(lifetime, profileId);
+      if (scenario === "held") {
+        assert.equal(standing?.standing, "held");
+        assert.equal(standing.code, "STORAGE_STOPPED_STORE_WITNESS_REFUSED");
+        assert.equal(backup.mock.calls.length, 0);
+        assert.equal(existsSync(backups), false);
+      } else assert.equal(standing?.standing, "open");
+    }
+    if (changed) assert.deepEqual(evidenceBytes(paths), before);
+    using database = new DatabaseSync(path, { readOnly: true });
+    const version = changed ? 56 : CURRENT_AUTHORITY_SCHEMA_VERSION;
+    assert.equal(inspectNativeAuthority(database, version).schemaVersion, version);
+    assert.equal(registeredExports(database).getFile(exportId)?.state, changed ? "failed" : "pending");
+    const current = requireStoreWitness(store, path);
+    if (changed) assert.deepEqual(current, prior);
+    else {
+      assert.equal(current.schemaVersion, version);
+      assert.equal(current.fences, readFenceTree(database).digest);
+      assert.notEqual(current.publication, prior.publication);
+    }
+  } finally {
+    backup.mockRestore();
+    closed.mockRestore();
+    await fixture.close();
+  }
 });
