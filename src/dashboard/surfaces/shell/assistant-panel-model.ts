@@ -170,7 +170,7 @@ export function useAssistantPanel({ conversationPort, ports, served, onOpenTarge
     const identity = generation.current;
     const progress: SendProgress = { requested: false, result: 'stopped' };
     const isShown = () => shown(identity);
-    const isCurrent = () => isShown() && served.canDispatch();
+    const isCurrent = () => isShown() && served.canDispatch(value.files.length === 0);
     let committed = false;
     const received = ({ sent }: AssistantUpload, queued = false) => {
       if (committed || !served.ownsSession()) return false;

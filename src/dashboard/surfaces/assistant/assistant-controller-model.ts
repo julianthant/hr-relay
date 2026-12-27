@@ -105,20 +105,28 @@ type AssistantControllerOptions = Readonly<Pick<Binding, "subjectRef" | "view" |
 const opensChat = ({ readModels = true, panelOpen = true }: AssistantControllerOptions) => readModels && panelOpen;
 const servedRows = (commands: DashboardCommandBinding | undefined) => commands?.authority.dayState.rows;
 
+function receiptIdentity({ account, usingApiKey, apiKeyAvailable }: AccountAccess) {
+  if (usingApiKey) return apiKeyAvailable;
+  const held = account.state === 'unavailable' && account.code === 'CHATGPT_USAGE_UNAVAILABLE' ? account.account : account;
+  return held?.state === 'connected' ? held.email : account;
+}
+
 function useSessionOwner(authority: unknown, access: AccountAccess, shellMounted: boolean, commands?: DashboardCommandBinding) {
   const { accountPort, readOnlyReason } = access;
   const { actorId, client: commandClient, authority: commandAuthority, readOnlyReason: commandReadOnly } = commands?.scope ?? {};
-  const identity = access.usingApiKey ? access.apiKeyAvailable : access.account.state === 'connected' ? access.account.email : access.account.state;
+  const identity = receiptIdentity(access);
   return useMemo(() => ({
     authority, accountPort, identity, readOnlyReason, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, executor: commands?.executor, feedback: commands?.feedback,
   }), [authority, accountPort, identity, readOnlyReason, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, commands?.executor, commands?.feedback]);
 }
 
-function currentAccount({ accountPort, accountBinding }: AccountAccess) {
+function currentAccount({ accountPort, accountBinding }: AccountAccess, textOnly: boolean) {
   const access = accountPort.getAssistantAccess?.();
   if (access?.mode === 'api-key') return access === accountBinding && access.apiKeyAvailable;
   const account = accountPort.getSnapshot();
-  return account === accountBinding && (account.state !== 'connected' || account.planUsage === 'enabled');
+  if (account !== accountBinding) return false;
+  if (account.state === 'connected') return account.planUsage === 'enabled';
+  return accountPort.mode === 'preview' || textOnly && account.state === 'unavailable' && account.code === 'CHATGPT_USAGE_UNAVAILABLE';
 }
 
 export function useAssistantController(client: AssistantQueries, authority: unknown, options: AssistantControllerOptions = {}) {
@@ -136,8 +144,8 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   const { owns, selected } = useControllerBinding(controller, controllers, binding, session);
   const ownsSession = () => writable && owns(chatId) && (history === undefined || history.has(chatId));
   const account = accountPresentation(access);
-  const canDispatch = () => ownsSession() && selected() && commands?.scope.readOnlyReason === undefined && !access.readChecking()
-    && (accountPort.mode !== 'live' || account.accountAvailable) && currentAccount(access);
+  const canDispatch = (textOnly = false) => ownsSession() && selected() && commands?.scope.readOnlyReason === undefined && !access.readChecking()
+    && (accountPort.mode !== 'live' || account.accountAvailable) && currentAccount(access, textOnly);
   useControllerLifecycle(controller, controllers, writable);
   useListReads(liveHistory, toast, opensChat(options), servedRows(commands));
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
