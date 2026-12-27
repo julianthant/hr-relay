@@ -180,7 +180,6 @@ function RecordsTable({ model, value, onOpenRun }: { model: DailyRecordsViewMode
     <RecordsPager model={model} value={value} />
   </>;
 }
-
 function RecordsSkeleton({ selection }: { selection: RecordsSelection }) {
   return <LoadingRegion label="Loading records"><span className="sr-only">Loading records…</span><div aria-hidden>
     <RecordsTableFrame selection={selection} label="Records loading" className="overflow-hidden">
@@ -192,7 +191,6 @@ function RecordsSkeleton({ selection }: { selection: RecordsSelection }) {
     </RecordsTableFrame>
   </div></LoadingRegion>;
 }
-
 type RecordsProblem = NonNullable<DailyRecordsViewModel["snapshot"]["failure"]>;
 type FailureProps = { metadata: DailyRecordsViewModel["metadata"]; exporting?: boolean; retry: () => void; onOpenRun?: OpenRun };
 function UnreadableRecordsFailure({ failure, metadata, exporting, onOpenRun }: FailureProps & { failure: Extract<RecordsProblem, { kind: "unreadable" }> }) {
@@ -200,7 +198,6 @@ function UnreadableRecordsFailure({ failure, metadata, exporting, onOpenRun }: F
   return <FailureNotice empty={!exporting} className={exporting ? undefined : FAILURE_HEIGHT} sentence={`Could not read a run${label ? ` in ${label}` : ""}`}
     action={onOpenRun && { label: "Open Logs", onClick: () => onOpenRun(failure.runId) }} />;
 }
-
 function RecordsFailure({ failure, ...props }: FailureProps & { failure: RecordsProblem }) {
   if (failure.kind === "unreadable") return <UnreadableRecordsFailure failure={failure} {...props} />;
   const { exporting, retry } = props;
@@ -208,7 +205,6 @@ function RecordsFailure({ failure, ...props }: FailureProps & { failure: Records
   if (exporting && failure.kind !== "stale") return <Notice tone="warning" title={toastSentence(sentence, "Could not download records")} />;
   return <FailureNotice empty={!exporting} className={exporting ? undefined : FAILURE_HEIGHT} sentence={sentence} action={action === undefined ? undefined : { label: action, onClick: retry }} />;
 }
-
 function RecordsStatus({ model, failureProps }: { model: DailyRecordsViewModel; failureProps: FailureProps }) {
   const { snapshot, query, valid, searching } = model;
   const { value, exportFailure, failure, loading } = snapshot;
@@ -234,10 +230,14 @@ export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
     aria-label="Daily records" className="settings-compact-page ds-table-list !gap-2 min-w-0 scroll-mt-4">
     <RecordsToolbar model={model} dates={dates} />
     <div data-records-line className="flex h-8 items-center gap-3 [--ds-row-control-h:32px]" onClickCapture={({ target, detail }) => {
-      const button = target instanceof Element && target.closest('[data-slot="calendar-nav-button"]');
-      if (button && detail > 0) requestAnimationFrame(() => {
-        if (document.activeElement === button) button.closest(".ds-calendar")?.querySelector<HTMLElement>('[role="grid"] [tabindex="0"]')?.focus();
+      const button = detail > 0 && target instanceof Element && target.closest('[data-slot="calendar-nav-button"]');
+      const grid = button && button.closest(".ds-calendar")?.querySelector('[role="grid"]');
+      if (!grid) return;
+      const observer = new MutationObserver(() => {
+        observer.disconnect();
+        if (document.activeElement === button) grid.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
       });
+      observer.observe(grid, { attributeFilter: ["aria-label"] });
     }}>
       <DateRangeFields dates={dates} inline />
       <DateRangeProblem dates={dates} problem={dates.problem} />
