@@ -199,7 +199,7 @@ it("never carries selected public-session authority into a replacement client", 
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
-it.each(["sign-in", "closure", "unmount", "replace"] as const)("defers a failed startup until visible and respects %s", async outcome => {
+it.each(["sign-in", "cancellation", "unmount", "replace"] as const)("defers a failed startup until visible and respects %s", async outcome => {
   vi.useFakeTimers();
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const change = (state: DocumentVisibilityState) => act(async () => {
@@ -209,7 +209,7 @@ it.each(["sign-in", "closure", "unmount", "replace"] as const)("defers a failed 
   const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   const pending = Promise.withResolvers<Response>();
   const draft = duoDraft("pending");
-  const closure = { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" };
+  const cancelling = { state: "cancelling", operationId: draft.operationId };
   const paths: string[] = [];
   let signal: AbortSignal | null | undefined;
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
@@ -261,7 +261,7 @@ it.each(["sign-in", "closure", "unmount", "replace"] as const)("defers a failed 
       assert.equal(paths.length, 2);
       return;
     }
-    const protectedState = outcome === "sign-in" ? draft : closure;
+    const protectedState = outcome === "sign-in" ? draft : cancelling;
     await act(async () => { pending.resolve(Response.json(protectedState)); });
     assert.deepEqual(session.state, protectedState);
     await advance(1000);
