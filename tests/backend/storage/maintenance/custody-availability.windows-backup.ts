@@ -85,13 +85,16 @@ function checkDirectReads(good: string, final: string, stage: string) {
   fs.renameSync(stage, final);
 }
 
-async function checkDashboardRecovery(workspace: string, first: RuntimeLifetimeLock, id: string, check: () => void) {
+async function checkDashboardRecovery(workspace: string, first: RuntimeLifetimeLock, id: string,
+  { check, trace }: { check: () => void; trace: ReturnType<typeof traceBackup> }) {
+  trace.phase("dashboard-start");
   const start = startup.initializeRegisteredPersonStores;
   using stores = vi.spyOn(startup, "initializeRegisteredPersonStores").mockImplementation(async (...args) => {
     assert.ok(args[0] === workspace && args[1] === first);
     await start(...args);
     assert.deepEqual(readPendingShutdownBackup(workspace), new Set([id]));
     check();
+    trace.phase("dashboard-replay");
   });
   await initializeDashboard(workspace, () => first, async () => ({ primaryDisplay: null }));
   assert.equal(stores.mock.calls.length, 1);
@@ -119,11 +122,7 @@ async function checkFinalMove(f: Profile, id: string, directory: string, previou
   check();
   const first = await RuntimeLifetimeLock.acquire(0);
   try {
-    trace.phase("dashboard-start");
-    await checkDashboardRecovery(f.workspace, first, id, () => {
-      check();
-      trace.phase("dashboard-replay");
-    });
+    await checkDashboardRecovery(f.workspace, first, id, { check, trace });
     assert.equal(readPendingShutdownBackup(f.workspace), undefined);
     assert.equal(manifests().length, 3);
     trace.phase("explicit-backup");
