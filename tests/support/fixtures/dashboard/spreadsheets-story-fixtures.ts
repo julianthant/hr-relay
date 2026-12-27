@@ -50,14 +50,19 @@ const WORKFLOWS: readonly WorkflowWorkbookRequirementInput[] = [{ id: "person-lo
   workbookReference: { id: "roster", keyFieldId: "eid", mode: "keys", writableFields: [] } }];
 const LONG_WORKSHEET = 11;
 const worksheetName = (sheet: number): string => sheet === LONG_WORKSHEET ? "Fall quarter onboarding, Graduate Division" : `Sheet${sheet + 1}`;
+function rowsOf(rows: number, version: number) {
+  return [{ id: "header", cells: HEADERS.map(value => ({ value })) },
+    ...Array.from({ length: rows }, (_, row) => ({ id: `row-${row}`, cells: [{ value: EMPLOYEE_IDS[(row + version) % EMPLOYEE_IDS.length] ?? "" }, { value: `Sample, Person ${row + 1}` }, { value: row % 2 === 0 ? "Active" : "" }] }))];
+}
 function workbookOf(seed: Seed, version: number): EditableWorkbookWire {
-  const rows = seed.rows ?? 4;
   return { name: seed.name, libraryId: seed.id, themes: [], hasFormulas: seed.formulas === true,
-    sheets: Array.from({ length: seed.sheets ?? 1 }, (_, sheet) => ({ id: `sheet-${sheet + 1}`, name: worksheetName(sheet), width: HEADERS.length, hidden: [], headerRow: 1,
-    columnBindings: HEADERS.map((sourceHeader, column) => { const mapped = seed.mapped !== false && sheet === 0 && FIELDS[column] !== null;
-      return { id: `sheet-${sheet + 1}-column-${column}`, sourceColumn: column, sourceHeader, fieldId: mapped ? FIELDS[column] : null, basis: mapped ? "header" as const : "unmapped" as const }; }),
-    rows: [{ id: "header", cells: HEADERS.map(value => ({ value })) },
-      ...Array.from({ length: rows }, (_, row) => ({ id: `row-${row}`, cells: [{ value: EMPLOYEE_IDS[(row + version) % EMPLOYEE_IDS.length] ?? "" }, { value: `Sample, Person ${row + 1}` }, { value: row % 2 === 0 ? "Active" : "" }] }))] })) };
+    sheets: Array.from({ length: seed.sheets ?? 1 }, (_, sheet) => {
+      let rows: ReturnType<typeof rowsOf> | undefined;
+      return { id: `sheet-${sheet + 1}`, name: worksheetName(sheet), width: HEADERS.length, hidden: [], headerRow: 1,
+        columnBindings: HEADERS.map((sourceHeader, column) => { const mapped = seed.mapped !== false && sheet === 0 && FIELDS[column] !== null;
+          return { id: `sheet-${sheet + 1}-column-${column}`, sourceColumn: column, sourceHeader, fieldId: mapped ? FIELDS[column] : null, basis: mapped ? "header" as const : "unmapped" as const }; }),
+        get rows() { return (rows ??= rowsOf(seed.rows ?? 4, version)); } };
+    }) };
 }
 interface Library { entry: WorkbookLibraryEntry; workbook: EditableWorkbookWire; createdAt: ReturnType<typeof at> }
 function libraryOf(seed: Seed, index: number): Library {
@@ -102,13 +107,10 @@ const json = (body: unknown, status = 200): Response => new Response(JSON.string
 const refusal = (code: string, message: string, status = 422): Response => json({ state: "error", code, message, retryable: false }, status);
 const never = (): Promise<Response> => new Promise<Response>(() => undefined);
 
-function sheetsState(options: SheetsStoryServerOptions) {
+function sheetsState(options: SheetsStoryServerOptions, actions: WorkbookLibraryAction[]) {
   const { seed = "mixed", catalog = "answer", open = "answer", action = "applied", save = "applied" } = options;
   const libraries = new Map<string, Library>(SEEDS[seed].map((item, index) => [item.id, libraryOf(item, index)]));
-  const actions: WorkbookLibraryAction[] = [];
-
   let created = 0;
-
   const entries = (): WorkbookLibraryEntry[] => [...libraries.values()].map(library => library.entry);
   const compatibility = () => projectWorkbookCompatibility(WORKFLOWS, entries().map(entry => ({ libraryId: entry.libraryId, version: entry.version,
     origin: entry.state.origin, removed: entry.state.removed,
@@ -121,7 +123,6 @@ function sheetsState(options: SheetsStoryServerOptions) {
     return { libraryId: record.libraryId, name: library.entry.name, typeId: TYPE.id, version: record.version, createdAt: record.createdAt, savedAt: record.savedAt, rowCount: library.entry.rowCount,
       sheets: decodeEditableWorkbook(record.workbook).sheets.map(sheet => ({ name: sheet.name, headerRow: sheet.headerRow ?? 1,
         columns: sheet.rows[(sheet.headerRow ?? 1) - 1].cells.map(cellText), ...(sheet.columnBindings === undefined ? {} : { columnBindings: sheet.columnBindings }) })) }; };
-
   const addLibrary = (name: string, from?: Library, stableId?: string): Library => {
     created += 1;
     const id = stableId ?? `added-${created}`;
@@ -129,16 +130,15 @@ function sheetsState(options: SheetsStoryServerOptions) {
     libraries.set(id, library);
     return library;
   };
-
   return { options, catalog, open, action, save, libraries, actions, catalogReads: 0, entries, compatibility, saved, summary, addLibrary };
 }
-
 type SheetsState = ReturnType<typeof sheetsState>;
 
 export function sheetsStoryServer(options: SheetsStoryServerOptions = {}): SheetsStoryServer {
-  const state = sheetsState(options);
-  const { actions } = state;
+  const actions: WorkbookLibraryAction[] = [];
+  let state: SheetsState | undefined;
   const fetchImpl = async (url: string, init?: RequestInit): Promise<Response> => {
+    state ??= sheetsState(options, actions);
     const request = new URL(url);
     options.beforeRequest?.(request, init);
     const { pathname } = request;
