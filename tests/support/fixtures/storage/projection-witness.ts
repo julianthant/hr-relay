@@ -38,7 +38,7 @@ function interruptPublication(store: Store, pin: string) {
   finally { hook.mockRestore(); }
 }
 
-export function projectionWitness(f: Fixture, version: 1 | 2) {
+export function projectionWitness(f: Fixture, version: 1 | 2, removeSearch: (database: DatabaseSync) => void) {
   const { path, stateRoot } = f, profileId = f.admission.profileBinding.profileId;
   const store = storeOwner(f.machine, profileId), machine = join(store.stateRoot, "machine");
   const name = "stopped-store-" + profileId, pin = join(store.control, name + ".pin"), witness = join(machine, name + ".json");
@@ -55,9 +55,15 @@ export function projectionWitness(f: Fixture, version: 1 | 2) {
   }
   const prior = requireStoreWitness(store, path);
   assert.equal(prior.version, version);
+  {
+    using database = new DatabaseSync(path);
+    assert.equal(witnessDigest(database, version), prior.fences);
+    removeSearch(database);
+  }
   const files = [path, pin, witness, marker];
   const good = files.map(file => readFileSync(file));
-  const watched = [...files, lock, join(store.control, "journal.json"), ...["state.db", "timeline.db", "dashboard.db"]
+  const watched = [...files, lock, join(stateRoot, "timeline.db"), join(stateRoot, "dashboard.db"),
+    join(store.control, "journal.json"), ...["state.db", "timeline.db", "dashboard.db"]
     .flatMap(base => ["-wal", "-shm", "-journal"].map(suffix => join(stateRoot, base + suffix)))];
   return {
     store, profileId, prior,

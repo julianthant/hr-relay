@@ -552,11 +552,7 @@ it.each([
   const backup = vi.spyOn(AuthorityBackupService.prototype, "request");
   const start = (lifetime: RuntimeLifetimeLock) => initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock);
   try {
-    {
-      using database = new DatabaseSync(f.path);
-      damageAuthority(database, "projection-missing", "");
-    }
-    const proof = projectionWitness(f, version);
+    const proof = projectionWitness(f, version, database => damageAuthority(database, "projection-missing", ""));
     f.machine.release();
     proof.disturb(scenario);
     const before = proof.snapshot();
