@@ -45,11 +45,12 @@ function mount(uploadOcrSource: DashboardClient["uploadOcrSource"]) {
   const render = (change = "initial") => {
     renders.length = 0;
     const probe = createElement(Probe, { client: change === "client" ? other : client, renders, commit });
-    const children = createElement(Suspense, { fallback: "hidden" }, probe, change === "hide" ? createElement(suspend) : null);
+    const suspending = change === "hide" || change === "replace";
+    const children = createElement(Suspense, { fallback: "hidden" }, probe, suspending ? createElement(suspend) : null);
     const draw = () => root.render(createElement(DashboardClientProvider, { client,
-      children: createElement(FixtureCommandBinding, { actorId: h.ACTOR_ID, requestKey: change === "scope" ? 1 : 0,
+      children: createElement(FixtureCommandBinding, { actorId: h.ACTOR_ID, requestKey: change === "scope" || change === "replace" ? 1 : 0,
         children }) }));
-    if (change === "hide") draw();
+    if (suspending) draw();
     else flushSync(draw);
   };
   act(() => render());
@@ -184,9 +185,10 @@ it.each(["committed", "abandoned"])("handles a PDF upload across a %s Suspense f
     const committed = change === "committed";
     await act(async () => {
       if (committed) view.render("hide");
-      else startTransition(() => view.render("hide"));
+      else startTransition(() => view.render("replace"));
     });
     expect(view.suspend).toHaveBeenCalled();
+    if (!committed) expect(view.renders[0]).toEqual({ files: 0, loading: false, error: null, retry: false, picks: {} });
     expect(view.host.textContent).toBe(committed ? "hidden" : "");
     expect(signal?.aborted).toBe(committed);
     act(() => view.render());
