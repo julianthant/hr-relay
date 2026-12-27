@@ -177,6 +177,7 @@ function loseAccountReply(origin: string) {
   let reads = 0;
   let writes = 0;
   let applied = false;
+  const signals = new Map<number, AbortSignal>();
   vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
     const route = new URL(url instanceof Request ? url.url : url);
     if (route.pathname === "/api/v1/commands") {
@@ -189,10 +190,14 @@ function loseAccountReply(origin: string) {
     if (route.origin !== origin || route.pathname !== "/api/v1/settings/editable") return send(url, init);
     const response = await send(url, init);
     const gate = gates.get(++reads);
-    if (gate) await gate.promise;
+    if (gate) {
+      assert.ok(init?.signal);
+      signals.set(reads, init.signal);
+      await gate.promise;
+    }
     return response;
   });
-  return { reads: () => reads, writes: () => writes, applied: () => applied, gates };
+  return { reads: () => reads, writes: () => writes, applied: () => applied, gates, signals };
 }
 
 it("keeps a lost Account save private across profiles and accepts only the returning owner's current read", async () => {
@@ -229,6 +234,7 @@ it("keeps a lost Account save private across profiles and accepts only the retur
     await waitReads(4);
     assertPencilsLocked();
     await screen.render(other, "installed");
+    assert.equal(held.signals.get(4)?.aborted, true);
     await act(async () => held.gates.get(4)?.resolve());
     await vi.waitFor(() => assertPencilsLocked(), { timeout: 30_000 });
     hidden();
