@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
+import { formatDuration } from "../../../../../src/dashboard/lib/date-format.js";
 import { EXECUTOR_EID } from "../../../../support/helpers/executor-sessions.js";
 import { createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 
@@ -14,10 +15,14 @@ const step = (state: string) => logs()?.querySelector(`nav[aria-label="Run timel
 const queueRow = (runId: string) => document.querySelector<HTMLElement>(`[data-demo-row-id="${runId}"]`);
 function duoWait() {
   const stage = step("Duo");
-  const elapsed = stage?.querySelector('.log-word + [aria-hidden="true"] + .log-meta')?.textContent ?? "";
-  const match = /^(?:(\d+)m )?(\d+)s$/u.exec(elapsed);
-  if (!match || !stage?.getAttribute("aria-label")?.includes(elapsed)) return undefined;
-  return Number(match[1] ?? 0) * 60 + Number(match[2]);
+  const line = stage?.querySelector('.log-word + [aria-hidden="true"] + .log-meta');
+  const seconds = line?.querySelector("time")?.dateTime.match(/^PT(\d+)S$/u);
+  if (!seconds || !line?.textContent?.startsWith("Duo · ")) return undefined;
+  const value = Number(seconds[1]);
+  assert.equal(line.textContent, `Duo · ${formatDuration(value)}`);
+  const duration = line.querySelector("time")?.parentElement;
+  assert.ok(duration?.id && stage?.getAttribute("aria-labelledby")?.split(" ").includes(duration.id));
+  return { seconds: value, text: line.textContent };
 }
 
 describe("a run that has not finished", () => {
@@ -62,11 +67,17 @@ describe("a run that has not finished", () => {
     assert.equal(step("Duo")?.getAttribute("aria-current"), "step");
     assert.equal(logs()?.querySelectorAll("nav [data-duo-wait]").length, 1);
     assert.equal(step("Duo")?.querySelector(".log-word")?.textContent, SEARCH);
-    assert.doesNotMatch(text, /Duo ·/u);
+    assert.equal(text.match(/Duo ·/gu)?.length, 1);
+    assert.match(logs()?.querySelector("header")?.textContent ?? "", /Needs Duo/u);
+    assert.doesNotMatch(logs()?.querySelector('[aria-label="Run logs"]')?.textContent ?? "", /Duo ·/u);
     const times = logs()?.querySelectorAll('[aria-label="Run logs"] time');
     assert.ok(times?.length);
     for (const time of times) assert.match(time.textContent ?? "", /^\d{1,2}:\d{2}:\d{2}(?: [AP]M)?$/u);
-    await relay.waitFor(() => (duoWait() ?? -1) > first ? true : undefined, "the wait to count up");
+    await relay.waitFor(() => {
+      const next = duoWait();
+      return next && next.seconds > first.seconds && next.text !== first.text ? true : undefined;
+    }, "the wait to count up");
+    assert.match(logs()?.textContent ?? "", /Approve the Duo push on your phone to sign in to UCPath\./u);
     assert.deepEqual(relay.stored.runs().map(run => run.outcome), [null]);
 
     relay.worker.approveDuo();

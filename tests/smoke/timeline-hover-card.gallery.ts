@@ -1,11 +1,21 @@
+import type { Page } from "@playwright/test";
 import { expect, saveStateFrame, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
 const STORY = "run-panel/timeline/hover-card";
 
+async function mount(page: Page, story: string) {
+  await page.goto("/");
+  await page.evaluate(id => {
+    const render: unknown = Reflect.get(window, "mount");
+    if (typeof render !== "function") throw new Error("Missing gallery mount");
+    Reflect.apply(render, window, [{ story: id }]);
+  }, story);
+}
+
 test.use({ viewport: { width: 1280, height: 720 } });
 
-test("the running step's card lists its substeps and a step without substeps shows its name and state", async ({ mount, page }) => {
-  await mount(STORY);
+test("the running step's card lists its substeps and a step without substeps shows its name and state", async ({ page }) => {
+  await mount(page, STORY);
   const timeline = page.getByRole("navigation", { name: "Run timeline" });
   await timeline.getByRole("button", { name: /^Read timecard · / }).focus();
   const card = page.locator(".log-step-card");
@@ -21,15 +31,25 @@ test("the running step's card lists its substeps and a step without substeps sho
   await saveStateFrame(page, `${STORY}/no-substeps`, 1280);
 });
 
-for (const width of [1024, 1440]) {
-  test(`Duo shows only elapsed time below the waiting bar at ${width}`, async ({ mount, page }) => {
+for (const { width, story, name, wait } of [
+  { width: 1024, story: "logs/needs-duo", name: "Read request", wait: "11m 39s" },
+  { width: 1440, story: "logs/needs-duo", name: "Read request", wait: "11m 39s" },
+  { width: 1024, story: "timeline/long-duo", name: "Finalize · Kuali finalization", wait: "123h 11m" },
+]) {
+  test(`${story} shows one Duo timer below the waiting bar at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 });
-    await mount("run-panel/logs/needs-duo");
-    const stage = page.getByRole("group", { name: "Read request · Duo · 11m 39s", exact: true });
+    if (story === "timeline/long-duo") await page.emulateMedia({ reducedMotion: "reduce" });
+    await mount(page, `run-panel/${story}`);
+    const stage = page.getByRole("group", { name: `${name} · Duo · ${wait}`, exact: true });
     const title = stage.locator(".log-word > span");
     const elapsed = stage.locator(".log-meta > span");
+    await expect(title).toBeVisible();
+    await expect(title).toHaveText(name.split(" · ")[0]);
     await expect(title).toBeInViewport({ ratio: 1 });
-    await expect(elapsed).toHaveText("11m 39s");
+    await expect(elapsed).toBeVisible();
+    await expect(elapsed).toHaveText(`Duo · ${wait}`);
+    expect((await page.locator(".log-strip").innerText()).match(/Duo ·/gu)).toHaveLength(1);
+    await expect(page.getByText("Needs Duo", { exact: true })).toBeVisible();
     await expect(elapsed).toBeInViewport({ ratio: 1 });
     await expect(elapsed).toHaveCSS("white-space", "nowrap");
     expect(await elapsed.evaluate(node => getComputedStyle(node, "::before").content)).toBe("none");
@@ -40,6 +60,14 @@ for (const width of [1024, 1440]) {
     const heading = await title.boundingBox();
     expect(heading!.y + heading!.height).toBeLessThanOrEqual(bounds!.y);
     expect((await elapsed.boundingBox())!.y).toBeGreaterThanOrEqual(bounds!.y + bounds!.height);
-    await expect(page.locator('[aria-label="Run logs"] time').first()).toHaveText("09:31:00");
+    const logs = page.locator('[aria-label="Run logs"]');
+    await expect(logs.locator("time").first()).toHaveText("09:31:00");
+    await expect(logs).not.toContainText("Duo ·");
+    const timer = await elapsed.boundingBox();
+    expect(timer!.y + timer!.height).toBeLessThanOrEqual((await logs.boundingBox())!.y);
+    for (const other of await page.locator(".log-cell:not([data-duo-wait]) .log-meta > span:visible").all()) {
+      const box = await other.boundingBox();
+      expect(box!.x + box!.width <= timer!.x || box!.x >= timer!.x + timer!.width).toBe(true);
+    }
   });
 }

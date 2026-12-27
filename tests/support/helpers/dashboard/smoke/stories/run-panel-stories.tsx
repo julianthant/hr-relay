@@ -31,7 +31,7 @@ import {
   COMPARISONS, HIRE_REVIEW, LONG_PICK, ONE_PICK, REVIEW_CARDS, INTERRUPTED_STEPS, RUN_DECISIONS, captureImage, captureOf, captureStep, decisionSteps, exampleDecision, exampleScenario,
 } from "../../../../fixtures/dashboard/run-panel-story-fixtures.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
-import { DECISION_READY, noop, panel, READY } from "./run-panel-host.js";
+import { DECISION_READY, duoPanel, noop, panel, READY } from "./run-panel-host.js";
 import { FOUND } from "./run-found-stories.js";
 import { MEMBER } from "./run-member-stories.js";
 import { StoryFrame } from "./story-frame.js";
@@ -187,8 +187,6 @@ const ENTRY = {
   note: NOTE.info,
   decision: DECISION["failed-retryable"],
 } satisfies Record<LogEntry["kind"], Story>;
-const duo = { system: "CRM", since: "2026-01-01T09:31:00Z", nowIso: "2026-01-01T09:42:39Z" };
-const duoWaitView = claimedLogView({ steps: [], timeline: logTimelineSample("empty") }, { time: "09:31:00", duo });
 const LOGS = {
   loading: { ...panel("Logs still loading", { steps: [], timeline: [], content: <LogFeedPadding><LogSkeleton /></LogFeedPadding> }), slowFetch: { region: READY } },
   refreshing: panel("Logs refreshing", { steps: readingSteps, timeline: reading, refreshing: true }),
@@ -205,7 +203,7 @@ const LOGS = {
   "load-failed": panel("Logs that could not load", { steps: [], timeline: [], content: <LogsNotLoaded /> }),
   unavailable: panel("Logs for a step that is gone", { steps: [], timeline: [], content: <LogsNotLoaded sentence="This run or step no longer exists." /> }),
   empty: panel("A run that has logged nothing yet", { steps: [], timeline: logTimelineSample("empty") }),
-  "needs-duo": panel("A run waiting for the Duo sign-in", duoWaitView),
+  "needs-duo": duoPanel(logTimelineSample("empty"), "2026-01-01T09:42:39Z"),
   claimed: panel("A claimed run before its first step logs", claimedLogView({ steps: [], timeline: logTimelineSample("empty") }, { time: "09:31:00" })),
 } satisfies Record<LogsResource, Story>;
 const preview = (state: DryRunState): Story => {
@@ -292,8 +290,9 @@ const REVIEW_NOTICE = {
 const stageNames = ["Kuali extraction", "Identity check", "Kronos timecard", "Identity approval", "Pending terminations", "UCPath transaction", "Kuali finalization"];
 const TIMELINE = {
   "seven-steps": panel("Seven steps including two identity stages", { steps: [], timeline: stageNames.map(label => ({ id: label, label, state: "pending", substeps: [] })) }),
+  "long-duo": duoPanel(stageNames.map((label, i) => ({ id: label, label, state: i === 6 ? "pending" : "completed", durationLabel: i < 6 ? "14s" : undefined, substeps: [] })), "2026-01-06T12:42:00Z"),
   "hover-card": panel("A running step with substeps, and a step with none", { steps: readingSteps, timeline: reading.map((stage, index) => index === 4 ? { ...stage, substeps: [] } : stage) }),
-} satisfies Record<"hover-card" | "seven-steps", Story>;
+} satisfies Record<"hover-card" | "seven-steps" | "long-duo", Story>;
 export const RUN_PANEL_STORIES = defineSurface("run-panel", {
   timeline: TIMELINE, header: HEADER, "log-header": LOG_HEADER, pause: PAUSE, logs: LOGS, decision: DECISION, pick: PICK, found: FOUND, compare: COMPARE, card: CARD,
   command: COMMAND, member: MEMBER, answered: ANSWERED, write: WRITE, failure: FAILURE, capture: CAPTURE, "capture-problem": CAPTURE_PROBLEM,

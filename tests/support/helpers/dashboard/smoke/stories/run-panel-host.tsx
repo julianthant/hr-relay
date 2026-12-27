@@ -1,5 +1,8 @@
 import type { ReactNode } from "react";
 import type { LinkedRunEntry } from "../../../../../../src/dashboard/surfaces/run-detail/linked-runs-model.js";
+import { claimedLogView } from "../../../../../../src/dashboard/surfaces/run-detail/logs/duo-wait-model.js";
+import { RunStateChips } from "../../../../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
+import { queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
 import { LogPanel } from "../../../../../../src/dashboard/surfaces/run-detail/log-panel.js";
 import type { LogStep } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import type { LogTimelineStage } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
@@ -50,3 +53,14 @@ function PanelStory({
 
 export const panel = (title: string, props: PanelProps, ready = READY): Story => ({ title, ready, render: () => <PanelStory {...props} /> });
 const saveWaits = (steps: readonly LogStep[]) => steps.some(({ entries }) => entries.some(entry => entry.kind === "decision" && entry.decision.state === "parked"));
+
+export function duoPanel(timeline: readonly LogTimelineStage[], nowIso: string): Story {
+  const since = "2026-01-01T09:31:00Z";
+  const time = "09:31:00";
+  const waiting = timeline.find(stage => stage.state === "pending");
+  if (!waiting) throw new Error("The Duo story needs a pending step");
+  const steps = [{ id: waiting.id, title: waiting.label, time, entries: [] }];
+  const view = claimedLogView({ steps, timeline }, { time, duo: { system: "CRM", since, nowIso } });
+  const row = queueStoryRow("running", 44, { operatorWait: { state: "present", kind: "duo", system: "crm", since } });
+  return panel("A run waiting for the Duo sign-in", { ...view, status: <RunStateChips row={row} /> });
+}
