@@ -224,7 +224,7 @@ and settles interrupted registrations for `profile-registration.ts` under stoppe
 stopped registration settlement to the issued installation lease.
 `storage/maintenance/custody-availability.ts` limits Windows maintenance to stopped shutdown backups and their recovery.
 `storage/maintenance/windows-backup-custody.ts` checks the offline owner, root, browser closure and publication.
-`storage/maintenance/windows-backup-attempt.ts` records creation identities and reclaims files inside interrupted attempt folders.
+`storage/maintenance/windows-backup-attempt.ts` records creation identities, reclaims files inside interrupted attempt folders and checks for displaced members before clearing a note.
 `storage/sqlite/backup-manifests.ts` checks backup membership, rejects Windows state backup sidecars and tracks file closure while hashing copies.
 `storage/sqlite/windows-backup-copy.ts` copies the database and write-ahead log through the read handles in `storage/windows-backup-handles.ts`.
 `storage/browser-root-launch.ts` binds launch handles to the browser registry and owns their native closure recovery.

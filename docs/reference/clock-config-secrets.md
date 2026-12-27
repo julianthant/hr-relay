@@ -1688,6 +1688,9 @@ including the retirement marker, replay checks the keepers and checks for compan
 retiring database path, even when a previous attempt already removed the database.
 
 If Windows moves a database but Relay cannot verify its destination, Relay keeps the attempt note.
+Startup checks recorded identities throughout the authority backup folder before clearing the note.
+If a member moved to an unexpected name, Relay warns and keeps the note, the displaced file and
+any replacement. This also applies when the original destination is empty.
 After a crash, startup moves a matching unfinished manifest back to its temporary name without
 replacing any file. It confirms the identity there before removing the note. If the move fails,
 the note stays and the backup still does not count. Startup retries the recorded people.

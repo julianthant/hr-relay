@@ -15,13 +15,18 @@ const entry = z.strictObject({
 });
 type Kind = z.infer<typeof entry>["kind"];
 const attemptName = /^\.authority-([a-f0-9-]{36})\.(?:attempt|.*\.tmp.*)$/u;
+const publishedMember = /^(authority-g\d+-\d{17}-([a-f0-9-]{36})\.shutdown\.sqlite)(?:\.(timeline\.db|dashboard\.db))?$/u;
 const changed = () => new Error("windows-backup-stage-changed");
 
-export function backupIdentity(path: string) {
+function backupEntry(path: string) {
   const stat = lstatSync(path, { bigint: true });
   if (!stat.isDirectory() && (!stat.isFile() || stat.nlink !== 1n)) throw changed();
   if (privatePathRejects(path, stat, stat.isDirectory() ? "directory-0700" : "file-0600")) throw changed();
-  return [stat.dev, stat.ino].join("/");
+  return { id: [stat.dev, stat.ino].join("/"), directory: stat.isDirectory() };
+}
+
+export function backupIdentity(path: string) {
+  return backupEntry(path).id;
 }
 
 function write(path: string, flags: "wx" | "a", contents: (id: string) => string) {
@@ -94,6 +99,33 @@ function setAsideManifest(prefix: string, ids: Map<Kind, string>, outside: boole
     fsyncPath(directory);
   }
   if (backupIdentity(stage) !== expected) throw changed();
+  return stage;
+}
+
+function* backupEntries(folder: string): Generator<{ path: string; id: string }> {
+  for (const name of readdirSync(folder)) {
+    const path = join(folder, name);
+    const current = backupEntry(path);
+    yield { path, id: current.id };
+    if (current.directory) yield* backupEntries(path);
+  }
+}
+
+function assertNoDisplacedEntries(prefix: string, ids: Map<Kind, string>, manifest: string | undefined) {
+  const directory = dirname(prefix);
+  const token = basename(prefix).slice(".authority-".length);
+  const recorded = new Set(ids.values());
+  let state: string | undefined;
+  for (const { path, id } of backupEntries(directory)) {
+    if (!recorded.has(id)) continue;
+    if (path === manifest && id === ids.get("manifest.json.tmp")) continue;
+    const member = publishedMember.exec(basename(path));
+    if (!manifest || dirname(path) !== directory || !member || member[2] !== token) throw changed();
+    const kind = member[3] === undefined ? "sqlite.tmp" : backupLogNames.find(log => log === member[3]);
+    if (!kind || id !== ids.get(kind)) throw changed();
+    state ??= member[1];
+    if (state !== member[1]) throw changed();
+  }
 }
 
 export function linkedAttempt(directory: string, path: string) {
@@ -123,8 +155,9 @@ function recover(prefix: string, held: () => boolean, outside: boolean, checkFol
     native.removeBackup(root, folder, true);
   }
   if (!held()) return false;
-  setAsideManifest(prefix, ids, outside);
+  const manifest = setAsideManifest(prefix, ids, outside);
   if (!held()) return false;
+  assertNoDisplacedEntries(prefix, ids, manifest);
   native.removeBackup(path, note);
   fsyncPath(dirname(path));
   return true;
@@ -139,7 +172,7 @@ function interrupted(names: string[]) {
       const outside = !name.endsWith(".attempt") && !name.endsWith(".logs.tmp");
       attempts.set(stage, outside || attempts.get(stage) === true);
     }
-    const member = /^(authority-g\d+-\d{17}-([a-f0-9-]{36})\.shutdown\.sqlite)(?:\.(?:timeline\.db|dashboard\.db))?$/u.exec(name);
+    const member = publishedMember.exec(name);
     if (member && !present.has(member[1] + ".manifest.json") && !present.has(member[1] + ".manifest.json.retiring")) attempts.set(member[2], true);
   }
   return attempts;
