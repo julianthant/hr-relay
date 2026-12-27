@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act } from "react";
+import { webcrypto } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
 import { launchWorkflows, type RerunLaunchSource } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { parseWorkflows } from "../../../../src/dashboard/surfaces/shell/shell-model.js";
@@ -32,12 +32,12 @@ async function preview(relay: Journey, source?: RerunLaunchSource) {
   const form = await openTransfer(relay, source);
   if (!source) await form.type(entry);
   await relay.press(dialog, /^Next$/u);
-  if (!source) {
-    const toggle = await relay.waitFor(() => [...document.querySelectorAll<HTMLInputElement>('[role="switch"], [role="checkbox"]')]
-      .find(node => node.closest("label")?.querySelector(".ds-switch-copy > span")?.textContent === "Dry run"
-        || node.getAttribute("aria-label") === "Dry run"), "Dry run");
-    if (!toggle.checked && toggle.getAttribute("aria-checked") !== "true") await act(async () => toggle.click());
-  }
+  const toggle = await relay.waitFor(() => [...dialog()?.querySelectorAll<HTMLInputElement>('[role="switch"]') ?? []]
+    .find(node => node.closest("label")?.textContent === "Dry run"), "Dry run");
+  assert.equal(toggle.checked, true);
+  assert.equal(toggle.disabled, true);
+  assert.ok(toggle.closest(".ds-run-row")?.textContent?.includes("Checks payroll rows without saving a draft"));
+  assert.equal(form.text().includes("Start live run"), false);
   await relay.press(dialog, /^Start dry run$/u);
   const run = await relay.waitFor(() => relay.stored.runs()[index], "the submitted preview");
   await screen.cleanup();
@@ -45,7 +45,9 @@ async function preview(relay: Journey, source?: RerunLaunchSource) {
 }
 
 it("cancels incomplete transfer input, reopens, reruns a preview and refuses the wrong employment record without saving", async () => {
+  vi.stubGlobal("crypto", webcrypto);
   const relay = await world.open();
+  assert.equal((await relay.client.readProfileSession()).state, "active");
   const form = await openTransfer(relay);
   assert.equal(form.disabled("Next"), true);
   await form.type("10000001 09/13/2026");
