@@ -372,6 +372,11 @@ it("clears a credential without claiming refusal or resending when no read succe
   assert.ok(attempt);
   const replay = await executor.replay(attempt.request.commandId, { scope, readback: async () => assert.fail("unexpected replay") });
   assert.equal(replay.kind, "refused");
+  const check = await executor.check(attempt.request.commandId, {
+    scope, observe: async () => assert.fail("unexpected observation"), readback: async () => assert.fail("unexpected readback"),
+  });
+  assert.equal(check.kind, "refused");
+  assert.equal(executor.retainedAttempts().some(attemptUnresolved), true);
   await h.action(() => h.controller().submit());
   assert.equal(h.sent.length, 1);
 });

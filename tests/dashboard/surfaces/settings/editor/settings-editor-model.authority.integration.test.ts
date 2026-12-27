@@ -149,7 +149,10 @@ it.each(["client", "epoch"])("drops both pencil and autosave drafts on direct sa
     control().update("ucpathPassword", "synthetic-password", true);
   });
   assert.equal(control().dirtyCount, 2);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  cleanups.push(() => { vi.useRealTimers(); });
   await h.workspace(replacement === "client" ? { ...h.client } : h.client, owner, replacement === "client" ? 1 : 2);
+  await act(async () => vi.advanceTimersByTimeAsync(1201));
   assert.deepEqual(control().draft, {});
   assert.equal(control().dirtyCount, 0);
   assert.deepEqual(h.writes, []);
@@ -484,6 +487,7 @@ it.each(["failed", "unchanged", "missing", "mismatch", "identical", "skipped", "
     await act(async () => reply.resolve());
     const after = executor.retainedAttempts().find(item => item.request === original.request);
     assert.equal(after?.outcome?.commandId, id);
+    assert.equal(control().concealed, problem === "epoch");
     assert.equal(after?.outcome?.kind, problem === "epoch" ? "uncertain" : "refused");
     assert.equal(control().locked, problem === "epoch");
     assert.equal(control().save.state, problem === "epoch" ? "unconfirmed" : "idle");
