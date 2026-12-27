@@ -337,3 +337,16 @@ it("keeps a failed filing separate from served attempts until the last sibling l
   assert.equal(host.querySelector("[data-queue-line]")?.textContent, "3 of 3 ended · 1 failed");
   assert.doesNotMatch(host.textContent ?? "", /attempt loaded/u);
 });
+
+it("includes a completed group's warning in the card and accessible sentence without repeating live progress", async () => {
+  const [parent, ...members] = group(10, "August", "done", [["Ann", "done"], ["Ben", "done"]]);
+  const done = { ...parent, liveMessage: { state: "present", value: "Reading the last page" } };
+  await render([QueueSurfaceWireSchema.parse(done), ...members]);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "2 of 2 done");
+  assert.equal(host.querySelector("[data-queue-open]")?.getAttribute("aria-description"), "2 of 2 done");
+  await render([QueueSurfaceWireSchema.parse({ ...done, warnings: { state: "present", count: 2, first: "Check the dates" } }), ...members]);
+  const sentence = "2 of 2 done · 2 warnings: Check the dates";
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, sentence);
+  assert.equal(host.querySelector("[data-queue-line]")?.getAttribute("data-hover-label"), sentence);
+  assert.equal(host.querySelector("[data-queue-open]")?.getAttribute("aria-description"), sentence);
+});
