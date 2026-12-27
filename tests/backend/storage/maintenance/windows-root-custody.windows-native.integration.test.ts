@@ -73,7 +73,6 @@ process.on("message", message => {
 })
 process.send("ready")
 `;
-
 async function hold(path: string, mode: string) {
   return startOwnedChild({
     command: process.execPath,
@@ -189,7 +188,8 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     calls.mockReturnValue(answer("clear|42:123:3"));
     if (mode === "alternating mappings") {
       assumeClearAvailability(resources);
-      for (const status of [0, 45, 0, 45, 0]) calls.mockReturnValueOnce(answer(status === 45 ? "" : "clear", status));
+      const clear = answer("clear"), mapped = answer("", 45);
+      calls.mockReturnValueOnce(clear).mockReturnValueOnce(mapped).mockReturnValueOnce(clear).mockReturnValueOnce(mapped).mockReturnValueOnce(clear);
     }
     if (mode === "lost" || mode === "changed") calls.mockReturnValueOnce(answer("clear|42:123:3")).mockReturnValueOnce(answer(mode === "lost" ? "clear" : "clear|42:123:2"));
     if (mode === "unknown" || mode === "none") calls.mockReturnValueOnce(answer("clear|42:123:" + (mode === "none" ? "4294967294" : "99")));
