@@ -102,7 +102,7 @@ function cancelRunDialog() {
 }
 
 async function pages(relay: Relay, batch: Awaited<ReturnType<typeof review>>, labels: string[]) {
-  await expand(relay, batch.id);
+  await expand(relay, batch.id, "optional");
   const root = () => card(batch.id);
   for (const [index, record] of batch.records.entries()) {
     const label = `Page ${index + 1} · Section ${index % 2 + 1}`;
@@ -112,12 +112,14 @@ async function pages(relay: Relay, batch: Awaited<ReturnType<typeof review>>, la
   }
 }
 
-async function expand(relay: Relay, id: string) {
+async function expand(relay: Relay, id: string, disclosure: "optional" | "required") {
   const root = () => card(id);
   const toggle = await relay.waitFor(() => root()?.querySelector<HTMLButtonElement>("[data-queue-chevron]"), "the I-9 group");
   if (toggle.getAttribute("aria-expanded") === "false") await act(async () => { toggle.click(); });
-  const more = root()?.querySelector<HTMLButtonElement>('[data-queue-members] button[aria-expanded="false"]');
-  if (more) await act(async () => { more.click(); });
+  const memberToggle = () => [...root()?.querySelectorAll<HTMLButtonElement>("[data-queue-members] button[aria-expanded]") ?? []]
+    .find(button => /^Show (?:\d+ more|fewer)$/u.test(button.textContent ?? ""));
+  const more = disclosure === "required" ? await relay.waitFor(memberToggle, "the I-9 member disclosure") : memberToggle();
+  if (more?.getAttribute("aria-expanded") === "false") await act(async () => { more.click(); });
 }
 
 it("opens both PDFs and each failed signer from Queue without showing conflicting employee facts", async () => {
@@ -140,7 +142,8 @@ it("opens both PDFs and each failed signer from Queue without showing conflictin
   const parent = await relay.waitFor(() => card(id)?.querySelector<HTMLButtonElement>("button[data-queue-open]"), "the I-9 parent");
   await act(async () => { parent.click(); });
   await opened(relay, id, "logs");
-  await expand(relay, id);
+  await expand(relay, id, "required");
+  assert.ok(card(id)?.querySelector('[data-queue-members="all"]'));
   for (const [index, { owner, records }] of owners.entries()) {
     for (const [page, record] of records.entries()) {
       const label = `PDF ${index + 1} · Page ${page + 1} · Section ${page + 1}`;
