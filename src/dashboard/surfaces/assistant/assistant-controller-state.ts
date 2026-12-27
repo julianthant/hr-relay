@@ -169,11 +169,10 @@ export function bindController(ctx: ControllerContext, next: Binding): void {
   if (sameBinding(next, ctx.binding)) return;
   const sameSession = next.session !== undefined && next.session === ctx.binding.session;
   const { turn } = ctx.state;
-  const waitingForFiles = turn.state === 'waiting' && ctx.outstanding?.onReceived !== undefined
-    && (turn.staged !== undefined || ctx.state.messages.at(-1)?.attachments !== undefined);
+  const waitingForReply = turn.state === 'waiting' && ctx.outstanding !== undefined && ctx.outstanding === ctx.recovery;
   ctx.binding = next;
   if (!sameSession) ctx.recovery = undefined;
-  if (sameSession && (turn.state === 'failed' || waitingForFiles)) return;
+  if (sameSession && (turn.state === 'failed' || waitingForReply)) return;
   ctx.failed = undefined;
   abortTurn(ctx);
   publish(ctx, assistantReducer(ctx.state, { type: 'cancel' }));
