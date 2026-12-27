@@ -197,7 +197,7 @@ function reconcileAttempts(directory: string, assertHeld: () => void) {
   }
 }
 
-function ownedFiles(owned: Map<string, string>) {
+function ownedFiles(owned: Map<string, string>, windows: boolean) {
   const check = (path: string) => {
     const id = owned.get(path);
     if (!id || backupIdentity(path) !== id) throw new Error("windows-backup-stage-changed");
@@ -208,7 +208,17 @@ function ownedFiles(owned: Map<string, string>) {
     loadCustodyNative().removeBackup(path, check(path), directory);
     owned.delete(path);
   };
-  return { check, remove };
+  return {
+    check,
+    remove,
+    removeLogs(root: string, assertHeld: () => void, ordinary: (root: string, held: () => void) => void) {
+      if (!windows) return ordinary(root, assertHeld);
+      assertHeld();
+      check(root);
+      for (const name of readdirSync(root)) remove(join(root, name));
+      remove(root, true);
+    },
+  };
 }
 
 function deferCompletion(path: string, attempt: ReturnType<typeof windowsAttempt> | undefined, check: (path: string) => string) {
@@ -230,7 +240,7 @@ function statePath(root: string, token: string) {
 export function backupPublication() {
   const owned = new Map<string, string>();
   const windows = process.platform === "win32";
-  const { check, remove } = ownedFiles(owned);
+  const { check, remove, removeLogs } = ownedFiles(owned, windows);
   let attempt: ReturnType<typeof windowsAttempt> | undefined;
   return {
     statePath,
@@ -265,13 +275,7 @@ export function backupPublication() {
       if (path.endsWith(".manifest.json")) deferCompletion(path, attempt, check);
     },
     remove,
-    removeLogs(root: string, assertHeld: () => void, ordinary: (root: string, held: () => void) => void) {
-      if (!windows) return ordinary(root, assertHeld);
-      assertHeld();
-      check(root);
-      for (const name of readdirSync(root)) remove(join(root, name));
-      remove(root, true);
-    },
+    removeLogs,
     finish() {
       if (backup.getStore()?.moved || owned.size > 0) return;
       attempt?.finish();
