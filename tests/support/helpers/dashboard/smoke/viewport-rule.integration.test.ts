@@ -13,7 +13,10 @@ it("measures a shared container once per viewport pass and checks each line agai
       const container = document.querySelector("div")!;
       const rect = container.getBoundingClientRect.bind(container);
       let count = 0;
-      container.getBoundingClientRect = () => { count += 1; return rect(); };
+      container.getBoundingClientRect = () => {
+        count += 1;
+        return rect();
+      };
       return () => count;
     });
     const check = () => fitsViewport({ page, storyId: "probe/rule/fixture", story: { title: "Fixture", render: () => null },
