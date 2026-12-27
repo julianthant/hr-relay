@@ -12,7 +12,7 @@ import { offlineMaintenanceWorkspace, type OfflineMaintenanceOperation } from ".
 import { assertOfflineMaintenanceForProcessRoot } from "../admission/process-root.js";
 import { privatePathRejects } from "../private-path.js";
 import { retainAuthoritySourceClosure } from "../source-closure.js";
-import { AuthorityDatabase } from "../sqlite/authority-database.js";
+import { stoppedReadFlatArchiveInventory } from "../sqlite/authority-database/stopped-inventory-reads.js";
 import type { RetainedBrowserProfile, ProfileBrowserClosure } from "./profile-browser-inventory.js";
 
 type FlatBrowserProbe = Readonly<{
@@ -90,7 +90,7 @@ export function flatBackupBrowserCensus(root: string, operation: OfflineMaintena
   assertOfflineMaintenanceForProcessRoot(operation, join(workspace, rebuildRuntimeIsolation.processLockRoot));
   const profileRoot = join(root, "browsers");
   if (timing === undefined) {
-    const { settings } = AuthorityDatabase.stopped.readFlatArchiveInventory(join(root, "state.db"), operation);
+    const { settings } = stoppedReadFlatArchiveInventory(join(root, "state.db"), operation);
     const config = resolveConfigWithProvenance(settings, { primaryDisplay: null }, clock, { stateRoot: root, artifactRoot: join(root, "artifacts") }).config;
     if (config.paths.browserProfileRoot !== profileRoot) throw new StorageBackupClosureUnprovedError();
     timing = { launchTimeoutMs: config.timeouts.sessionAcquireMs, closeProofMs: config.browser.closeProofMs };
