@@ -31,7 +31,6 @@ export function readCatalog(library: SpreadsheetLibrary, force = false, passive 
     return { state: 'failed' as const, error };
   });
   library.catalogRead = read;
-  if (library.snapshot.catalogReadFailed) publishLibrary(library, { catalogReadFailed: false });
   return read;
 }
 
