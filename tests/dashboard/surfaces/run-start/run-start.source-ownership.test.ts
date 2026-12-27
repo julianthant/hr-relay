@@ -169,17 +169,19 @@ function scopedPdf(oneClick: boolean, overrides: Partial<DashboardClient> = {}) 
   const close = vi.fn();
   const unexpected = vi.fn(async () => { throw new Error("unexpected launch"); });
   const client = h.stubClient({ rerunValues: read, submitStartPlan: unexpected, executeCommand: unexpected, previewRerunWarnings: unexpected, ...overrides });
+  const currentRead = vi.fn<DashboardClient["rerunValues"]>().mockResolvedValue({ state: "available", snapshot: previous });
+  const replacement = { ...client, rerunValues: currentRead };
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   const blocked = Promise.withResolvers<void>();
   const suspended = vi.fn((): never => { throw blocked.promise; });
-  function render(requestKey: number, { abandon = false, hide = false, rollover = false, refresh = false } = {}) {
+  function render(requestKey: number, { abandon = false, hide = false, rollover = false, refresh = false, swap = false } = {}) {
     const catalog = abandon ? RUN_DIALOG_ONBOARDING_CATALOG : refresh ? [...RUN_DIALOG_PDF_CATALOG] : RUN_DIALOG_PDF_CATALOG;
     const clock = rollover ? { nowIso: "2026-08-04T17:05:00.000Z" } : {};
     const dialog = createElement(RunStartDialog, {
       open: true, actorId: h.ACTOR_ID, panelWorkflowId: pdf.workflowId, catalog, onOpenChange: close,
       rerun: { source: abandon ? { ...source } : source, oneClick },
     });
-    root.render(createElement(ToastProvider, null, createElement(DashboardClientProvider, { client,
+    root.render(createElement(ToastProvider, null, createElement(DashboardClientProvider, { client: swap ? replacement : client,
       children: createElement(FixtureCommandBinding, { actorId: h.ACTOR_ID, requestKey, ...clock,
         children: createElement(Suspense, { fallback: "Launch hidden" }, dialog, abandon || hide ? createElement(suspended) : null) }) })));
   }
@@ -188,7 +190,7 @@ function scopedPdf(oneClick: boolean, overrides: Partial<DashboardClient> = {}) 
     assert.doesNotMatch(document.body.textContent ?? "", /Sample run: nothing runs/u);
     assert.equal(unexpected.mock.calls.length, 0);
   }
-  return { render, pending, read, restore, preview, expectIdle, close, suspended, unmount: () => root.unmount() };
+  return { render, pending, read, currentRead, restore, preview, expectIdle, close, suspended, unmount: () => root.unmount() };
 }
 
 const delayed = [
@@ -231,6 +233,36 @@ async function expireRead({ reply, aba }: typeof delayed[number], rollover: bool
     await retryExpired(view);
   } finally { act(view.unmount); }
 }
+
+it.each([true, false])("keeps an expired source attended across client replacement with oneClick %s", async oneClick => {
+  const view = scopedPdf(oneClick);
+  try {
+    await act(async () => view.render(0));
+    await act(async () => view.render(1));
+    assert.match(document.body.textContent ?? "", /The dashboard changed before the result could be confirmed/u);
+    await act(async () => view.render(1, { swap: true }));
+    await act(async () => view.pending.resolve({ state: "refused", code: "sample-run" }));
+    await settleAll();
+    assert.equal(view.currentRead.mock.calls.length, 0);
+    assert.equal(view.read.mock.calls.length, 1);
+    assert.equal(view.restore.mock.calls.length, 0);
+    assert.equal(view.preview.mock.calls.at(-1)?.[0].snapshot, null);
+    assert.equal(view.preview.mock.calls.at(-1)?.[0].pdfInput.draft, null);
+    view.expectIdle();
+    const retry = h.buttons().find(button => h.buttonName(button) === "Retry");
+    assert.ok(retry);
+    await act(async () => retry.click());
+    await settleAll();
+    await act(async () => view.render(1, { swap: true, refresh: true }));
+    await settleAll();
+    assert.equal(view.currentRead.mock.calls.length, 1);
+    assert.equal(view.read.mock.calls.length, 1);
+    assert.equal(view.restore.mock.calls.length, 1);
+    assert.deepEqual(view.preview.mock.calls.at(-1)?.[0].snapshot, previous);
+    assert.ok(document.querySelector(".launch-dialog"));
+    view.expectIdle();
+  } finally { act(view.unmount); }
+});
 
 it.each(delayed)("requires explicit retry after day replacement with delayed $reply and ABA $aba", row => expireRead(row, false));
 
