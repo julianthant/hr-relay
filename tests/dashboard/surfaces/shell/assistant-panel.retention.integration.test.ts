@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, it, vi } from 'vitest';
+import { ERROR_CATALOG } from '../../../../src/models/failures/error-catalog.js';
 import { importWorkbook } from '../../../../src/rules/spreadsheets/workbook-io.js';
 import { createRowStore, type AssistantQueries } from '../../../../src/dashboard/client/index.js';
 import { ChatGptAccountContext, type ChatGptAccountResource } from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
@@ -43,9 +44,9 @@ function scenario(mode: string) {
   const retry = mode.endsWith('Retry');
   const direct = retry || mode.startsWith('direct');
   const restricted = mode.includes('quota') || mode.endsWith('disabled');
-  const replaced = mode.endsWith('replacement') || mode === 'aborted history';
+  const replaced = mode.endsWith('replacement') || mode.endsWith('aborted history');
   const rejected = mode === 'direct refusal' || mode === 'direct uncertain';
-  const spreadsheet = mode.endsWith('usage') || mode.includes('disabled') || mode === 'wrapped replacement';
+  const spreadsheet = mode.includes('unidentified') || mode.endsWith('usage') || mode.includes('disabled') || mode === 'wrapped replacement';
   return { retry, direct, restricted, replaced, rejected, spreadsheet };
 }
 
@@ -53,11 +54,16 @@ it.each([
   'remount', 'refresh', 'switch', 'aborted history', 'late readback', 'explicit Retry', 'refresh before Retry',
   'held quota', 'late quota', 'actor replacement', 'direct refresh', 'direct quota', 'direct lost response', 'quota before Retry',
   'held usage', 'late usage', 'pushed usage', 'held disabled', 'late disabled', 'email replacement', 'port replacement', 'wrapped replacement',
+  'held unidentified', 'late unidentified', 'unidentified replacement', 'unidentified aborted history', 'direct unidentified',
+  'crossed usage', 'text usage Send', 'file usage before Retry', 'text usage before Retry', 'disabled before Retry',
   'direct refusal', 'direct uncertain', 'disabled during staging',
 ] as const)('retains the stored attachment once after %s', async mode => {
   const { relay, client, profileId, lifetime, history, chatId, change, conversation } = await openChat();
   const { retry, direct, restricted, replaced, rejected, spreadsheet } = scenario(mode);
-  const names = spreadsheet ? ['note.txt', 'sample.csv'] : ['note.txt'];
+  const textOnly = mode.startsWith('text usage');
+  const crossed = mode === 'crossed usage';
+  const unidentified = mode.includes('unidentified');
+  const names = textOnly ? [] : spreadsheet ? ['note.txt', 'sample.csv'] : ['note.txt'];
   const create = vi.fn(client.workbookCreate.bind(client));
   const save = vi.fn(client.workbookSave.bind(client));
   const adapter = createSpreadsheetWiringAdapter({ ...client, workbookCreate: create, workbookSave: save });
@@ -97,6 +103,9 @@ it.each([
   let refusal: string | undefined;
   let stagedReady = false;
   let pushed = false;
+  const releaseRead = Promise.withResolvers<void>();
+  const heldView = Promise.withResolvers<Awaited<ReturnType<typeof conversation>>>();
+  let failedReads = 0;
   const queries: AssistantQueries = {
     ...client,
     async assistantStageAttachment(...args) {
@@ -118,7 +127,16 @@ it.each([
       return result;
     },
     async assistantConversation(id, signal) {
-      if (unavailable || pushed) throw new Error('Readback unavailable');
+      if (unavailable || pushed) {
+        failedReads++;
+        throw new Error('Readback unavailable');
+      }
+      if (crossed && stored.length) {
+        const view = await conversation(id, signal);
+        heldView.resolve(view);
+        await releaseRead.promise;
+        return view;
+      }
       return conversation(id, signal);
     },
     async assistantChangeTurn(operation, signal) {
@@ -127,7 +145,7 @@ it.each([
       const result = await change(operation, signal);
       if (operation.operation === 'enqueue' && result.state === 'updated') stored.push(operation.request.messageId);
       await gate.promise;
-      if (unavailable || mode === 'pushed usage') throw new Error('Acknowledgement lost');
+      if (unavailable || crossed || mode === 'pushed usage') throw new Error('Acknowledgement lost');
       return result;
     },
   };
@@ -136,7 +154,7 @@ it.each([
   let controller!: ReturnType<typeof useAssistantController>;
   function Harness({ current, version, open }: { current: typeof session; version: number; open: boolean }) {
     const id = current.conversationPort.initial().id;
-    const served = useAssistantController(queries, profileId, { history, chatId: id, readModels: open, commands: mode === 'actor replacement' || mode === 'pushed usage' ? commands : undefined });
+    const served = useAssistantController(queries, profileId, { history, chatId: id, readModels: open, commands: mode === 'actor replacement' || crossed || mode === 'pushed usage' ? commands : undefined });
     controller = served;
     turn = served.state.turn.state;
     return createElement(AssistantPanel, { key: id + version, served, draft: current.draft,
@@ -157,10 +175,12 @@ it.each([
     assert.equal(controller.canCompose, planUsage === 'enabled');
   }
   async function unread(email = connected.email) {
-    const held = { ...connected, email };
-    const code = 'CHATGPT_USAGE_UNAVAILABLE';
+    const code = 'CHATGPT_USAGE_UNAVAILABLE' as const;
+    const message = ERROR_CATALOG[code].text;
+    const held = unidentified || textOnly || mode.includes('before Retry')
+      ? { state: 'unavailable' as const, code, message } : { ...connected, email };
     resource = { state: 'failed', code, account: held };
-    snapshot.mockReturnValue({ state: 'unavailable', code, account: held, message: 'Usage unavailable' });
+    snapshot.mockReturnValue({ state: 'unavailable', code, account: held, message });
     await show();
     assert.equal(controller.canCompose, true);
   }
@@ -179,6 +199,7 @@ it.each([
     }
   }
   async function changeHeldAccount() {
+    if (unidentified && !unavailable) await unread();
     if (mode === 'refresh') await refresh();
     if (mode === 'held quota') await refresh('limit-reached');
     if (mode === 'held disabled') await refresh('disabled');
@@ -192,18 +213,25 @@ it.each([
       port = assistantAccountPort(connected);
       await show();
     }
-    if (mode === 'pushed usage') {
+    if (mode === 'pushed usage' || crossed) {
       observed.mockClear();
       await act(async () => {
         rows.apply([{ model: 'assistant', key: 'chats', value: { state: 'available', value: {
           serverId: crypto.randomUUID(), change: 1, chats: [{ id: chatId, change: 1 }],
         } } }]);
       });
-      const view = await relay.waitFor(() => observed.mock.calls[0]?.[0], 'the pushed conversation');
+      const view = crossed ? await heldView.promise : await relay.waitFor(() => observed.mock.calls[0]?.[0], 'the pushed conversation');
       assert.ok(view.messages.some(row => row.id === stored[0]));
       assert.equal(view.turnQueue?.activeId, null);
       assert.equal(view.turnQueue?.items.length, 0);
       pushed = true;
+      if (crossed) {
+        const messages = controller.state.messages;
+        await unread();
+        await act(async () => { releaseRead.resolve(); });
+        assert.deepEqual(controller.state.messages, messages);
+        assert.equal(observed.mock.calls.length, 0);
+      }
     }
     if (mode === 'actor replacement') {
       commands = { ...commands, scope: { ...binding.scope, actorId: 'replacement' } };
@@ -224,11 +252,15 @@ it.each([
       gate.resolve();
       await sending.value;
     });
+    if (crossed) {
+      assert.ok(failedReads > 0);
+      assert.equal(observed.mock.calls.length, 0);
+    }
     if (unavailable) {
       assert.equal(attempts.length, 1);
       assert.equal(session.conversationPort.initial().files.length, 0);
       assert.equal(session.draft.read().files.length, names.length);
-      if (mode === 'late usage') await unread();
+      if (mode === 'late usage' || unidentified) await unread();
       if (mode === 'late disabled') await refresh('disabled');
       if (mode === 'late quota') await refresh('limit-reached');
       unavailable = false;
@@ -244,7 +276,8 @@ it.each([
       assert.equal(turn, 'waiting');
       assert.equal(session.conversationPort.initial().files.length, 0);
       const messages = controller.state.messages;
-      await refresh(restricted ? 'limit-reached' : 'enabled');
+      if (unidentified) await unread();
+      else await refresh(restricted ? 'limit-reached' : 'enabled');
       await act(async () => { gate.resolve(); });
       await relay.waitFor(() => turn !== 'waiting' ? true : undefined, 'the direct receipt');
       assert.equal(turn, mode === 'direct uncertain' ? 'unknown' : 'idle');
@@ -253,12 +286,15 @@ it.each([
     }
     await relay.waitFor(() => turn === 'failed' ? true : undefined, 'the failed direct turn');
     assert.equal(attempts.length, 1);
-    assert.equal(session.draft.read().files.length, 1);
+    assert.equal(session.draft.read().files.length, names.length);
     assert.equal(session.conversationPort.initial().files.length, 0);
     if (mode === 'refresh before Retry') await refresh();
-    if (mode === 'quota before Retry') {
-      const previous = controller;
-      await refresh('limit-reached');
+    const previous = controller;
+    if (mode.includes('usage before Retry')) await unread();
+    if (mode === 'quota before Retry' || mode === 'disabled before Retry' || mode === 'file usage before Retry') {
+      if (mode !== 'file usage before Retry') await refresh(mode === 'disabled before Retry' ? 'disabled' : 'limit-reached');
+      assert.ok(!Array.from(host.querySelectorAll('button')).some(button => button.textContent === 'Retry'));
+      await assertBlockedSend();
       const file = { name: 'quota.txt', bytes: new Uint8Array([1]), mediaType: 'text/plain' };
       await assert.rejects(previous.stageAttachment(file));
       await assert.rejects(controller.stageAttachment(file));
@@ -275,6 +311,31 @@ it.each([
     assert.equal(turn, 'idle');
     assert.deepEqual(attempts[1], attempts[0]);
   }
+  async function assertBlockedSend() {
+    const button = host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
+    assert.equal(button?.disabled, true);
+    const count = sends.mock.calls.length;
+    await act(async () => {
+      button?.click();
+      button?.form?.requestSubmit();
+    });
+    assert.equal(sends.mock.calls.length, count);
+  }
+  async function recoverIdentity() {
+    assert.equal(retained.mock.calls.length, 0);
+    assert.equal(host.querySelector('textarea')?.value, 'Read this note');
+    assert.deepEqual(session.draft.read().files.map(file => file.name), names);
+    await assertBlockedSend();
+    if (mode === 'unidentified aborted history') lifetime.abort();
+    if (mode === 'unidentified replacement') {
+      const replacement = { ...connected, email: 'replacement@example.test' };
+      resource = { state: 'loaded', account: replacement };
+      snapshot.mockReturnValue(replacement);
+      await show();
+    }
+    await refresh();
+    await refresh();
+  }
   async function verifyStoredSend() {
     if (!replaced && !rejected) {
       const send = host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
@@ -286,7 +347,7 @@ it.each([
       });
     }
     assert.equal(sends.mock.calls.length, 1);
-    assert.equal(staged.mock.calls.length, 1);
+    assert.equal(staged.mock.calls.length, textOnly ? 0 : 1);
     assert.equal(registered.mock.calls.length, spreadsheet ? 1 : 0);
     assert.equal(create.mock.calls.length, spreadsheet ? 1 : 0);
     assert.equal(save.mock.calls.length, 0);
@@ -294,7 +355,9 @@ it.each([
     assert.deepEqual(operations, direct ? [] : ['enqueue']);
     assert.equal(attempts.length, retry ? 2 : 1);
     const [request] = attempts;
-    assert.ok(request?.attachments?.length === 1);
+    assert.ok(request);
+    if (textOnly) assert.equal(request.attachments, undefined);
+    else assert.ok(request.attachments?.length === 1);
     assert.equal(request.conversationId, chatId);
 
     const view = await conversation(chatId);
@@ -311,9 +374,10 @@ it.each([
       return;
     }
     assert.deepEqual(stored, [request.messageId]);
-    assert.deepEqual(view.messages.flatMap(row => row.attachments), [{ id: request.attachments[0], name: 'note.txt' }]);
-    assert.deepEqual(associations, [{ id: request.attachments[0], name: 'note.txt' }]);
-    assert.deepEqual(matching.map(row => row.attachments), [[{ id: request.attachments[0], name: 'note.txt' }]]);
+    const expected = textOnly ? [] : [{ id: request.attachments?.[0], name: 'note.txt' }];
+    assert.deepEqual(view.messages.flatMap(row => row.attachments), expected);
+    assert.deepEqual(associations, expected);
+    assert.deepEqual(matching.map(row => row.attachments), [expected]);
     assert.equal(stored.length, 1);
     assert.equal(relay.stored.writeIntents(), 0);
     assert.deepEqual(relay.stored.writeAttempts(), []);
@@ -330,7 +394,7 @@ it.each([
     assert.deepEqual(session.conversationPort.initial().files.map(file => file.name), names);
     assert.equal(session.draft.read().files.length, 0);
     assert.equal(host.querySelector('textarea')?.value, '');
-    assert.equal(retained.mock.calls.length, 1);
+    assert.equal(retained.mock.calls.length, textOnly ? 0 : 1);
     assert.equal(subscriptions, 1);
     if ((restricted || mode.endsWith('usage')) && !retry) {
       assert.equal(controller.canCompose, mode.endsWith('usage'));
@@ -348,7 +412,7 @@ it.each([
     assert.ok(input && box);
     Object.defineProperty(input, 'files', { value: [new File(['Synthetic note'], 'note.txt')] });
     await act(async () => {
-      input.dispatchEvent(new Event('change', { bubbles: true }));
+      if (!textOnly) input.dispatchEvent(new Event('change', { bubbles: true }));
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'Read this note');
       box.dispatchEvent(new Event('input', { bubbles: true }));
     });
@@ -358,6 +422,16 @@ it.each([
       const draft = session.draft.read();
       await act(async () => session.draft.retain({ ...draft, files: [...draft.files, { id: crypto.randomUUID(), name: workbook.name, status: 'Attached', workbook }] }));
     }
+    if (mode === 'direct unidentified') {
+      await unread();
+      await assertBlockedSend();
+      assert.equal(staged.mock.calls.length, 0);
+      assert.equal(registered.mock.calls.length, 0);
+      assert.equal(create.mock.calls.length, 0);
+      assert.deepEqual(operations, []);
+      await refresh();
+    }
+    if (mode === 'text usage Send') await unread();
     await relay.press(() => host, /^Send message$/u);
     if (mode === 'disabled during staging') {
       await relay.waitFor(() => stagedReady || undefined, 'the staged file');
@@ -380,9 +454,11 @@ it.each([
     }
     if (direct) await settleDirect();
     else await settleQueue();
+    if (unidentified) await recoverIdentity();
     await verifyDraft();
     await verifyStoredSend();
   } finally {
+    releaseRead.resolve();
     gate.resolve();
     await act(async () => root.unmount());
     snapshot.mockRestore();
