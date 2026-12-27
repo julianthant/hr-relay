@@ -5,7 +5,7 @@ import { CompareReferenceFields, referenceComparisonForGate } from "../../src/mo
 import { deriveSchemaHash } from "../../src/models/validation/schema-bound-value.js";
 import { RunCheckpointRecordSchema } from "../../src/models/workflow/checkpoint.js";
 import { taskImplFingerprint } from "../../src/workflow-kit/fingerprints.js";
-import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
+import { descriptorRuntimeNodes, workflowDryRunSupport, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
 import type { planCopySeed } from "../profiles/seed-copy.js";
 
 export const demoPeople = [
@@ -96,8 +96,8 @@ function caseyReferenceCheckpoint(run: RunRecord) {
   });
 }
 
-function previewRun(row: SeedRun) {
-  const writeFree = row.write === undefined && !descriptorRuntimeNodes(row.workflow).some(node => node.kind === "transaction");
+function previewRun(row: SeedRun, readOnly: boolean) {
+  const writeFree = row.write === undefined && readOnly;
   const run = RunRecordSchema.parse({ ...row.run, envelope: { ...row.run.envelope, browserMode: "headless", ...(writeFree ? { dryRun: false } : {}) } });
   if ("live" in row && row.workflow.id === "person-lookup" && row.state === "waiting") {
     return { ...row, run, checkpoints: [caseyReferenceCheckpoint(run)] };
@@ -106,7 +106,10 @@ function previewRun(row: SeedRun) {
 }
 
 export function previewSeedPlan(plan: ReturnType<typeof planCopySeed>) {
-  const runs = plan.runs.map(previewRun);
-  const readOnlyWorkflows = [...new Set(runs.flatMap(row => descriptorRuntimeNodes(row.workflow).some(node => node.kind === "transaction") ? [] : [row.workflow.id]))];
-  return { ...plan, runs, notifications: [], readOnlyWorkflows };
+  const readOnly = new Set(plan.runs.flatMap(({ workflow }) => {
+    const support = workflowDryRunSupport(workflow);
+    return support.state === "unsupported" && support.reason === "no-transaction-node" ? [workflow.id] : [];
+  }));
+  const runs = plan.runs.map(row => previewRun(row, readOnly.has(row.workflow.id)));
+  return { ...plan, runs, notifications: [], readOnlyWorkflows: [...readOnly] };
 }
