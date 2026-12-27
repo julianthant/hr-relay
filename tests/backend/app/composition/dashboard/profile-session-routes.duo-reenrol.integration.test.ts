@@ -8,7 +8,6 @@ import { z } from "zod";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import * as storageCompose from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { ProfileSessionRefusedError } from "../../../../../src/backend/profiles/profile-errors.js";
-import * as profileDrain from "../../../../../src/backend/profiles/profile-runtime-drain.js";
 import { profileProcessQuery } from "../../../../../src/backend/storage/maintenance/process-closure.js";
 import * as profileSession from "../../../../../src/backend/profiles/profile-session.js";
 import { createProfileRegistry } from "../../../../../src/backend/profiles/registry.js";
@@ -175,7 +174,12 @@ it("refuses every Duo re-enrolment route without the session credential or the m
 });
 
 it("closes an open Duo re-enrolment on cancellation and before a supported deletion reaches a busy drain", async () => {
-  using drain = vi.spyOn(profileDrain, "drainForLogout").mockRejectedValue(new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED"));
+  const drain = vi.fn<ReturnType<typeof storageCompose.composeProfileRuntime>["logout"]["drainForLogout"]>();
+  const compose = storageCompose.composeProfileRuntime;
+  using _profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {
+    const profile = compose(input);
+    return { ...profile, logout: { ...profile.logout, drainForLogout: drain } };
+  });
   const started = await boot();
   try {
     const { post, credential, state } = await signedIn(started.base);
@@ -196,6 +200,11 @@ it("closes an open Duo re-enrolment on cancellation and before a supported delet
     const reopened = DuoReenrolStateSchema.parse(await (await post("/api/v1/profile/duo/reenrol/begin", {}, session)).json());
     assert.equal((await post("/api/v1/profile/duo/reenrol/start", { operationId: reopened.operationId, method: "key" }, session)).status, 200);
     const path = join(started.f.machine.stateRoot, "machine", "operations", `${reopened.operationId}.json`);
+    assert.equal(existsSync(path), true);
+    drain.mockImplementation(async () => {
+      assert.equal(existsSync(path), false);
+      throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED");
+    });
     let openAtCheck = false;
     using support = vi.spyOn(profileProcessQuery, "supported").mockImplementation(() => {
       openAtCheck = existsSync(path);
@@ -215,7 +224,9 @@ it("closes an open Duo re-enrolment on cancellation and before a supported delet
   } finally { await started.stop(); }
 });
 
-it("keeps the pending Duo attempt, browser and session intact when account deletion is unsupported", async () => {
+const refusalModes = process.platform === "darwin" ? ["simulated"] : ["current platform", "simulated"];
+
+it.each(refusalModes)("keeps the pending Duo attempt, browser and session intact when account deletion is unsupported (%s)", async mode => {
   const provider = syntheticOnboardingDuo();
   provider.browserState = () => ({ state: "open", generation: 1 });
   const started = await boot(provider);
@@ -236,11 +247,13 @@ it("keeps the pending Duo attempt, browser and session intact when account delet
     assert.equal(active.state, "active");
     using cancel = vi.spyOn(provider, "cancel");
     using close = vi.spyOn(provider, "closeBrowser");
-    using support = vi.spyOn(profileProcessQuery, "supported").mockReturnValue(false);
+    if (mode === "current platform") assert.equal(profileProcessQuery.supported(), false);
+    using support = vi.spyOn(profileProcessQuery, "supported");
+    if (mode === "simulated") support.mockReturnValue(false);
     const refused = await post("/api/v1/profile/delete-account", {
       confirmed: true, expectedProfileId: state.profileId, expectedEpoch: state.epoch }, credential);
     assert.deepEqual([refused.status, await refused.json()], [409, { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" }]);
-    assert.equal(support.mock.calls.length, 1);
+    assert.equal(support.mock.calls.length, process.platform === "win32" ? 0 : 1);
     assert.deepEqual([cancel.mock.calls.length, close.mock.calls.length], [0, 0]);
     assert.deepEqual(erasureRecords(started.f.root), []);
     assert.deepEqual(readFileSync(path), before);
