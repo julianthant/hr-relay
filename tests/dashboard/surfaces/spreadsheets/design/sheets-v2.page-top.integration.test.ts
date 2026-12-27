@@ -299,7 +299,7 @@ it.each(['delayed', 'lost'])('keeps the submitted name, tags and columns read-on
   const addTag = host.querySelector<HTMLButtonElement>('header p button[aria-label="Add a tag to New hires"]');
   assert.ok(addTag);
   assert.equal(addTag.tabIndex, 0);
-  assert.equal(addTag.closest('[role="group"][tabindex="0"]'), null);
+  assert.ok(addTag.closest('[role="group"][tabindex="0"]') === null);
   await click(button('Add to library', host));
   await checkLockedImport(true);
   await act(async () => release.resolve());
