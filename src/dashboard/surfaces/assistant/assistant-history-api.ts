@@ -1,6 +1,6 @@
 import { ASSISTANT_FAILURES, type AssistantM1ConversationWire, type AssistantReceipt } from '../../../models/dashboard/assistant.js';
 import {
-  changed, flagNotice, flagUnavailable, flagUnsaved, inTurn, observe, readBounded, readServedList, refresh, reportServed, requireRevision, write, type DraftEntry, type HistoryStore,
+  changed, flagNotice, flagUnavailable, flagUnsaved, inTurn, observe, publishList, readBounded, readServedList, refresh, requireRevision, write, type DraftEntry, type HistoryStore,
 } from './assistant-history-store.js';
 import type { AssistantMessage, AssistantState } from './assistant-model.js';
 import { restoredState } from './assistant-transcript-model.js';
@@ -16,10 +16,9 @@ async function followList(store: HistoryStore, signal: AbortSignal): Promise<voi
   const missing = selectedId === null || conversations.has(selectedId) ? undefined
     : await readBounded(signal, current => client.assistantConversation(selectedId, current));
   signal.throwIfAborted();
-  reportServed(store, list);
-  if (missing !== undefined) conversations.set(missing.id, missing);
+  publishList(store, list, listed.has(store.view.selectedId) ? store.view.selectedId : selectedId);
+  if (missing !== undefined) observe(store, missing);
   for (const id of conversations.keys()) if (!listed.has(id)) conversations.delete(id);
-  store.view = { ...list, selectedId: listed.has(store.view.selectedId) ? store.view.selectedId : selectedId };
   if (store.notice === ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE && !store.blocked) store.notice = '';
   changed(store);
 }

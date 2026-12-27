@@ -57,9 +57,22 @@ export function flagNotice(store: HistoryStore, text: string): void {
 export const flagUnsaved = (store: HistoryStore) => flagNotice(store, ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED);
 export const flagUnavailable = (store: HistoryStore) => flagNotice(store, ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
 
-export function reportServed(store: HistoryStore, { needsYou, watchEvents }: AssistantHistoryWire): void {
+function reportServed(store: HistoryStore, { needsYou, watchEvents }: AssistantHistoryWire): void {
   store.needsYou = needsYou;
   store.watch.announce(watchEvents);
+}
+
+export function publishList(store: HistoryStore, list: AssistantHistoryWire, selectedId: string | null, created?: string): void {
+  const previous = new Map(store.view.chats.map(chat => [chat.id, chat]));
+  const chats = list.chats.map(chat => {
+    const known = previous.get(chat.id);
+    return known && known.revision > chat.revision ? known : chat;
+  });
+  store.view = { ...list, chats, selectedId };
+  if (created && chats.some(chat => chat.id === created && chat.revision === 1 && chat.title === 'New chat')) {
+    store.titles.set(created, createChatTitle(created, store));
+  }
+  reportServed(store, list);
 }
 
 export async function write(store: HistoryStore, operation: AssistantHistoryOperation): Promise<Extract<AssistantHistoryResult, { state: 'saved' | 'cleared' }>> {
@@ -82,11 +95,13 @@ export async function write(store: HistoryStore, operation: AssistantHistoryOper
 export function observe(store: HistoryStore, conversation: AssistantM1ConversationWire): boolean {
   const { conversations, view } = store;
   const { id, title, revision } = conversation;
+  const listed = view.chats.find(chat => chat.id === id);
+  if (listed && listed.revision > revision) return false;
   const known = conversations.get(id);
   if (known !== undefined && (known.revision > revision || (known.turnQueue?.revision ?? 0) > (conversation.turnQueue?.revision ?? 0))) return false;
   conversations.set(id, known !== undefined && store.drafts.get(id)?.inFlight === true
     ? { ...conversation, draft: known.draft, composer: known.composer } : conversation);
-  if (view.chats.some(chat => chat.id === id && (chat.title !== title || chat.revision !== revision))) {
+  if (listed && (listed.title !== title || listed.revision !== revision)) {
     store.view = { ...view, chats: view.chats.map(chat => chat.id === id ? { ...chat, title, revision } : chat) };
   }
   return true;
@@ -112,18 +127,15 @@ async function readChats(store: HistoryStore, all: boolean, created?: string): P
   const list = await readServedList(store);
   signal.throwIfAborted();
   const selected = store.view.selectedId;
-  store.view = store.readOnlyReason !== undefined && selected !== null && list.chats.some(chat => chat.id === selected) ? { ...list, selectedId: selected } : list;
-  if (created && list.chats.some(chat => chat.id === created && chat.revision === 1 && chat.title === 'New chat')) {
-    store.titles.set(created, createChatTitle(created, store));
-  }
-  reportServed(store, list);
+  const keep = store.readOnlyReason !== undefined && selected !== null && list.chats.some(chat => chat.id === selected);
+  publishList(store, list, keep ? selected : list.selectedId, created);
   const open = store.view.selectedId ?? store.view.chats[0]?.id;
   const { chats } = store.view;
   const wanted = chats.filter(({ id, revision }) => all || (id === open || conversations.has(id)) && conversations.get(id)?.revision !== revision);
   const loaded = await Promise.all(wanted.map(({ id }) => readBounded(signal, current => client.assistantConversation(id, current))));
   signal.throwIfAborted();
   for (const id of conversations.keys()) if (!chats.some(chat => chat.id === id)) conversations.delete(id);
-  for (const conversation of loaded) conversations.set(conversation.id, conversation);
+  for (const conversation of loaded) observe(store, conversation);
   if (!store.blocked && store.notice === ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE) store.notice = '';
   changed(store);
 }
