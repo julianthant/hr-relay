@@ -12,6 +12,37 @@ async function showRun(page: Page, story: string) {
 }
 
 for (const viewport of DESKTOP_VIEWPORTS) {
+  test(`Tab wraps from the transaction answer to the original Jump to latest at ${viewport.width}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await showRun(page, "found/selected");
+    const selected = page.getByRole("radio", { name: "Select transaction T009000001" });
+    await selected.check();
+    await expect(selected).toBeFocused();
+    const latest = page.getByRole("button", { name: "Jump to latest" });
+    await expect(latest).toBeVisible();
+    const original = await latest.elementHandle();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Saved in UCPath Answer" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("textbox", { name: "Transaction number" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Saved as T009000001" })).toBeFocused();
+    const lastStep = page.getByRole("group", { name: "Finalize document · Upcoming" });
+    for (let i = 0; i < 30 && !await lastStep.evaluate(node => node === document.activeElement); i++) {
+      await page.keyboard.press("Tab");
+    }
+    await expect(lastStep).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(latest).toBeFocused();
+    await expect(latest).toBeInViewport({ ratio: 1 });
+    expect(await original.evaluate(node => node === document.activeElement)).toBe(true);
+    await page.keyboard.press("Enter");
+    const logs = page.getByRole("region", { name: "Run logs", exact: true });
+    await expect(logs).toBeFocused();
+    await expect(latest).toBeHidden();
+    await expect.poll(() => logs.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThanOrEqual(1);
+  });
+
   test(`Jump to latest survives tabbing through a selected transaction at ${viewport.width}`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await showRun(page, "found/selected");

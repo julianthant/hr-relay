@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import type { VirtuosoHandle } from "react-virtuoso";
 import type { LogStep } from "./log-feed-model.js";
 import { BLOCK_ENTRIES } from "./log-feed-text.js";
-import { atLogEnd, blockCells, blocksInReach, centreViewport, EVERY_BLOCK, goToEdgeOnKey, holdPlace, keepHeights, NO_BLOCK, placeViewport, tabStart, type LogEdge, type Near } from "./log-feed-window.js";
+import { blockCells, blocksInReach, centreViewport, EVERY_BLOCK, goToEdgeOnKey, holdPlace, keepHeights, NO_BLOCK, placeViewport, tabStart, useLogEnd, type LogEdge, type Near } from "./log-feed-window.js";
 
 const JUMP_FRAMES = 10;
 
@@ -125,6 +125,7 @@ function useNearBlocks(scroller: RefObject<HTMLDivElement | null>, reach: LogRea
   });
   const lookAgain = useCallback(() => setNear(([from, to, ...kept]) => [from, to, ...kept]), []);
   const onFocus = ({ target }: FocusEvent) => {
+    measureEnd();
     start.current = tabStart(scroller.current, target) ?? start.current;
     look();
   };
@@ -150,13 +151,11 @@ function useScrollerNode(scroller: RefObject<HTMLDivElement | null>, resized: ()
 
 export function useLogScroll(visual: readonly LogStep[], reach: LogReach, stops: readonly number[], initialStepId: string | undefined | null) {
   const scroller = useRef<HTMLDivElement | null>(null);
-  const [atEnd, setAtEnd] = useState(true);
+  const { atEnd, measureEnd } = useLogEnd(scroller);
   const list = useRef<VirtuosoHandle>(null);
   const headings = useRef(new Map<string, HTMLHeadingElement>());
   const entryTargets = useRef(new Map<string, HTMLDivElement>());
   const jumpFrame = useRef<number | undefined>(undefined);
-  const measureEnd = () => { const node = scroller.current;
-    if (node) setAtEnd(atLogEnd(node, atEnd)); };
   const { near, heights, look, lookAgain, onFocus } = useNearBlocks(scroller, reach, stops, measureEnd);
   const place = (put: () => void) => {
     put();
@@ -191,10 +190,11 @@ export function useLogScroll(visual: readonly LogStep[], reach: LogReach, stops:
   };
   const listHeightChanged = (height: number) => {
     opening.heightChanged(height);
-    measureEnd(); };
+    measureEnd();
+  };
   const onKeyDown = reach === "every" ? undefined : (event: KeyboardEvent<HTMLElement>) => goToEdgeOnKey(event, goTo);
   return { scroller, list, headings, entryTargets, near, heights, viewport, atEnd, attachScroller, onScroll, onKeyDown, onFocus, listHeightChanged,
     skipOpening: opening.skip, reveal, goLatest: () => { scroller.current?.focus({ preventScroll: true });
       goTo("end");
-      measureEnd(); }, jump };
+      measureEnd(true); }, jump };
 }

@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent, type RefObject } from "react";
 
 export type Near = readonly [from: number, to: number, ...kept: number[]];
 export const EVERY_BLOCK: Near = [0, Infinity];
@@ -6,9 +6,19 @@ export const NO_BLOCK: Near = [0, 0];
 const NEAR_VIEW = 600;
 const AT_END_SLACK = 48;
 
-export function atLogEnd(root: HTMLElement, wasAtEnd: boolean): boolean {
-  if (root.scrollHeight - root.scrollTop - root.clientHeight > AT_END_SLACK) return false;
-  return wasAtEnd || !root.querySelector("[data-decision-state] :focus-visible");
+export function useLogEnd(scroller: RefObject<HTMLDivElement | null>) {
+  const [atEnd, setAtEnd] = useState(true);
+  const decisionTop = useRef<number | undefined>(undefined);
+  const measureEnd = (jumped = false) => {
+    const root = scroller.current;
+    if (!root) return;
+    const remaining = root.scrollHeight - root.scrollTop - root.clientHeight;
+    if (jumped || remaining > AT_END_SLACK) decisionTop.current = undefined;
+    else if (!atEnd && root.querySelector("[data-decision-state] :focus-visible")) decisionTop.current = root.scrollTop;
+    else if (decisionTop.current !== root.scrollTop) decisionTop.current = undefined;
+    setAtEnd(remaining <= AT_END_SLACK && decisionTop.current === undefined);
+  };
+  return { atEnd, measureEnd };
 }
 
 export const blockCells = (root: Element): HTMLElement[] => [...root.querySelectorAll<HTMLElement>("[data-log-block]")];
