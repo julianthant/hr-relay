@@ -246,7 +246,6 @@
   "shape/timer-calls": {
     "src/dashboard/app/commands/command-readback.ts": 1,
     "src/dashboard/app/startup/first-screen.ts": 2,
-    "src/dashboard/app/workspace-notification-model.ts": 1,
     "src/dashboard/client/queries/queue-queries.ts": 1,
     "src/dashboard/client/read-deadline.ts": 1,
     "src/dashboard/client/subscriptions/day-stream-session.ts": 1,

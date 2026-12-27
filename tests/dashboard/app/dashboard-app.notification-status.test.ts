@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import type { BulkBatchOutcome } from "../../../src/dashboard/app/commands/bulk-dispatch.js";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
@@ -138,6 +138,39 @@ async function mount(day: string = FIXTURE_DAY_WIRE.day, bulkOutcome?: BulkBatch
   return { host, opened, commands, cleared, serve: (next: readonly NotificationWire[]) => { rest = [...next]; }, requested, greet, change, resume, snapshotThenPublication,
     openBell, open, control, listed, readAll, unread, notice, targetReads };
 }
+
+it.each(["main", "Search"])("keeps focus on %s after opening a run and closing Notifications", async destination => {
+  const m = await mount();
+  await m.greet(READY);
+  await m.openBell();
+  const previous = { state: window.history.state, url: location.href };
+  const row = m.open();
+  row.focus();
+  const frames: FrameRequestCallback[] = [];
+  const frame = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation(callback => frames.push(callback));
+  try {
+    await act(async () => row.click());
+    assert.equal(new URLSearchParams(location.search).get("run"), FIXTURE_DAY_WIRE.queueSurfaces[0].runId);
+    assert.equal(document.querySelector('[role="dialog"][aria-label="Notifications"]'), null);
+    const target = m.host.querySelector<HTMLElement>(destination === "main" ? "main" : 'button[aria-label="Search"]');
+    assert(target);
+    if (destination === "Search") {
+      target.focus();
+      await act(async () => {
+        window.history.replaceState(previous.state, "", previous.url);
+        window.dispatchEvent(new PopStateEvent("popstate", { state: previous.state }));
+      });
+      assert.equal(new URLSearchParams(location.search).get("run"), null);
+    }
+    await settle();
+    assert.ok(document.activeElement === target);
+    await act(async () => { for (const callback of frames.splice(0)) callback(0); });
+    assert.ok(document.activeElement === target);
+    assert.deepEqual(m.commands, ["notification-read"]);
+  } finally {
+    frame.mockRestore();
+  }
+});
 
 it("confirms read and clear from the command replies without requesting the inbox list", async () => {
   const m = await mount();

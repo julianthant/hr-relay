@@ -123,7 +123,7 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
     }
   };
   return <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-    <DialogPrimitive.Portal>
+    {open && <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className={cn("search-palette-scrim", dsLayer.modal)} />
       <DialogPrimitive.Content aria-describedby={undefined} className={cn("search-palette ds-menu-surface font-ui", dsLayer.modal)} onOpenAutoFocus={event => { event.preventDefault(); field.current?.focus(); }} onCloseAutoFocus={onCloseAutoFocus}
         onEscapeKeyDown={event => { if (query !== "") { event.preventDefault(); onQuery(""); } }}>
@@ -146,6 +146,6 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
           </div>
         </Command>
       </DialogPrimitive.Content>
-    </DialogPrimitive.Portal>
+    </DialogPrimitive.Portal>}
   </DialogPrimitive.Root>;
 }

@@ -71,7 +71,7 @@ export function WorkspaceMain({ workspace, input }: { workspace: Workspace; inpu
   const { route, setRoute, takeover, pageCovered, sessionsOpen, setSessionsOpen } = workspace;
   const profileId = input.profile.target?.profileId;
   const assistantOffered = takeover === "none" || takeover === "settings" && route.settings === "spreadsheets";
-  return <main id={DASHBOARD_MAIN_REGION_ID} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col">
+  return <main ref={workspace.focusOpenedRun} id={DASHBOARD_MAIN_REGION_ID} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col">
     <DashboardPageBoundary resetKey={JSON.stringify(route)} onRecover={() => setRoute({ start: false }, "replace")}>
       {input.profile.deletionNotice}
       <StorageNotice key={JSON.stringify([takeover, route.settings, route.run, route.explore])} storage={workspace.boot.storage} />

@@ -10,7 +10,7 @@ import { SearchPalette } from "./search-palette.js";
 import type { PaletteAction, PaletteWorkflow } from "./search-palette-model.js";
 
 function restoreSearchFocus(opener: HTMLElement | null, search: HTMLElement | null) {
-  if (document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) return;
+  if (document.activeElement && document.activeElement !== document.body) return;
   if (opener) visibleFocusTarget(opener).focus();
   if (search && (!document.activeElement || document.activeElement === document.body)) visibleFocusTarget(search).focus();
 }
