@@ -129,8 +129,9 @@ export async function checkSessionKeeper(f: WindowsProfileCopy, clock: Clock, sc
   AuthorityDatabase.open(f.admission, options, services).close();
   const at = (age: number) => new Date(clock.nowMs() - age).toISOString();
   const shutdown = scenario.includes("shutdown");
-  const newest = await writeInspectedTestBackup(f, at(1000), shutdown ? "shutdown" : "session");
-  const older = await writeInspectedTestBackup(f, at(2000), "session");
+  const age = scenario === "unchanged shutdown" ? 7_200_000 : 1000;
+  const newest = await writeInspectedTestBackup(f, at(age), shutdown ? "shutdown" : "session");
+  const older = await writeInspectedTestBackup(f, at(age + 1000), "session");
   const directory = join(f.stateRoot, "backups", "authority");
   const journal = (scenario === "older session" ? older : newest).path + "-journal";
   const changed = scenario.endsWith("replacement") || scenario.endsWith("removal");
@@ -164,7 +165,7 @@ export async function checkSessionKeeper(f: WindowsProfileCopy, clock: Clock, sc
     rmSync(journal);
   }
   assertKept([older, newest]);
-  assert.equal(await scheduler.check(), "recent");
+  assert.equal(await scheduler.check(), scenario === "unchanged shutdown" ? "unchanged" : "recent");
   assert.equal(existsSync(older.manifestPath), shutdown);
 }
 
@@ -174,6 +175,11 @@ export async function checkPublishedMember(f: WindowsProfileCopy, clock: Clock, 
   const directory = join(f.stateRoot, "backups", "authority");
   const before = scenario.startsWith("before"), replace = scenario.includes("replace");
   const suffix = scenario.includes("timeline") ? ".timeline.db" : scenario.includes("dashboard") ? ".dashboard.db" : "";
+  const journal = scenario.endsWith("journal");
+  const disturb = (path: string) => {
+    if (journal) writePrivateStage(path + "-journal", Buffer.alloc(0));
+    else displace(path, replace);
+  };
   const factory = custody.backupPublication;
   let member = "", manifest = "";
   const spy = vi.spyOn(custody, "backupPublication").mockImplementation(() => {
@@ -182,17 +188,21 @@ export async function checkPublishedMember(f: WindowsProfileCopy, clock: Clock, 
       if (!path.endsWith(".manifest.json")) return files.publish(stage, path);
       manifest = path;
       member = path.slice(0, -".manifest.json".length) + suffix;
-      if (before) displace(member, replace);
+      if (before) disturb(member);
       files.publish(stage, path);
-      if (!before) displace(member, replace);
+      if (!before) disturb(member);
     } };
   });
   try {
     await assert.rejects(backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock), { name: "AutomaticShutdownBackupError" });
-    assert.ok(member && existsSync(member + ".held"));
-    assert.equal(existsSync(member), replace);
+    assert.ok(member);
+    if (journal) assert.equal(lstatSync(member + "-journal").size, 0);
+    else {
+      assert.ok(existsSync(member + ".held"));
+      assert.equal(existsSync(member), replace);
+    }
     assert.equal(existsSync(manifest), !before);
-    assert.equal(readdirSync(directory).filter(name => name.endsWith(".attempt")).length, 1);
+    if (!before || !journal) assert.equal(readdirSync(directory).filter(name => name.endsWith(".attempt")).length, 1);
     if (!before) assert.throws(() => parseBackupManifestFile(manifest), /windows-backup-pending/u);
     if (replace) assert.deepEqual(readFileSync(member), readFileSync(member + ".held"));
   } finally { spy.mockRestore(); }

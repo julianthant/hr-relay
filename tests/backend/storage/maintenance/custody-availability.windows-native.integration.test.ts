@@ -472,12 +472,13 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       } finally { reopened.close(); }
     } finally { reads?.close(); database.close(); operation?.release(); }
   });
-  it.each(["shutdown", "cached shutdown", "cached session", "session", "late shutdown", "late session", "late shutdown replacement", "late shutdown removal", "older session"])(
+  it.each(["shutdown", "cached shutdown", "cached session", "session", "late shutdown", "late session",
+    "late shutdown replacement", "late shutdown removal", "older session", "unchanged shutdown"])(
     "refuses unsafe Windows scheduler approval for %s", async scenario => {
       await using f = await openProfile();
       await checkSessionKeeper(f, clock, scenario);
     });
-  it.each(["before remove state", "before replace timeline", "before replace dashboard",
+  it.each(["before journal", "after journal", "before remove state", "before replace timeline", "before replace dashboard",
     "after remove timeline", "after replace state", "after remove dashboard", "after remove state", "after replace dashboard"])(
     "refuses a changed Windows backup member %s", async scenario => {
       await using f = await openProfile();
