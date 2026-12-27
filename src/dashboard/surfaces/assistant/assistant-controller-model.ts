@@ -35,14 +35,24 @@ function useChatController(client: AssistantQueries, history: AssistantHistory |
   return { controller, controllers, servedClient: sessions.client };
 }
 
-function useControllerBinding(controller: Controller, controllers: Map<string, Controller>, binding: Binding, session: object) {
-  const owner = useRef({ controller, controllers, authority: binding.authority, session });
+function useControllerBinding(controller: Controller, controllers: Map<string, Controller>, binding: Binding, { session, verified }: ReturnType<typeof useSessionOwner>) {
+  const deferred = useMemo(() => new Set<() => void>(), [controllers, session]);
+  const owner = useRef({ controller, controllers, authority: binding.authority, session, verified });
   useLayoutEffect(() => {
-    owner.current = { controller, controllers, authority: binding.authority, session };
+    owner.current = { controller, controllers, authority: binding.authority, session, verified };
     for (const current of controllers.values()) current.bind(binding);
-  }, [controller, controllers, binding, session]);
+    if (verified) {
+      for (const receive of deferred) receive();
+      deferred.clear();
+    }
+  }, [controller, controllers, binding, session, verified, deferred]);
   return {
     owns: (id: string) => owner.current.controllers.get(id) === controller && owner.current.session === session,
+    defer: (receive: () => void) => {
+      if (!verified || owner.current.verified) return false;
+      deferred.add(receive);
+      return true;
+    },
     selected: () => owner.current.controller === controller && owner.current.authority === binding.authority,
   };
 }
@@ -105,19 +115,30 @@ type AssistantControllerOptions = Readonly<Pick<Binding, "subjectRef" | "view" |
 const opensChat = ({ readModels = true, panelOpen = true }: AssistantControllerOptions) => readModels && panelOpen;
 const servedRows = (commands: DashboardCommandBinding | undefined) => commands?.authority.dayState.rows;
 
-function receiptIdentity({ account, usingApiKey, apiKeyAvailable }: AccountAccess) {
-  if (usingApiKey) return apiKeyAvailable;
-  const held = account.state === 'unavailable' && account.code === 'CHATGPT_USAGE_UNAVAILABLE' ? account.account : account;
-  return held?.state === 'connected' ? held.email : account;
+function receiptIdentity({ account, usingApiKey, accountBinding }: AccountAccess) {
+  if (usingApiKey) return accountBinding;
+  if (account.state === 'connected') return account.email;
+  if (account.state === 'unavailable' && account.code === 'CHATGPT_USAGE_UNAVAILABLE') {
+    const held = account.account;
+    if (held?.state === 'connected') return held.email;
+    if (!held || held.state === 'unavailable' && held.code === account.code) return undefined;
+  }
+  return account;
 }
 
 function useSessionOwner(authority: unknown, access: AccountAccess, shellMounted: boolean, commands?: DashboardCommandBinding) {
   const { accountPort, readOnlyReason } = access;
   const { actorId, client: commandClient, authority: commandAuthority, readOnlyReason: commandReadOnly } = commands?.scope ?? {};
+  const scope = useMemo(() => ({
+    authority, accountPort, readOnlyReason, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, executor: commands?.executor, feedback: commands?.feedback,
+  }), [authority, accountPort, readOnlyReason, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, commands?.executor, commands?.feedback]);
   const identity = receiptIdentity(access);
-  return useMemo(() => ({
-    authority, accountPort, identity, readOnlyReason, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, executor: commands?.executor, feedback: commands?.feedback,
-  }), [authority, accountPort, identity, readOnlyReason, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, commands?.executor, commands?.feedback]);
+  const [session, setSession] = useState(() => ({ scope, identity }));
+  const awaitingEmail = identity === undefined && typeof session.identity === 'string';
+  if (scope !== session.scope || !awaitingEmail && identity !== session.identity) {
+    setSession({ scope, identity });
+  }
+  return { session, verified: identity !== undefined };
 }
 
 function currentAccount({ accountPort, accountBinding }: AccountAccess, textOnly: boolean) {
@@ -135,13 +156,14 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   const { accountBinding, accountPort, readOnlyReason } = access;
   const writable = readOnlyReason === undefined;
   const liveHistory = writable ? history : undefined;
-  const session = useSessionOwner(authority, access, shellMounted, commands);
+  const owner = useSessionOwner(authority, access, shellMounted, commands);
+  const { session } = owner;
   const authorityKey = useMemo(() => ({ session, account: accountBinding }), [session, accountBinding]);
   const binding = useMemo<Binding>(() => ({ authority: authorityKey, session, subjectRef, view, runLabel, commands, preferenceChanged, toast, onNavigation }),
     [authorityKey, session, subjectRef, view, runLabel, commands, preferenceChanged, toast, onNavigation]);
   const currentOrigin = useMemo(() => originFor(view, subjectRef, runLabel), [view, subjectRef, runLabel]);
   const { controller, controllers, servedClient } = useChatController(client, history, chatId);
-  const { owns, selected } = useControllerBinding(controller, controllers, binding, session);
+  const { owns, selected, defer } = useControllerBinding(controller, controllers, binding, owner);
   const ownsSession = () => writable && owns(chatId) && (history === undefined || history.has(chatId));
   const account = accountPresentation(access);
   const canDispatch = (textOnly = false) => ownsSession() && selected() && commands?.scope.readOnlyReason === undefined && !access.readChecking()
@@ -156,7 +178,7 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   const models = useModelCatalog(servedClient, readModels, account.accountAvailable, access);
   return {
     state, currentOrigin, canCompose: account.accountAvailable, models, authorityKey, ...controllerActions(controller, access, canDispatch),
-    ownsSession, canDispatch,
+    ownsSession, canDispatch, defer,
     forgetSession: (id: string) => {
       controllers.get(id)?.retire();
       controllers.delete(id);

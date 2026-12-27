@@ -172,10 +172,11 @@ export function useAssistantPanel({ conversationPort, ports, served, onOpenTarge
     const isShown = () => shown(identity);
     const isCurrent = () => isShown() && served.canDispatch(value.files.length === 0);
     let committed = false;
-    const received = ({ sent }: AssistantUpload, queued = false) => {
+    const received = (upload: AssistantUpload, queued = false): boolean => {
       if (committed || !served.ownsSession()) return false;
+      if (served.defer(() => received(upload))) return false;
       committed = true;
-      if (sent.length) retain(sent, identity);
+      if (upload.sent.length) retain(upload.sent, identity);
       if (queued) return true;
       releaseUploads(value.files);
       if (isShown()) setError(error => error === ASSISTANT_UNKNOWN_NOTICE ? null : error);
