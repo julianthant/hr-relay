@@ -89,10 +89,13 @@ function expirePopulation(client: ActivityClient, owner: ActivityRange["owner"],
     keptActivityRanges.keep(client, owner, rangeKey, { ...entry, value: { ...entry.value, readAt: -Infinity } });
   }
 }
+function activityPairScope(browse: ActivityBrowse | null, sources: WorkflowSourcePolicy) {
+  return canonicalJsonStringify([browse?.metric ?? null, browse?.workflow ?? null, browse?.run ?? null, sources]);
+}
 function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, sources: WorkflowSourcePolicy, attempt: number) {
   const { request, resource, base, selection, owner, rangeKey, reset } = range;
   const { client, enabled } = request;
-  const pairScope = canonicalJsonStringify([browse?.metric ?? null, browse?.workflow ?? null, browse?.run ?? null, sources]);
+  const pairScope = activityPairScope(browse, sources);
   const { resource: pairResource, read: pair } = useActivityRead<Completed>(client, `activity-pair:${request.from}:${request.to}:${pairScope}`, "retain");
   const history = enabled && pair.value?.resource === resource ? pair.value : undefined;
   const browseKey = canonicalJsonStringify(browse === null ? null : JSON.parse(JSON.stringify(browse)));

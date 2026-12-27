@@ -260,6 +260,17 @@ it.each(["changed", "rejected", "changed after success", "expired after success"
     frames.push(useActivityWiring(client, a.report, browse, { sources, enabled: true }));
     return null;
   }
+  function invalidateClosedPopulation() {
+    if (reason !== "changed after success") {
+      const key = `${a.report.from}:${a.report.to}`, owner = [client, undefined, client];
+      const entry = keptActivityRanges.get(client, owner, key);
+      assert.ok(entry);
+      assert.equal(entry.value.selection, b);
+      assert.equal(entry.value.readVersion, entry.value.revision.version);
+      keptActivityRanges.keep(client, owner, key, { ...entry, value: { ...entry.value, lifetimeMs: 0 } });
+    }
+    if (reason !== "expired after success") changeRunData(client, a.report.to);
+  }
   try {
     await act(async () => root.render(createElement(Probe)));
     const original = frames.at(-1)!;
@@ -278,15 +289,7 @@ it.each(["changed", "rejected", "changed after success", "expired after success"
       await act(async () => held.reject(new Error("closed refresh failed")));
     } else {
       await act(async () => held.resolve({ selection: b, browse: browseResult(b, browse) }));
-      if (reason !== "changed after success") {
-        const key = `${a.report.from}:${a.report.to}`, owner = [client, undefined, client];
-        const entry = keptActivityRanges.get(client, owner, key);
-        assert.ok(entry);
-        assert.equal(entry.value.selection, b);
-        assert.equal(entry.value.readVersion, entry.value.revision.version);
-        keptActivityRanges.keep(client, owner, key, { ...entry, value: { ...entry.value, lifetimeMs: 0 } });
-      }
-      if (reason !== "expired after success") changeRunData(client, a.report.to);
+      invalidateClosedPopulation();
       assert.equal(signal?.aborted, false);
     }
     assert.equal(population.mock.calls.length, 2);
