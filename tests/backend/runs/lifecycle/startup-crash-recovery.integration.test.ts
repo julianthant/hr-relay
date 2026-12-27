@@ -307,8 +307,14 @@ async function earlierCrash(f: Interrupted) {
   return { parked, intent, attempt };
 }
 
-it("repairs a previous crash park once without changing the run or recording a second park", async () => {
+it.each(["direct", "renewed and renamed"])("repairs a %s previous crash park once without changing the run or recording a second park", async history => {
   const f = await world.interruptedFixture();
+  if (history === "renewed and renamed") {
+    const { runId, claim } = f.recoveryRequest;
+    const renewed = requireLifecycleApplied(f.service.renewClaim({ commandId: randomUUID(), runId, claim }));
+    f.run = requireLifecycleApplied(f.service.transition({ commandId: randomUUID(), runId, expectedVersion: renewed.version, displayName: "Before crash" }));
+    f.recoveryRequest.expectedVersion = f.run.version;
+  }
   const { parked: original, intent, attempt } = await earlierCrash(f);
   const { runId, now } = f.recoveryRequest;
   const parked = requireLifecycleApplied(f.service.transition({ commandId: randomUUID(), runId, expectedVersion: original.version, displayName: "Synthetic rename" }));
@@ -366,28 +372,62 @@ it("refuses a substituted crash audit ID even when the stored outcome agrees", a
   assertUnprovedPark(f, evidence, claim.workerId, claimOtherRun(f));
 });
 
+function removeAudit(f: Fixture, commandId: string) {
+  using raw = new DatabaseSync(join(f.root, "state.db"));
+  editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [commandId]);
+}
+
+function insertHistory(f: Interrupted, appliedVersion: number, command: { commandId: string }) {
+  const { runId, now } = f.recoveryRequest;
+  f.database.withAuthorityTransaction(({ lifecycleJournal }) => {
+    lifecycleJournal.insertCommand(command);
+    lifecycleJournal.insertAudit({ kind: "run-lifecycle", auditId: command.commandId, request: command, completedAt: now, result: { kind: "run", runId, appliedVersion } });
+  });
+}
+
 it.each(["missing rename audit", "duplicate crash owner"] as const)("keeps interrupted evidence with a %s and continues cleanup", async damage => {
   const f = await world.interruptedFixture();
   const evidence = await earlierCrash(f);
-  const { runId, now, claim, expectedVersion } = f.recoveryRequest;
-  const commandId = randomUUID();
+  const { runId, now, claim, expectedVersion } = f.recoveryRequest, commandId = randomUUID();
   if (damage === "missing rename audit") {
     const renamed = requireLifecycleApplied(f.service.transition({ commandId, runId, expectedVersion: evidence.parked.version, displayName: "First name" }));
     evidence.parked = requireLifecycleApplied(f.service.transition({ commandId: randomUUID(), runId, expectedVersion: renamed.version, displayName: null }));
-    using raw = new DatabaseSync(join(f.root, "state.db"));
-    editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [commandId]);
+    removeAudit(f, commandId);
   } else {
     const request = { commandId, runId, expectedVersion, displayName: "Competing rename" };
     const command = { kind: "run-lifecycle", commandId, operation: "transition", request, recordedAt: now,
       fence: { kind: "version", expectedVersion }, requestFingerprint: runLifecycleRequestFingerprint("transition", request) };
-    f.database.withAuthorityTransaction(({ lifecycleJournal }) => {
-      lifecycleJournal.insertCommand(command);
-      lifecycleJournal.insertAudit({ kind: "run-lifecycle", auditId: commandId, request: command, completedAt: now,
-        result: { kind: "run", runId, appliedVersion: evidence.parked.version } });
-    });
+    insertHistory(f, evidence.parked.version, command);
   }
   assertUnprovedPark(f, evidence, claim.workerId, claimOtherRun(f));
 });
+
+it.each(["missing version", "duplicate running owner", "duplicate renewal", "missing audit", "other claim", "illegal priority"] as const)(
+  "leaves the interrupted save untouched after a pre-crash %s", async damage => {
+    const f = await world.interruptedFixture();
+    const { runId, now, claim, expectedVersion } = f.recoveryRequest;
+    const commandId = randomUUID();
+    if (damage === "duplicate renewal" || damage === "missing audit" || damage === "duplicate running owner") {
+      requireLifecycleApplied(f.service.renewClaim({ commandId, runId, claim }));
+    } else {
+      assert.equal(f.database.authority.runs.updatePresentation({ runId, now, expectedVersion, displayName: "Synthetic name" }).state, "applied");
+    }
+    const renamed = requireLifecycleApplied(f.service.transition({ commandId: randomUUID(), runId, expectedVersion: expectedVersion + 1, displayName: null }));
+    const evidence = await earlierCrash({ ...f, run: renamed, recoveryRequest: { ...f.recoveryRequest, expectedVersion: renamed.version } });
+    if (damage === "missing audit") removeAudit(f, commandId);
+    else if (damage !== "missing version") {
+      const id = randomUUID();
+      const other = { ...claim, claimGeneration: claim.claimGeneration + 1 };
+      const operation = damage === "other claim" ? "renew-claim" : "transition";
+      const version = damage === "duplicate running owner" ? expectedVersion - 1 : expectedVersion;
+      const request = operation === "renew-claim" ? { commandId: id, runId, claim: other }
+        : { commandId: id, runId, expectedVersion: version, ...(damage === "illegal priority" ? { priority: "interactive" } : { displayName: "Competing name" }) };
+      const fence = operation === "renew-claim" ? { kind: "claim", ...other } : { kind: "version", expectedVersion: version };
+      const command = { kind: "run-lifecycle", commandId: id, operation, request, recordedAt: now, fence, requestFingerprint: runLifecycleRequestFingerprint(operation, request) };
+      insertHistory(f, version + 1, command);
+    }
+    assertUnprovedPark(f, evidence, claim.workerId, claimOtherRun(f));
+  });
 
 it("preserves an attempt with a mismatched creation time and continues cleanup", async () => {
   const f = await world.interruptedFixture();
