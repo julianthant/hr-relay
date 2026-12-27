@@ -28,6 +28,10 @@ function useActivityOwner(client: ActivityClient | undefined) {
   const actor = binding?.scope.actorId;
   return useMemo(() => [authority, actor, client], [authority, actor, client]);
 }
+type KeptPopulation = NonNullable<ReturnType<typeof keptActivityRanges.get>>["value"];
+function currentPopulation(kept: KeptPopulation, version: number): boolean {
+  return kept.readVersion === version && systemClock.monotonicMs() - kept.readAt < kept.lifetimeMs;
+}
 function admittedPopulation(snapshot: RetainedRead<ActivityPopulationSelection>, obsolete: RetainedRead<ActivityPopulationSelection> | undefined): RetainedRead<ActivityPopulationSelection> {
   return snapshot === obsolete && snapshot.state === "loaded" ? { state: "loading", value: snapshot.value } : snapshot;
 }
@@ -40,7 +44,7 @@ function useActivityRange(client: ActivityClient | undefined, range: ActivityDat
   const { revision, obsolete } = useMemo(() => {
     const kept = activeClient === undefined ? undefined : keptActivityRanges.get(activeClient, owner, rangeKey)?.value;
     const revision = kept?.revision ?? { from: request.from, to: request.to, version: 0 };
-    const obsolete = kept !== undefined && kept.readVersion !== revision.version ? resource.snapshot() : undefined;
+    const obsolete = kept !== undefined && !currentPopulation(kept, revision.version) ? resource.snapshot() : undefined;
     return { revision, obsolete };
   }, [activeClient, owner, rangeKey, request, resource]);
   const base = admittedPopulation(snapshot, obsolete);
@@ -59,7 +63,7 @@ function useActivityRange(client: ActivityClient | undefined, range: ActivityDat
     if (activeClient === undefined) return;
     const kept = keptActivityRanges.get(activeClient, owner, rangeKey)?.value;
     if (kept !== undefined && resource.snapshot().value !== kept.selection) resource.accept(kept.selection);
-    if (kept !== undefined && kept.readVersion === version && systemClock.monotonicMs() - kept.readAt < kept.lifetimeMs) return;
+    if (kept !== undefined && currentPopulation(kept, version)) return;
     if (resource.snapshot().state === "loaded") return resource.invalidate();
     const controller = new AbortController();
     queueMicrotask(function refresh() {

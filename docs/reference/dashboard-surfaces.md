@@ -1155,8 +1155,8 @@ Leaving the range cancels that wait or its pending read. Clearing or changing a 
 cancels its pending browse, day, run detail and Logs requests.
 Closing Analytics can leave a Runs list refresh in progress. Reopening the same list with the same
 client and population rejoins that request even while hidden. No new read starts while hidden.
-If runs change in the range after the refresh finishes while closed, Analytics keeps the previous
-report and rows together from the first render and blocks export until the new results arrive.
+If the refreshed report expires or runs change in the range before Analytics reopens, the first
+render keeps the previous report and rows together. Export stays blocked until fresh results arrive.
 A same-authority reset keeps the last complete report and browse together, including the focused
 Runs or Logs control. The browser reads the current population before refreshing its browse.
 If a population or browse refresh fails, the report, Runs or Logs leave the screen and one centered
