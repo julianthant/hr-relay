@@ -6,6 +6,7 @@ import { ATOMIC_WRITE_COMMIT, WRITE_INTENT_ATTEMPTING } from "../../support/fixt
 import { createRunTerminalEvidenceResult, terminalEvidenceResult } from "../../../src/models/run/result.js";
 import { randomUUID } from "node:crypto";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
+import { lifecycleCommandId } from "../../../src/rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
@@ -220,6 +221,62 @@ it("refuses roster refresh for preview, publication retries and outstanding or u
       }
     }
   });
+});
+
+it("refuses a second failed row while the first roster refresh waits or is queued for publication", async () => {
+  const f = await fixture();
+  const sheet = f.spreadsheet("Two hires", "Roster", ["livedName", "transactionNumber", "eid"],
+    processEidPeople.slice(0, 2).map(person => [person.ucpathName, person.transactionNumber, ""]));
+  const run = f.start({ source: "roster" }, [{ ...sheet, typeId: PROCESS_EID_ROSTER_TYPE }]);
+  for (const expectedReads of [1, 2]) {
+    f.failNextRead();
+    await f.execute(run);
+    assert.equal(f.reads(), expectedReads);
+  }
+  const completed = await f.execute(run);
+  const { runs, runResults, lifecycleJournal, workbooks } = f.database.authority;
+  const { runId } = run.envelope;
+  const original = runResults.getSettlement(runId, completed.version);
+  assert.ok(original);
+  const before = ProcessEidResult.parse(runResults.get(runId)?.result.value);
+  assert.deepEqual(before.members.map(member => member.state), ["failed", "failed"]);
+  const [first, sibling] = before.members.map(member => runs.get(member.runId));
+  assert.ok(first && sibling);
+  const published = workbooks.list();
+  f.clock.advanceWall(1);
+  const command = { commandId: randomUUID(), family: "run", type: "retry", source: "queue-row",
+    requestedAt: f.clock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
+    target: { runId: first.envelope.runId, expectedVersion: first.version } };
+  const accepted = f.kernel.execute(command);
+  assert.equal(accepted.state, "applied");
+  for (const phase of ["waiting", "settled"]) {
+    const current = f.current(run);
+    assert.equal(current.lifecycle.state, "queued");
+    assert.equal(current.delegationRefresh?.phase, phase);
+    const journal = lifecycleJournal.listDelegationRefreshes(runId);
+    const children = runs.listChildren(runId);
+    assert.equal(f.kernel.execute(command).state, "already-applied");
+    const commandId = randomUUID();
+    const refused = f.kernel.execute({ ...command, commandId, target: { runId: sibling.envelope.runId, expectedVersion: sibling.version } });
+    assert.equal(refused.state, "rejected");
+    assert.equal(refused.code, "RUN_CONTINUATION_REFUSED");
+    const retryId = lifecycleCommandId("operator-retry", commandId);
+    assert.equal(lifecycleJournal.getCommand(retryId), undefined);
+    assert.equal(lifecycleJournal.findAuditByCommand(retryId), undefined);
+    assert.deepEqual(f.current(run), current);
+    assert.deepEqual(runs.listChildren(runId), children);
+    assert.deepEqual(lifecycleJournal.listDelegationRefreshes(runId), journal);
+    assert.deepEqual(workbooks.list(), published);
+    assert.deepEqual(runResults.getSettlement(runId, completed.version), original);
+    if (phase === "waiting") await f.step(run, new AbortController().signal);
+  }
+  await f.execute(run);
+  const after = ProcessEidResult.parse(runResults.get(runId)?.result.value);
+  assert.deepEqual(after.members.map(member => member.state), ["done", "failed"]);
+  assert.ok(appliedRunIds(accepted).includes(after.members[0].runId));
+  assert.equal(after.members[1].runId, sibling.envelope.runId);
+  assert.equal(workbooks.list().length, published.length + 1);
+  assert.deepEqual(runResults.getSettlement(runId, completed.version), original);
 });
 
 it("publishes a new immutable results workbook after a member retry", async () => {
