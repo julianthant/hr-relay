@@ -208,11 +208,15 @@ it is today and the Start run handler). Wire surfaces are single, preview or ope
 nullable `parent`: null for a physical root, otherwise its authenticated run, visibility and complete
 back-chip route, title and status. Inline children appear under the immediate operation presentation;
 linked children have their own rows and linked-run chips; hidden-unless-failed children appear only
-as failed member lines. Queue checks each operation’s own inline run IDs, including nested operations.
-Served records cover the run IDs they replace. While other attempts are missing, the group keeps
-its served counts and the open list shows how many attempts loaded. Once complete, Queue counts
-each current item within its operation and each record once. A single item with retries keeps its
-list so the operator can select an earlier attempt and use its own actions.
+as failed member lines. Queue groups attempts of the same item under their immediate operation
+and expands only the latest attempt. Served records cover the run IDs they replace. While other
+attempts are missing from the current tree, the group keeps its served counts and the open list
+shows how many attempts loaded.
+
+Queue counts each current item and record once. An operation whose children succeeded still
+shows its own warnings and actions. A failure or partial result counts separately when no child
+shows that outcome. Selecting an earlier attempt shows its warning and actions for that run and
+revision. The group counts stay current even when the list has only one item.
 Native operation/member scheduling shapes do not change. A delegating
 single or member can present an operation without changing its stored shape.
 

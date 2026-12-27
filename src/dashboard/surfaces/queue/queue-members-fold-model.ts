@@ -3,7 +3,7 @@ import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.j
 import type { MemberNeed } from "./queue-bands-model.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
 import { missingAttempts } from "./queue-items-model.js";
-import { memberLineStatus, queueMemberLines, queueMemberPresentation, queueMemberStatus, type QueueMemberLine, type RecordMember } from "./queue-members-model.js";
+import { countedMember, memberLineStatus, queueMemberLines, queueMemberPresentation, queueMemberStatus, type QueueMemberLine, type RecordMember } from "./queue-members-model.js";
 import { rowFacts } from "./queue-row-model.js";
 import { queueRowTitle, type OperationSurfaceWire, type QueueSurfaceWire } from "./queue-model.js";
 
@@ -87,14 +87,19 @@ function hasPreviewOrQueuedFiling(record: RecordMember | undefined): boolean {
   return record?.previewState !== undefined || record?.filing?.state === "queued";
 }
 
-export function memberWord(line: QueueMemberLine, groupWaits: boolean, label: string): string | undefined {
-  if (unclearSave(line)) return "Unclear save";
+function showDoneWord(label: string, shown?: QueueSurfaceWire): boolean {
+  const outcome = shown?.outcome;
+  return label === "Done outside Relay" || (outcome !== undefined && outcome.tone !== "success");
+}
+
+export function memberWord(line: QueueMemberLine, groupWaits: boolean, label: string, shown?: QueueSurfaceWire): string | undefined {
+  const status = dsStatusOf(shown?.status ?? memberLineStatus(line));
+  if (shown === undefined ? unclearSave(line) : status === "parked") return "Unclear save";
   const record = recordOf(line);
   if (hasPreviewOrQueuedFiling(record)) return label;
-  if (waitsForOperator(line)) return record?.filing === undefined ? "Needs you" : label;
-  const status = dsStatusOf(memberLineStatus(line));
-  const outcome = line.kind === "run" ? line.item.representative.outcome : undefined;
-  if (status === "verifiedDone" && (label === "Done outside Relay" || (outcome !== undefined && outcome.tone !== "success"))) return label;
+  if (status === "waiting" || status === "parked") return record?.filing === undefined ? "Needs you" : label;
+  if (shown?.warnings.state === "present") return label;
+  if (status === "verifiedDone" && showDoneWord(label, shown)) return label;
   return status === (groupWaits ? "queued" : "verifiedDone") ? undefined : label;
 }
 
@@ -137,7 +142,7 @@ function shownPerson(surface: OperationSurfaceWire, phase: PersonPhase, solo: Qu
 
 export function memberNeed(surface: QueueSurfaceWire, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): MemberNeed | undefined {
   if (surface.surfaceKind !== "operation") return undefined;
-  const lines = queueMemberLines(surface, members, membersOf);
+  const lines = queueMemberLines(surface, members, membersOf).filter(countedMember);
   const phases = lines.map(line => personPhase(surface, line));
   const missing = missingAttempts(surface, members, membersOf);
   if (missing !== undefined && (missing.failed > 0 || surface.memberRollup.failed > 0)) phases.push("failed");

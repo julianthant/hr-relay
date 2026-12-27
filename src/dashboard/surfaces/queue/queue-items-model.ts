@@ -45,27 +45,28 @@ export function expandsMembers(member: QueueSurfaceWire): member is OperationSur
 
 type MissingAttempts = { loaded: number; total: number; failed: number };
 
+export function memberAttempts(surface: OperationSurfaceWire, members: readonly QueueSurfaceWire[]) {
+  const covered = new Set(surface.recordMembers?.runIds);
+  const expected = new Set(surface.memberRunIds.filter(id => !covered.has(id)));
+  const loaded = members.filter(member => member.parent?.runId === surface.runId && expected.has(member.runId));
+  return { items: groupQueueAttempts(loaded), loaded: loaded.length, total: expected.size };
+}
+
 export function missingAttempts(surface: OperationSurfaceWire, members: readonly QueueSurfaceWire[],
   membersOf?: ReadonlyMap<string, readonly QueueSurfaceWire[]>): MissingAttempts | undefined {
-  const covered = new Set(surface.recordMembers?.runIds);
-  const expected = surface.memberRunIds.filter(id => !covered.has(id));
-  const byId = new Map(members.map(member => [member.runId, member]));
-  let loaded = 0;
+  const { items, loaded, total } = memberAttempts(surface, members);
   const gaps = { loaded: 0, total: 0, failed: 0 };
-  for (const id of expected) {
-    const child = byId.get(id);
-    if (child?.parent?.runId !== surface.runId) continue;
-    loaded++;
-    if (!expandsMembers(child)) continue;
-    const nested = missingAttempts(child, membersOf?.get(id) ?? [], membersOf);
+  for (const { representative } of items) {
+    if (!expandsMembers(representative)) continue;
+    const nested = missingAttempts(representative, membersOf?.get(representative.runId) ?? [], membersOf);
     if (nested === undefined) continue;
     gaps.loaded += nested.loaded;
     gaps.total += nested.total;
     gaps.failed += nested.failed;
   }
-  if (loaded < expected.length) {
+  if (loaded < total) {
     gaps.loaded += loaded;
-    gaps.total += expected.length;
+    gaps.total += total;
     gaps.failed = Math.max(gaps.failed, surface.memberRollup.failed);
   }
   return gaps.total === 0 ? undefined : gaps;

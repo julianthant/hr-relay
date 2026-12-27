@@ -1,12 +1,12 @@
 import { Pause } from "lucide-react";
 import { DAMAGED_ENDING, isTerminalQueueStatus, type QueueMemberSelection, type QueueRecordMember } from "../../../models/dashboard/projection.js";
-import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
+import { actionsAt, type ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { dsStatusOf, PROPOSED_STATUS, statusAccessibleName, statusText, type ProposedStatus } from "../shared/status/status-model.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
 import type { QueueBatch } from "./queue-batches-model.js";
-import { expandsMembers, groupQueueAttempts, missingAttempts } from "./queue-items-model.js";
+import { expandsMembers, memberAttempts, missingAttempts } from "./queue-items-model.js";
 import { queueWarningTitle } from "./queue-row-model.js";
 import { queuePauseLabel, queueRowTitle, type OperationSurfaceWire, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
 
@@ -15,23 +15,15 @@ export type QueueActionsOf = (surface: QueueSurfaceWire) => readonly ActionDescr
 export const NO_ACTIONS: QueueActionsOf = () => [];
 export const NO_MEMBERS: readonly QueueSurfaceWire[] = [];
 
-export type QueueMemberLine = Readonly<{ kind: "run"; key: string; item: QueueItemGroup }>
+export type QueueMemberLine = Readonly<{ kind: "run"; key: string; item: QueueItemGroup; contextOnly?: boolean }>
   | Readonly<{ kind: "record"; key: string; member: QueueRecordMember }>;
 
 type MemberOwner = OperationSurfaceWire | QueueBatch;
 type MembersOf = ReadonlyMap<string, readonly QueueSurfaceWire[]>;
 
 const MEMBER_TIER: Record<ProposedStatus, number> = {
-  failed: 0,
-  interrupted: 0,
-  waiting: 1,
-  doneWarnings: 2,
-  parked: 2,
-  running: 3,
-  cancelling: 3,
-  queued: 4,
-  cancelled: 5,
-  verifiedDone: 6,
+  failed: 0, interrupted: 0, waiting: 1, doneWarnings: 2, parked: 2,
+  running: 3, cancelling: 3, queued: 4, cancelled: 5, verifiedDone: 6,
 };
 
 export function canViewAllMembers(memberCount: number): boolean {
@@ -39,13 +31,7 @@ export function canViewAllMembers(memberCount: number): boolean {
 }
 
 export function orderMembers(members: readonly QueueSurfaceWire[]): QueueSurfaceWire[] {
-  return [...members]
-    .map((surface, index) => ({ surface, index }))
-    .sort((a, b) => {
-      const tier = MEMBER_TIER[dsStatusOf(a.surface.status)] - MEMBER_TIER[dsStatusOf(b.surface.status)];
-      return tier !== 0 ? tier : a.index - b.index;
-    })
-    .map(({ surface }) => surface);
+  return [...members].sort((a, b) => MEMBER_TIER[dsStatusOf(a.status)] - MEMBER_TIER[dsStatusOf(b.status)]);
 }
 
 export function queueMemberSelection(member: QueueRecordMember): QueueMemberSelection {
@@ -121,17 +107,30 @@ export function memberLineStatus(line: QueueMemberLine): QueueSurfaceWire["statu
   return line.kind === "run" ? line.item.representative.status : queueMemberStatus(line.member).status;
 }
 
+export function countedMember(line: QueueMemberLine): boolean {
+  return line.kind === "record" || !line.contextOnly;
+}
+
 function byTier(a: QueueMemberLine, b: QueueMemberLine): number {
   return MEMBER_TIER[dsStatusOf(memberLineStatus(a))] - MEMBER_TIER[dsStatusOf(memberLineStatus(b))];
 }
 
 export function queueMemberLines(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): readonly QueueMemberLine[] {
   if ("kind" in surface) return surface.items.map(item => ({ kind: "run" as const, key: item.key, item })).sort(byTier);
-  const open = members.filter(member => !surface.recordMembers?.runIds.includes(member.runId));
-  const runs: QueueMemberLine[] = groupQueueAttempts(open.filter(member => !expandsMembers(member))).map(item => ({ kind: "run", key: JSON.stringify([surface.runId, item.key]), item }));
-  const nested = open.flatMap(member => expandsMembers(member) ? queueMemberLines(member, membersOf?.get(member.runId) ?? [], membersOf) : []);
+  const runs = memberAttempts(surface, members).items.flatMap((item): QueueMemberLine[] => {
+    const line = { kind: "run" as const, key: JSON.stringify([surface.runId, item.key]), item };
+    const run = item.representative;
+    if (!expandsMembers(run)) return [line];
+    const nested = queueMemberLines(run, membersOf?.get(run.runId) ?? [], membersOf);
+    const statuses = nested.map(memberLineStatus);
+    const problem = OWN_STATUS_WINS.includes(run.status) || run.status === "partial";
+    if (problem && !statuses.includes(run.status)) return [line, ...nested];
+    const actions = actionsAt(run.actions, "footer").length > 0 && (problem || statuses.every(status => status === "done"));
+    if (item.attempts.length > 1 || run.warnings.state === "present" || actions) return [{ ...line, contextOnly: true }, ...nested];
+    return [...nested];
+  });
   const records: QueueMemberLine[] = (surface.recordMembers?.members ?? []).map(member => ({ kind: "record", key: queueMemberKey(queueMemberSelection(member)), member }));
-  return [...new Map([...runs, ...nested, ...records].map(line => [line.key, line])).values()].sort(byTier);
+  return [...new Map([...runs, ...records].map(line => [line.key, line])).values()].sort(byTier);
 }
 
 function accessibleName(name: string, workflow: string, status: string): string {
@@ -189,7 +188,8 @@ export function queueMemberRollup(surface: MemberOwner, members: readonly QueueS
     const recordsOnly = surface.recordMembers !== undefined && membersOf === undefined && members.length === 0;
     if (!recordsOnly) return { ...surface.memberRollup, missing };
   }
-  const lines = queueMemberLines(surface, members, membersOf), statuses = lines.map(memberLineStatus);
+  const lines = queueMemberLines(surface, members, membersOf).filter(countedMember);
+  const statuses = lines.map(memberLineStatus);
   const count = (state: "skipped" | "unavailable") => lines.filter(line =>
     line.kind === "record" && line.member.kind === "record" && line.member.previewState === state).length;
   return { missing, total: statuses.length, terminal: statuses.filter(status => isTerminalQueueStatus(status)).length,

@@ -31,7 +31,7 @@ function MemberLine({ line, view, run, factColumn, groupWaits, selected, links, 
   actionsOf: QueueActionsOf;
   handlers: QueueHandlers;
 }) {
-  const word = memberWord(line, groupWaits, view.statusLabel);
+  const word = memberWord(line, groupWaits, view.statusLabel, view.native?.surface);
   const record = recordOf(line);
   const [fact] = rowFacts(run);
   const name = view.detail === undefined ? view.title : `${view.title} · ${view.detail}`;
