@@ -87,16 +87,13 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
   }));
   const onOpenRun = vi.fn();
   const downloads = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
-
   async function click(button: Element | undefined | null) {
     assert.ok(button instanceof HTMLElement);
     await act(async () => button.click());
   }
-
   function button(label: string) {
     return [...host.querySelectorAll('button')].find(element => element.textContent?.trim() === label);
   }
-
   async function choosePreset(label: string) {
     await click(host.querySelector('button[aria-label$=" Dates"]'));
     await click(document.querySelector(`[role="menuitemradio"][aria-label="${label}"]`));
@@ -237,7 +234,6 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     await render('unavailable');
     assert.ok(button('Export')?.disabled);
     assert.equal(button('Export')?.closest('[data-hover-label]')?.getAttribute('data-hover-label'), 'Dashboard environment is unavailable.');
-
     await verifyWorksheetFailureAndRetry();
   } finally {
     await act(async () => root.unmount());

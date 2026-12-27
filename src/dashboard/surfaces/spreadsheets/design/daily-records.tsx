@@ -195,7 +195,6 @@ function RecordsSkeleton({ selection }: { selection: RecordsSelection }) {
 
 type RecordsProblem = NonNullable<DailyRecordsViewModel["snapshot"]["failure"]>;
 type FailureProps = { metadata: DailyRecordsViewModel["metadata"]; exporting?: boolean; retry: () => void; onOpenRun?: OpenRun };
-
 function UnreadableRecordsFailure({ failure, metadata, exporting, onOpenRun }: FailureProps & { failure: Extract<RecordsProblem, { kind: "unreadable" }> }) {
   const label = useUnreadableRun(failure, metadata);
   return <FailureNotice empty={!exporting} className={exporting ? undefined : FAILURE_HEIGHT} sentence={`Could not read a run${label ? ` in ${label}` : ""}`}
@@ -226,7 +225,10 @@ export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
   const model = useDailyRecords(section);
   const dates = useRecordDates(model);
   const { snapshot, metadata } = model;
-  const retry = () => { section.current?.focus(); model.retry(); };
+  const retry = () => {
+    section.current?.focus();
+    model.retry();
+  };
   const failureProps = { metadata, retry, onOpenRun };
   return <div className="hub-sheets-library settings-compact-page min-w-0"><PageTop><PageHeading title="Records" /></PageTop><section ref={section} tabIndex={-1}
     aria-label="Daily records" className="settings-compact-page ds-table-list !gap-2 min-w-0 scroll-mt-4">
