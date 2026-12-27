@@ -129,7 +129,7 @@ it.each(["replaced", "detached", "duplicate", "identity"] as const)("refuses a %
   await alternate.page.goto(f.page.url());
   Object.assign(f.page, { context: () => ({ request: { async get(url: string) {
     const response = await request.get(url, { maxRedirects: 0 });
-    if (change === "identity") Object.assign(f.page, { locator: alternate.page.locator });
+    if (change === "identity") Object.assign(f.page, { locator: alternate.page.locator.bind(alternate.page) });
     if (change === "detached") Object.assign(original, { isDetached: () => true });
     if (change === "duplicate") Object.assign(f.page, { frames: () => [original, original] });
     if (change === "replaced") Object.assign(f.page, { frames: () => [{ ...original }] });

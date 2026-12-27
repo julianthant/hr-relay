@@ -25,7 +25,7 @@ const read = UcpathPayPathReadSchema.parse({
 async function fixture(options: Parameters<typeof deterministicPayPathOperations>[0] = {}, employment: Parameters<typeof workStudyDrivers>[1] = {}) {
   const paypath = deterministicPayPathOperations({ read, ...options });
   const staged: Parameters<typeof paypath.stagePayPathWorkStudy>[0][] = [];
-  const stage = paypath.stagePayPathWorkStudy;
+  const stage = paypath.stagePayPathWorkStudy.bind(paypath);
   paypath.stagePayPathWorkStudy = async target => {
     staged.push(target);
     return stage(target);
