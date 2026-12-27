@@ -295,7 +295,10 @@ it.each(["signed-out", "refused", "uncertain", "rejected", "replacement"] as con
       const failed = f.port.getResource();
       assert.deepEqual(observed, [loading, loading, failed, failed, failed, failed]);
     }
-  } finally { f.port.dispose(); vi.useRealTimers(); }
+  } finally {
+    f.port.dispose();
+    vi.useRealTimers();
+  }
 });
 it("renews an expired account through one guarded check before it is shown", async () => {
   const f = setup({ chatGptAccount: async () => ({ ...chatGptStatusFixture({ state: "expired" }), connection: { state: "unchecked", checkedAt: null, failureCode: null } }),
@@ -346,7 +349,6 @@ it("bounds a hung check and aborts it on disposal", async () => {
     assert.equal(signals[1]?.aborted, true);
   } finally { f.port.dispose(); vi.useRealTimers(); }
 });
-
 it("keeps a refused check of an expired account failed and retryable until a later check renews it", async () => {
   let checks = 0;
   const f = setup({ chatGptAccount: async () => chatGptStatusFixture({ state: "expired" }), checkChatGptAccount: async () => ++checks === 1 ? chatGptStatusFixture({ state: "expired" }) : chatGptStatusFixture(account) });
@@ -357,7 +359,6 @@ it("keeps a refused check of an expired account failed and retryable until a lat
     assert.deepEqual(f.port.getResource(), { state: "loaded", account }); assert.equal(f.calls.includes("start"), false);
   } finally { f.port.dispose(); }
 });
-
 for (const failure of ["hung", "rejected"] as const)
   it(`settles a confirmed sign-in before its ${failure} check and offers account Retry past the old sign-in deadline`, async () => {
     vi.useFakeTimers();
@@ -376,7 +377,6 @@ for (const failure of ["hung", "rejected"] as const)
       assert.deepEqual(f.port.getSnapshot(), account); assert.equal(f.calls.filter(call => call === "start").length, 1);
     } finally { f.port.dispose(); vi.useRealTimers(); }
   });
-
 it("withholds a connected account read after Cancel until its guarded check settles", async () => {
   const completion = Promise.withResolvers<ChatGptSignInCompletion>();
   const check = Promise.withResolvers<ReturnType<typeof chatGptStatusFixture>>();
