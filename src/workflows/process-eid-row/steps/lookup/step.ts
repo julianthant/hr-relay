@@ -1,4 +1,5 @@
 import { ReadTransactionEmployee } from "../../../../models/systems/ucpath/read-transaction-employee.js";
+import { PERSON_LOOKUP_EXAMPLE_EID } from "../../../../models/workflows/person-lookup/input.js";
 import { VerifyProcessEidRow } from "../../../../models/workflows/process-eid-row/verify-row.js";
 import { MatchProcessEidEmployee } from "../../../../models/workflows/process-eid-row/match-employee.js";
 import { ProcessEidRowInput, PROCESS_EID_ROW_EXAMPLE } from "../../../../models/workflows/process-eid-row/input.js";
@@ -23,7 +24,7 @@ const group = { key: "lookup", label: "Look up employee ID", system: "ucpath" as
         source: { origin: "Captured roster", detail: "Name retained from the selected worksheet.", chain: [] } },
       { id: "legal-name", label: "Legal name (when mapped)", inputField: "legalName", example: "Jordan Sampleworker",
         source: { origin: "Captured roster", detail: "Optional second spelling from the mapped full-name column.", chain: [] } },
-      { id: "employee-id", label: "Employee ID", taskFields: [{ nodeId: "match-employee", kind: "output", fieldPath: "emplId" }],
+      { id: "employee-id", label: "Employee ID", example: PERSON_LOOKUP_EXAMPLE_EID, taskFields: [{ nodeId: "match-employee", kind: "output", fieldPath: "emplId" }],
         source: { origin: "Smart HR transaction", detail: "Employee ID returned only after the roster name matches.", chain: [] } }],
     }], branchLabels: [],
   },
