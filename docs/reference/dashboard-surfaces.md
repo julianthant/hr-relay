@@ -914,7 +914,13 @@ until a fresh read matches that attempt. Retry reads credentials under the origi
 never sends the save again. Changing the selected day starts a fresh check. An earlier day’s
 reply cannot unlock the controls. If dashboard authority changes while a save is pending, its
 reply is missing or verification is incomplete, Settings keeps credentials locked and explains
-why on every visit. Retry is unavailable under the new authority.
+why on every visit. Another profile cannot see the previous draft or protected values, retry
+the check or settle the attempt. Profiles share the local operator ID. For a lost reply,
+the original profile must return on the same client with the same descriptor. After the
+command settles, Settings reads credentials independently under the current authority.
+Only the next protected revision with every submitted value or clear matching confirms the
+save. A comparable mismatch refuses it. Missing, stale or ambiguous proof keeps the hold.
+Retry reads again without resending the command.
 
 Paths retains native pickers for ordinary document, download, and report folders. Runtime state
 and evidence roots are read-only; no location-changing action is offered. Performance and Routes retain their existing metadata/authority, and missing
