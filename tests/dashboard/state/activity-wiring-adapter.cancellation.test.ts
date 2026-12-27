@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
 import { useActivityWiring, type ActivityClient } from "../../../src/dashboard/state/activity-wiring-adapter.js";
+import { keptActivityRanges } from "../../../src/dashboard/state/run-data-changes.js";
 import { QueueSurfaceWireSchema } from "../../../src/models/dashboard/projection.js";
 import { RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../src/models/dashboard/run-detail.js";
 import { FIXTURE_DAY_WIRE, FIXTURE_IDS, FIXTURE_RUN_DETAILS } from "../../support/fixtures/dashboard/fixture-day.js";
@@ -49,7 +50,73 @@ it("coalesces hidden run changes into one visible refresh and blocks export unti
   }
 });
 
-it.each(["browse", "day", "logs"])("stops a closed Analytics selection at the held %s read", async stage => {
+it.each(["changed", "expired"])("waits for one visible read before browsing or exporting a %s cached range", async reason => {
+  const a = selection(), b = selection([], "2026-08-02"), fresh = selection([]);
+  const client = clientOf(a);
+  const population = vi.mocked(client.activityPopulation);
+  const held = Promise.withResolvers<typeof a>();
+  population.mockResolvedValueOnce(a).mockResolvedValueOnce(b).mockReturnValueOnce(held.promise);
+  const browse = { metric: "completed" as const, page: 0 };
+  const reads = vi.mocked(client.readActivityPopulation);
+  reads.mockResolvedValue({ selection: fresh, browse: browseResult(fresh, browse) });
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const root = createRoot(document.createElement("div"));
+  let state: ReturnType<typeof useActivityWiring>;
+  function Probe({ range, runs }: { range: typeof a.report; runs: boolean }) {
+    state = useActivityWiring(client, range, runs ? browse : null, { sources, enabled: true });
+    return null;
+  }
+  const show = (range: typeof a.report, runs = false) => act(async () => root.render(createElement(Probe, { range, runs })));
+  const blocked = async () => {
+    assert.equal(state.reading, true);
+    assert.equal(state.pending, true);
+    assert.equal(state.exportReady, false);
+    await assert.rejects(state.exportCsv());
+    assert.equal(vi.mocked(client.exportActivityPopulationCsv).mock.calls.length, 0);
+    assert.equal(reads.mock.calls.length, 0);
+  };
+  try {
+    await show(a.report);
+    const original = state!.data;
+    await show(b.report);
+    visibility.mockReturnValue("hidden");
+    await show(a.report);
+    assert.deepEqual(state!.data, original);
+    assert.equal(state!.reading, false);
+    assert.equal(state!.exportReady, true);
+    await show(b.report);
+    if (reason === "changed") await act(async () => changeRunData(client, a.report.from));
+    else {
+      const key = `${a.report.from}:${a.report.to}`, owner = [client, undefined, client];
+      const entry = keptActivityRanges.get(client, owner, key);
+      assert.ok(entry);
+      keptActivityRanges.keep(client, owner, key, { ...entry, value: { ...entry.value, lifetimeMs: 0 } });
+    }
+    await show(a.report, true);
+    assert.deepEqual(state!.data, original);
+    await blocked();
+    await show(b.report);
+    assert.equal(state!.exportReady, true);
+    await show(a.report, true);
+    await blocked();
+    assert.equal(population.mock.calls.length, 2);
+    visibility.mockReturnValue("visible");
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await blocked();
+    assert.equal(population.mock.calls.length, 3);
+    await act(async () => held.resolve(fresh));
+    assert.equal(population.mock.calls.length, 3);
+    assert.deepEqual(reads.mock.calls.map(([value]) => value), [fresh]);
+    assert.equal(state!.exportReady, true);
+    await state!.exportCsv();
+    assert.deepEqual(vi.mocked(client.exportActivityPopulationCsv).mock.calls.map(([value]) => value), [fresh]);
+  } finally {
+    visibility.mockRestore();
+    await act(async () => root.unmount());
+  }
+});
+
+it.each(["browse", "day", "detail", "logs"])("stops a closed Analytics selection at the held %s read", async stage => {
   const selected = selection([{ status: "done" }]), client = clientOf(selected);
   const run = selected.population[0];
   const browse = { metric: "completed" as const, page: 0, run: run.runId };
@@ -67,10 +134,13 @@ it.each(["browse", "day", "logs"])("stops a closed Analytics selection at the he
     if (stage === "day") await held.promise;
     return { ...FIXTURE_DAY_WIRE, queueSurfaces: [row] };
   });
-  client.runDetail = vi.fn<ActivityClient["runDetail"]>(async () => RunDetailWireSchema.parse({
-    ...detail, runId: row.runId, rowRevision: row.rowRevision, availableSections: ["logs"], captures: undefined, timeline: { events: [], steps: [] },
-    header: { ...detail.header, runId: row.runId, workflowId: row.workflowId, traceId: row.traceId, attempt: row.attempt },
-  }));
+  client.runDetail = vi.fn<ActivityClient["runDetail"]>(async () => {
+    if (stage === "detail") await held.promise;
+    return RunDetailWireSchema.parse({
+      ...detail, runId: row.runId, rowRevision: row.rowRevision, availableSections: ["logs"], captures: undefined, timeline: { events: [], steps: [] },
+      header: { ...detail.header, runId: row.runId, workflowId: row.workflowId, traceId: row.traceId, attempt: row.attempt },
+    });
+  });
   client.runSection = vi.fn<ActivityClient["runSection"]>(async () => {
     await held.promise;
     return RunDetailSectionResponseSchema.parse({ section: "logs", payload: { runId: row.runId, rows: [], notes: [], nextCursor: { state: "present", value: `lc:${"a".repeat(64)}:5` } } });
@@ -86,15 +156,15 @@ it.each(["browse", "day", "logs"])("stops a closed Analytics selection at the he
     const signal = vi.mocked(client.readActivityPopulation).mock.calls[0]?.[2];
     assert.equal(signal?.aborted, false);
     if (stage !== "browse") assert.equal(vi.mocked(client.dashboardDay).mock.calls[0]?.[1], signal);
+    if (stage === "detail" || stage === "logs") assert.equal(vi.mocked(client.runDetail).mock.calls[0]?.[1], signal);
     if (stage === "logs") {
-      assert.equal(vi.mocked(client.runDetail).mock.calls[0]?.[1], signal);
       assert.equal(vi.mocked(client.runSection).mock.calls[0]?.[2]?.signal, signal);
     }
     await act(async () => root.render(null));
     assert.equal(signal?.aborted, true);
     await act(async () => held.resolve());
     assert.equal(vi.mocked(client.dashboardDay).mock.calls.length, stage === "browse" ? 0 : 1);
-    assert.equal(vi.mocked(client.runDetail).mock.calls.length, stage === "logs" ? 1 : 0);
+    assert.equal(vi.mocked(client.runDetail).mock.calls.length, stage === "detail" || stage === "logs" ? 1 : 0);
     assert.equal(vi.mocked(client.runSection).mock.calls.length, stage === "logs" ? 1 : 0);
     await assert.rejects(state!.exportCsv());
     assert.equal(vi.mocked(client.exportActivityPopulationCsv).mock.calls.length, 0);
