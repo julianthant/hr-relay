@@ -91,7 +91,18 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
   const empty = sections.length === 0 && !loading;
   const list = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  useEffect(() => { const el = list.current; if (open && filter === "runs" && onMoreRuns && el && el.scrollHeight <= el.clientHeight) onMoreRuns(); }, [open, filter, onMoreRuns, sections]);
+  useEffect(() => {
+    if (!open || filter !== "runs" || !onMoreRuns) return;
+    const fill = () => {
+      if (document.visibilityState === "hidden") return;
+      document.removeEventListener("visibilitychange", fill);
+      const el = list.current;
+      if (el && el.scrollHeight <= el.clientHeight) onMoreRuns();
+    };
+    if (document.visibilityState !== "hidden") return fill();
+    document.addEventListener("visibilitychange", fill);
+    return () => document.removeEventListener("visibilitychange", fill);
+  }, [open, filter, onMoreRuns, sections]);
   const applyFilter = (next: PaletteFilter) => {
     setFilter(next);
     field.current?.focus();
