@@ -33,6 +33,14 @@ function ExplorerStep({ number, title, system, titleId, notes = [], children }: 
   </li>;
 }
 
+const explorerPicker = [
+  "[--ds-control-border:light-dark(color-mix(in_srgb,var(--ui-stroke-control)_97%,var(--ui-fill)),color-mix(in_srgb,var(--ui-stroke-control)_90%,var(--ui-fill)))]",
+  "[&:where(:enabled:hover)]:[--ds-control-border:color-mix(in_srgb,var(--ui-stroke-control)_88%,var(--ui-muted))]",
+  "focus-visible:[--ds-control-border:var(--ui-info)]",
+  "disabled:[--ds-control-border:var(--ui-stroke-control)]",
+  "aria-invalid:[--ds-control-border:var(--ui-danger)]!",
+].join(" ");
+
 const isStepToggle = (id: string) => id.startsWith("skip-");
 const TOGGLE_WORDS: Readonly<Record<string, string>> = { run: "Included", skip: "Typed by hand" };
 
@@ -85,7 +93,8 @@ export function ExplorerPage({ workflowId, workflows, onWorkflow, children }: {
 }) {
   return <section aria-label="Workflow explorer preview" className="flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] settings-reference-page settings-data-section text-ui-primary">
     <PageHeading title="Explorer" className="settings-heading-actions" actions={workflowId !== undefined &&
-      <Select aria-label="Explorer workflow" className="settings-heading-select" value={workflowId} onChange={event => { if (event.target.value !== workflowId) onWorkflow(event.target.value); }}>
+      <Select aria-label="Explorer workflow" className={`settings-heading-select ${explorerPicker}`} value={workflowId}
+        onChange={event => { if (event.target.value !== workflowId) onWorkflow(event.target.value); }}>
         {workflows.map(workflow => <option key={workflow.id} value={workflow.id}>{`${"\u2003".repeat(workflow.depth ?? 0)}${workflow.title}`}</option>)}
       </Select>
     } />
@@ -114,7 +123,7 @@ export function ExplorerSpecView({ spec, onWorkflow, blocked = false }: { spec: 
       <h2 id="run-options" className="m-0 mb-4 text-section">Run options</h2>
       <div className="grid grid-cols-4 gap-4">{options.map(option => <div key={option.id} className="flex min-w-0 flex-col justify-end gap-1.5">
         <span id={`option-${option.id}`} className="text-body font-medium text-ui-secondary">{isStepToggle(option.id) ? `Step: ${option.label}` : option.label}</span>
-        <Select aria-labelledby={`option-${option.id}`} value={values[option.id]} onChange={event => choose(option.id, event.target.value)}>
+        <Select className={explorerPicker} aria-labelledby={`option-${option.id}`} value={values[option.id]} onChange={event => choose(option.id, event.target.value)}>
           {option.choices.map(choice => <option key={choice.value} value={choice.value}>{isStepToggle(option.id) ? TOGGLE_WORDS[choice.value] ?? choice.label : choice.label}</option>)}
         </Select>
       </div>)}</div>
