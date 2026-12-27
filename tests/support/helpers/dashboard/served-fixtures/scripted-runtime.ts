@@ -39,7 +39,7 @@ import { testAdmittedWorker } from "../../../fixtures/run-lifecycle-fixtures.js"
 import { syntheticStateRoot } from "../../synthetic-storage-admission.js";
 import { duoCeremonyGatesOver } from "../../duo-ceremony-fixtures.js";
 import { ManualScheduler, recordingLogger, sessionFactoryHarness } from "../../phase1f-executor-harness.js";
-import { scriptedDescriptorOf, type RecordedWrite, type ScriptWorld, type ScriptedWorkflow } from "./scripted-workflows.js";
+import { I9_CHECK_START_SCRIPT, scriptedDescriptorOf, type RecordedWrite, type ScriptWorld, type ScriptedWorkflow } from "./scripted-workflows.js";
 
 export type ExecutorDeps = Readonly<{
   database: AuthorityDatabase;
@@ -182,6 +182,17 @@ function executionFor(context: RuntimeContext, script: ScriptedWorkflow, worker:
   };
 }
 
+function blocksPeopleCheck(database: AuthorityDatabase, rootId: string, childId: string) {
+  const { dependencies } = database.authority;
+  const readiness = dependencies.readiness(rootId, "join");
+  if (readiness.state !== "blocked" || readiness.reason !== "child-failed" || readiness.childRunId !== childId) return false;
+  return dependencies.groups(rootId).some(({ manifest, group }) =>
+    group.invocation.nodeId === "check-people" && manifest.parentRunId === rootId && manifest.edgeId === "i9-people"
+    && manifest.join === "all" && manifest.policy.onChildFailed === "block-parent"
+    && group.children.some(({ child, dependency }) => child.envelope.runId === childId && dependency.state === "failed")
+    && group.children.every(({ dependency }) => dependency.state !== "active"));
+}
+
 export async function startRuntime(context: RuntimeContext, script: ScriptedWorkflow): Promise<Runtime> {
   const { database } = context.deps;
   const worker = workerFor(context, script);
@@ -195,6 +206,9 @@ export async function startRuntime(context: RuntimeContext, script: ScriptedWork
       const continues = executed.outcome.state === "done" || executed.outcome.state === "yielded-delegation"
         || executed.outcome.state === "failed" && executed.run.envelope.runId !== rootId && root?.lifecycle.state === "queued";
       if (root?.lifecycle.state === "terminal" || !continues) return executed.outcome;
+      if (script === I9_CHECK_START_SCRIPT && executed.outcome.state === "failed"
+        && executed.run.envelope.parent?.runId === rootId && executed.outcome.runId === executed.run.envelope.runId
+        && blocksPeopleCheck(database, rootId, executed.outcome.runId)) return executed.outcome;
       await manager.closeAll("parked");
       await nextTurn();
       executed = await executeOne(rootId);
