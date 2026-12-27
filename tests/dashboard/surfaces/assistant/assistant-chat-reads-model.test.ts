@@ -20,6 +20,7 @@ function world() {
   const rows = createRowStore();
   const chats = new Map<string, number>();
   const read = vi.fn<(signal: AbortSignal) => Promise<unknown>>(async () => ({}));
+  const list = createListReads({ read, timer: run => setTimeout(run, 2000) });
   const start = createChatReads({ chatId, snapshot: () => state, read, timer: run => setTimeout(run, 2000),
     subscribe: listener => {
       listeners.add(listener);
@@ -33,7 +34,7 @@ function world() {
     read,
     publish,
     open: (open: boolean) => { stop = start(open, rows); },
-    follow: (open: boolean) => { stop = createListReads({ read, timer: run => setTimeout(run, 2000) })(open, rows); },
+    follow: (open: boolean) => { stop = list(open, rows); },
     row: (change: number, id = chatId, serverId = firstServer) => {
       chats.set(id, change);
       const changed = [...chats].map(([key, at]) => ({ id: key, change: at }));
@@ -202,5 +203,77 @@ it('reads again on return if the only outstanding read began before the window h
   first.resolve({});
   await pass(0);
   expect(chat.read).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+const readers = [{ name: 'chat', start: 'open' }, { name: 'list', start: 'follow' }] as const;
+
+it.each(readers)('leaves a failed open $name idle until a visible change or reopen', async ({ start }) => {
+  const reader = world();
+  reader.read.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(undefined);
+  reader[start](true);
+  await pass(10_000);
+  expect(reader.read).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+  show('hidden');
+  reader.row(1);
+  reader.row(2);
+  await pass(10_000);
+  expect(reader.read).toHaveBeenCalledTimes(1);
+  show('visible');
+  await pass(10_000);
+  expect(reader.read).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+  stop?.();
+  reader[start](false);
+  await pass(4000);
+  expect(reader.read).toHaveBeenCalledTimes(2);
+  stop?.();
+  reader[start](true);
+  await pass(4000);
+  expect(reader.read).toHaveBeenCalledTimes(3);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(readers)('drops an interrupted idle $name read and its visibility refresh on close', async ({ start }) => {
+  const reader = world();
+  const flight = Promise.withResolvers<unknown>();
+  reader.read.mockReturnValueOnce(flight.promise);
+  reader[start](true);
+  show('hidden');
+  stop?.();
+  expect(reader.read.mock.calls[0]?.[0].aborted).toBe(true);
+  reader[start](false);
+  show('visible');
+  flight.resolve(undefined);
+  await pass(10_000);
+  expect(reader.read).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+  stop?.();
+  reader[start](true);
+  await pass(4000);
+  expect(reader.read).toHaveBeenCalledTimes(2);
+});
+
+it.each(readers)('does not restart an idle $name read on close but completes a changed revision', async ({ start }) => {
+  const reader = world();
+  const idleRead = Promise.withResolvers<unknown>();
+  const changedRead = Promise.withResolvers<unknown>();
+  reader.read.mockReturnValueOnce(idleRead.promise).mockReturnValueOnce(changedRead.promise);
+  reader[start](true);
+  stop?.();
+  reader[start](false);
+  idleRead.resolve({});
+  await pass(4000);
+  expect(reader.read).toHaveBeenCalledTimes(1);
+  stop?.();
+  reader.row(1);
+  reader[start](true);
+  expect(reader.read).toHaveBeenCalledTimes(2);
+  stop?.();
+  reader[start](false);
+  changedRead.resolve({});
+  await pass(4000);
+  expect(reader.read).toHaveBeenCalledTimes(3);
   expect(vi.getTimerCount()).toBe(0);
 });
