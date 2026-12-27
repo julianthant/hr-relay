@@ -198,7 +198,11 @@ function assertDirectRetryParent(repositories: AuthorityRepositories, parent: Ru
   { manifest, invocation }: Pick<ReturnType<typeof authenticateDelegationGroup>, "invocation"> & {
     manifest: Parameters<typeof authenticateDelegationGroup>[1];
   }): void {
-  if (parent.lifecycle.state !== "terminal") return;
+  if (parent.lifecycle.state !== "terminal") {
+    if (parent.envelope.workflow === "process-eid" && parent.delegationRefresh !== undefined)
+      throw new RunContinuationRefusedError("delegation-refresh-execution-in-progress");
+    return;
+  }
   const independentCancellation = parent.lifecycle.outcome === "cancelled" && manifest.policy.cascadeCancel === "independent"
     && delegationCancellationAvailability(repositories, parent.envelope.runId).state === "available";
   const result = repositories.runResults.get(parent.envelope.runId);
