@@ -94,25 +94,31 @@ async function runStop(stop: () => Promise<void>, generation: { readonly current
 
 function usePanelWork(conversationPort: AssistantConversationPort) {
   const [conversation, setConversation] = useState(() => conversationPort.initial());
-  useEffect(() => { conversationPort.retain?.(conversation); }, [conversationPort, conversation]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [unsentFile, setUnsentFile] = useState<UnsentFile>();
   const generation = useRef(0);
   const pending = useRef(false);
   useEffect(() => () => { generation.current += 1; }, []);
-  async function perform(work: () => Promise<AssistantConversation>, onFailed?: (cause: unknown) => void): Promise<boolean> {
+  async function perform(work: () => Promise<void>, onFailed?: (cause: unknown) => void): Promise<boolean> {
     if (pending.current) return false;
     pending.current = true; setBusy(true); setError(null);
     setUnsentFile(undefined);
     const identity = generation.current;
     let committed = false;
-    try { const next = await work(); if (identity !== generation.current) return false; setConversation(next); committed = true; }
+    try {
+      await work();
+      committed = identity === generation.current;
+    }
     catch (cause) { if (onFailed) onFailed(cause); else if (identity === generation.current) setError(failureSentence(cause)); }
     finally { pending.current = false; if (identity === generation.current) setBusy(false); }
     return committed;
   }
-  return { conversation, error, setError, busy, unsentFile, setUnsentFile, generation, perform };
+  function retain(next: AssistantConversation) {
+    conversationPort.retain?.(next);
+    setConversation(next);
+  }
+  return { conversation, retain, error, setError, busy, unsentFile, setUnsentFile, generation, perform };
 }
 
 type OpenTarget = (target: AssistantDataTarget) => void;
@@ -124,11 +130,10 @@ function useSteadyOpen(onOpenTarget: OpenTarget | undefined): OpenTarget {
 }
 
 export function useAssistantPanel({ conversationPort, ports, served, onOpenTarget, draft }: {
-  draft?: ComposerDraftPort;
-  served: Served; conversationPort: AssistantConversationPort; ports: AssistantPorts; onOpenTarget?: OpenTarget | undefined;
+  draft?: ComposerDraftPort; served: Served; conversationPort: AssistantConversationPort; ports: AssistantPorts; onOpenTarget?: OpenTarget | undefined;
 }) {
   const onOpen = useSteadyOpen(onOpenTarget);
-  const { conversation, error, setError, busy, unsentFile, setUnsentFile, generation, perform } = usePanelWork(conversationPort);
+  const { conversation, retain, error, setError, busy, unsentFile, setUnsentFile, generation, perform } = usePanelWork(conversationPort);
   const scrolling = useTranscript();
   const [stoppingId, setStoppingId] = useState<string>();
   const currentAuthority = useRef(served.authorityKey); currentAuthority.current = served.authorityKey;
@@ -156,11 +161,14 @@ export function useAssistantPanel({ conversationPort, ports, served, onOpenTarge
       onReceived?.();
     };
     const failures: unknown[] = [];
-    await perform(() => sendWork({ value, conversation, served, ports, isCurrent, progress, onReceived: received }), cause => { failures.push(cause); });
+    await perform(async () => {
+      const next = await sendWork({ value, conversation, served, ports, isCurrent, progress, onReceived: received });
+      if (isCurrent() && value.files.length > 0) retain(next);
+    }, cause => { failures.push(cause); });
     reportSend({ failure: failures[0], progress, shown: isShown(), current: isCurrent() }, { notSent, notSentClosed, setError, setUnsentFile, draft });
     return progress.result;
   }
-  const changeQueue = (work: () => Promise<void>) => perform(async () => { await work(); return conversation; });
+  const changeQueue = (work: () => Promise<void>) => perform(work);
   return { conversation, error, busy, onOpen, unsentFile, stoppingId, refuseAttachments, attachFile, ...scrolling, send, changeQueue,
     stopTurn: (activeId: string, stop: () => Promise<void>) => {
       setStoppingId(activeId);

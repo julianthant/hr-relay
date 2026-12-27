@@ -17,7 +17,7 @@ export function createHubAssistantSession(id: string, adapter: ReturnType<typeof
   return {
     draft: createSessionDraft(retainedDraft?.read() ?? '', retainedDraft?.retain),
     autoTitle(title: string) {
-      if (conversation.title !== 'New chat') return;
+      if (renamedTitle !== undefined || conversation.title !== 'New chat') return;
       renamedTitle = title.trim(); conversation = { ...conversation, title: renamedTitle }; onTitle?.(conversation.title);
     },
     rename(title: string) { renamedTitle = title.trim(); conversation = { ...conversation, title: renamedTitle }; },
