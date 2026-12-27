@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement, useLayoutEffect } from "react";
+import { act, createElement, startTransition, Suspense, useLayoutEffect } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -35,18 +35,25 @@ function Probe({ client, renders, commit }: {
 function mount(uploadOcrSource: DashboardClient["uploadOcrSource"]) {
   const client = h.stubClient({ uploadOcrSource });
   const other = h.stubClient({});
-  const root = createRoot(document.createElement("div"));
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const pending = Promise.withResolvers<void>();
+  const suspend = vi.fn((): never => { throw pending.promise; });
   const renders: ReturnType<typeof snapshot>[] = [];
   let current: Input;
   const commit = (input: Input) => { current = input; };
   const render = (change = "initial") => {
     renders.length = 0;
-    flushSync(() => root.render(createElement(DashboardClientProvider, { client,
+    const probe = createElement(Probe, { client: change === "client" ? other : client, renders, commit });
+    const children = createElement(Suspense, { fallback: "hidden" }, probe, change === "hide" ? createElement(suspend) : null);
+    const draw = () => root.render(createElement(DashboardClientProvider, { client,
       children: createElement(FixtureCommandBinding, { actorId: h.ACTOR_ID, requestKey: change === "scope" ? 1 : 0,
-        children: createElement(Probe, { client: change === "client" ? other : client, renders, commit }) }) })));
+        children }) }));
+    if (change === "hide") draw();
+    else flushSync(draw);
   };
   act(() => render());
-  return { render, renders, input: () => current, unmount: () => root.unmount() };
+  return { render, renders, host, suspend, input: () => current, unmount: () => root.unmount() };
 }
 
 function selection(read = vi.fn(async () => new ArrayBuffer(4))) {
@@ -150,4 +157,49 @@ it.each(["client", "scope", "reset", "unmount"])("stops a pending PDF byte read 
     expect(second.read).not.toHaveBeenCalled();
     if (change !== "unmount") expect(snapshot(view.input())).toEqual(initial);
   } finally { if (change !== "unmount") act(view.unmount); }
+});
+
+it.each(["committed", "abandoned"])("handles a PDF upload across a %s Suspense fallback", async change => {
+  const held = Promise.withResolvers<void>();
+  let attempts = 0;
+  const upload = vi.fn<DashboardClient["uploadOcrSource"]>(async request => {
+    const digit = String(++attempts);
+    if (digit === "2") await held.promise;
+    return OcrSourceUploadSchema.parse({ fileName: request.fileName, uploadedBy: h.ACTOR_ID, uploadedAt: "2026-08-03T00:00:00.000Z",
+      artifact: { id: "00000000-0000-4000-8000-000000000002", mediaType: "application/pdf", bytes: request.bytes.length, sha256: digit.repeat(64) } });
+  });
+  const view = mount(upload);
+  try {
+    act(() => view.input().pick("extractWithOcr", false));
+    await act(async () => view.input().choose(surface, [selection().file]));
+    const saved = view.input().draft;
+    expect(saved?.files).toHaveLength(1);
+    let done: Promise<void> | undefined;
+    await act(async () => {
+      done = view.input().choose(surface, [selection().file]);
+    });
+    const signal = upload.mock.calls[1]?.[1];
+    expect(signal?.aborted).toBe(false);
+    expect(view.input().loading).toBe(true);
+    const committed = change === "committed";
+    await act(async () => {
+      if (committed) view.render("hide");
+      else startTransition(() => view.render("hide"));
+    });
+    expect(view.suspend).toHaveBeenCalled();
+    expect(view.host.textContent).toBe(committed ? "hidden" : "");
+    expect(signal?.aborted).toBe(committed);
+    act(() => view.render());
+    expect(view.host.textContent).toBe("");
+    expect(view.input().draft).toBe(saved);
+    expect(view.input().loading).toBe(!committed);
+    if (committed) await act(async () => view.input().choose(surface, [selection().file]));
+    await act(async () => {
+      held.resolve();
+      await done;
+    });
+    expect(upload).toHaveBeenCalledTimes(committed ? 3 : 2);
+    expect(view.input().draft?.files.map(file => file.source.artifact.sha256)).toEqual(["1".repeat(64), (committed ? "3" : "2").repeat(64)]);
+    expect(snapshot(view.input())).toEqual({ files: 2, loading: false, error: null, retry: false, picks: { extractWithOcr: false } });
+  } finally { act(view.unmount); }
 });
