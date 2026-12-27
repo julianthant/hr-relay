@@ -190,7 +190,6 @@ it("never carries selected public-session authority into a replacement client", 
     assert.deepEqual(seen.at(-1), { state: "signed-out" });
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
-
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const closure = { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" } as const;
 function startupProbe() {
@@ -214,8 +213,7 @@ function startupProbe() {
 }
 it.each(["sign-in", "cancellation", "uncertain closure", "unmount", "replace", "terminal", "dispose", "idle failure"] as const)("defers a failed startup until visible and respects %s", async outcome => {
   const probe = startupProbe(), { root, Probe } = probe, change = (state: DocumentVisibilityState) => act(async () => probe.change(state));
-  const pending = Promise.withResolvers<Response>(), paths: string[] = [];
-  const draft = duoDraft("pending"), cancelling = { state: "cancelling", operationId: draft.operationId };
+  const pending = Promise.withResolvers<Response>(), recovery = Promise.withResolvers<Response>(), paths: string[] = [], draft = duoDraft("pending");
   let signal: AbortSignal | null | undefined;
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     paths.push(new URL(url).pathname);
@@ -224,7 +222,7 @@ it.each(["sign-in", "cancellation", "uncertain closure", "unmount", "replace", "
       signal = init?.signal;
       return pending.promise;
     }
-    return Response.json({ state: "signed-out" });
+    return paths.length === 3 && outcome === "uncertain closure" ? recovery.promise : Response.json({ state: "signed-out" });
   } });
   try {
     await act(async () => root.render(createElement(Probe, { owner: client })));
@@ -283,11 +281,14 @@ it.each(["sign-in", "cancellation", "uncertain closure", "unmount", "replace", "
       assert.equal(paths.length, 2);
       return;
     }
-    const protectedState = outcome === "sign-in" ? draft : outcome === "cancellation" ? cancelling : closure;
+    const protectedState = outcome === "sign-in" ? draft : outcome === "cancellation" ? { state: "cancelling", operationId: draft.operationId } : closure;
     await act(async () => { pending.resolve(Response.json(protectedState)); });
     assert.deepEqual(probe.session.state, protectedState);
-    if (outcome === "uncertain closure")
+    if (outcome === "uncertain closure") {
       assert.equal(startupFailureSentence(probe.session.state, probe.session.failure, probe.session.refusal), "The browser may not have closed. No file or credential changed.");
+      assert.equal(paths.length, 3);
+      await act(async () => recovery.resolve(Response.json({ state: "signed-out" })));
+    }
     await advance(1000);
     assert.equal(paths.length, 3);
     assert.deepEqual(probe.session.state, { state: "signed-out" });
@@ -296,7 +297,6 @@ it.each(["sign-in", "cancellation", "uncertain closure", "unmount", "replace", "
     assert.deepEqual(paths, Array(3).fill("/api/v1/profile/state"));
   } finally { await probe.dispose(); }
 });
-
 it.each(["terminal active", "terminal signed-out", "terminal schema", "visible", "hidden during read", "parked before read", "parked after failure", "restored", "hidden again", "closure repeats", "hidden again and closure repeats"] as const)("keeps the due startup retry through uncertain closure when %s", async phase => {
   const probe = startupProbe(), { root, Probe, visibility, change } = probe;
   const pending = Promise.withResolvers<Response>(), recovery = Promise.withResolvers<Response>();
