@@ -1692,8 +1692,11 @@ Startup checks recorded identities throughout the authority backup folder before
 If a member moved to an unexpected name, Relay warns and keeps the note, the displaced file and
 any replacement. This also applies when the original destination is empty.
 After a crash, startup moves a matching unfinished manifest back to its temporary name without
-replacing any file. It confirms the identity there before removing the note. If the move fails,
-the note stays and the backup still does not count. Startup retries the recorded people.
+replacing any file. The manifest must match the recorded identity and name the exact shutdown
+backup. Startup clears the note only after it finds the same manifest at its temporary name and
+each declared database at its exact path with its recorded identity, one link and no SQLite
+companions. If a file is missing or replaced, Relay warns and keeps the note and remaining files.
+The backup still does not count. Startup retries the recorded people.
 
 Crash recovery trusts Relay’s private attempt notes against accidents and crashes. It cannot protect
 against someone deliberately editing those files. Relay removes only matching single-link files in

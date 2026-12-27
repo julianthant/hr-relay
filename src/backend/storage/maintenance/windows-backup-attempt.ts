@@ -4,7 +4,7 @@ import { z } from "zod";
 import { noSymlinkAncestry, readPrivateFile, statDirectory } from "../configuration/credential-safe-file.js";
 import { fsyncPath, privatePathRejects, writePrivateStage } from "../private-path.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
-import { shutdownManifestToken } from "../sqlite/backup-manifests.js";
+import { assertWindowsBackupSelfContained, parseCurrentBackupManifest, shutdownManifestToken } from "../sqlite/backup-manifests.js";
 import { publishWindowsPrivateFile } from "../windows-private-path.js";
 import { backupLogNames, loadCustodyNative } from "../windows-backup-handles.js";
 
@@ -84,48 +84,59 @@ function readAttempt(path: string) {
   return { note, ids };
 }
 
+function readPublication(path: string, expected: string, token: string) {
+  const file = readPrivateFile(path, { label: "lock", maxBytes: 64_000 });
+  if (!file || [file.identity.device, file.identity.inode].join("/") !== expected) throw changed();
+  const manifest = parseCurrentBackupManifest(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
+  const member = publishedMember.exec(manifest.backupFileName);
+  if (!member || member[1] !== manifest.backupFileName || member[2] !== token || !manifest.logFiles) throw changed();
+  return join(dirname(path), manifest.backupFileName);
+}
+
 function setAsideManifest(prefix: string, ids: Map<Kind, string>, outside: boolean) {
   const directory = dirname(prefix);
   const token = basename(prefix).slice(".authority-".length);
   const matches = readdirSync(directory).filter(name => shutdownManifestToken(name) === token);
   const stage = prefix + ".manifest.json.tmp";
   const expected = ids.get("manifest.json.tmp");
-  if (matches.length === 0 && !outside) return;
+  if (matches.length === 0 && !outside && !expected) return;
   if (!expected || matches.length > 1) throw changed();
-  if (matches.length === 1) {
-    const final = join(directory, matches[0]);
-    if (backupIdentity(final) !== expected) throw changed();
+  const final = matches.length === 1 ? join(directory, matches[0]) : undefined;
+  const state = readPublication(final ?? stage, expected, token);
+  if (final) {
+    if (final !== state + ".manifest.json") throw changed();
     publishWindowsPrivateFile(final, stage);
     fsyncPath(directory);
   }
   if (backupIdentity(stage) !== expected) throw changed();
-  return stage;
+  return { stage, state };
 }
 
-function* backupEntries(folder: string): Generator<{ path: string; id: string }> {
+function* backupEntries(folder: string): Generator<{ path: string; id: string; directory: boolean }> {
   for (const name of readdirSync(folder)) {
     const path = join(folder, name);
     const current = backupEntry(path);
-    yield { path, id: current.id };
+    yield { path, ...current };
     if (current.directory) yield* backupEntries(path);
   }
 }
 
-function assertNoDisplacedEntries(prefix: string, ids: Map<Kind, string>, manifest: string | undefined) {
-  const directory = dirname(prefix);
-  const token = basename(prefix).slice(".authority-".length);
+function assertNoDisplacedEntries(prefix: string, ids: Map<Kind, string>, manifest: ReturnType<typeof setAsideManifest>) {
   const recorded = new Set(ids.values());
-  let state: string | undefined;
-  for (const { path, id } of backupEntries(directory)) {
-    if (!recorded.has(id)) continue;
-    if (path === manifest && id === ids.get("manifest.json.tmp")) continue;
-    const member = publishedMember.exec(basename(path));
-    if (!manifest || dirname(path) !== directory || !member || member[2] !== token) throw changed();
-    const kind = member[3] === undefined ? "sqlite.tmp" : backupLogNames.find(log => log === member[3]);
-    if (!kind || id !== ids.get(kind)) throw changed();
-    state ??= member[1];
-    if (state !== member[1]) throw changed();
+  const required = new Map<string, Kind>();
+  if (manifest) {
+    required.set(manifest.stage, "manifest.json.tmp");
+    required.set(manifest.state, "sqlite.tmp");
+    for (const log of backupLogNames) required.set(manifest.state + "." + log, log);
   }
+  for (const { path, id, directory } of backupEntries(dirname(prefix))) {
+    const kind = required.get(path);
+    if (!kind && !recorded.has(id)) continue;
+    if (!kind || directory || id !== ids.get(kind)) throw changed();
+    if (kind !== "manifest.json.tmp") assertWindowsBackupSelfContained(path);
+    required.delete(path);
+  }
+  if (required.size) throw changed();
 }
 
 export function linkedAttempt(directory: string, path: string) {
