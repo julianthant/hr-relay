@@ -60,6 +60,25 @@ export function codedState(state: "refused" | "unconfirmed", code: "PROTECTED_SE
   return { state, code, message: formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text };
 }
 
+type Recovery = { landed: boolean; document: EditableSettingsWire | undefined };
+const recoveries = new WeakMap<Retained["request"], Promise<Recovery | undefined>>();
+
+function protectedRecovery(binding: DashboardCommandBinding, attempt: ProtectedReadbackAttempt, read: ProtectedInput["readCurrent"]) {
+  const { executor } = binding;
+  const retained = executor.retainedAttempts().find(item => item.request.commandId === attempt.commandId);
+  if (!retained || !attemptUnresolved(retained) || !executor.isCurrentAuthority(retained.scope)) return;
+  const active = recoveries.get(retained.request);
+  if (active) return active;
+  const recovery = readBack(read, document => protectedSaveLanded(attempt, document)).then(document => {
+    recoveries.delete(retained.request);
+    if (!executor.isCurrentAuthority(retained.scope)) return;
+    const landed = protectedSaveLanded(attempt, document);
+    if (executor.resolve(attempt.commandId, landed, retained.scope)) return { landed, document };
+  });
+  recoveries.set(retained.request, recovery);
+  return recovery;
+}
+
 export function createProtectedSaver(binding: DashboardCommandBinding | undefined, input: ProtectedInput, [live, pending, readingBack]: SaveRefs, [setSave, clearDraft, markFailed]: SaveSetters) {
   const release = (landed: boolean, names: readonly string[], unknown = false): void => {
     pending.current = undefined;
@@ -69,14 +88,16 @@ export function createProtectedSaver(binding: DashboardCommandBinding | undefine
     if (!landed) input.onSaveProblem?.(unknown ? settingsSaveFailure(true) : { ...settingsSaveFailure(), title: "Credentials weren't saved" });
   };
   const settleUnknown = (attempt: ProtectedReadbackAttempt): void => {
-    if (readingBack.current === attempt.commandId) return;
+    if (!binding || !live.current || pending.current !== attempt.commandId || readingBack.current === attempt.commandId) return;
+    const recovery = protectedRecovery(binding, attempt, input.readCurrent);
+    if (!recovery) return;
     readingBack.current = attempt.commandId;
     setSave(codedState("unconfirmed", "COMMAND_OUTCOME_UNCERTAIN"));
-    void readBack(input.readCurrent, document => protectedSaveLanded(attempt, document)).then(document => {
-      const landed = protectedSaveLanded(attempt, document);
-      binding?.executor.resolve(attempt.commandId, landed, binding.scope);
+    void recovery.then(result => {
+      if (readingBack.current !== attempt.commandId) return;
       readingBack.current = undefined;
-      if (!live.current) return;
+      if (!result || !live.current || pending.current !== attempt.commandId || !binding.executor.isCurrentAuthority(binding.scope)) return;
+      const { landed, document } = result;
       if (document !== undefined) input.acceptReadback(document);
       const names = Object.keys(attempt.payload.entries);
       if (!landed) clearDraft(names);

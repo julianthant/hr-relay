@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import * as commandContext from "../../../../../src/dashboard/state/client-context.js";
 import * as commandModel from "../../../../../src/dashboard/state/client-context-model.js";
+import type { EditableSettingsWire } from "../../../../../src/models/dashboard/settings-editor.js";
 import type { CommandOutcome } from "../../../../../src/dashboard/app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../../../../../src/dashboard/app/dashboard-app-model.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
@@ -25,12 +26,13 @@ async function unlocked(h: Awaited<ReturnType<typeof mountRecovery>>) {
   await vi.waitFor(async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); }); assert.equal(h.controller().locked, false); }, { timeout: 5000, interval: 50 });
 }
 
-async function mountRecovery(read?: (signal?: AbortSignal) => Promise<never> | undefined, discard?: Parameters<typeof useProtectedSettings>[1]) {
+async function mountRecovery(read?: (signal?: AbortSignal) => Promise<EditableSettingsWire> | undefined, discard?: Parameters<typeof useProtectedSettings>[1]) {
   const authority = await syntheticSettingsAuthority(); cleanups.push(authority.close);
   const sent: string[] = [];
   let loseReply = true;
   let available = true;
   let key = 0;
+  let nowIso: string | undefined;
   let beforeEffect: ((body: string) => Promise<void> | void) | undefined;
   const problems: string[] = [];
   let documentWire = authority.read();
@@ -63,7 +65,7 @@ async function mountRecovery(read?: (signal?: AbortSignal) => Promise<never> | u
   const root = createRoot(host);
   cleanups.push(() => { act(() => root.unmount()); host.remove(); });
   const render = async () => { await act(async () => root.render(createElement(commandContext.DashboardClientProvider, { client,
-    children: createElement(FixtureCommandBinding, { actorId: "local-operator", children: createElement(Harness, { key }) }) }))); };
+    children: createElement(FixtureCommandBinding, { nowIso, actorId: "local-operator", children: createElement(Harness, { key }) }) }))); };
   await render();
   assert.ok(binding);
   const executor = binding.executor;
@@ -84,6 +86,7 @@ async function mountRecovery(read?: (signal?: AbortSignal) => Promise<never> | u
     });
   };
   return { authority, sent, render, host, action, problems,
+    replaceAuthority: async () => { nowIso = "2026-01-02T12:00:00.000Z"; await render(); },
     remount: async () => { key += 1; await render(); },
     beforeEffect(next: typeof beforeEffect) { beforeEffect = next; },
     controller: () => { assert.ok(controller); return controller; },
@@ -237,6 +240,61 @@ it("follows a save still in flight across a remount and unlocks the new editor w
   await act(async () => h.controller().update("sharepointOnboardingRosterUrl", "https://example.test/after-remount"));
   await h.action(() => h.controller().submit());
   assert.equal(h.sent.length, 2, "the next save reaches Relay");
+});
+
+async function holdRecovery() {
+  const read = Promise.withResolvers<EditableSettingsWire>();
+  const current = vi.fn(() => read.promise);
+  const h = await mountRecovery(current);
+  const revision = h.authority.credentials.read().revision;
+  await h.action(() => h.controller().update("sharepointOnboardingRosterUrl", "https://example.test/held"));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  cleanups.push(() => { vi.useRealTimers(); });
+  await h.action(() => h.controller().submit());
+  const flush = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(1); }); };
+  await flush();
+  assert.equal(current.mock.calls.length, 1);
+  assert.equal(h.controller().locked, true);
+  return { ...h, current, flush, finish: async () => {
+    await act(async () => { read.resolve(h.authority.read()); });
+    assert.equal(h.sent.length, 1);
+    assert.equal(h.authority.credentials.read().revision, revision + 1);
+    assert.deepEqual(h.problems, []);
+  } };
+}
+
+it("joins one protected recovery across Settings visits and releases the reopened editor", async () => {
+  const h = await holdRecovery();
+  const resolve = vi.spyOn(h.binding().executor, "resolve");
+  await h.remount();
+  await h.flush();
+  assert.equal(h.controller().locked, true);
+  assert.equal(h.current.mock.calls.length, 1);
+  await h.finish();
+  assert.equal(resolve.mock.calls.length, 1);
+  assert.equal(h.binding().executor.retainedAttempts().some(attemptUnresolved), false);
+  assert.equal(h.controller().locked, false);
+  assert.equal(h.controller().save.state, "idle");
+});
+
+it("keeps the protected draft and command locked when authority changes during recovery", async () => {
+  const h = await holdRecovery();
+  const original = h.binding();
+  const draft = structuredClone(h.controller().draft);
+  assert.equal(h.controller().dirtyCount, 1);
+  await h.replaceAuthority();
+  assert.equal(original.executor.isCurrentAuthority(original.scope), false);
+  await h.flush();
+  await h.finish();
+  await h.render();
+  assert.equal(original.executor.retainedAttempts().some(attemptUnresolved), true);
+  assert.equal(h.controller().locked, true);
+  assert.deepEqual(h.controller().draft, draft);
+  await h.remount();
+  await h.flush();
+  assert.equal(h.current.mock.calls.length, 1);
+  assert.equal(h.controller().locked, true);
+  assert.equal(h.sent.length, 1);
 });
 
 it("cancels the stalled credential read and recovers the lost save on the next read", async () => {
