@@ -33,6 +33,24 @@ function ReadingSpinner({ reading }: { reading: boolean }) {
   return <span aria-hidden data-analytics-reading={reading ? "" : undefined} className="inline-flex size-4 items-center justify-center">{reading && <DelayedSpinner />}</span>;
 }
 
+function WorkflowMenu({ workflow, workflows, onWorkflow, menuRef }: {
+  workflow: string; workflows: readonly AnalyticsWorkflow[]; onWorkflow: (id: string) => void; menuRef?: Ref<HTMLDivElement>;
+}) {
+  const selected = workflow === "all" ? "All workflows" : workflows.find(row => row.id === workflow)?.label;
+  const triggerLabel = <Tooltip content={selected} whenCut variant="wrap"><span className="truncate">{selected}</span></Tooltip>;
+  const workflowOptions = workflows.map(row => <DropdownMenuRadioItem closeOnClick key={row.id} value={row.id}>{row.label}</DropdownMenuRadioItem>);
+  const chevron = <ChevronDown aria-hidden className="size-3.5" />;
+  return <DropdownMenu>
+    <DropdownMenuTrigger asChild><Button variant="outline" className="ds-menu-trigger max-w-[220px]" iconAfter={chevron}>
+      {triggerLabel}
+    </Button></DropdownMenuTrigger>
+    <DropdownMenuContent ref={menuRef} align="end" className="min-w-[var(--anchor-width)]"><DropdownMenuRadioGroup value={workflow} onValueChange={onWorkflow}>
+      <DropdownMenuRadioItem closeOnClick value="all">All workflows</DropdownMenuRadioItem><DropdownMenuSeparator />
+      {workflowOptions}
+    </DropdownMenuRadioGroup></DropdownMenuContent>
+  </DropdownMenu>;
+}
+
 export function AnalyticsToolbar({ range, shown = range, reading = false, today, onRange, workflows, workflow, onWorkflow, exportButton, toolbarFocus }: {
   range: ActivityDateRange; today: string;
   shown?: ActivityDateRange; reading?: boolean; onRange: (range: ActivityDateRange) => void;
@@ -44,19 +62,6 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
 }) {
   const dates = useDateRangeChoice({ range, today, shortcuts: presetRanges(today), problemOf: periodProblem, onRange });
   const { draft, finished } = dates;
-  const selected = workflow === "all" ? "All workflows" : workflows.find(row => row.id === workflow)?.label;
-  const triggerLabel = <Tooltip content={selected} whenCut variant="wrap"><span className="truncate">{selected}</span></Tooltip>;
-  const workflowOptions = workflows.map(row => <DropdownMenuRadioItem closeOnClick key={row.id} value={row.id}>{row.label}</DropdownMenuRadioItem>);
-  const chevron = <ChevronDown aria-hidden className="size-3.5" />;
-  const workflowMenu = <DropdownMenu>
-    <DropdownMenuTrigger asChild><Button variant="outline" className="ds-menu-trigger max-w-[220px]" iconAfter={chevron}>
-      {triggerLabel}
-    </Button></DropdownMenuTrigger>
-    <DropdownMenuContent ref={toolbarFocus?.menu} align="end" className="min-w-[var(--anchor-width)]"><DropdownMenuRadioGroup value={workflow} onValueChange={onWorkflow}>
-      <DropdownMenuRadioItem closeOnClick value="all">All workflows</DropdownMenuRadioItem><DropdownMenuSeparator />
-      {workflowOptions}
-    </DropdownMenuRadioGroup></DropdownMenuContent>
-  </DropdownMenu>;
   const told = draft?.from === shown.from && draft.to === shown.to;
   const period = isActivityCalendarDate(shown.from) && isActivityCalendarDate(shown.to) && shown.from <= shown.to
     && <span data-analytics-period className={told ? "sr-only" : "text-control tabular-nums text-ui-secondary"}>{analyticsPeriodLabel(shown)}</span>;
@@ -68,7 +73,9 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
         {period}
         <ReadingSpinner reading={reading} />
       </span>
-      <span className="ml-auto flex items-center gap-2">{workflowMenu}</span>
+      <span className="ml-auto flex items-center gap-2">
+        <WorkflowMenu workflow={workflow} workflows={workflows} onWorkflow={onWorkflow} menuRef={toolbarFocus?.menu} />
+      </span>
       <DateRangeProblem dates={dates} problem={periodProblem(finished, finished.day)} />
     </div>
   </>;
