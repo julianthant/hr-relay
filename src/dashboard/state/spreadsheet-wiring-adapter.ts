@@ -28,7 +28,10 @@ function libraryReads(library: SpreadsheetLibrary) {
     key: (id: string) => draftKey(library, id),
     draft: (id: string | null) => id === null ? undefined : library.drafts.get(draftKey(library, id)),
     setReadAuthority: (authority: object) => resetLibraryReads(library, authority),
-    refreshCatalog: () => refreshCatalog(library),
+    refreshCatalog: (expected?: SpreadsheetLibrary['snapshot']) => {
+      if (expected && (expected !== library.snapshot || ![...library.consumers.values()].includes('full'))) return Promise.resolve(undefined);
+      return refreshCatalog(library);
+    },
     loadCatalog: () => loadCatalog(library),
     watchCatalogOnly: () => watchLibrary(library, 'raw', () => void readCatalog(library)),
     watchCatalog: () => watchLibrary(library, 'full', () => void loadCatalog(library, true)),
