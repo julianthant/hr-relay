@@ -42,9 +42,8 @@ function createRunFollow(snapshot: ChatReadPorts['snapshot']) {
   let missingReads = 0;
   const isNew = (runIds: string) => runIds !== '' && runIds !== missingRuns;
   return {
-    follows: (failed = false) => {
+    follows: () => {
       const state = snapshot();
-      if (failed && state.turn.state === 'waiting') return true;
       const runIds = missingRunIds(state);
       return directReply(state) || replyWaits(state) || isNew(runIds) || runIds !== '' && missingReads < MISSING_RUN_READS;
     },
@@ -57,9 +56,9 @@ function createRunFollow(snapshot: ChatReadPorts['snapshot']) {
   };
 }
 
-type Memory = { version: string | undefined; behind: boolean; failed: boolean };
+type Memory = { version: string | undefined; behind: boolean; result: 'failed' | 'deferred' | undefined };
 
-type Follow = Readonly<{ follows: (failed?: boolean) => boolean; newRuns: () => boolean; countRead: () => void }>;
+type Follow = Readonly<{ follows: () => boolean; newRuns: () => boolean; countRead: () => void }>;
 const noFollow: Follow = { follows: () => false, newRuns: () => false, countRead: () => {} };
 
 function createReader({ read, timer }: ReadPorts, memory: Memory, { follows, newRuns, countRead }: Follow) {
@@ -72,7 +71,7 @@ function createReader({ read, timer }: ReadPorts, memory: Memory, { follows, new
     handle = undefined;
   }
   function follow(): void {
-    if (closed.signal.aborted || reading !== undefined || isHidden() || !memory.behind && !follows(memory.failed)) rest();
+    if (closed.signal.aborted || reading !== undefined || isHidden() || !memory.behind && !follows()) rest();
     else if (newRuns()) readNow();
     else handle ??= timer(readNow);
   }
@@ -81,8 +80,9 @@ function createReader({ read, timer }: ReadPorts, memory: Memory, { follows, new
     if (closed.signal.aborted) return;
     const changed = memory.behind || refreshPending;
     countRead();
-    memory.failed = view === undefined;
-    memory.behind ||= view === 'deferred';
+    if (view !== undefined) memory.result = view === 'deferred' ? 'deferred' : undefined;
+    else memory.result ??= 'failed';
+    memory.behind ||= memory.result === 'deferred';
     if (changed) readNow();
     else follow();
   }
@@ -113,7 +113,7 @@ type ServedReads = ReadPorts & Readonly<{
 }>;
 
 function createServedReads(ports: ServedReads) {
-  const memory: Memory = { version: undefined, behind: false, failed: false };
+  const memory: Memory = { version: undefined, behind: false, result: undefined };
   const { runs, version } = ports;
   return (open: boolean, rows: RowStore | undefined): () => void => {
     const fresh = ports.takeFresh?.();
@@ -127,13 +127,13 @@ function createServedReads(ports: ServedReads) {
       readNow();
     };
     const visibilityChanged = () => {
-      if (!isHidden() && (open || memory.behind || runs.follows(memory.failed))) refresh();
+      if (!isHidden() && (open || memory.behind || runs.follows())) refresh();
       else follow();
     };
     const stops = [ports.subscribe?.(follow), rows?.subscribe(rowsChanged)];
     document.addEventListener('visibilitychange', visibilityChanged);
     rowsChanged();
-    if (memory.behind || runs.follows(memory.failed) || open && (fresh === undefined || memory.failed)) readNow();
+    if (memory.behind || runs.follows() || open && (fresh === undefined || memory.result === 'failed')) readNow();
     return () => {
       close();
       document.removeEventListener('visibilitychange', visibilityChanged);

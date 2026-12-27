@@ -749,7 +749,9 @@ and monotonic browser time. Terminal durations stop at `endedAt`. Missing timing
   checks run once a second while visible and immediately on return. Idle refresh waits for acknowledgment.
 - Assistant chats and the chat list follow revision changes even when closed. After an idle read fails,
   Relay waits for a new revision, the panel to reopen or the open panel to become visible again.
-  Closing the panel drops idle refreshes. Waiting replies and deferred changes still check every two seconds.
+  Starting a model command does not restart idle checks. Closing the panel drops scheduled idle refreshes.
+  Waiting replies and changes that Relay has read but cannot yet display check every two seconds.
+  A deferred change stays pending through failed reads, command settlement and panel changes until displayed.
   Missing runs get up to three checks. Hidden windows catch up on return. Pending replies check every 500 ms.
 - Sign-in keeps its own deadlines and one-second onboarding checks. Live streams reconnect on loss.
   Uncertain commands read back at 0, 250, 750 and 1,500 ms without repeating the write.

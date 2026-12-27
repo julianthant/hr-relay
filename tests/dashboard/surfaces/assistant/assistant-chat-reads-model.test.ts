@@ -294,3 +294,40 @@ it('keeps following a deferred change through a failed read while a model comman
   expect(chat.read).toHaveBeenCalledTimes(4);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it('keeps an idle read failure idle when an unrelated model command starts', async () => {
+  const chat = world();
+  chat.read.mockRejectedValueOnce(new Error('offline'));
+  chat.open(true);
+  await pass(0);
+  chat.publish({ turn: { state: 'waiting', requestId: 1, prompt: ASSISTANT_MODEL_COMMAND } });
+  await pass(6000);
+  expect(chat.read).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('reads a deferred revision after the model command settles to unknown before the retry', async () => {
+  const chat = world();
+  chat.publish({ turn: { state: 'waiting', requestId: 1, prompt: ASSISTANT_MODEL_COMMAND } });
+  chat.read.mockResolvedValueOnce('deferred').mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(undefined);
+  chat.row(1);
+  chat.open(false);
+  await pass(2000);
+  expect(chat.read).toHaveBeenCalledTimes(2);
+  chat.publish({ turn: { state: 'unknown', requestId: 1, prompt: ASSISTANT_MODEL_COMMAND } });
+  await pass(1999);
+  expect(chat.read).toHaveBeenCalledTimes(2);
+  await pass(1);
+  expect(chat.read).toHaveBeenCalledTimes(3);
+  show('hidden');
+  stop?.();
+  chat.open(true);
+  stop?.();
+  chat.open(false);
+  await pass(6000);
+  expect(chat.read).toHaveBeenCalledTimes(3);
+  show('visible');
+  await pass(6000);
+  expect(chat.read).toHaveBeenCalledTimes(4);
+  expect(vi.getTimerCount()).toBe(0);
+});
