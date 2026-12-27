@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, it, vi } from "vitest";
 import { runDevDashboard } from "../../../scripts/dev/dashboard.js";
 import * as launcher from "../../../scripts/dev/launcher-bind.js";
+import { allocateBranch, writeRegistry } from "../../../scripts/profiles/branch-registry.js";
 import * as rehearsal from "../../../scripts/verify/prelogin-rehearsal.js";
 import * as launch from "../../../src/backend/app/config/launch-workspace.js";
 import * as lifetime from "../../../src/backend/storage/admission/lifetime-lock.js";
@@ -210,6 +211,29 @@ it.each(["production", "staging", "development", "branches"] as const)("rejects 
   mkdirSync(nested, { recursive: true });
   vi.mocked(tmpdir).mockReturnValue(nested);
   await refusedBeforeCopy("disposable-profile-overlaps-installed-profile");
+});
+
+it.each(["staging", "branches", "registered", "inode", "ancestor"] as const)("refuses a reverse %s alias before inspecting Development state", async kind => {
+  const host = launch.currentApplicationDataHostFacts();
+  const branches = launch.branchProfilesRoot(host);
+  let alias = launch.installedApplicationDataWorkspace(host, "staging");
+  if (kind === "branches") alias = branches;
+  if (kind === "registered") {
+    const row = allocateBranch("fix/copy", []);
+    mkdirSync(branches);
+    writeRegistry(branches, [row]);
+    alias = join(branches, row.binding.folder);
+  }
+  symlinkSync(kind === "ancestor" ? dirname(source) : source, alias, "junction");
+  const inodeOnly = kind === "inode" || kind === "ancestor";
+  if (inodeOnly) overrides.inodeAlias = alias;
+  const inspect = vi.spyOn(shutdown, "readPendingShutdownBackup");
+  const clone = vi.spyOn(rehearsal, "copyDisposableProfile");
+  await refusedBeforeCopy(inodeOnly ? "disposable-profile-aliases-installed-profile" : "disposable-profile-overlaps-installed-profile");
+  assert.equal(inspect.mock.calls.length, 0);
+  assert.equal(clone.mock.calls.length, 0);
+  assert.deepEqual(readdirSync(root), []);
+  assert.deepEqual(readFileSync(join(source, queue)), bytes);
 });
 
 it.each(["temporary", "installed", "inode", "ancestor"] as const)("rejects a %s alias before allocating a copy", async kind => {
