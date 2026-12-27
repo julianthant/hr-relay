@@ -2,12 +2,13 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { fileProblem, type FileProblem } from './assistant-file-model.js';
 import type { AssistantFile } from './assistant-panel-model.js';
 import type { PersonPreferences } from '../../../models/config/person-preferences.js';
+import { worksheetIdentity } from '../assistant/assistant-turn-queue-model.js';
 import { worksheetCapture } from '../../state/worksheet-capture.js';
 import { usePersonPreferences } from '../../lib/person-preferences.js';
 import type { AssistantApprovalMode, AssistantModelPreferenceView, AssistantWorksheetScope } from '../../../models/dashboard/assistant.js';
 import type { AssistantModelPreference } from '../../../models/config/assistant-model-preference.js';
-
 const ASSISTANT_MODEL = 'GPT-6.1 Sol';
+const worksheetKey = (scope?: AssistantWorksheetScope) => JSON.stringify(worksheetIdentity(scope));
 export const ASSISTANT_APPROVALS = {
   ask: { label: 'Ask before every action', description: 'Confirm each proposed change.' },
   'full-access': { label: 'Full access', description: 'Start supported dry runs without asking.' },
@@ -52,7 +53,7 @@ function promptReceipt(blocked: () => boolean, hold: () => void, settle: () => v
 
 export function createSessionDraft(text: string, save?: (text: string, settled: boolean) => void, files: readonly AssistantFile[] = []) {
   let draft: ComposerDraft = { text, files };
-  let prompt = { held: false };
+  let prompt: { held: boolean; accepted?: { key: string | undefined; files: ReadonlySet<string> } } = { held: false };
   let sending = false;
   const listeners = new Set<() => void>();
   function retain(next: ComposerDraft, settled = false, release = false) {
@@ -78,17 +79,21 @@ export function createSessionDraft(text: string, save?: (text: string, settled: 
       try { return await send(); }
       finally { sending = false; }
     },
-    receipt(dropFailed?: DropFailed) {
-      const sent = draft.files, submitted = prompt;
-      return promptReceipt(() => submitted.held, () => {
+    receipt(worksheet: AssistantWorksheetScope | undefined, dropFailed?: DropFailed) {
+      const sent = draft.files, submitted = prompt, previous = submitted.accepted, key = worksheetKey(worksheet);
+      const blocked = () => submitted.held || (submitted.accepted !== previous && submitted.accepted?.key === key
+        && sent.every(file => submitted.accepted?.files.has(file.id)));
+      return promptReceipt(blocked, () => {
         if (submitted !== prompt || submitted.held) return;
         submitted.held = true;
         draft = { ...draft };
         for (const listener of listeners) listener();
       }, () => {
         const release = submitted === prompt && submitted.held;
-        const remaining = draft.files.filter(file => !sent.some(original => original.id === file.id));
-        const clear = submitted === prompt && remaining.length === 0;
+        const accepted = new Set(sent.map(file => file.id));
+        submitted.accepted = { key, files: accepted };
+        const remaining = draft.files.filter(file => !accepted.has(file.id));
+        const clear = submitted === prompt && remaining.length === 0 && worksheetKey(worksheetCapture.read()?.scope) === key;
         retain(afterReceipt(draft, remaining, clear, dropFailed), true, release);
       });
     },
@@ -152,9 +157,8 @@ export function useComposer({ onSend, draft, initialText = '', initialApproval =
   const popup = useComposerPopup(menu);
   async function send(dropFailed?: DropFailed) {
     if (snapshot !== store.read() || !text.trim() || store.blocked()) return;
-    const received = store.receipt(dropFailed);
+    const worksheet = worksheetCapture.read()?.scope, received = store.receipt(worksheet, dropFailed);
     const result = await store.runSend(() => {
-      const worksheet = worksheetCapture.read()?.scope;
       setMenu(null);
       return onSend({ text, files, model: ASSISTANT_MODEL, effort: 'Medium', approvalMode,
         ...(worksheet === undefined ? {} : { worksheet }), ...(dropFailed && { fileLeftOut: true as const }) }, received);

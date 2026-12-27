@@ -5,7 +5,6 @@ import {
   ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND,
   type AssistantM1Request, type AssistantStageResult, type AssistantTurnOperation,
 } from '../../../../src/models/dashboard/assistant.js';
-
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +17,11 @@ import type { FileProblem } from '../../../../src/dashboard/surfaces/shell/assis
 import { ComposerInput } from '../../../../src/dashboard/surfaces/shell/composer-input.js';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { useComposer } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
+import { createRunJourneyWorld } from '../../../support/helpers/dashboard/run-journey-world.js';
+import { createSpreadsheetWiringAdapter } from '../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
+import { createHubAssistantSession } from '../../../../src/dashboard/surfaces/shell/hub-assistant-model.js';
+const world = createRunJourneyWorld();
+afterEach(world.cleanup, 60_000);
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 let root: Root | undefined;
 let host: HTMLDivElement;
@@ -30,7 +34,6 @@ const file: AssistantFile = { id: 'people', name: 'People.csv', status: 'Attache
 const conversationPort = { initial: () => ({ id: 'chat', title: 'New chat', files: [] }) };
 const NOT_SENT = { tone: 'warning', title: 'Message not sent' };
 afterEach(async () => { await act(async () => { root?.unmount(); }); host?.remove(); root = undefined; });
-
 it('blocks every setup attachment before panel registration and both local file ports', async () => {
   const toast = vi.fn(() => 'toast');
   let controller!: ReturnType<typeof useAssistantController>, registrations = 0, attachments = 0, requests = 0;
@@ -58,7 +61,6 @@ it('blocks every setup attachment before panel registration and both local file 
   await act(async () => { expect(await model.attachFile()).toBe(file); });
   expect(attachments).toBe(1);
 });
-
 describe('assistant attachments', () => {
   const sendValue = (text: string, files: readonly AssistantFile[]) => ({ text, files, model: 'ignored', effort: 'ignored', approvalMode: 'ask' as const });
   const upload = (name: string, bytes = 'fixture', size = bytes.length) => ({ name, size, async arrayBuffer() { return new TextEncoder().encode(bytes).buffer; } }) as unknown as File;
@@ -84,14 +86,12 @@ describe('assistant attachments', () => {
   }
   const stagedResult = (name: string, byteLength: number, mediaType: Extract<AssistantStageResult, { state: 'staged' }>['attachment']['mediaType'] = 'application/pdf'): AssistantStageResult =>
     ({ state: 'staged', attachment: { id: crypto.randomUUID(), mediaType, name, byteLength, expiresAt: '2099-01-01T00:00:00.000Z' } });
-
   async function attach(source: File): Promise<AssistantFile> {
     let attached: AssistantFile | null = null;
     await act(async () => { attached = await model.attachFile(source); });
     if (attached === null) throw new Error('Missing attached file');
     return attached;
   }
-
   it('marks a message whose refused file never became an attachment', async () => {
     const { client, staged, requests } = recordingClient(async name => stagedResult(name, 8));
     await mountServed(client);
@@ -100,7 +100,6 @@ describe('assistant attachments', () => {
     expect(staged).toEqual([]);
     expect(requests[0]).toMatchObject({ message: 'yes', attachmentsLeftOut: true });
   });
-
   it('uploads a PDF only when Send is pressed and names the uploaded id in the request', async () => {
     const ids: string[] = [];
     const { client, staged, requests } = recordingClient(async name => {
@@ -248,14 +247,22 @@ describe('assistant attachments', () => {
     expect(requests[0].attachments).toBeUndefined();
   });
 });
-
 async function closeDelivery(server: ReturnType<typeof assistantHistoryServer>) {
   await act(async () => root?.unmount());
   root = undefined;
   server.close();
 }
-
+async function workbookSession() {
+  const { client } = await world.open();
+  await client.readProfileSession();
+  return createHubAssistantSession('chat', createSpreadsheetWiringAdapter(client));
+}
 async function mountUnknownDelivery(screen = false) {
+  let session: ReturnType<typeof workbookSession> | undefined;
+  const ports: AssistantPorts = { async onRegisterSpreadsheet(saved) {
+    session ??= workbookSession();
+    await (await session).register(saved);
+  } };
   const server = assistantHistoryServer();
   const sent: AssistantTurnOperation[] = [], uploaded: string[] = [];
   const reads: { failing: boolean; held?: Promise<void> } = { failing: false }, sends = { lost: false };
@@ -286,7 +293,7 @@ async function mountUnknownDelivery(screen = false) {
   if (id === undefined) throw new Error('missing chat');
   function Harness() {
     const served = useAssistantController(client, server.profileId, { history, chatId: id, readModels: false, shellMounted: false });
-    model = useAssistantPanel({ conversationPort, ports: {}, served });
+    model = useAssistantPanel({ conversationPort, ports, served });
     composer = useComposer({ initialText: 'yes', onSend: model.send });
     if (screen) return createElement(TooltipProvider, null, createElement(ComposerInput, { draft: { initialText: 'yes' }, onSend: model.send, onAttachFile: model.attachFile }));
     return null;
@@ -297,7 +304,6 @@ async function mountUnknownDelivery(screen = false) {
   await act(async () => root?.render(createElement(Harness)));
   return { server, sent, uploaded, reads, sends, id };
 }
-
 it.each(['text', 'same spreadsheet', 'different spreadsheet'])('reconciles the composer draft after unknown delivery with %s', async scenario => {
   const { server, sent, reads, id } = await mountUnknownDelivery();
   try {
@@ -336,7 +342,6 @@ it.each(['text', 'same spreadsheet', 'different spreadsheet'])('reconciles the c
     await closeDelivery(server);
   }
 });
-
 it('never uploads or sends a received message with its file a second time after unknown delivery', async () => {
   const { server, sent, uploaded, reads, id } = await mountUnknownDelivery();
   try {
@@ -362,7 +367,6 @@ it('never uploads or sends a received message with its file a second time after 
     await closeDelivery(server);
   }
 });
-
 it('keeps a text the operator changed while Relay confirms the earlier message, and sends it as its own', async () => {
   const { server, sent, reads, id } = await mountUnknownDelivery();
   try {
@@ -430,13 +434,11 @@ it('marks a queued message whose refused file never became an attachment', async
     await closeDelivery(server);
   }
 });
-
 function attachedPdf(name: string) {
   const source = new File(['%PDF-1.4'], name);
   const attached: AssistantFile = { id: name, name, status: 'Attached', stage: { state: 'ready', source } };
   return { source, attached };
 }
-
 function goneFile(source: File) {
   return vi.spyOn(source, 'arrayBuffer').mockRejectedValue(new DOMException('The file could not be found.', 'NotFoundError'));
 }
@@ -482,7 +484,6 @@ it.each([
     await closeDelivery(server);
   }
 });
-
 it('retries an absent message with its uploaded file and edited text after readback', async () => {
   const { server, sent, uploaded, sends, id } = await mountUnknownDelivery();
   try {
@@ -541,7 +542,6 @@ it.each(['replacement PDF', 'different spreadsheet', 'edited prompt with same sp
     expect(items?.map(item => [item.messageId, item.message])).toEqual([[sent[0].request.messageId, 'yes'], [sent[1].request.messageId, text]]);
   } finally { await closeDelivery(server); }
 });
-
 it('keeps a missing file with or without text until the operator removes it', async () => {
   const { server, sent } = await mountUnknownDelivery();
   try {

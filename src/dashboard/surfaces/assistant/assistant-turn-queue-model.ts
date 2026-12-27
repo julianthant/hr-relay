@@ -98,9 +98,8 @@ function forget({ pending, origins }: QueueTracking, messageId: string): void {
   origins.delete(messageId);
 }
 
-function enqueueKey(message: string, attachments: string[], spreadsheets: readonly string[], worksheet?: AssistantWorksheetScope) {
-  const scope = worksheet === undefined ? undefined : [worksheet.kind, worksheet.libraryId, worksheet.sheetId, worksheet.rowIds];
-  return JSON.stringify([message, attachments, spreadsheets, scope]);
+export function worksheetIdentity(worksheet?: AssistantWorksheetScope) {
+  return worksheet === undefined ? undefined : [worksheet.kind, worksheet.libraryId, worksheet.sheetId, worksheet.rowIds];
 }
 
 function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: Change, served: ServedQueue) {
@@ -111,7 +110,7 @@ function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: 
     const request = { message, approvalMode, ...(screen === undefined ? {} : { screen }), ...(subjectRef === undefined ? {} : { subjectRef }), ...(attachments.length === 0 ? {} : { attachments }),
       ...(worksheet === undefined ? {} : { worksheet }), ...(attachmentsLeftOut && { attachmentsLeftOut }) };
     const previous = tracking.unresolved.current;
-    const key = enqueueKey(message, attachments, spreadsheets, worksheet);
+    const key = JSON.stringify([message, attachments, spreadsheets, worksheetIdentity(worksheet)]);
     if (atPress?.receivedKey === key) throw alreadyReceived();
     if (previous !== undefined) checked.revision = await resolveUnresolved(tracking, previous, key, served);
     if (isCurrent && !isCurrent()) throw new Error(ASSISTANT_FAILURES.ASSISTANT_UNAVAILABLE);
