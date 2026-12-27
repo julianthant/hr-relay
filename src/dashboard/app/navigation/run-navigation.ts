@@ -13,6 +13,37 @@ export type RunNavigation = Readonly<{ state: "ready"; route: AppRouteState; wor
 type RunTarget = Extract<NotificationTarget, { kind: "run" | "failure" }>;
 type NavigationClient = Pick<DashboardClient, "dashboardDay" | "runDetail" | "runSection">;
 
+function visibilityChange(signal: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    const wake = () => {
+      signal.removeEventListener("abort", wake);
+      document.removeEventListener("visibilitychange", wake);
+      resolve();
+    };
+    signal.addEventListener("abort", wake, { once: true });
+    document.addEventListener("visibilitychange", wake, { once: true });
+  });
+}
+
+export function notificationRunReads(client: NavigationClient, controller: AbortController, current: () => boolean): NavigationClient {
+  const { signal } = controller;
+  const wait = async () => {
+    while (!signal.aborted && current() && document.visibilityState === "hidden") await visibilityChange(signal);
+    if (!current()) controller.abort();
+  };
+  async function read<T>(start: () => Promise<T>): Promise<T> {
+    if (document.visibilityState === "hidden") await wait();
+    if (!current()) controller.abort();
+    signal.throwIfAborted();
+    return start();
+  }
+  return {
+    dashboardDay: day => read(() => client.dashboardDay(day, signal, wait)),
+    runDetail: id => read(() => client.runDetail(id, signal)),
+    runSection: (id, section) => read(() => client.runSection(id, section, { signal })),
+  };
+}
+
 const refuse = (): RunNavigation => ({ state: "refused", message: notificationTargetUnavailable() });
 
 export function runDetailMatches(detail: RunDetailWire, row: QueueSurfaceWire): boolean {

@@ -6,7 +6,7 @@ import type { NotificationDestination } from "../surfaces/notifications/notifica
 import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import type { StatusBucket } from "../surfaces/shell/shell-model.js";
 import { BULK_VERB_LABEL, type BulkBatchOutcome } from "./commands/bulk-dispatch.js";
-import { notificationTargetUnavailable, resolveRunNavigation } from "./navigation/run-navigation.js";
+import { notificationRunReads, notificationTargetUnavailable, resolveRunNavigation } from "./navigation/run-navigation.js";
 import { routeWithoutTakeovers, type AppRouteState } from "./navigation/url-state.js";
 import type { RouteSetter } from "./navigation/view-route-model.js";
 import { storedRunWorkflowSource } from "./workflow-sources.js";
@@ -21,7 +21,7 @@ import { workflowUnavailableText } from "./workspace-workflow-model.js";
 
 type Opened = () => void;
 type Refused = (message: string) => void;
-type OpenIntent = Readonly<{ opened: Opened; refused: Refused; current: () => boolean; cancel: (() => void) | undefined }>;
+type OpenIntent = Readonly<{ controller: AbortController; opened: Opened; refused: Refused; current: () => boolean; cancel: (() => void) | undefined }>;
 type BulkDestination = Extract<NotificationDestination, { kind: "bulk-result" }>;
 type RunDestination = Exclude<NotificationDestination, BulkDestination | { kind: "command-result" | "local-command-result" | "local-bulk-result" | "settings" | "none" | "preview-run" }>;
 type NotificationInput = Readonly<{ commandScope: WorkspaceScope; commands: WorkspaceCommands; catalog: WorkspaceCatalog; dayView: WorkspaceDay; rows: WorkspaceRows;
@@ -71,10 +71,32 @@ function useNavigationContext({ catalog: { dataSources, workflows }, dayView: { 
   return context;
 }
 
+function watchNavigation(controller: AbortController, current: () => boolean, subscribe: WorkspaceDay["state"]["subscribeQueueRows"]) {
+  const check = () => {
+    if (!current()) controller.abort();
+  };
+  const unsubscribe = subscribe(event => {
+    if (event === "retired") controller.abort();
+    else check();
+  });
+  const stop = () => {
+    window.removeEventListener("popstate", check);
+    controller.signal.removeEventListener("abort", stop);
+    unsubscribe();
+  };
+  if (controller.signal.aborted) stop();
+  else {
+    window.addEventListener("popstate", check);
+    controller.signal.addEventListener("abort", stop, { once: true });
+  }
+  return stop;
+}
+
 function useRunDestination(input: NotificationInput, context: ReturnType<typeof useNavigationContext>) {
   const { onFilter, pendingRunFocus, routeRef, setRoute, launch: { controller: { setOpen: setLaunchOpen } }, navigation: { leaveSettings } } = input;
+  const { subscribeQueueRows } = input.dayView.state;
   const { client, scope, currentScope } = input.commandScope, resolveRun = input.catalog.harness?.resolveRun;
-  return useCallback((destination: RunDestination, { opened, refused, current, cancel }: OpenIntent): void => {
+  return useCallback((destination: RunDestination, { controller, opened, refused, current, cancel }: OpenIntent): void => {
     const { day, rows, canOpenRegisteredWorkflow } = context.current;
     const row = (destination.kind === "run" || destination.kind === "failure") && destination.day === day
       ? rows.find(item => item.runId === destination.runId) : undefined;
@@ -83,15 +105,24 @@ function useRunDestination(input: NotificationInput, context: ReturnType<typeof 
       return;
     }
     const origin = routeRef.current;
+    const owns = () => current() && currentScope.current === scope;
     const active = () => {
-      if (current() && currentScope.current === scope) return true;
+      if (owns()) return true;
       cancel?.();
       return false;
     };
+    const resolve = async () => {
+      if (resolveRun !== undefined) return resolveRun(destination, origin, { client, ...context.current });
+      const stop = watchNavigation(controller, owns, subscribeQueueRows);
+      try {
+        const reads = notificationRunReads(client, controller, owns);
+        return await resolveRunNavigation(reads, destination, origin, (id, run) => context.current.canOpenRegisteredWorkflow(id, run));
+      } finally {
+        stop();
+      }
+    };
     openResolvedRun({
-      resolve: () => resolveRun !== undefined
-        ? resolveRun(destination, origin, { client, ...context.current })
-        : resolveRunNavigation(client, destination, origin, (id, run) => context.current.canOpenRegisteredWorkflow(id, run)),
+      resolve,
       current: active,
       open: result => {
         if (result.state === "refused") {
@@ -108,18 +139,20 @@ function useRunDestination(input: NotificationInput, context: ReturnType<typeof 
       leaveSettings: (proceed, _cancel, current, prepare) => leaveSettings(proceed, cancel, current, prepare),
       settingsOpen: origin.settings !== undefined,
     });
-  }, [client, scope, currentScope, context, resolveRun, leaveSettings, pendingRunFocus, routeRef, setRoute, setLaunchOpen, onFilter]);
+  }, [client, scope, currentScope, subscribeQueueRows, context, resolveRun, leaveSettings, pendingRunFocus, routeRef, setRoute, setLaunchOpen, onFilter]);
 }
 
 export function useNotificationOpening(input: NotificationInput, review: ReturnType<typeof useBulkResults>["review"]) {
   const { commands: { commandResults, consumeResult }, navigation: { leaveSettings, popstateRevision }, routeRef, setRoute } = input;
   const context = useNavigationContext(input);
   const openRun = useRunDestination(input, context);
-  const requests = useRef(0);
+  const pending = useRef<AbortController | undefined>(undefined);
   return useCallback((requested: NotificationDestination, opened: Opened, refused: Refused, attempt?: Pick<NoticeNavigation, "current" | "ignored">): void => {
-    const request = ++requests.current, origin = routeRef.current, historyRevision = popstateRevision.current;
+    pending.current?.abort();
+    const controller = new AbortController(), origin = routeRef.current, historyRevision = popstateRevision.current;
+    pending.current = controller;
     const cancel = attempt?.ignored;
-    const current = () => (attempt === undefined || attempt.current()) && requests.current === request && routeRef.current === origin
+    const current = () => (attempt === undefined || attempt.current()) && !controller.signal.aborted && routeRef.current === origin
       && popstateRevision.current === historyRevision;
     const destination = commandResultRun(requested);
     if (destination === undefined) { refused(notificationTargetUnavailable()); return; }
@@ -127,7 +160,7 @@ export function useNotificationOpening(input: NotificationInput, review: ReturnT
       case "local-command-result": {
         const entry = commandResults.find(result => result.id === destination.id);
         if (entry === undefined) { opened(); return; }
-        openRun({ kind: "run", runId: RunIdSchema.parse(entry.targetRunId), day: entry.partitionDay }, { current, refused, cancel, opened: () => {
+        openRun({ kind: "run", runId: RunIdSchema.parse(entry.targetRunId), day: entry.partitionDay }, { controller, current, refused, cancel, opened: () => {
           consumeResult(entry.id);
           opened();
         } });
@@ -155,7 +188,7 @@ export function useNotificationOpening(input: NotificationInput, review: ReturnT
         }
         return;
       }
-      default: openRun(destination, { opened, refused, current, cancel });
+      default: openRun(destination, { controller, opened, refused, current, cancel });
     }
   }, [openRun, context, commandResults, consumeResult, review, leaveSettings, routeRef, setRoute, popstateRevision]);
 }
