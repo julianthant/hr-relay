@@ -136,8 +136,11 @@
 .queue-options-sub .ds-menu-item { padding-left: 30px; }
 .queue-options-sub .ds-menu-indicator { left: 8px; right: auto; }
 .queue-options-sub .ds-menu-indicator, .queue-options-sub .ds-menu-check { width: 14px; height: 14px; }
-.queue-options-sub .ds-menu-label { padding: 6px 8px 2px 30px; font-size: 11px; line-height: 16px; font-weight: 500; }
-.queue-options-count { margin-left: auto; color: var(--ui-muted); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
+.queue-status-menu.queue-options-sub .ds-menu-item { gap: 16px; padding-right: 8px; white-space: nowrap; }
+.queue-options-count {
+  flex: none; min-width: 3ch; text-align: right; color: var(--ui-muted);
+  font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums;
+}
 .queue-date-menu.ds-menu-surface { padding: 8px; }
 .queue-date-menu .ds-calendar { margin-inline: auto; }
 .queue-date-menu .ds-calendar header { padding: 0 0 8px; }

@@ -5,7 +5,7 @@ import { BareButton, Calendar, IconButton, Tooltip } from "../../ds/ui.js";
 import { dsFocus } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuLabel,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuItemCopy,
   DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger, QueueCalendarContent,
 } from "../../ds/primitives/dropdown-menu.js";
 import { DropdownMenuCheckboxItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "../../ds/primitives/dropdown-menu-selection.js";
@@ -76,16 +76,22 @@ function SortMenu({ sort, order, onSort }: SortProps) {
 
 function StatusMenu({ active, counts, onFilter }: Pick<QueueHeaderOptions, "active" | "counts" | "onFilter">) {
   const count = (status: StatusBucket) => counts.get(status) ?? 0;
+  const [summary, ...bands] = QUEUE_STATUS_FILTER_GROUPS;
+  const actions = shownStatuses(summary.statuses, active, count);
+  const statuses = shownStatuses(bands.flatMap(band => band.statuses), active, count);
+  const choice = (status: StatusBucket) => (
+    <DropdownMenuCheckboxItem key={status} closeOnClick={false} checked={active.includes(status)}
+      onCheckedChange={() => onFilter(toggleQueueFilter(active, status))}>
+      <span className="flex-1">{queueStatusFilterLabel(status)}</span>
+      <span className="queue-options-count">{count(status)}</span>
+    </DropdownMenuCheckboxItem>
+  );
   return <DropdownMenuSub>
     <DropdownMenuSubTrigger><ListFilter aria-hidden />Status<span className="queue-options-value">{statusFilterValue(active, queueStatusFilterLabel)}</span></DropdownMenuSubTrigger>
-    <DropdownMenuSubContent aria-label="Filter by status" className="queue-options-sub">
-      {QUEUE_STATUS_FILTER_GROUPS.map((group, index) => <DropdownMenuGroup key={group.label ?? 'all'}>
-        {index > 0 && <DropdownMenuSeparator />}{group.label !== undefined && <DropdownMenuLabel>{group.label}</DropdownMenuLabel>}
-        {shownStatuses(group.statuses, active, count).map(status => <DropdownMenuCheckboxItem key={status} closeOnClick={false} checked={active.includes(status)}
-          onCheckedChange={() => onFilter(toggleQueueFilter(active, status))}>
-          <span className="flex-1">{queueStatusFilterLabel(status)}</span><span className="queue-options-count">{count(status)}</span>
-        </DropdownMenuCheckboxItem>)}
-      </DropdownMenuGroup>)}
+    <DropdownMenuSubContent aria-label="Filter by status" className="queue-options-sub queue-status-menu">
+      {actions.map(choice)}
+      {actions.length > 0 && statuses.length > 0 && <DropdownMenuSeparator />}
+      {statuses.map(choice)}
     </DropdownMenuSubContent>
   </DropdownMenuSub>;
 }

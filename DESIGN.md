@@ -238,6 +238,8 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   at the left 8px and starts its text at 30px; a group label is 11px medium muted at the same inset;
   separators are the inset 1px hairline. A row is one line with no description. The Queue options menu
   is 240px wide and its Group by, Sort by and Status lists fit their rows (`surfaces/shell/permanent-shell.css`).
+  Status uses one checklist without group headings. Leave 16px between the labels and the right-aligned
+  count column, with room for at least three digits. Checked rows keep the same right inset as other rows.
 - The search field is a full pill; a body-page row group uses `--ds-row-radius`.
 
 ## Components

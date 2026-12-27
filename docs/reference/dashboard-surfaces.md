@@ -259,8 +259,10 @@ person selected it exposes no run action; it never chooses a representative or c
 Pause/Resume, Rerun and Delete use their existing dialogs and command paths when
 served. An ended run with a parked save keeps Rerun where available. A submission still in progress hides Rerun. Retry and Delete stay hidden in both cases.
 Delete on a run that links to another run's unresolved save is refused.
-Group by in Options offers Status, Run type, Started by, a groupable fact or None. The Status menu,
-headings and sidebar count cards. A batch has one heading and counts once in All and once in every
+Group by in Options offers Status, Run type, Started by, a groupable fact or None.
+The Status checklist starts with All and Needs you or failed. A single line separates those choices
+from the individual statuses when both lists have entries. Each available status appears once in
+queue order. The Status menu, headings and sidebar count cards. A batch has one heading and counts once in All and once in every
 matching option, even when several members or attempts match. A button beside Options counts
 hidden cards waiting for a decision and opens Needs you or failed. Both include a cancelled run
 with an available workflow and one parked save that needs an answer. It stays under Cancelled
