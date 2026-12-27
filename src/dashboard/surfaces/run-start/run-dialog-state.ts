@@ -33,7 +33,7 @@ export function shownRepeatWarning(state: RunDialogState, fingerprint: string): 
 
 export function step(next: RunDialogState, effects: readonly RunDialogEffect[] = []): RunDialogStep { return { next, effects }; }
 
-export function cleared(state: RunDialogState, keys: readonly ("shown" | "problem" | "prepared" | "sent" | "unattended")[]): RunDialogState {
+export function cleared(state: RunDialogState, keys: readonly ("shown" | "problem" | "prepared" | "sent" | "unattended" | "warningsFor")[]): RunDialogState {
   const next: { -readonly [K in keyof RunDialogState]: RunDialogState[K] } = { ...state };
   for (const key of keys) delete next[key];
   return next;

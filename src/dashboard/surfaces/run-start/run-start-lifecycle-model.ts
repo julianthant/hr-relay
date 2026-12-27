@@ -140,8 +140,9 @@ function useCloseAndReset(form: Draft, options: RunStartLifecycleOptions, send: 
 function useLifecycleMachine(form: Draft, options: RunStartLifecycleOptions, refs: Refs, submitRef: RefObject<(() => void) | null>) {
   const [requestProblem, setRequestProblem] = useState<string | null>(null);
   const { open, rerunSource, rerunInputText } = options;
-  const sourceOwner = useMemo(() => open && rerunSource !== undefined ? { rerunSource, rerunInputText, service: form.launchService } : undefined,
-    [open, rerunSource, rerunInputText, form.launchService]);
+  const scope = form.commandBinding?.scope;
+  const sourceOwner = useMemo(() => open && rerunSource !== undefined ? { rerunSource, rerunInputText, scope, service: form.launchService } : undefined,
+    [open, rerunSource, rerunInputText, scope, form.launchService]);
   const { state: machine, send } = useRunDialogMachine({
     sourceOwner,
     stage: form.currentStage,
@@ -158,7 +159,6 @@ function useLifecycleMachine(form: Draft, options: RunStartLifecycleOptions, ref
     send({ type: "draft-changed" });
     setRequestProblem(null);
   }, [derived.fingerprint, send]);
-  const scope = form.commandBinding?.scope;
   const operator = useRef(options.actorId);
   useEffect(() => {
     const sameOperator = operator.current === options.actorId && (scope === undefined || scope.actorId === options.actorId);

@@ -169,8 +169,8 @@ function scopedPdf(oneClick: boolean) {
   const unexpected = vi.fn(async () => { throw new Error("unexpected launch"); });
   const client = h.stubClient({ rerunValues: read, submitStartPlan: unexpected, executeCommand: unexpected, previewRerunWarnings: unexpected });
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  const suspended = vi.fn((): never => { throw blocked.promise; });
   const blocked = Promise.withResolvers<void>();
+  const suspended = vi.fn((): never => { throw blocked.promise; });
   function render(requestKey: number, abandon = false) {
     const dialog = createElement(RunStartDialog, {
       open: true, actorId: h.ACTOR_ID, panelWorkflowId: pdf.workflowId, catalog: RUN_DIALOG_PDF_CATALOG, onOpenChange: close,
@@ -182,6 +182,7 @@ function scopedPdf(oneClick: boolean) {
   }
   function expectIdle() {
     assert.equal(close.mock.calls.length, 0);
+    assert.doesNotMatch(document.body.textContent ?? "", /Sample run: nothing runs/u);
     assert.equal(unexpected.mock.calls.length, 0);
   }
   return { render, pending, read, restore, preview, expectIdle, suspended, unmount: () => root.unmount() };
