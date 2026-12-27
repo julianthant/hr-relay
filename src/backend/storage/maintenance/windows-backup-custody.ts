@@ -107,6 +107,14 @@ export function verifyWindowsBackup() {
   for (const check of scope.sources.values()) check();
 }
 
+function checkBackupMembers(manifest: string, check: (path: string) => string) {
+  const state = manifest.slice(0, -".manifest.json".length);
+  for (const path of [state, ...backupLogNames.map(name => state + "." + name)]) {
+    check(path);
+    assertWindowsBackupSelfContained(path);
+  }
+}
+
 function publishBackupFile(stage: string, path: string, check: (path: string) => string) {
   if (process.platform !== "win32") return renameSync(stage, path);
   const scope = windowsBackupScope();
@@ -122,8 +130,8 @@ function publishBackupFile(stage: string, path: string, check: (path: string) =>
   verifyWindowsBackup();
   let moved: string | undefined;
   const publish = () => {
-    assertWindowsBackupSelfContained(path.slice(0, -".manifest.json".length));
     const id = check(stage);
+    checkBackupMembers(path, check);
     publishWindowsPrivateFile(stage, path);
     moved = id;
     scope.moved = true;
@@ -207,8 +215,8 @@ function deferCompletion(path: string, attempt: ReturnType<typeof windowsAttempt
   if (!scope || !attempt || scope.complete) throw new Error("windows-backup-custody-required");
   scope.complete = () => {
     verifyWindowsBackup();
-    assertWindowsBackupSelfContained(path.slice(0, -".manifest.json".length));
     check(path);
+    checkBackupMembers(path, check);
     attempt.finish();
     scope.published = true;
   };
@@ -262,6 +270,9 @@ export function backupPublication() {
       for (const name of readdirSync(root)) remove(join(root, name));
       remove(root, true);
     },
-    finish() { if (!backup.getStore()?.moved) attempt?.finish(); },
+    finish() {
+      if (backup.getStore()?.moved || [...owned.keys()].some(path => path.endsWith(".sqlite") || path.endsWith(".db"))) return;
+      attempt?.finish();
+    },
   };
 }
