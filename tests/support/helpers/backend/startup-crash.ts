@@ -89,9 +89,8 @@ function withdrawal(history: History) {
   return history === "withdrawn" || history === "resume at node";
 }
 
-export async function executorHistory(world: World, history: History = "direct") {
-  const f = await world.fixture(undefined, undefined, { interrupted: true, nativePaths: true });
-  const { service, runtimeConfig, clock } = f;
+function claimExecutorRun(world: World, f: Fixture, history: History) {
+  const { service, runtimeConfig } = f;
   const reclaim = history === "reclaimed" || history === "reclaimed paused";
   const submit = withdrawal(history);
   const workflow = submit ? WRITE_FIXTURE_WORKFLOW_ID : f.request.workflow;
@@ -101,6 +100,13 @@ export async function executorHistory(world: World, history: History = "direct")
   const claimed = requireLifecycleApplied(service.claimNext({ commandId: acquisition, workflow, workerId, runtimeConfig }));
   assert.equal(claimed.envelope.runId, runId);
   assert.equal(claimed.claimGeneration, reclaim ? 2 : 1);
+  return { submit, runId, workerId, acquisition, validation, running, claimed };
+}
+
+export async function executorHistory(world: World, history: History = "direct") {
+  const f = await world.fixture(undefined, undefined, { interrupted: true, nativePaths: true });
+  const { service, clock } = f;
+  const { submit, runId, workerId, acquisition, validation, running, claimed } = claimExecutorRun(world, f, history);
   const claim = { workerId, claimGeneration: claimed.claimGeneration };
   const now = clock.now().toISOString();
   const owner = { workerId, claimedAt: now, heartbeatAt: now };
