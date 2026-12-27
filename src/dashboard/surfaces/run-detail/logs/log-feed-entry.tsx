@@ -115,7 +115,7 @@ function stepBlock(step: LogStep, block: number, near: boolean, feed: StepFeed) 
 }
 
 export const StepGap = memo(function StepGap({ step, feed }: { step: LogStep; feed: StepFeed }) {
-  return <div className="flex flex-col gap-3 border-b border-transparent py-5 first:pt-0">
+  return <div role="group" aria-label={`${step.time} ${step.title}`} className="flex flex-col gap-3 border-b border-transparent py-5 first:pt-0">
     {step.header !== false && <div className="mb-1 h-5" />}
     {Array.from({ length: blockCount(step) }, (_, block) => stepBlock(step, block, false, feed))}
   </div>;
