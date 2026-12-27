@@ -252,13 +252,17 @@ async function closeDelivery(server: ReturnType<typeof assistantHistoryServer>) 
   root = undefined;
   server.close();
 }
-async function workbookPorts(): Promise<AssistantPorts> {
+async function workbookSession() {
   const { client } = await world.open();
   await client.readProfileSession();
-  const session = createHubAssistantSession('chat', createSpreadsheetWiringAdapter(client));
-  return { onRegisterSpreadsheet: session.register };
+  return createHubAssistantSession('chat', createSpreadsheetWiringAdapter(client));
 }
-async function mountUnknownDelivery(screen = false, ports: AssistantPorts = {}) {
+async function mountUnknownDelivery(screen = false) {
+  let session: ReturnType<typeof workbookSession> | undefined;
+  const ports: AssistantPorts = { async onRegisterSpreadsheet(saved) {
+    session ??= workbookSession();
+    await (await session).register(saved);
+  } };
   const server = assistantHistoryServer();
   const sent: AssistantTurnOperation[] = [], uploaded: string[] = [];
   const reads: { failing: boolean; held?: Promise<void> } = { failing: false }, sends = { lost: false };
@@ -301,7 +305,7 @@ async function mountUnknownDelivery(screen = false, ports: AssistantPorts = {}) 
   return { server, sent, uploaded, reads, sends, id };
 }
 it.each(['text', 'same spreadsheet', 'different spreadsheet'])('reconciles the composer draft after unknown delivery with %s', async scenario => {
-  const { server, sent, reads, id } = await mountUnknownDelivery(false, await workbookPorts());
+  const { server, sent, reads, id } = await mountUnknownDelivery();
   try {
     if (scenario !== 'text') await act(async () => composer.setFiles([{ ...file, stage: { state: 'spreadsheet' } }]));
     reads.failing = true;
@@ -430,13 +434,11 @@ it('marks a queued message whose refused file never became an attachment', async
     await closeDelivery(server);
   }
 });
-
 function attachedPdf(name: string) {
   const source = new File(['%PDF-1.4'], name);
   const attached: AssistantFile = { id: name, name, status: 'Attached', stage: { state: 'ready', source } };
   return { source, attached };
 }
-
 function goneFile(source: File) {
   return vi.spyOn(source, 'arrayBuffer').mockRejectedValue(new DOMException('The file could not be found.', 'NotFoundError'));
 }
@@ -482,7 +484,6 @@ it.each([
     await closeDelivery(server);
   }
 });
-
 it('retries an absent message with its uploaded file and edited text after readback', async () => {
   const { server, sent, uploaded, sends, id } = await mountUnknownDelivery();
   try {
@@ -510,7 +511,7 @@ it('retries an absent message with its uploaded file and edited text after readb
 });
 
 it.each(['replacement PDF', 'different spreadsheet', 'edited prompt with same spreadsheet'])('retains accepted files once after unknown delivery with %s', async scenario => {
-  const { server, sent, uploaded, reads, id } = await mountUnknownDelivery(false, await workbookPorts());
+  const { server, sent, uploaded, reads, id } = await mountUnknownDelivery();
   try {
     const pdf = scenario === 'replacement PDF', edited = scenario === 'edited prompt with same spreadsheet';
     const book = { ...file, stage: { state: 'spreadsheet' as const } }, other = { ...book, id: 'other-book' };
@@ -541,7 +542,6 @@ it.each(['replacement PDF', 'different spreadsheet', 'edited prompt with same sp
     expect(items?.map(item => [item.messageId, item.message])).toEqual([[sent[0].request.messageId, 'yes'], [sent[1].request.messageId, text]]);
   } finally { await closeDelivery(server); }
 });
-
 it('keeps a missing file with or without text until the operator removes it', async () => {
   const { server, sent } = await mountUnknownDelivery();
   try {
