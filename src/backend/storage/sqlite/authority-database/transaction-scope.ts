@@ -56,9 +56,7 @@ export type TransactionConnection = Readonly<{
 
 type SlowOperation = { settled(): void; finish(phase?: "failed"): void };
 
-export function beginSlowOperation(
-  connection: Pick<TransactionConnection, "state" | "clock" | "slowOperation">, name: string,
-): SlowOperation {
+export function beginSlowOperation(connection: Pick<TransactionConnection, "state" | "clock" | "slowOperation">, name: string): SlowOperation {
   const { state } = connection;
   if (connection.slowOperation() === undefined || state.slowDepth > 0) return { settled() {}, finish() {} };
   const startedMs = connection.clock().monotonicMs();
@@ -93,9 +91,7 @@ export function beginSlowOperation(
   };
 }
 
-function withSavepoint<Result>(
-  connection: Pick<TransactionConnection, "database" | "state" | "failNativeClosure">, mode: WriteMode, work: () => Result,
-): Result {
+function withSavepoint<Result>(connection: Pick<TransactionConnection, "database" | "state" | "failNativeClosure">, mode: WriteMode, work: () => Result): Result {
   const { state } = connection;
   if (state.mode === "read") throw new Error(`${mode} mutation cannot run inside an authority read snapshot`);
   if (state.mode === "projection" && mode === "authority") throw new Error("authority mutation cannot run inside a projection transaction");
@@ -142,6 +138,18 @@ type WriteAttempt<Result> = {
   witnesses: OperationProof["witnesses"];
 };
 
+function contiguousHighWater(database: DatabaseSync, cursor: number): number | undefined {
+  const pageSize = 256;
+  const high = changeLogHighWater(database);
+  if (high <= cursor) return undefined;
+  while (cursor < high) {
+    const page = readAuthorityChanges(database, cursor, pageSize);
+    if (page.length !== Math.min(pageSize, high - cursor) || page.some((row, index) => row.seq !== cursor + index + 1)) return undefined;
+    cursor += page.length;
+  }
+  return high;
+}
+
 function commitWrite<Result>(connection: TransactionConnection, input: WriteAttempt<Result>): Result {
   const { mode, work, searchValidation, witnesses } = input;
   const { state, readState } = connection;
@@ -164,11 +172,8 @@ function commitWrite<Result>(connection: TransactionConnection, input: WriteAtte
   connection.publishLogoutPostimage();
   const settleChangeLog = connection.prepareChangeLogCommit(mode, searchValidation, insideDataVersion);
   if (state.dirty) {
-    const changes = readAuthorityChanges(database, cursor, 256);
-    const high = changeLogHighWater(database);
-    const contiguous = changes.length > 0 && changes.length === high - cursor
-      && changes.every((row, index) => row.seq === cursor + index + 1);
-    commitWithStoreWitness({ ...connection.store(), database, capture, high: contiguous ? high : undefined }, () => database.exec("COMMIT"));
+    const high = contiguousHighWater(database, cursor);
+    commitWithStoreWitness({ ...connection.store(), database, capture, high }, () => database.exec("COMMIT"));
   } else database.exec("COMMIT");
   if (searchValidation === "none" && !connection.hasChangeReader()) readState.validatedExternalDataVersion = readState.snapshotExternalDataVersion;
   settleChangeLog?.();
@@ -217,9 +222,7 @@ function finishWrite<Result>(connection: TransactionConnection, slow: SlowOperat
   return result;
 }
 
-function withOutermostWrite<Result>(
-  connection: TransactionConnection, mode: WriteMode, work: () => Result, searchValidation: SearchValidation,
-): Result {
+function withOutermostWrite<Result>(connection: TransactionConnection, mode: WriteMode, work: () => Result, searchValidation: SearchValidation): Result {
   const { state, readState } = connection;
   const slow = beginSlowOperation(connection, mode === "authority" ? "authority-transaction" : "projection-transaction");
   let ownerLost = false, phase: "failed" | undefined;
@@ -243,9 +246,7 @@ function withOutermostWrite<Result>(
   }
 }
 
-export function withTransaction<Result>(
-  connection: TransactionConnection, mode: WriteMode, work: () => Result, searchValidation: SearchValidation = "all",
-): Result {
+export function withTransaction<Result>(connection: TransactionConnection, mode: WriteMode, work: () => Result, searchValidation: SearchValidation = "all"): Result {
   if (connection.historyOwned()) throw new Error("isolated-history-read-only");
   return withOperationProof(() => {
     if (connection.state.depth === 0) clearOperationProofSlots();
