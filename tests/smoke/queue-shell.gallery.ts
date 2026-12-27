@@ -205,7 +205,6 @@ for (const state of ["removed", "disabled", "hidden"]) {
     await expect(page.getByRole("button", { name: "Search", exact: true })).toBeFocused();
   });
 }
-
 test("a new Search shortcut from the background forgets the previous opener", async ({ page }) => {
   const previous = await openFromShortcut(page);
   await page.keyboard.press("Escape");
