@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
 import { createWriteSequencer } from "../../../src/backend/runtime/writes/write-sequencer.js";
 import { createNoteTimelineWriter } from "../../../src/backend/storage/events/note-timeline-writer.js";
+import type { RunRecord } from "../../../src/models/run/record.js";
+import { TransactionOutcomeSchema } from "../../../src/rules/write-safety/write-safety.js";
 import { CompensationResultSchema } from "../../../src/models/workflows/comp-update/result.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { compensationWorkflow } from "../../../src/workflows/comp-update/workflow.js";
@@ -12,7 +14,7 @@ import { sessionFactoryHarness } from "../../support/helpers/phase1f-executor-ha
 import { testRunLifecycle } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { retainedExecutorRun } from "../../support/fixtures/salary-cost-transfer/retained.js";
 import { legacyCompensationResolution } from "../../support/fixtures/comp-update/legacy-resolution.js";
-import { compensationExecutorDescriptor as descriptor, compensationExecutorFixture } from "../../support/fixtures/comp-update/executor.js";
+import { compensationExecutorDescriptor as descriptor, compensationExecutorFixture, syntheticSavedDescriptor } from "../../support/fixtures/comp-update/executor.js";
 import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
 import { workflowPreflightScope } from "../../../src/backend/runs/start/preflight-scope.js";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
@@ -23,7 +25,7 @@ import { readFixtureTimeline } from "../../support/helpers/storage/captured-logs
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
 afterEach(() => { vi.unstubAllEnvs(); });
-async function setup(options: Parameters<typeof compensationExecutorFixture>[0] = {}, selected = descriptor) {
+async function setup(options: Parameters<typeof compensationExecutorFixture>[0] = {}, selected = options.syntheticSavedRecovery ? syntheticSavedDescriptor : descriptor) {
   const fixture = compensationExecutorFixture(options);
   const harness = await world.executorHarness({ descriptor: selected, stores: fixture.stores, sessions: sessionFactoryHarness({ ucpath: () => fixture.ucpath, "new-kronos": () => fixture.kronos }) });
   const { database, clock, path } = harness.authority;
@@ -153,13 +155,15 @@ it("refuses a NEW PayPath page before prepare, fence or submit", async () => {
   assert.deepEqual(f.events, ["eligibility", "timecard", "probe"]);
 });
 
-function resolutionCommand(f: Awaited<ReturnType<typeof setup>>, first: Awaited<ReturnType<Awaited<ReturnType<typeof setup>>["run"]>>, type: "resolve-write-absent" | "recheck-write") {
-  const intent = first.intents[0], parked = first.run;
-  assert.ok(intent?.status === "parked" && parked?.lifecycle.state === "parked-write");
+function resolutionCommand(f: Awaited<ReturnType<typeof setup>>, parked: RunRecord, type: "resolve-write-absent" | "recheck-write" | "saved") {
+  assert.ok(parked.lifecycle.state === "parked-write");
+  const intent = f.database.authority.writeIntents.get(parked.lifecycle.writeIntentId);
+  assert.ok(intent?.status === "parked");
   f.clock.advanceWall(1);
   return { commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
-    family: "run", type, target: { runId: parked.envelope.runId, expectedVersion: parked.version, writeIntentId: intent.writeIntentId,
-      intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest }, payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest } };
+    family: "run", type: type === "saved" ? "recheck-write" : type, target: { runId: parked.envelope.runId, expectedVersion: parked.version, writeIntentId: intent.writeIntentId,
+      intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
+    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, ...(type === "saved" ? { operatorConfirmedSaved: true } : {}) } };
 }
 
 async function verifyAbsentRefusal(staleAbsence: boolean) {
@@ -167,22 +171,30 @@ async function verifyAbsentRefusal(staleAbsence: boolean) {
   const intent = first.intents[0], parked = first.run;
   assert.ok(intent?.status === "parked" && parked?.lifecycle.state === "parked-write");
   const attempts = f.database.authority.writeAttempts.listByIntent(intent.writeIntentId);
-  const result = f.execution.kernel.execute(resolutionCommand(f, first, "resolve-write-absent"));
+  const result = f.execution.kernel.execute(resolutionCommand(f, parked, "resolve-write-absent"));
+  let pending = parked;
   if (staleAbsence) {
     assert.equal(result.state, "applied");
+    const before = [...f.events];
     const resumed = await f.execution.execute(parked, world.SIGNAL);
     assert.equal(resumed.run?.lifecycle.state, "parked-write");
-    assert.equal(f.events.filter(event => event === "synthetic-independent-absence").length, 2);
+    assert.deepEqual(f.events, before);
+    assert.deepEqual(f.database.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
+    assert.ok(resumed.run);
+    pending = resumed.run;
   } else {
     assert.ok(result.state === "rejected" && result.code === "policy-refused");
     assert.deepEqual(f.database.authority.runs.get(parked.envelope.runId), parked);
     assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), intent);
     assert.equal(f.events.includes("probe"), false);
-    assert.equal(f.execution.kernel.execute(resolutionCommand(f, first, "recheck-write")).state, "applied");
-    const rechecked = await f.execution.execute(parked, world.SIGNAL);
-    assert.equal(rechecked.run?.lifecycle.state, "parked-write");
-    assert.equal(f.events.filter(event => event === "probe").length, 1);
   }
+  const offset = f.events.length;
+  assert.equal(f.execution.kernel.execute(resolutionCommand(f, pending, "recheck-write")).state, "applied");
+  const rechecked = await f.execution.execute(pending, world.SIGNAL);
+  assert.equal(rechecked.run?.lifecycle.state, "parked-write");
+  assert.deepEqual(f.events.slice(offset), [staleAbsence ? "synthetic-independent-absence" : "probe"]);
+  if (staleAbsence) assert.equal(f.events.filter(event => event === "synthetic-independent-absence").length, 2);
+  else assert.equal(f.events.filter(event => event === "probe").length, 1);
   assert.equal(f.database.authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
   assert.deepEqual(f.database.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
   assert.equal(f.events.filter(event => event === "submit").length, 1);
@@ -194,13 +206,29 @@ it("keeps a lost compensation attempt parked through the actual absent-resolutio
 it("refuses a previously queued absence request even when synthetic negative evidence is available", async () => verifyAbsentRefusal(true));
 
 it("recovers a lost compensation submission on an independently observed matching positive receipt", async () => {
-  const f = await setup({ afterSubmit: "lost", recoverPositive: true }), first = await f.run();
+  const plain = await setup({ afterSubmit: "lost", recoverPositive: true });
+  const lost = await plain.run();
+  assert.ok(lost.run?.lifecycle.state === "parked-write");
+  const attempts = plain.database.authority.writeAttempts.listByIntent(lost.intents[0].writeIntentId);
+  assert.equal(plain.execution.kernel.execute(resolutionCommand(plain, lost.run, "recheck-write")).state, "applied");
+  const checked = await plain.execution.execute(lost.run, world.SIGNAL);
+  assert.ok(checked.run?.lifecycle.state === "parked-write");
+  assert.match(checked.run.lifecycle.message, /cannot tell if this run saved it/u);
+  assert.deepEqual(plain.database.authority.writeAttempts.listByIntent(lost.intents[0].writeIntentId), attempts);
+  assert.equal(plain.events.filter(event => event === "submit").length, 1);
+  assert.equal(plain.events.filter(event => event === "probe").length, 1);
+
+  const f = await setup({ afterSubmit: "lost", recoverPositive: true, syntheticSavedRecovery: true }), first = await f.run();
   const intent = first.intents[0], parked = first.run;
   assert.ok(intent?.status === "parked" && parked?.lifecycle.state === "parked-write");
-  assert.equal(f.execution.kernel.execute(resolutionCommand(f, first, "recheck-write")).state, "applied");
+  assert.equal(f.execution.kernel.execute(resolutionCommand(f, parked, "saved")).state, "applied");
   const resumed = await f.execution.execute(parked, world.SIGNAL);
   assert.ok(resumed.run?.lifecycle.state === "terminal" && resumed.run.lifecycle.outcome === "done");
   assert.equal(intent.taskId, "ucpath/submit-compensation");
+  const publication = f.database.authority.writeIntents.getPublication(intent.writeIntentId);
+  assert.ok(publication);
+  assert.equal(TransactionOutcomeSchema.parse(publication.checkpoint.output.value).proofSource, "operator-attestation");
+  assert.equal(f.events.filter(event => event === "probe").length, 1);
   assert.equal(f.database.authority.writeIntents.get(intent.writeIntentId)?.status, "committed");
   assert.equal(f.database.authority.writeAttempts.listByIntent(intent.writeIntentId).length, 1);
   assert.equal(f.events.filter(event => event === "submit").length, 1);
