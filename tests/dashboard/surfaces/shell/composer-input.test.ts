@@ -271,6 +271,44 @@ async function choose(host: HTMLElement, label: string) {
 }
 
 describe('composer model menu', () => {
+  it('keeps model menus and their current save handlers separate across composer lifetimes', async () => {
+    const left = document.body.appendChild(document.createElement('div'));
+    const right = document.body.appendChild(document.createElement('div'));
+    const first = createRoot(left);
+    mounted = createRoot(right);
+    const original = vi.fn(async () => {}), latest = vi.fn(async () => {}), other = vi.fn(async () => {});
+    const terra = { slug: 'gpt-6.1-terra', effort: 'high' } as const;
+    const models = [servedPreference, terra];
+    const input = (model: Parameters<typeof ComposerInput>[0]['model']) =>
+      createElement(ComposerInput, { model, onSend: async () => 'settled' as const });
+    try {
+      await act(async () => {
+        first.render(input({ preference: servedPreference, choice: { models, choose: original } }));
+        mounted?.render(input({ preference: terra, choice: { models: [terra], choose: other } }));
+      });
+      expect(trigger(left).textContent).toBe('GPT-6.1 SolMedium');
+      expect(trigger(right).textContent).toBe('GPT-6.1 TerraHigh');
+      await open(trigger(left));
+      await act(async () => first.render(input({ preference: servedPreference, choice: { models, choose: latest } })));
+      await choose(left, 'GPT-6.1 Terra');
+      expect(latest.mock.calls).toEqual([[{ slug: terra.slug, effort: 'medium' }]]);
+      expect(original).not.toHaveBeenCalled();
+      expect(other).not.toHaveBeenCalled();
+      await act(async () => first.render(input({ preference: terra })));
+      expect(left.querySelector('#hub-model-text')?.textContent).toBe('GPT-6.1 Terra · High');
+      expect(left.querySelector('#hub-model-trigger')).toBeNull();
+    } finally {
+      await act(async () => first.unmount());
+    }
+    expect(left.childElementCount).toBe(0);
+    const menu = await open(trigger(right));
+    expect([...menu!.querySelectorAll('[role="menuitemradio"]')].map(row => row.textContent))
+      .toEqual(['GPT-6.1 Terra', 'Light', 'Medium', 'High', 'xHigh', 'Max']);
+    await choose(right, 'Light');
+    expect(other.mock.calls).toEqual([[{ slug: terra.slug, effort: 'light' }]]);
+    expect(latest).toHaveBeenCalledTimes(1);
+  });
+
   it('lists the served models and efforts, saves both picks and shows them after a reload', async () => {
     const server = preferenceServer();
     let host = await server.load();
