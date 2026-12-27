@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createRowStore } from '../../../../src/dashboard/client/index.js';
 import { createChatReads, createListReads } from '../../../../src/dashboard/surfaces/assistant/assistant-chat-reads-model.js';
 import type { AssistantState } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
-import { AssistantSessionViewSchema } from '../../../../src/models/dashboard/assistant.js';
+import { ASSISTANT_MODEL_COMMAND, AssistantSessionViewSchema } from '../../../../src/models/dashboard/assistant.js';
 import { RunIdSchema } from '../../../../src/rules/identity/ids.js';
 
 const chatId = randomUUID();
@@ -275,5 +275,18 @@ it.each(readers)('does not restart an idle $name read on close but completes a c
   changedRead.resolve({});
   await pass(4000);
   expect(reader.read).toHaveBeenCalledTimes(3);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('keeps following a deferred change through a failed read while a model command waits', async () => {
+  const chat = world();
+  chat.publish({ turn: { state: 'waiting', requestId: 1, prompt: ASSISTANT_MODEL_COMMAND } });
+  chat.read.mockResolvedValueOnce('deferred').mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce('deferred');
+  chat.open(true);
+  await pass(4000);
+  expect(chat.read).toHaveBeenCalledTimes(3);
+  chat.publish({ turn: { state: 'unknown', requestId: 1, prompt: ASSISTANT_MODEL_COMMAND } });
+  await pass(6000);
+  expect(chat.read).toHaveBeenCalledTimes(4);
   expect(vi.getTimerCount()).toBe(0);
 });
