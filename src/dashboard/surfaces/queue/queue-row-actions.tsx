@@ -16,7 +16,7 @@ export function QueueButtons({ name, surface, actions, onAction, children }: {
   if (actionsAt(actions, "footer").length === 0 && Children.toArray(children).length === 0) return null;
   return <span data-queue-row-actions role="group" aria-label={`Actions for ${name}`} className="queue-row-buttons" onClick={event => event.stopPropagation()}>
     {children}
-    <FooterActions actions={actions} target={{ runId: surface.runId, expectedVersion: surface.rowRevision }}
+    <FooterActions key={surface.runId} actions={actions} target={{ runId: surface.runId, expectedVersion: surface.rowRevision }}
       {...(onAction === undefined ? {} : { onAction })} />
   </span>;
 }

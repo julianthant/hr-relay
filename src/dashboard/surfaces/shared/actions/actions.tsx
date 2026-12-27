@@ -1,5 +1,5 @@
 import { useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { cn } from "../../../lib/class-names.js";
 import { FooterActionButton, type Flip, type Pressed } from "./footer-action-button.js";
@@ -45,14 +45,22 @@ export function FooterActions({
   const footer = actionsAt(actions, "footer");
   const [pressed, setPressed] = useState<Pressed>(null);
   const [flip, setFlip] = useState<Flip>(null);
+  const delivered = useRef<NonNullable<Flip>["press"] | null>(null);
   const servedToggle = footer.find(isToggle);
-  const flipHolds = flip !== null && servedToggle !== undefined && flip.runId === target.runId
-    && flip.command === servedToggle.command && flip.version === target.expectedVersion;
+  const writable = useDashboardReadOnlyReason() === undefined;
+  const matches = writable && flip !== null && flip.press.runId === target.runId
+    && servedToggle !== undefined && servedToggle.expectedVersion === target.expectedVersion;
+  const flipHolds = matches && flip.command === servedToggle.command && flip.press.version === target.expectedVersion;
   useEffect(() => {
-    if (flip === null || flipHolds || !flip.confirmed) return;
-    if (flip.runId === target.runId && flip.queued && servedToggle !== undefined && servedToggle.command !== flip.command) void onAction(servedToggle, target);
+    if (flip === null || flipHolds) return;
+    const opposite = matches && servedToggle.command !== flip.command && target.expectedVersion > flip.press.version;
+    if (opposite && !flip.confirmed) return;
     setFlip(null);
-  }, [flip, flipHolds, servedToggle, target, onAction]);
+    if (opposite && flip.queued && delivered.current !== flip.press) {
+      delivered.current = flip.press;
+      void onAction(servedToggle, target)?.catch((cause: unknown) => window.reportError(cause));
+    }
+  }, [flip, flipHolds, matches, servedToggle, target, onAction]);
   if (footer.length === 0) return null;
   return (
     <span className="flex items-center gap-[var(--ds-space-hair)]">
