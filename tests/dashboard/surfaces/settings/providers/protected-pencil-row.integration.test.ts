@@ -22,6 +22,7 @@ async function heldAccount(conflict = false) {
   let attempts = 0;
   const ids: string[] = [];
   const held = Promise.withResolvers<void>();
+  const reply = Promise.withResolvers<void>();
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     if (url.endsWith("/settings/editable")) {
       reads += 1;
@@ -34,6 +35,7 @@ async function heldAccount(conflict = false) {
     ids.push(request.commandId);
     writes.push(Object.keys(request.payload.entries));
     const result = authority.execute(request);
+    if (!conflict) await reply.promise;
     return Response.json(result, { status: result.state === "conflict" ? 409 : 200 });
   } });
   let access: "installed" | "sample" | "unavailable" = "installed";
@@ -70,7 +72,7 @@ async function heldAccount(conflict = false) {
     assert.deepEqual(audit.request, request);
     return audit.result.state;
   };
-  return { authority, initial, writes, journal, attempts: () => attempts, reads: () => reads, release: held.resolve, render, change };
+  return { authority, initial, writes, journal, settle: reply.resolve, attempts: () => attempts, reads: () => reads, release: held.resolve, render, change };
 }
 
 async function editUsername() {
@@ -110,6 +112,13 @@ it("keeps both Account pencils locked until one deferred username Save settles",
   assert.equal(h.attempts(), 1);
   assert.deepEqual(h.writes, [["ucpathUserId"]]);
   assert.equal(h.journal(0), "applied");
+  await h.change("unavailable");
+  assert.ok(!visible());
+  await h.change("installed");
+  assert.ok(!visible());
+  assert.ok(button("Edit UCSD username").disabled);
+  assert.ok(button("Edit UCSD password").disabled);
+  await act(async () => h.settle());
   const stored = h.authority.credentials.read();
   assert.equal(stored.revision, h.initial.revision + 1);
   assert.ok(stored.entries.ucpathUserId?.value === username);
