@@ -132,7 +132,9 @@
       ],
       "privateImporters": [
         "src/backend/storage/configuration/credential-store.ts",
-        "src/backend/storage/configuration/stopped-protected-document.ts"
+        "src/backend/storage/configuration/stopped-protected-document.ts",
+        "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts",
+        "tests/support/helpers/predecessor-profile-credentials.ts"
       ],
       "frozenImports": []
     },
