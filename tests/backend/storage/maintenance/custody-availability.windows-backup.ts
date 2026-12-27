@@ -5,7 +5,7 @@ import { dirname, join, relative } from "node:path";
 import { vi } from "vitest";
 import { initializeDashboard } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import { backupNotedPeopleAtCleanShutdown, backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
-import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
+import * as startup from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import * as closure from "../../../../src/backend/storage/maintenance/process-closure.js";
 import * as retention from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";
@@ -19,8 +19,7 @@ import { credentialKeychainTestEnvironment } from "../../../support/helpers/cred
 import { captureNode } from "../../../support/helpers/owned-child.js";
 
 type Profile = {
-  workspace: string; stateRoot: string;
-  lifetime: RuntimeLifetimeLock;
+  workspace: string; stateRoot: string; lifetime: RuntimeLifetimeLock;
   admission: { release(): void }; machine: { release(): void };
   closeController(): Promise<void>;
 };
@@ -77,20 +76,28 @@ function checkDirectReads(good: string, final: string, stage: string) {
   fs.renameSync(stage, final);
 }
 
+async function checkDashboardRecovery(workspace: string, first: RuntimeLifetimeLock, id: string, check: () => void) {
+  const start = startup.initializeRegisteredPersonStores;
+  using stores = vi.spyOn(startup, "initializeRegisteredPersonStores").mockImplementation(async (...args) => {
+    await start(...args);
+    assert.deepEqual(readPendingShutdownBackup(workspace), new Set([id]));
+    check();
+  });
+  await startup.initializeRegisteredPersonStores(workspace, first, { primaryDisplay: null }, clock);
+  await initializeDashboard(workspace, () => first, async () => ({ primaryDisplay: null }));
+  assert.equal(stores.mock.calls.length, 1);
+}
+
 async function checkFinalMove(f: Profile, id: string, directory: string, previous: string) {
   const manifests = () => readdirSync(directory).filter(name => name.endsWith(".manifest.json"));
-  const good = join(directory, previous);
-  const bytes = readFileSync(good);
-  const database = good.slice(0, -".manifest.json".length);
-  const original = readFileSync(database);
+  const good = join(directory, previous), bytes = readFileSync(good);
+  const database = good.slice(0, -".manifest.json".length), original = readFileSync(database);
   writePendingShutdownBackup(f.workspace, [id]);
   await crashBackup(f.workspace, directory, "move");
-  const interrupted = manifests().find(name => name !== previous);
-  const note = readdirSync(directory).find(name => name.endsWith(".attempt"));
+  const interrupted = manifests().find(name => name !== previous), note = readdirSync(directory).find(name => name.endsWith(".attempt"));
   assert.ok(interrupted && note);
   assert.ok(existsSync(join(f.stateRoot, "dashboard.db-wal")));
-  const final = join(directory, interrupted);
-  const stage = join(directory, note.replace(/attempt$/u, "manifest.json.tmp"));
+  const final = join(directory, interrupted), stage = join(directory, note.replace(/attempt$/u, "manifest.json.tmp"));
   checkDirectReads(good, final, stage);
   writePrivateStage(stage, Buffer.from("occupied"));
   const check = () => {
@@ -101,10 +108,7 @@ async function checkFinalMove(f: Profile, id: string, directory: string, previou
   check();
   const first = await RuntimeLifetimeLock.acquire(0);
   try {
-    await initializeRegisteredPersonStores(f.workspace, first, { primaryDisplay: null }, clock);
-    assert.deepEqual(readPendingShutdownBackup(f.workspace), new Set([id]));
-    check();
-    await initializeDashboard(f.workspace, () => first, async () => ({ primaryDisplay: null }));
+    await checkDashboardRecovery(f.workspace, first, id, check);
     assert.equal(readPendingShutdownBackup(f.workspace), undefined);
     assert.equal(manifests().length, 3);
     await backupRegisteredPeopleAtCleanShutdown(f.workspace, first, clock);
@@ -114,12 +118,12 @@ async function checkFinalMove(f: Profile, id: string, directory: string, previou
   fs.renameSync(good, good + ".retiring");
   const second = await RuntimeLifetimeLock.acquire(0);
   try {
-    await initializeRegisteredPersonStores(f.workspace, second, { primaryDisplay: null }, clock);
+    await startup.initializeRegisteredPersonStores(f.workspace, second, { primaryDisplay: null }, clock);
     assert.deepEqual(readFileSync(good + ".retiring"), bytes);
     assert.deepEqual(readFileSync(database), original);
     assert.equal(readFileSync(stage, "utf8"), "occupied");
     fs.unlinkSync(stage);
-    await initializeRegisteredPersonStores(f.workspace, second, { primaryDisplay: null }, clock);
+    await startup.initializeRegisteredPersonStores(f.workspace, second, { primaryDisplay: null }, clock);
     assert.equal(existsSync(final), false);
     assert.equal(existsSync(join(directory, note)), false);
     assert.ok(existsSync(stage));
@@ -143,7 +147,7 @@ async function checkLinkedMove(f: Profile, directory: string, previous: string) 
   fs.linkSync(broken + ".sqlite.tmp", broken + ".attempt");
   const snapshot = () => readdirSync(directory).sort().map(name => [name, readFileSync(join(directory, name))]);
   const lifetime = await RuntimeLifetimeLock.acquire(0);
-  const restart = () => initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock);
+  const restart = () => startup.initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock);
   const proof = vi.spyOn(closure, "windowsCommandState").mockReturnValue("unproved");
   try {
     const linked = snapshot();
@@ -184,12 +188,10 @@ async function freshStartupWarnings(workspace: string) {
 }
 
 export async function checkInterruptedBackup(f: Profile, id: string, scenario: "move" | "torn" | "missing" | "linked" | "linked move") {
-  f.admission.release();
-  f.machine.release();
+  f.admission.release(); f.machine.release();
   await f.closeController();
   const directory = join(f.stateRoot, "backups", "authority");
-  const manifests = () => readdirSync(directory).filter(name => name.endsWith(".manifest.json"));
-  const previous = manifests();
+  const manifests = () => readdirSync(directory).filter(name => name.endsWith(".manifest.json")), previous = manifests();
   assert.equal(previous.length, 1);
   if (scenario === "linked move") return checkLinkedMove(f, directory, previous[0]);
   if (scenario === "move") return checkFinalMove(f, id, directory, previous[0]);
@@ -205,7 +207,7 @@ export async function checkInterruptedBackup(f: Profile, id: string, scenario: "
   const restart = async (linked = scenario === "linked") => {
     const lifetime = await RuntimeLifetimeLock.acquire(0);
     try {
-      await initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock);
+      await startup.initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock);
       assert.deepEqual(manifests(), previous);
       assert.deepEqual(readFileSync(join(directory, previous[0])), bytes);
       assert.equal(existsSync(join(directory, stage)), false);
@@ -267,8 +269,7 @@ async function checkCloseFailure(f: Profile) {
 }
 
 export async function checkBackupFailure(f: Profile, id: string, scenario: "close" | "retention" | "retry" | "identity") {
-  f.admission.release();
-  f.machine.release();
+  f.admission.release(); f.machine.release();
   writePendingShutdownBackup(f.workspace, [id]);
   const warnings = vi.spyOn(process.stderr, "write");
   const retain = vi.spyOn(retention, "retainCleanShutdownBackups");
