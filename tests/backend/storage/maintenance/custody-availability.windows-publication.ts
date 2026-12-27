@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { constants, copyFileSync, lstatSync, readFileSync, readdirSync, renameSync } from "node:fs";
-import { join } from "node:path";
+import { constants, copyFileSync, existsSync, lstatSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { vi } from "vitest";
 import { backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import * as custody from "../../../../src/backend/storage/maintenance/windows-backup-custody.js";
+import { writePrivateStage } from "../../../../src/backend/storage/private-path.js";
+import { shutdownManifestToken } from "../../../../src/backend/storage/sqlite/backup-manifests.js";
+import { parseBackupManifestFile } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import * as handles from "../../../../src/backend/storage/windows-backup-handles.js";
 import type { Clock } from "../../../../src/rules/time/clock.js";
 import type { WindowsProfileCopy } from "../../../support/helpers/windows-profile-template.js";
@@ -49,6 +52,7 @@ export async function checkEarlyAbort(f: WindowsProfileCopy, clock: Clock, displ
   const sibling = join(directory, "unrelated");
   const expected: Evidence = new Map();
   const factory = custody.backupPublication;
+  const interruption = new Error("abort-before-log-creation");
   let prefix = "";
   const spy = vi.spyOn(custody, "backupPublication").mockImplementation(() => {
     const files = factory();
@@ -66,11 +70,16 @@ export async function checkEarlyAbort(f: WindowsProfileCopy, clock: Clock, displ
         renameSync(state, sibling);
       }
       prefix = note.slice(0, -".attempt".length);
-      throw new Error("abort-before-log-creation");
+      throw interruption;
     } };
   });
   try {
-    await assert.rejects(backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock), { name: "AutomaticShutdownBackupError" });
+    await assert.rejects(backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock), error => {
+      assert.ok(error instanceof Error);
+      assert.equal(error.name, "AutomaticShutdownBackupError");
+      assert.equal(error.cause, interruption);
+      return true;
+    });
   } finally { spy.mockRestore(); }
   assert.ok(prefix);
   checkFiles(directory, expected);
@@ -79,7 +88,7 @@ export async function checkEarlyAbort(f: WindowsProfileCopy, clock: Clock, displ
   checkFiles(directory, expected);
 }
 
-export async function checkNativeMove(f: WindowsProfileCopy, clock: Clock, suffix: string, replace: boolean) {
+async function checkNativeMove(f: WindowsProfileCopy, clock: Clock, suffix: string, replace: boolean) {
   const directory = join(f.stateRoot, "backups", "authority");
   const native = handles.loadCustodyNative();
   let member = "", note = "";
@@ -102,17 +111,97 @@ export async function checkNativeMove(f: WindowsProfileCopy, clock: Clock, suffi
   assert.ok(member && note && readFileSync(note).length);
   assert.equal(expected.size, replace ? 3 : 2);
   if (replace) assert.deepEqual(readFileSync(member), readFileSync(member + ".held"));
-  const check = (extra: string[]) => {
-    assert.deepEqual(readdirSync(directory).map(name => join(directory, name)).sort(), [...expected.keys(), ...extra].sort());
-    for (const [path, proof] of expected) assert.deepEqual(snapshot(path), proof);
+  checkFiles(directory, expected);
+  await restart(f, clock, true);
+  recordMarker(expected, note.slice(0, -".attempt".length));
+  checkFiles(directory, expected);
+}
+
+export async function checkPublishedMember(f: WindowsProfileCopy, clock: Clock, scenario: string) {
+  f.admission.release();
+  f.machine.release();
+  const directory = join(f.stateRoot, "backups", "authority");
+  const before = scenario.startsWith("before");
+  const replace = scenario.includes("replace");
+  const suffix = scenario.includes("timeline") ? ".timeline.db" : scenario.includes("dashboard") ? ".dashboard.db" : "";
+  if (scenario.startsWith("native")) return checkNativeMove(f, clock, suffix, !scenario.includes("remove"));
+  const journal = scenario.endsWith("journal");
+  const disturb = (path: string) => {
+    if (journal) writePrivateStage(path + "-journal", Buffer.alloc(0));
+    else displace(path, replace);
   };
-  check([]);
-  const warnings = vi.spyOn(process.stderr, "write");
+  const factory = custody.backupPublication;
+  let member = "", manifest = "";
+  const spy = vi.spyOn(custody, "backupPublication").mockImplementation(() => {
+    const files = factory();
+    return { ...files, publish(stage, path) {
+      if (!path.endsWith(".manifest.json")) return files.publish(stage, path);
+      manifest = path;
+      member = path.slice(0, -".manifest.json".length) + suffix;
+      if (before) disturb(member);
+      files.publish(stage, path);
+      if (!before) disturb(member);
+    } };
+  });
   try {
-    await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
-    assert.equal(warnings.mock.calls.filter(([message]) => String(message).includes("An unfinished backup file could not be identified.")).length, 1);
-    const marker = note.replace(/\.attempt$/u, ".reported");
-    check([marker]);
-    assert.equal(readFileSync(marker).length, 0);
-  } finally { warnings.mockRestore(); }
+    await assert.rejects(backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock), { name: "AutomaticShutdownBackupError" });
+    assert.ok(member);
+    if (journal) assert.equal(lstatSync(member + "-journal").size, 0);
+    else {
+      assert.ok(existsSync(member + ".held"));
+      assert.equal(existsSync(member), replace);
+    }
+    assert.equal(existsSync(manifest), !before);
+    if (!before || !journal) assert.equal(readdirSync(directory).filter(name => name.endsWith(".attempt")).length, 1);
+    if (!before) assert.throws(() => parseBackupManifestFile(manifest), /windows-backup-pending/u);
+    if (replace) assert.deepEqual(readFileSync(member), readFileSync(member + ".held"));
+  } finally { spy.mockRestore(); }
+  if (before) return;
+  if (replace) assert.notEqual(lstatSync(member, { bigint: true }).ino, lstatSync(member + ".held", { bigint: true }).ino);
+  const restore = scenario === "after restore state";
+  if (!restore) rmSync(member + (journal ? "-journal" : ".held"));
+  await replayPublication(f, clock, manifest, { member, journal, replace, restore });
+}
+
+type Replay = { member: string; journal: boolean; replace: boolean; restore: boolean };
+
+async function replayPublication(f: WindowsProfileCopy, clock: Clock, manifest: string, change: Replay) {
+  const directory = dirname(manifest);
+  const state = manifest.slice(0, -".manifest.json".length);
+  const token = shutdownManifestToken(manifest);
+  assert.ok(token);
+  const prefix = join(directory, ".authority-" + token);
+  const note = prefix + ".attempt";
+  const stage = prefix + ".manifest.json.tmp";
+  const held = change.member + ".held";
+  const publication = snapshot(manifest);
+  const expected: Evidence = new Map([[manifest, publication], [note, snapshot(note)]]);
+  for (const path of [state, state + ".timeline.db", state + ".dashboard.db"]) {
+    if (path !== change.member || change.replace || change.journal) expected.set(path, snapshot(path));
+  }
+  if (change.restore) expected.set(held, snapshot(held));
+  assert.equal(lstatSync(stage, { throwIfNoEntry: false }), undefined);
+  checkFiles(directory, expected);
+  await restart(f, clock, !change.journal);
+  expected.delete(manifest);
+  expected.set(stage, publication);
+  if (change.journal) expected.delete(note);
+  else recordMarker(expected, prefix);
+  checkFiles(directory, expected);
+  if (change.restore) {
+    const original = expected.get(held);
+    assert.ok(original);
+    renameSync(held, change.member);
+    expected.delete(held);
+    expected.set(change.member, original);
+    checkFiles(directory, expected);
+  }
+  if (change.journal) {
+    await restart(f, clock, true);
+    recordMarker(expected, prefix);
+  } else {
+    await restart(f, clock, false);
+    if (change.restore) expected.delete(note);
+  }
+  checkFiles(directory, expected);
 }
