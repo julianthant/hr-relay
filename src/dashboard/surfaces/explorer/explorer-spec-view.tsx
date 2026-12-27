@@ -9,7 +9,7 @@ import { NoteLine } from "../shared/steps/note-line.js";
 import { PageCard, QuestionCard } from "../shared/steps/page-card.js";
 import { PickTableView } from "../shared/steps/pick-table-view.js";
 import { ExplorerSource } from "./explorer-source.js";
-import type { ExplorerPickerEntry } from "./explorer-picker-model.js";
+import { explorerPicker, type ExplorerPickerEntry } from "./explorer-picker-model.js";
 import { fieldSource, resolveExplorer, rowValue, systemName, visible, type SpecBlock, type SpecCard, type SpecDecision, type SpecRow, type SpecValues } from "./explorer-spec.js";
 
 type ExplorerWorkflowOption = Pick<ExplorerPickerEntry, "id" | "title"> & Partial<Pick<ExplorerPickerEntry, "depth">>;
@@ -32,14 +32,6 @@ function ExplorerStep({ number, title, system, titleId, notes = [], children }: 
     <div className="flex min-w-0 flex-col gap-3">{children}</div>
   </li>;
 }
-
-const explorerPicker = [
-  "[--ds-control-border:light-dark(color-mix(in_srgb,var(--ui-stroke-control)_97%,var(--ui-fill)),color-mix(in_srgb,var(--ui-stroke-control)_90%,var(--ui-fill)))]",
-  "[&:where(:enabled:hover)]:[--ds-control-border:color-mix(in_srgb,var(--ui-stroke-control)_88%,var(--ui-muted))]",
-  "focus-visible:[--ds-control-border:var(--ui-info)]",
-  "disabled:[--ds-control-border:var(--ui-stroke-control)]",
-  "aria-invalid:[--ds-control-border:var(--ui-danger)]!",
-].join(" ");
 
 const isStepToggle = (id: string) => id.startsWith("skip-");
 const TOGGLE_WORDS: Readonly<Record<string, string>> = { run: "Included", skip: "Typed by hand" };
