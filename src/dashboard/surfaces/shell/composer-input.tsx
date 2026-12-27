@@ -91,17 +91,17 @@ function SendButton({ label = 'Send message', stop = false, empty, disabled, onS
 }
 
 type QueuedEditorProps = {
-  edit: QueueEdit; disabled: boolean; children: ReactNode;
+  edit: QueueEdit; disabled: boolean; sendDisabled: boolean; children: ReactNode;
   onEdit: (text: string) => void; onSend: ComposerSend; onCancel: () => void;
 };
 const leftQueue = (files: readonly string[]) => files.length === 0
   ? 'Original already left the queue.'
   : `Original already left the queue. ${files.join(', ')} ${files.length === 1 ? 'is' : 'are'} not attached.`;
 
-export function QueuedMessageEditor({ edit: { item, queued, draft, conflict }, disabled, onEdit, onSend, onCancel, children }: QueuedEditorProps) {
+export function QueuedMessageEditor({ edit: { item, queued, draft, conflict }, disabled, sendDisabled, onEdit, onSend, onCancel, children }: QueuedEditorProps) {
   const composer = useComposer({ onSend, draft });
   const empty = !composer.text.trim();
-  const blocked = disabled || composer.blocked;
+  const blocked = disabled || composer.blocked || !queued && sendDisabled;
   const send = () => { if (!blocked && !empty) void composer.send(); };
   return <div className="hub-composer-wrap" onKeyDown={event => {
     if (disabled || event.key !== 'Escape') return;

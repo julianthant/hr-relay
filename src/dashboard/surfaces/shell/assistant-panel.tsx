@@ -170,7 +170,8 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   </header>;
   const rows = queueCard(served, model, queueEdit, panel);
   const card = (mode?: AssistantApprovalMode) => <>{rows(mode)}{notice && <ChatNotice notice={notice} />}</>;
-  const editor = queueEdit.edit && <QueuedMessageEditor key={queueEdit.edit.item.messageId} edit={queueEdit.edit} disabled={busy}
+  const sendDisabled = !served.canCompose || turn.state === 'waiting' || turn.state === 'unknown';
+  const editor = queueEdit.edit && <QueuedMessageEditor key={queueEdit.edit.item.messageId} edit={queueEdit.edit} disabled={busy} sendDisabled={sendDisabled}
     onEdit={queueEdit.change} onSend={queueEdit.submit} onCancel={queueEdit.end}>{card()}</QueuedMessageEditor>;
   const composer = () => <ComposerInput key={conversation.id} autoFocus={queueEdit.returned} onSend={onSend} onAttachFile={onAttachFile && model.attachFile}
     model={{ loading, preference: modelPreference, accountNoticeShown: showsAccountNotice(served),
