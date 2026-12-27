@@ -14,7 +14,7 @@ import { activityFailureText, browseFailure, refused, watchActivityBrowse, type 
 import { rememberRefusal, retainedBrowse, sameBrowseSelection, type BrowseRequest, type SettledBrowse } from "./activity-browse-view-model.js";
 import { useDashboardCommandBinding } from "./client-context-model.js";
 import { keptActivityRanges, subscribeRunData } from "./run-data-changes.js";
-import { useSettingsRead, type SettingsRead, type SettingsReadInvalidation } from "./settings-read-model.js";
+import { useSettingsRead, type RetainedRead, type SettingsRead, type SettingsReadInvalidation } from "./settings-read-model.js";
 export type ActivityClient = Pick<DashboardClient, "activityPopulation" | "readActivityPopulation" | "exportActivityPopulationCsv" | "dashboardDay" | "runDetail" | "runSection" | "artifactUrl">;
 const unavailableActivityClient = {};
 type ActivityRequest = { client: ActivityClient | undefined; from: string; to: string; enabled: boolean };
@@ -28,17 +28,23 @@ function useActivityOwner(client: ActivityClient | undefined) {
   const actor = binding?.scope.actorId;
   return useMemo(() => [authority, actor, client], [authority, actor, client]);
 }
+function admittedPopulation(snapshot: RetainedRead<ActivityPopulationSelection>, obsolete: RetainedRead<ActivityPopulationSelection> | undefined): RetainedRead<ActivityPopulationSelection> {
+  return snapshot === obsolete && snapshot.state === "loaded" ? { state: "loading", value: snapshot.value } : snapshot;
+}
 function useActivityRange(client: ActivityClient | undefined, range: ActivityDateRange, enabled: boolean, attempt: number) {
   const request = useMemo<ActivityRequest>(() => ({ client, from: range.from, to: range.to, enabled }), [client, range.from, range.to, enabled]);
-  const { resource, read: base, reset } = useActivityRead<ActivityPopulationSelection>(client, `activity:${range.from}:${range.to}`, "retain-deferred");
-  const selection = enabled ? base.value : undefined;
+  const { resource, read: snapshot, reset } = useActivityRead<ActivityPopulationSelection>(client, `activity:${range.from}:${range.to}`, "retain-deferred");
   const activeClient = enabled ? client : undefined;
   const owner = useActivityOwner(client);
   const rangeKey = `${range.from}:${range.to}`;
-  const revision = useMemo(() => {
-    const kept = activeClient === undefined ? undefined : keptActivityRanges.get(activeClient, owner, rangeKey);
-    return kept?.value.revision ?? { from: request.from, to: request.to, version: 0 };
-  }, [activeClient, owner, rangeKey, request]);
+  const { revision, obsolete } = useMemo(() => {
+    const kept = activeClient === undefined ? undefined : keptActivityRanges.get(activeClient, owner, rangeKey)?.value;
+    const revision = kept?.revision ?? { from: request.from, to: request.to, version: 0 };
+    const obsolete = kept !== undefined && kept.readVersion !== revision.version ? resource.snapshot() : undefined;
+    return { revision, obsolete };
+  }, [activeClient, owner, rangeKey, request, resource]);
+  const base = admittedPopulation(snapshot, obsolete);
+  const selection = enabled ? base.value : undefined;
   const subscribe = useCallback((listener: () => void) => activeClient === undefined ? () => undefined : subscribeRunData(activeClient, revision, () => {
     resource.invalidate();
     listener();
