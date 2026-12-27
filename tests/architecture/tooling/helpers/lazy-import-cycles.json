@@ -8,7 +8,6 @@
     },
     "backend/storage/admission/admission/flat-store.ts": {
       "backend/storage/maintenance/existing-data-backup.ts": 1,
-      "backend/storage/maintenance/profile-inventory.ts": 2,
       "backend/storage/sqlite/authority-database.ts": 1
     },
     "backend/storage/admission/admission/incomplete-profile.ts": {

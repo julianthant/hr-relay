@@ -793,6 +793,12 @@ selected-record verification live in the CRM driver and their corresponding syst
 
 `storage/admission/admission-identity.ts` owns issued identity membership, validation and the shared profile browser-root refusals; constructor-only registration is enforced by the admission identity guard. `admission/lifetime-lock.ts` acquires the loopback listener, initializes the workspace once and transfers issued fixed-layout publications. `admission/listener-lifetime.ts` transfers the handle over IPC and waits for each owned child process's actual `close` event during controller shutdown. `admission/process-root.ts` owns the fixed process-root maintenance fence, old-build artifact refusal and shared control-path ancestry checks. `admission/flat-worker-custody.ts` selects, verifies and hashes the flat worker-custody files and retains unproved descriptor closure. `admission/installation.ts` supplies its validated locator read. Under `admission/installation/`, `control-files.ts` owns checked control-file reads and atomic replacement, `root-ownership.ts` owns fixed root validation and owner markers, `locator-records.ts` owns locator decoding and the finite default-source lifetime scope, and `lease-custody.ts` owns issued leases, local/native admission and the synchronous installation mutation lock. `startup-control-recovery.ts` authenticates and removes stale startup control files through one-shot workspace custody.
 
+`storage/admission/admission/flat-store.ts` checks credentials and issues the stopped flat source.
+`storage/maintenance/existing-data-backup.ts` probes browser closure on every start and archives only
+a fresh source. `storage/admission/installation/flat-start-clean.ts` takes a fresh census before
+writing the intent and rechecks closure throughout erasure and publication. The backup and
+installation paths still depend on profile inventory.
+
 `admission/installation-locator.ts` owns the journal-aware locator read and can require raw locator
 equality before checking root ownership. `admission/installation-registry.ts` assembles registry
 reads and mutations. Its `installation/machine-registry.ts` loads the marker-11 registry and handles
