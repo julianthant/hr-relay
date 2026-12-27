@@ -7,7 +7,7 @@ import { assistantSetupCommand, assistantReducer, type AssistantAction, type Ass
 import { replyText } from './assistant-reply-parts-model.js';
 import { ASSISTANT_UNSAVED_REPLY } from './assistant-transcript-model.js';
 import {
-  abortTurn, announceEdit, publish, publishSettled, refreshSessions, retainEdit,
+  abortTurn, announceEdit, ownsDirectTurn, publish, publishSettled, refreshSessions, restoreDirectTurn, retainEdit,
   type AssistantControllerHistory, type Binding, type ControllerContext, type Outstanding,
 } from './assistant-controller-state.js';
 import { savePreference } from './assistant-controller-commands.js';
@@ -35,14 +35,18 @@ function notifyEdit(binding: Binding, message: AssistantMessage): void {
   if (edit?.kind === "text") announceEdit(binding, edit.editId);
 }
 
-async function settleStored(ctx: ControllerContext, request: Outstanding): Promise<boolean> {
+async function settleStored(ctx: ControllerContext, request: Outstanding, refreshed = false): Promise<boolean> {
   const { requestId, messageId, binding } = request;
-  const stored = await ctx.history?.outcome(messageId);
-  if (stored === undefined || !pending(ctx, request)) return false;
-  if (ctx.binding !== binding) {
-    finishReceipt(ctx, request);
-    return true;
+  if (!live(ctx, request) && !ownsDirectTurn(ctx, request)) return false;
+  const owner = ctx.binding;
+  if (!live(ctx, request) && owner.deferred) {
+    owner.deferred.add(() => { void readBack(ctx, request, { type: 'uncertain', requestId }); });
+    return false;
   }
+  const stored = await ctx.history?.outcome(messageId);
+  if (stored === undefined) return false;
+  if (owner !== ctx.binding) return !refreshed && ownsDirectTurn(ctx, request) && settleStored(ctx, request, true);
+  if (!live(ctx, request)) return restoreDirectTurn(ctx, request, stored);
   publishSettled(ctx, { type: 'settle', requestId, message: { ...stored, id: `assistant-${requestId}` } });
   request.onReceived?.();
   notifyEdit(binding, stored);
@@ -115,11 +119,6 @@ function turnContext({ staged, screen, subjectRef, worksheet, attachmentsLeftOut
   };
 }
 
-function finishReceipt(ctx: ControllerContext, request: Outstanding) {
-  request.onReceived?.();
-  if (ctx.binding !== request.binding) publish(ctx, { ...ctx.state, turn: { state: 'idle' } });
-}
-
 const refusedBeforeAcceptance = (envelope: AssistantM1RespondEnvelope) =>
   envelope.receipt === undefined && envelope.kind === 'result' && envelope.result.state === 'no-reply' && envelope.result.turn === null;
 
@@ -131,15 +130,15 @@ async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: Sent
     conversationId, expectedRevision: history?.revision() ?? 1, messageId, approvalMode, message, ...turnContext(turn),
   }, request.abort.signal);
   const { receipt } = envelope;
-  if (!pending(ctx, request)) return;
+  if (!live(ctx, request) && !ownsDirectTurn(ctx, request)) return;
   if (receipt?.conversationId === conversationId && receipt.messageId === messageId) {
-    history?.receipt(receipt);
-    finishReceipt(ctx, request);
-  } else if (ctx.binding !== request.binding) {
-    if (refusedBeforeAcceptance(envelope)) return publish(ctx, { ...ctx.state, turn: { state: 'idle' } });
+    history?.receipt(receipt, live(ctx, request));
+    request.onReceived?.();
+  }
+  if (!live(ctx, request)) {
+    if (pending(ctx, request) && refusedBeforeAcceptance(envelope)) return publish(ctx, { ...ctx.state, turn: { state: 'idle' } });
     return readBack(ctx, request, { type: 'uncertain', requestId });
   }
-  if (!live(ctx, request)) return;
   if (envelope.kind === 'delivery') return readBack(ctx, request, { type: 'settle', requestId, message: replyLine(requestId, ASSISTANT_UNSAVED_REPLY) });
   const { result } = envelope;
   const reply = presentResult(result, requestId);
@@ -161,7 +160,7 @@ async function respond(ctx: ControllerContext, turn: SentTurn, action: Assistant
     if (setup === 'model') await runModelCommand(ctx, request, prompt);
     else await sendTurn(ctx, request, turn);
   } catch {
-    if (pending(ctx, request)) await readBack(ctx, request, { type: setup === undefined ? "fail" : "uncertain", requestId });
+    if (pending(ctx, request) || setup === undefined && ownsDirectTurn(ctx, request)) await readBack(ctx, request, { type: setup === undefined ? "fail" : "uncertain", requestId });
   } finally {
     if (ctx.outstanding === request) ctx.outstanding = undefined;
   }

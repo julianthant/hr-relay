@@ -49,7 +49,8 @@ function saveDraft(store: HistoryStore, id: string, draft: string, composer: str
 }
 
 function replyIdOf(rows: AssistantM1ConversationWire['messages'], turn: AssistantM1ConversationWire['messages'][number]): string | undefined {
-  if (turn.delivery === 'answered') return rows.find(row => row.ordinal > turn.ordinal && (row.kind === 'answer' || row.kind === 'proposal'))?.id;
+  if (turn.delivery === 'answered') return rows.find(row => row.ordinal > turn.ordinal && (row.kind === 'answer' || row.kind === 'proposal')
+    && row.payload.recording.kind === 'reply' && row.payload.recording.acceptedMessageId === turn.id)?.id;
   return `${turn.id}-${turn.delivery === 'refused' ? 'refused' : turn.delivery === 'delivery-unknown' ? 'unknown' : 'sending'}`;
 }
 
@@ -62,11 +63,11 @@ async function outcome(store: HistoryStore, id: string, messageId: string): Prom
   return restoredState(conversation)?.messages.find(message => message.id === reply);
 }
 
-function receipt(store: HistoryStore, { conversationId, revision }: AssistantReceipt): void {
+function receipt(store: HistoryStore, { conversationId, revision }: AssistantReceipt, refreshNow = true): void {
   const { conversations } = store;
   const conversation = conversations.get(conversationId);
   if (conversation !== undefined && revision > conversation.revision) conversations.set(conversationId, { ...conversation, revision });
-  void refresh(store, conversationId).catch(() => { flagUnavailable(store); });
+  if (refreshNow) void refresh(store, conversationId).catch(() => { flagUnavailable(store); });
 }
 
 async function local(store: HistoryStore, id: string, text: string): Promise<void> {
@@ -110,7 +111,7 @@ export function historyApi(store: HistoryStore) {
     revision: (id: string) => requireRevision(store, id),
     observe: (conversation: AssistantM1ConversationWire) => observe(store, conversation),
     refresh: (id: string) => refresh(store, id),
-    receipt: (served: AssistantReceipt) => receipt(store, served),
+    receipt: (served: AssistantReceipt, refreshNow?: boolean) => receipt(store, served, refreshNow),
     outcome: (id: string, messageId: string) => outcome(store, id, messageId),
     local: (id: string, text: string) => local(store, id, text),
     retain: (id: string, state: AssistantState) => saveDraft(store, id, state.draft, conversations.get(id)?.composer ?? ''),

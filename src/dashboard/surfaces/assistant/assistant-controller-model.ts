@@ -40,7 +40,7 @@ function useControllerBinding(controller: Controller, controllers: Map<string, C
   const owner = useRef({ controller, controllers, authority: binding.authority, session, verified });
   useLayoutEffect(() => {
     owner.current = { controller, controllers, authority: binding.authority, session, verified };
-    for (const current of controllers.values()) current.bind(binding);
+    for (const current of controllers.values()) current.bind(verified ? binding : { ...binding, deferred });
     if (verified) {
       for (const receive of deferred) receive();
       deferred.clear();

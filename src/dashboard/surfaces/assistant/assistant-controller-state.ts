@@ -13,6 +13,7 @@ import type { useToasts } from "../../ds/primitives/toast-model.js";
 
 export type Binding = Readonly<{
   authority: unknown; session?: object; subjectRef?: string; view?: AssistantView; runLabel?: string;
+  deferred?: Set<() => void>;
   commands?: Pick<DashboardCommandBinding, 'executor' | 'scope' | 'feedback'>;
   toast?: ReturnType<typeof useToasts>["toast"];
   preferenceChanged?: (view: AssistantModelPreferenceView, saved: boolean) => void;
@@ -24,7 +25,8 @@ export interface AssistantControllerHistory {
   read(): AssistantState | undefined;
   retain(state: AssistantState): void;
   revision(): number;
-  receipt(receipt: AssistantReceipt): void;
+  receipt(receipt: AssistantReceipt, refreshNow?: boolean): void;
+  available?(): boolean;
   local(text: string): Promise<void>;
   refresh(): Promise<void>;
   outcome(messageId: string): Promise<AssistantMessage | undefined>;
@@ -34,7 +36,7 @@ export interface AssistantControllerHistory {
 
 export function historyFor(history: AssistantHistory, chatId: string): AssistantControllerHistory {
   return {
-    conversationId: chatId, read: () => history.read(chatId), retain: state => history.retain(chatId, state),
+    conversationId: chatId, available: () => history.has(chatId), read: () => history.read(chatId), retain: state => history.retain(chatId, state),
     revision: () => history.revision(chatId), receipt: history.receipt, local: text => history.local(chatId, text),
     outcome: messageId => history.outcome(chatId, messageId), refresh: () => history.refresh(chatId),
     observe: view => history.has(chatId) && history.observe(view), unsaved: history.unsaved,
@@ -171,4 +173,20 @@ export function bindController(ctx: ControllerContext, next: Binding): void {
   ctx.failed = undefined;
   abortTurn(ctx);
   publish(ctx, assistantReducer(ctx.state, { type: 'cancel' }));
+}
+
+export function ownsDirectTurn(ctx: ControllerContext, request: Outstanding): boolean {
+  const { history, binding, state: { turn } } = ctx;
+  return !ctx.retired && history !== undefined && history.conversationId === ctx.conversationId && history.available?.() !== false
+    && request.binding.session !== undefined && request.binding.session === binding.session
+    && (turn.state === 'waiting' || turn.state === 'unknown') && turn.requestId === request.requestId && turn.messageId === request.messageId;
+}
+
+export function restoreDirectTurn(ctx: ControllerContext, request: Outstanding, stored: AssistantMessage): boolean {
+  const owner = ctx.binding, restored = ctx.history?.read();
+  if (owner.deferred || !ownsDirectTurn(ctx, request) || !restored?.messages.some(row => row.id === stored.id)) return false;
+  request.onReceived?.();
+  if (ctx.binding !== owner || !ownsDirectTurn(ctx, request)) return false;
+  publish(ctx, { ...restored, draft: ctx.state.draft, sequence: Math.max(ctx.state.sequence, restored.sequence) });
+  return true;
 }
