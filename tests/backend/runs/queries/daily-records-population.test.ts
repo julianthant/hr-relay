@@ -9,6 +9,9 @@ it.each([
   ["emergency-contact", "emergency-contact-member", "approved-records", true],
   ["emergency-contact-member", "onbase", "onbase-filing", true],
   ["i9-check-start", "i9-check", "i9-people", true],
+  ["onbase-import", "onbase", "approved-records", true],
+  ["onbase-import", "onbase", "onbase-filing", false],
+  ["onbase-import", "ocr", "document-ocr", false],
   ["emergency-contact", "ocr", "document-ocr", false],
   ["ocr", "person-lookup", "ocr-identities", false],
   ["onboarding", "i9-lookup", "i9-lookup", false],
@@ -27,6 +30,7 @@ it("collects batch edges from workflow declarations and defaults the group to th
     { owner: "emergency-contact", member: "emergency-contact-member", edge: "approved-records", group: "emergency-contact" },
     { owner: "emergency-contact-member", member: "onbase", edge: "onbase-filing", group: "emergency-contact" },
     { owner: "i9-check-start", member: "i9-check", edge: "i9-people", group: "i9-check-start" },
+    { owner: "onbase-import", member: "onbase", edge: "approved-records", group: "onbase-import" },
   ]);
   const id = WorkflowIdSchema.parse("made-up-batch");
   expect(createWorkflowRecords([{ definition: { id }, records: { members: [{ workflow: "made-up-member", edge: "made-up-people" }] } }]).edges)
