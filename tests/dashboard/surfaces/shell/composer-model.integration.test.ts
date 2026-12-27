@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { AssistantQueries } from '../../../../src/dashboard/client/index.js';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { createSpreadsheetWiringAdapter } from '../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
+import { worksheetCapture } from '../../../../src/dashboard/state/worksheet-capture.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import { replyText } from '../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js';
@@ -26,7 +27,7 @@ vi.mock('../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-import-clie
 const world = createRunJourneyWorld();
 afterEach(world.cleanup, 60_000);
 
-async function openPanel(holdRegistration = false) {
+async function openPanel(holdRegistration = false, delayFirstRead = false) {
   const relay = await world.open(), { client } = relay;
   await client.readProfileSession();
   assert.ok(client.assistantModelPreference && client.assistantHistory && client.assistantHistoryWrite && client.assistantConversation && client.assistantChangeTurn);
@@ -41,7 +42,7 @@ async function openPanel(holdRegistration = false) {
     assistantHistoryWrite: client.assistantHistoryWrite.bind(client),
     async assistantConversation(id, signal) {
       if (accepted.length === 1) {
-        if (!retrying) throw new Error('Readback unavailable');
+        if (!retrying && !delayFirstRead) throw new Error('Readback unavailable');
         reading.resolve();
         await proof.promise;
       }
@@ -237,4 +238,62 @@ it('keeps a same-key panel busy and stops after a held registration loses its se
     expect(panel.requests).toEqual([]);
     expect(await panel.stored()).toEqual([]);
   } finally { await panel.close(); }
+});
+
+async function selectRow(row: string) {
+  const scope = { kind: 'selected' as const, libraryId: 'fixture-library', sheetId: 'sheet-1', version: 3, rowIds: [row] };
+  const key = JSON.stringify([scope.kind, scope.libraryId, scope.sheetId, scope.rowIds]);
+  await act(async () => {
+    worksheetCapture.publish({ key, label: '1 selected row in Roster 1, Fixture roster', scope });
+  });
+  return scope;
+}
+
+it.each(['before the next Send', 'during the next Send'])('keeps a different selected row when the first receipt arrives %s', async timing => {
+  const early = timing === 'before the next Send';
+  const panel = await openPanel(false, early);
+  const { host, requests, accepted, session } = panel;
+  try {
+    const first = await selectRow('row-1');
+    await edit(host, 'Read these');
+    const initial = await panel.send();
+    if (early) await panel.reading.promise;
+    else {
+      await act(async () => { await initial.done; });
+      expect(host.textContent).toContain('It is unclear whether this finished');
+    }
+    expect(requests.map(request => request.worksheet)).toEqual([first]);
+    const second = await selectRow('row-2');
+    expect(host.querySelector('[data-worksheet-scope]')?.textContent).toContain('1 selected row');
+    if (early) {
+      await act(async () => {
+        panel.proof.resolve();
+        await initial.done;
+      });
+      expect(host.querySelector('textarea')?.value).toBe('Read these');
+      expect(requests).toHaveLength(1);
+    }
+    const retry = await panel.send();
+    if (!early) {
+      await panel.reading.promise;
+      await panel.relay.press(() => host, /^Remove 1 selected row in Roster 1, Fixture roster$/u);
+      expect(host.querySelector('[data-worksheet-scope]')).toBeNull();
+    }
+    await act(async () => {
+      panel.proof.resolve();
+      await retry.done;
+    });
+    expect(requests.map(request => request.worksheet)).toEqual([first, second]);
+    expect(requests.map(request => request.message)).toEqual(['Read these', 'Read these']);
+    expect(accepted).toEqual(requests.map(request => request.messageId));
+    expect(new Set(accepted).size).toBe(2);
+    expect(await panel.stored()).toEqual(accepted.map(id => [id, 'Read these']));
+    expect(session.draft.read().files).toEqual([]);
+    expect(panel.staged).toEqual([]);
+    expect(panel.registered).not.toHaveBeenCalled();
+    expect(host.querySelector('textarea')?.value).toBe(early ? '' : 'Read these');
+  } finally {
+    await panel.close();
+    worksheetCapture.publish(undefined);
+  }
 });
