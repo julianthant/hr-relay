@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { CrossDateSearchPageSchema } from "../../src/models/dashboard/search.js";
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
@@ -62,35 +63,41 @@ test("switching runs replaces the panel with the newly chosen run", async ({ das
   await expect(dashboard.runPanel.getByText("Done", { exact: true })).toHaveCount(0);
 });
 
-test("a link with the wrong day opens the exact run on its own day", async ({ dashboard, page }) => {
-  await dashboard.open();
-  const run = dashboard.runId("doneRun");
-  const link = new URL(page.url());
-  const day = link.searchParams.get("day");
+function wrongDayLink(page: Page, baseUrl: string, run: string) {
+  const link = new URL("/", baseUrl);
   link.searchParams.set("day", "2025-01-02");
   link.searchParams.set("run", run);
+  const documents: string[] = [];
+  page.on("request", request => {
+    if (request.resourceType() === "document") documents.push(request.url());
+  });
+  return { link, documents };
+}
+
+test("a link with the wrong day opens the exact run on its own day", async ({ dashboard, page, seeded }) => {
+  const run = dashboard.runId("doneRun");
+  const { link, documents } = wrongDayLink(page, seeded.baseUrl, run);
   const searches: string[] = [];
   page.on("request", request => {
     const url = new URL(request.url());
     if (url.searchParams.get("q") === run) searches.push(url.pathname);
   });
   await page.goto(link.href);
+  await expect(dashboard.sidebar).toBeVisible();
   await dashboard.expectRunOpen(run);
   await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
-  expect(new URL(page.url()).searchParams.get("day")).toBe(day);
+  expect(new URL(page.url()).searchParams.get("day")).toBe(seeded.day);
   expect(searches).toHaveLength(1);
+  expect(documents).toEqual([link.href]);
 });
 
 for (const outcome of ["deleted", "missing", "failed"] as const) {
-  test(`a wrong-day link stops after one search when the run is ${outcome}`, async ({ dashboard, page, failures }) => {
+  test(`a wrong-day link stops after one search when the run is ${outcome}`, async ({ dashboard, page, failures, seeded }) => {
     if (outcome === "failed") {
       failures.allow(/^(?:http 503: GET |console: Failed to load resource: the server responded with a status of 503 .* )http:\/\/127\.0\.0\.1:\d+\/api\/v1\/search\?/u, "The exact lookup failed");
     }
-    await dashboard.open();
     const run = dashboard.runId("doneRun");
-    const link = new URL(page.url());
-    link.searchParams.set("day", "2025-01-02");
-    link.searchParams.set("run", run);
+    const { link, documents } = wrongDayLink(page, seeded.baseUrl, run);
     let searches = 0;
     await page.route(url => url.pathname === "/api/v1/search" && url.searchParams.get("q") === run, async route => {
       searches++;
@@ -100,10 +107,12 @@ for (const outcome of ["deleted", "missing", "failed"] as const) {
       await route.fulfill({ json: { ...result, results } });
     });
     await page.goto(link.href);
+    await expect(dashboard.sidebar).toBeVisible();
     const message = outcome === "failed" ? "Could not load logs" : "Run unavailable";
     await expect(page.getByText(message, { exact: true })).toBeVisible();
     await expect(page.locator(".dashboard-log-column").getByRole("alert")).toHaveText(message);
     expect(new URL(page.url()).searchParams.get("day")).toBe(outcome === "deleted" ? "2025-01-03" : "2025-01-02");
     expect(searches).toBe(1);
+    expect(documents).toEqual([link.href]);
   });
 }
