@@ -79,11 +79,11 @@ function checkDirectReads(good: string, final: string, stage: string) {
 async function checkDashboardRecovery(workspace: string, first: RuntimeLifetimeLock, id: string, check: () => void) {
   const start = startup.initializeRegisteredPersonStores;
   using stores = vi.spyOn(startup, "initializeRegisteredPersonStores").mockImplementation(async (...args) => {
+    assert.ok(args[0] === workspace && args[1] === first);
     await start(...args);
     assert.deepEqual(readPendingShutdownBackup(workspace), new Set([id]));
     check();
   });
-  await startup.initializeRegisteredPersonStores(workspace, first, { primaryDisplay: null }, clock);
   await initializeDashboard(workspace, () => first, async () => ({ primaryDisplay: null }));
   assert.equal(stores.mock.calls.length, 1);
 }
