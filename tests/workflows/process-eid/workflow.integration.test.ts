@@ -180,8 +180,12 @@ it("publishes a new immutable results workbook after a member retry", async () =
   await f.execute(run);
   await f.execute(run);
   const before = ProcessEidResult.parse(f.database.authority.runResults.get(run.envelope.runId)?.result.value);
-  const member = f.database.authority.runs.listChildren(run.envelope.runId)[0];
+  assert.equal(before.members.length, 1);
+  assert.equal(before.members[0].state, "failed");
+  const member = f.database.authority.runs.get(before.members[0].runId);
   assert.ok(member);
+  assert.equal(member.envelope.parent?.runId, run.envelope.runId);
+  assert.equal(member.envelope.workflow, child.id);
   f.clock.advanceWall(1);
   const retried = f.retry(member);
   assert.equal(retried.state, "applied");
