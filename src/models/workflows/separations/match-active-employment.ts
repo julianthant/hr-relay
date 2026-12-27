@@ -1,4 +1,3 @@
-/** Ambiguous employment refuses before the gate; the operator cannot resolve it there. */
 import { z } from "zod";
 import { taskId } from "../../../rules/identity/ids.js";
 import {
@@ -10,7 +9,6 @@ import { UcpathJobSummarySchema } from "../../ui/ucpath-job-summary.js";
 import { defineTaskContract } from "../../task/task-contract.js";
 
 export const MatchActiveEmploymentOutputSchema = SelectedEmploymentSchema;
-export type SelectEmploymentOutput = z.infer<typeof MatchActiveEmploymentOutputSchema>;
 
 export const SeparationsMatchActiveEmployment = defineTaskContract({
   id: taskId("workflow:separations/match-active-employment"),
@@ -18,9 +16,7 @@ export const SeparationsMatchActiveEmployment = defineTaskContract({
   effect: "read",
   input: z.strictObject({
     documentNumber: z.string().min(1),
-    /** The whole job-summary read, projected downstream and never re-scraped. */
     jobSummary: UcpathJobSummarySchema,
-    /** Which job the form names: its Student Title Code and comments. */
     request: EmploymentRequestSchema,
   }),
   output: MatchActiveEmploymentOutputSchema,

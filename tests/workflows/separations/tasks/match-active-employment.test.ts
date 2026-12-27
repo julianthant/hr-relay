@@ -16,6 +16,7 @@ const BLANK_REQUEST = {
 
 describe("separations workflow task wrappers", () => {
   it("records selected employment facts and keeps the named refusal", async () => {
+    assert.deepEqual(matchActiveEmploymentTask.impl.sessions, []);
     const success = taskContext();
     const output = await matchActiveEmploymentTask.impl.run({
       input: { documentNumber: DOCUMENT, jobSummary: jobSummary(), request: BLANK_REQUEST },
@@ -42,16 +43,17 @@ describe("separations workflow task wrappers", () => {
     })));
     assert.deepEqual(Object.fromEntries(success.records.map(({ field, value }) => [field, value])), expected);
 
-    const refusal = taskContext();
-    await assert.rejects(() => matchActiveEmploymentTask.impl.run({
-      input: {
-        documentNumber: DOCUMENT,
-        jobSummary: jobSummary([jobRow({ hrStatus: cell("Terminated") })]),
-        request: BLANK_REQUEST,
-      },
-      ctx: refusal.ctx,
-    }), (error: unknown) => error instanceof TaskRefusal && error.code === "no-active-employment");
-    assert.deepEqual(refusal.records, []);
+    for (const [code, rows] of [
+      ["no-active-employment", [jobRow({ hrStatus: cell("Terminated") })]],
+      ["concurrent-active-employments", [jobRow(), jobRow({ rowIndex: 1, emplRecord: "1" })]],
+    ] as const) {
+      const refusal = taskContext();
+      await assert.rejects(() => matchActiveEmploymentTask.impl.run({
+        input: { documentNumber: DOCUMENT, jobSummary: jobSummary(rows), request: BLANK_REQUEST },
+        ctx: refusal.ctx,
+      }), (error: unknown) => error instanceof TaskRefusal && error.code === code);
+      assert.deepEqual(refusal.records, []);
+    }
   });
 });
 
