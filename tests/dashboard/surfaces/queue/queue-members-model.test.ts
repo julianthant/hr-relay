@@ -17,7 +17,7 @@ function batchOf(people: readonly Served[]) {
     title: "Example, Avery", status, statusLabel, childRunIds: [save, filed],
     target: { ...link, runId: save, workflowId: "emergency-contact-member", label: "Emergency Contact", status },
     filing: { state, saveLabel, current: { ...link, runId: filed, workflowId: "onbase", label: "OnBase Emergency Contact", status: "done", attempt: 1, version: 5 } } }));
-  const surface = QueueSurfaceWireSchema.parse({ ...source, recordMembers: { runIds: [save, filed], members } });
+  const surface = QueueSurfaceWireSchema.parse({ ...source, recordMembers: { runIds: source.memberRunIds, members } });
   assert.ok(surface.surfaceKind === "operation" && surface.recordMembers !== undefined);
   return { surface, members: surface.recordMembers.members };
 }

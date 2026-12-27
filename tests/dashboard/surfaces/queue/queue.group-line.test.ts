@@ -7,8 +7,8 @@ import { QueueSurfaceWireSchema } from "../../../../src/models/dashboard/project
 import { filterQueueSurfaces, queueCards, QUEUE_STATUS_FILTER_GROUPS } from "../../../../src/dashboard/surfaces/queue/queue-filter-model.js";
 import { visibleQueueKeys } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import { queueItemKey } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
+import { queueMemberRollup } from "../../../../src/dashboard/surfaces/queue/queue-members-model.js";
 import { group, NOW, run, uuid, queueSectionsHost } from "../../../support/helpers/dashboard/queue-sections-fixtures.js";
-
 const { host, render, show } = queueSectionsHost();
 
 const SENTENCE = "UCPath has no employee with this ID.";
@@ -312,4 +312,28 @@ it.each([
     assert.equal(selected.counts.get(status) ?? 0, Number(visible));
     assert.equal(selected.hidden, waiting && !visible ? 1 : 0);
   }
+});
+
+it("keeps a failed filing separate from served attempts until the last sibling loads", async () => {
+  const [owner, save, filed, sibling] = group(10, "August", "done", [["Save", "done"], ["File", "done"], ["Other", "done"]]);
+  const link = { partitionDay: "2026-08-03", panelKind: "member", section: "logs", workflowId: save.workflowId, label: "Save", status: "done" };
+  const members = ["failed", "filed"].map((state, index) => ({
+    kind: "record", title: "Example", status: "done", statusLabel: "Saved", childRunIds: [save.runId, filed.runId],
+    record: { runId: owner.runId, recordId: `${"a".repeat(64)}#emergency-contact#${index + 1}` },
+    target: { ...link, runId: save.runId },
+    filing: { state, saveLabel: "Saved", current: { ...link, runId: filed.runId, workflowId: "onbase", label: "OnBase Emergency Contact", status: state === "failed" ? "failed" : "done", attempt: 1, version: 5 } },
+  }));
+  const parent = QueueSurfaceWireSchema.parse({ ...owner, recordMembers: { runIds: [save.runId, filed.runId], members } });
+  assert.ok(parent.surfaceKind === "operation");
+  const partial = queueMemberRollup(parent, []);
+  assert.deepEqual(queueMemberRollup(parent, [], new Map()), partial);
+  assert.deepEqual(queueMemberRollup(parent, [save, filed], new Map([[parent.runId, [save, filed]]])), partial);
+  assert.deepEqual(partial, { total: 3, terminal: 3, failed: 0, failedRecords: 1, missing: { loaded: 0, total: 1, failed: 0 } });
+  const wells = [queueItemKey(parent)];
+  await render([parent, save, filed], { wells });
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "3 of 3 ended · 1 failed record");
+  assert.match(host.textContent ?? "", /0 of 1 attempt loaded/u);
+  await render([parent, save, filed, sibling], { wells });
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "3 of 3 ended · 1 failed");
+  assert.doesNotMatch(host.textContent ?? "", /attempt loaded/u);
 });

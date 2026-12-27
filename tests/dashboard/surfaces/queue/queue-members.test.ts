@@ -20,7 +20,7 @@ function memberListMarkup(open: boolean, onOpenRoster?: () => void, skipped = fa
     status: "done", childRunIds: [runId], target,
     ...(skipped && index === 0 ? { statusLabel: "Skipped", previewState: "skipped", skipReason: "Oath not signed in CRM" }
       : { statusLabel: skipped ? "Previewed" : "Done", previewState: skipped ? "previewed" : undefined }) }));
-  const surface = QueueSurfaceWireSchema.parse({ ...source, recordMembers: { runIds: [runId], members } });
+  const surface = QueueSurfaceWireSchema.parse({ ...source, recordMembers: { runIds: source.memberRunIds, members } });
   assert.ok(surface.surfaceKind === "operation");
   if (skipped) assert.deepEqual(rollupLine(queueMemberRollup(surface, [])), { done: `${MEMBER_WELL_LINES} of ${members.length} done`, rest: ["1 skipped"] });
   return renderToStaticMarkup(createElement(GroupMemberList, {
