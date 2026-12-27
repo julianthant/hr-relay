@@ -13,6 +13,7 @@ import { backupRefusalMessage } from "../../../../src/backend/storage/maintenanc
 import { custodyFailureStage, withWindowsRootCustody } from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
 import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import * as windowsPath from "../../../../src/backend/storage/windows-native-path.js";
+import { assumeClearAvailability, watchQueries } from "./windows-root-custody.availability.js";
 import { startOwnedChild } from "../../../support/helpers/owned-child.js";
 import { createWindowsPrivateFixture, holdMappedView } from "../../../support/helpers/windows-private-path-fixture.js";
 
@@ -108,12 +109,6 @@ async function setup(resources: AsyncDisposableStack) {
   return { root, nested, file, lifetime, admission, workspace: fixture.root, run };
 }
 
-function watchQueries(resources: AsyncDisposableStack) {
-  const calls = vi.spyOn(profileProcessQuery, "spawnSync");
-  resources.defer(() => calls.mockRestore());
-  return calls;
-}
-
 function failFinalQuery(fault: string, work: Error) {
   const native = windowsPath.loadNative();
   let active = false;
@@ -177,6 +172,17 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     }
     assert.ok(calls.mock.calls.length >= 4);
   });
+  it("requires two clear queries before the callback and two more after it without contention", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { run } = await setup(resources);
+    const calls = watchQueries(resources);
+    calls.mockReturnValue({ pid: 1, output: [], status: 0, signal: null, stdout: "clear|42:123:3", stderr: "" });
+    assumeClearAvailability(resources);
+    const observations: number[] = [];
+    run(() => { observations.push(calls.mock.calls.length); });
+    assert.deepEqual(observations, [2]);
+    assert.equal(calls.mock.calls.length, 4);
+  });
   it.each(["busy", "lost", "changed", "unknown", "none", "failed", "stable", "timeout"])("checks protected process evidence for %s", async mode => {
     await using resources = new AsyncDisposableStack();
     const { file, run } = await setup(resources);
@@ -188,8 +194,7 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     if (mode === "unknown" || mode === "none") calls.mockReturnValueOnce(answer("clear|42:123:" + (mode === "none" ? "4294967294" : "99")));
     if (mode === "failed") calls.mockReturnValueOnce(answer("", 50));
     if (mode === "timeout") calls.mockReturnValueOnce({ ...answer(""), status: null, error: Object.assign(new Error("query"), { code: "ETIMEDOUT" }) });
-    const observations: number[] = [];
-    const step = (): undefined => { observations.push(calls.mock.calls.length); };
+    const step = vi.fn(() => undefined);
     if (mode === "stable") run(step);
     else assert.throws(() => run(step), error => {
       assert.ok(error instanceof Error);
@@ -197,8 +202,8 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
       if (mode === "timeout") assert.equal(custodyFailureStage(error), "process-query timeout");
       return true;
     });
-    assert.deepEqual(observations, mode === "stable" ? [2] : []);
-    if (mode === "stable" || mode === "timeout") assert.equal(calls.mock.calls.length, mode === "stable" ? 4 : 1);
+    assert.equal(step.mock.calls.length, mode === "stable" ? 1 : 0);
+    if (mode === "timeout") assert.equal(calls.mock.calls.length, 1);
   });
   it.each(["same", "changed", "mapped same", "mapped changed", "mapped final same"])("checks an exited process with a %s creation time", async identity => {
     const mapped = identity.startsWith("mapped");
@@ -316,7 +321,6 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     assert.ok(calls.mock.calls.length >= 4);
     assert.equal(step.mock.calls.length, 1);
   });
-
   it("blocks a view held by Relay after both handles close without changing the file", async () => {
     await using resources = new AsyncDisposableStack();
     const { file, run } = await setup(resources);
@@ -346,7 +350,6 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     run(step);
     assert.equal(step.mock.calls.length, 1);
   });
-
   it("allows a folder handle with only FILE_READ_ATTRIBUTES", async () => {
     await using resources = new AsyncDisposableStack();
     const { nested, run } = await setup(resources);
@@ -493,7 +496,6 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     assert.throws(() => admission.machine.beginOfflineMaintenance(), { reason: "offline-maintenance-busy" });
     assert.throws(() => admission.release(), error => error === retained);
   });
-
   it("rechecks a visitor who leaves after the first probe", async () => {
     await using resources = new AsyncDisposableStack();
     const { file, run } = await setup(resources);
@@ -509,7 +511,6 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
       assert.ok(calls.mock.calls.length >= 3 && calls.mock.calls.length <= 5);
     });
   });
-
   it("rejects a sidecar created between the first two inventories", async () => {
     await using resources = new AsyncDisposableStack();
     const { file, run } = await setup(resources);
@@ -521,7 +522,6 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     });
     assert.throws(() => run(() => assert.fail()), /windows-root-changed/u);
   });
-
   it.each([0, 1, 23, 31, 32, 33, 34, 35, 41, 42, 43, 44])("refuses incomplete process output without disclosing the root at exit %i", async status => {
     await using resources = new AsyncDisposableStack();
     const { file, run, lifetime } = await setup(resources);
@@ -543,7 +543,6 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     });
     lifetime.assertRuntimeAvailable();
   });
-
   it.each(["sidecar", "replacement", "junction", "hardlink"])("refuses a %s across the step", async change => {
     await using resources = new AsyncDisposableStack();
     const { root, file, run, lifetime } = await setup(resources);
@@ -565,7 +564,6 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     });
     lifetime.assertRuntimeAvailable();
   });
-
   it("holds Relay locks across SQLite, repeats the census and releases after an exception", async () => {
     await using resources = new AsyncDisposableStack();
     const { file, run, lifetime } = await setup(resources);
