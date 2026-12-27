@@ -174,3 +174,72 @@ it.each(["browse", "day", "detail", "logs"])("stops a closed Analytics selection
     await act(async () => root.unmount());
   }
 });
+
+it("joins a list refresh on reopen and cancels it when the hidden selection changes", async () => {
+  const a = selection([{ status: "done" }]), b = selection([{ status: "done", title: "Replacement" }]);
+  b.snapshot.token = "ap1.fixture.replacement";
+  const client = clientOf(a);
+  vi.mocked(client.activityPopulation).mockResolvedValueOnce(a).mockResolvedValue(b);
+  const reads = vi.mocked(client.readActivityPopulation);
+  const held = Promise.withResolvers<Awaited<ReturnType<ActivityClient["readActivityPopulation"]>>>();
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const root = createRoot(document.createElement("div"));
+  const browse = { metric: "completed" as const, page: 0 };
+  function Probe({ query }: { query?: string }) {
+    useActivityWiring(client, a.report, { ...browse, query }, { sources, enabled: true });
+    return null;
+  }
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    const replacement = { ...browse, query: "Replacement" };
+    reads.mockReturnValueOnce(held.promise).mockResolvedValue({ selection: b, browse: browseResult(b, replacement) });
+    await act(async () => changeRunData(client, a.report.from));
+    const signal = reads.mock.calls[1]?.[2];
+    assert.equal(signal?.aborted, false);
+    await act(async () => root.render(null));
+    await act(async () => root.render(createElement(Probe)));
+    assert.equal(reads.mock.calls.length, 2);
+    assert.equal(signal?.aborted, false);
+    visibility.mockReturnValue("hidden");
+    await act(async () => root.render(createElement(Probe, { query: "Replacement" })));
+    assert.equal(signal?.aborted, true);
+    assert.equal(reads.mock.calls.length, 2);
+    await act(async () => held.resolve({ selection: b, browse: browseResult(b, browse) }));
+    visibility.mockReturnValue("visible");
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    assert.equal(reads.mock.calls.length, 3);
+    assert.equal(reads.mock.calls[2]?.[1]?.query, "Replacement");
+  } finally {
+    visibility.mockRestore();
+    await act(async () => root.unmount());
+  }
+});
+
+it("stops a pending run browse before it can start a day read while hidden", async () => {
+  const selected = selection(), client = clientOf(selected);
+  const browse = { metric: "completed" as const, page: 0, run: selected.population[0].runId };
+  const held = Promise.withResolvers<Awaited<ReturnType<ActivityClient["readActivityPopulation"]>>>();
+  const policy = { fixture: "served" as const };
+  const reads = vi.mocked(client.readActivityPopulation).mockReturnValueOnce(held.promise);
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const root = createRoot(document.createElement("div"));
+  function Probe() {
+    useActivityWiring(client, selected.report, browse, { sources: policy, enabled: true });
+    return null;
+  }
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    visibility.mockReturnValue("hidden");
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    assert.equal(reads.mock.calls[0]?.[2]?.aborted, true);
+    await act(async () => held.resolve({ selection: selected, browse: browseResult(selected, browse) }));
+    assert.equal(vi.mocked(client.dashboardDay).mock.calls.length, 0);
+    await act(async () => root.render(null));
+    visibility.mockReturnValue("visible");
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    assert.equal(reads.mock.calls.length, 1);
+  } finally {
+    visibility.mockRestore();
+    await act(async () => root.unmount());
+  }
+});
