@@ -47,6 +47,7 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
   const queued = vi.fn<Enqueue>(enqueue);
   const chat = createHubAssistantSession('chat', adapter);
   const other = createHubAssistantSession('other', adapter);
+  const retained = vi.spyOn(chat.conversationPort, 'retain');
   chat.draft.retain({ text: 'Check these', files });
   const change = vi.fn(async (): Promise<void> => { throw new Error('unexpected queue change'); });
   function Harness({ away }: { away: boolean }) {
@@ -73,7 +74,7 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
     return found;
   };
   const press = (label: string) => act(async () => { button(label).click(); });
-  return { host, button, press, toast, stopTurn, uploaded, queued, show, change };
+  return { host, button, press, toast, stopTurn, uploaded, queued, show, change, chat, other, retained };
 }
 
 function fileStatus(removeButton: HTMLButtonElement) {
@@ -94,6 +95,52 @@ function heldUpload() {
     return staged(name);
   } };
 }
+
+it('retains sent files once across chat switches without undoing a rename during upload', async () => {
+  const { release, upload } = heldUpload();
+  const panel = await mountPanel(upload, async () => undefined);
+  expect(panel.retained).not.toHaveBeenCalled();
+  await panel.press('Send message');
+  panel.chat.rename('Review files');
+  await release();
+  await vi.waitFor(() => expect(panel.retained).toHaveBeenCalledTimes(1));
+  await panel.show(true);
+  expect(panel.other.conversationPort.initial().files).toEqual([]);
+  await panel.show(false);
+  const saved = panel.chat.conversationPort.initial();
+  expect(saved.title).toBe('Review files');
+  expect(saved.files.map(file => file.name)).toEqual(['a.pdf', 'b.pdf']);
+  expect(panel.retained).toHaveBeenCalledTimes(1);
+  expect(panel.uploaded).toEqual(['a.pdf', 'b.pdf']);
+  expect(panel.queued).toHaveBeenCalledTimes(1);
+});
+
+it('defers a restored transcript title until shown and respects an explicit New chat rename', async () => {
+  const titles: string[] = [];
+  const chat = createHubAssistantSession('chat', adapter, { onTitle: title => titles.push(title) });
+  function Harness({ shown }: { shown: boolean }) {
+    const served = useAssistantController(client, 'profile', { shellMounted: false });
+    return createElement(AssistantPanel, {
+      conversationPort: chat.conversationPort,
+      controls: { shown, title: 'New chat', onAutomaticTitle: chat.autoTitle },
+      served: { ...served, state: { ...served.state, messages: [
+        { id: 'question', role: 'operator', text: 'Review files' },
+        { id: 'answer', role: 'assistant', text: 'Done' },
+      ] } },
+    });
+  }
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  const show = (shown: boolean) => act(async () => root?.render(createElement(TooltipProvider, null, createElement(Harness, { shown }))));
+  await show(false);
+  expect(titles).toEqual([]);
+  await show(true);
+  expect(titles).toEqual(['Review files']);
+  await show(false);
+  chat.rename('New chat');
+  await show(true);
+  expect(chat.conversationPort.initial().title).toBe('New chat');
+  expect(titles).toEqual(['Review files']);
+});
 
 it('keeps every file in place while the message is being sent', async () => {
   const { release, upload } = heldUpload();
@@ -116,6 +163,7 @@ it('says that the message was not sent when the chat closes during the upload', 
   await vi.waitFor(() => expect(panel.toast).toHaveBeenCalledTimes(1));
   expect(panel.toast).toHaveBeenCalledWith({ ...NOT_SENT, title: 'Message not sent, open the chat to retry' });
   expect(panel.queued).not.toHaveBeenCalled();
+  expect(panel.retained).not.toHaveBeenCalled();
 });
 
 it('does not claim an unsent message when the chat closes after the message left', async () => {
