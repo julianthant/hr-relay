@@ -473,7 +473,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     } finally { reads?.close(); database.close(); operation?.release(); }
   });
   it.each(["shutdown", "cached shutdown", "cached session", "session", "late shutdown", "late session",
-    "late shutdown replacement", "late shutdown removal", "older session", "unchanged shutdown", "fresh bak", "cached bak", "unchanged bak",
+    "late shutdown replacement", "late shutdown removal", "older session", "late older session", "unchanged shutdown", "fresh bak", "cached bak", "unchanged bak",
     "victim directory", "victim link", "victim orphan", "victim substitution"])(
     "refuses unsafe Windows scheduler approval for %s", async scenario => {
       await using f = await openProfile();

@@ -89,6 +89,17 @@ async function replay(f: WindowsProfileCopy, clock: Clock, backups: TestBackup[]
   assertKept(backups.slice(1));
 }
 
+async function checkSidecar(admission: WindowsProfileCopy["admission"], keeper: TestBackup, scenario: string, sidecar: string) {
+  const refusal = /windows-backup-stage-changed/u;
+  if (scenario === "late victim journal") return assert.equal(lstatSync(sidecar).size, 0);
+  assert.throws(() => readStoppedBackupMembership(admission, keeper.manifestPath), refusal);
+  assert.throws(() => verifyStoppedBackupManifestAtPath(admission, keeper.manifestPath), refusal);
+  await assert.rejects(verifyBackupManifestAtPath(admission, keeper.manifestPath), refusal);
+  const entry = lstatSync(sidecar);
+  if (scenario === "directory") assert.ok(entry.isDirectory());
+  else assert.equal(entry.size, 0);
+}
+
 export async function checkKeeperSidecar(f: WindowsProfileCopy, clock: Clock, scenario: string) {
   const backups: TestBackup[] = [];
   for (let index = 0; index < 4; index++) backups.push(await writeInspectedTestBackup(f, new Date(clock.nowMs() - (4 - index) * 1000).toISOString()));
@@ -130,16 +141,7 @@ export async function checkKeeperSidecar(f: WindowsProfileCopy, clock: Clock, sc
         for (const path of backup.files) assert.ok(existsSync(path));
         if (backup !== oldest) assert.ok(existsSync(backup.manifestPath));
       }
-      if (scenario === "late victim journal") {
-        assert.equal(lstatSync(sidecar).size, 0);
-        return;
-      }
-      assert.throws(() => readStoppedBackupMembership(admission, keeper.manifestPath), refusal);
-      assert.throws(() => verifyStoppedBackupManifestAtPath(admission, keeper.manifestPath), refusal);
-      await assert.rejects(verifyBackupManifestAtPath(admission, keeper.manifestPath), refusal);
-      const entry = lstatSync(sidecar);
-      if (scenario === "directory") assert.ok(entry.isDirectory());
-      else assert.equal(entry.size, 0);
+      await checkSidecar(admission, keeper, scenario, sidecar);
     } finally { spy.mockRestore(); }
   }));
 }
@@ -171,7 +173,18 @@ async function checkVictim(scheduler: ReturnType<typeof createSessionBackups>, s
   } finally { spy.mockRestore(); }
 }
 
-export async function checkSessionKeeper(f: WindowsProfileCopy, clock: Clock, scenario: string) {
+async function primeScheduler(scheduler: ReturnType<typeof createSessionBackups>, scenario: string, victim: TestBackup) {
+  if (scenario === "cached bak") {
+    const copies = victim.files.map(path => ({ path, bytes: readFileSync(path) }));
+    assert.equal(await scheduler.check(), "recent");
+    assert.equal(existsSync(victim.manifestPath), false);
+    writePrivateStage(victim.manifestPath, Buffer.from(JSON.stringify(victim.verified.manifest)));
+    for (const copy of copies) writePrivateStage(copy.path, copy.bytes);
+  }
+  if (scenario === "cached shutdown") assert.equal(await scheduler.check(), "recent");
+}
+
+async function sessionCopies(f: WindowsProfileCopy, clock: Clock, scenario: string) {
   const options = { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-session-keeper" };
   const services = { clock, credentials: boundProfileCredentials(f.admission) };
   AuthorityDatabase.open(f.admission, options, services).close();
@@ -181,8 +194,13 @@ export async function checkSessionKeeper(f: WindowsProfileCopy, clock: Clock, sc
   const newest = await writeInspectedTestBackup(f, at(age), scenario.endsWith("bak") ? "bak" : shutdown ? "shutdown" : "session");
   const older = await writeInspectedTestBackup(f, at(age + 1000), "session");
   const victim = scenario.endsWith("bak") ? await writeInspectedTestBackup(f, at(age + 2000), "session") : older;
+  return { options, services, newest, older, victim, shutdown };
+}
+
+export async function checkSessionKeeper(f: WindowsProfileCopy, clock: Clock, scenario: string) {
+  const { options, services, newest, older, victim, shutdown } = await sessionCopies(f, clock, scenario);
   const directory = join(f.stateRoot, "backups", "authority");
-  const journal = (scenario === "older session" ? older : newest).path + "-journal";
+  const journal = (scenario.endsWith("older session") ? older : newest).path + "-journal";
   const changed = scenario.endsWith("replacement") || scenario.endsWith("removal");
   let calls = 0;
   const observed = { ...clock, nowMs() {
@@ -204,14 +222,7 @@ export async function checkSessionKeeper(f: WindowsProfileCopy, clock: Clock, sc
     assert.equal(lstatSync(journal).size, 0);
     return;
   }
-  if (scenario === "cached bak") {
-    const copies = victim.files.map(path => ({ path, bytes: readFileSync(path) }));
-    assert.equal(await scheduler.check(), "recent");
-    assert.equal(existsSync(victim.manifestPath), false);
-    writePrivateStage(victim.manifestPath, Buffer.from(JSON.stringify(victim.verified.manifest)));
-    for (const copy of copies) writePrivateStage(copy.path, copy.bytes);
-  }
-  if (scenario === "cached shutdown") assert.equal(await scheduler.check(), "recent");
+  await primeScheduler(scheduler, scenario, victim);
   if (!scenario.startsWith("late")) writePrivateStage(journal, Buffer.alloc(0));
   assert.equal(await scheduler.check(), "failed");
   if (changed) {
