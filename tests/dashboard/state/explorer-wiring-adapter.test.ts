@@ -233,3 +233,58 @@ it("aborts superseded Explorer reads and removes hidden wakes on deselection, re
     visibility.mockRestore();
   }
 });
+
+it.each(["first", "second"])("keeps one Explorer refresh alive when the %s reader leaves", async leaving => {
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const added = vi.spyOn(document, "addEventListener");
+  const removed = vi.spyOn(document, "removeEventListener");
+  const pending = Promise.withResolvers<WorkflowExplorerWire>();
+  const signals: AbortSignal[] = [];
+  const client = { workflowExplorer: (signal?: AbortSignal) => {
+    assert.ok(signal);
+    signals.push(signal);
+    return signals.length === 1 ? Promise.resolve(wire) : pending.promise;
+  } };
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  function Probe() {
+    const { state, reading } = useExplorerWiring(client, served.id, served.version);
+    return reading ? "reading" : state.state;
+  }
+  const render = (...keys: string[]) => act(async () => root.render(keys.map(key => createElement(Probe, { key }))));
+  const reveal = () => act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  try {
+    await render("first", "second");
+    assert.equal(container.textContent, "readyready");
+    assert.equal(signals.length, 1);
+    visibility.mockReturnValue("hidden");
+    await act(async () => dropKeptResults(client));
+    await act(async () => dropKeptResults(client));
+    assert.equal(signals.length, 1);
+    const wakes = added.mock.calls.filter(([name]) => name === "visibilitychange");
+    assert.equal(wakes.length, 1);
+    visibility.mockReturnValue("visible");
+    await reveal();
+    await reveal();
+    assert.equal(removed.mock.calls.some(([name, listener]) => name === "visibilitychange" && listener === wakes[0][1]), true);
+    await render(leaving === "first" ? "second" : "first");
+    assert.equal(signals.length, 2);
+    assert.equal(signals[1].aborted, false);
+    assert.equal(container.textContent, "reading");
+    await act(async () => pending.resolve({ ...wire, workflows: [] }));
+    assert.equal(container.textContent, "unavailable");
+    assert.equal(signals.length, 2);
+    visibility.mockReturnValue("hidden");
+    await act(async () => dropKeptResults(client));
+    await render();
+    visibility.mockReturnValue("visible");
+    await reveal();
+    assert.equal(signals.length, 2);
+    assert.equal(removed.mock.calls.filter(([name]) => name === "visibilitychange").length, 2);
+  } finally {
+    await act(async () => root.unmount());
+    added.mockRestore();
+    removed.mockRestore();
+    visibility.mockRestore();
+  }
+});
