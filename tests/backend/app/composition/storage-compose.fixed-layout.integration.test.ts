@@ -356,7 +356,7 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
 });
 
 it.each(["moving", "configuring", "settled", "complete stage", "durable complete", "pin inode", "stale lock", "extra stage", "bad fences",
-  "before commit", "after commit", "close", "rollback pending", "committed pending", "published pending", "old marker", "new marker", "new witness"] as const)(
+  "before commit", "after commit", "close", "lost lock", "WAL failure", "rollback pending", "committed pending", "published pending", "old marker", "new marker", "new witness"] as const)(
   "resumes only proved stopped predecessor layout prefixes across lifetimes (%s)", async point => {
     const f = await predecessor(true), target = realpathSync(mkdtempSync(join(tmpdir(), "relay-layout-legacy-")));
     const { workspace } = f.profile, binding = f.before.binding;
@@ -373,14 +373,14 @@ it.each(["moving", "configuring", "settled", "complete stage", "durable complete
     try {
       await assert.rejects(start(), /before move/u);
       move.mockRestore();
-      const before = seedLayoutPredecessor(target, binding.profileId);
+      const before = seedLayoutPredecessor(target, binding.profileId, DatabaseSync);
       const resume = async () => {
         if (point === "moving") return true;
         publish.mockImplementationOnce(() => { throw new Error("before settings"); });
         await assert.rejects(restart(), /before settings/u);
-        const files = legacyLayoutFiles(target, binding.profileId);
+        const files = legacyLayoutFiles(target, binding.profileId, DatabaseSync);
         const original = readFileSync(files.witness);
-        if (point === "close" || point === "before commit" || point === "after commit") {
+        if (["close", "before commit", "after commit", "lost lock", "WAL failure"].includes(point)) {
           await lifetime.close();
           await interruptLayout(point, workspace, target, files);
           if (point !== "close") await assert.rejects(restart());
@@ -419,7 +419,7 @@ it.each(["moving", "configuring", "settled", "complete stage", "durable complete
       };
       if (!await resume()) return;
       await restart();
-      const files = legacyLayoutFiles(target, binding.profileId);
+      const files = legacyLayoutFiles(target, binding.profileId, DatabaseSync);
       assert.equal(readFixedLayoutIntent(target)?.phase, "complete");
       const current = requireStoreWitness({ ...files, binding }, files.path);
       assert.equal(current.version, 2);
@@ -459,8 +459,8 @@ it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "s
       assert.equal(journal.profiles.length, 2);
       const [first, last] = journal.profiles;
       assert.ok(first && last);
-      seedLayoutPredecessor(target, first.profileId);
-      if (point === "two legacy" || point === "wrong snapshot") seedLayoutPredecessor(target, last.profileId);
+      seedLayoutPredecessor(target, first.profileId, DatabaseSync);
+      if (point === "two legacy" || point === "wrong snapshot") seedLayoutPredecessor(target, last.profileId, DatabaseSync);
       const path = join(target, ".tracker", "fixed-layout.json");
       const moving = readFixedLayoutIntent(target);
       assert.ok(moving);
@@ -505,7 +505,7 @@ it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "s
         } else {
           await start();
           for (const plan of profiles) {
-            const files = legacyLayoutFiles(target, plan.profileId);
+            const files = legacyLayoutFiles(target, plan.profileId, DatabaseSync);
             const binding = { profileId: plan.profileId, installationId: moving.installationId };
             const current = requireStoreWitness({ ...files, binding }, files.path);
             assert.equal(current.version, 2);
@@ -524,7 +524,7 @@ it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "s
         throw new Error("interrupted mixed activation");
       });
       await assert.rejects(start(), /interrupted mixed activation/u);
-      const saved = legacyLayoutFiles(target, first.profileId), peer = legacyLayoutFiles(target, last.profileId);
+      const saved = legacyLayoutFiles(target, first.profileId, DatabaseSync), peer = legacyLayoutFiles(target, last.profileId, DatabaseSync);
       const prior = readFileSync(saved.pin), bystander = readFileSync(peer.pin);
       damageLayoutPeer(point, target, peer);
       await renew();
@@ -539,7 +539,7 @@ it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "s
           await start();
           assert.deepEqual(results, ["already-activated", "activated"]);
           for (const plan of journal.profiles) {
-            const files = legacyLayoutFiles(target, plan.profileId);
+            const files = legacyLayoutFiles(target, plan.profileId, DatabaseSync);
             const image = requireStoreWitness({ ...files, binding: { installationId: journal.installationId, profileId: plan.profileId } }, files.path);
             assert.equal(image.version, 2);
             assert.equal(image.generation, plan.preAuthorityGeneration + 1);
@@ -576,7 +576,7 @@ it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "s
   });
 
 async function interruptLayout(point: string, workspace: string, target: string, files: ReturnType<typeof legacyLayoutFiles>) {
-  const expectedExit = point === "close" ? 0 : "SIGKILL";
+  const expectedExit = ["before commit", "after commit"].includes(point) ? "SIGKILL" : 0;
   const deadline = AbortSignal.timeout(20_000);
   const owned = await startOwnedChild({
     command: process.execPath, env: credentialKeychainTestEnvironment(process.env), expectedExit,
@@ -587,6 +587,6 @@ async function interruptLayout(point: string, workspace: string, target: string,
     const [code, signal] = await once(owned.child, "exit", { signal: deadline });
     assert.equal(signal ?? code, expectedExit);
   } finally { await owned.stop(); }
-  if (point === "close") return;
+  if (expectedExit === 0) return;
   assertInterruptedLayout(point, files);
 }

@@ -1,7 +1,7 @@
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
 
-export function withVerifiedBackupCopy<T>(copy: RuntimeAdmission, inspect: (copy: RuntimeAdmission) => T): T {
+export function withVerifiedBackupCopy<T, Copy extends Pick<RuntimeAdmission, "release">>(copy: Copy, inspect: (copy: Copy) => T): T {
   let result: { value: T } | { error: unknown };
   try { result = { value: inspect(copy) }; }
   catch (error) {

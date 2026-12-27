@@ -3,33 +3,33 @@ import { captureRestoreWriteFenceProof } from "../../../../src/backend/storage/s
 import { readFenceTree } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
 import { requireStoreWitness } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { fixedLayoutEntries, readFixedLayoutIntent } from "../../../../src/backend/storage/maintenance/fixed-layout.js";
 
-export function legacyLayoutFiles(workspace: string, profileId: string) {
+export function legacyLayoutFiles(workspace: string, profileId: string, open: typeof DatabaseSync) {
   const tracker = join(workspace, ".tracker"), control = join(tracker, "control"), stateRoot = join(tracker, "data");
   const machine = join(stateRoot, "machine"), name = "stopped-store-" + profileId;
   const key = readFileSync(join(machine, "authority-seal-key"));
   const witness = join(machine, name + ".json"), pin = join(control, name + ".pin");
   const signed = (role: string, value: unknown) => canonicalJsonStringify({ value,
     mac: createHmac("sha256", key).update(`relay:stopped-store:${role}:v1\0`).update(canonicalJsonStringify(value)).digest("hex") });
-  return { control, stateRoot, witness, pin, signed, enrolled: join(control, name + ".enrolled"), lock: join(control, name + ".lock"),
+  return { open, control, stateRoot, witness, pin, signed, enrolled: join(control, name + ".enrolled"), lock: join(control, name + ".lock"),
     path: join(stateRoot, "profiles", profileId, "state.db") };
 }
 
-export function seedLayoutPredecessor(target: string, profileId: string) {
+export function seedLayoutPredecessor(target: string, profileId: string, open: typeof DatabaseSync) {
   const intent = readFixedLayoutIntent(target);
   assert.ok(intent);
   assert.equal(intent.phase, "moving");
-  const files = legacyLayoutFiles(intent.sourceWorkspace, profileId);
+  const files = legacyLayoutFiles(intent.sourceWorkspace, profileId, open);
   const binding = { installationId: intent.installationId, profileId };
   const current = requireStoreWitness({ ...files, binding }, files.path);
   const sorted = () => {
-    using database = new DatabaseSync(files.path, { readOnly: true });
+    using database = new files.open(files.path, { readOnly: true });
     using proof = captureRestoreWriteFenceProof(read => read(database));
     return proof.digest;
   };
@@ -50,7 +50,7 @@ export function corruptPrestate(point: string, target: string, files: ReturnType
   if (point === "stale lock") writeFileSync(files.lock, "stale", { mode: 0o600 });
   if (point === "extra stage") writeFileSync(join(target, ".tracker", ".fixed-layout-other.stage"), "{}", { mode: 0o600 });
   if (point === "bad fences") {
-    using db = new DatabaseSync(files.path);
+    using db = new files.open(files.path);
     db.exec("INSERT INTO artifacts(id,kind,sink_id,version,payload_json,created_at) VALUES('extra','generated','retained',1,'{}','2026-11-02T12:00:00.000Z')");
   }
   if (point === "rollback pending") writeFileSync(files.pin, files.signed("pin", { current: before, pending: { ...before, generation: before.generation + 1, publication: randomUUID() } }));
@@ -73,7 +73,7 @@ export function seedCompletePrefix(target: string, point: string, files: ReturnT
   const path = join(target, ".tracker", point === "complete stage" ? stage : "fixed-layout.json");
   writeFileSync(path, JSON.stringify({ ...journal, phase: "complete" }) + "\n", { mode: 0o600 });
   if (point === "complete stage" || point === "durable complete") return;
-  using db = new DatabaseSync(files.path, { readOnly: true });
+  using db = new files.open(files.path, { readOnly: true });
   const pending = { ...current, version: 2, publication: randomUUID(), fences: readFenceTree(db).digest };
   writeFileSync(files.pin, files.signed("pin", { current, pending }));
   if (point !== "old marker") writeFileSync(files.enrolled, "2:" + current.profileId);
@@ -84,7 +84,7 @@ export function assertInterruptedLayout(point: string, files: ReturnType<typeof 
   assert.equal(existsSync(files.lock), true);
   const pending = z.looseObject({ value: z.looseObject({ current: z.looseObject({ generation: z.number() }),
     pending: z.looseObject({ version: z.literal(1), generation: z.number() }) }) }).parse(JSON.parse(readFileSync(files.pin, "utf8"))).value;
-  using database = new DatabaseSync(files.path, { readOnly: true });
+  using database = new files.open(files.path, { readOnly: true });
   const expected = point === "after commit" ? pending.pending.generation : pending.current.generation;
   assert.equal(database.prepare("SELECT authority_generation FROM database_states WHERE id=1").get()?.authority_generation, expected);
 }
@@ -99,7 +99,7 @@ export function damageLayoutPeer(point: string, target: string, peer: ReturnType
     writeFileSync(backup, readFileSync(join(target, "original-backup")), { mode: 0o600 });
   }
   if (point === "changed last image") {
-    using database = new DatabaseSync(peer.path);
+    using database = new peer.open(peer.path);
     database.exec("INSERT INTO artifacts(id,kind,sink_id,version,payload_json,created_at) VALUES('extra','generated','retained',1,'{}','2026-11-02T12:00:00.000Z')");
   }
   if (point === "substituted stage") {
