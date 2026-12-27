@@ -198,6 +198,40 @@ it("signOut forgets the connected account, and a refused disconnect leaves it co
   } finally { f.port.dispose(); }
 });
 
+it.each(["signed-out", "refused"] as const)("keeps the %s Disconnect reply when connected expiry falls during the request", async outcome => {
+  vi.useFakeTimers();
+  const reply = Promise.withResolvers<Awaited<ReturnType<ChatGptAccountQueries["signOutChatGpt"]>>>();
+  let reads = 0, disconnects = 0;
+  const f = setup({
+    chatGptAccount: async () => chatGptStatusFixture(++reads === 1 ? account : { state: "expired" }),
+    signOutChatGpt: () => { disconnects++; return reply.promise; },
+  });
+  try {
+    await f.port.refresh();
+    await vi.advanceTimersByTimeAsync(3_599_999);
+    const disconnect = f.port.signOut();
+    await vi.advanceTimersByTimeAsync(1);
+    assert.equal(reads, 1);
+    assert.deepEqual(f.calls, ["check"]);
+    assert.equal(f.port.getResource().state, "loading");
+    assert.deepEqual(f.port.getSnapshot(), account);
+    reply.resolve(outcome === "signed-out" ? { state: "signed-out", remoteRevocation: "confirmed" }
+      : { state: "refused", code: "CHATGPT_CREDENTIAL_CONFLICT", message: ERROR_CATALOG.CHATGPT_CREDENTIAL_CONFLICT.text });
+    assert.equal(await disconnect, outcome === "signed-out" ? undefined : "CHATGPT_CREDENTIAL_CONFLICT");
+    await vi.advanceTimersByTimeAsync(0);
+    assert.equal(disconnects, 1);
+    if (outcome === "signed-out") {
+      assert.equal(reads, 1);
+      assert.deepEqual(f.port.getSnapshot(), { state: "signed-out" });
+      assert.deepEqual(f.port.getResource(), { state: "empty", account: { state: "signed-out" } });
+    } else {
+      assert.equal(reads, 2);
+      assert.deepEqual(f.calls, ["check", "check"]);
+      assert.deepEqual(f.port.getResource(), { state: "failed", code: "CHATGPT_ACCOUNT_EXPIRED", account: { state: "expired" } });
+    }
+  } finally { f.port.dispose(); vi.useRealTimers(); }
+});
+
 it("renews an expired account through one guarded check before it is shown", async () => {
   const f = setup({ chatGptAccount: async () => ({ ...chatGptStatusFixture({ state: "expired" }), connection: { state: "unchecked", checkedAt: null, failureCode: null } }),
     checkChatGptAccount: async () => { f.calls.push("check"); return chatGptStatusFixture(account); } });
