@@ -30,7 +30,13 @@ function transactionReads(connection: MemoConnection, state: MemoState) {
   if (mode === undefined || mode === "read") return undefined;
   const changes = z.strictObject({ count: z.number().int().nonnegative() }).parse(connection.prepare("SELECT total_changes() AS count").get()).count;
   const reads = state.transaction, rollbacks = connection.savepointRollbacks();
-  if (reads?.changes !== changes || reads.rollbacks !== rollbacks) state.transaction = { changes, rollbacks, saveScope: Object.freeze({}), memo: newDelegationAuthenticationMemo(), invocations: new Map() };
+  if (reads?.changes !== changes || reads.rollbacks !== rollbacks) state.transaction = {
+    changes,
+    rollbacks,
+    saveScope: Object.freeze({}),
+    memo: newDelegationAuthenticationMemo(),
+    invocations: new Map()
+  };
   return state.transaction;
 }
 
