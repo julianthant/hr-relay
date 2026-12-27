@@ -7,7 +7,6 @@ import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assis
 import { createAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { historyFor } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-state.js';
 import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
-import { assistantNeeds } from '../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js';
 import { ASSISTANT_CHAT_TTL_MS, ASSISTANT_FAILURES, AssistantM1ConversationWireSchema } from '../../../../src/models/dashboard/assistant.js';
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
 
@@ -245,7 +244,7 @@ it('keeps the newer attention count when an older list answer arrives last', asy
   const own = history.chats.selectedId?.();
   assert.ok(own);
   const list = await server.client.assistantHistory();
-  const before = assistantNeeds.get();
+  const before = history.needsYou();
   const held = Promise.withResolvers<typeof list>();
   assistantHistory.mockReturnValueOnce(held.promise);
   assistantHistory.mockResolvedValueOnce({ ...list, needsYou: 2 });
@@ -254,8 +253,10 @@ it('keeps the newer attention count when an older list answer arrives last', asy
   held.resolve({ ...list, needsYou: 1 });
   await refreshing;
   await reading;
-  expect(assistantNeeds.get() - before).toBe(2);
-  assistantNeeds.reportProposals(0);
+  expect(history.needsYou() - before).toBe(2);
+  const other = await openWindow();
+  expect(other.needsYou()).toBe(0);
+  expect(history.needsYou()).toBe(2);
 });
 
 it('reads the list and opens another chat after a conversation request that never answers', async () => {

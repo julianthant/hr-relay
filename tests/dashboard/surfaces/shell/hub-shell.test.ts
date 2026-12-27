@@ -1,19 +1,19 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { it, vi } from "vitest";
 import { AssistantLauncher } from "../../../../src/dashboard/surfaces/shell/assistant-launcher.js";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { HubShell } from "../../../../src/dashboard/surfaces/shell/hub-shell.js";
-import { assistantActivity, assistantNeeds, assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
+import { assistantActivity, AssistantAttentionContext, assistantOpen, type AssistantAttention } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import type { HubChat, HubChatsPort } from "../../../../src/dashboard/surfaces/shell/hub-shell-model.js";
 import { MeasurementFreeResizeObserver } from "../../../support/helpers/settings-storage-doctor-fixtures.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
 import { ChatGptAccountContext, createPreviewChatGptAccountPort } from "../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
-import { ASSISTANT_DEFAULT_MODEL } from "../../../../src/models/dashboard/assistant.js";
+import { ASSISTANT_DEFAULT_MODEL, type AssistantHistoryWire } from "../../../../src/models/dashboard/assistant.js";
 import { PersonPreferencesContext } from "../../../../src/dashboard/lib/person-preferences.js";
 import { createPersonPreferences } from "../../../../src/dashboard/state/person-preferences-model.js";
 
@@ -77,26 +77,40 @@ it("keeps unread priority counts local to each mounted workspace and its replace
   } finally { await act(async () => root.unmount()); }
 });
 
-it("displays the total from unread priority notifications and open assistant proposals", async () => {
-  const host = document.createElement("div");
-  const root = createRoot(host);
-  try {
-    const render = (priorityNotifications: number) => root.render(createElement(TooltipProvider, null, createElement(AssistantLauncher, { priorityNotifications })));
-    await act(async () => render(0));
-    const launcher = host.querySelector("button");
-    assert.ok(launcher);
-    assert.equal(launcher.getAttribute("aria-label"), "Assistant");
-    await act(async () => {
-      render(2);
-      assistantNeeds.reportProposals(1);
-    });
-    assert.equal(launcher.getAttribute("aria-label"), "Assistant, 3 needs you");
-    await act(async () => render(0));
-    assert.equal(launcher.getAttribute("aria-label"), "Assistant, 1 needs you");
-  } finally {
-    await act(async () => root.unmount());
-    assistantNeeds.reportProposals(0);
+it("combines inbox and served attention only for the current history session, even while its replacement fails", async () => {
+  const { app } = createFixtureBff();
+  const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  const read = transport.assistantHistory?.bind(transport);
+  assert.ok(read);
+  const pending = Promise.withResolvers<AssistantHistoryWire>();
+  const replacement = vi.fn(() => pending.promise);
+  const first = { ...transport, assistantHistory: async () => ({ ...await read(), needsYou: 1 }) };
+  const second = { ...transport, assistantHistory: replacement };
+  const host = document.createElement("div"), root = createRoot(host);
+  function Workspace({ client, priority }: { client: typeof transport; priority: number }) {
+    const attention = useState<AssistantAttention>();
+    return createElement(AssistantAttentionContext.Provider, { value: attention },
+      createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, { settingsOpen: false }), priority) }));
   }
+  const render = (client: typeof transport, priority: number) => act(async () => root.render(createElement(Workspace, { client, priority })));
+  const label = () => host.querySelector("[data-assistant-launcher]")?.getAttribute("aria-label");
+  try {
+    await render(second, 0);
+    await vi.waitFor(() => assert.equal(replacement.mock.calls.length, 1));
+    assert.equal(label(), "Assistant");
+    await render(first, 2);
+    await vi.waitFor(() => assert.equal(label(), "Assistant, 3 needs you"));
+    await render(first, 0);
+    assert.equal(label(), "Assistant, 1 needs you");
+    await render(second, 2);
+    await vi.waitFor(() => assert.equal(replacement.mock.calls.length, 2));
+    assert.equal(label(), "Assistant, 2 needs you");
+    await act(async () => { pending.reject(new Error("History unavailable")); });
+    assert.equal(label(), "Assistant, 2 needs you");
+    await render(second, 0);
+    assert.equal(label(), "Assistant");
+    assert.equal(host.querySelector("[data-assistant-launcher] [data-state]"), null);
+  } finally { await act(async () => root.unmount()); }
 });
 
 it("opens the assistant with the saved shortcut and stops opening it after removal", async () => {

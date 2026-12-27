@@ -1,5 +1,6 @@
-import { useSyncExternalStore } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 import { focusOpened } from "../../lib/opened-focus.js";
+import type { AssistantHistory } from "../assistant/assistant-history-model.js";
 import type { MarkState } from "./assistant-mark-model.js";
 
 let opened: boolean | undefined;
@@ -7,13 +8,13 @@ const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 const emit = () => { for (const listener of listeners) listener(); };
 
-let openProposals = 0;
-export const assistantNeeds = {
-  reportProposals(count: number) { if (count !== openProposals) { openProposals = count; emit(); } },
-  get: () => openProposals,
-};
-export function useAssistantProposals(): number {
-  return useSyncExternalStore(subscribe, assistantNeeds.get, () => 0);
+export type AssistantAttention = Pick<AssistantHistory, "subscribe" | "needsYou">;
+export const AssistantAttentionContext = createContext<readonly [AssistantAttention | undefined, (store: AssistantAttention | undefined) => void] | undefined>(undefined);
+const noAttention = () => 0;
+const noSubscription = () => () => {};
+export function useAssistantAttention(): number {
+  const store = useContext(AssistantAttentionContext)?.[0];
+  return useSyncExternalStore(store?.subscribe ?? noSubscription, store?.needsYou ?? noAttention, noAttention);
 }
 
 export const assistantOpen = {

@@ -6,6 +6,8 @@ import "../surfaces/shell/assistant-mark.css";
 import "../surfaces/shell/assistant-launcher.css";
 import "../surfaces/sessions/sessions.css";
 import "../surfaces/shell/permanent-shell.css";
+import { useState } from "react";
+import { AssistantAttentionContext, type AssistantAttention } from "../surfaces/shell/assistant-launcher-model.js";
 import { Button, EmptyState } from "../ds/ui.js";
 import { DashboardCommandBindingProvider } from "../state/client-context.js";
 import { OperatorLabelContext } from "../state/operator-label.js";
@@ -18,6 +20,7 @@ import { useWorkspace, type Workspace } from "./workspace-model.js";
 import { WorkspaceAssistant, WorkspaceNavigationRail, WorkspaceSkipLinks } from "./workspace-shell.js";
 
 function WorkspaceFrame({ workspace, input }: { workspace: Workspace; input: WorkspaceInput }) {
+  const attention = useState<AssistantAttention>();
   const Host = workspace.catalog.harness?.Host;
   const { duoSetup } = input.profile;
 
@@ -27,7 +30,7 @@ function WorkspaceFrame({ workspace, input }: { workspace: Workspace; input: Wor
       className="dashboard-shell relative flex min-h-0 min-w-0 flex-1 flex-col"
       data-settings-takeover={workspace.pageCovered}
     >
-      {duoSetup ?? <>
+      {duoSetup ?? <AssistantAttentionContext.Provider value={attention}>
         <WorkspaceSkipLinks workspace={workspace} />
         <div className="dashboard-workspace relative flex min-h-0 min-w-0 flex-1 flex-col">
           <WorkspaceNavigationRail workspace={workspace} />
@@ -35,7 +38,7 @@ function WorkspaceFrame({ workspace, input }: { workspace: Workspace; input: Wor
         </div>
         <WorkspaceAssistant workspace={workspace} />
         {Host && <Host />}
-      </>}
+      </AssistantAttentionContext.Provider>}
       <WorkspaceDialogs workspace={workspace} duoNotSetUp={input.profile.accountPage?.duoNotSetUp} duoKeys={input.profile.accountPage?.duoKeys} />
     </div>
   );

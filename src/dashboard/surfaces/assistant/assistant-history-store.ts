@@ -5,7 +5,6 @@ import {
 import type { AssistantChanges } from '../../../models/dashboard/subscription.js';
 import type { AssistantQueries } from '../../client/index.js';
 import { readWithDeadline } from '../../client/read-deadline.js';
-import { assistantNeeds } from '../shell/assistant-launcher-model.js';
 import { createHistoryWatch } from './assistant-history-watch.js';
 
 export type HistoryClient = Required<Pick<AssistantQueries, 'assistantHistory' | 'assistantConversation' | 'assistantHistoryWrite'>>;
@@ -24,6 +23,7 @@ export interface HistoryStore {
   readonly fresh: Map<string, FreshRead>;
   view: AssistantHistoryView;
   lists: Promise<unknown>;
+  needsYou: number;
   notice: string;
   blocked: boolean;
 }
@@ -31,7 +31,7 @@ export interface HistoryStore {
 export function createHistoryStore(client: HistoryClient, profileId: string, signal: AbortSignal, readOnlyReason?: string): HistoryStore {
   return {
     client, profileId, signal, readOnlyReason, conversations: new Map(), drafts: new Map(), listeners: new Set(), watch: createHistoryWatch(profileId), fresh: new Map(),
-    view: { chats: [], selectedId: null }, lists: Promise.resolve(), notice: '', blocked: false,
+    view: { chats: [], selectedId: null }, lists: Promise.resolve(), needsYou: 0, notice: '', blocked: false,
   };
 }
 
@@ -53,7 +53,7 @@ export const flagUnsaved = (store: HistoryStore) => flagNotice(store, ASSISTANT_
 export const flagUnavailable = (store: HistoryStore) => flagNotice(store, ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
 
 export function reportServed(store: HistoryStore, { needsYou, watchEvents }: AssistantHistoryWire): void {
-  assistantNeeds.reportProposals(needsYou);
+  store.needsYou = needsYou;
   store.watch.announce(watchEvents);
 }
 
@@ -125,7 +125,9 @@ async function readChat(store: HistoryStore, id: string): Promise<void> {
 async function readServed(store: HistoryStore): Promise<void> {
   const list = await readServedList(store);
   store.signal.throwIfAborted();
+  const previous = store.needsYou;
   reportServed(store, list);
+  if (previous !== store.needsYou) changed(store);
 }
 
 export async function refresh(store: HistoryStore, id: string): Promise<void> {

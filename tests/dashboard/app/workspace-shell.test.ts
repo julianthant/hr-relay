@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
+import { notificationsSample } from "../../support/fixtures/dashboard/notifications-sample.js";
+import { sampleInbox } from "../../support/fixtures/dashboard/notifications-preview.js";
+import { applyNotificationReads } from "../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 import * as main from "../../../src/dashboard/app/workspace-main.js";
 import { RunHistoryTargetSchema } from "../../../src/models/dashboard/run-history.js";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
@@ -26,11 +29,13 @@ afterEach(async () => {
 const ACTIVE_PROFILE = { state: "active", profileId: "00000000-0000-4000-8000-000000000001", epoch: 1, duoState: "ready",
   account: { name: "Jordan Lee", initials: "JL", timekeeper: "Jordan Lee", timekeeperInitials: "JL" } };
 
-async function mountWorkspace(): Promise<HTMLElement> {
+async function mountWorkspace(workflowComposition = MOCK_WORKFLOW_COMPOSITION, needsYou: number | Promise<number> = 0): Promise<HTMLElement> {
   const { app } = createFixtureBff();
   const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) =>
     new URL(url).pathname === "/api/v1/profile/state" ? Response.json(ACTIVE_PROFILE) : app.request(url, init) });
-  const client: DashboardClient = { ...transport, subscribeDay: options => {
+  const history = transport.assistantHistory?.bind(transport);
+  assert.ok(history);
+  const client: DashboardClient = { ...transport, assistantHistory: async signal => ({ ...await history(signal), needsYou: await needsYou }), subscribeDay: options => {
     options.onDay(FIXTURE_DAY_WIRE);
     options.onState({ state: "live" });
     return { select() {}, close() {} };
@@ -40,7 +45,7 @@ async function mountWorkspace(): Promise<HTMLElement> {
   document.body.append(host);
   root = createRoot(host);
   await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, {
-    workflowComposition: MOCK_WORKFLOW_COMPOSITION, previewPreferences: createPersonPreferences("preview"),
+    workflowComposition, previewPreferences: createPersonPreferences("preview"),
   }) })));
   let rail: HTMLElement | null = null;
   await vi.waitFor(() => {
@@ -103,4 +108,38 @@ it("remounts the launcher only when the workspace profile changes", async () => 
   } finally {
     wrapper.mockRestore();
   }
+});
+
+it("adds only unread priority items to the workspace launcher and keeps served attention after reading", async () => {
+  const base = notificationsSample("centre");
+  let readAll: () => Promise<void>;
+  function useInbox() {
+    const [reads, setReads] = useState<Readonly<Record<string, boolean>>>({});
+    const inbox = sampleInbox(applyNotificationReads(base, reads), base, setReads);
+    readAll = () => inbox.readAll();
+    return inbox;
+  }
+  const withInbox: typeof MOCK_WORKFLOW_COMPOSITION = workflows => {
+    const composition = MOCK_WORKFLOW_COMPOSITION(workflows);
+    return { ...composition, harness: { ...composition.harness, useInbox } };
+  };
+  await mountWorkspace(withInbox, 2);
+  const buttons = document.querySelectorAll("[data-assistant-launcher]");
+  assert.equal(buttons.length, 1);
+  const button = buttons.item(0);
+  await vi.waitFor(() => assert.equal(button.getAttribute("aria-label"), "Assistant, 5 needs you"));
+  assert.equal(button.querySelectorAll('[data-state="needs-you"]').length, 1);
+  await act(async () => readAll());
+  assert.equal(button.isConnected, true);
+  assert.equal(button.getAttribute("aria-label"), "Assistant, 2 needs you");
+  assert.equal(button.querySelectorAll('[data-state="needs-you"]').length, 1);
+
+  await act(async () => root?.unmount());
+  const pending = Promise.withResolvers<number>();
+  await mountWorkspace(withInbox, pending.promise);
+  const replacement = document.querySelector("[data-assistant-launcher]");
+  assert.ok(replacement);
+  assert.equal(replacement.getAttribute("aria-label"), "Assistant, 3 needs you");
+  await act(async () => pending.resolve(1));
+  await vi.waitFor(() => assert.equal(replacement.getAttribute("aria-label"), "Assistant, 4 needs you"));
 });
