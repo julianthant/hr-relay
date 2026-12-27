@@ -39,7 +39,7 @@ import { searchPartitionDay } from "../../../../models/dashboard/search-calendar
 import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
 import { createOcrApprovedSnapshotAdapter } from "../../../processing/providers/ocr-approved-snapshot-adapter.js";
 import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
-import { WORKFLOW_REGISTRATIONS } from "../../../../workflows/registry.js";
+import { WORKFLOW_REGISTRATIONS } from "../../registries/workflow-registrations.js";
 
 export type WorkerOcrAdapter = NonNullable<NonNullable<WorkerRunResources["providers"]>["adapters"]["ocr.extract"]>;
 

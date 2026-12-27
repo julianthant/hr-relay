@@ -1,7 +1,7 @@
 import type { SystemId } from "../../../rules/identity/ids.js";
 import { defineTaskStoreRegistry, type RegisteredTaskStore } from "../../../workflow-kit/task-registry.js";
 import { EXECUTABLE_SCENARIO_IDS } from "../../../workflow-kit/validation/scenario-execution.js";
-import { WORKFLOW_REGISTRATIONS } from "../../../workflows/registry.js";
+import { WORKFLOW_REGISTRATIONS } from "./workflow-registrations.js";
 
 const systemStoreLoaders = {
   ucpath: async () => (await import("../../systems/ucpath/task-registry.js")).ucpathStore,

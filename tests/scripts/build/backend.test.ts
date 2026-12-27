@@ -5,7 +5,7 @@ import { STEP_PROOF_MODULES } from "../../../src/backend/app/registries/step-pro
 import { CHILD_ONLY_WORKFLOW_MODULES, WORKFLOW_MODULES } from "../../../src/backend/app/registries/workflow-registry.js";
 import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import { compileWorkflow, type AnyWorkflowDefinition } from "../../../src/workflow-kit/workflow-definition.js";
-import { WORKFLOW_REGISTRATIONS } from "../../../src/workflows/registry.js";
+import { WORKFLOW_REGISTRATIONS } from "../../../src/backend/app/registries/workflow-registrations.js";
 import { everyEntryKindWorkflow } from "../../support/fixtures/workflow-definition-fixtures.js";
 
 it("builds one fingerprint for every registered workflow and step proof, equal to the live source fingerprint", async () => {

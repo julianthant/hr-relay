@@ -15,5 +15,3 @@ export const registration = deepFreeze({
   proofs: [defineStepProof(i9CheckStartWorkflow, i9CheckStartDocumentsDefinition),
     defineStepProof(i9CheckStartWorkflow, i9CheckStartRosterReferenceDefinition), defineStepProof(i9CheckStartWorkflow, i9CheckStartRetentionDefinition)],
 } as const);
-
-export { registration as i9Check } from "../i9-check/index.js";

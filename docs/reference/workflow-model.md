@@ -197,9 +197,10 @@ Trace identity uses the code; a presentation label is not a substitute.
 
 Definitions and task contracts are browser-safe. Backend task implementations are bound separately.
 Each workflow's `index.ts` declares its definition, workflow task store and step proofs.
-`src/workflows/registry.ts` lists the registrations by hand: `PUBLIC_WORKFLOWS` in Run picker order,
-`ASSISTANT_ONLY_WORKFLOWS` for Assistant starts, and `CHILD_ONLY_WORKFLOWS` for workflows admitted
-through declared delegation edges.
+`src/workflows/registry.ts` lists `PUBLIC_WORKFLOWS` in Run picker order and
+`ASSISTANT_ONLY_WORKFLOWS` for Assistant starts.
+`src/backend/app/registries/workflow-registrations.ts` combines these with
+`CHILD_ONLY_WORKFLOWS` for workflows admitted through declared delegation edges.
 `src/backend/app/registries/workflow-bindings.ts` composes each entry against the shared task-store
 inventory, so a missing or unbound store or contract fails at startup.
 
@@ -239,7 +240,7 @@ registered and retained modules against their role, owning composition, and decl
 It also checks that each private helper is reachable from its step and that only files in that
 step folder import it. See [Files and registration](../guides/workflow-authoring.md#3--files-and-registration)
 for the step helper rules.
-The hand-kept `CHILD_ONLY_WORKFLOWS` list in `src/workflows/registry.ts` includes OCR and OCR Page;
+The `CHILD_ONLY_WORKFLOWS` list includes OCR and OCR Page.
 `STEP_PROOF_MODULES` collects their retained harnesses from each registration's proofs. These source audits cover both inventories without exposing
 children or proofs as public starts.
 Scenario-path helpers derive potential addresses; they do not prove scenario files or execution.

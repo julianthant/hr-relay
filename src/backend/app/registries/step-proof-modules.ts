@@ -1,7 +1,7 @@
 import type { AnyWorkflowDefinition, WorkflowModule } from "../../../workflow-kit/workflow-definition.js";
 import { assertRowSelection } from "../../../workflow-kit/validation/row-selection.js";
 import { bindWorkflowDelegationTargets, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { WORKFLOW_REGISTRATIONS } from "../../../workflows/registry.js";
+import { WORKFLOW_REGISTRATIONS } from "./workflow-registrations.js";
 import { CHILD_ONLY_WORKFLOW_MODULES, composeRegisteredWorkflow, WORKFLOW_MODULES } from "./workflow-registry.js";
 
 export const STEP_PROOF_MODULES: readonly WorkflowModule[] = Object.freeze(WORKFLOW_REGISTRATIONS

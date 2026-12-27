@@ -4,9 +4,8 @@ import { compileWorkflow, composeWorkflowModule, type AnyWorkflowDefinition, typ
 import {
   bindWorkflowDelegationTargets, descriptorRuntimeNodes, workflowProjections, workflowTerminalResultExecution, type AnyWorkflowDescriptor,
 } from "../../../../workflow-kit/workflow.js";
-import {
-  ASSISTANT_ONLY_WORKFLOWS, CHILD_ONLY_WORKFLOWS, createWorkflowDescriptorRegistry, PUBLIC_WORKFLOWS,
-} from "../../../../workflows/registry.js";
+import { ASSISTANT_ONLY_WORKFLOWS, createWorkflowDescriptorRegistry, PUBLIC_WORKFLOWS } from "../../../../workflows/registry.js";
+import { CHILD_ONLY_WORKFLOWS } from "../../registries/workflow-registrations.js";
 import { loadRegisteredTaskStores, registryForTaskStores } from "../../registries/task-store-loaders.js";
 
 const compileRegistration = ({ definition }: Readonly<{ definition: AnyWorkflowDefinition }>) => compileWorkflow(definition);
