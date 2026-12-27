@@ -7,6 +7,7 @@ import type { z } from "zod";
 import configuredSources from "../../../../../config/dashboard-workflow-sources.json";
 import type * as assistantModule from "../../../../../src/backend/app/composition/dashboard/assistant.js";
 import type * as httpServerModule from "../../../../../src/backend/transports/http/http-server.js";
+import { runtimeProfile } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { DESCRIPTORS } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import { ASSISTANT_WORKFLOW_FACTS_PATH, assistantWorkflowFacts } from "../../../../../src/backend/assistant/plugins/workflows/facts.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
@@ -74,9 +75,9 @@ function composedOptions(): ComposeOptions {
   return probe.options;
 }
 
-const servedIds = () => {
+const registeredWorkflows = () => {
   const sources = WorkflowSourcePolicySchema.parse(configuredSources);
-  return DESCRIPTORS.filter(descriptor => servesWorkflowRuns(sources[descriptor.id])).map(descriptor => descriptor.id).sort();
+  return DESCRIPTORS.filter(descriptor => servesWorkflowRuns(sources[descriptor.id]));
 };
 
 function answerWith(transport: ServedAssistantFixture["transport"], requests: z.infer<typeof AssistantTransportRequestSchema>[]) {
@@ -103,15 +104,18 @@ function promptedWorkflows(request: z.infer<typeof AssistantTransportRequestSche
   return [...list.matchAll(/^- ([a-z0-9-]+): /gmu)].map(match => match[1] ?? "").sort();
 }
 
-it("serves exactly the served workflows and pins their facts after the first good read", async () => {
+it("limits starts and prompts to workflows listed for the profile and pins facts after the first good read", async () => {
   resetProbe();
   await withServedAssistant(async ({ profile, transport, origin }) => {
-    const options = composedOptions(), served = servedIds();
+    const options = composedOptions(), registered = registeredWorkflows();
+    const developmentOnly = new Set(["work-study", "onbase-import", "comp-update"]);
+    const served = registered.map(descriptor => descriptor.id)
+      .filter(id => runtimeProfile === "development" || !developmentOnly.has(id)).sort();
     for (const id of DESCRIPTORS.map(descriptor => descriptor.id)) assert.equal(options.starts.served(id), served.includes(id), id);
     const door = clientDoor(createDashboardClient({ baseUrl: origin })), requests: z.infer<typeof AssistantTransportRequestSchema>[] = [];
     answerWith(transport, requests);
     const facts = join(profile.workspace, ASSISTANT_WORKFLOW_FACTS_PATH);
-    const stored = `${assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => served.includes(descriptor.id))).bytes}\n`;
+    const stored = `${assistantWorkflowFacts(registered).bytes}\n`;
     writeFileSync(facts, "{}\n");
     assert.deepEqual(await send(door, { message: "What can you run?" }), { state: "refused", code: "ASSISTANT_CONTEXT_UNAVAILABLE", message: ASSISTANT_FAILURES.ASSISTANT_CONTEXT_UNAVAILABLE });
     assert.equal(requests.length, 0);
