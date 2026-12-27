@@ -59,21 +59,21 @@ type StartOptions = Readonly<{ failOnce?: boolean; missAt?: 1 | 2;
   checks?: readonly Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly string[])[] }>[] }>;
 
 export function savedCheckDescriptors(state: string) {
-  const invalid = state === "invalid new miss";
-  const retry = state === "retry" || state === "current retry";
+  const invalid = state === "invalid new miss", retry = state === "retry" || state === "current retry";
   const freshMiss = state === "invalid resumed miss" || state === "invalid current miss";
-  const currentPolicy = invalid || state === "current retry" || state === "invalid current miss";
-  const storedMiss = invalid || state === "saved miss";
-  const original = compileWorkflow({ ...i9CheckStartWorkflow, steps: i9CheckStartWorkflow.steps.map(([group, entries]) =>
+  const currentPolicy = invalid || state === "current retry" || state === "invalid current miss", storedMiss = invalid || state === "saved miss";
+  const startDefinition: typeof i9CheckStartWorkflow = { ...i9CheckStartWorkflow, steps: i9CheckStartWorkflow.steps.map(([group, entries]) =>
     [group, entries.map(entry => entry.kind === "delegate" && entry.id === "check-people"
-      ? { ...entry, join: "all-settled", policy: { onChildFailed: "allow-partial", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" } } : entry)]) });
+      ? { ...entry, join: "all-settled", policy: { onChildFailed: "allow-partial", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" } } : entry)]) };
+  const original = compileWorkflow(startDefinition);
   bindWorkflowDelegationTargets([original.descriptor, ...[ocrModule, ocrPageModule, i9CheckModule, i9LookupModule, personLookupModule].map(module => module.descriptor)]);
   let person = i9CheckModule.descriptor;
   if (storedMiss) {
-    person = compileWorkflow({ ...i9CheckWorkflow, result: { ...i9CheckWorkflow.result, derive(scope: unknown) {
+    const personDefinition: typeof i9CheckWorkflow = { ...i9CheckWorkflow, result: { ...i9CheckWorkflow.result, derive(scope: unknown) {
       const output = i9CheckWorkflow.result.derive(scope);
       return output.identity.status === "not-found" ? { ...output, row: { ...output.row, action: "Shred" as const } } : output;
-    } } }).descriptor;
+    } } };
+    person = compileWorkflow(personDefinition).descriptor;
     bindWorkflowDelegationTargets([person, personLookupModule.descriptor]);
   }
   return { original: original.descriptor, person, invalid, retry, freshMiss, currentPolicy, storedMiss };
