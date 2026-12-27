@@ -375,7 +375,12 @@ append a result note and may continue a preview timeline; those transitions are 
 States are `completed`, `active`, `waiting`, `failed`, `pending`, `skipped`, and `cancelled`.
 The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A claimed run shows it with the first step's heading before any step logs; a Duo wait shows "Duo" and the wait time under the step's time. A paused run marks the step it stopped in, or the last finished step, "Paused".
 
-The screenshot workspace retains selected image, dimensions, availability, zoom, and navigation.
+The screenshot workspace follows the selected source when captures move. If that source disappears,
+the viewer shows the first remaining capture. Comparison needs two captures. Closing the viewer
+returns focus to its opener. If the opener disappeared, focus goes to the selected screenshot in
+that group or to Run logs if the group emptied. Focus already moved elsewhere stays there.
+Changing the dashboard
+client or retrying a protected image clears the previous image and error while the new read is pending.
 Loading, unavailable bytes, and a verified image are different states. Controls stay clear of
 reading content; refresh does not reset the operator's selected page or viewport. Diagnostic
 capture bytes are evidence, separate from uploaded OCR documents and the removed phone capture UI.
