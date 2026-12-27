@@ -14,14 +14,9 @@ import type { AuthorityDatabase } from "../../../storage/sqlite/authority-databa
 import type { ArtifactOutboxStorageRecord } from "../../../storage/sqlite/storage-records.js";
 import { i9CheckTrackerTable } from "../../../../rules/i9-check/workbook.js";
 
-export function composeWorkerArtifactProjector(input: Readonly<{
-  admission: RuntimeAdmission; database: AuthorityDatabase; artifacts: ContentAddressedArtifactWriter; clock: Clock;
-}>) {
-  const admission = requireRuntimeAdmission(input.admission), { database } = input;
-  const assertCurrent = () => admission.assertProfileRuntime();
-  assertCurrent();
-  const outputPath = (row: ArtifactOutboxStorageRecord, key: "onboardingDocsDir" | "i9CheckTrackerPath") => {
-    assertCurrent();
+function createOutputPathResolver(admission: RuntimeAdmission, database: AuthorityDatabase) {
+  return (row: ArtifactOutboxStorageRecord, key: "onboardingDocsDir" | "i9CheckTrackerPath") => {
+    admission.assertProfileRuntime();
     const run = database.authority.runs.get(row.sourceRunId);
     if (run === undefined) throw new Error("named-file-output-run-unavailable");
     const snapshot = ConfigSnapshotRecordSchema.parse(database.authority.configSnapshots.get(run.envelope.configSnapshotId));
@@ -34,9 +29,18 @@ export function composeWorkerArtifactProjector(input: Readonly<{
     if (layout?.phase !== "complete" || layout.installationId !== binding.installationId
       || profile?.sourceRoot !== snapshot.config.paths.stateRoot || profile.authorityPath !== join(admission.stateRoot, "state.db")
       || snapshot.config.paths.artifactRoot !== join(profile.sourceRoot, "artifacts")) throw new Error("named-file-output-layout-binding-mismatch");
-    assertCurrent();
+    admission.assertProfileRuntime();
     return fixedLayoutOutputPath(snapshot.config.paths[key], profile.sourceRoot, admission.stateRoot);
   };
+}
+
+export function composeWorkerArtifactProjector(input: Readonly<{
+  admission: RuntimeAdmission; database: AuthorityDatabase; artifacts: ContentAddressedArtifactWriter; clock: Clock;
+}>) {
+  const admission = requireRuntimeAdmission(input.admission), { database } = input;
+  const assertCurrent = () => admission.assertProfileRuntime();
+  assertCurrent();
+  const outputPath = createOutputPathResolver(admission, database);
   for (const row of database.authority.artifactOutbox.listPending()) {
     if (row.projectionId === "crm-run-archives") reclaimCrmArchiveStages(outputPath(row, "onboardingDocsDir"), row);
   }
