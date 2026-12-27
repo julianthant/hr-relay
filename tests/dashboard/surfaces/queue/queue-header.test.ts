@@ -103,6 +103,33 @@ it("shows no day beside the title on today", async () => {
   assert.equal(menuItem("menuitem", "Date").querySelector(".queue-options-value")?.textContent, "Today");
 });
 
+it("separates filters from arrangement and keeps every grouping fact in one keyboard menu", async () => {
+  const groups = [...GROUPS, { key: "run-type", label: "Run type" }, { key: "fact:Department", label: "Department" },
+    { key: "fact:Appointment location", label: "Appointment location" }] as const;
+  const { element, options } = setup({ options: { groups, group: "fact:Appointment location" } });
+  await render(element);
+  await openOptions();
+  const menu = document.querySelector('[role="menu"][aria-label="Queue options"]');
+  assert(menu);
+  const sections = menu.querySelectorAll('[role="group"]');
+  assert.deepEqual(Array.from(sections, section => section.querySelector(".ds-menu-label")?.textContent), ["Filters", "Arrangement"]);
+  assert.deepEqual(Array.from(sections, section => Array.from(section.querySelectorAll('[role^="menuitem"]'), row => row.textContent)), [
+    ["DateToday", "StatusAll"], ["Group byAppointment location", "Sort byNewest first", "Attention first"],
+  ]);
+  assert.equal(menu.querySelectorAll('[role="menuitem"] > svg:first-child').length, 0);
+  assert.equal(menu.querySelectorAll('[role="menuitemcheckbox"] .queue-options-switch').length, 1);
+  const trigger = menuItem("menuitem", "Group by");
+  await act(async () => {
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowRight" }));
+  });
+  const choices = document.querySelectorAll('[role="menu"][aria-label="Group by"] [role="menuitemradio"]');
+  assert.deepEqual(Array.from(choices, row => row.textContent), groups.map(group => group.label));
+  assert.equal(menuItem("menuitemradio", "Appointment location").getAttribute("aria-checked"), "true");
+  await act(async () => menuItem("menuitemradio", "Department").click());
+  assert.deepEqual(vi.mocked(options.onGroup).mock.calls, [["fact:Department"]]);
+});
+
 it("shows one Status checklist with a single divider after the summaries and keeps a selected zero", async () => {
   const { element, options } = setup({ options: {
     active: ["blocked", "running"],
