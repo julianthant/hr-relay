@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement } from "react";
+import { act, createElement, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import * as commandContext from "../../../../../src/dashboard/state/client-context.js";
@@ -32,6 +32,8 @@ async function mountRecovery(read?: (signal?: AbortSignal) => Promise<EditableSe
   let loseReply = true;
   let available = true;
   let key = 0;
+  let onMount: (() => void) | undefined;
+  const accepted: number[] = [];
   let nowIso: string | undefined;
   let beforeEffect: ((body: string) => Promise<void> | void) | undefined;
   const problems: string[] = [];
@@ -58,7 +60,8 @@ async function mountRecovery(read?: (signal?: AbortSignal) => Promise<EditableSe
     binding = originalBindingHook();
     controller = useProtectedSettings({ actorId: "local-operator", readReady: true, editable: true, document: documentWire,
       refresh: async () => authority.read(), readCurrent: async (signal?: AbortSignal) => read?.(signal) ?? authority.read(),
-      acceptReadback: value => { documentWire = value; }, onSaveProblem: problem => { problems.push(problem.title); } }, discard);
+      acceptReadback: value => { accepted.push(key); documentWire = value; }, onSaveProblem: problem => { problems.push(problem.title); } }, discard);
+    useLayoutEffect(() => { onMount?.(); }, []);
     return createElement("div", null, controller.save.state);
   }
   const host = document.createElement("div"); document.body.append(host);
@@ -85,9 +88,9 @@ async function mountRecovery(read?: (signal?: AbortSignal) => Promise<EditableSe
       await Promise.all(settlements.slice(before));
     });
   };
-  return { authority, sent, render, host, action, problems,
+  return { authority, sent, render, host, action, problems, accepted,
     replaceAuthority: async () => { nowIso = "2026-01-02T12:00:00.000Z"; await render(); },
-    remount: async () => { key += 1; await render(); },
+    remount: async (mount?: () => void) => { onMount = mount; key += 1; await render(); },
     beforeEffect(next: typeof beforeEffect) { beforeEffect = next; },
     controller: () => { assert.ok(controller); return controller; },
     binding: () => { assert.ok(binding); return binding; },
@@ -255,7 +258,7 @@ async function holdRecovery() {
   await flush();
   assert.equal(current.mock.calls.length, 1);
   assert.equal(h.controller().locked, true);
-  return { ...h, current, flush, finish: async () => {
+  return { ...h, current, flush, reject: read.reject, finish: async () => {
     await act(async () => { read.resolve(h.authority.read()); });
     assert.equal(h.sent.length, 1);
     assert.equal(h.authority.credentials.read().revision, revision + 1);
@@ -324,5 +327,65 @@ it("clears a credential without claiming refusal or resending when no read succe
   assert.deepEqual(h.problems, ["Could not confirm the save"]);
   assert.equal(h.controller().dirtyCount, 0);
   await h.action(() => h.controller().submit());
+  assert.equal(h.sent.length, 1);
+});
+
+it("verifies a recovery settled between render and passive adoption before unlocking", async () => {
+  const h = await holdRecovery();
+  const { executor, scope } = h.binding();
+  const retained = executor.retainedAttempts().find(attemptUnresolved);
+  assert.ok(retained);
+  const fresh = Promise.withResolvers<EditableSettingsWire>();
+  h.current.mockReturnValueOnce(fresh.promise);
+  await h.remount(() => {
+    assert.equal(h.controller().locked, true);
+    assert.equal(executor.resolve(retained.request.commandId, true, scope)?.kind, "confirmed");
+  });
+  await h.flush();
+  assert.equal(h.current.mock.calls.length, 2);
+  assert.equal(h.controller().locked, true);
+  await h.finish();
+  assert.deepEqual(h.accepted, []);
+  await act(async () => { fresh.resolve(h.authority.read()); });
+  assert.deepEqual(h.accepted, [1]);
+  assert.equal(h.controller().locked, false);
+  assert.equal(h.sent.length, 1);
+});
+
+it("holds a confirmed in-flight save when the reopened editor cannot verify it", async () => {
+  const dispatched = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let reads = 0;
+  const h = await mountRecovery(() => ++reads === 1 ? undefined : Promise.reject(new Error("offline")));
+  h.restoreReply();
+  h.beforeEffect(() => { dispatched.resolve(); return resume.promise; });
+  await h.action(() => h.controller().update("sharepointOnboardingRosterUrl", "https://example.test/verify"));
+  await act(async () => { h.controller().submit(); await dispatched.promise; });
+  await h.remount();
+  const { executor } = h.binding();
+  const retained = executor.retainedAttempts().find(attemptUnresolved);
+  assert.ok(retained);
+  await act(async () => { resume.resolve(); await executor.whenSettled(retained.request.commandId); });
+  assert.equal(executor.retainedAttempts()[0]?.outcome?.kind, "confirmed");
+  assert.equal(reads, 2);
+  assert.deepEqual(h.accepted, []);
+  assert.equal(h.controller().locked, true);
+  assert.equal(h.controller().save.state, "unconfirmed");
+  assert.equal(h.sent.length, 1);
+});
+
+it("stops recovery reads when the first read rejects after authority replacement", async () => {
+  const h = await holdRecovery();
+  const { executor } = h.binding();
+  await h.replaceAuthority();
+  await act(async () => {
+    h.reject(new Error("offline"));
+    await vi.advanceTimersByTimeAsync(3000);
+  });
+  assert.equal(h.current.mock.calls.length, 1);
+  assert.equal(executor.retainedAttempts().some(attemptUnresolved), true);
+  assert.deepEqual(h.accepted, []);
+  assert.deepEqual(h.problems, []);
+  assert.equal(h.controller().locked, true);
   assert.equal(h.sent.length, 1);
 });
