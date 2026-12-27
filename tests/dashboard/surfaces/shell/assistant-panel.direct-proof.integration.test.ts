@@ -28,6 +28,10 @@ it.each(['unavailable', 'same account', 'replacement', 'cancel'] as const)('sett
   await directProof(mode);
 });
 
+it.each(['return', 'replace'])('withholds an answer sent during unidentified usage until account verification (%s)', async mode => {
+  await directProof('answer ' + mode);
+});
+
 it('follows a sending receipt after both immediate reads fail without a push', async () => {
   await directProof('sending receipt');
 });
@@ -51,6 +55,7 @@ async function directProof(mode: string) {
   const account = { ...assistantAccountPort(connected), getResource: () => resource };
   const snapshot = vi.spyOn(account, 'getSnapshot');
   const refusal = ['unavailable', 'same account', 'replacement', 'cancel'].includes(mode);
+  const privateAnswer = mode.startsWith('answer ');
   const sending = mode === 'sending receipt';
   const response = Promise.withResolvers<AssistantM1RespondEnvelope>(), readback = Promise.withResolvers<never>();
   const respond = vi.fn((_input: AssistantM1Request, _signal?: AbortSignal) => response.promise);
@@ -134,7 +139,7 @@ async function directProof(mode: string) {
   }
   try {
     await show(false);
-    if (refusal) {
+    if (refusal || privateAnswer) {
       const code = 'CHATGPT_USAGE_UNAVAILABLE', message = ERROR_CATALOG[code].text;
       const held = { state: 'unavailable', code, message } as const;
       resource = { state: 'failed', code, account: held };
@@ -183,9 +188,9 @@ async function directProof(mode: string) {
       await act(async () => blocked.click());
       assert.equal(respond.mock.calls.length, 1);
       reads.assistantConversation = conversation;
-    } else if (!cancelled) await act(async () => { response.reject(Error('Response lost')); });
+    } else if (!cancelled && !privateAnswer) await act(async () => { response.reject(Error('Response lost')); });
     if (observed) assert.equal(held.mock.calls.length, 1);
-    else if (!rebound) {
+    else if (!rebound && !privateAnswer) {
       if (cancelled) await tick();
       assert.equal(current.state.turn.state, 'unknown');
       assert.equal(chat.draft.read().text, '');
@@ -199,7 +204,7 @@ async function directProof(mode: string) {
     const revision = repository.settle(accepted, { delivery: 'answered', usage,
       reply: { id: answerId, kind: 'answer', parts, modelText: 'Stored answer.', navigation: navigationTarget } }, now());
     assert.ok(revision);
-    if (rebound) {
+    if (rebound || privateAnswer) {
       assert.ok(signal);
       assert.equal(signal.aborted, false);
       await act(async () => response.resolve({ kind: 'result', result: { state: 'answered', reply: { acceptedTurn: accepted.acceptedTurn, usage, parts, navigation: navigationTarget } },
@@ -207,6 +212,21 @@ async function directProof(mode: string) {
     } else {
       await tick();
       assert.equal(history.observedOutcome(chatId, input.messageId)?.id, answerId);
+    }
+    if (privateAnswer) {
+      assert.equal(current.state.turn.state, 'unknown');
+      assert.deepEqual(current.state.messages.map(row => row.text), [prompt]);
+      assert.ok(!host.textContent?.includes('Stored answer.'));
+      const next = mode === 'answer replace' ? { ...connected, email: 'replacement@example.test' } : connected;
+      resource = { state: 'loaded', account: next };
+      snapshot.mockReturnValue(next);
+      await show(false);
+      if (mode === 'answer replace') {
+        assert.deepEqual(current.state.messages.map(row => row.text), [prompt]);
+        assert.ok(!host.textContent?.includes('Stored answer.'));
+        assert.deepEqual([respond.mock.calls.length, navigation.mock.calls.length, toast.mock.calls.length], [1, 0, 0]);
+        return;
+      }
     }
     if (observed) await failReadAndRetryList();
     if (sending) {
