@@ -53,7 +53,7 @@ only the window buttons, above its section list. Collapsing hides the whole side
 window edge, `visibleFocusTarget` sends focus meant for a control in it to the sidebar toggle, and the same row stands above the Queue panel.
 On Mac, approved SharePoint, ChatGPT usage and sign-in links open in the system browser. Relay denies new app windows.
 Connect and Reopen pass only the sign-in fields and loopback callback to the browser. Relay drops the email hint.
-Startup check failures, unconfirmed commands and missing workers stay in neutral rows below the workspace. The shell includes `StorageNotice` above the main content on dashboard and takeover views. It
+Startup check failures, unconfirmed commands and queued-run worker warnings stay in neutral rows below the workspace. The shell includes `StorageNotice` above the main content on dashboard and takeover views. It
 appears for unavailable authority and links to Settings rather than performing repair.
 
 Sessions stays at the bottom across views. Its Settings gear opens the guarded Settings page.
@@ -1359,12 +1359,15 @@ The served pause record identifies its origin as `operator`, `shutdown`, or `sig
 and sign-out pauses remain held for Resume. Relay applies the normal Resume lifecycle operation to eligible
 shutdown pauses after startup recovery. Pauses from older stores migrate as operator
 pauses. Parked or unknown writes keep their existing resolution flow.
-A Resume or Retry shows the queued-run worker warning instead of the confirmed toast when that
-result carries worker startup. While a workflow has unpaused queued runs and every one of its workers has stopped, a sticky warning names how the
-worker stopped and points to Retry in Sessions. When served membership shows the workflow has no
-worker and a run other than a preview waits, the warning says so and points to Add workers in Sessions.
-This notice is how a Start learns its worker failed to start, since Start replies before startup; while
-that startup is still pending the worker card reads Starting and no notice shows. Queue rows serve `cancelledBy` for a cancelled run:
+A Resume or Retry that reports refused or uncertain worker startup shows a warning toast in place of
+the confirmation. Start confirms before worker startup finishes. While the worker card reads Starting,
+no worker warning row shows for that workflow.
+
+For unpaused, top-level queued runs, a warning row below the workspace names why all workers stopped
+and points to Sessions. A setup refusal shows its own reason instead. If there are no worker cards and
+served membership confirms no worker, the row points to Sessions only when a non-preview run waits.
+Each distinct warning title appears once as a status, separate from the command toast. It stays until
+the last workflow with that warning recovers or no affected run waits. Queue rows serve `cancelledBy` for a cancelled run:
 the Cancelled pill credits the operator only for their own cancel and otherwise shows Relay's reason
 (the profile logged out, a never-claimed run from a previous day was cancelled at startup, or a
 member's sign-in failed and no worker was left). Command-Q opens

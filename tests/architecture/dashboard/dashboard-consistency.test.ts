@@ -53,7 +53,7 @@ describe("dashboard consistency", () => {
     const [path] = DYNAMIC_TONE_FILES;
     const text = readRepoFile(path);
     assert.deepEqual([...text.matchAll(/<(?:Banner|Notice)\b[^>]*?\btone=\{([^}]*)\}/gu)].map(match => match[1]), ["warning.tone"]);
-    assert.match(text, /stoppedWorkerToasts\([^)]*\)\s*\.map\(warning => <Notice\b/u);
+    assert.match(text, /stoppedWorkerToasts\([^)]*\)\s*\.map\(warning => <Banner\b[^>]*\bform="row"/u);
     const toasts = readRepoFile("src/dashboard/app/commands/worker-startup-toast.ts");
     assert.match(toasts, /interface WorkerStartupToast \{\s*readonly tone: "warning";/u);
     assert.match(toasts, /function stoppedWorkerToasts\(.*\): WorkerStartupToast\[\]/u);

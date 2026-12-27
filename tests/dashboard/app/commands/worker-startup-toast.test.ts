@@ -90,6 +90,30 @@ describe("stopped worker toast", () => {
     assert.deepEqual(stoppedWorkerToasts(day("operator", queued.slice(0, 1)), label), [{ tone: "warning", name: "Person Lookup", title: "Person Lookup worker stopped by you, open Sessions" }]);
   });
 
+  it("keeps one setup warning until both workflows with the same refusal recover", () => {
+    const workflows = ["person-lookup", "work-study"];
+    const queueSurfaces = DashboardDayWireSchema.shape.queueSurfaces.parse(topLevel.slice(0, 2).map((row, index) =>
+      ({ ...row, workflowId: workflows[index] })));
+    const starting = FIXTURE_DAY_WIRE.workerCards.find(card => card.state === "starting");
+    assert.ok(starting);
+    const titles = (recovered: number, firstCrashed = false) => {
+      const workerCards = DashboardDayWireSchema.shape.workerCards.parse(workflows.map((workflowId, index) => {
+        const workerId = `${workflowId}-worker-1`;
+        const member = { workflowId, workerId, ordinal: 1, poolIndex: 1 };
+        const card = { ...starting, workflowId, workerId, member };
+        if (index < recovered) return card;
+        const failed = { ...card, state: "failed", endedAt: FIXTURE_NOW };
+        if (firstCrashed && index === 0) return { ...failed, stopReason: "crashed" };
+        return { ...failed, stopReason: "setup-refused", failureCode: "DUO_READY_CREDENTIAL_REQUIRED" };
+      }));
+      return stoppedWorkerToasts({ ...FIXTURE_DAY_WIRE, queueSurfaces, workerCards }, label).map(warning => warning.title);
+    };
+    assert.deepEqual(titles(0, true), ["Person Lookup worker crashed, open Sessions", "Duo isn't set up"]);
+    assert.deepEqual(titles(0), ["Duo isn't set up"]);
+    assert.deepEqual(titles(1), ["Duo isn't set up"]);
+    assert.deepEqual(titles(2), []);
+  });
+
   it("stays quiet while a worker can still take the run, or nothing waits", () => {
     assert.deepEqual(stoppedWorkerToasts(day(undefined), label), []);
     assert.deepEqual(stoppedWorkerToasts(day("crashed", []), label), []);
