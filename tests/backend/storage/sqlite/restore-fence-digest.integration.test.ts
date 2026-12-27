@@ -109,7 +109,13 @@ it.each(["peer", "cursor", "gap"])("refuses admission release after writer index
     let armed = false;
     const index = vi.spyOn(snapshot, "createRestoreFenceIndex").mockImplementation(() => {
       const actual = create();
-      return { ...actual, dispose() { actual.dispose(); if (armed) throw closure; } };
+      return {
+        ...actual,
+        dispose() {
+          actual.dispose();
+          if (armed) throw closure;
+        }
+      };
     });
     const save = (occurrence: number, sql?: string) => database.withAuthorityTransaction(repositories => {
       const call = begin.mock.calls.at(-1);
@@ -241,7 +247,14 @@ it("rejects substituted path summaries and retains failed writer index closure",
   const closure = new AuthoritySourceClosureUnprovedError([new Error("synthetic writer index close failure")]);
   const index = vi.spyOn(snapshot, "createRestoreFenceIndex").mockImplementation(() => {
     const actual = create();
-    return { ...actual, readPath: () => "[]", dispose() { actual.dispose(); throw closure; } };
+    return {
+      ...actual,
+      readPath: () => "[]",
+      dispose() {
+        actual.dispose();
+        throw closure;
+      }
+    };
   });
   try {
     const original = prepareFenceCommit(db, 0, 1);
@@ -250,7 +263,10 @@ it("rejects substituted path summaries and retains failed writer index closure",
     db.exec("DELETE FROM run_batches WHERE id='1'");
     assert.throws(() => capture.finish(2), /restore-fence-path-invalid/u);
     assert.throws(() => releaseFenceRows(db), error => error === closure && hasUnprovedSourceClosure(error));
-  } finally { index.mockRestore(); closeFenceWriter(db); }
+  } finally {
+    index.mockRestore();
+    closeFenceWriter(db);
+  }
 });
 
 it("keeps sealed evidence immutable through the path operations", () => {

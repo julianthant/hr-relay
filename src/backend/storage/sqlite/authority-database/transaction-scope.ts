@@ -115,7 +115,10 @@ function withSavepoint<Result>(
       database.exec(`RELEASE SAVEPOINT ${savepoint}`);
     } catch (rollback) {
       try { connection.failNativeClosure([error, rollback]); }
-      catch (failure) { state.retainedSavepointFailure = failure; throw failure; }
+      catch (failure) {
+        state.retainedSavepointFailure = failure;
+        throw failure;
+      }
     }
     state.savepointRollbacks += 1;
     state.dirty = dirtyBefore;
@@ -191,7 +194,10 @@ function finishWrite<Result>(connection: TransactionConnection, slow: SlowOperat
     state.retainedSavepointFailure = undefined;
     if (input.mode === "authority") {
       try { releaseFenceRows(database); }
-      catch (cleanup) { failures.push(cleanup); closureFailed = true; }
+      catch (cleanup) {
+        failures.push(cleanup);
+        closureFailed = true;
+      }
     }
     clearOperationProofSlots();
     state.depth = 0;
