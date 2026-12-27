@@ -15,6 +15,7 @@ let root: Root | undefined;
 afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
@@ -128,6 +129,53 @@ describe("classified log screenshot viewer", () => {
     await act(async () => image.dispatchEvent(new Event("load")));
     assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Could not load screenshot/u);
     assert.equal(document.querySelectorAll("img").length, 1);
+  });
+  it("returns focus to the opener or the selected remaining screenshot in the same group", async () => {
+    await mount();
+    const first = button("Enlarge screenshot captured at 09:32:38");
+    const second = button("Enlarge screenshot captured at 09:33:29");
+    const unrelated = document.createElement("button");
+    unrelated.className = "log-capture-open";
+    document.body.prepend(unrelated);
+    const close = async () => {
+      await click("Close");
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      assert.equal(document.querySelector('[role="dialog"]'), null);
+    };
+    vi.useFakeTimers();
+    await act(async () => second.click());
+    await click("Previous screenshot");
+    await close();
+    assert.equal(document.activeElement, second);
+    await act(async () => second.click());
+    await act(async () => root?.render(createElement(LogScreenshots, { screenshots: [captures[0]] })));
+    assert.equal(second.isConnected, false);
+    assert.equal(document.querySelector(".log-viewer-image")?.getAttribute("alt"), "First form");
+    await close();
+    assert.equal(document.activeElement, first);
+  });
+  it("returns to Run logs when the open group empties and respects focus moved outside", async () => {
+    const logs = document.createElement("div");
+    logs.setAttribute("role", "region");
+    logs.setAttribute("aria-label", "Run logs");
+    logs.tabIndex = 0;
+    const outside = document.createElement("button");
+    document.body.append(logs, outside);
+    root = createRoot(logs);
+    const render = (screenshots: readonly LogScreenshot[]) => act(async () => root?.render(createElement(LogScreenshots, { screenshots })));
+    vi.useFakeTimers();
+    await render(captures);
+    await click("Enlarge screenshot captured at 09:33:29");
+    await render([]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    assert.equal(document.querySelector('[role="dialog"]'), null);
+    assert.equal(document.activeElement, logs);
+    await render(captures);
+    await click("Enlarge screenshot captured at 09:32:38");
+    await click("Close");
+    outside.focus();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    assert.equal(document.activeElement, outside);
   });
   it("keeps the selected source through shrinking groups and drops a missing comparison", async () => {
     const third = { ...captures[0], src: "/third.svg", alt: "Third form" };
