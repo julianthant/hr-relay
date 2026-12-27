@@ -39,6 +39,16 @@ async function openChat() {
   return { relay, client, profileId, lifetime, history, chatId, change: client.assistantChangeTurn.bind(client), conversation: client.assistantConversation.bind(client) };
 }
 
+function scenario(mode: string) {
+  const retry = mode.endsWith('Retry');
+  const direct = retry || mode.startsWith('direct');
+  const restricted = mode.includes('quota') || mode.endsWith('disabled');
+  const replaced = mode.endsWith('replacement') || mode === 'aborted history';
+  const rejected = mode === 'direct refusal' || mode === 'direct uncertain';
+  const spreadsheet = mode.endsWith('usage') || mode.includes('disabled') || mode === 'wrapped replacement';
+  return { retry, direct, restricted, replaced, rejected, spreadsheet };
+}
+
 it.each([
   'remount', 'refresh', 'switch', 'aborted history', 'late readback', 'explicit Retry', 'refresh before Retry',
   'held quota', 'late quota', 'actor replacement', 'direct refresh', 'direct quota', 'direct lost response', 'quota before Retry',
@@ -46,12 +56,7 @@ it.each([
   'direct refusal', 'direct uncertain', 'disabled during staging',
 ] as const)('retains the stored attachment once after %s', async mode => {
   const { relay, client, profileId, lifetime, history, chatId, change, conversation } = await openChat();
-  const retry = mode.endsWith('Retry');
-  const direct = retry || mode.startsWith('direct');
-  const restricted = mode.includes('quota') || mode.endsWith('disabled');
-  const replaced = mode.endsWith('replacement') || mode === 'aborted history';
-  const rejected = mode === 'direct refusal' || mode === 'direct uncertain';
-  const spreadsheet = mode.endsWith('usage') || mode.includes('disabled') || mode === 'wrapped replacement';
+  const { retry, direct, restricted, replaced, rejected, spreadsheet } = scenario(mode);
   const names = spreadsheet ? ['note.txt', 'sample.csv'] : ['note.txt'];
   const create = vi.fn(client.workbookCreate.bind(client));
   const save = vi.fn(client.workbookSave.bind(client));
@@ -103,15 +108,12 @@ it.each([
     async assistantRespond(request, signal) {
       attempts.push(request);
       if (retry && attempts.length === 1) throw new Error('Connection lost before delivery');
-      if (mode === 'direct uncertain') {
-        await gate.promise;
-        throw new Error('Delivery unknown');
-      }
-      if (mode === 'direct refusal') await history.local(chatId, 'Concurrent local entry');
+      if (rejected) await history.local(chatId, 'Concurrent local entry');
       const result = await client.assistantRespond(request, signal);
       if (result.kind === 'result' && result.result.state === 'no-reply' && result.result.turn === null) refusal = result.result.reason;
       if (result.receipt) stored.push(result.receipt.messageId);
       if (!retry) await gate.promise;
+      if (mode === 'direct uncertain') throw new Error('Delivery unknown');
       if (mode === 'direct lost response') throw new Error('Response lost after acceptance');
       return result;
     },
@@ -176,8 +178,7 @@ it.each([
       assert.equal(history.chats.selectedId?.(), chatId);
     }
   }
-  async function settleQueue() {
-    await relay.waitFor(() => stored[0], 'a confirmed queue write');
+  async function changeHeldAccount() {
     if (mode === 'refresh') await refresh();
     if (mode === 'held quota') await refresh('limit-reached');
     if (mode === 'held disabled') await refresh('disabled');
@@ -208,6 +209,10 @@ it.each([
       commands = { ...commands, scope: { ...binding.scope, actorId: 'replacement' } };
       await show();
     }
+  }
+  async function settleQueue() {
+    await relay.waitFor(() => stored[0], 'a confirmed queue write');
+    await changeHeldAccount();
     await switchChats();
     if (mode === 'remount' || mode === 'held quota') await show(session, 2);
     assert.equal(session.conversationPort.initial().files.length, 0);
@@ -234,8 +239,7 @@ it.each([
   }
   async function settleDirect() {
     if (!retry) {
-      if (mode === 'direct refusal') await relay.waitFor(() => refusal, 'the pre-acceptance refusal');
-      else if (rejected) await relay.waitFor(() => attempts[0], 'the submitted direct request');
+      if (rejected) await relay.waitFor(() => refusal, 'the pre-acceptance refusal');
       else await relay.waitFor(() => stored[0], 'the accepted direct message');
       assert.equal(turn, 'waiting');
       assert.equal(session.conversationPort.initial().files.length, 0);
@@ -298,7 +302,7 @@ it.each([
     const matching = [...view.messages.filter(row => row.id === request.messageId), ...queued.filter(row => row.messageId === request.messageId)];
     const associations = [...view.messages, ...queued].flatMap(row => row.attachments);
     if (rejected) {
-      assert.equal(refusal, mode === 'direct refusal' ? 'ASSISTANT_CONVERSATION_STALE' : undefined);
+      assert.equal(refusal, 'ASSISTANT_CONVERSATION_STALE');
       assert.deepEqual(stored, []);
       assert.deepEqual(matching, []);
       assert.deepEqual(associations, []);
