@@ -11,7 +11,13 @@ import { createPersonPreferences } from '../../../../src/dashboard/state/person-
 import { NEUTRAL_PERSON_PREFERENCES } from '../../../../src/models/config/person-preferences.js';
 import { AssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
 import { ChatNotice, QueueCard } from '../../../../src/dashboard/surfaces/shell/assistant-thread.js';
-import type { AssistantTurnQueue } from '../../../../src/models/dashboard/assistant.js';
+import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
+import { assistantAccountPort } from '../../../support/fixtures/dashboard/assistant-story-fixtures.js';
+import { FIXTURE_CHATGPT_OCR_AVAILABLE } from '../../../support/fixtures/dashboard/fixture-chatgpt-account.js';
+import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
+import { ChatGptAccountContext, type ChatGptAccountSnapshot } from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
+import { ERROR_CATALOG } from '../../../../src/models/failures/error-catalog.js';
+import { ASSISTANT_DEFAULT_MODEL, ASSISTANT_DEFAULT_EFFORT, type AssistantTurnOperation, type AssistantTurnQueue } from '../../../../src/models/dashboard/assistant.js';
 import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings-storage-doctor-fixtures.js';
 
@@ -262,4 +268,99 @@ it.each(['open', 'parked'])('preserves the %s edit until a second save against t
   await act(async () => save.resolve());
   assert.equal(panel.box()?.value, 'Not sent yet');
   assert.equal(panel.box()?.readOnly, false);
+});
+
+it.each(['unchanged', 'edited back'])('holds an accepted edit that left the queue until identity recovers (%s)', async mode => {
+  const server = assistantHistoryServer();
+  const { repository, now, profileId } = server;
+  const gate = Promise.withResolvers<void>();
+  const lifetime = new AbortController();
+  const preference = { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT } as const;
+  const operations: AssistantTurnOperation[] = [];
+  const queries = {
+    ...client, ...server.client,
+    async assistantConversation(id: string) {
+      return { ...await server.client.assistantConversation(id), turnQueue: repository.queueView(id, now()) };
+    },
+    async assistantChangeTurn(operation: AssistantTurnOperation) {
+      operations.push(operation);
+      assert.ok(operation.operation === 'enqueue' || operation.operation === 'remove');
+      repository.changeQueue(operation, now(), preference);
+      if (operation.operation === 'enqueue') await gate.promise;
+      return { state: 'updated' as const };
+    },
+  };
+  try {
+    const history = await createAssistantHistory(queries, sessionStorage, profileId, lifetime.signal);
+    const chatId = history.chats.selectedId?.() ?? assert.fail();
+    const request = { conversationId: chatId, expectedRevision: history.revision(chatId), messageId: FIRST.messageId, message: FIRST.message, approvalMode: 'ask' as const };
+    repository.changeQueue({ operation: 'enqueue', request, expectedQueueRevision: 0 }, now(), preference);
+    await history.refresh(chatId);
+    const connected = FIXTURE_CHATGPT_OCR_AVAILABLE.account;
+    assert.ok(connected.state === 'connected');
+    let snapshot: ChatGptAccountSnapshot = connected;
+    const code = 'CHATGPT_USAGE_UNAVAILABLE', message = ERROR_CATALOG[code].text;
+    const port = { ...assistantAccountPort(connected), getSnapshot: () => snapshot,
+      getResource: () => snapshot.state === 'unavailable' ? { state: 'failed' as const, code, account: snapshot.account } : { state: 'loaded' as const, account: connected } };
+    const conversationPort = { initial: () => ({ id: chatId, title: 'New chat', files: [] }) };
+    const draft = createSessionDraft('Separate draft');
+    const sends = vi.spyOn(draft, 'runSend');
+    let controller!: ReturnType<typeof useAssistantController>;
+    function Harness() {
+      controller = useAssistantController(queries, profileId, { history, chatId, readModels: false });
+      return createElement(AssistantPanel, { served: controller, conversationPort, draft });
+    }
+    const host = document.body.appendChild(document.createElement('div'));
+    const mounted = createRoot(host);
+    root = mounted;
+    const show = () => act(async () => mounted.render(createElement(ChatGptAccountContext.Provider, { value: port }, createElement(TooltipProvider, null, createElement(Harness)))));
+    const press = (name: string) => act(async () => {
+      const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
+      assert.ok(button && !button.disabled);
+      button.click();
+    });
+    const edit = (text: string) => act(async () => {
+      const box = host.querySelector('textarea');
+      assert.ok(box);
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, text);
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await show();
+    await press('Edit');
+    await edit('Check totals');
+    await act(async () => { await controller.queue?.removeQueued(FIRST.messageId); });
+    assert.match(host.textContent ?? '', /Original already left the queue/u);
+    await press('Send message');
+    const sent = operations[1];
+    assert.ok(sent?.operation === 'enqueue');
+    snapshot = { state: 'unavailable', code, message, account: { state: 'unavailable', code, message } };
+    await show();
+    await act(async () => {
+      gate.resolve();
+      await sends.mock.results[0].value;
+    });
+    const button = host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
+    assert.ok(button?.form);
+    assert.equal(button.disabled, true);
+    await act(async () => { button.form?.requestSubmit(); });
+    assert.equal(sends.mock.calls.length, 1);
+    if (mode === 'edited back') {
+      await edit('Another prompt');
+      await edit('Check totals');
+      assert.equal(button.disabled, false);
+    }
+    snapshot = connected;
+    await show();
+    assert.equal(host.querySelector('textarea')?.value, mode === 'edited back' ? 'Check totals' : 'Separate draft');
+    assert.equal(draft.read().text, 'Separate draft');
+    assert.deepEqual(operations.map(operation => operation.operation), ['remove', 'enqueue']);
+    assert.deepEqual(repository.queueView(chatId, now())?.items, [{ messageId: sent.request.messageId, message: 'Check totals', attachments: [] }]);
+    assert.deepEqual(repository.conversation(chatId, now())?.messages, []);
+  } finally {
+    gate.resolve();
+    await act(async () => root?.unmount());
+    root = undefined;
+    lifetime.abort();
+    server.close();
+  }
 });
