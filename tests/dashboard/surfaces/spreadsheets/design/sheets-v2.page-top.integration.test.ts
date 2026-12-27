@@ -262,7 +262,12 @@ async function checkLockedImport(adding: boolean) {
   assert.equal(draftName()?.value, 'New hires');
   assert.ok(host.querySelector('header p')?.textContent?.includes('HR'));
   assert.ok(!host.querySelector('button[aria-label="Remove tag"]'));
-  assert.ok(host.querySelector('button[aria-label="Add a tag to New hires"]:disabled'));
+  const addTag = host.querySelector('button[aria-label="Add a tag to New hires"]:disabled');
+  assert.ok(addTag);
+  const reason = adding ? 'Tags are locked while the spreadsheet is being added' : 'Choose Add to library to check the save';
+  const explanation = addTag.closest('[role="group"]');
+  assert.equal(explanation?.getAttribute('aria-label'), reason);
+  assert.equal(explanation?.getAttribute('data-hover-label'), reason);
   const columns = host.querySelector('aside[aria-label="Columns"]');
   assert.ok(columns);
   assert.ok(!columns.querySelector('[data-mapping-field]'));
