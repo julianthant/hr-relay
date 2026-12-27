@@ -1,4 +1,4 @@
-import type { AssistantHistoryView } from '../../../models/dashboard/assistant.js';
+import { ASSISTANT_FAILURES, type AssistantHistoryView } from '../../../models/dashboard/assistant.js';
 import type { AssistantChanges } from '../../../models/dashboard/subscription.js';
 import { systemClock } from '../../../rules/time/clock.js';
 import type { HubChat, HubChatsPort } from '../shell/hub-shell-model.js';
@@ -36,22 +36,24 @@ async function saveSelection(store: HistoryStore, id: string) {
   const operation = target(store, id);
   const result = await write(store, { operation: 'select', ...operation });
   if (result.state !== 'saved' || result.conversationId !== id || result.revision !== operation.expectedRevision + 1) throw Error('HUB_CHAT_UNAVAILABLE');
+  return result.revision;
 }
 
-async function selectChat(store: HistoryStore, id: string, served?: ServedChanges, navigation?: AbortSignal) {
+async function selectChat(store: HistoryStore, id: string, served: ServedChanges | undefined, navigation: () => AbortSignal | undefined) {
   const title = store.titles.get(id);
   title?.holdSelection();
   try {
-    await saveSelection(store, id);
+    const revision = await saveSelection(store, id);
     const loaded = store.conversations.has(id);
     const changes = served?.();
     await refresh(store, id);
     store.signal.throwIfAborted();
-    if (navigation?.aborted) return;
+    if (navigation()?.aborted) return revision;
     if (!store.view.chats.some(chat => chat.id === id) || !store.conversations.has(id)) throw Error('HUB_CHAT_UNAVAILABLE');
     if (!loaded) store.fresh.set(id, { changes });
     store.view = { ...store.view, selectedId: id };
     changed(store);
+    return revision;
   } catch (error) {
     title?.revoke();
     throw error;
@@ -60,7 +62,46 @@ async function selectChat(store: HistoryStore, id: string, served?: ServedChange
   }
 }
 
+function chatSelections(store: HistoryStore, served?: ServedChanges) {
+  const pending = new Map<string, { navigation: AbortSignal | undefined; ready: Promise<number | undefined> }>();
+  let editing: { id: string; ready: Promise<number | undefined> } | undefined;
+  return {
+    async select(id: string, navigation?: AbortSignal) {
+      const current = pending.get(id);
+      if (current) {
+        current.navigation = navigation;
+        await current.ready;
+        return;
+      }
+      const ready = selectChat(store, id, served, () => pending.get(id)?.navigation);
+      pending.set(id, { navigation, ready });
+      try {
+        await ready;
+      } finally {
+        pending.delete(id);
+      }
+    },
+    beginEdit(id: string, rename: boolean) {
+      if (rename) store.titles.get(id)?.revoke();
+      const selection = pending.get(id);
+      editing = selection && { id, ready: selection.ready };
+    },
+    async editTarget(id: string) {
+      const selection = editing?.id === id ? editing : pending.get(id);
+      editing = undefined;
+      if (!selection) return target(store, id);
+      const revision = await selection.ready;
+      const listed = store.view.chats.find(chat => chat.id === id);
+      if (revision === undefined || listed?.revision !== revision || store.conversations.get(id)?.revision !== revision) {
+        throw Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
+      }
+      return { conversationId: id, expectedRevision: revision };
+    },
+  };
+}
+
 export function historyChats(store: HistoryStore, served?: ServedChanges): HubChatsPort {
+  const { select, beginEdit, editTarget } = chatSelections(store, served);
   const selectedId = () => store.view.selectedId ?? store.view.chats[0]?.id;
   return {
     source: 'local',
@@ -74,24 +115,24 @@ export function historyChats(store: HistoryStore, served?: ServedChanges): HubCh
     },
     version: () => store.view,
     selectedId,
-    select: (id, navigation) => selectChat(store, id, served, navigation),
+    select, beginEdit,
     async create() {
       const id = await createChat(store, served);
       const created = store.view.chats.find(chat => chat.id === id);
       if (created === undefined) throw Error('HUB_CHAT_UNAVAILABLE');
       return chatOf(created, systemClock.nowMs());
     },
-    manualTitle: id => store.titles.get(id)?.revoke(),
     async rename(id, name, revision) {
       store.titles.get(id)?.revoke();
       const title = name.trim();
       if (!title || title.length > 200) throw Error('HUB_CHAT_TITLE_INVALID');
-      await write(store, { operation: 'rename', conversationId: id, expectedRevision: revision ?? target(store, id).expectedRevision, title });
+      const expectedRevision = revision ?? (await editTarget(id)).expectedRevision;
+      await write(store, { operation: 'rename', conversationId: id, expectedRevision, title });
       await refresh(store, id);
     },
     async remove(id) {
       store.titles.get(id)?.revoke();
-      await write(store, { operation: 'clear', ...target(store, id) });
+      await write(store, { operation: 'clear', ...await editTarget(id) });
       await reload(store);
     },
   };

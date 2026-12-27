@@ -97,7 +97,7 @@ export function useChatEditing(model: ChatModel) {
     const chat = model.chats.find(chat => chat.id === id);
     if (!chat) throw new Error("HUB_CHAT_UNAVAILABLE");
     model.cancelSelection();
-    if (kind === "rename") model.manualTitle(id);
+    model.beginEdit(id, kind === "rename");
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setTitle(chat.title);
     setEditing([kind, id]);
