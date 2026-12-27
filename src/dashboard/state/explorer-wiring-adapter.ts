@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { WorkflowExplorerWire } from "../../models/dashboard/explorer.js";
 import type { ExplorerReviewSpec } from "../../models/dashboard/explorer-review-spec.js";
 import { createErrorCatalogFailure, type ErrorCatalogFailure } from "../../models/failures/error-catalog.js";
@@ -148,32 +148,35 @@ export function useExplorerWiring(client: Pick<ExplorerQueries, "workflowExplore
   const result = useSyncExternalStore(resource.subscribe, resource.snapshot, resource.snapshot);
   const [requestedRefresh, setRequestedRefresh] = useState<RetainedRead<WorkflowExplorerWire>>();
   const selected = workflowId !== undefined;
-  const owner = useRef<{ mounted: ReturnType<typeof mountExplorer>; retry: () => void } | undefined>(undefined);
+  const selection = useMemo(() => ({ resource, workflowId, version }), [resource, workflowId, version]);
+  const owner = useRef<{ mounted: ReturnType<typeof mountExplorer>; selection?: typeof selection } | undefined>(undefined);
   if (requestedRefresh !== undefined && requestedRefresh !== result) setRequestedRefresh(undefined);
-  const retry = useCallback(function retry() {
-    if (!selected || owner.current?.retry !== retry) return;
-    const before = resource.snapshot();
+  const retry = useCallback(() => {
+    if (owner.current?.selection !== selection) return;
+    const before = selection.resource.snapshot();
     const pending = owner.current.mounted.retry();
-    const after = resource.snapshot();
+    const after = selection.resource.snapshot();
     if (after !== before && after.state === "loading") setRequestedRefresh(after);
     return pending;
-  }, [resource, selected]);
+  }, [selection]);
   useEffect(() => {
     if (!selected || client === undefined) return;
     const mounted = mountExplorer(resource, (signal, refresh) =>
       resource.read(requestSignal => client.workflowExplorer(requestSignal, { descriptorHash, refresh }),
         "DASHBOARD_READ_FAILED", undefined, signal).catch(() => resource.snapshot()));
-    owner.current = { mounted, retry };
+    owner.current = { mounted };
     return () => {
       owner.current = undefined;
       mounted.dispose();
     };
-  }, [client, descriptorHash, resource, retry, selected]);
+  }, [client, descriptorHash, resource, selected]);
   const held = result.value?.workflows.find(candidate => candidate.id === workflowId);
   const mismatched = held !== undefined && version !== undefined && held.version !== version;
   useEffect(() => {
-    if (mismatched && owner.current) return refreshMismatch(owner.current.mounted, resource, retry);
-  }, [mismatched, resource, retry, version, workflowId]);
+    if (!owner.current) return;
+    owner.current.selection = selection;
+    if (mismatched) return refreshMismatch(owner.current.mounted, resource, retry);
+  }, [mismatched, resource, retry, selection]);
   const state = ((): ExplorerWiringState => {
     if (workflowId === undefined) return { state: "idle" };
     if (client === undefined) return { state: "unavailable", title: "Relay is not connected" };
