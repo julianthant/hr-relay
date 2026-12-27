@@ -324,7 +324,7 @@ describe("I-9 saved checks", () => {
     let descriptor = currentPolicy ? i9CheckStartModule.descriptor : original, person = savedPerson;
     const f = await world.fixture({ singlePdf: true, descriptor: () => descriptor, personDescriptor: () => person,
       failOnce: retry, missAt: freshMiss ? 2 : storedMiss ? 1 : undefined });
-    return { f, invalid, retry, freshMiss, currentPolicy, useCurrent() {
+    return { f, invalid, retry, freshMiss, currentPolicy, useCurrent: () => {
       descriptor = i9CheckStartModule.descriptor;
       person = i9CheckModule.descriptor;
       expect(descriptorRuntimeNodes(descriptor).find(node => node.id === "check-people")).toMatchObject({
@@ -430,13 +430,14 @@ describe("I-9 saved checks", () => {
     }
     if (retry) await retryMember();
     else if (state !== "done") await f.canonical.freshExecutor().execute(f.run, signal);
-    if (state === "saved miss") {
+    function assertSavedMiss() {
       expect(before?.result.value).toMatchObject({ identity: { status: "not-found" }, row: { action: "Shred" } });
       const result = I9CheckStartResultSchema.parse(database.authority.runResults.get(runId)?.result.value);
       const expected = f.searches[0] === "Avery" ? ["", "Keep"] : ["Keep", ""];
       expect(result.tracker.rows.map(row => row.action)).toEqual(expected);
       expect(f.library.read(result.workbook.libraryId).workbook.sheets[0].rows.slice(1).map(row => row.cells[6].value)).toEqual(expected);
     }
+    if (state === "saved miss") assertSavedMiss();
     if (retained) expect(database.authority.runResults.get(retained.envelope.runId)).toEqual(before);
     open();
     const receipt = database.authority.runResults.get(runId)?.dependencies.find(entry => entry.nodeId === "check-people");
@@ -446,7 +447,6 @@ describe("I-9 saved checks", () => {
     expect(f.publishCalls).toHaveLength(1);
     expect(f.projections).toHaveLength(1);
   });
-
   it.each([true, false])("shows an employee ID mismatch in child Logs and the workbook with missing roster %s", async missingRoster => {
     const f = await world.fixture({ singlePdf: true, wrongEmployee: true, missingRoster });
     using logs = readFixtureTimeline(f);
