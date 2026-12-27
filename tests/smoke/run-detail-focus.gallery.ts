@@ -15,14 +15,22 @@ for (const viewport of DESKTOP_VIEWPORTS) {
   test(`Jump to latest survives tabbing through a selected transaction at ${viewport.width}`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await showRun(page, "found/selected");
-    await page.getByRole("radio", { name: "Select transaction T009000001" }).check();
+    const selected = page.getByRole("radio", { name: "Select transaction T009000001" });
+    await selected.check();
+    await expect(selected).toBeFocused();
+    const logs = page.getByRole("region", { name: "Run logs", exact: true });
     const latest = page.getByRole("button", { name: "Jump to latest" });
     await expect(latest).toBeVisible();
     const original = await latest.elementHandle();
     for (let i = 0; i < 30 && !await original.evaluate(node => node === document.activeElement); i++) {
-      await page.keyboard.press("Tab");
+      expect(await logs.evaluate(node => node.contains(document.activeElement))).toBe(true);
+      await page.keyboard.press("Shift+Tab");
     }
     await expect(latest).toBeFocused();
+    expect(await original.evaluate(node => node === document.activeElement)).toBe(true);
+    await page.keyboard.press("Tab");
+    await expect(logs).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
     expect(await original.evaluate(node => node === document.activeElement)).toBe(true);
     await page.keyboard.press("Enter");
     await expect(page.getByRole("region", { name: "Run logs", exact: true })).toBeFocused();
@@ -35,11 +43,22 @@ for (const viewport of DESKTOP_VIEWPORTS) {
       await showRun(page, `member/${story}`);
       const first = page.getByRole("button", { name: "Enlarge screenshot captured at 09:00:01" });
       const original = await first.elementHandle();
-      await page.getByRole("region", { name: "Run logs", exact: true }).press("Tab");
+      const logs = page.getByRole("region", { name: "Run logs", exact: true });
+      const sections = logs.locator("section");
+      expect(await sections.count()).toBeLessThan(30);
+      await logs.press("Tab");
       await expect(first).toBeFocused();
       expect(await original.evaluate(node => node === document.activeElement)).toBe(true);
+      expect(await sections.count()).toBeLessThan(30);
+      const second = page.getByRole("button", { name: "Enlarge screenshot captured at 09:02:01" });
+      const adjacent = await second.elementHandle();
       await page.keyboard.press("Tab");
-      await expect(page.getByRole("button", { name: "Enlarge screenshot captured at 09:02:01" })).toBeFocused();
+      await expect(second).toBeFocused();
+      expect(await adjacent.evaluate(node => node === document.activeElement)).toBe(true);
+      expect(await sections.count()).toBeLessThan(30);
+      await page.keyboard.press("Shift+Tab");
+      expect(await original.evaluate(node => node === document.activeElement)).toBe(true);
+      expect(await sections.count()).toBeLessThan(30);
     });
   }
 
