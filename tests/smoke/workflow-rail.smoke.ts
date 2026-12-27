@@ -37,9 +37,18 @@ async function checkTooltipClearance(action: Locator) {
   const tip = await tooltip.boundingBox();
   const plus = await action.boundingBox();
   if (!tip || !plus) throw new Error("Missing workflow tooltip or Start run target");
-  const horizontal = Math.max(tip.x - plus.x - plus.width, plus.x - tip.x - tip.width);
-  const vertical = Math.max(tip.y - plus.y - plus.height, plus.y - tip.y - tip.height);
-  expect(Math.max(horizontal, vertical), "The full workflow name clears Start run").toBeGreaterThan(0);
+  const row = await action.locator("..").boundingBox();
+  if (!row) throw new Error("Missing workflow row");
+  expect(Math.round(tip.x - row.x - row.width), "The full name sits outside the row").toBe(8);
+  expect(tip.x).toBeGreaterThan(plus.x + plus.width);
+  expect(tip.y).toBeLessThan(plus.y + plus.height);
+  expect(tip.y + tip.height).toBeGreaterThan(plus.y);
+  const workflows = action.page().getByRole("navigation", { name: "Workflows" });
+  for (const name of ["Person Lookup", "OnBase Document Lookup"]) {
+    const neighbor = await workflows.getByRole("button", { name, exact: true }).boundingBox();
+    if (!neighbor) throw new Error(`Missing adjacent workflow ${name}`);
+    expect(tip.x, `The full name clears ${name}`).toBeGreaterThan(neighbor.x + neighbor.width);
+  }
 }
 
 async function checkHover(label: Locator, action: Locator) {
