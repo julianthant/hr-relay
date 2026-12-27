@@ -13,6 +13,7 @@ type ReadPorts = Readonly<{
 type ChatReadPorts = ReadPorts & Readonly<{
   chatId: string;
   snapshot: () => AssistantState;
+  recovering?: () => boolean;
   subscribe: (listener: () => void) => () => void;
 }>;
 
@@ -37,15 +38,17 @@ export const directReply = ({ turn }: AssistantState) => turn.state === 'waiting
 const replyWaits = ({ turnQueue }: AssistantState) => turnQueue !== undefined && (turnQueue.activeId !== null || turnQueue.items.length > 0);
 const isHidden = () => document.visibilityState === 'hidden';
 
-function createRunFollow(snapshot: ChatReadPorts['snapshot']) {
+function createRunFollow({ snapshot, recovering }: ChatReadPorts) {
   let missingRuns = '';
   let missingReads = 0;
   const isNew = (runIds: string) => runIds !== '' && runIds !== missingRuns;
   return {
-    follows: () => {
+    follows: (open: boolean) => {
       const state = snapshot();
       const runIds = missingRunIds(state);
-      return directReply(state) || replyWaits(state) || isNew(runIds) || runIds !== '' && missingReads < MISSING_RUN_READS;
+      if (directReply(state)) return open;
+      if (state.turn.state === 'unknown' && recovering?.()) return open;
+      return replyWaits(state) || isNew(runIds) || runIds !== '' && missingReads < MISSING_RUN_READS;
     },
     newRuns: () => isNew(missingRunIds(snapshot())),
     countRead: () => {
@@ -58,10 +61,10 @@ function createRunFollow(snapshot: ChatReadPorts['snapshot']) {
 
 type Memory = { version: string | undefined; behind: boolean; result: 'failed' | 'deferred' | undefined };
 
-type Follow = Readonly<{ follows: () => boolean; newRuns: () => boolean; countRead: () => void }>;
+type Follow = Readonly<{ follows: (open: boolean) => boolean; newRuns: () => boolean; countRead: () => void }>;
 const noFollow: Follow = { follows: () => false, newRuns: () => false, countRead: () => {} };
 
-function createReader({ read, timer }: ReadPorts, memory: Memory, { follows, newRuns, countRead }: Follow) {
+function createReader({ read, timer }: ReadPorts, memory: Memory, { follows, newRuns, countRead }: Follow, open: boolean) {
   const closed = new AbortController();
   let handle: ReturnType<typeof setTimeout> | undefined;
   let reading: 'required' | 'refresh' | undefined;
@@ -71,7 +74,7 @@ function createReader({ read, timer }: ReadPorts, memory: Memory, { follows, new
     handle = undefined;
   }
   function follow(): void {
-    if (closed.signal.aborted || reading !== undefined || isHidden() || !memory.behind && !follows()) rest();
+    if (closed.signal.aborted || reading !== undefined || isHidden() || !memory.behind && !follows(open)) rest();
     else if (newRuns()) readNow();
     else handle ??= timer(readNow);
   }
@@ -118,7 +121,7 @@ function createServedReads(ports: ServedReads) {
   return (open: boolean, rows: RowStore | undefined): () => void => {
     const fresh = ports.takeFresh?.();
     if (fresh !== undefined) memory.version = version(fresh.changes);
-    const { follow, readNow, refresh, close } = createReader(ports, memory, runs);
+    const { follow, readNow, refresh, close } = createReader(ports, memory, runs, open);
     const rowsChanged = () => {
       const next = version(rows?.assistantChanges());
       if (next === undefined || next === memory.version) return;
@@ -127,13 +130,13 @@ function createServedReads(ports: ServedReads) {
       readNow();
     };
     const visibilityChanged = () => {
-      if (!isHidden() && (open || memory.behind || runs.follows())) refresh();
+      if (!isHidden() && (open || memory.behind || runs.follows(open))) refresh();
       else follow();
     };
     const stops = [ports.subscribe?.(follow), rows?.subscribe(rowsChanged)];
     document.addEventListener('visibilitychange', visibilityChanged);
     rowsChanged();
-    if (memory.behind || runs.follows() || open && (fresh === undefined || memory.result === 'failed')) readNow();
+    if (memory.behind || runs.follows(open) || open && (fresh === undefined || memory.result === 'failed')) readNow();
     return () => {
       close();
       document.removeEventListener('visibilitychange', visibilityChanged);
@@ -142,8 +145,8 @@ function createServedReads(ports: ServedReads) {
   };
 }
 
-export function createChatReads({ chatId, snapshot, ...ports }: ChatReadPorts) {
-  return createServedReads({ ...ports, runs: createRunFollow(snapshot), version: changes => chatVersion(changes, chatId) });
+export function createChatReads(ports: ChatReadPorts) {
+  return createServedReads({ ...ports, runs: createRunFollow(ports), version: changes => chatVersion(changes, ports.chatId) });
 }
 
 export function createListReads(ports: ReadPorts) {

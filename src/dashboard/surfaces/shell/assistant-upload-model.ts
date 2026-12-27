@@ -43,13 +43,14 @@ async function readBytes(source: File): Promise<ArrayBuffer> {
   }
 }
 
-async function uploadFile(source: File, served: Served): Promise<string> {
+async function uploadFile(source: File, served: Served, isCurrent: () => boolean): Promise<string | undefined> {
   const held = uploads.get(source);
   if (held !== undefined) return held;
   const { name } = source;
   const type = attachmentType(name);
   if (type === undefined) throw new Error(ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_UNSUPPORTED);
   const read = await readBytes(source);
+  if (!isCurrent()) return undefined;
   const result = await served.stageAttachment({ name, mediaType: type.mediaType, bytes: new Uint8Array(read) }).catch((cause: unknown) => {
     throw new Error('Could not attach the file. Try again.', { cause });
   });
@@ -58,11 +59,13 @@ async function uploadFile(source: File, served: Served): Promise<string> {
   return result.attachment.id;
 }
 
-export async function uploadFiles(files: readonly AssistantFile[], served: Served): Promise<AssistantUpload> {
+export async function uploadFiles(files: readonly AssistantFile[], served: Served, isCurrent: () => boolean): Promise<AssistantUpload | undefined> {
   const staged: string[] = [], sent: AssistantFile[] = [];
   for (const file of files) {
+    if (!isCurrent()) return undefined;
     if (file.stage?.state === 'ready') {
-      const id = await uploadFile(file.stage.source, served).catch((cause: unknown) => { throw new FileNotSent(file.id, cause); });
+      const id = await uploadFile(file.stage.source, served, isCurrent).catch((cause: unknown) => { throw new FileNotSent(file.id, cause); });
+      if (id === undefined) return undefined;
       staged.push(id);
     }
     sent.push({ ...file, preview: undefined });
@@ -71,7 +74,7 @@ export async function uploadFiles(files: readonly AssistantFile[], served: Serve
 }
 
 export type SendPress = Readonly<{ revision: number | undefined; atPress: ReturnType<AssistantSendQueue['unresolved']> }>;
-type SendTracking = SendPress & Readonly<{ checked: CheckedQueue; onReceived: () => void }>;
+type SendTracking = SendPress & Readonly<{ checked: CheckedQueue; isCurrent: () => boolean; onReceived: () => void }>;
 type EnqueueOutcome = { readonly state: 'queued' | 'received' } | { readonly state: 'expired'; readonly cause: Error };
 export async function enqueueUpload(queue: AssistantSendQueue, value: ComposerValue, upload: AssistantUpload, tracking: SendTracking): Promise<EnqueueOutcome> {
   const spreadsheets = value.files.filter(file => file.workbook !== undefined).map(file => file.id);
@@ -83,7 +86,7 @@ export async function enqueueUpload(queue: AssistantSendQueue, value: ComposerVa
     if (code === undefined) throw error;
     if (RELEASING_REFUSALS.has(code)) releaseUploads(value.files);
     if (refusal?.code === 'ASSISTANT_ATTACHMENT_UNAVAILABLE') return { state: 'expired', cause: refusal };
-    if (code === 'ASSISTANT_EARLIER_MESSAGE_RECEIVED') return { state: tracking.atPress?.receivedKey === undefined ? 'queued' : 'received' };
+    if (code === 'ASSISTANT_EARLIER_MESSAGE_RECEIVED') return { state: 'received' };
     throw error;
   }
   releaseUploads(value.files);

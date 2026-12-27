@@ -130,8 +130,9 @@ async function readServed(store: HistoryStore): Promise<void> {
   if (previous !== store.needsYou) changed(store);
 }
 
-export async function refresh(store: HistoryStore, id: string): Promise<void> {
+export async function refresh(store: HistoryStore, id: string, scope: 'chat' | 'all' = 'all'): Promise<void> {
   store.signal.throwIfAborted();
+  if (scope === 'chat') return readChat(store, id);
   await Promise.all([readChat(store, id), inTurn(store, () => readServed(store))]);
 }
 

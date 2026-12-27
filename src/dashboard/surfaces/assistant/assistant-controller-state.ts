@@ -12,7 +12,8 @@ import { progressMessages } from './assistant-transcript-model.js';
 import type { useToasts } from "../../ds/primitives/toast-model.js";
 
 export type Binding = Readonly<{
-  authority: unknown; subjectRef?: string; view?: AssistantView; runLabel?: string;
+  authority: unknown; session?: object; subjectRef?: string; view?: AssistantView; runLabel?: string;
+  deferred?: Set<() => void>;
   commands?: Pick<DashboardCommandBinding, 'executor' | 'scope' | 'feedback'>;
   toast?: ReturnType<typeof useToasts>["toast"];
   preferenceChanged?: (view: AssistantModelPreferenceView, saved: boolean) => void;
@@ -24,9 +25,12 @@ export interface AssistantControllerHistory {
   read(): AssistantState | undefined;
   retain(state: AssistantState): void;
   revision(): number;
-  receipt(receipt: AssistantReceipt): void;
+  receipt(receipt: AssistantReceipt, refreshNow?: boolean): void;
+  available?(): boolean;
   local(text: string): Promise<void>;
   refresh(): Promise<void>;
+  sending?(messageId: string): boolean;
+  observedOutcome?(messageId: string): AssistantMessage | undefined;
   outcome(messageId: string): Promise<AssistantMessage | undefined>;
   observe?(view: AssistantM1ConversationWire): boolean;
   unsaved(): void;
@@ -34,10 +38,12 @@ export interface AssistantControllerHistory {
 
 export function historyFor(history: AssistantHistory, chatId: string): AssistantControllerHistory {
   return {
-    conversationId: chatId, read: () => history.read(chatId), retain: state => history.retain(chatId, state),
+    conversationId: chatId, available: () => history.has(chatId), read: () => history.read(chatId), retain: state => history.retain(chatId, state),
     revision: () => history.revision(chatId), receipt: history.receipt, local: text => history.local(chatId, text),
+    sending: messageId => history.sending(chatId, messageId),
+    observedOutcome: messageId => history.observedOutcome(chatId, messageId),
     outcome: messageId => history.outcome(chatId, messageId), refresh: () => history.refresh(chatId),
-    observe: history.observe, unsaved: history.unsaved,
+    observe: view => history.has(chatId) && history.observe(view), unsaved: history.unsaved,
   };
 }
 
@@ -46,7 +52,9 @@ export type Outstanding = Readonly<{ requestId: number; messageId: string; abort
 export interface ControllerContext {
   readonly client: AssistantQueries; readonly history?: AssistantControllerHistory; readonly listeners: Set<() => void>;
   state: AssistantState; binding: Binding; commands: Binding['commands']; screen?: AssistantScreen; subjectRef?: string; origin: AssistantOrigin;
-  outstanding?: Outstanding; retired: boolean; conversationId: string;
+  failed?: Pick<Outstanding, 'messageId' | 'onReceived'>;
+  refusal?: AssistantMessage;
+  recovery?: Outstanding; outstanding?: Outstanding; retired: boolean; conversationId: string;
 }
 
 const emptyState = (): AssistantState => ({ draft: '', messages: [], sequence: 0, turn: { state: 'idle' } });
@@ -113,6 +121,8 @@ export function subscribe(ctx: ControllerContext, listener: () => void): () => v
 export function retire(ctx: ControllerContext): void {
   if (ctx.retired) return;
   abortTurn(ctx);
+  ctx.failed = undefined;
+  ctx.recovery = undefined;
   ctx.retired = true;
   ctx.listeners.clear();
 }
@@ -135,10 +145,10 @@ function applyProgress(ctx: ControllerContext, view: AssistantM1ConversationWire
   publish(ctx, { ...ctx.state, messages: progressMessages(messages, messages, chain, origin), sessions });
 }
 
-export async function refreshProgress(ctx: ControllerContext, signal: AbortSignal, current: () => boolean): Promise<boolean> {
+export async function refreshProgress(ctx: ControllerContext, signal: AbortSignal, current: (view: AssistantM1ConversationWire) => boolean): Promise<boolean> {
   if (ctx.client.assistantConversation === undefined) return false;
   const view = await ctx.client.assistantConversation(ctx.conversationId, signal);
-  if (!signal.aborted && current()) applyProgress(ctx, view);
+  if (!signal.aborted && view.id === ctx.conversationId && current(view)) applyProgress(ctx, view);
   return true;
 }
 
@@ -153,6 +163,13 @@ function sameBinding(next: Binding, binding: Binding): boolean {
     && next.preferenceChanged === binding.preferenceChanged && next.onNavigation === binding.onNavigation;
 }
 
+function reboundState(ctx: ControllerContext): AssistantState {
+  const { refusal, state } = ctx;
+  if (!refusal || ctx.binding.deferred) return assistantReducer(state, { type: 'cancel' });
+  ctx.refusal = undefined;
+  return ctx.history?.available?.() === false ? state : { ...state, messages: [...state.messages, refusal] };
+}
+
 export function bindController(ctx: ControllerContext, next: Binding): void {
   if (ctx.retired) return;
   ctx.commands = next.commands;
@@ -160,7 +177,16 @@ export function bindController(ctx: ControllerContext, next: Binding): void {
   ctx.subjectRef = next.subjectRef;
   ctx.origin = originFor(next.view, next.subjectRef, next.runLabel);
   if (sameBinding(next, ctx.binding)) return;
+  const sameSession = next.session !== undefined && next.session === ctx.binding.session;
+  const { turn } = ctx.state;
+  const waitingForReply = turn.state === 'waiting' && ctx.outstanding !== undefined && ctx.outstanding === ctx.recovery;
   ctx.binding = next;
+  if (!sameSession) {
+    ctx.recovery = undefined;
+    ctx.refusal = undefined;
+  }
+  if (sameSession && (turn.state === 'failed' || waitingForReply)) return;
+  ctx.failed = undefined;
   abortTurn(ctx);
-  publish(ctx, assistantReducer(ctx.state, { type: 'cancel' }));
+  publish(ctx, reboundState(ctx));
 }

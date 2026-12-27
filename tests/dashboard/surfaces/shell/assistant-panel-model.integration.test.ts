@@ -249,7 +249,6 @@ describe('assistant attachments', () => {
   });
 });
 
-
 async function closeDelivery(server: ReturnType<typeof assistantHistoryServer>) {
   await act(async () => root?.unmount());
   root = undefined;
@@ -258,10 +257,8 @@ async function closeDelivery(server: ReturnType<typeof assistantHistoryServer>) 
 
 async function mountUnknownDelivery(screen = false) {
   const server = assistantHistoryServer();
-  const sent: AssistantTurnOperation[] = [];
-  const uploaded: string[] = [];
-  const reads: { failing: boolean; held?: Promise<void> } = { failing: false };
-  const sends = { lost: false };
+  const sent: AssistantTurnOperation[] = [], uploaded: string[] = [];
+  const reads: { failing: boolean; held?: Promise<void> } = { failing: false }, sends = { lost: false };
   const client = resultClient({
     ...server.client,
     async assistantStageAttachment(conversationId: string, { name, bytes }: Readonly<{ name: string; bytes: Uint8Array }>): Promise<AssistantStageResult> {
@@ -512,27 +509,37 @@ it('retries an absent message with its uploaded file and edited text after readb
   }
 });
 
-it('sends a replacement file with edited text after the earlier message arrived', async () => {
+it.each(['replacement PDF', 'different spreadsheet', 'edited prompt with same spreadsheet'])('retains accepted files once after unknown delivery with %s', async scenario => {
   const { server, sent, uploaded, reads, id } = await mountUnknownDelivery();
   try {
-    const gone = attachedPdf('gone.pdf');
-    await act(async () => composer.setFiles([gone.attached]));
+    const pdf = scenario === 'replacement PDF', edited = scenario === 'edited prompt with same spreadsheet';
+    const book = { ...file, stage: { state: 'spreadsheet' as const } }, other = { ...book, id: 'other-book' };
+    const first = pdf ? [attachedPdf('gone.pdf').attached] : edited ? [other, book] : [book];
+    const next = pdf ? attachedPdf('new.pdf').attached : edited ? book : other;
+    const text = pdf ? 'File this' : edited ? 'Check totals' : 'yes';
+    await act(async () => composer.setFiles(first));
     reads.failing = true;
     await act(async () => { await composer.send(); });
-    expect(model.error).toBe(ASSISTANT_UNKNOWN_NOTICE);
+    expect([model.error, model.conversation.files]).toEqual([ASSISTANT_UNKNOWN_NOTICE, []]);
+    expect(composer.text).toBe('yes');
+    expect(sent).toHaveLength(1);
     reads.failing = false;
-    await act(async () => composer.setFiles([attachedPdf('new.pdf').attached]));
-    await act(async () => composer.setText('File this'));
+    await act(async () => composer.setFiles([next]));
+    await act(async () => composer.setText(text));
     await act(async () => { await composer.send(); });
-    expect(model.error).toBeNull();
-    expect(uploaded).toHaveLength(2);
-    assert.ok(sent[1]?.operation === 'enqueue');
-    expect(sent[1].request).toMatchObject({ message: 'File this', attachments: [uploaded[1]] });
+    expect([model.error, composer.text, composer.files]).toEqual([null, '', []]);
+    expect(model.conversation.files.map(entry => entry.id)).toEqual(edited ? [other.id, book.id] : [first[0].id, next.id]);
+    if (pdf) expect(model.conversation.files.map(entry => entry.name)).toEqual(['gone.pdf', 'new.pdf']);
+    expect(uploaded).toHaveLength(pdf ? 2 : 0);
+    expect(sent).toHaveLength(2);
+    assert.ok(sent[0]?.operation === 'enqueue' && sent[1]?.operation === 'enqueue');
+    expect(sent[0].request.attachments).toEqual(pdf ? [uploaded[0]] : undefined);
+    expect(sent[1].request.attachments).toEqual(pdf ? [uploaded[1]] : undefined);
+    expect(sent[1].request.message).toBe(text);
     expect(sent[1].request).not.toHaveProperty('attachmentsLeftOut');
-    expect(server.repository.queueView(id, server.now())?.items).toHaveLength(2);
-  } finally {
-    await closeDelivery(server);
-  }
+    const items = server.repository.queueView(id, server.now())?.items;
+    expect(items?.map(item => [item.messageId, item.message])).toEqual([[sent[0].request.messageId, 'yes'], [sent[1].request.messageId, text]]);
+  } finally { await closeDelivery(server); }
 });
 
 it('keeps a missing file with or without text until the operator removes it', async () => {

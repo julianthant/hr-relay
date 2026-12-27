@@ -32,10 +32,10 @@ function historyNoticeView({ canCompose }: Served, notice: string | undefined): 
   return { ...noticeWords(notice), live: 'status' };
 }
 
-function replyNotice({ state: { turn, messages, draft }, accountAvailable, onAction }: Served): ChatNoticeView | undefined {
+function replyNotice({ state: { turn, messages, draft }, canCompose, retryBlocked, onAction }: Served): ChatNoticeView | undefined {
   const last = messages.at(-1);
   if (turn.state === 'failed') return { title: 'Reply unavailable', live: 'alert',
-    action: accountAvailable && draft === turn.prompt ? { label: 'Retry', onClick: () => onAction({ type: 'retry' }) } : undefined };
+    action: canCompose && !retryBlocked && draft === turn.prompt ? { label: 'Retry', onClick: () => onAction({ type: 'retry' }) } : undefined };
   if (last?.role === 'assistant' && last.code !== undefined && last.code !== 'ASSISTANT_CANCELLED') return { ...noticeWords(last.text), reply: true, live: 'alert' };
   return turn.state === 'cancelled' ? { ...noticeWords('Reply cancelled. Your request is kept.'), live: 'status' } : undefined;
 }

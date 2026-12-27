@@ -1,0 +1,91 @@
+import { vi } from 'vitest';
+import type { createHubAssistantSession } from '../../../../src/dashboard/surfaces/shell/hub-assistant-model.js';
+import assert from 'node:assert/strict';
+import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
+import type { createRunJourneyWorld } from './run-journey-world.js';
+
+export async function openChat(world: ReturnType<typeof createRunJourneyWorld>) {
+  const relay = await world.open(), { client } = relay;
+  await client.readProfileSession();
+  assert.ok(client.assistantModelPreference && client.assistantHistory && client.assistantConversation && client.assistantHistoryWrite && client.assistantChangeTurn);
+  const { profileId } = await client.assistantModelPreference(), lifetime = new AbortController();
+  const reads = {
+    assistantHistory: client.assistantHistory.bind(client),
+    assistantConversation: client.assistantConversation.bind(client),
+    assistantHistoryWrite: client.assistantHistoryWrite.bind(client),
+  };
+  const history = await createAssistantHistory(reads, sessionStorage, profileId, lifetime.signal);
+  const chatId = history.chats.selectedId?.();
+  assert.ok(chatId);
+  return { reads, relay, client, profileId, lifetime, history, chatId, change: client.assistantChangeTurn.bind(client), conversation: client.assistantConversation.bind(client) };
+}
+
+function textScenario(mode: string) {
+  const files = ['pushed unidentified removed', 'pushed unidentified partial', 'pushed unidentified added'];
+  return mode.startsWith('text usage') || mode.includes('initial owner missing') || mode.endsWith('text') || mode.startsWith('pushed unidentified') && !files.includes(mode);
+}
+function transport(mode: string) {
+  const retry = mode.endsWith('Retry'), direct = retry || mode.startsWith('direct');
+  const restricted = mode.includes('quota') || mode.endsWith('disabled'), replaced = mode.endsWith('replacement') || mode.endsWith('aborted history');
+  const rejected = mode === 'direct refusal' || mode === 'direct uncertain';
+  const spreadsheet = mode.startsWith('late verified') || mode.includes('unidentified') || mode.endsWith('usage') || mode.includes('disabled') || mode === 'wrapped replacement';
+  return { retry, direct, restricted, replaced, rejected, spreadsheet };
+}
+
+export function scenario(mode: string) {
+  const flags = transport(mode), withWorkbook = flags.spreadsheet;
+  const initialMissing = mode.includes('initial owner missing'), pushedFinal = mode.startsWith('pushed unidentified'), editedBack = mode === 'pushed unidentified edited' || mode === 'late unidentified edited text';
+  const textOnly = textScenario(mode), spreadsheet = !textOnly && withWorkbook, crossed = mode === 'crossed usage', unidentified = mode.includes('unidentified');
+  const answer = mode.endsWith('answer text'), prompt = answer ? 'include them anyway' : 'Read this note';
+  const switching = mode === 'switch' || mode.startsWith('direct switch'), cancelled = switching || mode.startsWith('direct cancel');
+  const names = textOnly ? [] : spreadsheet ? ['note.txt', 'sample.csv'] : ['note.txt'];
+  const initialKey = ['key replacement', 'mode replacement', 'direct mode replacement'].includes(mode) ? { mode: 'api-key' as const, apiKeyAvailable: true } : undefined;
+  return { ...flags, initialMissing, pushedFinal, editedBack, textOnly, spreadsheet, crossed, unidentified, answer, prompt, switching, cancelled, names, initialKey };
+}
+
+export function historyGates(mode: string, { reads, conversation }: Awaited<ReturnType<typeof openChat>>, stored: string[], pushed: () => boolean) {
+  const releaseRead = Promise.withResolvers<void>(), heldView = Promise.withResolvers<Awaited<ReturnType<typeof conversation>>>();
+
+  const early = mode === 'direct cancel before storage', repeated = mode === 'direct repeated refresh lost response';
+  const readFailed = Promise.withResolvers<void>(), listFailed = Promise.withResolvers<void>();
+  let held = false;
+  function gateHistory() {
+    if (!mode.startsWith('direct')) return;
+    const list = reads.assistantHistory;
+    reads.assistantHistory = async signal => {
+      if (mode !== 'direct failed list lost response' || !stored.length) return list(signal);
+      listFailed.resolve();
+      throw new Error('List unavailable');
+    };
+    reads.assistantConversation = async (id, signal) => {
+      if (held || pushed() || early && !stored.length) {
+        readFailed.resolve();
+        throw new Error('History unavailable');
+      }
+      if (mode === 'direct failed list lost response' && stored.length) await listFailed.promise;
+      const view = await conversation(id, signal);
+      if (repeated && stored.length) {
+        held = true;
+        heldView.resolve(view);
+        await releaseRead.promise;
+      }
+      return view;
+    };
+  }
+  gateHistory();
+  return { releaseRead, heldView, early, repeated, readFailed, listFailed };
+}
+
+export function countSubscriptions(session: ReturnType<typeof createHubAssistantSession>) {
+  let subscriptions = 0;
+  const subscribe = session.conversationPort.subscribe;
+  if (subscribe !== undefined) vi.spyOn(session.conversationPort, 'subscribe').mockImplementation(listener => {
+    subscriptions++;
+    const stop = subscribe(listener);
+    return () => {
+      subscriptions--;
+      stop();
+    };
+  });
+  return () => subscriptions;
+}

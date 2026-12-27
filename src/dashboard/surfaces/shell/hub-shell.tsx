@@ -108,7 +108,7 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
               history={{ loading: history.pending, notice: history.notice || model.error, onRetry: history.retry, modelPreference: history.preference }}
               controls={{ title: current.title, shown: !hidden && !list, onOpenSettings, onOpenTarget,
                 onReturnToRun: returnToRunOf(runAside), onClose: closePanel, onChats: () => { setList(true); }, onNewChat: newChat,
-                onRename: historyPending ? undefined : () => edit("rename", current.id), onAutomaticTitle: title => { if (writable) currentSession.autoTitle(title); } }} /></Suspense></PanelBoundary>}
+                onRename: historyPending ? undefined : () => edit("rename", current.id), onAutomaticTitle: writable ? currentSession.autoTitle : undefined }} /></Suspense></PanelBoundary>}
         </div>
       </section>
     <span role="status" className="sr-only">{announcement}</span>

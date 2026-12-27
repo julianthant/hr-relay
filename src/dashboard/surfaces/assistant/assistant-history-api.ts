@@ -49,12 +49,15 @@ function saveDraft(store: HistoryStore, id: string, draft: string, composer: str
 }
 
 function replyIdOf(rows: AssistantM1ConversationWire['messages'], turn: AssistantM1ConversationWire['messages'][number]): string | undefined {
-  if (turn.delivery === 'answered') return rows.find(row => row.ordinal > turn.ordinal && (row.kind === 'answer' || row.kind === 'proposal'))?.id;
-  return `${turn.id}-${turn.delivery === 'refused' ? 'refused' : turn.delivery === 'delivery-unknown' ? 'unknown' : 'sending'}`;
+  if (turn.delivery === 'answered') return rows.find(row => row.ordinal > turn.ordinal && (row.kind === 'answer' || row.kind === 'proposal')
+    && row.payload.recording.kind === 'reply' && row.payload.recording.acceptedMessageId === turn.id)?.id;
+  if (turn.delivery === 'refused') return `${turn.id}-refused`;
+  if (turn.delivery === 'delivery-unknown') return `${turn.id}-unknown`;
+  return undefined;
 }
 
-async function outcome(store: HistoryStore, id: string, messageId: string): Promise<AssistantMessage | undefined> {
-  await refresh(store, id);
+function observedOutcome(store: HistoryStore, id: string, messageId: string): AssistantMessage | undefined {
+  store.signal.throwIfAborted();
   const conversation = store.conversations.get(id);
   const turn = conversation?.messages.find(row => row.id === messageId && row.kind === 'turn');
   if (conversation === undefined || turn === undefined) return undefined;
@@ -62,11 +65,18 @@ async function outcome(store: HistoryStore, id: string, messageId: string): Prom
   return restoredState(conversation)?.messages.find(message => message.id === reply);
 }
 
-function receipt(store: HistoryStore, { conversationId, revision }: AssistantReceipt): void {
+async function outcome(store: HistoryStore, id: string, messageId: string): Promise<AssistantMessage | undefined> {
+  const known = observedOutcome(store, id, messageId);
+  if (known) return known;
+  await refresh(store, id, 'chat');
+  return observedOutcome(store, id, messageId);
+}
+
+function receipt(store: HistoryStore, { conversationId, revision }: AssistantReceipt, refreshNow = true): void {
   const { conversations } = store;
   const conversation = conversations.get(conversationId);
   if (conversation !== undefined && revision > conversation.revision) conversations.set(conversationId, { ...conversation, revision });
-  void refresh(store, conversationId).catch(() => { flagUnavailable(store); });
+  if (refreshNow) void refresh(store, conversationId).catch(() => { flagUnavailable(store); });
 }
 
 async function local(store: HistoryStore, id: string, text: string): Promise<void> {
@@ -86,7 +96,7 @@ export function historyApi(store: HistoryStore) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    has: (id: string) => conversations.has(id),
+    has: (id: string) => !store.signal.aborted && conversations.has(id),
     onWatch: store.watch.onWatch,
     takeFresh: (id: string = LIST_READ) => {
       const read = store.fresh.get(id);
@@ -110,7 +120,9 @@ export function historyApi(store: HistoryStore) {
     revision: (id: string) => requireRevision(store, id),
     observe: (conversation: AssistantM1ConversationWire) => observe(store, conversation),
     refresh: (id: string) => refresh(store, id),
-    receipt: (served: AssistantReceipt) => receipt(store, served),
+    receipt: (served: AssistantReceipt, refreshNow?: boolean) => receipt(store, served, refreshNow),
+    sending: (id: string, messageId: string) => conversations.get(id)?.messages.some(row => row.kind === 'turn' && row.id === messageId && row.delivery === 'sending') === true,
+    observedOutcome: (id: string, messageId: string) => observedOutcome(store, id, messageId),
     outcome: (id: string, messageId: string) => outcome(store, id, messageId),
     local: (id: string, text: string) => local(store, id, text),
     retain: (id: string, state: AssistantState) => saveDraft(store, id, state.draft, conversations.get(id)?.composer ?? ''),

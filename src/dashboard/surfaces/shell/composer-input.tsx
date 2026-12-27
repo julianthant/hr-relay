@@ -47,7 +47,7 @@ export function CapturedRows() {
 
 type ComposerDraftControls = { port?: ComposerDraftPort; initialText?: string; initialApproval?: AssistantApprovalMode; onEdit?: (value: string) => void };
 type ComposerModelControls = { choice?: AssistantModelChoice; loading?: boolean; preference?: AssistantModelPreferenceView['preference']; accountNoticeShown?: boolean };
-type ComposerSubmitControls = { onStop?: () => void; sending?: boolean; sendDisabled?: boolean; unsentFile?: UnsentFile | undefined };
+type ComposerSubmitControls = { onStop?: () => void; sending?: boolean; sendDisabled?: boolean; filesBlocked?: boolean; unsentFile?: UnsentFile | undefined };
 const NO_DRAFT: ComposerDraftControls = {};
 const NO_MODEL: ComposerModelControls = {};
 const NO_SUBMISSION: ComposerSubmitControls = {};
@@ -91,17 +91,18 @@ function SendButton({ label = 'Send message', stop = false, empty, disabled, onS
 }
 
 type QueuedEditorProps = {
-  edit: QueueEdit; disabled: boolean; children: ReactNode;
+  edit: QueueEdit; disabled: boolean; sendDisabled: boolean; children: ReactNode;
   onEdit: (text: string) => void; onSend: ComposerSend; onCancel: () => void;
 };
 const leftQueue = (files: readonly string[]) => files.length === 0
   ? 'Original already left the queue.'
   : `Original already left the queue. ${files.join(', ')} ${files.length === 1 ? 'is' : 'are'} not attached.`;
 
-export function QueuedMessageEditor({ edit: { item, queued, initialText, conflict }, disabled, onEdit, onSend, onCancel, children }: QueuedEditorProps) {
-  const composer = useComposer({ onSend, initialText });
+export function QueuedMessageEditor({ edit: { item, queued, draft, conflict }, disabled, sendDisabled, onEdit, onSend, onCancel, children }: QueuedEditorProps) {
+  const composer = useComposer({ onSend, draft });
   const empty = !composer.text.trim();
-  const send = () => { if (!disabled && !empty) void composer.send(); };
+  const blocked = disabled || composer.blocked || !queued && sendDisabled;
+  const send = () => { if (!blocked && !empty) void composer.send(); };
   return <div className="hub-composer-wrap" onKeyDown={event => {
     if (disabled || event.key !== 'Escape') return;
     event.preventDefault();
@@ -117,7 +118,7 @@ export function QueuedMessageEditor({ edit: { item, queued, initialText, conflic
       </>}
       controls={<>
         <InputGroupButton size="sm" className="ml-auto" disabled={disabled} onClick={onCancel}>Cancel</InputGroupButton>
-        <SendButton label={queued ? 'Save message' : undefined} empty={empty} disabled={disabled} />
+        <SendButton label={queued ? 'Save message' : undefined} empty={empty} disabled={blocked} />
       </>} />
   </div>;
 }
@@ -147,8 +148,8 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, child
   const [picked, setPicked] = usePickedModel(modelPreference);
   const attachments = useAttachments(composer, onAttachFile ?? readAssistantAttachment), { attaching, attach, dropFailed } = attachments;
   const empty = !text.trim(), stop = onStop !== undefined && empty;
-  const missing = composer.files.some(file => file.missing);
-  const blocked = disabled || submission.sending || sendDisabled || attaching || picked !== undefined || missing;
+  const filesBlocked = composer.files.some(file => submission.filesBlocked || file.missing);
+  const blocked = disabled || composer.blocked || submission.sending || sendDisabled || attaching || picked !== undefined || filesBlocked;
   const send = () => {
     if (blocked || empty) return;
     void composer.send(dropFailed);

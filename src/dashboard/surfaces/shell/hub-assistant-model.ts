@@ -11,22 +11,28 @@ type HubAssistantSessionOptions = Readonly<{ onTitle?: (title: string) => void; 
 
 export function createHubAssistantSession(id: string, adapter: ReturnType<typeof useSpreadsheetWiringAdapter>['adapter'], { onTitle, initialTitle, retainedDraft }: HubAssistantSessionOptions = {}) {
   let conversation: AssistantConversation = { id, title: initialTitle ?? 'New chat', files: [] };
+  const listeners = new Set<() => void>();
   let renamedTitle: string | undefined;
   const registry = spreadsheetChatRegistrationPort(adapter);
   const references = new Map<string, SpreadsheetFileReference>();
   return {
     draft: createSessionDraft(retainedDraft?.read() ?? '', retainedDraft?.retain),
     autoTitle(title: string) {
-      if (conversation.title !== 'New chat') return;
+      if (renamedTitle !== undefined || conversation.title !== 'New chat') return;
       renamedTitle = title.trim(); conversation = { ...conversation, title: renamedTitle }; onTitle?.(conversation.title);
     },
     rename(title: string) { renamedTitle = title.trim(); conversation = { ...conversation, title: renamedTitle }; },
     conversationPort: {
       initial: () => conversation,
+      subscribe(listener: () => void) {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
       retain(next: AssistantConversation) {
         if (renamedTitle !== undefined) next = { ...next, title: renamedTitle };
         const changed = conversation.title !== next.title; conversation = next;
         if (changed) onTitle?.(next.title);
+        for (const listener of listeners) listener();
       },
     } satisfies AssistantConversationPort,
     async attach(file: File): Promise<AssistantFile> {
