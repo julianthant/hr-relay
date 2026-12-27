@@ -20,11 +20,11 @@ export function aggregateMemberRetryAvailable(repositories: AuthorityRepositorie
   const filing = filingRetry(repositories, run, resolve);
   if (filing !== undefined) return filing;
   if (run.lifecycle.outcome !== "failed") return false;
-  const parent = repositories.runs.get(run.envelope.parent.runId), descriptor = resolve(run.envelope.workflow);
+  const parent = repositories.runs.get(run.envelope.parent.runId);
+  const descriptor = resolve(run.envelope.workflow);
   const owner = parent === undefined ? undefined : resolve(parent.envelope.workflow);
   if (parent === undefined || owner === undefined || descriptor === undefined
-    || !matchesParent(parent, owner) || descriptor.contractFingerprint !== run.envelope.contractFingerprint
-    || descriptor.version !== run.envelope.descriptorVersion
+    || !matchesParent(parent, owner) || !matchesContract(run, descriptor)
     || repositories.runtimeConfig.get()?.configFingerprint !== run.envelope.configFingerprint) return false;
   return delegatedRetry({ repositories, reader, run, parent, descriptor, owner });
 }
@@ -43,11 +43,15 @@ function filingRetry(repositories: AuthorityRepositories, run: RunRecord, resolv
   return undefined;
 }
 
+function matchesContract(run: RunRecord, descriptor: AnyWorkflowDescriptor) {
+  return descriptor.contractFingerprint === run.envelope.contractFingerprint && descriptor.version === run.envelope.descriptorVersion;
+}
+
 function matchesParent(parent: RunRecord, owner: AnyWorkflowDescriptor) {
   return !(parent.cancelRequested === true
     || parent.lifecycle.state === "parked-write" || parent.lifecycle.state === "parked-gate"
     || parent.lifecycle.state === "terminal" && !["done", "failed"].includes(parent.lifecycle.outcome)
-    || owner.contractFingerprint !== parent.envelope.contractFingerprint || owner.version !== parent.envelope.descriptorVersion);
+    || !matchesContract(parent, owner));
 }
 
 function delegatedRetry({ repositories, reader, run, parent, descriptor, owner }: {
