@@ -29,11 +29,11 @@ export function composerEnterAction(shortcut: PersonPreferences['sendShortcut'],
   return modified ? 'send' : 'native';
 }
 
-function afterReceipt(draft: ComposerDraft, sent: readonly AssistantFile[], clear: boolean, dropFailed?: DropFailed): ComposerDraft {
+function afterReceipt(draft: ComposerDraft, files: readonly AssistantFile[], clear: boolean, dropFailed?: DropFailed): ComposerDraft {
   const pending = dropFailed ? dropFailed(draft.pending ?? []) : draft.pending;
   return {
     text: clear ? '' : draft.text,
-    files: draft.files.filter(file => !sent.some(original => original.id === file.id)),
+    files,
     ...(pending?.length && { pending }),
   };
 }
@@ -56,22 +56,20 @@ export function createSessionDraft(text: string, save?: (text: string, settled: 
   let prompt = { held: false };
   let sending = false;
   const listeners = new Set<() => void>();
-  function retain(next: ComposerDraft, settled = false) {
+  function retain(next: ComposerDraft, settled = false, release = false) {
     const changed = draft.text !== next.text;
     if (changed || draft.files.length !== next.files.length || draft.files.some((file, i) => file.id !== next.files[i]?.id)) {
       if (!settled) revision++;
-    } else if (draft.pending === next.pending && draft.files.every((file, i) => file.missing === next.files[i]?.missing)) return;
+    } else if (!release && draft.pending === next.pending && draft.files.every((file, i) => file.missing === next.files[i]?.missing)) return;
     draft = next;
-    if (changed) {
-      prompt = { held: false };
-      save?.(next.text, settled);
-    }
+    if (changed || release) prompt = { held: false };
+    if (changed) save?.(next.text, settled);
     for (const listener of listeners) listener();
   }
   return {
     read: () => draft,
     blocked: () => prompt.held,
-    retain,
+    retain: (next: ComposerDraft, settled = false) => retain(next, settled),
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
@@ -90,8 +88,10 @@ export function createSessionDraft(text: string, save?: (text: string, settled: 
         draft = { ...draft };
         for (const listener of listeners) listener();
       }, () => {
-        const removed = submitted === prompt && submitted.held && draft.files.length === 0;
-        retain(afterReceipt(draft, sent, revision === version || removed, dropFailed), true);
+        const release = submitted === prompt && submitted.held;
+        const remaining = draft.files.filter(file => !sent.some(original => original.id === file.id));
+        const clear = revision === version || release && remaining.length === 0;
+        retain(afterReceipt(draft, remaining, clear, dropFailed), true, release);
       });
     },
   };
@@ -137,7 +137,8 @@ type ComposerInput = {
 export function useComposer({ onSend, draft, initialText = '', initialApproval = 'ask', fullAccessAllowed = false }: ComposerInput) {
   const [local] = useState(() => draft ?? createSessionDraft(initialText));
   const store = draft ?? local;
-  const { text, files, pending = [] } = useSyncExternalStore(store.subscribe, store.read, store.read);
+  const snapshot = useSyncExternalStore(store.subscribe, store.read, store.read);
+  const { text, files, pending = [] } = snapshot;
   const setText = (next: string) => store.retain({ ...store.read(), text: next });
   const setFiles = (next: readonly AssistantFile[] | ((files: readonly AssistantFile[]) => readonly AssistantFile[])) => {
     const current = store.read();
@@ -152,7 +153,7 @@ export function useComposer({ onSend, draft, initialText = '', initialApproval =
   const fileInput = useRef<HTMLInputElement>(null);
   const popup = useComposerPopup(menu);
   async function send(dropFailed?: DropFailed) {
-    if (!text.trim() || store.blocked()) return;
+    if (snapshot !== store.read() || !text.trim() || store.blocked()) return;
     const received = store.receipt(dropFailed);
     const result = await store.runSend(() => {
       const worksheet = worksheetCapture.read()?.scope;
