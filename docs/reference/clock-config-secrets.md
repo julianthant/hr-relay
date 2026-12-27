@@ -1680,9 +1680,14 @@ source files, stopped-store witness, startup receipt step and final manifest ide
 the note. Discovery, retention and retirement replay all exclude attempts that still have a note.
 The Windows session scheduler rechecks file identities and companion absence even when it reuses
 a previous hash check. If a copy changes or gains a companion, the scheduler stops that check
-without retiring an older backup. Shutdown retention rechecks every remaining backup before
-renaming a manifest for retirement.
+without retiring an older backup. This applies to the state file under any permitted name and to
+both logs. Missing or unclaimed session members, directories and hard links stop retention.
+Windows removes each file through a handle matched to its recorded identity. Shutdown retention
+rechecks every remaining backup before renaming a manifest for retirement. Before each removal,
+including the retirement marker, replay checks the keepers and checks for companions at every
+retiring database path, even when a previous attempt already removed the database.
 
+If Windows moves a database but Relay cannot verify its destination, Relay keeps the attempt note.
 After a crash, startup moves a matching unfinished manifest back to its temporary name without
 replacing any file. It confirms the identity there before removing the note. If the move fails,
 the note stays and the backup still does not count. Startup retries the recorded people.

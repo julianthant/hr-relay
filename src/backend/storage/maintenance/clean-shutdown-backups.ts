@@ -101,14 +101,21 @@ async function retirementMembers(backupPath: string, manifest: AuthorityBackupMa
   return members;
 }
 
-function assertRetirementCopies(keepers: readonly CheckedShutdownBackup[], backupPath?: string) {
+function assertWindowsMembers(backupPath: string, members: CheckedShutdownBackup["files"]) {
+  assertFilesUnchanged(members);
+  for (const path of [backupPath, ...backupLogPaths(backupPath)]) {
+    assertWindowsBackupSelfContained(path);
+    if (!members.some(member => member.path === path) && fileStatus(path, true) !== undefined) throw new Error("shutdown-backup-retirement-changed");
+  }
+}
+
+function assertRetirementCopies(keepers: readonly CheckedShutdownBackup[], backupPath?: string, members: CheckedShutdownBackup["files"] = []) {
   if (process.platform !== "win32") return;
   for (const keeper of keepers) {
     requireCompletedBackup(keeper.manifestPath);
-    assertFilesUnchanged(keeper.files);
-    for (const file of keeper.files.slice(1)) assertWindowsBackupSelfContained(file.path);
+    assertWindowsMembers(keeper.backupPath, keeper.files);
   }
-  if (backupPath !== undefined) assertWindowsBackupSelfContained(backupPath);
+  if (backupPath !== undefined) assertWindowsMembers(backupPath, members);
 }
 
 function retirementManifest(admission: RuntimeAdmission, path: string, current: CheckedShutdownBackup[]) {
@@ -134,11 +141,11 @@ export async function resumeShutdownBackupRetirement(input: RuntimeAdmission, _c
     const members = await retirementMembers(backupPath, manifest, known);
     verifyWindowsBackup();
     assertFilesUnchanged(members);
-    for (const member of members) {
+    for (const [index, member] of members.entries()) {
       checkRetirementFile(path, file, current);
       assertFilesUnchanged([member]);
       admission.upgrade.assertAuthorityBackupWrite(directory);
-      assertRetirementCopies(current, backupPath);
+      assertRetirementCopies(current, backupPath, members.slice(index));
       removeBackupEntry(member.path, member);
       fsyncPath(directory);
     }
