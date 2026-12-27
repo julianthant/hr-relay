@@ -306,14 +306,16 @@ it.each(["sign-in", "cancellation", "uncertain closure", "unmount", "replace", "
   }
 });
 
-it.each(["visible", "hidden during read", "parked before read", "restored", "hidden again"] as const)("keeps the due startup retry through uncertain closure when %s", async phase => {
+it.each(["visible", "hidden during read", "parked before read", "restored", "hidden again", "closure repeats"] as const)("keeps the due startup retry through uncertain closure when %s", async phase => {
   vi.useFakeTimers();
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   const pending = Promise.withResolvers<Response>();
   const closure = { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" } as const;
-  const terminal = { state: "signed-out" };
-  const restored = phase === "restored" || phase === "hidden again";
+  const fast = phase === "closure repeats";
+  const terminal = fast ? { state: "active", profileId: duoDraft("pending").profileId, epoch: 2, duoState: "ready" } : { state: "signed-out" };
+  let available = !fast;
+  const restored = fast || phase === "restored" || phase === "hidden again";
   const recovery = Promise.withResolvers<Response>();
   let reads = 0;
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => {
@@ -321,7 +323,7 @@ it.each(["visible", "hidden during read", "parked before read", "restored", "hid
     if (reads === 1) throw new Error("startup unavailable");
     if (reads === 2 && phase !== "parked before read") return pending.promise;
     if (reads === 3 && restored) return recovery.promise;
-    return Response.json(terminal);
+    return Response.json(available ? terminal : closure);
   } });
   const root = createRoot(document.createElement("div"));
   let session!: ReturnType<typeof usePublicProfileSession>;
@@ -362,9 +364,18 @@ it.each(["visible", "hidden during read", "parked before read", "restored", "hid
       await act(async () => { pending.resolve(Response.json(closure)); });
       if (restored) {
         assert.deepEqual(session.state, closure);
-        await advance(100);
         assert.equal(reads, 3);
-        await act(async () => { recovery.resolve(Response.json(terminal)); });
+        await advance(fast ? 50 : 100);
+        assert.equal(reads, 3);
+        await act(async () => { recovery.resolve(Response.json(fast ? closure : terminal)); });
+        if (fast) {
+          await advance(25);
+          available = true;
+          await advance(24);
+          assert.deepEqual(session.state, closure);
+          assert.equal(reads, 3);
+          await advance(1);
+        }
       }
       if (phase === "visible") {
         assert.deepEqual(session.state, closure);
@@ -374,13 +385,13 @@ it.each(["visible", "hidden during read", "parked before read", "restored", "hid
         assert.equal(reads, 2);
         await advance(1);
       }
-      assert.equal(reads, 3);
+      assert.equal(reads, fast ? 4 : 3);
     }
     assert.deepEqual(session.state, terminal);
     visibility.mockReturnValue("visible");
     document.dispatchEvent(new Event("visibilitychange"));
     await advance(2000);
-    assert.equal(reads, phase === "parked before read" ? 2 : 3);
+    assert.equal(reads, phase === "parked before read" ? 2 : fast ? 4 : 3);
   } finally {
     await act(async () => root.unmount());
     visibility.mockRestore();
