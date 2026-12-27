@@ -21,7 +21,9 @@ import { createPersonPreferences } from "../../../../src/dashboard/state/person-
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
-const withAsk = (shell: ReturnType<typeof createElement>, priorityNotifications = 0) => createElement(TooltipProvider, null, createElement(ToastProvider, null, shell, createElement(AssistantLauncher, { priorityNotifications })));
+const withAsk = (shell: ReturnType<typeof createElement>, priorityNotifications = 0) =>
+  createElement(TooltipProvider, null,
+    createElement(ToastProvider, null, shell, createElement(AssistantLauncher, { priorityNotifications })));
 
 it("keeps the served assistant closed until requested and preserves its close and reopen controls", async () => {
   const { app } = createFixtureBff();
@@ -339,7 +341,11 @@ it("clears the launcher on panel removal and never settles a previous workspace'
     await show(null, 2);
     assert.equal(mark(), "needs-you");
     assert.equal(host.querySelector("[data-assistant-launcher]")?.getAttribute("aria-label"), "Assistant, 2 needs you");
-  } finally { await act(async () => root.unmount()); vi.useRealTimers(); vi.unstubAllGlobals(); }
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
 });
 
 it("shows launcher activity during a turn and briefly after settlement", () => {
@@ -376,5 +382,8 @@ it("ignores an old panel's cleanup and timeout after a replacement starts waitin
     assert.equal(assistantActivity.get(), "thinking");
     vi.advanceTimersByTime(2400);
     assert.equal(assistantActivity.get(), "thinking");
-  } finally { close(); vi.useRealTimers(); }
+  } finally {
+    close();
+    vi.useRealTimers();
+  }
 });

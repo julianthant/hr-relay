@@ -103,7 +103,8 @@ it.each(["normal", "refused"] as const)("reports each %s Add once to the current
   let add: () => void;
   function Harness() {
     const { commands, addable } = useSessions({ catalog, harness: sessionsSampleHarness });
-    const workflow = addable[0]; assert(workflow);
+    const workflow = addable[0];
+    assert(workflow);
     add = () => commands.add(workflow.id, 1);
     return null;
   }

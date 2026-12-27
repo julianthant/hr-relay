@@ -16,7 +16,10 @@ function setup() {
   const pending: Pending[] = [];
   const client = { fetchAuthenticatedResource: vi.fn((url: string, signal: AbortSignal) => new Promise<{ url: string; release: () => void }>((resolve, reject) => pending.push({ url, signal, resolve, reject }))) } as unknown as DashboardClient;
   let latest: AuthenticatedImage | undefined;
-  function Probe({ source, attempt }: { source: string; attempt: number }) { latest = useAuthenticatedImage(source, attempt); return null; }
+  function Probe({ source, attempt }: { source: string; attempt: number }) {
+    latest = useAuthenticatedImage(source, attempt);
+    return null;
+  }
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
