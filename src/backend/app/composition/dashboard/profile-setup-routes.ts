@@ -103,8 +103,8 @@ export function eraseHandler(ctx: ProfileContext) {
     try {
       refuseDeletion(() => assertMaintenanceCustodyAvailable("account-deletion"));
       refuseDeletion(() => machine.machine.assertProfileAccountDeletionArchiveClear(active.profileId, active.epoch));
-      await closeReenrolment(ctx, active);
       refuseDeletion(assertAccountDeletionSupported);
+      await closeReenrolment(ctx, active);
       await drainForDeletion(active, assistant => {
         if (sessions.selection !== active) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
         deletionOwner.attempt = refuseDeletion(() => machine.machine.prepareProfileAccountDeletion(active.profileId, active.epoch, assistant));
