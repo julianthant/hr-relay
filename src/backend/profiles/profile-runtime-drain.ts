@@ -101,7 +101,7 @@ type DrainDependencies = Readonly<{
 }>;
 type Boundary = Parameters<ProfileRuntimeLogout["drainForLogout"]>[1];
 type DrainProof = Extract<NonNullable<Owned["logoutDrain"]>, { state: "ready" }>;
-type DrainIdentity = Pick<DrainProof, "epoch" | "commandId">;
+type DrainIdentity = Pick<DrainProof, "epoch" | "commandId"> & { clearedRevision?: number | undefined };
 
 class DrainBusyRefusal extends ProfileSessionRefusedError {
   constructor(busyCounts: ProfileBusyCounts | undefined, unreadableWriteRunId?: string) {
@@ -110,7 +110,7 @@ class DrainBusyRefusal extends ProfileSessionRefusedError {
 }
 
 function markBusy(entry: Owned, identity: DrainIdentity, disconnected: boolean): void {
-  entry.logoutDrain = { state: "busy", epoch: identity.epoch, commandId: identity.commandId, disconnected };
+  entry.logoutDrain = { state: "busy", epoch: identity.epoch, commandId: identity.commandId, disconnected, clearedRevision: identity.clearedRevision };
   entry.state = "open";
 }
 
@@ -147,14 +147,16 @@ async function disconnectDrained(machine: RuntimeAdmission, entry: Owned, profil
   const { identity, boundary } = input;
   let proof: DrainProof | undefined;
   let settle: ((assistant: AssistantDisconnect) => void) | undefined;
-  const { remoteRevocation } = await entry.context!.account.signOut(async () => {
+  const { remoteRevocation } = await entry.context!.account.signOut(async record => {
+    if (record?.clearedSignIn) identity.clearedRevision = record.revision;
+    else if (identity.clearedRevision !== record?.revision) identity.clearedRevision = undefined;
     const captured = captureDrain(machine, entry, profileId, identity);
     if (boundary !== undefined) await boundary.close();
     return (revocation, signedIn) => {
       assertDrainIdentity(machine, entry, profileId, identity);
       checkDrainCustody(entry, profileId, captured, false);
       entry.context!.database.logout.capturePendingLogoutSource();
-      settle = boundary?.commit(revocation === "not-needed" && signedIn ? "local" : revocation);
+      settle = boundary?.commit(revocation === "not-needed" && (signedIn || identity.clearedRevision !== undefined) ? "local" : revocation);
       proof = captured;
     };
   });
@@ -202,6 +204,7 @@ function startDrain(state: DrainDependencies, entry: Owned, profileId: string, i
   entry.state = "closing";
   let admissionHeld = retry !== undefined;
   const commandId = retry?.commandId ?? randomUUID();
+  const identity = { epoch, commandId, clearedRevision: retry?.clearedRevision };
   const completion = (async () => {
     if (retry !== undefined) await Promise.resolve();
     if (retry === undefined) {
@@ -213,7 +216,6 @@ function startDrain(state: DrainDependencies, entry: Owned, profileId: string, i
       if (!(lifetime instanceof RuntimeLifetimeLock)) throw new Error("profile-logout-controller-required");
       await lifetime.awaitOwnedChildrenClosed();
     }
-    const identity = { epoch, commandId };
     if (retry?.disconnected) {
       entry.logoutDrain = captureDrain(machine, entry, profileId, { ...identity, disconnected: true });
       return;
@@ -226,7 +228,7 @@ function startDrain(state: DrainDependencies, entry: Owned, profileId: string, i
       throw error instanceof DrainBusyRefusal ? error : new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED");
     }
     if (error instanceof DrainBusyRefusal) {
-      markBusy(entry, { epoch, commandId }, retry?.disconnected ?? false);
+      markBusy(entry, identity, retry?.disconnected ?? false);
       throw error;
     }
     if (hasUnprovedSourceClosure(error)) { machine.retainSourceClosure(error); entry.admission.retainSourceClosure(error); }

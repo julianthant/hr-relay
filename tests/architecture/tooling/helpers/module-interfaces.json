@@ -1369,6 +1369,33 @@
       "frozenImports": []
     },
     {
+      "folder": "src/backend/storage/maintenance",
+      "interfaces": ["src/backend/storage/maintenance/fixed-layout.ts"],
+      "private": ["src/backend/storage/maintenance/fixed-layout-claims.ts"],
+      "privateImporters": [
+        "src/backend/storage/maintenance/fixed-layout.ts",
+        "src/backend/storage/maintenance/startup-layout-activation.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/maintenance",
+      "interfaces": ["src/backend/storage/maintenance/profile-inventory.ts"],
+      "private": ["src/backend/storage/maintenance/flat-browser-inventory.ts"],
+      "privateImporters": [
+        "src/backend/storage/maintenance/existing-data-backup.ts",
+        "src/backend/storage/maintenance/profile-inventory.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/maintenance",
+      "interfaces": ["src/backend/storage/maintenance/startup-layout.ts"],
+      "private": ["src/backend/storage/maintenance/startup-layout-activation.ts"],
+      "privateImporters": ["src/backend/storage/maintenance/startup-layout.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/backup-service.ts"],
       "private": ["src/backend/storage/sqlite/stopped-backup-verification.ts"],
@@ -1797,6 +1824,19 @@
       "privateImporters": [
         "src/backend/storage/sqlite/authority-database.ts",
         "src/backend/storage/sqlite/authority-database/stopped-facet.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/stopped-upgrade-inspection.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/admission/ready-upgrade.ts",
+        "src/backend/storage/admission/admission/settings-upgrade.ts",
+        "src/backend/storage/sqlite/authority-database/stopped-facet.ts",
+        "tests/backend/storage/admission/admission/ready-upgrade.integration.test.ts",
+        "tests/support/processes/startup-upgrade-faults.ts"
       ],
       "frozenImports": []
     },

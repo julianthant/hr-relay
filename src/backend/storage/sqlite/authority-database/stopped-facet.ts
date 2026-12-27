@@ -4,7 +4,8 @@ import { checkpointsFor } from "./startup-checkpoints.js";
 import { convertEvidenceSchemas } from "./evidence-schema-conversion.js";
 import { inspectEvidenceSchemaUpgrade } from "./evidence-schema-inspection.js";
 import { classifyStartupFailure, inspectRegisteredPersonAtStartup, issueShutdownStartupReceipt, removeShutdownStartupReceipt, registeredPersonEvidencePlans, takeShutdownEvidencePlan, repairMissingRunSearchProjection, sealRegisteredPersonEvidencePlan, startupRecoveryIdle } from "./registered-person-startup.js";
-import { compactStopped, consumeStartupLogoutConversion, inspectStoppedUpgrade, prepareStartupLogoutConversion,
+import { stoppedUpgradeInspection } from "./stopped-upgrade-inspection.js";
+import { compactStopped, consumeStartupLogoutConversion, prepareStartupLogoutConversion,
   reclaimProfileDiagnostics, reclaimStoppedDiagnostics, upgradeStopped } from "./stopped-upgrades.js";
 import * as inventory from "./stopped-inventory-reads.js";
 import { cancelQueuedRunsNative6, readFlatQueuedRunCancellation } from "./flat-queued-run-cancellation.js";
@@ -95,7 +96,7 @@ function stoppedConvertEvidenceSchemas(inspectEvidence: typeof inspectEvidenceSc
 
 function inspectBoundStoppedUpgrade(options: { admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock, snapshotLifetime?: "operation" | "reader" }) {
   const { admission, path, processLockRoot, clock, snapshotLifetime = "operation" } = options;
-  return inspectStoppedUpgrade({ admission, path, processLockRoot, clock, snapshotLifetime });
+  return stoppedUpgradeInspection.inspectStoppedUpgrade({ admission, path, processLockRoot, clock, snapshotLifetime });
 }
 
 function stoppedUpgradeStopped(inspectUpgrade: typeof inspectBoundStoppedUpgrade, options: { admission: RuntimeAdmission, path: string,
