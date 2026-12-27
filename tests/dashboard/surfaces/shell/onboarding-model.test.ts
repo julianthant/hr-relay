@@ -306,15 +306,15 @@ it.each(["sign-in", "cancellation", "uncertain closure", "unmount", "replace", "
   }
 });
 
-it.each(["visible", "hidden during read", "parked before read", "restored", "hidden again", "closure repeats"] as const)("keeps the due startup retry through uncertain closure when %s", async phase => {
+it.each(["visible", "hidden during read", "parked before read", "restored", "hidden again", "closure repeats", "hidden again and closure repeats"] as const)("keeps the due startup retry through uncertain closure when %s", async phase => {
   vi.useFakeTimers();
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   const pending = Promise.withResolvers<Response>(), recovery = Promise.withResolvers<Response>();
   const closure = { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" } as const;
-  const fast = phase === "closure repeats";
+  const fast = ["closure repeats", "hidden again and closure repeats"].includes(phase);
   const terminal = fast ? { state: "active", profileId: duoDraft("pending").profileId, epoch: 2, duoState: "ready" } : { state: "signed-out" };
-  const restored = ["restored", "hidden again", "closure repeats"].includes(phase);
+  const restored = ["restored", "hidden again", "closure repeats", "hidden again and closure repeats"].includes(phase);
   let reads = 0, available = !fast;
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => {
     reads++;
@@ -366,7 +366,7 @@ it.each(["visible", "hidden during read", "parked before read", "restored", "hid
         visibility.mockReturnValue("visible");
         document.dispatchEvent(new Event("visibilitychange"));
       }
-      if (phase === "hidden again") {
+      if (["hidden again", "hidden again and closure repeats"].includes(phase)) {
         visibility.mockReturnValue("hidden");
         document.dispatchEvent(new Event("visibilitychange"));
       }
