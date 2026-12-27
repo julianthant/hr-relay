@@ -57,7 +57,10 @@ export function traceBackup(initial: "wal-shutdown" | "move-child" | "runtime-st
   let disposed = false;
   const trace = {
     warning: false,
-    failed(error: unknown): never { record(backupFailure(error).stage); throw error; },
+    failed(error: unknown): never {
+      record(backupFailure(error).stage);
+      throw error;
+    },
     phase(phase: string) { phases.push({ phase, calls: 0, stage: "unknown" }); },
     [Symbol.dispose]() {
       if (disposed) return;
