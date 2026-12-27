@@ -50,14 +50,12 @@ export function pdfRunOcrFooter(surface: UploadRunSurface, draft: PdfRunDraft | 
 export function unpickedPdfRunField(surface: UploadRunSurface, picks: PdfRunPicks) {
   return pdfRunLaunchFields(surface).flatMap(field => field.kind === "select" ? [field] : []).find(field => field.required && !field.options.some(option => option.value === picks[field.field])) ?? null;
 }
-
 function pickedLaunchValues(surface: UploadRunSurface, draft: PdfRunDraft, picks: PdfRunPicks) {
   return Object.fromEntries(pdfRunLaunchFields(surface).flatMap(field => {
     if (field.kind === "boolean") return draft.input !== undefined && picks[field.field] === undefined ? [] : [[field.field, pdfRunSwitchValue(field, picks)]];
     return field.options.some(option => option.value === picks[field.field]) ? [[field.field, picks[field.field]]] : [];
   }));
 }
-
 export function previewPdfRun(surface: UploadRunSurface, draft: PdfRunDraft | null, picks: PdfRunPicks = {}): RunInputPreview {
   const input = surface.pdfInput;
   if (input === undefined) throw refused();
@@ -91,7 +89,6 @@ function restoredFile(original: JsonRecord, record: JsonRecord, actorId: string)
   if (source === undefined || asserter !== undefined && (asserter !== actorId || record[OCR_FIELD] === false)) return null;
   return { source, readingId: crypto.randomUUID(), original };
 }
-
 export function restorePdfRun(surface: UploadRunSurface, value: unknown, actorId: string): { draft: PdfRunDraft; picks: PdfRunPicks } | null {
   const input = surface.pdfInput, record = JsonObjectSchema.safeParse(value).data;
   if (input === undefined || record === undefined) return null;
@@ -119,7 +116,6 @@ function checkPdfFiles(surface: UploadRunSurface, files: readonly File[]): void 
     if (file.size === 0 || file.size > accepted.maxBytes) throw refused();
   }
 }
-
 async function uploadPdfs(client: DashboardClient, files: readonly File[], actorId: string, signal: AbortSignal): Promise<Pdf[]> {
   const uploaded: Pdf[] = [];
   for (const file of files) {
@@ -134,7 +130,6 @@ async function uploadPdfs(client: DashboardClient, files: readonly File[], actor
   }
   return uploaded;
 }
-
 function combinedDraft(previous: PdfRunDraft | null, uploaded: readonly Pdf[], owner: DashboardCommandBinding): PdfRunDraft {
   const combined = [...(previous?.files ?? []), ...uploaded];
   if (new Set(combined.map(file => file.source.artifact.sha256)).size !== combined.length) throw refused();
@@ -148,7 +143,6 @@ function pdfFailureText(cause: unknown): string {
 type FailedPick = { surface: UploadRunSurface; files: readonly File[] };
 type PdfState = { draft: PdfRunDraft | null; picks: PdfRunPicks; error: string | null; failed: FailedPick | null; operation: AbortController | null; generation: symbol };
 const emptyPdfState = (): PdfState => ({ draft: null, picks: {}, error: null, failed: null, operation: null, generation: Symbol() });
-
 function pdfStore(client: DashboardClient, scope: DashboardCommandBinding["scope"] | undefined, rerunSource: RerunLaunchSource | undefined) {
   let state = emptyPdfState();
   const listeners = new Set<() => void>();
@@ -157,7 +151,10 @@ function pdfStore(client: DashboardClient, scope: DashboardCommandBinding["scope
     for (const notify of listeners) notify();
   };
   return { client, scope, rerunSource, read: () => state, update,
-    subscribe: (notify: () => void) => { listeners.add(notify); return () => { listeners.delete(notify); }; },
+    subscribe: (notify: () => void) => {
+      listeners.add(notify);
+      return () => { listeners.delete(notify); };
+    },
     reset: (restored?: { draft: PdfRunDraft; picks: PdfRunPicks }) => {
       const previous = state.operation;
       update({ ...emptyPdfState(), ...restored });
@@ -171,7 +168,10 @@ export function usePdfRunInput(client: DashboardClient, binding: DashboardComman
   const committed = useRef<typeof store | null>(null);
   useLayoutEffect(() => {
     committed.current = store;
-    return () => { committed.current = null; store.read().operation?.abort(); };
+    return () => {
+      committed.current = null;
+      store.read().operation?.abort();
+    };
   }, [store]);
   const { draft, picks, operation: active, error, failed, generation } = useSyncExternalStore(store.subscribe, store.read, store.read);
   const current = () => committed.current === store && store.read().generation === generation;

@@ -539,7 +539,8 @@ it.each(["client", "scope"])("isolates restored PDFs, picks and failed retries o
     expect(initial).toEqual({ empty: true, saved: false, reading: false, failed: false, retry: false, checked: true });
     await view.press("Restore");
     expect(view.snapshot()).toMatchObject({ saved: true, checked: false });
-    const toggle = document.querySelector<HTMLInputElement>('[role="switch"]'); assert.ok(toggle);
+    const toggle = document.querySelector<HTMLInputElement>('[role="switch"]');
+    assert.ok(toggle);
     await act(async () => toggle.click());
     expect(view.snapshot().checked).toBe(true);
     await act(async () => toggle.click());
@@ -563,7 +564,10 @@ it.each([
 ])("drops pending PDF $result from the first commit after a $change change", async ({ change, result }) => {
   const pending = Promise.withResolvers<ReturnType<typeof OcrSourceUploadSchema.parse>>();
   const signals: (AbortSignal | undefined)[] = [];
-  const served = client({ uploadOcrSource: (_request, signal) => { signals.push(signal); return signals.length === 1 ? pending.promise : new Promise<never>(() => undefined); } });
+  const served = client({ uploadOcrSource: (_request, signal) => {
+    signals.push(signal);
+    return signals.length === 1 ? pending.promise : new Promise<never>(() => undefined);
+  } });
   const view = mountPdfControls(served);
   try {
     const [initial] = await view.render(served, 0);

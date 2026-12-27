@@ -67,7 +67,10 @@ it.each(["client", "scope", "round trip", "reset", "unmount"])("rejects retained
     act(() => {
       if (change === "reset") failed.reset();
       else if (change === "unmount") view.unmount();
-      else if (change === "round trip") { view.render("client"); view.render(); }
+      else if (change === "round trip") {
+        view.render("client");
+        view.render();
+      }
       else view.render(change);
     });
     await act(async () => {
@@ -136,7 +139,10 @@ it.each(["client", "scope", "reset", "unmount"])("stops a pending PDF byte read 
       else if (change === "unmount") view.unmount();
       else view.render(change);
     });
-    await act(async () => { pending.resolve(new ArrayBuffer(4)); await done; });
+    await act(async () => {
+      pending.resolve(new ArrayBuffer(4));
+      await done;
+    });
     if (change === "client" || change === "scope") expect(view.renders[0]).toEqual(initial);
     await act(async () => operation(surface, [first.file]));
     expect(first.read).toHaveBeenCalledTimes(1);

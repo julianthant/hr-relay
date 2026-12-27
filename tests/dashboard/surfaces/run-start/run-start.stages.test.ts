@@ -40,8 +40,14 @@ it("selects the first reachable stage immediately on rerun and drops its Steps w
   const calls: string[] = [];
   const dialog = await h.openDialog(h.stubClient({
     rerunValues: async () => ({ state: "available", snapshot }),
-    submitStartPlan: async () => { calls.push("plan"); return h.planResponse(PLAN_ID); },
-    executeCommand: async () => { calls.push("command"); return h.APPLIED; },
+    submitStartPlan: async () => {
+      calls.push("plan");
+      return h.planResponse(PLAN_ID);
+    },
+    executeCommand: async () => {
+      calls.push("command");
+      return h.APPLIED;
+    },
   }),
     { workflows: [typed], panelWorkflowId: typed.workflowId }, undefined, commits.wrap);
   commits.expectFirst("Input");

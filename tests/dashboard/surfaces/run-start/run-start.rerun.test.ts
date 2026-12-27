@@ -306,8 +306,14 @@ describe("what a rerun keeps of its source", () => {
     try {
       const dialog = await h.openDialog(h.stubClient({
         rerunValues: async () => ({ state: "available", snapshot: source }),
-        submitStartPlan: async request => { calls.push("plan"); return planFor(request); },
-        executeCommand: async () => { calls.push("command"); return h.APPLIED; },
+        submitStartPlan: async request => {
+          calls.push("plan");
+          return planFor(request);
+        },
+        executeCommand: async () => {
+          calls.push("command");
+          return h.APPLIED;
+        },
       }), { workflows: [pdf], panelWorkflowId: pdf.workflowId, rerunSource: RUN_DIALOG_RERUN_SOURCE }, undefined,
       child => createElement(Profiler, { id: "pdf", onRender: record }, child));
       await settleAll();
