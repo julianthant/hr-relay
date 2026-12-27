@@ -140,19 +140,19 @@ describe("classified log screenshot viewer", () => {
     const close = async () => {
       await click("Close");
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-      assert.equal(document.querySelector('[role="dialog"]'), null);
+      assert.equal(document.querySelector('[role="dialog"]') === null, true);
     };
     vi.useFakeTimers();
     await act(async () => second.click());
     await click("Previous screenshot");
     await close();
-    assert.equal(document.activeElement, second);
+    assert.equal(document.activeElement === second, true);
     await act(async () => second.click());
     await act(async () => root?.render(createElement(LogScreenshots, { screenshots: [captures[0]] })));
     assert.equal(second.isConnected, false);
     assert.equal(document.querySelector(".log-viewer-image")?.getAttribute("alt"), "First form");
     await close();
-    assert.equal(document.activeElement, first);
+    assert.equal(document.activeElement === first, true);
   });
   it("returns to Run logs when the open group empties and respects focus moved outside", async () => {
     const logs = document.createElement("div");
@@ -168,14 +168,14 @@ describe("classified log screenshot viewer", () => {
     await click("Enlarge screenshot captured at 09:33:29");
     await render([]);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    assert.equal(document.querySelector('[role="dialog"]'), null);
-    assert.equal(document.activeElement, logs);
+    assert.equal(document.querySelector('[role="dialog"]') === null, true);
+    assert.equal(document.activeElement === logs, true);
     await render(captures);
     await click("Enlarge screenshot captured at 09:32:38");
     await click("Close");
     outside.focus();
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    assert.equal(document.activeElement, outside);
+    assert.equal(document.activeElement === outside, true);
   });
   it("keeps the selected source through shrinking groups and drops a missing comparison", async () => {
     const third = { ...captures[0], src: "/third.svg", alt: "Third form" };
@@ -197,22 +197,22 @@ describe("classified log screenshot viewer", () => {
     await render([captures[0], third, captures[1]]);
     assert.deepEqual(panes(), ["Second form"]);
     assert.deepEqual(pressed(), ["false", "false", "true"]);
-    assert.equal(tabs()[2], second);
+    assert.equal(tabs()[2] === second, true);
     await click("Compare captures");
     await render([captures[1], third]);
     assert.deepEqual(panes(), ["Second form", "Third form"]);
     assert.deepEqual(pressed(), ["true", "false"]);
-    assert.equal(tabs()[0], second);
+    assert.equal(tabs()[0] === second, true);
     await pick("100%");
     await render([third]);
     assert.deepEqual(panes(), ["Third form"]);
-    assert.equal(document.querySelector('[aria-label="Capture selection"]'), null);
+    assert.equal(document.querySelector('[aria-label="Capture selection"]') === null, true);
     assert.equal(choice("100%").checked, true);
-    assert.equal(document.querySelector('[aria-label="Comparison capture"]'), null);
+    assert.equal(document.querySelector('[aria-label="Comparison capture"]') === null, true);
     assert.equal(button("Next screenshot").disabled, true);
     assert.equal(button("Previous screenshot").disabled, true);
     await render([]);
-    assert.equal(document.querySelector('[role="dialog"]'), null);
+    assert.equal(document.querySelector('[role="dialog"]') === null, true);
   });
   it("reuses the selected protected preview and viewer when earlier captures disappear", async () => {
     const fetchAuthenticatedResource = vi.fn().mockResolvedValue({ url: "blob:retained", release: vi.fn() });
@@ -231,7 +231,7 @@ describe("classified log screenshot viewer", () => {
     const image = document.querySelector(".log-viewer-image");
     assert.ok(image);
     await render([{ ...retained }]);
-    assert.equal(document.querySelector(".log-viewer-image"), image);
+    assert.equal(document.querySelector(".log-viewer-image") === image, true);
     assert.equal(choice("100%").checked, true);
     assert.equal(fetchAuthenticatedResource.mock.calls.length, reads);
   });
@@ -254,7 +254,7 @@ describe("classified log screenshot viewer", () => {
     const client = { fetchAuthenticatedResource } as unknown as DashboardClient;
     await render(client);
     assert.equal(first.release.mock.calls.length, 1);
-    assert.equal(document.querySelector("img"), null);
+    assert.equal(document.querySelector("img") === null, true);
     assert.ok(document.querySelector('[aria-label="Loading screenshot"]'));
     await act(async () => next.resolve({ url: "blob:second", release: vi.fn() }));
     await act(async () => decode.reject(new Error("old decode")));
@@ -266,7 +266,7 @@ describe("classified log screenshot viewer", () => {
     await act(async () => current.dispatchEvent(new Event("error")));
     assert.ok(button("Retry"));
     await render({ fetchAuthenticatedResource: vi.fn().mockResolvedValue({ url: "blob:third", release: vi.fn() }) } as unknown as DashboardClient);
-    assert.equal(document.querySelector('[role="alert"], figcaption button'), null);
+    assert.equal(document.querySelector('[role="alert"], figcaption button') === null, true);
     assert.equal(document.querySelector("img")?.getAttribute("src"), "blob:third");
   });
   it("has no capture controls for an empty group", async () => {
@@ -304,12 +304,12 @@ describe("classified log screenshot viewer", () => {
     await render({ fetchAuthenticatedResource: vi.fn().mockRejectedValue(new Error("refused")) } as unknown as DashboardClient);
     assert.ok(document.querySelector('[role="alert"]'));
     assert.ok(button("Retry"));
-    assert.equal(document.querySelector(".log-capture-expand, .log-form-hint"), null);
+    assert.equal(document.querySelector(".log-capture-expand, .log-form-hint") === null, true);
     const fetchAuthenticatedResource = vi.fn().mockResolvedValue({ url: "blob:recovered", release: vi.fn() });
     await render({ fetchAuthenticatedResource } as unknown as DashboardClient);
     assert.equal(fetchAuthenticatedResource.mock.calls.length, 1);
     assert.equal(document.querySelector("img")?.getAttribute("src"), "blob:recovered");
-    assert.equal(document.querySelector('[role="alert"], figcaption button'), null);
+    assert.equal(document.querySelector('[role="alert"], figcaption button') === null, true);
     assert.ok(document.querySelector(".log-capture-expand"));
     assert.ok(document.querySelector(".log-form-hint"));
   });
