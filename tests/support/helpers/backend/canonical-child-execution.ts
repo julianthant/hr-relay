@@ -1,3 +1,4 @@
+import { ExecutorSessionManager } from "../executor-sessions.js";
 import { unusedWorkerPool } from "./unused-worker-pool.js";
 import type { z } from "zod";
 import type { StartPlannerDeps } from "../../../../src/backend/runs/start/plan.js";
@@ -89,7 +90,9 @@ function workerBinding(deps: RunExecutorDependencies, database: AuthorityDatabas
   let home: Readonly<{ workerId: string; workflow: string; ordinal: number; createdAt: string; path: string }> | undefined;
   return (root: RunRecord) => {
     if (initialBinding) {
-      deps.sessions.releaseRunConfigFingerprint();
+      if (!(deps.sessions instanceof ExecutorSessionManager) || deps.sessions.hasRunBinding) {
+        deps.sessions.releaseRunConfigFingerprint();
+      }
       initialBinding = false;
     }
     const descriptor = resolve(root.envelope.workflow);
@@ -142,10 +145,11 @@ function childStep(deps: RunExecutorDependencies, { lifecycle, childRuns }: Retu
           { run, claim, signal }), { browserMode: run.envelope.browserMode, screenshotContext: { runId: run.envelope.runId,
           descriptorFingerprint: run.envelope.contractFingerprint,
           ...(run.envelope.captureBrowserScreenshots === undefined ? {} : { captureBrowserScreenshots: run.envelope.captureBrowserScreenshots }) } });
+      if (deps.sessions instanceof ExecutorSessionManager) assert.equal(deps.sessions.hasRunBinding, false);
       return { run, claim, outcome };
     } catch (error) {
       const kind = error instanceof Error ? "ERROR" : error === null ? "NULL" : error === undefined ? "UNDEFINED" : "OTHER";
-      throw new AggregateError([error, new Error(JSON.stringify({ stage, kind }))], "canonical child fixture failed", { cause: error });
+      throw new AggregateError([error, new Error(JSON.stringify({ stage, kind }))], `canonical child fixture failed during ${stage}`, { cause: error });
     }
   };
 }
