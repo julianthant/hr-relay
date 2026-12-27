@@ -32,7 +32,7 @@ async function servedLogs(h: Awaited<ReturnType<typeof world.fixture>>, runId: s
   const deps = createOperatorRunDetail({ database, timeline, stateRoot, projection, runReader: reader, trust, canonical: { database, reader, descriptors } });
   const panel = await readRunPanel(deps, runId, new AbortController().signal);
   expect(panel.logs.runId).toBe(runId);
-  expect(panel.sections).toContainEqual(expect.objectContaining({ section: "failure", payload: expect.objectContaining({ state: "available" }) }));
+  expect(panel.sections.some(item => item.section === "failure" && item.payload.state === "available")).toBe(true);
   return { panel, records: files.reader.page({ runId }) };
 }
 
@@ -103,8 +103,8 @@ it("stores only fixed Job Summary text after the transient retry fails", async (
   const result = await preview(transientFailure(), transientFailure());
   expect(result.attempts).toBe(2);
   expect(result.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
-  expect(result.failures).toMatchObject([{ nodeId: "job", code: "UNEXPECTED_PAGE_STATE", transient: true,
-    summary: expect.stringContaining("Job Summary lookup failed."), debug: { causes: [] } }]);
+  expect(result.failures).toMatchObject([{ nodeId: "job", code: "UNEXPECTED_PAGE_STATE", transient: true, debug: { causes: [] } }]);
+  expect(result.failures[0].summary).toMatch(/Job Summary lookup failed\./u);
   expect(result.events).toEqual([]);
 });
 
@@ -128,9 +128,9 @@ it("discards an unregistered nested Job Summary code from diagnostics and served
   const nested = new TaskError(UcpathReadJobSummary.id, "PRIVATE_LOOKUP_MARKER", "PrivateLookupMarker detail");
   const result = await preview(new Error("PrivateLookupMarker wrapper", { cause: nested }));
   expect(result.attempts).toBe(1);
-  expect(result.failures).toMatchObject([{ nodeId: "job", code: "UNEXPECTED_PAGE_STATE",
-    summary: expect.stringContaining("Job Summary lookup failed."),
-    debug: { stack: expect.stringContaining("Job Summary lookup failed."), causes: [] } }]);
+  expect(result.failures).toMatchObject([{ nodeId: "job", code: "UNEXPECTED_PAGE_STATE", debug: { causes: [] } }]);
+  expect(result.failures[0].summary).toMatch(/Job Summary lookup failed\./u);
+  expect(result.failures[0].debug?.stack).toMatch(/Job Summary lookup failed\./u);
   const logs = await result.logs();
   expect(logs.records.length).toBeGreaterThan(0);
   expect(JSON.stringify([result.failures, logs])).not.toMatch(/PRIVATE_LOOKUP_MARKER|PrivateLookupMarker/u);
@@ -166,7 +166,7 @@ it("records a fixed Job Summary failure for a cyclic driver cause", async () => 
   error.cause = error;
   const result = await preview(error);
   expect(result.attempts).toBe(1);
-  expect(result.failures).toMatchObject([{ code: "UNEXPECTED_PAGE_STATE", transient: false,
-    summary: expect.stringContaining("Job Summary lookup failed."), debug: { causes: [] } }]);
+  expect(result.failures).toMatchObject([{ code: "UNEXPECTED_PAGE_STATE", transient: false, debug: { causes: [] } }]);
+  expect(result.failures[0].summary).toMatch(/Job Summary lookup failed\./u);
   expect(result.events).toEqual([]);
 });
