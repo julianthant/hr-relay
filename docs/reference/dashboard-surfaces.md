@@ -261,6 +261,8 @@ served. An ended run with a parked save keeps Rerun where available. A submissio
 Delete on a run that links to another run's unresolved save is refused.
 In Queue options, Filters holds Date and Status. Arrangement holds Group by, Sort by and Attention first.
 Group by lists None, Status, Run type and Started by, followed by each groupable fact in alphabetical order.
+Status, Group by and Sort by fit their choices. Long fact names wrap within the available space.
+In Group by, End moves focus to the last choice and Enter selects it.
 The Status checklist starts with All and Needs you or failed. A single line separates those choices
 from the individual statuses when both lists have entries. Each available status appears once in
 queue order. The Status menu, headings and sidebar count cards. A batch has one heading and counts once in All and once in every

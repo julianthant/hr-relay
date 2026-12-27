@@ -142,6 +142,11 @@
   --ds-size-switch-thumb: 12px; --ds-switch-thumb-on-x: 14px;
 }
 .queue-options-menu .queue-options-reset:not([data-highlighted]) { color: var(--ui-secondary); }
+.queue-options-sub.ds-menu-surface {
+  width: max-content;
+  min-width: min(96px, var(--menu-limit));
+  max-width: min(var(--ds-w-popover-md), var(--menu-limit));
+}
 .queue-options-sub.ds-menu-surface .ds-menu-item { padding-inline: 36px 12px; }
 .queue-options-sub .ds-menu-indicator { left: 12px; right: auto; align-items: center; justify-content: center; }
 .queue-options-sub [role="menuitemradio"] .ds-menu-check { display: none; }
