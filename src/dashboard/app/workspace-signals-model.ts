@@ -26,13 +26,6 @@ export function pageName(takeover: ActiveTakeover, route: AppRouteState, workflo
   return workflowLabel ?? "Dashboard";
 }
 
-export function useDialogPreload(revealed: boolean): void {
-  useEffect(() => {
-    if (!revealed) return;
-    for (const screen of [runLaunchHost, renameRunDialog]) screen.preload().catch((error: unknown) => { window.reportError(error); });
-  }, [revealed]);
-}
-
 type SetupCode = "loading" | "ready" | "failed";
 
 const loadSetupCode = () => readWithDeadline(() => setupScreen.preload(), "DASHBOARD_READ_FAILED", STARTUP_READ_DEADLINE_MS);

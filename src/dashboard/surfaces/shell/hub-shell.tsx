@@ -1,5 +1,5 @@
 import type { DashboardCommandBinding } from '../../app/dashboard-app-model.js';
-import { Suspense, useContext, useEffect, useLayoutEffect, useState } from "react";
+import { Suspense, useContext, useLayoutEffect, useState } from "react";
 import { ChatHistory, EditChatDialog } from "./hub-chat-history.js";
 import { assistantOpen, focusAssistantLauncher, useAssistantOpen, createAssistantPanelFocus } from "./assistant-launcher-model.js";
 import type { HubChatsPort } from "./hub-shell-model.js";
@@ -26,7 +26,6 @@ export function HubShell(props: HubShellProps) {
     return createAssistantPanelFocus();
   });
   const revealed = useContext(FirstScreenRevealedContext);
-  useEffect(() => { assistantPanel.preload().catch((error: unknown) => { window.reportError(error); }); }, []);
   const opened = useAssistantOpen();
   useLayoutEffect(() => focus.connect(opened, revealed), [focus, opened, revealed]);
   const canRead = opened && revealed;
@@ -35,8 +34,7 @@ export function HubShell(props: HubShellProps) {
   const [history, listed] = useShellHistory(client, props.authority, props.commands?.authority.dayState.rows);
   return <HubShellBody key={history.session ?? (history.pending ? 'loading' : 'session')} shell={props} history={history} everOpened={everOpened} listed={listed} restoreFocus={focus.restore} />;
 }
-const assistantPanel = preloadable(() => import("./assistant-panel.js").then(module => module.AssistantPanel));
-const AssistantPanel = assistantPanel.Component;
+const { Component: AssistantPanel } = preloadable(() => import("./assistant-panel.js").then(module => module.AssistantPanel));
 
 function assistantHidden(settingsOpen: boolean, opened: boolean, runAside: HubRunAside | undefined): boolean {
   return settingsOpen || !opened || (runAside !== undefined && !runAside.active);

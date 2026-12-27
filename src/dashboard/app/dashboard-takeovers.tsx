@@ -14,14 +14,10 @@ import type { WorkspaceInput } from "./workspace-input.js";
 import type { Workspace } from "./workspace-model.js";
 import { sectionView, settingsArrival } from "./workspace-navigation-model.js";
 
-const settingsPage = preloadable(() => import("../surfaces/settings/settings.js").then(module => module.SettingsPage));
-const activityReport = preloadable(() => import("../surfaces/activity/activity.js").then(module => module.ActivityReport));
-const dailyRecords = preloadable(() => import("../surfaces/spreadsheets/design/daily-records.js").then(module => module.DailyRecords));
-const workflowExplorer = preloadable(() => import("../surfaces/explorer/explorer.js").then(module => module.WorkflowExplorer));
-const SettingsPage = settingsPage.Component;
-const ActivityReport = activityReport.Component;
-const DailyRecords = dailyRecords.Component;
-const WorkflowExplorer = workflowExplorer.Component;
+const { Component: SettingsPage } = preloadable(() => import("../surfaces/settings/settings.js").then(module => module.SettingsPage));
+const { Component: ActivityReport } = preloadable(() => import("../surfaces/activity/activity.js").then(module => module.ActivityReport));
+const { Component: DailyRecords } = preloadable(() => import("../surfaces/spreadsheets/design/daily-records.js").then(module => module.DailyRecords));
+const { Component: WorkflowExplorer } = preloadable(() => import("../surfaces/explorer/explorer.js").then(module => module.WorkflowExplorer));
 
 type TakeoverProps = Pick<WorkspaceInput, "profile" | "appearance"> & Readonly<{ workspace: Workspace }>;
 
@@ -116,11 +112,6 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
 }
 
 export function DashboardTakeovers({ children, ...takeover }: TakeoverProps & Readonly<{ children: ReactNode }>) {
-  const { workspace } = takeover;
-  useEffect(() => {
-    const pages = workspace.pageCovered ? [dailyRecords, activityReport, workflowExplorer] : [settingsPage];
-    for (const page of pages) page.preload().catch((error: unknown) => { window.reportError(error); });
-  }, [workspace.pageCovered]);
-  if (workspace.pageCovered) return <SettingsTakeover {...takeover} />;
+  if (takeover.workspace.pageCovered) return <SettingsTakeover {...takeover} />;
   return children;
 }
