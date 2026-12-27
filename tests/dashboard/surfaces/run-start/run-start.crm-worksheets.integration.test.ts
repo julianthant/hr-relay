@@ -71,8 +71,11 @@ it.each([false, true])("captures each chosen worksheet when starting CRM Documen
   await act(async () => { row.click(); }); await h.settle();
   const menu = open("Contact roster.xlsx worksheets, Nov 16"); assert.ok(menu, h.buttons().map(button => h.buttonName(button)).join(" / "));
   await act(async () => { menu.click(); });
+  const checked = () => [...document.querySelectorAll('[role="menuitemcheckbox"][aria-checked="true"]')].map(node => node.textContent);
+  assert.deepEqual(checked(), ["Nov 16"]);
   const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(node => node.textContent === "Nov 2"); assert.ok(item);
   await act(async () => { item.click(); }); await h.settle();
+  assert.deepEqual(checked(), ["Nov 16", "Nov 2"]);
   await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   await dialog.type(manual ? `${EMAIL}; ${SECOND_EMAIL}` : EMAIL); await dialog.press("Next");
   const firstRecord = `fixture | | ${EMAIL} |`;
@@ -119,6 +122,7 @@ it.each([false, true])("captures each chosen worksheet when starting CRM Documen
   const runs = f.database.authority.runs.listByWorkflow(crm.id);
   assert.equal(runs.length, 1);
   const references = (runs[0].input.workbookReferences ?? []).map(bound => parseRunWorkbookReference(bound));
+  assert.deepEqual(references.map(reference => reference.snapshot.libraryId), [saved.libraryId, saved.libraryId]);
   assert.deepEqual(references.map(reference => reference.snapshot.worksheets.map(worksheet => worksheet.sheetId)), [["Nov 2"], ["Nov 16"]]);
   assert.deepEqual(references.map(reference => reference.snapshot.rows[0]?.matches.length), [1, 1]);
 });

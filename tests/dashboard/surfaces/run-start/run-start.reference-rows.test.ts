@@ -7,7 +7,8 @@ import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-reg
 import { projectStartSteps } from "../../../../src/backend/runs/start/step-selection.js";
 import { WorkbookLibraryEntrySchema, projectWorkbookCompatibility } from "../../../../src/models/dashboard/workbook-library.js";
 import { StartPlanRequestSchema, StartPlanWireSchema, type StartPlanRequest } from "../../../../src/models/dashboard/start-plan.js";
-import { CommandResultSchema, type CommandResult } from "../../../../src/rules/commands/commands.js";
+import { useWorkbookSession } from "../../../../src/dashboard/state/spreadsheet-wiring-adapter.js";
+import { CommandResultSchema, StartCommandRequestSchema, type CommandResult } from "../../../../src/rules/commands/commands.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
 
 const h = createRunStartDialogHarness();
@@ -147,20 +148,70 @@ it("lets CRM Doc Download choose several reference worksheets, keeps at least on
   assert.deepEqual(planned?.workbookReferences?.map(reference => [reference.entry, reference.libraryId, reference.sheetId]), [[1, "roster", "First"], [1, "roster", "Second"]]);
 });
 
+function crmPlan(book: typeof roster, sheetId: string, sequence: number) {
+  const plan = h.planResponse(`5a000000-0000-4000-8000-00000000000${sequence}`);
+  const reference = { libraryId: book.libraryId, version: book.version, worksheets: [{ sheetId, name: sheetId }], type: book.type };
+  return StartPlanWireSchema.parse({ ...plan, workflowId: crmFlow.workflowId,
+    fingerprints: { ...plan.fingerprints, inputFingerprint: String(sequence).repeat(64) },
+    planned: [{ logicalKey: "entry:1", title: "hire@example.test", matchKey: JSON.stringify(["email:hire@example.test"]), workbookReferences: [reference] }] });
+}
+async function checkedRoster(selected: string) {
+  await click(`Contact roster worksheets, ${selected}`);
+  assert.deepEqual(worksheetItems("menuitemcheckbox").map(item => [item.textContent, item.getAttribute("aria-checked")]),
+    ["Second", "First"].map(name => [name, String(name === selected)]));
+  await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+}
+
 it("commits the newest compatible reference on pick and workflow return, then sends the replacement workbook", async () => {
   const fields = [...crm.requiredWorkbookFields];
-  const other = libraryEntry("other", "Other roster", ["Second", "Third"]);
+  assert.ok(crm.workbookReference);
+  const type = { id: crm.workbookReference.id, name: "Onboarding roster", keyFieldId: crm.workbookReference.keyFieldId, fields, defaultWorkbookId: null };
+  const typed = (book: typeof roster) => WorkbookLibraryEntrySchema.parse({ ...book, type, metadata: { ...book.metadata, typeId: type.id } });
+  const contact = typed(roster), other = typed(libraryEntry("other", "Other roster", ["Second", "Third"]));
   const labels: string[] = [];
   const record = () => {
     const label = h.buttons().map(h.buttonName).find(name => name.includes("roster worksheets,"));
     if (label !== undefined) labels.push(label);
   };
-  let planned: StartPlanRequest | undefined;
-  const dialog = await h.openDialog(h.stubClient({
-    ...reads([roster, other], [source("roster", { First: fields, Second: fields }), source("other", { Second: fields, Third: fields })], [crm]),
-    submitStartPlan: async input => { planned = StartPlanRequestSchema.parse(input); return h.planResponse("5a000000-0000-4000-8000-000000000001"); },
-  }), { workflows: [crmFlow, lookup], panelWorkflowId: crm.id }, undefined,
-  child => createElement(Profiler, { id: "references", onRender: record }, child));
+  const current = reads([contact, other], [source("roster", { First: fields, Second: fields }), source("other", { Second: fields, Third: fields })], [crm]);
+  const stale = reads([contact], [source("roster", { Second: fields, First: fields })], [crm]);
+  let pending: Promise<void> | undefined;
+  const planned: StartPlanRequest[] = [];
+  const commands: ReturnType<typeof StartCommandRequestSchema.parse>[] = [];
+  const plans = [crmPlan(contact, "Second", 1), crmPlan(other, "Third", 2)];
+  const client = h.stubClient({
+    ...current,
+    workbookCatalog: () => pending === undefined ? current.workbookCatalog() : pending.then(stale.workbookCatalog),
+    workbookCompatibility: () => pending === undefined ? current.workbookCompatibility() : pending.then(stale.workbookCompatibility),
+    submitStartPlan: async input => { planned.push(StartPlanRequestSchema.parse(input)); return plans[planned.length - 1]; },
+    executeCommand: async input => { commands.push(StartCommandRequestSchema.parse(input)); return h.CONFLICT; },
+  });
+  let adapter: ReturnType<typeof useWorkbookSession>;
+  function Session() {
+    adapter = useWorkbookSession(client);
+    return null;
+  }
+  async function overlap() {
+    const delayed = Promise.withResolvers<void>();
+    let older: ReturnType<typeof adapter.refreshCatalog>;
+    await act(async () => {
+      pending = delayed.promise;
+      older = adapter.refreshCatalog();
+      pending = undefined;
+    });
+    await act(async () => { assert.equal((await adapter.refreshCatalog())?.state, "ready"); });
+    return async () => act(async () => { delayed.resolve(); assert.equal(await older, undefined); });
+  }
+  const dialog = await h.openDialog(client, { workflows: [crmFlow, lookup], panelWorkflowId: crm.id }, undefined,
+    child => createElement(Profiler, { id: "references", onRender: record }, createElement(Session), child));
+  async function submit(index: number) {
+    await dialog.press("Next");
+    await dialog.press("Start run");
+    const plan = plans[index];
+    assert.equal(commands.length, index + 1);
+    assert.deepEqual(commands[index].target, { workflowId: crmFlow.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion });
+    assert.deepEqual(commands[index].payload, plan.fingerprints);
+  }
   await h.settle();
   await add("References", "Contact roster");
   assert.equal(labels[0], "Contact roster worksheets, Second");
@@ -169,21 +220,30 @@ it("commits the newest compatible reference on pick and workflow return, then se
   await toggle("Second");
   await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   assert.equal(labels.at(-1), "Contact roster worksheets, First");
+  const finish = await overlap();
+  await finish();
+  await checkedRoster("First");
   await click(lookup.label);
   labels.length = 0;
   await click(crmFlow.label);
   assert.equal(labels[0], "Contact roster worksheets, Second");
-  await click("Remove Contact roster");
+  await checkedRoster("Second");
   await dialog.type("hire@example.test");
+  await submit(0);
+  assert.deepEqual(planned[0].workbookReferences, [{ entry: 1, libraryId: "roster", sheetId: "Second", expectedVersion: 2 }]);
+  await dialog.press("1 Input");
+  const finishAfterClear = await overlap();
+  await click("Remove Contact roster");
+  await finishAfterClear();
+  assert.equal(h.buttons().some(button => h.buttonName(button) === "Remove Contact roster"), false);
   assert.equal(dialog.disabled("Next"), true);
   await add("References", "Other roster");
   await click("Other roster worksheets, Third");
   assert.deepEqual(worksheetItems("menuitemcheckbox").map(item => [item.textContent, item.getAttribute("aria-checked")]),
     [["Third", "true"], ["Second", "false"]]);
   await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
-  await dialog.press("Next");
-  await dialog.press("Start run");
-  assert.deepEqual(planned?.workbookReferences, [{ entry: 1, libraryId: "other", sheetId: "Third", expectedVersion: 2 }]);
+  await submit(1);
+  assert.deepEqual(planned[1].workbookReferences, [{ entry: 1, libraryId: "other", sheetId: "Third", expectedVersion: 2 }]);
 });
 
 it("stops CRM Doc Download at the 32 worksheet cap a run can start with", async () => {
