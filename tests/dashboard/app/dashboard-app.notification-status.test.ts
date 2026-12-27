@@ -151,7 +151,7 @@ it.each(["main", "Search"])("keeps focus on %s after opening a run and closing N
   try {
     await act(async () => row.click());
     assert.equal(new URLSearchParams(location.search).get("run"), FIXTURE_DAY_WIRE.queueSurfaces[0].runId);
-    assert.equal(document.querySelector('[role="dialog"][aria-label="Notifications"]'), null);
+    assert.ok(document.querySelector('[role="dialog"][aria-label="Notifications"]') === null);
     const target = m.host.querySelector<HTMLElement>(destination === "main" ? "main" : 'button[aria-label="Search"]');
     assert(target);
     if (destination === "Search") {
