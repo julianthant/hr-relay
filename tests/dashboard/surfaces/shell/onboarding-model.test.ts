@@ -350,10 +350,12 @@ it.each(["visible", "hidden during read", "parked before read", "restored", "hid
         await advance(700);
         visibility.mockReturnValue("visible");
         document.dispatchEvent(new Event("visibilitychange"));
-        if (phase === "hidden again") {
-          visibility.mockReturnValue("hidden");
-          document.dispatchEvent(new Event("visibilitychange"));
-        }
+      }
+      if (phase === "hidden again") {
+        visibility.mockReturnValue("hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+      }
+      if (restored) {
         await advance(100);
         assert.equal(reads, 2);
       }
