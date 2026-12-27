@@ -76,6 +76,17 @@ async function showPeople(row: Locator) {
 }
 
 async function expectBlocked(seeded: SeededServer, row: Locator, runId: string, failedId: string) {
+  const request = seededRequestOver(seeded.baseUrl);
+  const { queueSurfaces } = DashboardDayWireSchema.parse(await request(`/api/v1/dashboard?day=${seeded.day}`));
+  expect(queueSurfaces.find(surface => surface.runId === runId)).toMatchObject({ status: "blocked", cardLine: "Partial" });
+  const people = queueSurfaces.filter(surface => surface.parent?.runId === runId && surface.workflowId === "i9-check");
+  expect(people).toHaveLength(2);
+  const failedPerson = people.find(person => person.runId === failedId);
+  expect(failedPerson).toMatchObject({ status: "failed" });
+  expect(failedPerson?.actions).toContainEqual(expect.objectContaining({ key: "retry-member", kind: "command", command: "retry" }));
+  const sibling = people.find(person => person.runId !== failedId);
+  if (sibling?.status !== "done") throw new Error("the first person did not finish");
+
   await expect(row).toContainText("Partial");
   await expect(row).not.toContainText("Running");
   await showPeople(row);
@@ -84,14 +95,6 @@ async function expectBlocked(seeded: SeededServer, row: Locator, runId: string, 
   await failed.hover();
   const retry = failed.getByRole("button", { name: "Retry failed member", exact: true });
   await expect(retry).toBeEnabled();
-  const request = seededRequestOver(seeded.baseUrl);
-  const { queueSurfaces } = DashboardDayWireSchema.parse(await request(`/api/v1/dashboard?day=${seeded.day}`));
-  expect(queueSurfaces.find(surface => surface.runId === runId)).toMatchObject({ status: "blocked", cardLine: "Partial" });
-  const people = queueSurfaces.filter(surface => surface.parent?.runId === runId && surface.workflowId === "i9-check");
-  expect(people).toHaveLength(2);
-  expect(people.find(person => person.runId === failedId)).toMatchObject({ status: "failed" });
-  const sibling = people.find(person => person.runId !== failedId);
-  if (sibling?.status !== "done") throw new Error("the first person did not finish");
   await expect(row.locator(`[data-demo-row-id="${sibling.runId}"]`)).toBeVisible();
   await expectUnpublished(seeded);
   return { retry, siblingId: sibling.runId };
