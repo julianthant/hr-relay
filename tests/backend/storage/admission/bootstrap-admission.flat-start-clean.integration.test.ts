@@ -428,7 +428,7 @@ it("probes the pending flat source again after database deletion without copying
     const pending = FlatStartCleanIntentSchema.parse(JSON.parse(readFileSync(join(control, "flat-start-clean.json"), "utf8")));
     assert.equal(pending.pending, true);
     const copies = vi.spyOn(archiveFiles, "writeFlatArchiveCopies");
-    const probeClosed = vi.fn(profileBrowserClosure.probeClosed);
+    const probeClosed = vi.fn(profileBrowserClosure.probeClosed.bind(profileBrowserClosure));
     try {
       const machine = await acquireDashboardEntrypointAdmission({ ...profileBrowserClosure, probeClosed }, f.workspace, "shared", f.lifetime);
       try {
