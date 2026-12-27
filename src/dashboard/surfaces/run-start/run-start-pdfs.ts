@@ -7,8 +7,8 @@ import { JsonValueSchema, type JsonObject } from "../../../rules/validation/cano
 import type { DashboardClient } from "../../client/index.js";
 import { DashboardClientError } from "../../client/errors.js";
 import type { DashboardCommandBinding } from "../../app/dashboard-app-model.js";
+import type { RerunLaunchSource } from "./run-launch-model.js";
 import type { RunInputPreview } from "./run-start-input-preview.js";
-
 const PdfSourceSchema = OcrSourceUploadSchema.pick({ artifact: true, fileName: true });
 type Pdf = { source: z.infer<typeof PdfSourceSchema>; readingId: string; original?: JsonObject };
 export type PdfRunDraft = { files: readonly Pdf[]; asOf: string; reviewer: string; input?: JsonObject };
@@ -149,14 +149,14 @@ type FailedPick = { surface: UploadRunSurface; files: readonly File[] };
 type PdfState = { draft: PdfRunDraft | null; picks: PdfRunPicks; error: string | null; failed: FailedPick | null; operation: AbortController | null; generation: symbol };
 const emptyPdfState = (): PdfState => ({ draft: null, picks: {}, error: null, failed: null, operation: null, generation: Symbol() });
 
-function pdfStore(client: DashboardClient, scope: DashboardCommandBinding["scope"] | undefined) {
+function pdfStore(client: DashboardClient, scope: DashboardCommandBinding["scope"] | undefined, rerunSource: RerunLaunchSource | undefined) {
   let state = emptyPdfState();
   const listeners = new Set<() => void>();
   const update = (patch: Partial<PdfState>) => {
     state = { ...state, ...patch };
     for (const notify of listeners) notify();
   };
-  return { client, scope, read: () => state, update,
+  return { client, scope, rerunSource, read: () => state, update,
     subscribe: (notify: () => void) => { listeners.add(notify); return () => { listeners.delete(notify); }; },
     reset: (restored?: { draft: PdfRunDraft; picks: PdfRunPicks }) => {
       const previous = state.operation;
@@ -165,9 +165,9 @@ function pdfStore(client: DashboardClient, scope: DashboardCommandBinding["scope
     } };
 }
 
-export function usePdfRunInput(client: DashboardClient, binding: DashboardCommandBinding | undefined) {
+export function usePdfRunInput(client: DashboardClient, binding: DashboardCommandBinding | undefined, rerunSource?: RerunLaunchSource) {
   const scope = binding?.scope;
-  const store = useMemo(() => pdfStore(client, scope), [client, scope]);
+  const store = useMemo(() => pdfStore(client, scope, rerunSource), [client, scope, rerunSource]);
   const committed = useRef<typeof store | null>(null);
   useLayoutEffect(() => {
     committed.current = store;
