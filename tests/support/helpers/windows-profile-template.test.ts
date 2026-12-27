@@ -79,6 +79,9 @@ it("never removes an occupied workspace when exclusive creation fails", async ()
   fixture.create.mockImplementationOnce(() => { throw occupied; });
   await expect(profiles.openProfile()).rejects.toBe(occupied);
   expect(fixture.remove).not.toHaveBeenCalled();
+  await expect(profiles.openProfile()).rejects.toThrow("windows-profile-cleanup-failed");
+  await expect(fixture.check[0]!()).rejects.toThrow("windows-profile-cleanup-failed");
+  expect(fixture.create).toHaveBeenCalledTimes(1);
   await fixture.finish[0]!();
   expect(fixture.remove).toHaveBeenCalledExactlyOnceWith("seed.ready", { recursive: true });
 });
