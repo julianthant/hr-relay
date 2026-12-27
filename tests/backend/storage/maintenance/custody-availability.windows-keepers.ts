@@ -2,7 +2,7 @@ import { checkNativeMove, displace } from "./custody-availability.windows-public
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, copyFileSync, existsSync, linkSync, lstatSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { vi } from "vitest";
 import * as handles from "../../../../src/backend/storage/windows-backup-handles.js";
@@ -16,7 +16,7 @@ import { boundProfileCredentials } from "../../../support/helpers/admission-fixt
 import * as custody from "../../../../src/backend/storage/maintenance/windows-backup-custody.js";
 import { createPrivateDirectory, writePrivateStage } from "../../../../src/backend/storage/private-path.js";
 import { inspectOpenDatabase } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
-import { readStoppedBackupMembership } from "../../../../src/backend/storage/sqlite/backup-manifests.js";
+import { readStoppedBackupMembership, shutdownManifestToken } from "../../../../src/backend/storage/sqlite/backup-manifests.js";
 import { parseBackupManifestFile, verifiedBackupFiles, verifyBackupManifestAtPath, verifyStoppedBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { authoritySourceDatabaseIdentity } from "../../../../src/backend/storage/sqlite/database-identity.js";
 import { AuthorityBackupManifestSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";
@@ -271,4 +271,30 @@ export async function checkPublishedMember(f: WindowsProfileCopy, clock: Clock, 
     if (!before) assert.throws(() => parseBackupManifestFile(manifest), /windows-backup-pending/u);
     if (replace) assert.deepEqual(readFileSync(member), readFileSync(member + ".held"));
   } finally { spy.mockRestore(); }
+  if (before) return;
+  if (replace) assert.notEqual(lstatSync(member, { bigint: true }).ino, lstatSync(member + ".held", { bigint: true }).ino);
+  rmSync(member + (journal ? "-journal" : ".held"));
+  await replayPublication(f, clock, manifest, { healthy: journal, missing: replace || journal ? undefined : member });
+}
+
+async function replayPublication(f: WindowsProfileCopy, clock: Clock, manifest: string, change: { healthy: boolean; missing: string | undefined }) {
+  const state = manifest.slice(0, -".manifest.json".length);
+  const prefix = join(dirname(state), ".authority-" + shutdownManifestToken(manifest));
+  const note = prefix + ".attempt", stage = prefix + ".manifest.json.tmp";
+  const proof = (path: string) => {
+    const { dev, ino, nlink } = lstatSync(path, { bigint: true });
+    assert.equal(nlink, 1n);
+    return { dev, ino, bytes: readFileSync(path) };
+  };
+  const paths = [state, state + ".timeline.db", state + ".dashboard.db"].filter(path => path !== change.missing);
+  const expected = new Map(paths.map(path => [path, proof(path)]));
+  expected.set(stage, proof(manifest));
+  if (!change.healthy) expected.set(note, proof(note));
+  using warnings = vi.spyOn(process.stderr, "write");
+  await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
+  assert.equal(warnings.mock.calls.filter(([message]) => String(message).includes("An unfinished backup file could not be identified.")).length, Number(!change.healthy));
+  const extra = change.healthy ? [] : [prefix + ".reported"];
+  assert.deepEqual(readdirSync(dirname(state)).map(name => join(dirname(state), name)).sort(), [...expected.keys(), ...extra].sort());
+  for (const [path, identity] of expected) assert.deepEqual(proof(path), identity);
+  if (!change.healthy) assert.equal(readFileSync(prefix + ".reported").length, 0);
 }
