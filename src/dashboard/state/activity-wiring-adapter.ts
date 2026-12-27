@@ -94,21 +94,21 @@ function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, 
   const settled = loaded ? { request: browseRequest, result: cachedBrowse.value.data } : observed;
   useEffect(() => {
     if (base.state !== "loaded" || client === undefined || selection === undefined || browseInput?.success !== true) return;
-    let active = true;
-    const current = () => resource.stale() === reset && resource.snapshot() === base;
+    const controller = new AbortController();
+    const current = () => !controller.signal.aborted && resource.stale() === reset && resource.snapshot() === base;
     const settle = (result: ActivityDrilldownData) => {
-      if (!active || !current()) return;
+      if (!current()) return;
       const next = { request: browseRequest, result };
       setObserved(next);
       setRefusal(previous => rememberRefusal(previous, next));
     };
     const fail = (error: unknown) => {
-      if (!active || !current() || error instanceof SettingsReadSuperseded) return;
+      if (!current() || error instanceof SettingsReadSuperseded) return;
       expirePopulation(client, owner, rangeKey, selection);
       settle(browseFailure(error));
     };
     queueMicrotask(() => {
-      if (!active || !current()) return;
+      if (!current()) return;
       void browseResource.read(async signal => {
         const read = await client.readActivityPopulation(selection, browseInput.data, signal);
         if (!current()) throw new SettingsReadSuperseded();
@@ -116,9 +116,9 @@ function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, 
         const data = await projectActivityBrowse(client, { selection, result: read.browse, sources }, signal);
         if (!current()) throw new SettingsReadSuperseded();
         return { selection, data };
-      }, "DASHBOARD_READ_FAILED").then(value => settle(value.data), fail);
+      }, "DASHBOARD_READ_FAILED", undefined, controller.signal).then(value => settle(value.data), fail);
     });
-    return () => { active = false; };
+    return () => controller.abort();
   }, [base, client, selection, browseInput, browseRequest, sources, browseResource, owner, rangeKey, resource, reset]);
   const retainedRefusal = refusal !== undefined && sameBrowseSelection(refusal.request, browseRequest) ? refusal.result : undefined;
   const currentFailure = useMemo(() => base.state === "loaded" && cachedBrowse.state === "failed"
