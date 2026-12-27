@@ -132,7 +132,7 @@ it.each(["NONE", "CASH"])("keeps personal fields out of election observations fo
   const observations = f.diagnostics(result.started).flatMap(({ payload }) =>
     payload.kind === "span" && payload.event.t === "data.observed" ? payload.event.points : []);
   assert.ok(observations.some(point => point.field === "reason"));
-  assert.doesNotMatch(JSON.stringify(observations), /Example, Alex|10000001/u);
+  assert.doesNotMatch(JSON.stringify(observations), /Example, Alex|10000001|SX-8-(?:CT|OT)-30/u);
 });
 
 it.each(["NONE", "CACH", "CT"])("kronos-pay-rule/election skips %s before any Kronos operation", async election => {
@@ -212,6 +212,8 @@ it.each([
   const f = await fixture(outcome, "CASH", reverse);
   const first = await f.run();
   assert.deepEqual(first.failures, []);
+  const history = readAttemptOrContinuationCheckpoint(f.database.authority, first.started.envelope, "rule-history");
+  assert.ok(history?.provenance.some(fact => fact.source === "live" && fact.path === (outcome === "change" ? "existing" : "existing.kind")));
   const events = [...f.events];
   const { writeIntents, runCheckpoints } = f.database.authority;
   const retained = () => writeIntents.findByPermanentKey("new-kronos", "new-kronos:pay-rule|10000001|2026-07-01");
@@ -222,9 +224,8 @@ it.each([
   assert.deepEqual(reused.failures, []);
   assert.deepEqual(PayRuleResultSchema.parse(reused.result).receipt, PayRuleResultSchema.parse(first.result).receipt);
   assert.equal(PayRuleResultSchema.parse(reused.result).state, "already-set");
-  const reusedCheckpoint = runCheckpoints.listByAttempt(reused.started.envelope.workflow, reused.started.envelope.itemId,
-    "save-rule", reused.started.envelope.attempt).find(row => row.runId === reused.runId);
-  assert.equal(reusedCheckpoint, undefined);
+  const run = reused.started.envelope;
+  assert.equal(runCheckpoints.listByAttempt(run.workflow, run.itemId, "save-rule", run.attempt).find(row => row.runId === reused.runId), undefined);
   assert.deepEqual(retained(), receipt);
   for (const dryRun of [true, false]) {
     const changed = await f.run(dryRun, true);

@@ -1,3 +1,5 @@
+import { NewKronosReadPayRuleHistory } from "../../../src/models/systems/new-kronos/read-pay-rule-history.js";
+import { payRuleProofExample } from "../../../src/models/systems/new-kronos/match-pay-rule.js";
 import { redactValue } from "../../../src/rules/redaction/redaction.js";
 import { SaveSctDraft, CreateSctRedistribution, SaveSctValidation, SubmitSct } from "../../../src/models/systems/ucpath/save-sct-phase.js";
 import assert from "node:assert/strict";
@@ -5,12 +7,12 @@ import { createHash } from "node:crypto";
 import { it } from "vitest";
 import {
   EVIDENCE_FIELD_CLASSIFICATIONS, classifyEvidenceLeaf, evidenceLeaves, redactEvidenceLeaf,
-  evidenceScopeKey,
+  evidenceScopeKey, protectWorkflowObservation, redactObservedEvidenceLeaf,
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "204f1d26d3d8aa919fb5aa3171cfe2a1f38229edd4169cd62b3d54c26d88c8c5";
-const NON_STANDALONE_OCR_DIGEST = "aa4bee15675c566d4b6527d8e52385014316ae5b0af89ae41a6592181abf87af";
+const EXPECTED_DIGEST = "8b34c2027a7a78ddbee4aee3e286de62baadbfa42f44d1d3844c8f423aa911ab";
+const NON_STANDALONE_OCR_DIGEST = "4751631dbc9d20379f17e29c2316c3f461d794a86acb9183a6b81beba4c1dc52";
 
 const standaloneOcrInput = {
   allowed: ["document.bytes", "document.mediaType", "formType", "reading.kind", "rosterChoice", "rosterMode",
@@ -36,7 +38,7 @@ function classificationDigest(rows: readonly EvidenceFieldClassification[]): str
 }
 
 it("pins the number of evidence classification rows", () => {
-  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 5396);
+  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 5397);
 });
 
 it("declares each evidence scope and path only once", () => {
@@ -234,7 +236,78 @@ it("keeps compensation rates and exact employee-record receipts private", () => 
   }
 });
 
+it.each([
+  ["task-output:new-kronos/read-pay-rule-history", "existing"],
+  ["task-output:new-kronos/save-pay-rule", "receipt"],
+  ["write-proof:new-kronos/save-pay-rule", ""],
+  ["task-output:new-kronos/match-pay-rule", "proof"],
+  ["task-output:new-kronos/verify-pay-rule", "proof"],
+  ["workflow-result:kronos-pay-rule", "receipt"],
+  ["workflow-result:kronos-pay-rule-update", "receipt"],
+])("drops pay and review status from the diagnostic projection of %s", (key, prefix) => {
+  const row = EVIDENCE_FIELD_CLASSIFICATIONS.find(entry => evidenceScopeKey(entry.scope) === key);
+  assert.ok(row);
+  for (const presentAtReview of [true, false]) {
+    const leaves = evidenceLeaves({ ...payRuleProofExample, presentAtReview }, prefix);
+    assert.deepEqual(leaves.map(leaf => leaf.field), ["effectiveDate", "emplId", "kind", "payRule", "presentAtReview", "source"]);
+    const projected = leaves.map(leaf => {
+      const { classification, transform } = classifyEvidenceLeaf(row.scope, leaf.path);
+      const retained = redactEvidenceLeaf(row.scope, leaf);
+      assert.deepEqual(retained, { key: leaf.path, state: "allowed", classification, transform: "allow", value: leaf.value });
+      const field = redactValue(classification, transform, leaf.value);
+      if (leaf.field === "payRule" || leaf.field === "presentAtReview") {
+        assert.deepEqual(field, { state: "redacted", classification: "sensitive-hr", transform: "drop" });
+      }
+      if (leaf.field === "emplId") {
+        assert.deepEqual(field, { state: "transformed", classification: "direct-identifier", transform: "last4", value: "0001" });
+      }
+      return field;
+    });
+    assert.doesNotMatch(JSON.stringify(projected), /10000001|SX-8-OT-30/u);
+  }
+});
+
+it("rederives retained Kronos history evidence from the recorded existing field without exposing observations", () => {
+  const history = NewKronosReadPayRuleHistory;
+  const scope = { kind: "task-output", taskId: history.id } as const;
+  const absent = history.output.parse(history.example);
+  assert.deepEqual(evidenceLeaves(absent.existing, "existing"), [{ path: "existing", field: "existing", value: null }]);
+  assert.deepEqual(evidenceLeaves(absent.existing, "existing").map(leaf => redactEvidenceLeaf(scope, leaf)), [
+    { key: "existing", state: "allowed", classification: "sensitive-hr", transform: "allow", value: null },
+  ]);
+  const { classification, transform } = classifyEvidenceLeaf(scope, "existing");
+  assert.deepEqual(redactValue(classification, transform, absent.existing), { state: "redacted", classification: "sensitive-hr", transform: "drop" });
+  for (const existing of [null, payRuleProofExample]) {
+    const output = history.output.parse({ ...history.example, existing });
+    const recorded = evidenceLeaves(existing, "existing");
+    const rederived = evidenceLeaves(output).filter(leaf => leaf.field !== "historyDigest");
+    assert.deepEqual(recorded.map(leaf => redactEvidenceLeaf(scope, leaf)), rederived.map(leaf => redactEvidenceLeaf(scope, leaf)));
+    for (const workflow of ["kronos-pay-rule", "kronos-pay-rule-update"]) {
+      for (const leaf of recorded) {
+        const observed = redactObservedEvidenceLeaf(scope, leaf);
+        assert.deepEqual(protectWorkflowObservation(workflow, history.id, observed),
+          { key: leaf.path, state: "redacted", classification: "direct-identifier", transform: "drop" });
+      }
+    }
+  }
+});
+
 it("protects the original New Kronos pay rule history fingerprints", () => {
+  const history = NewKronosReadPayRuleHistory;
+  const scope = `task-output:${history.id}`;
+  const present = history.output.parse({ ...history.example, existing: payRuleProofExample });
+  const paths = [history.example, present].flatMap(value => evidenceLeaves(value).map(leaf => leaf.path));
+  assert.deepEqual([...new Set(paths)].sort(), [
+    "existing", "existing.effectiveDate", "existing.emplId", "existing.kind", "existing.payRule",
+    "existing.presentAtReview", "existing.source", "historyDigest",
+  ]);
+  for (const path of ["existing", "existing.payRule", "existing.presentAtReview"]) {
+    assert.deepEqual(classification(scope, path), ["sensitive-hr", "drop"]);
+  }
+  assert.deepEqual(classification(scope, "existing.emplId"), identifier);
+  for (const path of ["existing.effectiveDate", "existing.kind", "existing.source"]) {
+    assert.deepEqual(classification(scope, path), diagnostic);
+  }
   const digest = ["direct-identifier", "digest"];
   assert.deepEqual(classification("task-output:new-kronos/read-pay-rule-history", "historyDigest"), digest);
   assert.deepEqual(classification("task-output:new-kronos/stage-pay-rule", "staged.historyDigest"), digest);
