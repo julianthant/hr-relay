@@ -24,9 +24,6 @@
       "backend/storage/admission/admission.ts": 1,
       "backend/storage/browser-roots.ts": 1
     },
-    "backend/storage/configuration/canonical-credential-store.ts": {
-      "backend/storage/configuration/protected-settings-upgrade.ts": 1
-    },
     "backend/storage/maintenance/fixed-layout.ts": {
       "backend/storage/admission/admission.ts": 1,
       "backend/storage/sqlite/authority-database.ts": 1,
