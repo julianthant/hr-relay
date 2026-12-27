@@ -307,12 +307,12 @@ async function earlierCrash(f: Interrupted) {
   return { parked, intent, attempt };
 }
 
-it.each(["direct", "renewed and renamed"])("repairs a %s previous crash park once without changing the run or recording a second park", async history => {
+it.each(["direct", "twice renewed"])("repairs a %s previous crash park once without changing the run or recording a second park", async history => {
   const f = await world.interruptedFixture();
-  if (history === "renewed and renamed") {
+  if (history === "twice renewed") {
     const { runId, claim } = f.recoveryRequest;
-    const renewed = requireLifecycleApplied(f.service.renewClaim({ commandId: randomUUID(), runId, claim }));
-    f.run = requireLifecycleApplied(f.service.transition({ commandId: randomUUID(), runId, expectedVersion: renewed.version, displayName: "Before crash" }));
+    requireLifecycleApplied(f.service.renewClaim({ commandId: randomUUID(), runId, claim }));
+    f.run = requireLifecycleApplied(f.service.renewClaim({ commandId: randomUUID(), runId, claim }));
     f.recoveryRequest.expectedVersion = f.run.version;
   }
   const { parked: original, intent, attempt } = await earlierCrash(f);
@@ -402,7 +402,7 @@ it.each(["missing rename audit", "duplicate crash owner"] as const)("keeps inter
   assertUnprovedPark(f, evidence, claim.workerId, claimOtherRun(f));
 });
 
-it.each(["missing version", "duplicate running owner", "duplicate renewal", "missing audit", "other claim", "illegal priority"] as const)(
+it.each(["missing version", "duplicate running owner", "duplicate renewal", "missing audit", "other claim", "illegal priority", "illegal rename"] as const)(
   "leaves the interrupted save untouched after a pre-crash %s", async damage => {
     const f = await world.interruptedFixture();
     const { runId, now, claim, expectedVersion } = f.recoveryRequest;
@@ -410,19 +410,19 @@ it.each(["missing version", "duplicate running owner", "duplicate renewal", "mis
     if (damage === "duplicate renewal" || damage === "missing audit" || damage === "duplicate running owner") {
       requireLifecycleApplied(f.service.renewClaim({ commandId, runId, claim }));
     } else {
-      assert.equal(f.database.authority.runs.updatePresentation({ runId, now, expectedVersion, displayName: "Synthetic name" }).state, "applied");
+      assert.equal(f.database.authority.runs.renewClaim({ runId, now, claim }).state, "renewed");
     }
-    const renamed = requireLifecycleApplied(f.service.transition({ commandId: randomUUID(), runId, expectedVersion: expectedVersion + 1, displayName: null }));
-    const evidence = await earlierCrash({ ...f, run: renamed, recoveryRequest: { ...f.recoveryRequest, expectedVersion: renamed.version } });
+    const renewed = requireLifecycleApplied(f.service.renewClaim({ commandId: randomUUID(), runId, claim }));
+    const evidence = await earlierCrash({ ...f, run: renewed, recoveryRequest: { ...f.recoveryRequest, expectedVersion: renewed.version } });
     if (damage === "missing audit") removeAudit(f, commandId);
     else if (damage !== "missing version") {
       const id = randomUUID();
-      const other = { ...claim, claimGeneration: claim.claimGeneration + 1 };
-      const operation = damage === "other claim" ? "renew-claim" : "transition";
+      const owner = damage === "other claim" ? { ...claim, claimGeneration: claim.claimGeneration + 1 } : claim;
+      const operation = damage === "other claim" || damage === "duplicate renewal" ? "renew-claim" : "transition";
       const version = damage === "duplicate running owner" ? expectedVersion - 1 : expectedVersion;
-      const request = operation === "renew-claim" ? { commandId: id, runId, claim: other }
+      const request = operation === "renew-claim" ? { commandId: id, runId, claim: owner }
         : { commandId: id, runId, expectedVersion: version, ...(damage === "illegal priority" ? { priority: "interactive" } : { displayName: "Competing name" }) };
-      const fence = operation === "renew-claim" ? { kind: "claim", ...other } : { kind: "version", expectedVersion: version };
+      const fence = operation === "renew-claim" ? { kind: "claim", ...owner } : { kind: "version", expectedVersion: version };
       const command = { kind: "run-lifecycle", commandId: id, operation, request, recordedAt: now, fence, requestFingerprint: runLifecycleRequestFingerprint(operation, request) };
       insertHistory(f, version + 1, command);
     }
