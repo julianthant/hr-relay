@@ -33,49 +33,49 @@ function observePayrollGrid(nodes: Element[], { selectors, memberAttribute, page
   memberAttribute: SyntheticMemberAttribute | undefined;
   pager: { next: string; previous: string | undefined };
 }) {
-  const visible = (node: Element) => {
-    const { width, height } = node.getBoundingClientRect();
-    return width > 0 && height > 0 && getComputedStyle(node).visibility === "visible" && !node.closest('[aria-hidden="true"]');
+  const grid = {
+    visible(node: Element) {
+      const { width, height } = node.getBoundingClientRect();
+      return width > 0 && height > 0 && getComputedStyle(node).visibility === "visible" && !node.closest('[aria-hidden="true"]');
+    },
+    isMarkedMember(node: Element) { return memberAttribute !== undefined && node.hasAttribute(memberAttribute); },
+    isColumnLabel(node: Element) { return node.id.endsWith("$lbl") && node.matches("thead th[scope=col], thead th[scope=col] label"); },
+    slot(node: Element) { return node.id.slice(node.id.lastIndexOf("$") + 1); },
+    rowIndex(node: Element) {
+      const row = node.closest("tr");
+      return row instanceof HTMLTableRowElement && row.closest("table") === table ? row.rowIndex : -1;
+    },
+    read(cells: Element[]) {
+      return cells.map(node => [grid.slot(node), { rowIndex: grid.rowIndex(node), text: node.textContent?.trim() }] as const);
+    },
+    readPager(selector: string): PagerControl[] {
+      return nodes.filter(node => node.matches(selector) && node.closest("table") === table).map(node => ({
+        visible: grid.visible(node), image: node instanceof HTMLImageElement, id: node.id, alt: node.getAttribute("alt"),
+        actionable: node.closest('a, button, [role="button"], [role="link"], [onclick], [tabindex], [aria-disabled="false"]') !== null,
+      }));
+    },
   };
-  const isMarkedMember = (node: Element) => memberAttribute !== undefined && node.hasAttribute(memberAttribute);
-  const isColumnLabel = (node: Element) =>
-    node.id.endsWith("$lbl") && node.matches("thead th[scope=col], thead th[scope=col] label");
-  const members = nodes.filter(node => isMarkedMember(node) || !isColumnLabel(node));
-  const checkboxes = members.filter(node => node.matches(selectors.selections) || isMarkedMember(node));
+  const members = nodes.filter(node => grid.isMarkedMember(node) || !grid.isColumnLabel(node));
+  const checkboxes = members.filter(node => node.matches(selectors.selections) || grid.isMarkedMember(node));
   const positions = members.filter(node => node.matches(selectors.positions));
   const dates = members.filter(node => node.matches(selectors.dates));
   const fields = [...checkboxes, ...positions, ...dates];
   const table = checkboxes[0]?.closest("table");
   if (!table || fields.some(node => node.closest("table") !== table))
     throw new Error("SCT_SELECTION_INVALID: payroll rows do not share one grid");
-  if (fields.some(node => !visible(node)))
+  if (fields.some(node => !grid.visible(node)))
     throw new Error("SCT_SELECTION_INVALID: payroll member control or cell is hidden");
-  const slot = (node: Element) => node.id.slice(node.id.lastIndexOf("$") + 1);
-  const rowIndex = (node: Element) => {
-    const row = node.closest("tr");
-    return row instanceof HTMLTableRowElement && row.closest("table") === table ? row.rowIndex : -1;
-  };
-  const read = (cells: Element[]) => cells.map(node => [slot(node), { rowIndex: rowIndex(node), text: node.textContent?.trim() }] as const);
-  const readPager = (selector: string): PagerControl[] => nodes
-    .filter(node => node.matches(selector) && node.closest("table") === table)
-    .map(node => ({
-      visible: visible(node),
-      image: node instanceof HTMLImageElement,
-      id: node.id,
-      alt: node.getAttribute("alt"),
-      actionable: node.closest('a, button, [role="button"], [role="link"], [onclick], [tabindex], [aria-disabled="false"]') !== null,
-    }));
   return {
-    nextControls: readPager(pager.next),
-    previousControls: pager.previous ? readPager(pager.previous) : [],
+    nextControls: grid.readPager(pager.next),
+    previousControls: pager.previous ? grid.readPager(pager.previous) : [],
     checkboxes: checkboxes.map(node => {
       if (!(node instanceof HTMLInputElement) || node.type !== "checkbox" || !node.matches(selectors.selections)) {
         throw new Error("SCT_SELECTION_INVALID: invalid payroll selection control");
       }
-      return { slot: slot(node), rowIndex: rowIndex(node), rowId: memberAttribute && node.getAttribute(memberAttribute), selected: node.checked, disabled: node.disabled };
+      return { slot: grid.slot(node), rowIndex: grid.rowIndex(node), rowId: memberAttribute && node.getAttribute(memberAttribute), selected: node.checked, disabled: node.disabled };
     }),
-    positions: read(positions),
-    dates: read(dates),
+    positions: grid.read(positions),
+    dates: grid.read(dates),
   };
 }
 async function readPayrollGrid(port: SctPage, memberAttribute: SyntheticMemberAttribute | undefined) {
