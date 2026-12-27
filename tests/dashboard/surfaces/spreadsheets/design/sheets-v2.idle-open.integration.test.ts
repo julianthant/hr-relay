@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { act, createElement, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, it, vi } from 'vitest';
+import { DashboardErrorReportSchema } from '../../../../../src/models/events/debug-report.js';
+import { WorkbookLibraryActionResultSchema } from '../../../../../src/models/dashboard/workbook-library.js';
 import { ViewNavigationContext } from '../../../../../src/dashboard/app/navigation/view-route-model.js';
 import { createDashboardClient } from '../../../../../src/dashboard/client/index.js';
 import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
@@ -27,29 +29,51 @@ afterEach(async () => {
   await world.cleanup();
 }, 60_000);
 
-async function library() {
+const detail = (id: string) => '/api/v1/workbooks/' + encodeURIComponent(id);
+
+function requests(origin: string, ids: string[]) {
+  const action = Promise.withResolvers<Response>();
+  const release = Promise.withResolvers<void>();
+  const statuses: string[] = [];
+  const queries: string[] = [];
+  const writes: string[] = [];
+  const diagnostics: ReturnType<typeof DashboardErrorReportSchema.parse>[] = [];
+  const reads: { id: string; signal: AbortSignal; reply: PromiseWithResolvers<Response>; served: Promise<Response> }[] = [];
+  const create = () => createDashboardClient({ baseUrl: origin, surface: () => 'settings', fetchImpl: async (url, init) => {
+    const { pathname, search } = new URL(url);
+    const headers = new Headers(init?.headers);
+    headers.set('origin', origin);
+    const method = init?.method ?? 'GET';
+    const route = method + ' ' + pathname + search;
+    if (route === 'POST /api/v1/debug/errors') diagnostics.push(DashboardErrorReportSchema.parse(JSON.parse(String(init?.body))));
+    else if (method !== 'GET') writes.push(route);
+    if (route === 'POST ' + detail(ids[0]) + '/library-actions') {
+      const response = await fetch(url, { ...init, headers });
+      action.resolve(response.clone());
+      await release.promise;
+      return response;
+    }
+    if (method === 'GET' && pathname.includes('/library-actions/')) statuses.push(route);
+    if (search && ids.some(key => pathname === detail(key))) queries.push(route);
+    const id = ids.find(key => route === 'GET ' + detail(key));
+    if (!id) return fetch(url, { ...init, headers });
+    assert.ok(init?.signal);
+    const reply = Promise.withResolvers<Response>();
+    reads.push({ id, signal: init.signal, reply, served: fetch(url, { ...init, headers, signal: null }) });
+    return reply.promise;
+  } });
+  return { create, reads, writes, diagnostics, action, release, statuses, queries };
+}
+
+async function library(strict = true) {
   const relay = await world.open();
   await relay.client.readProfileSession();
   const first = await relay.client.workbookCreate({ ...newEditableWorkbook(), name: 'First.xlsx' });
   const second = await relay.client.workbookCreate({ ...newEditableWorkbook(), name: 'Second.xlsx' });
   const ids = [first.libraryId, second.libraryId];
-  const writes: string[] = [];
-  const diagnostics: string[] = [];
-  const reads: { id: string; signal: AbortSignal; reply: PromiseWithResolvers<Response>; served: Promise<Response> }[] = [];
-  const client = createDashboardClient({ baseUrl: relay.origin, surface: () => 'settings', fetchImpl: (url, init) => {
-    const path = new URL(url).pathname;
-    const headers = new Headers(init?.headers);
-    headers.set('origin', relay.origin);
-    const method = init?.method ?? 'GET';
-    if (path === '/api/v1/debug/errors') diagnostics.push(path);
-    else if (method !== 'GET') writes.push(method + ' ' + path);
-    const id = ids.find(key => path === '/api/v1/workbooks/' + encodeURIComponent(key));
-    if (!id) return fetch(url, { ...init, headers });
-    assert.ok(init?.signal);
-    const reply = Promise.withResolvers<Response>();
-    reads.push({ id, signal: init.signal, reply, served: fetch(url, { headers }) });
-    return reply.promise;
-  } });
+  const traffic = requests(relay.origin, ids);
+  const { reads, writes, statuses, queries } = traffic;
+  let client = traffic.create();
   await client.readProfileSession();
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   const show = (state: DocumentVisibilityState) => {
@@ -68,7 +92,13 @@ async function library() {
     const value = { view: { spreadsheet }, start: false, setStart() {}, update() {} };
     const children = createElement(ViewNavigationContext.Provider, { value }, createElement(Panel));
     const binding = createElement(FixtureCommandBinding, { actorId: 'local-operator', nowIso, children });
-    await act(async () => root?.render(createElement(StrictMode, null, createElement(DashboardClientProvider, { client, children: binding }))));
+    const app = createElement(DashboardClientProvider, { client, children: binding });
+    await act(async () => root?.render(strict ? createElement(StrictMode, null, app) : app));
+  }
+  async function replaceClient() {
+    client = traffic.create();
+    await client.readProfileSession();
+    await select(first.libraryId);
   }
   const adapter = () => {
     assert.ok(session);
@@ -78,15 +108,17 @@ async function library() {
     await relay.waitFor(() => !adapter().snapshot().catalogRefreshing && !adapter().snapshot().refreshing || undefined, 'catalog and list');
     assert.equal(adapter().snapshot().catalog.length, 2);
   }
-  async function unchanged() {
+  async function unchanged(expectedWrites: string[] = []) {
     await Promise.all(reads.map(read => read.served));
-    assert.deepEqual(writes, []);
+    assert.deepEqual(writes, expectedWrites);
+    assert.deepEqual(statuses, []);
+    assert.deepEqual(queries, []);
     assert.deepEqual(relay.stored.runs(), []);
     assert.equal(relay.stored.writeIntents(), 0);
     assert.deepEqual(await relay.client.workbookOpen(first.libraryId), first);
     assert.deepEqual(await relay.client.workbookOpen(second.libraryId), second);
   }
-  return { relay, adapter, select, settled, unchanged, reads, show, diagnostics, a: first.libraryId, b: second.libraryId };
+  return { ...traffic, relay, adapter, select, replaceClient, settled, unchanged, show, a: first.libraryId, b: second.libraryId };
 }
 
 it('joins replay and retires held A B A opens on route, epoch and unmount', async () => {
@@ -124,7 +156,7 @@ it('joins replay and retires held A B A opens on route, epoch and unmount', asyn
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
 it('pauses network and busy retries across hides without renewing the budget and opens on explicit Retry', async () => {
-  const { select, settled, reads, show, a, adapter, relay, unchanged } = await library();
+  const { select, settled, reads, show, a, adapter, relay, diagnostics, unchanged } = await library();
   show('hidden');
   await select(a);
   await settled();
@@ -161,6 +193,8 @@ it('pauses network and busy retries across hides without renewing the budget and
   await relay.press(() => document.body, /^Retry$/u);
   assert.deepEqual(reads.map(read => read.id), [a, a, a, a]);
   await act(async () => reads[3].reply.resolve(await reads[3].served));
+  assert.deepEqual(diagnostics.map(({ route, code, reason }) => ({ route, code, reason })),
+    [{ route: '/api/v1/workbooks', code: 'DASHBOARD_READ_FAILED', reason: 'read-deadline' }]);
   assert.ok(document.querySelector('section[aria-label="Preview"]'));
   assert.equal(adapter().draft(a)?.opened?.version, 1);
   assert.equal(adapter().snapshot().openFailure, undefined);
@@ -182,6 +216,11 @@ it('cancels backoff and hidden waits on close, discard, history, unmount and fin
   show('hidden');
   await advance(250);
   await act(async () => adapter().discard());
+  assert.equal(adapter().snapshot().opening, undefined);
+  await act(async () => show('visible'));
+  await advance(250);
+  assert.deepEqual(reads.map(read => read.id), [a, b]);
+  show('hidden');
   await select(a);
   await select(null);
   await act(async () => show('visible'));
@@ -204,4 +243,72 @@ it('cancels backoff and hidden waits on close, discard, history, unmount and fin
   assert.equal(adapter().snapshot().openFailure, undefined);
   assert.deepEqual(diagnostics, []);
   await unchanged();
+}, 180_000);
+
+it('retires the held workbook on same-ID client replacement before accepting the new reply', async () => {
+  const { select, replaceClient, settled, reads, adapter, a, unchanged, diagnostics } = await library(false);
+  await select(a);
+  await settled();
+  const old = adapter();
+  await replaceClient();
+  await settled();
+  assert.deepEqual(reads.map(read => read.id), [a, a]);
+  assert.deepEqual(reads.map(read => read.signal.aborted), [true, false]);
+  await act(async () => reads[0].reply.resolve(await reads[0].served));
+  assert.equal(old.draft(a), undefined);
+  assert.equal(adapter().snapshot().opening, a);
+  await act(async () => reads[1].reply.resolve(await reads[1].served));
+  assert.ok(document.querySelector('section[aria-label="Preview"]'));
+  assert.equal(adapter().draft(a)?.opened?.version, 1);
+  assert.deepEqual(diagnostics, []);
+  await unchanged();
+}, 180_000);
+
+it.each(['held', 'refused'])('retains a %s selection while the previous workbook confirms its pin', async state => {
+  const { select, settled, reads, adapter, a, b, relay, action, release, unchanged, diagnostics } = await library(false);
+  await select(a);
+  await settled();
+  await act(async () => reads[0].reply.resolve(await reads[0].served));
+  await relay.press(() => document.body, /^Pin First\.xlsx$/u);
+  const response = await action.promise;
+  assert.equal(response.status, 200);
+  const record = WorkbookLibraryActionResultSchema.parse(await response.json());
+  assert.equal(record.libraryId, a);
+  assert.deepEqual(record.action.change, { kind: 'pin' });
+  assert.equal(record.action.expectedVersion, 1);
+  await select(b);
+  if (state === 'refused') {
+    await act(async () => reads[1].reply.resolve(Response.json({
+      state: 'error', code: 'DASHBOARD_READ_FAILED', message: 'unavailable', retryable: false,
+    }, { status: 503 })));
+    assert.match(document.body.textContent ?? '', /Could not open this spreadsheet/u);
+  }
+  const failure = adapter().snapshot().openFailure;
+  release.resolve();
+  await relay.waitFor(() => reads[2], 'readback of pinned workbook');
+  assert.deepEqual(reads.map(read => read.id), [a, b, a]);
+  await act(async () => reads[2].reply.resolve(await reads[2].served));
+  await settled();
+  assert.equal(adapter().draft(a)?.opened?.version, 1);
+  assert.equal(adapter().snapshot().catalog.find(entry => entry.libraryId === a)?.state.pinned, true);
+  assert.deepEqual(adapter().snapshot().pendingLibraries, []);
+  await act(async () => adapter().open(null));
+  if (state === 'refused') {
+    assert.equal(failure?.id, b);
+    assert.equal(adapter().snapshot().openFailure === failure, true);
+    await relay.press(() => document.body, /^Retry$/u);
+    assert.deepEqual(reads.map(read => read.id), [a, b, a, b]);
+  } else {
+    assert.equal(reads[1].signal.aborted, false);
+    assert.equal(adapter().snapshot().opening, b);
+  }
+  const selected = reads[state === 'held' ? 1 : 3];
+  await act(async () => selected.reply.resolve(await selected.served));
+  assert.ok(document.querySelector('section[aria-label="Preview"]'));
+  assert.equal(adapter().draft(b)?.opened?.version, 1);
+  assert.equal(adapter().snapshot().openFailure, undefined);
+  assert.deepEqual(diagnostics.map(({ route, code, status, reason }) => [route, code, status, reason]),
+    state === 'held' ? [] : [['/api/v1/workbooks', 'DASHBOARD_READ_FAILED', 503, 'operation-failed']]);
+  assert.deepEqual(await relay.client.workbookLibraryActionStatus(a, record.action.operationId), { state: 'recorded', record });
+  await unchanged(['POST ' + detail(a) + '/library-actions']);
 }, 180_000);
