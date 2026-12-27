@@ -48,18 +48,21 @@ function assertSeparateWorkspace(workspace: string, installedRoots: readonly str
   }
 }
 
+export function assertDisposableDirectory(workspace: string, host: ApplicationDataHostFacts): void {
+  const overlapsWorkspace = (path: string) => within(path, workspace) || within(workspace, path);
+  const installedRoots = (["production", "staging", "development"] as const).map(profile => installedApplicationDataWorkspace(host, profile));
+  installedRoots.push(branchProfilesRoot(host));
+  if (installedRoots.some(overlapsWorkspace)) throw new Error("disposable-profile-overlaps-installed-profile");
+  if (realpathSync(workspace) !== workspace || !lstatSync(workspace).isDirectory()) throw new Error("disposable-profile-directory-refused");
+  assertSeparateWorkspace(workspace, installedRoots, overlapsWorkspace);
+}
+
 function validateDisposableProfileWorkspace(workspace: string): string {
   try {
     if (runtimeProfile === "production" || !isAbsolute(workspace)) {
       throw new Error("disposable-profile-directory-refused");
     }
-    const host = currentApplicationDataHostFacts();
-    const overlapsWorkspace = (path: string) => within(path, workspace) || within(workspace, path);
-    const installedRoots = (["production", "staging", "development"] as const).map(profile => installedApplicationDataWorkspace(host, profile));
-    installedRoots.push(branchProfilesRoot(host));
-    if (installedRoots.some(overlapsWorkspace)) throw new Error("disposable-profile-overlaps-installed-profile");
-    if (realpathSync(workspace) !== workspace || !lstatSync(workspace).isDirectory()) throw new Error("disposable-profile-directory-refused");
-    assertSeparateWorkspace(workspace, installedRoots, overlapsWorkspace);
+    assertDisposableDirectory(workspace, currentApplicationDataHostFacts());
     const marker = lstatSync(join(workspace, DISPOSABLE_PROFILE_CLONE_MARKER));
     if (!marker.isFile() || marker.nlink !== 1 || marker.size !== 0) throw new Error("disposable-profile-marker-invalid");
     return workspace;

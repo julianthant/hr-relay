@@ -1,12 +1,13 @@
-import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { currentApplicationDataHostFacts, installedApplicationDataWorkspace, runtimeBranch } from "../../src/backend/app/config/launch-workspace.js";
-import { copySigninFixtureWorkspace, disposableProfileWorkspace } from "../../src/backend/app/config/runtime-isolation.js";
+import { assertDisposableDirectory, copySigninFixtureWorkspace, disposableProfileWorkspace } from "../../src/backend/app/config/runtime-isolation.js";
 import { acquireRuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
 import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../src/backend/storage/configuration/duo-signing.js";
+import { readPendingShutdownBackup } from "../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, readSeededLaunch } from "../../src/models/config/secrets.js";
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { runDevDashboard } from "../dev/dashboard.js";
@@ -23,17 +24,22 @@ function readControl(path: string): unknown {
 }
 
 function copyStoppedProfile(): string {
-  const source = installedApplicationDataWorkspace(currentApplicationDataHostFacts(), profile);
+  const host = currentApplicationDataHostFacts();
+  const source = installedApplicationDataWorkspace(host, profile);
   const installed = lstatSync(source, { bigint: true });
   if (!installed.isDirectory() || realpathSync(source) !== source
     || lstatSync(join(source, DISPOSABLE_PROFILE_CLONE_MARKER), { throwIfNoEntry: false }) !== undefined) {
     throw new Error("disposable-upgrade-source-refused");
   }
   const temporary = realpathSync(tmpdir());
-  for (let path = temporary; path !== dirname(path); path = dirname(path)) {
-    const { dev, ino } = statSync(path, { bigint: true });
-    if (dev === installed.dev && ino === installed.ino) throw new Error("disposable-upgrade-target-refused");
+  assertDisposableDirectory(temporary, host);
+  for (const directory of [join(source, ".tracker"), join(source, ".tracker", "data")]) {
+    if (!lstatSync(directory).isDirectory()) throw new Error("disposable-upgrade-source-refused");
   }
+  let pending: ReadonlySet<string> | undefined;
+  try { pending = readPendingShutdownBackup(source); }
+  catch (cause) { throw new Error("disposable-upgrade-shutdown-unknown", { cause }); }
+  if (pending !== undefined) throw new Error("disposable-upgrade-backup-pending");
   const control = z.looseObject({ workspace: z.literal(source) });
   const workspace = mkdtempSync(join(temporary, "relay-upgrade-"));
   try {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, it, vi } from "vitest";
@@ -10,8 +11,22 @@ import * as launch from "../../../src/backend/app/config/launch-workspace.js";
 import * as lifetime from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../../src/backend/storage/configuration/duo-signing.js";
 import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
+import * as shutdown from "../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 
-const overrides = vi.hoisted(() => ({ kind: "" }));
+const overrides = vi.hoisted(() => ({ kind: "", inodeAlias: "" }));
+vi.mock("node:fs", async importOriginal => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    mkdtempSync: vi.fn(actual.mkdtempSync),
+    realpathSync: new Proxy(actual.realpathSync, {
+      apply(target, receiver, args) {
+        if (overrides.inodeAlias && args[0] === overrides.inodeAlias) return overrides.inodeAlias;
+        return Reflect.apply(target, receiver, args);
+      },
+    }),
+  };
+});
 vi.mock("../../../scripts/dev/dashboard.js", () => ({ runDevDashboard: vi.fn(async () => 7) }));
 vi.mock("../../../src/backend/app/config/runtime-isolation.js", async importOriginal => ({
   ...await importOriginal<typeof import("../../../src/backend/app/config/runtime-isolation.js")>(),
@@ -36,7 +51,7 @@ const bind = launcher.bindLauncherLock;
 const acquire = lifetime.acquireRuntimeLifetimeLock;
 const queue = join(".tracker", "data", "state.db");
 const bytes = Buffer.from("queued\0shutdown-paused\0");
-let root: string, source: string;
+let sandbox: string, root: string, source: string;
 let server: Awaited<ReturnType<typeof bind>>, lock: lifetime.RuntimeLifetimeLock | undefined;
 let busyLauncher = 0, busyLifetime = 0;
 const report = vi.fn<(line: string) => void>(() => {
@@ -50,9 +65,12 @@ async function run(args: string[]) {
 const copy = () => run(["--copy-only"]);
 
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), "upgrade-test-")));
+  sandbox = realpathSync(mkdtempSync(join(tmpdir(), "upgrade-test-")));
+  root = join(sandbox, "temporary");
+  mkdirSync(root);
+  vi.mocked(mkdtempSync).mockClear();
   vi.mocked(tmpdir).mockReturnValue(root);
-  const host = process.platform === "win32" ? { platform: "win32", localAppData: root } as const : { platform: "darwin", homeDirectory: root } as const;
+  const host = process.platform === "win32" ? { platform: "win32", localAppData: sandbox } as const : { platform: "darwin", homeDirectory: sandbox } as const;
   vi.spyOn(launch, "currentApplicationDataHostFacts").mockReturnValue(host);
   source = launch.installedApplicationDataWorkspace(host, "development");
   for (const file of rehearsal.rehearsalControlFiles) {
@@ -83,10 +101,11 @@ afterEach(() => {
     busyLauncher = 0;
     busyLifetime = 0;
     overrides.kind = "";
+    overrides.inodeAlias = "";
     vi.mocked(tmpdir).mockReset();
     vi.restoreAllMocks();
     vi.clearAllMocks();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(sandbox, { recursive: true, force: true });
   }
 });
 
@@ -121,12 +140,14 @@ it.each(["launcher", "lifetime"])("refuses a busy %s before allocating a copy", 
     else busyLifetime = held.port;
     await assert.rejects(copy(), kind === "launcher" ? /launcher/u : lifetime.RuntimeAlreadyRunningError);
     assert.equal(server !== undefined, kind === "lifetime");
+    assert.equal(vi.mocked(mkdtempSync).mock.calls.length, 0);
+    assert.equal(vi.mocked(runDevDashboard).mock.calls.length, 0);
     assert.equal(readdirSync(root).some(name => name.startsWith("relay-upgrade-")), false);
     assert.equal(report.mock.calls.length, 0);
   } finally { await held.close(); }
 });
 
-it.each(["alias", "symlink", "malformed", "foreign", "marked", "nested"])("releases both locks without reporting a %s source", async kind => {
+it.each(["alias", "symlink", "malformed", "foreign", "marked", "nested"] as const)("releases both locks without reporting a %s source", async kind => {
   const file = join(source, rehearsal.rehearsalControlFiles[2]);
   if (kind === "alias") {
     renameSync(source, join(root, "actual"));
@@ -138,7 +159,12 @@ it.each(["alias", "symlink", "malformed", "foreign", "marked", "nested"])("relea
   if (kind === "marked") writeFileSync(join(source, DISPOSABLE_PROFILE_CLONE_MARKER), "");
   if (kind === "nested") vi.mocked(tmpdir).mockReturnValue(source);
   const before = readdirSync(source);
-  await assert.rejects(copy());
+  const reason = {
+    alias: "disposable-upgrade-source-refused", marked: "disposable-upgrade-source-refused",
+    malformed: "disposable-upgrade-control-refused", foreign: "disposable-upgrade-control-refused",
+    symlink: "profile-clone-source-symlink", nested: "disposable-profile-overlaps-installed-profile",
+  };
+  await assert.rejects(copy(), { message: reason[kind] });
   assert.ok(server && lock);
   assert.deepEqual(readdirSync(source), before);
   assert.deepEqual(readFileSync(join(source, queue)), bytes);
@@ -165,4 +191,69 @@ it.each(["--copy", "--copy-only=true", "--copy-only --copy-only", "--source else
   await assert.rejects(run(args.split(" ")), /Usage/u);
   assert.equal(report.mock.calls.length, 0);
   assert.equal(vi.mocked(runDevDashboard).mock.calls.length, 0);
+});
+
+async function refusedBeforeCopy(message: string) {
+  await assert.rejects(copy(), { message });
+  assert.ok(server && lock);
+  assert.equal(vi.mocked(mkdtempSync).mock.calls.length, 0);
+  assert.equal(report.mock.calls.length, 0);
+  assert.equal(vi.mocked(runDevDashboard).mock.calls.length, 0);
+}
+
+it.each(["production", "staging", "development", "branches"] as const)("rejects temporary descendants of %s before allocation", async profile => {
+  const host = launch.currentApplicationDataHostFacts();
+  const installed = profile === "branches" ? launch.branchProfilesRoot(host) : launch.installedApplicationDataWorkspace(host, profile);
+  const nested = join(installed, "nested", "temporary");
+  mkdirSync(nested, { recursive: true });
+  vi.mocked(tmpdir).mockReturnValue(nested);
+  await refusedBeforeCopy("disposable-profile-overlaps-installed-profile");
+});
+
+it.each(["temporary", "installed", "inode", "ancestor"] as const)("rejects a %s alias before allocating a copy", async kind => {
+  const installed = launch.installedApplicationDataWorkspace(launch.currentApplicationDataHostFacts(), "staging");
+  const nested = join(root, "nested");
+  mkdirSync(nested);
+  vi.mocked(tmpdir).mockReturnValue(nested);
+  if (kind === "temporary") {
+    symlinkSync(source, join(nested, "alias"), "junction");
+    vi.mocked(tmpdir).mockReturnValue(join(nested, "alias"));
+  } else if (kind === "ancestor") {
+    vi.mocked(tmpdir).mockReturnValue(dirname(source));
+  } else {
+    symlinkSync(root, installed, "junction");
+    if (kind === "inode") overrides.inodeAlias = installed;
+  }
+  await refusedBeforeCopy(kind === "inode" ? "disposable-profile-aliases-installed-profile" : "disposable-profile-overlaps-installed-profile");
+});
+
+it.each(["detached", "stopping", "malformed", "directory"])("refuses %s shutdown state under both locks before allocating", async kind => {
+  const pending = join(source, ".tracker", "data", "shutdown-backup.pending.json");
+  if (kind === "directory") mkdirSync(pending);
+  else if (kind === "malformed") writeFileSync(pending, "{");
+  else writeFileSync(pending, JSON.stringify({ people: [randomUUID()], stopping: kind === "stopping" || undefined }));
+  const read = shutdown.readPendingShutdownBackup;
+  let held = false;
+  const inspect = vi.spyOn(shutdown, "readPendingShutdownBackup").mockImplementation(workspace => {
+    assert.equal(workspace, source);
+    assert.ok(server?.listening && lock);
+    lock.assertHeld();
+    held = true;
+    return read(workspace);
+  });
+  const invalid = kind === "directory" || kind === "malformed";
+  await refusedBeforeCopy(invalid ? "disposable-upgrade-shutdown-unknown" : "disposable-upgrade-backup-pending");
+  assert.equal(inspect.mock.calls.length, 1);
+  assert.ok(held);
+  assert.equal(lstatSync(pending).isDirectory(), kind === "directory");
+});
+
+it.each([".tracker", join(".tracker", "data")])("refuses a linked %s before reading shutdown state", async relative => {
+  const directory = join(source, relative);
+  const target = join(sandbox, "linked");
+  renameSync(directory, target);
+  symlinkSync(target, directory, "junction");
+  const inspect = vi.spyOn(shutdown, "readPendingShutdownBackup");
+  await refusedBeforeCopy("disposable-upgrade-source-refused");
+  assert.equal(inspect.mock.calls.length, 0);
 });

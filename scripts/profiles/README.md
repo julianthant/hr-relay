@@ -68,8 +68,11 @@ registry, naming and isolation rules.
 Quit the installed development dashboard and wait for its shutdown backup to finish.
 From the checkout whose code you want to prove, run
 `npx tsx scripts/profiles/disposable-upgrade.ts --copy-only` with no workspace overrides.
-The command takes the development launcher lock and then the lifetime lock, copies the
-tracker into a marked temporary directory and rebinds its three workspace records.
+The command takes the development launcher lock and then the lifetime lock. Before making
+a copy it refuses a pending or unreadable shutdown backup record, including one still
+marked `stopping`. It checks that the temporary directory is separate from production,
+staging, development and branch storage, including aliases. It then copies the tracker
+into a marked temporary directory and rebinds its three workspace records.
 It releases both locks before printing the path and exits without starting Relay.
 
 For a guarded upgrade, keep that copy and use the same code for both starts. Follow the
