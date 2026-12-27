@@ -220,6 +220,9 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     exportDailyRecords.mockImplementationOnce(() => pendingDownload.promise);
     await click((await exportItems(host))[0]);
     assert.match(host.textContent ?? '', /Preparing download/u);
+    assert.ok(button('Export')?.disabled);
+    assert.equal(button('Export')?.getAttribute('aria-busy'), 'true');
+    assert.equal((await exportItems(host)).length, 0);
     await render('sample');
     await act(async () => pendingDownload.resolve({
       filename: 'fixture.xlsx', mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', bytes: new ArrayBuffer(1),
@@ -227,6 +230,7 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.equal(downloads.mock.calls.length, 4);
     assert.equal((await exportItems(host)).length, 0);
     assert.ok(button('Export')?.disabled);
+    assert.equal(button('Export')?.getAttribute('aria-busy'), null);
     assert.equal(button('Export')?.closest('[data-hover-label]') === null, true);
     assert.equal(exportDailyRecords.mock.calls.length, 5);
     await render('unavailable');

@@ -72,7 +72,7 @@ function RecordExport({ model, draft }: { model: DailyRecordsViewModel; draft: R
   const unavailable = exportUnavailable(model);
   const reason = unavailable ?? readOnly;
   const trigger = <DropdownMenuTrigger asChild><Button className="ds-menu-trigger" disabled={changed || exporting || reason !== undefined}
-      iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button></DropdownMenuTrigger>;
+      aria-busy={exporting} iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button></DropdownMenuTrigger>;
   return <DropdownMenu key={String(changed || unavailable !== undefined)}>
     <Tooltip content={reason === READ_ONLY_REASONS.sample ? undefined : reason}>
       <span role={reason ? "group" : undefined} aria-label={reason} className="inline-flex">{trigger}</span></Tooltip>
