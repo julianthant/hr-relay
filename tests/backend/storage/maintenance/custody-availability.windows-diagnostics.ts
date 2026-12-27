@@ -79,7 +79,7 @@ export const childDiagnostics = `
     const { channel } = await import("node:diagnostics_channel");
     const { profileProcessQuery } = await import("./src/backend/storage/maintenance/process-closure.ts");
     const { custodyFailureStage } = await import("./src/backend/storage/maintenance/windows-root-custody.ts");
-    let calls = 0, stage, injected = false;
+    let calls = 0, stage, matched = false, injected = false;
     const query = profileProcessQuery.spawnSync;
     profileProcessQuery.spawnSync = function (...args) {
       calls++;
@@ -93,7 +93,7 @@ export const childDiagnostics = `
         stage ??= custodyFailureStage(error);
         error = error.cause;
       }
-      process.stdout.write(["custody", phase, calls, injected, stage ?? "unknown"].join(":") + "\\n");
+      process.stdout.write(["custody", phase, calls, matched, injected, stage ?? "unknown"].join(":") + "\\n");
     }
 `;
 
@@ -101,8 +101,8 @@ function childReport(output: unknown) {
   const lines = typeof output === "string" ? output.split(/\r?\n/u) : [];
   const reports: string[] = [];
   for (const line of lines) {
-    const match = /^custody:(move-start|move-published|move-refused|backup-start|backup-closure|close-injection|lock-start|lock-closure|close-complete):(\d{1,6}):(true|false):(.+)$/u.exec(line);
-    if (match) reports.push(`${match[1]} calls=${match[2]} injected=${match[3]} stage=${maskedStage(match[4])}`);
+    const match = /^custody:(move-start|move-published|move-refused|backup-start|backup-closure|close-injection|lock-start|lock-closure|close-complete):(\d{1,6}):(true|false):(true|false):(.+)$/u.exec(line);
+    if (match) reports.push(`${match[1]} calls=${match[2]} matched=${match[3]} injected=${match[4]} stage=${maskedStage(match[5])}`);
   }
   return reports.join(" / ") || "child phase unavailable";
 }
@@ -124,7 +124,7 @@ export async function maskedChild(child: ReturnType<typeof captureNode>) {
 const closeHook = `
     const stream = fs.createReadStream;
     const close = fs.close;
-    let target, matched = false;
+    let target;
     fs.createReadStream = (path, options) => {
       const reader = stream(path, options);
       if (String(path).endsWith(".sqlite.tmp")) reader.once("open", fd => { target = fd; });
@@ -132,7 +132,8 @@ const closeHook = `
     };
     function finishClose(fd, error, callback) {
       if (fd !== target) return callback(error);
-      if (!error) matched = injected = true;
+      matched = true;
+      if (!error) injected = true;
       target = undefined;
       callback(error ?? new Error("close failed"));
     }
