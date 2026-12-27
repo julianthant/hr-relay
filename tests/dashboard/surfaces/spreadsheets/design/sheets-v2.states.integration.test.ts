@@ -97,10 +97,7 @@ const button = (text: string) => [...document.body.querySelectorAll('button')].f
 
 it('offers column setup only with installed access and keeps the selected preview cell', async () => {
   const original: EditableWorkbook = { name: 'Roster.xlsx', themes: [], hasFormulas: false, sheets: [
-    { id: 'people', name: 'People', width: 1, hidden: [], rows: [
-      { id: 'h', cells: [{ value: 'Contact' }] }, { id: 'r', cells: [{ value: 'Example' }] },
-    ] },
-  ] };
+    { id: 'people', name: 'People', width: 1, hidden: [], rows: [{ id: 'h', cells: [{ value: 'Contact' }] }, { id: 'r', cells: [{ value: 'Example' }] }] }] };
   let stored = original;
   wiring.draft = { document: original, opened: { workbook: original } };
   let dirty = false;
@@ -125,6 +122,10 @@ it('offers column setup only with installed access and keeps the selected previe
   assert.equal(button('Set up columns') === undefined, true);
   await render();
   assert.equal(host.querySelector('button[aria-label="Email column, not mapped"]') === null, true);
+  wiring.adapter.snapshot.mockReturnValueOnce({ catalog: wiring.catalog, catalogReadFailed: true, pendingLibraries: [] });
+  await click(button('Set up columns'));
+  assert.equal(wiring.adapter.change.mock.calls.length, 0);
+  assert.equal(wiring.adapter.save.mock.calls.length, 0);
   await click(button('Set up columns'));
   assert.equal(wiring.adapter.change.mock.calls.length, 1);
   const cell = host.querySelector('tbody td:last-child');
