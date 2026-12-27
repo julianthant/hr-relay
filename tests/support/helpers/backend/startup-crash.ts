@@ -45,7 +45,8 @@ export function interruptedAttempt(attempt: WriteAttemptRecord, now: string) {
 
 type World = ReturnType<typeof createRunRecordServiceTestWorld>;
 type Fixture = Awaited<ReturnType<World["fixture"]>>;
-type Interrupted = Awaited<ReturnType<World["interruptedFixture"]>>;
+type Interrupted = Pick<Awaited<ReturnType<World["interruptedFixture"]>>,
+  "database" | "run" | "clock" | "service" | "recoveryRequest" | "root" | "lock" | "machine" | "admission" | "closeController">;
 
 function releaseFirstClaim(world: World, f: Fixture) {
   const run = world.runningRun(f.service, f.request, f.runtimeConfig);
@@ -149,6 +150,8 @@ function recoverStopped(f: Interrupted, machine: RuntimeAdmission, profileId: st
       const { runs, writeIntents, writeAttempts, notifications } = database.authority;
       const intents = writeIntents.listByRun(f.recoveryRequest.runId);
       return { run: runs.get(f.recoveryRequest.runId), intents,
+        receipts: database.authority.evidenceReceipts.listByRun(f.recoveryRequest.runId),
+        confirmations: database.authority.confirmedTransactionSources.select({ runId: f.run.envelope.runId, from: "0001-01-01", to: "9999-12-31" }).eventIds,
         attempts: intents.flatMap(intent => writeAttempts.listByIntent(intent.writeIntentId)),
         warnings: notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID).filter(note => note.title === "RUN_STOPPED_WRITE_RECOVERY_UNPROVED") };
     } finally { database.close(); }
