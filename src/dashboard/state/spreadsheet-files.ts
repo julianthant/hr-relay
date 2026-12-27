@@ -55,6 +55,7 @@ export async function openPanel(library: SpreadsheetLibrary, id: string, owner: 
     if (!event.persisted) releasePanel(library, owner);
   }, { signal: controller.signal });
   const key = draftKey(library, id);
+  if (library.ordinaryOpen && draftKey(library, library.ordinaryOpen.id) === key) library.ordinaryOpen = undefined;
   if (library.drafts.has(key)) return publishLibrary(library, cleared);
   publishLibrary(library, { ...cleared, opening: id });
   try {
