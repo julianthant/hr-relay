@@ -184,10 +184,14 @@ function approvedRow({ repositories, resolve }: ApprovalContext, row: RecordRow,
         id => resolve(id)?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
   }
   const { child, descriptor, status, statusLabel } = memberPresentation(repositories, member, resolve);
-  const held = child.envelope.workflow === ONBASE_FILING_WORKFLOW_ID && child.lifecycle.state === "parked-write";
-  return { ...row, filing: filing?.filing, childRunIds, status: status === "done" || isStoppedMember(status) || held ? status : "running",
-    statusLabel: held ? "Needs review" : statusLabel, ...memberPreview(repositories, status === "done" ? descriptor : undefined, member.terminal),
+  return { ...row, filing: filing?.filing, childRunIds, ...memberStatus(child, status, statusLabel),
+    ...memberPreview(repositories, status === "done" ? descriptor : undefined, member.terminal),
     target: { ...runLink(repositories, child, () => descriptor?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
+}
+
+function memberStatus(child: RunRecord, status: ReturnType<typeof runStatus>, statusLabel: string) {
+  const held = child.envelope.workflow === ONBASE_FILING_WORKFLOW_ID && child.lifecycle.state === "parked-write";
+  return { status: status === "done" || isStoppedMember(status) || held ? status : "running", statusLabel: held ? "Needs review" : statusLabel };
 }
 
 function memberPreview(repositories: AuthorityRepositories, descriptor: ReturnType<WorkflowResolver>, terminal: Member["terminal"]) {

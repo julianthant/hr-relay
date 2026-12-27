@@ -129,14 +129,17 @@ function blocksRetry(code: string | undefined) {
   return code === "EARLIER_RUN_DELETED" || code === "EARLIER_HIRE_UNREADABLE" || code === "EARLIER_SAVE_UNREADABLE";
 }
 
+function readingRecovery(run: RunRecord, deps: QueueRowInput["deps"]) {
+  return deps.queueCapabilities?.(run.envelope.workflow)?.standaloneReadingRecovery ? deps.authority.standaloneReadingRecovery?.(run) : undefined;
+}
+
 function failureFacts({ run, read, deps }: QueueRowInput) {
   const { lifecycle } = run;
   const failure = lifecycle.state === "terminal" && lifecycle.outcome === "failed" && lifecycle.failureId !== undefined
     ? deps.authority.getFailure(lifecycle.failureId) : undefined;
   const earlier = failure?.earlierWriteIntentId === undefined ? undefined : deps.authority.earlierSave?.(failure);
   if (earlier?.runId !== undefined) read.earlierSaveRuns.set(run.envelope.runId, earlier.runId);
-  const reading = deps.queueCapabilities?.(run.envelope.workflow)?.standaloneReadingRecovery ? deps.authority.standaloneReadingRecovery?.(run) : undefined;
-  return { failure, reading, retryBlocked: earlier?.blocksRetry === true || blocksRetry(failure?.code) };
+  return { failure, reading: readingRecovery(run, deps), retryBlocked: earlier?.blocksRetry === true || blocksRetry(failure?.code) };
 }
 
 function resumeWaitsForRetries({ run, deps }: QueueRowInput): boolean {
@@ -190,7 +193,8 @@ function rowIdentity({ run, read, deps, fold }: QueueRowInput, { descriptor, sta
     parent: parentWire(read, run, resolve),
     ...(logTitle === undefined ? {} : { logTitle }),
     ...(admission === undefined ? {} : { actorId: admission.actorId }),
-    ...(deps.authority.startedByAssistant?.(queued.runId, fold === true ? "fold" : "served") !== true ? {} : { startedBy: { kind: "assistant" as const, readOnly: queued.dryRun || descriptorIsReadOnly(descriptor) } }),
+    ...(deps.authority.startedByAssistant?.(queued.runId, fold === true ? "fold" : "served") !== true ? {}
+      : { startedBy: { kind: "assistant" as const, readOnly: queued.dryRun || descriptorIsReadOnly(descriptor) } }),
     appVersion: run.appVersion === undefined ? { state: "absent", reason: "app build was not recorded at enqueue" } : { state: "present", value: run.appVersion },
     descriptorVersion: queued.descriptorVersion,
     descriptorHash: queued.contractFingerprint,
@@ -272,12 +276,18 @@ function cancellationFields({ run, deps }: QueueRowInput, row: PreparedRow) {
   return { cancelledBy: cancelledBy(run), ...(needsAnswer ? { needsSaveAnswer: true } : {}) };
 }
 
+function rowCardLine(run: RunRecord, row: PreparedRow) {
+  if (row.damaged) return DAMAGED_ENDING;
+  if (row.recordsUnavailable) return "Could not load records";
+  return row.reading?.message ?? cardLine(run, row);
+}
+
 function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   const { run, read } = input;
   const { descriptor, receipt, displayName, status, operatorWait, reviewAvailable } = row;
   const filingException = status === "done" && row.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined
     && ["failed", "retry-queued", "retrying", "review", "verification", "damaged", "cancelled"].includes(member.filing.state));
-  const line = row.damaged ? DAMAGED_ENDING : row.recordsUnavailable ? "Could not load records" : row.reading?.message ?? cardLine(run, row);
+  const line = rowCardLine(run, row);
   return {
     title: read.title(run, receipt),
     displayName,

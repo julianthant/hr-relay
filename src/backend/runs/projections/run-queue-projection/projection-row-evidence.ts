@@ -14,6 +14,7 @@ import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js
 import { ProjectionDegradedError } from "../../commands/refusals.js";
 import type { StoredQueueFact } from "../../../storage/sqlite/run-state-facts.js";
 import { isSalaryCostTransferReceipt } from "../../queries/run-detail/receipt-projection.js";
+import { readStoredGateRecords, storedWorkflowView } from "../../queries/stored-run-read.js";
 import { UNAVAILABLE_NOTIFICATION_SUMMARY } from "../../queries/stored-notification.js";
 import { allowsSubjectIdentity, verifiedResultDisplayValue } from "../run-subject-title.js";
 import { runCanaryValueTest } from "../served-run-projection.js";
@@ -136,12 +137,15 @@ function savedResults(run: RunRecord, authority: DocumentAuthority) {
   if (result === undefined || result.runId !== runId || result.attempt !== attempt || result.workflowId !== workflow
     || result.configSnapshotId !== run.envelope.configSnapshotId || result.configFingerprint !== run.envelope.configFingerprint
     || result.descriptorVersion !== run.envelope.descriptorVersion || result.contractFingerprint !== contractFingerprint || result.resultDigest !== run.completion.resultDigest) return undefined;
-  const value = result.result.value;
+  return savedOutcomes(result.result.value);
+}
+
+function savedOutcomes(value: unknown) {
   if (value === null || typeof value !== "object" || !("outcomes" in value)) return undefined;
   return "state" in value ? CrmEmptyDocumentsSchema.parse(value).outcomes : CrmPublishedDocumentsSchema.parse(value).outcomes;
 }
 
-function documentResults(run: RunRecord, authority: DocumentAuthority) {
+function documentResults(run: RunRecord, authority: DocumentAuthority, descriptor: AnyWorkflowDescriptor) {
   const { workflow, itemId, runId, attempt, contractFingerprint } = run.envelope;
   if (run.completion?.kind === "done") return savedResults(run, authority);
   if (run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "failed") return undefined;
@@ -153,12 +157,14 @@ function documentResults(run: RunRecord, authority: DocumentAuthority) {
     const search = checkpoints.findLast(row => row.nodeId === "document-records");
     return search === undefined ? undefined : CrmDocumentSearchSchema.parse(search.output.value).problems;
   }
-  return rosterProblems(rows.output.value, runId, authority);
+  return rosterProblems(rows.output.value, run, authority, descriptor);
 }
 
-function rosterProblems(value: unknown, runId: string, authority: DocumentAuthority) {
+function rosterProblems(value: unknown, run: RunRecord, authority: DocumentAuthority, descriptor: AnyWorkflowDescriptor) {
   const captured = CrmDocumentRowsSchema.parse(value);
-  const choice = captured.state === "resolved" ? undefined : authority.listGateResults(runId).find(row => row.runId === runId && row.nodeId === "document-row-choice");
+  const choice = captured.state === "resolved" ? undefined
+    : readStoredGateRecords({ authority }, run, storedWorkflowView(() => descriptor, run.envelope.workflow))
+      .find(row => row.runId === run.envelope.runId && row.nodeId === "document-row-choice");
   if (captured.state !== "resolved" && choice === undefined) return undefined;
   const selected = choice === undefined ? captured : CrmDocumentRowChoiceSchema.parse(choice.result.value);
   if (selected.referenceDigest !== captured.referenceDigest) throw new ProjectionDegradedError("crm-choice-mismatch");
@@ -168,7 +174,7 @@ function rosterProblems(value: unknown, runId: string, authority: DocumentAuthor
 
 export function projectDocumentResults(run: RunRecord, authority: DocumentAuthority, descriptor: AnyWorkflowDescriptor) {
   if (!publishesCrmArchives(descriptor) || run.lifecycle.state !== "terminal" || run.input.parsed.protectedBindings.length > 0) return {};
-  const results = documentResults(run, authority);
+  const results = documentResults(run, authority, descriptor);
   if (results === undefined) return {};
   const raw = run.input.raw;
   if (raw === null || typeof raw !== "object" || !("people" in raw) || typeof raw.people !== "string") throw new ProjectionDegradedError("crm-input-unavailable");
