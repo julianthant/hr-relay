@@ -1,8 +1,7 @@
-import { Component, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { Component, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { PageHeading, Skeleton } from '../../../ds/ui.js';
 import { dsIcon, dsRadius } from '../../../ds/theme/tokens.js';
-import { useToasts } from '../../../ds/primitives/toast-model.js';
 import { LoadingRegion, SkeletonText } from '../../shared/loading/loading.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { useDashboardReadOnlyReason } from '../../../state/client-context-model.js';
@@ -10,10 +9,10 @@ import type { SpreadsheetDraft } from '../../../state/spreadsheet-draft.js';
 import { MappingGrid } from './sheets-v2-grid.js';
 import { sameHeaderWorksheets, spreadsheetHeaderDiagnostics } from '../../../../rules/spreadsheets/column-mapping.js';
 import { cellText } from '../../../../rules/spreadsheets/cell-text.js';
-import { stamp, syncFailureWhy, type Field, type Sheet } from './sheets-v2-model.js';
+import { stamp, type Field, type Sheet } from './sheets-v2-model.js';
 import { datasetOf, mappingOf, matchedCount, type Mapping } from './sheets-v2-dataset-model.js';
 import { TOOLBAR_ROW, TOOLBAR_SEARCH, TOOLBAR_TRACKS } from './sheets-v2-menu.js';
-import { PinButton, SheetChips, SheetMenu, V2Button, type MenuAction } from './sheets-v2-ui.js';
+import { PinButton, SheetChips, SheetMenu, SyncStatus, V2Button, type MenuAction } from './sheets-v2-ui.js';
 
 type SheetDetailProps = {
   sheet: Sheet; onBack: () => void; onMenu?: (action: MenuAction) => void; children: ReactNode;
@@ -61,14 +60,20 @@ export class SheetDetail extends Component<SheetDetailProps, object> {
 
   override render() {
     const { sheet, onBack, onMenu, children, notice } = this.props;
+    const metadata = notice ?? <>
+      {(sheet.workflow || sheet.tags.length > 0) && <><SheetChips sheet={sheet} /><span aria-hidden>·</span></>}
+      {sheet.sharePoint && onMenu
+        ? <a href={sheet.sharePoint} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">SharePoint<ExternalLink aria-hidden className={dsIcon.sm} /></a>
+        : <span>{sheet.sharePoint ? 'SharePoint' : sheet.run ? 'Run output' : 'Imported'}</span>}
+      <span aria-hidden>·</span><span className="truncate">Updated {stamp(sheet.updatedAt)}</span>
+    </>;
     return <div ref={this.bindDetail} role="group" aria-label={sheet.name} data-sheet={sheet.id} className="min-w-0">
       <LibraryLink onClick={onBack} />
-      <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={sheet.name} description={notice ?? <span className="flex min-h-6 min-w-0 items-center gap-1.5 whitespace-nowrap">
-        {(sheet.workflow || sheet.tags.length > 0) && <><SheetChips sheet={sheet} /><span aria-hidden>·</span></>}
-        {sheet.sharePoint && onMenu
-          ? <a href={sheet.sharePoint} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">SharePoint<ExternalLink aria-hidden className={dsIcon.sm} /></a>
-          : <span>{sheet.sharePoint ? 'SharePoint' : sheet.run ? 'Run output' : 'Imported'}</span>}
-        <span aria-hidden>·</span><span className="truncate">Updated {stamp(sheet.updatedAt)}</span></span>}
+      <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={sheet.name} description={
+        <span className="flex min-h-6 min-w-0 items-center gap-1.5 whitespace-nowrap">
+          {sheet.sync && <><span className="inline-flex shrink-0"><SyncStatus sheet={sheet} /></span><span aria-hidden>·</span></>}
+          {metadata}
+        </span>}
         actions={onMenu && <><PinButton sheet={sheet} onClick={() => onMenu('pin')} /><SheetMenu sheet={sheet} label={sheet.name} onAction={onMenu} /></>} />
       {children}
     </div>;
@@ -118,11 +123,8 @@ export function WorkbookGrid({ document, fields, onMap, onCopy, readOnly, repair
       onSelect: name => setTab(document.sheets.find(item => item.name === name)!.id) }} />;
 }
 
-export function SheetDetailGrid({ sheet, draft, ...grid }: { sheet: Sheet; draft: SpreadsheetDraft } & Omit<Parameters<typeof WorkbookGrid>[0], 'document' | 'draft'>) {
-  const { toast } = useToasts();
+export function SheetDetailGrid({ draft, ...grid }: { draft: SpreadsheetDraft } & Omit<Parameters<typeof WorkbookGrid>[0], 'document' | 'draft'>) {
   const readOnlyDashboard = useDashboardReadOnlyReason() !== undefined;
-  const failed = syncFailureWhy(sheet);
-  useEffect(() => { if (failed) toast({ tone: 'danger', key: `sheets-sync-${sheet.id}`, title: failed }); }, [failed, sheet.sync?.lastFinishedAt, sheet.id, toast]);
   return <WorkbookGrid {...grid} document={draft.document} draft={draft} previewOnly={readOnlyDashboard || uneditableReason(draft.document) !== undefined} />;
 }
 
