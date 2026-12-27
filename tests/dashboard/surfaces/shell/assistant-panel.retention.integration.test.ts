@@ -54,6 +54,7 @@ it.each([
   'remount', 'refresh', 'switch', 'aborted history', 'late readback', 'explicit Retry', 'refresh before Retry',
   'held quota', 'late quota', 'actor replacement', 'direct refresh', 'direct quota', 'direct lost response', 'quota before Retry',
   'held usage', 'late usage', 'pushed usage', 'held disabled', 'late disabled', 'email replacement', 'port replacement', 'wrapped replacement',
+  'key replacement', 'unidentified session replacement', 'unidentified edited draft',
   'held unidentified', 'late unidentified', 'unidentified replacement', 'unidentified aborted history', 'direct unidentified',
   'crossed usage', 'text usage Send', 'file usage before Retry', 'text usage before Retry', 'disabled before Retry',
   'direct refusal', 'direct uncertain', 'disabled during staging',
@@ -73,7 +74,8 @@ it.each([
   assert.ok(FIXTURE_CHATGPT_OCR_AVAILABLE.account.state === 'connected');
   const connected = FIXTURE_CHATGPT_OCR_AVAILABLE.account;
   let resource: ChatGptAccountResource = { state: 'loaded', account: connected };
-  const account = { ...assistantAccountPort(connected), getResource: () => resource };
+  let key = mode === 'key replacement' ? { mode: 'api-key' as const, apiKeyAvailable: true } : undefined;
+  const account = { ...assistantAccountPort(connected), getResource: () => resource, getAssistantAccess: () => key };
   let port: ReturnType<typeof assistantAccountPort> = account;
   const snapshot = vi.spyOn(account, 'getSnapshot');
   const { binding } = commandBindingFixture();
@@ -154,7 +156,8 @@ it.each([
   let controller!: ReturnType<typeof useAssistantController>;
   function Harness({ current, version, open }: { current: typeof session; version: number; open: boolean }) {
     const id = current.conversationPort.initial().id;
-    const served = useAssistantController(queries, profileId, { history, chatId: id, readModels: open, commands: mode === 'actor replacement' || crossed || mode === 'pushed usage' ? commands : undefined });
+    const withCommands = mode === 'actor replacement' || crossed || mode === 'pushed usage';
+    const served = useAssistantController(queries, profileId, { history, chatId: id, readModels: open, commands: withCommands ? commands : undefined });
     controller = served;
     turn = served.state.turn.state;
     return createElement(AssistantPanel, { key: id + version, served, draft: current.draft,
@@ -199,12 +202,19 @@ it.each([
     }
   }
   async function changeHeldAccount() {
+    if (key) {
+      key = { ...key };
+      await show();
+    }
     if (unidentified && !unavailable) await unread();
     if (mode === 'refresh') await refresh();
     if (mode === 'held quota') await refresh('limit-reached');
     if (mode === 'held disabled') await refresh('disabled');
     if (mode === 'held usage' || mode === 'wrapped replacement' || mode === 'pushed usage') await unread();
     if (mode === 'wrapped replacement') await unread('replacement@example.test');
+    await replaceOwner();
+  }
+  async function replaceOwner() {
     if (mode === 'email replacement') {
       snapshot.mockReturnValue({ ...connected, email: 'replacement@example.test' });
       await show();
@@ -213,29 +223,30 @@ it.each([
       port = assistantAccountPort(connected);
       await show();
     }
-    if (mode === 'pushed usage' || crossed) {
-      observed.mockClear();
-      await act(async () => {
-        rows.apply([{ model: 'assistant', key: 'chats', value: { state: 'available', value: {
-          serverId: crypto.randomUUID(), change: 1, chats: [{ id: chatId, change: 1 }],
-        } } }]);
-      });
-      const view = crossed ? await heldView.promise : await relay.waitFor(() => observed.mock.calls[0]?.[0], 'the pushed conversation');
-      assert.ok(view.messages.some(row => row.id === stored[0]));
-      assert.equal(view.turnQueue?.activeId, null);
-      assert.equal(view.turnQueue?.items.length, 0);
-      pushed = true;
-      if (crossed) {
-        const messages = controller.state.messages;
-        await unread();
-        await act(async () => { releaseRead.resolve(); });
-        assert.deepEqual(controller.state.messages, messages);
-        assert.equal(observed.mock.calls.length, 0);
-      }
-    }
+    if (mode === 'pushed usage' || crossed) await pushConversation();
     if (mode === 'actor replacement') {
       commands = { ...commands, scope: { ...binding.scope, actorId: 'replacement' } };
       await show();
+    }
+  }
+  async function pushConversation() {
+    observed.mockClear();
+    await act(async () => {
+      rows.apply([{ model: 'assistant', key: 'chats', value: { state: 'available', value: {
+        serverId: crypto.randomUUID(), change: 1, chats: [{ id: chatId, change: 1 }],
+      } } }]);
+    });
+    const view = crossed ? await heldView.promise : await relay.waitFor(() => observed.mock.calls[0]?.[0], 'the pushed conversation');
+    assert.ok(view.messages.some(row => row.id === stored[0]));
+    assert.equal(view.turnQueue?.activeId, null);
+    assert.equal(view.turnQueue?.items.length, 0);
+    pushed = true;
+    if (crossed) {
+      const messages = controller.state.messages;
+      await unread();
+      await act(async () => { releaseRead.resolve(); });
+      assert.deepEqual(controller.state.messages, messages);
+      assert.equal(observed.mock.calls.length, 0);
     }
   }
   async function settleQueue() {
@@ -284,6 +295,9 @@ it.each([
       assert.deepEqual(controller.state.messages, messages);
       return;
     }
+    await retryFailedTurn();
+  }
+  async function retryFailedTurn() {
     await relay.waitFor(() => turn === 'failed' ? true : undefined, 'the failed direct turn');
     assert.equal(attempts.length, 1);
     assert.equal(session.draft.read().files.length, names.length);
@@ -293,7 +307,7 @@ it.each([
     if (mode.includes('usage before Retry')) await unread();
     if (mode === 'quota before Retry' || mode === 'disabled before Retry' || mode === 'file usage before Retry') {
       if (mode !== 'file usage before Retry') await refresh(mode === 'disabled before Retry' ? 'disabled' : 'limit-reached');
-      assert.ok(!Array.from(host.querySelectorAll('button')).some(button => button.textContent === 'Retry'));
+      assert.ok(!host.querySelector('button[aria-label="Retry"]'));
       await assertBlockedSend();
       const file = { name: 'quota.txt', bytes: new Uint8Array([1]), mediaType: 'text/plain' };
       await assert.rejects(previous.stageAttachment(file));
@@ -310,6 +324,11 @@ it.each([
     await relay.waitFor(() => attempts.length === 2 && turn !== 'waiting' ? true : undefined, 'the completed retry');
     assert.equal(turn, 'idle');
     assert.deepEqual(attempts[1], attempts[0]);
+    if (textOnly) {
+      assert.equal(host.querySelector('textarea')?.value, 'Read this note');
+      await assertBlockedSend();
+      await refresh();
+    }
   }
   async function assertBlockedSend() {
     const button = host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
@@ -327,6 +346,15 @@ it.each([
     assert.deepEqual(session.draft.read().files.map(file => file.name), names);
     await assertBlockedSend();
     if (mode === 'unidentified aborted history') lifetime.abort();
+    if (mode === 'unidentified session replacement') controller.forgetSession(chatId);
+    if (mode === 'unidentified edited draft') {
+      const box = host.querySelector('textarea');
+      assert.ok(box);
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'A different question');
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    }
     if (mode === 'unidentified replacement') {
       const replacement = { ...connected, email: 'replacement@example.test' };
       resource = { state: 'loaded', account: replacement };
@@ -337,7 +365,7 @@ it.each([
     await refresh();
   }
   async function verifyStoredSend() {
-    if (!replaced && !rejected) {
+    if (!replaced && !rejected && mode !== 'unidentified edited draft') {
       const send = host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
       const form = host.querySelector<HTMLFormElement>('form[aria-label="Message composer"]');
       assert.ok(form);
@@ -354,6 +382,9 @@ it.each([
     if (spreadsheet) assert.deepEqual((await client.workbookList()).filter(row => row.name === 'sample.csv').map(row => row.version), [1]);
     assert.deepEqual(operations, direct ? [] : ['enqueue']);
     assert.equal(attempts.length, retry ? 2 : 1);
+    await verifyConversation();
+  }
+  async function verifyConversation() {
     const [request] = attempts;
     assert.ok(request);
     if (textOnly) assert.equal(request.attachments, undefined);
@@ -393,7 +424,7 @@ it.each([
     }
     assert.deepEqual(session.conversationPort.initial().files.map(file => file.name), names);
     assert.equal(session.draft.read().files.length, 0);
-    assert.equal(host.querySelector('textarea')?.value, '');
+    assert.equal(host.querySelector('textarea')?.value, mode === 'unidentified edited draft' ? 'A different question' : '');
     assert.equal(retained.mock.calls.length, textOnly ? 0 : 1);
     assert.equal(subscriptions, 1);
     if ((restricted || mode.endsWith('usage')) && !retry) {
@@ -403,7 +434,7 @@ it.each([
     }
     if (other) assert.deepEqual(other.conversationPort.initial().files, []);
   }
-  try {
+  async function prepareDraft() {
     await show();
     await refresh();
     assert.equal(account.getSnapshot().state, 'connected');
@@ -432,6 +463,9 @@ it.each([
       await refresh();
     }
     if (mode === 'text usage Send') await unread();
+  }
+  try {
+    await prepareDraft();
     await relay.press(() => host, /^Send message$/u);
     if (mode === 'disabled during staging') {
       await relay.waitFor(() => stagedReady || undefined, 'the staged file');
