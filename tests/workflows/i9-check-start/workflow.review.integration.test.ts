@@ -22,7 +22,7 @@ const empty = { workbooks: [], saves: 0, updates: 0 };
 
 async function packet(relay: Relay, count: number, second = false) {
   const file = await PDFDocument.create({ updateMetadata: false });
-  for (let page = 0; page < count; page++) file.addPage([100, 200]);
+  for (let page = 0; page < count; page++) file.addPage([25, 50]);
   if (second) file.setTitle("Second packet");
   const bytes = await file.save();
   const fileName = second ? "Second packet.pdf" : "Example packet.pdf";
@@ -130,6 +130,7 @@ it("opens both PDFs and each failed signer from Queue without showing conflictin
   const roster = await relay.importSpreadsheet({ name: "Action History", sheet: "History", fields: I9_CHECK_REFERENCE.fields,
     rows: [["10000002", "000012345", "2024-01-01", "TER"]] });
   const documents = [await packet(relay, 2), await packet(relay, 2, true)];
+  assert.notEqual(documents[0].document.sha256, documents[1].document.sha256);
   const id = await relay.start("i9-check-start", { documents, asOf: "2026-11-01", reviewerName: "Example Reviewer" },
     { workbookReferences: [roster], dryRun: false });
   const owners = [];
