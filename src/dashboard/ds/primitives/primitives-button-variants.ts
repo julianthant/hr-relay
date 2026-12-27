@@ -16,7 +16,7 @@ const SOFT = cn(
 
 export const buttonVariants = cva(
   cn(
-    "inline-flex shrink-0 cursor-pointer select-none items-center justify-center border",
+    "inline-flex align-middle shrink-0 cursor-pointer select-none items-center justify-center border",
     "whitespace-nowrap font-normal",
     dsRadius.md,
     dsFocus,
@@ -67,7 +67,7 @@ export const buttonVariants = cva(
 
 export const iconButtonVariants = cva(
   cn(
-    "inline-flex shrink-0 cursor-pointer items-center justify-center border",
+    "inline-flex align-middle shrink-0 cursor-pointer items-center justify-center border",
     dsRadius.md,
     dsFocus,
     dsMotion.fast,
