@@ -379,6 +379,24 @@ it.each(["key", "marker"] as const)("keeps the reset receipt through a second st
   } finally { await f.close(); }
 });
 
+function unprovedClosure(error: unknown) {
+  return error instanceof Error && "code" in error && error.code === "PROFILE_FLAT_STORE_MIGRATION_FAILED"
+    && error.cause instanceof Error && "code" in error.cause && error.cause.code === "STORAGE_BACKUP_CLOSURE_UNPROVED";
+}
+
+async function assertAdmissionRefused(f: Awaited<ReturnType<typeof createHistoricalFlatProfileFixture>>, matches?: (error: unknown) => boolean) {
+  let unexpected: RuntimeAdmission | undefined;
+  try {
+    const attempt = acquireDashboardEntrypointAdmission(profileBrowserClosure, f.workspace, "shared", f.lifetime).then(machine => {
+      unexpected = machine;
+    });
+    if (matches) await assert.rejects(attempt, matches);
+    else await assert.rejects(attempt);
+  } finally {
+    unexpected?.release();
+  }
+}
+
 it("refuses browser drift after flat archive publication before writing intent or erasing files", async () => {
   const f = await createHistoricalFlatProfileFixture();
   try {
@@ -392,9 +410,7 @@ it("refuses browser drift after flat archive publication before writing intent o
       queueMicrotask(() => nativeFs.mkdirSync(join(f.stateRoot, "browsers"), { mode: 0o700 }));
     });
     const before = [f.databasePath, f.artifact, f.protectedPath].map(path => readFileSync(path));
-    await assert.rejects(acquireDashboardEntrypointAdmission(profileBrowserClosure, f.workspace, "shared", f.lifetime),
-      error => error instanceof Error && "code" in error && error.code === "PROFILE_FLAT_STORE_MIGRATION_FAILED"
-        && error.cause instanceof Error && "code" in error.cause && error.cause.code === "STORAGE_BACKUP_CLOSURE_UNPROVED");
+    await assertAdmissionRefused(f, unprovedClosure);
     assert.ok(existsSync(join(f.stateRoot, "browsers")));
     const installations = readdirSync(archives);
     assert.equal(installations.length, 1);
@@ -419,7 +435,7 @@ it("probes the pending flat source again after database deletion without copying
         if (String(path) === f.databasePath) throw new Error("synthetic database removal stop");
       });
       syncBuiltinESMExports();
-      await assert.rejects(acquireDashboardEntrypointAdmission(profileBrowserClosure, f.workspace, "shared", f.lifetime));
+      await assertAdmissionRefused(f);
     } finally {
       syncBuiltinESMExports();
     }
@@ -478,9 +494,7 @@ it("refuses an identical browser directory replacement during installation lock 
         return opendirSync(...args);
       });
       syncBuiltinESMExports();
-      await assert.rejects(acquireDashboardEntrypointAdmission(profileBrowserClosure, f.workspace, "shared", f.lifetime),
-        error => error instanceof Error && "code" in error && error.code === "PROFILE_FLAT_STORE_MIGRATION_FAILED"
-          && error.cause instanceof Error && "code" in error.cause && error.cause.code === "STORAGE_BACKUP_CLOSURE_UNPROVED");
+      await assertAdmissionRefused(f, unprovedClosure);
       assert.equal(acquisitions, 1);
       assert.ok(lockedScans >= 2);
       assert.equal(existsSync(lock), false);
