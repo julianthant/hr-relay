@@ -37,8 +37,14 @@ it("primes only the warm Settings opening and closes it before measurement", asy
   await page.evaluate(() => {
     const section = document.querySelector("section");
     if (!section) throw new Error("missing Settings");
-    document.querySelector("#open")?.addEventListener("click", () => { section.hidden = false; document.title += "open"; });
-    section.querySelector("button")?.addEventListener("click", () => { section.hidden = true; document.title += "close"; });
+    document.querySelector("#open")?.addEventListener("click", () => {
+      section.hidden = false;
+      document.title += "open";
+    });
+    section.querySelector("button")?.addEventListener("click", () => {
+      section.hidden = true;
+      document.title += "close";
+    });
   });
   const open = page.locator("#open"), content = page.locator("section");
   await primeSettings("first Settings", page, open, content);
@@ -103,7 +109,6 @@ it("delegates tab list focus only to an enabled selected tab", async () => {
   await page.getByRole("tab").evaluate(element => element.setAttribute("disabled", ""));
   assert.match((await focus()).join(" "), /Sections.*cannot be reached/u);
 });
-
 it("walks a native date field's segments and still reports one that holds Tab", async () => {
   await page.setContent("<style>:focus {outline: 3px solid blue}</style>"
     + '<input type="date" aria-label="From"><input type="month" aria-label="Month"><button>Run</button>');
@@ -111,7 +116,6 @@ it("walks a native date field's segments and still reports one that holds Tab", 
   await page.getByLabel("From").evaluate(field => field.addEventListener("keydown", event => event.preventDefault()));
   assert.match((await focus()).join(" "), /Run.*cannot be reached/u);
 });
-
 it("lets the previous focus ring clear before reading unfocused styles", async () => {
   await page.setContent("<button>Run</button>");
   await page.getByRole("button").evaluate(button => {
@@ -121,7 +125,6 @@ it("lets the previous focus ring clear before reading unfocused styles", async (
   });
   assert.deepEqual(await focus(), []);
 });
-
 it("waits for delayed arrow navigation inside a widget", async () => {
   await page.setContent(ring + tabs.replace("</div>", '<button role="tab" tabindex="-1">Next</button></div>'));
   await page.evaluate(() => {
@@ -130,7 +133,6 @@ it("waits for delayed arrow navigation inside a widget", async () => {
   });
   assert.deepEqual(await focus(), []);
 });
-
 it.each([2, 1])("walks a bounded grid from index %i and flags only a stranded cell", async start => {
   await page.setContent(ring + '<div role="grid"><button>First</button><button>Middle</button><button>Last</button></div>');
   await page.evaluate(initial => {
@@ -175,7 +177,6 @@ it("waits for a closing popover's focus guards to leave before the next Tab", as
   await openFocusGuards("leave late");
   assert.deepEqual(await focus(), []);
 });
-
 it.each(["leave late", "stay"] as const)("still reports an unreachable control and a focus trap when focus guards %s", async guards => {
   await page.setContent("<style>:focus {outline: 3px solid blue}</style>"
     + '<button tabindex="-1">Skipped</button><div role="dialog" aria-label="Setup"><button>First</button><button>Second</button><button>Third</button></div>'
@@ -190,7 +191,6 @@ it.each(["leave late", "stay"] as const)("still reports an unreachable control a
   await openFocusGuards(guards);
   assert.deepEqual(await focus(), ["Skipped", "Third", "Filter"].map(label => `"${label}" cannot be reached with the keyboard`));
 });
-
 it("rejects queue labels that wrap below or overlap the title", async () => {
   await page.setContent('<div data-queue-body><span data-demo-row-title>Run</span><span data-queue-labels>Done</span></div>');
   const check = () => STATE_RULES["status-label-on-title-line"].check(context());
