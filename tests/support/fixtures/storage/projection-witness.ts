@@ -4,7 +4,6 @@ import { existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { vi } from "vitest";
-import { inspectStoppedStore, requireStoreWitness, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import { publish } from "../../../../src/backend/storage/admission/store-witness-publication.js";
 import * as privatePath from "../../../../src/backend/storage/private-path.js";
 import { createGeneratedArtifactRepository } from "../../../../src/backend/storage/sqlite/generated-artifacts.js";
@@ -12,8 +11,16 @@ import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/a
 import { withReadonlyAuthoritySnapshot } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { witnessDigest } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import * as witnesses from "../../../../src/backend/storage/admission/stopped-store-witness.js";
+import * as closure from "../../../../src/backend/storage/source-closure.js";
+import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
+import { isOfflineMaintenanceOperationActive } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
+import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import type { createBoundProfileFixture } from "../../helpers/admission-fixture.js";
 
+const { inspectStoppedStore, requireStoreWitness, storeOwner } = witnesses;
 type Fixture = Awaited<ReturnType<typeof createBoundProfileFixture>>;
 type Store = ReturnType<typeof storeOwner>;
 
@@ -84,4 +91,106 @@ export function projectionWitness(f: Fixture, version: 1 | 2, removeSearch: (dat
       files.forEach((file, index) => writeFileSync(file, good[index], { mode: 0o600 }));
     },
   };
+}
+
+type Fault = "rollback" | "close" | "both" | "committed" | "after-commit";
+
+function projectionFault(fault: Fault) {
+  const rollback = new Error("synthetic rollback failure"), close = new Error("synthetic close failure");
+  const afterCommit = new closure.AuthoritySourceClosureUnprovedError([new Error("synthetic postcommit failure")]);
+  const original = witnesses.withProjectionWitness;
+  const attempts: string[] = [], errors: unknown[] = [];
+  const check = vi.spyOn(witnesses, "withProjectionWitness").mockImplementation((admission, database, repair) => {
+    const exec = database.exec.bind(database), finish = database.close.bind(database);
+    vi.spyOn(database, "exec").mockImplementation(sql => {
+      if (sql === "ROLLBACK" || sql === "COMMIT") attempts.push(sql);
+      if (sql === "ROLLBACK" && (fault === "rollback" || fault === "both")) throw rollback;
+      exec(sql);
+      if (sql === "COMMIT" && fault === "after-commit") throw afterCommit;
+    });
+    vi.spyOn(database, "close").mockImplementation(() => {
+      attempts.push("close");
+      if (fault !== "rollback") throw close;
+      finish();
+    });
+    try { original(admission, database, repair); }
+    catch (error) {
+      errors.push(error);
+      throw error;
+    }
+  });
+  return { check, attempts, errors, afterCommit, rollback, close };
+}
+
+function checkFailure(fault: Fault, injected: ReturnType<typeof projectionFault>, failure: unknown) {
+  const { attempts, afterCommit, rollback, close } = injected;
+  const errors = [...injected.errors];
+  const committed = fault === "committed" || fault === "after-commit";
+  assert.deepEqual(attempts, [committed ? "COMMIT" : "ROLLBACK", "close"]);
+  if (!committed) assert.ok(errors[0] instanceof witnesses.StoreWitnessRefused);
+  if (fault === "after-commit") assert.equal(errors[0], afterCommit);
+  assert.equal(errors.length, fault === "committed" ? 0 : 1);
+  if (fault === "rollback" || fault === "both") errors.push(rollback);
+  if (fault !== "rollback") errors.push(close);
+  assert.ok(failure instanceof closure.AuthoritySourceClosureUnprovedError);
+  assert.equal(failure.cause, errors[0]);
+  assert.equal(failure.errors.length, errors.length);
+  errors.forEach((error, index) => assert.equal(failure.errors[index], error));
+}
+
+async function releaseProjectionCustody(owners: object | undefined, child: RuntimeAdmission | undefined, primary: unknown) {
+  assert.ok(owners && "machine" in owners && owners.machine instanceof RuntimeAdmission);
+  const machine = owners.machine, recovery = closure.createBrowserSourceRecovery();
+  assert.ok(child && "owned" in owners);
+  assert.deepEqual(owners.owned, [child]);
+  assert.throws(() => machine.release(), error => {
+    assert.ok(error instanceof closure.AuthoritySourceClosureUnprovedError);
+    recovery.retain(error);
+    return true;
+  });
+  if (primary instanceof closure.AuthoritySourceClosureUnprovedError) recovery.retain(primary);
+  await recovery.prove(async () => {
+    child.release();
+    machine.release();
+  });
+}
+
+export async function checkProjectionCleanup(f: Fixture, fault: Fault, proof: ReturnType<typeof projectionWitness>, start: () => Promise<void>) {
+  const { lifetime, workspace } = f;
+  if (fault !== "committed" && fault !== "after-commit") proof.disturb("changed");
+  const inspect = vi.spyOn(AuthorityDatabase.stopped, "inspectRegisteredPersonAtStartup");
+  const repair = vi.spyOn(AuthorityDatabase.stopped, "repairMissingRunSearchProjection");
+  const restore = vi.spyOn(OfflineAuthorityRestoreService.prototype, "restoreNewest");
+  const backup = vi.spyOn(AuthorityBackupService.prototype, "request");
+  const retain = vi.spyOn(closure, "retainAuthoritySourceClosure");
+  const injected = projectionFault(fault);
+  try {
+    await assert.rejects(start(), error => {
+      assert.ok(error instanceof Error && error.cause instanceof AggregateError);
+      const held = error.cause.cause;
+      assert.ok(held instanceof closure.AuthoritySourceClosureUnprovedError);
+      checkFailure(fault, injected, held.cause);
+      assert.throws(() => lifetime.assertSourceCustody(), reason => reason === held.cause);
+      return true;
+    });
+    lifetime.assertHeld();
+    assert.throws(() => lifetime.beginOfflineMaintenance(workspace), closure.hasUnprovedSourceClosure);
+    assert.deepEqual(inspect.mock.calls.map(([, id]) => id), [proof.profileId]);
+    assert.equal(restore.mock.calls.length, 0);
+    assert.equal(backup.mock.calls.length, 0);
+    assert.equal(repair.mock.calls.length, 1);
+    assert.equal(injected.check.mock.calls.length, 1);
+    const call = repair.mock.calls[0], database = injected.check.mock.calls[0]?.[1];
+    assert.ok(call && database);
+    assert.equal(isOfflineMaintenanceOperationActive(call[1]), true);
+    assert.equal(database.isOpen, fault !== "rollback");
+    assert.ok(retain.mock.calls.some(([, owner]) => owner.database === database));
+  } finally {
+    const database = injected.check.mock.calls[0]?.[1];
+    const owners = retain.mock.calls.find(([, owner]) => owner.admission && "owned" in owner.admission)?.[1].admission;
+    const child = repair.mock.calls[0]?.[0];
+    for (const spy of [inspect, repair, restore, backup, retain, injected.check]) spy.mockRestore();
+    if (database?.isOpen) DatabaseSync.prototype.close.call(database);
+    await releaseProjectionCustody(owners, child, injected.errors[0]);
+  }
 }

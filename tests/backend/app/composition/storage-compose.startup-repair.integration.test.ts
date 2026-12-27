@@ -1,4 +1,4 @@
-import { projectionWitness } from "../../../support/fixtures/storage/projection-witness.js";
+import { checkProjectionCleanup, projectionWitness } from "../../../support/fixtures/storage/projection-witness.js";
 import { requireStoreWitness } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import { witnessDigest } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
 import { inventoryRowOrder } from "../../../support/fixtures/storage/historical-recent-schema.js";
@@ -583,4 +583,17 @@ it.each([
     restore.mockRestore();
     await f.close();
   }
+});
+
+it.each(["rollback", "close", "both", "committed", "after-commit"] as const)("retains stopped startup custody on projection cleanup failure %s", async fault => {
+  const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
+  try {
+    createProfileRegistry(f.machine).advanceSession(null);
+    const proof = projectionWitness(f, 2, database => damageAuthority(database, "projection-missing", ""));
+    f.machine.release();
+    const other = await createBoundProfileFixture({ workspace: f.workspace, lifetime: f.lifetime, email: "second@ucsd.edu" });
+    await other.closeController();
+    await checkProjectionCleanup(f, fault, proof, () => initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock));
+    assert.equal(startupStandingForProfile(f.lifetime, proof.profileId), undefined);
+  } finally { await f.close(); }
 });
