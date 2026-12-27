@@ -1,3 +1,4 @@
+import { publishLayoutStage } from "../layout-stage.js";
 import { createHmac, randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -24,9 +25,11 @@ export function publish(paths: Files, role: Role, value: Head | StoreWitness, sy
 export function replaceWitnessFile(path: string, bytes: Buffer, sync?: "full" | "barrier", guard?: PublicationGuard) {
   const stage = join(dirname(path), `.stopped-store.${randomUUID()}.tmp`);
   guard?.check();
-  writePrivateStage(stage, bytes, sync && "barrier");
-  guard?.replace(stage, path, bytes);
-  replacePrivateFile(stage, path);
+  if (guard) publishLayoutStage(stage, path, bytes, { mode: sync && "barrier", before: () => guard.replace(stage, path, bytes) });
+  else {
+    writePrivateStage(stage, bytes, sync && "barrier");
+    replacePrivateFile(stage, path);
+  }
   fsyncPath(dirname(path), sync);
   guard?.check();
 }

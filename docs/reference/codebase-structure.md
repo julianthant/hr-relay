@@ -216,6 +216,7 @@ checks the finite predecessor backup admission and records browser closure again
 `storage/admission/store-witness-files.ts` authenticates signed records, resolves private witness paths and keys, and checks enrollment markers.
 `storage/maintenance/fixed-layout-claims.ts` issues stopped layout claims. `fixed-layout-witness.ts` binds each original publication to its recorded files.
 `storage/maintenance/startup-layout-activation.ts` checks every person before publishing settings. `layout-conversion.ts` verifies the completed layout before stopped witness conversion.
+`storage/layout-stage.ts` binds private stage bytes and file identity through replacement for layout journals, bindings and signed publications.
 `storage/admission/store-witness-publication.ts` signs and publishes records and checks the volumes used for WAL sync.
 `storage/admission/admission/stopped-workspace-registration.ts` verifies published workspace evidence
 and settles interrupted registrations for `profile-registration.ts` under stopped installation custody.

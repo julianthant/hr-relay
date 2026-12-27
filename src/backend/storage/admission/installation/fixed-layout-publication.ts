@@ -1,3 +1,4 @@
+import { publishLayoutStage } from "../../layout-stage.js";
 import { lstatSync, readdirSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { rebuildRuntimeIsolation } from "../../../app/config/runtime-isolation.js";
@@ -11,7 +12,7 @@ import {
 import { assertMaintenanceCustodyAvailable } from "../../maintenance/custody-availability.js";
 import { proveProfileRootsUnused } from "../../maintenance/process-closure.js";
 import type { StoppedBackupClosure } from "../../maintenance/profile-inventory.js";
-import { createPrivateDirectory, fsyncPath, replacePrivateFile, writePrivateStage } from "../../private-path.js";
+import { createPrivateDirectory, fsyncPath, writePrivateStage } from "../../private-path.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../../source-closure.js";
 import { verifyStoppedBackupManifestAtPath } from "../../sqlite/backup-service.js";
 import { requireRuntimeAdmission } from "../admission-identity.js";
@@ -43,12 +44,21 @@ export function fixedLayoutBindings({ lease, readLocator }: FixedLayoutOwner, ta
   ];
 }
 
-function retainJournal(intent: FixedLayoutIntent) {
+function retainJournal(intent: FixedLayoutIntent, includeBindings = false) {
   const root = join(intent.targetWorkspace, ".tracker");
-  const observe = () => readdirSync(root).filter(name => name === "fixed-layout.json" || name.startsWith(".fixed-layout-")).sort().map(name => {
-    const { identity, bytes } = backupFile(join(root, name));
-    return { name, device: String(identity.device), inode: String(identity.inode), digest: backupHash(bytes) };
-  });
+  const observe = () => {
+    const names = readdirSync(root).filter(name => name === "fixed-layout.json" || name.startsWith(".fixed-layout-"));
+    if (includeBindings && intent.phase === "moving") {
+      for (const dir of ["data", "data/artifacts", "control"]) {
+        const stage = join(dir, `.fixed-layout-${intent.operationId}.stage`);
+        if (lstatMaybe(join(root, stage))) names.push(stage);
+      }
+    }
+    return names.sort().map(name => {
+      const { identity, bytes } = backupFile(join(root, name));
+      return { name, device: String(identity.device), inode: String(identity.inode), digest: backupHash(bytes) };
+    });
+  };
   const initial = canonicalJsonStringify(observe());
   return () => {
     if (canonicalJsonStringify(observe()) !== initial) fail("fixed-layout-journal-changed");
@@ -58,7 +68,7 @@ function retainJournal(intent: FixedLayoutIntent) {
 function issueFixedLayoutPublication(movingProfileIds: MovingIds, lifetime: RuntimeLifetimeLock, intent: FixedLayoutIntent): FixedLayoutPublication {
   const journal = readFixedLayoutIntent(intent.targetWorkspace);
   if (journal === undefined || canonicalJsonStringify(journal) !== canonicalJsonStringify(intent)) throw new Error("fixed-layout-journal-changed");
-  const checkJournal = retainJournal(journal);
+  const checkJournal = retainJournal(journal, true);
   return issuePublication(intent.operationId, lifetime, consume => {
     checkJournal();
     return publishLayout(movingProfileIds, journal, lifetime, consume);
@@ -150,9 +160,12 @@ function checkMovingLayout(movingProfileIds: MovingIds, intent: FixedLayoutInten
 function moveFixedLayoutFiles(movingProfileIds: MovingIds, operation: OfflineMaintenanceOperation, intent: FixedLayoutIntent): FixedLayoutIntent {
   if (offlineMaintenanceWorkspace(operation) !== intent.sourceWorkspace || intent.phase !== "moving"
     || canonicalJsonStringify(readFixedLayoutIntent(intent.targetWorkspace)) !== canonicalJsonStringify(intent)) throw new Error("fixed-layout-move-unbound");
+  const checkPrefix = retainJournal(intent, true);
   checkMovingLayout(movingProfileIds, intent);
+  checkPrefix();
   publishFixedLayoutIntent(operation, intent);
   const checkJournal = retainJournal(intent);
+  const checkStage = retainJournal(intent, true);
   const source = join(intent.sourceWorkspace, ".tracker"), target = join(intent.targetWorkspace, ".tracker");
   const held = () => {
     operation.assertHeld();
@@ -180,20 +193,25 @@ function moveFixedLayoutFiles(movingProfileIds: MovingIds, operation: OfflineMai
     renameSync(join(source, "control"), join(target, "control")); fsyncPath(source); fsyncPath(target);
   }
   held();
-  for (const binding of fixedLayoutBindingEntries(intent)) {
-    held(); const path = join(target, binding.tree, binding.path);
-    if (backupHash(backupFile(path, "managed data").bytes) === binding.after) continue;
-    const stage = join(dirname(path), `.fixed-layout-${intent.operationId}.stage`);
-    if (lstatSync(stage, { throwIfNoEntry: false }) === undefined) writePrivateStage(stage, Buffer.from(binding.content));
-    else if (backupHash(backupFile(stage, "managed data").bytes) !== binding.after) throw new Error("fixed-layout-binding-stage-changed");
-    held();
-    replacePrivateFile(stage, path);
-    fsyncPath(dirname(path));
-  }
+  publishBindings(intent, target, held, checkStage);
   operation.assertHeld();
   checkMovingLayout(movingProfileIds, intent, true);
   checkJournal();
   return publishFixedLayoutIntent(operation, { ...intent, phase: "configuring" });
+}
+
+function publishBindings(intent: FixedLayoutIntent, target: string, held: () => void, checkStage: () => void) {
+  let first = true;
+  for (const binding of fixedLayoutBindingEntries(intent)) {
+    held();
+    const path = join(target, binding.tree, binding.path);
+    if (backupHash(backupFile(path, "managed data").bytes) === binding.after) continue;
+    const stage = join(dirname(path), `.fixed-layout-${intent.operationId}.stage`);
+    if (first) checkStage();
+    first = false;
+    publishLayoutStage(stage, path, Buffer.from(binding.content), { resume: true, before: held });
+    fsyncPath(dirname(path));
+  }
 }
 
 function publishLayout(movingProfileIds: MovingIds, intent: FixedLayoutIntent, lifetime: RuntimeLifetimeLock, consume: () => void): string {

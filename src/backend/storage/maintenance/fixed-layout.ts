@@ -1,3 +1,4 @@
+import { publishLayoutStage } from "../layout-stage.js";
 import type { LayoutFiles } from "./layout-files.js";
 import { assertMovingWitnesses, layoutWitnessRewrites } from "./fixed-layout-witness.js";
 import { assertMaintenanceCustodyAvailable } from "./custody-availability.js";
@@ -8,8 +9,8 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
 import { offlineMaintenanceWorkspace, type OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
 import { noSymlinkAncestry, type DirectoryIdentity } from "../configuration/credential-safe-file.js";
-import { createPrivateDirectory, fsyncPath, privatePathRejects, replacePrivateFile, writePrivateStage } from "../private-path.js";
-import { file, hash } from "./existing-data-backup-files.js";
+import { createPrivateDirectory, fsyncPath, privatePathRejects } from "../private-path.js";
+import { hash } from "./existing-data-backup-files.js";
 import { readFixedLayoutIntent } from "./fixed-layout-claims.js";
 import { FixedLayoutIntentSchema, type FixedLayoutIntent, fixedLayoutEntries, assertFixedLayoutEntries, fixedLayoutTransition } from "./fixed-layout-plan.js";
 
@@ -55,24 +56,24 @@ export function publishFixedLayoutIntent(operation: OfflineMaintenanceOperation,
   if (lstatSync(path, { throwIfNoEntry: false }) !== undefined && previous?.phase === intent.phase) return previous;
   operation.assertHeld();
   files?.check();
-  if (lstatSync(stage, { throwIfNoEntry: false }) === undefined) writePrivateStage(stage, content);
-  else if (hash(file(stage, "managed data").bytes) !== hash(content)) throw new Error("fixed-layout-journal-stage-changed");
-  files?.replace({}, stage, path, content);
-  operation.assertHeld();
-  replacePrivateFile(stage, path);
+  publishLayoutStage(stage, path, content, { resume: true, before() {
+    files?.replace({}, stage, path, content);
+    operation.assertHeld();
+  } });
   fsyncPath(directory);
   files?.check();
   return readFixedLayoutIntent(intent.targetWorkspace) ?? (() => { throw new Error("fixed-layout-journal-missing"); })();
 }
 
 export function fixedLayoutBindingEntries(intent: FixedLayoutIntent) {
-  return intent.bindings.map(binding => {
-    const tree = binding.role === "state" || binding.role === "artifact" ? "data" : "control";
+  return intent.bindings.map((binding, index) => {
+    if (binding.role !== ["state", "artifact", "installation", "locator"][index]) throw new Error("fixed-layout-binding-prefix-invalid");
+    const tree: "data" | "control" = binding.role === "state" || binding.role === "artifact" ? "data" : "control";
     const path = binding.role === "state" ? ".runtime-owner.json" : binding.role === "artifact" ? "artifacts/.runtime-owner.json"
       : binding.role === "installation" ? "installation.json" : "locator.json";
     const entry = intent[tree].find(entry => entry.path === path);
     if (entry?.kind !== "file") throw new Error("fixed-layout-binding-unbound");
-    return { ...binding, tree, path, before: entry.digest, after: hash(Buffer.from(binding.content)) };
+    return { ...binding, tree, path, before: entry.digest, after: hash(Buffer.from(binding.content)) } as const;
   });
 }
 
@@ -104,17 +105,35 @@ function checkMovePrefix(intent: FixedLayoutIntent, completed: boolean) {
   return { sourceData, targetData, sourceControl, targetControl, movedData, movedControl };
 }
 
+function assertBindingPrefix(bindings: ReturnType<typeof fixedLayoutBindingEntries>, published: boolean[], movedControl: boolean) {
+  let unfinished = !movedControl;
+  for (const [index, binding] of bindings.entries()) {
+    if (!published[index]) unfinished = true;
+    else if (unfinished && binding.before !== binding.after) throw new Error("fixed-layout-binding-prefix-invalid");
+  }
+}
+
 export function assertFixedLayoutMove(intent: FixedLayoutIntent, completed = false): void {
   const { sourceData, targetData, sourceControl, targetControl, movedData, movedControl } = checkMovePrefix(intent, completed);
+  const trees = { data: fixedLayoutEntries(movedData ? targetData : sourceData), control: fixedLayoutEntries(movedControl ? targetControl : sourceControl) };
   const bindings = fixedLayoutBindingEntries(intent);
-  for (const [tree, root, moved] of [["data", movedData ? targetData : sourceData, movedData], ["control", movedControl ? targetControl : sourceControl, movedControl]] as const) {
-    const entries = fixedLayoutEntries(root).filter(entry => {
-      const binding = moved ? bindings.find(binding => binding.tree === tree && entry.path === join(dirname(binding.path), `.fixed-layout-${intent.operationId}.stage`)) : undefined;
-      if (binding === undefined) return true;
-      if (entry.kind !== "file" || entry.digest !== binding.after || (entry.mode & 0o7777) !== 0o600) throw new Error("fixed-layout-binding-stage-changed");
+  const published = bindings.map(binding => {
+    const row = trees[binding.tree].find(entry => entry.path === binding.path);
+    return row?.kind === "file" && row.digest === binding.after;
+  });
+  const next = bindings[published.indexOf(false)];
+  const names = readdirSync(join(intent.targetWorkspace, ".tracker"));
+  if (names.includes(`.fixed-layout-${intent.operationId}-configuring.stage`) && (!movedControl || next)
+    || names.includes(`.fixed-layout-${intent.operationId}-moving.stage`) && movedData) throw new Error("fixed-layout-journal-stage-changed");
+  assertBindingPrefix(bindings, published, movedControl);
+  for (const tree of ["data", "control"] as const) {
+    const entries = trees[tree].filter(entry => {
+      if (entry.path.split("/").at(-1) !== `.fixed-layout-${intent.operationId}.stage`) return true;
+      if (!movedControl || completed || next?.tree !== tree || entry.path !== join(dirname(next.path), `.fixed-layout-${intent.operationId}.stage`).replaceAll("\\", "/")
+        || entry.kind !== "file" || entry.digest !== next.after || (entry.mode & 0o7777) !== 0o600) throw new Error("fixed-layout-binding-stage-changed");
       return false;
     });
-    assertFixedLayoutEntries(intent[tree], entries, moved ? bindings.filter(row => row.tree === tree) : [], completed);
+    assertFixedLayoutEntries(intent[tree], entries, movedControl ? bindings.filter(row => row.tree === tree) : [], completed);
   }
   if (canonicalJsonStringify(readFixedLayoutIntent(intent.targetWorkspace)) !== canonicalJsonStringify(intent)) throw new Error("fixed-layout-journal-changed");
   assertMovingWitnesses(intent, movedData ? targetData : sourceData, movedControl ? targetControl : sourceControl);

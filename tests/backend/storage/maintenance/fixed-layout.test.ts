@@ -76,7 +76,7 @@ function layoutFixture() {
   const intent = FixedLayoutIntentSchema.parse({ schemaVersion: 1, operationId, installationId, sourceWorkspace, targetWorkspace, phase: "moving",
     bindings, profiles: [], data: fixedLayoutEntries(join(sourceWorkspace, ".tracker", "data")), control: fixedLayoutEntries(join(sourceWorkspace, ".tracker", "control")) });
   const journal = join(targetWorkspace, ".tracker", "fixed-layout.json");
-  writeFileSync(journal, JSON.stringify(intent), { mode: 0o600 });
+  writeFileSync(journal, JSON.stringify(intent) + "\n", { mode: 0o600 });
   return { ...f, intent, journal, sourceTracker: join(sourceWorkspace, ".tracker"), targetTracker: join(targetWorkspace, ".tracker") };
 }
 
@@ -122,7 +122,10 @@ it("recognizes an exact unpublished journal and only the next phase's exact stag
   renameSync(stage("moving"), f.journal);
   const next = { ...f.intent, phase: "configuring" };
   writeFileSync(stage("configuring"), JSON.stringify(next), { mode: 0o600 });
+  assert.throws(() => readFixedLayoutIntent(f.target), /journal-stage-changed/u);
+  writeFileSync(stage("configuring"), JSON.stringify(next) + "\n");
   assert.deepEqual(readFixedLayoutIntent(f.target), f.intent);
+  assert.throws(() => assertFixedLayoutMove(f.intent), /journal-stage-changed/u);
   writeFileSync(stage("configuring"), JSON.stringify({ ...next, installationId: randomUUID() }));
   assert.throws(() => readFixedLayoutIntent(f.target), /journal-stage-changed/u);
   writeFileSync(stage("configuring"), JSON.stringify(next)); renameSync(stage("configuring"), f.journal);
