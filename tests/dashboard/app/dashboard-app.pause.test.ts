@@ -162,7 +162,11 @@ it("keeps Quit disabled when an earlier save check succeeds after the latest che
   } finally { await f.close(); }
 });
 
-it.each(["Keep working", "unmount"])("discards a pending save check after %s", async action => {
+it.each([
+  ["Keep working", "success"],
+  ["unmount", "success"],
+  ["unmount", "failure"],
+])("discards a pending save check after %s on late %s", async (action, outcome) => {
   const pending = Promise.withResolvers<QuitCheck>();
   const read = vi.fn(() => pending.promise);
   const f = await mount("running", FIXTURE_DAY_WIRE, read);
@@ -180,9 +184,12 @@ it.each(["Keep working", "unmount"])("discards a pending save check after %s", a
       await f.close();
       closed = true;
     } else await act(async () => f.button("Keep working").click());
-    await act(async () => pending.resolve(f.lifecycle));
+    await act(async () => {
+      if (outcome === "failure") pending.reject(new DashboardClientError({ kind: "network", message: "Check failed" }));
+      else pending.resolve(f.lifecycle);
+    });
     assert.equal(published.mock.calls.length, 0);
-    assert.equal(document.querySelector('[role="dialog"]'), null);
+    assert.equal(document.querySelector('[role="dialog"]') === null, true);
     assert.equal(f.sent.length, 0);
   } finally {
     spy.mockRestore();

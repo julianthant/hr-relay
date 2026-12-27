@@ -38,7 +38,7 @@ it("revokes Quit approval and cancels pending save reads across workspace replac
     } });
     await act(async () => root.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp) })));
     await relay.waitFor(() => document.querySelector('button[aria-label="Search"]'), "the replacement workspace");
-    assert.equal(document.querySelector('[role="dialog"]'), null);
+    assert.equal(document.querySelector('[role="dialog"]') === null, true);
   };
   const requestQuit = async () => {
     const index = checks.length;
@@ -74,7 +74,7 @@ it("revokes Quit approval and cancels pending save reads across workspace replac
     await relay.press(() => document.querySelector('[role="dialog"]'), /^Keep working$/);
     assert.equal(retry.signal?.aborted, true);
     await act(async () => { current.release(); retry.release(); });
-    assert.equal(document.querySelector('[role="dialog"]'), null);
+    assert.equal(document.querySelector('[role="dialog"]') === null, true);
     await approve();
     assert.equal(commands, 0);
     assert.deepEqual(relay.stored.runs(), []);
