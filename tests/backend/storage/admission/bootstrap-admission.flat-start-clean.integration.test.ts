@@ -1,3 +1,4 @@
+import * as archiveFiles from "../../../../src/backend/storage/maintenance/existing-data-backup-files.js";
 import * as privatePath from "../../../../src/backend/storage/private-path.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
@@ -376,4 +377,72 @@ it.each(["key", "marker"] as const)("keeps the reset receipt through a second st
     assert.deepEqual(readFileSync(join(p.machine, "authority-seal-key")), key);
     assert.equal(existsSync(p.intent), false);
   } finally { await f.close(); }
+});
+
+it("refuses browser drift after flat archive publication before writing intent or erasing files", async () => {
+  const f = await createHistoricalFlatProfileFixture();
+  const control = join(f.workspace, ".tracker", "control");
+  const archives = join(control, "storage-backups");
+  const sync = privatePath.fsyncPath;
+  const spy = vi.spyOn(privatePath, "fsyncPath").mockImplementation((path, mode) => {
+    sync(path, mode);
+    if (path === archives) queueMicrotask(() => nativeFs.mkdirSync(join(f.stateRoot, "browsers"), { mode: 0o700 }));
+  });
+  try {
+    const before = [f.databasePath, f.artifact, f.protectedPath].map(path => readFileSync(path));
+    await assert.rejects(acquireDashboardEntrypointAdmission(profileBrowserClosure, f.workspace, "shared", f.lifetime),
+      error => error instanceof Error && "code" in error && error.code === "PROFILE_FLAT_STORE_MIGRATION_FAILED"
+        && error.cause instanceof Error && "code" in error.cause && error.cause.code === "STORAGE_BACKUP_CLOSURE_UNPROVED");
+    assert.ok(existsSync(join(f.stateRoot, "browsers")));
+    const installations = readdirSync(archives);
+    assert.equal(installations.length, 1);
+    assert.ok(installations[0]);
+    assert.ok(retainedStorageBackup(f.workspace, installations[0]));
+    assert.equal(existsSync(join(control, "flat-start-clean.json")), false);
+    assert.equal(existsSync(join(f.stateRoot, "machine")), false);
+    assert.deepEqual([f.databasePath, f.artifact, f.protectedPath].map(path => readFileSync(path)), before);
+  } finally {
+    spy.mockRestore();
+    await f.close();
+  }
+});
+
+it("probes the pending flat source again after database deletion without copying a second archive", async () => {
+  const f = await createHistoricalFlatProfileFixture();
+  const unlink = nativeFs.unlinkSync;
+  const stop = vi.spyOn(nativeFs, "unlinkSync").mockImplementation(path => {
+    unlink(path);
+    if (String(path) === f.databasePath) throw new Error("synthetic database removal stop");
+  });
+  syncBuiltinESMExports();
+  try {
+    try {
+      await assert.rejects(acquireDashboardEntrypointAdmission(profileBrowserClosure, f.workspace, "shared", f.lifetime));
+    } finally {
+      stop.mockRestore();
+      syncBuiltinESMExports();
+    }
+    assert.equal(existsSync(f.databasePath), false);
+    const control = join(f.workspace, ".tracker", "control");
+    const pending = FlatStartCleanIntentSchema.parse(JSON.parse(readFileSync(join(control, "flat-start-clean.json"), "utf8")));
+    assert.equal(pending.pending, true);
+    const copies = vi.spyOn(archiveFiles, "writeFlatArchiveCopies");
+    const probeClosed = vi.fn(profileBrowserClosure.probeClosed);
+    try {
+      const machine = await acquireDashboardEntrypointAdmission({ ...profileBrowserClosure, probeClosed }, f.workspace, "shared", f.lifetime);
+      try {
+        assert.equal(probeClosed.mock.calls.length, 1);
+        assert.deepEqual(probeClosed.mock.calls[0]?.[0].timing, pending.timing);
+        assert.equal(copies.mock.calls.length, 0);
+        assert.deepEqual(retainedStorageBackup(f.workspace, machine.locator.installationId), pending.backup);
+        assert.equal(existsSync(join(control, "flat-start-clean.json")), false);
+      } finally {
+        machine.release();
+      }
+    } finally {
+      copies.mockRestore();
+    }
+  } finally {
+    await f.close();
+  }
 });
