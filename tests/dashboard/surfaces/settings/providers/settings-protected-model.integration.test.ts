@@ -352,6 +352,14 @@ it.each(["current", "replaced"])("verifies recovery settled between render and a
   await act(async () => { fresh.resolve(h.authority.read()); });
   assert.deepEqual(h.accepted, authority === "current" ? [1] : []);
   assert.equal(h.controller().locked, authority === "replaced");
+  if (authority === "replaced") {
+    await h.remount();
+    assert.ok(h.controller().verification);
+    assert.equal(h.controller().verification?.retry, undefined);
+    assert.equal(h.controller().locked, true);
+    assert.equal(h.current.mock.calls.length, 2);
+    assert.deepEqual(h.accepted, []);
+  }
   assert.equal(resolve.mock.calls.length, 1);
   assert.equal(h.sent.length, 1);
 });
@@ -378,6 +386,10 @@ it("holds a confirmed in-flight save when the reopened editor cannot verify it",
   const retry = h.controller().verification?.retry;
   assert.ok(retry);
   await h.replaceAuthority();
+  assert.equal(h.controller().verification?.retry, undefined);
+  await h.action(retry);
+  await h.remount();
+  assert.ok(h.controller().verification);
   assert.equal(h.controller().verification?.retry, undefined);
   await h.action(retry);
   assert.equal(reads, 2);

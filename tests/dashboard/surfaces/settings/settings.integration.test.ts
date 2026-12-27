@@ -258,24 +258,23 @@ describe("closing Settings", () => {
   });
 });
 
-it("keeps reopened credentials locked through failed and mismatched verification until Retry reads the saved revision", async () => {
+async function reopenCredentialSave(verify: () => Promise<void>) {
   const authority = await syntheticSettingsAuthority();
   cleanups.push(authority.close);
   const before = authority.read();
   const revision = authority.credentials.read().revision;
   const resume = Promise.withResolvers<void>();
-  let writes = 0;
-  let readsAfterWrite = 0;
+  const counts = { writes: 0, readsAfterWrite: 0 };
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     if (url.endsWith("/commands") && typeof init?.body === "string") {
-      writes++;
+      counts.writes++;
       await resume.promise;
       return Response.json(authority.execute(ProtectedSettingsCommandRequestSchema.parse(JSON.parse(init.body))));
     }
     if (!url.endsWith("/settings/editable")) throw new Error("unexpected request");
     if (authority.credentials.read().revision === revision) return Response.json(before);
-    readsAfterWrite++;
-    if (readsAfterWrite === 2) throw new Error("offline");
+    const readsAfterWrite = ++counts.readsAfterWrite;
+    if (readsAfterWrite === 2) await verify();
     return Response.json(readsAfterWrite === 3 ? before : authority.read());
   } });
   const render = mountReopenable(client, () => createElement(SettingsPage, {
@@ -291,24 +290,54 @@ it("keeps reopened credentials locked through failed and mismatched verification
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await act(async () => input.form?.requestSubmit());
-  assert.equal(writes, 1);
+  assert.equal(counts.writes, 1);
   await render(false);
   await render(true);
   assert.equal(field().disabled, true);
   await act(async () => resume.resolve());
-  assert.equal(readsAfterWrite, 2);
+  assert.equal(counts.readsAfterWrite, 2);
+  return { authority, revision, counts, field, notice, render };
+}
+
+it("keeps reopened credentials locked through failed and mismatched verification until Retry reads the saved revision", async () => {
+  const { authority, revision, counts, field, notice } = await reopenCredentialSave(async () => { throw new Error("offline"); });
   assert.equal(notice(), "Could not confirm the save");
   assert.equal(field().disabled, true);
   await act(async () => button("Retry").click());
-  assert.equal(readsAfterWrite, 3);
+  assert.equal(counts.readsAfterWrite, 3);
   assert.equal(notice(), "Could not confirm the save");
   assert.equal(field().disabled, true);
   await act(async () => button("Retry").click());
-  assert.equal(readsAfterWrite, 4);
+  assert.equal(counts.readsAfterWrite, 4);
   assert.equal(notice(), undefined);
   assert.equal(field().disabled, false);
   assert.equal(field().value, "synthetic-reopened");
   assert.equal(authority.credentials.read().revision, revision + 1);
   assert.equal(authority.credentials.read().entries.ucpathUserId?.value, "synthetic-reopened");
-  assert.equal(writes, 1);
+  assert.equal(counts.writes, 1);
+});
+
+it.each(["pending", "failed"])("explains the credential hold across visits when authority changes with %s verification", async phase => {
+  const read = Promise.withResolvers<void>();
+  const { authority, revision, counts, field, notice, render } = await reopenCredentialSave(async () => {
+    if (phase === "failed") throw new Error("offline");
+    await read.promise;
+  });
+  if (phase === "failed") assert.ok(button("Retry"));
+  const replacement = "2026-08-28T18:01:00.000Z";
+  const held = (readsAfterWrite: number) => {
+    assert.equal(notice(), "The dashboard changed before the result could be confirmed.");
+    assert.equal(host?.querySelector(".settings-save-problem button"), null);
+    assert.equal(field().disabled, true);
+    assert.deepEqual(counts, { writes: 1, readsAfterWrite });
+    assert.equal(authority.credentials.read().revision, revision + 1);
+    assert.equal(authority.credentials.read().entries.ucpathUserId?.value, "synthetic-reopened");
+  };
+  await render(true, replacement);
+  held(3);
+  await render(false, replacement);
+  await render(true, replacement);
+  held(4);
+  await act(async () => read.resolve());
+  held(4);
 });
