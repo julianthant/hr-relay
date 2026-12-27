@@ -31,7 +31,7 @@ async function mountRecovery(read?: (signal?: AbortSignal) => Promise<EditableSe
   const sent: string[] = [];
   let loseReply = true;
   let available = true;
-  let key = 0;
+  let key = 0, requestKey = 0;
   let onMount: (() => void) | undefined;
   const accepted: number[] = [];
   let nowIso: string | undefined;
@@ -69,7 +69,7 @@ async function mountRecovery(read?: (signal?: AbortSignal) => Promise<EditableSe
   const root = createRoot(host);
   cleanups.push(() => { act(() => root.unmount()); host.remove(); });
   const render = async () => { await act(async () => root.render(createElement(commandContext.DashboardClientProvider, { client,
-    children: createElement(FixtureCommandBinding, { nowIso, actorId: "local-operator", children: createElement(Harness, { key }) }) }))); };
+    children: createElement(FixtureCommandBinding, { nowIso, requestKey, actorId: "local-operator", children: createElement(Harness, { key }) }) }))); };
   await render();
   assert.ok(binding);
   const executor = binding.executor;
@@ -90,6 +90,7 @@ async function mountRecovery(read?: (signal?: AbortSignal) => Promise<EditableSe
     });
   };
   return { authority, sent, render, host, action, problems, accepted,
+    changeDay: async () => { requestKey++; await render(); },
     replaceAuthority: async () => { nowIso = "2026-01-02T12:00:00.000Z"; await render(); },
     remount: async (mount?: () => void) => { onMount = mount; key += 1; await render(); },
     beforeEffect(next: typeof beforeEffect) { beforeEffect = next; },
@@ -294,7 +295,11 @@ it("keeps the protected draft and command locked when authority changes during r
   assert.equal(original.executor.retainedAttempts().some(attemptUnresolved), true);
   assert.equal(h.controller().locked, true);
   assert.deepEqual(h.controller().draft, draft);
+  assert.ok(h.controller().verification);
+  assert.equal(h.controller().verification?.retry, undefined);
   await h.remount();
+  assert.ok(h.controller().verification);
+  assert.equal(h.controller().verification?.retry, undefined);
   await h.flush();
   assert.equal(h.current.mock.calls.length, 1);
   assert.equal(h.controller().locked, true);
@@ -430,6 +435,25 @@ it("keeps a negative recovery settlement uncertain when the adoption read fails"
   await act(async () => h.reject(new Error("offline")));
   await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
   assert.equal(h.current.mock.calls.length, 2);
+  assert.equal(resolve.mock.calls.length, 1);
+  assert.equal(h.sent.length, 1);
+});
+
+it("settles a lost reply only from the current day’s recovery read", async () => {
+  const h = await holdRecovery();
+  const fresh = Promise.withResolvers<EditableSettingsWire>();
+  h.current.mockReturnValueOnce(fresh.promise);
+  const resolve = vi.spyOn(h.binding().executor, "resolve");
+  await h.changeDay();
+  await h.flush();
+  assert.equal(h.current.mock.calls.length, 2);
+  await h.finish();
+  assert.deepEqual(h.accepted, []);
+  assert.equal(h.controller().locked, true);
+  assert.equal(resolve.mock.calls.length, 0);
+  await act(async () => fresh.resolve(h.authority.read()));
+  assert.deepEqual(h.accepted, [0]);
+  assert.equal(h.controller().locked, false);
   assert.equal(resolve.mock.calls.length, 1);
   assert.equal(h.sent.length, 1);
 });

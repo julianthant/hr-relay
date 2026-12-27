@@ -258,7 +258,7 @@ describe("closing Settings", () => {
   });
 });
 
-async function reopenCredentialSave(verify: () => Promise<void>) {
+async function reopenCredentialSave(verify: () => Promise<void>, mode: "confirmed" | "pending" | "lost" = "confirmed", staleReads = [3]) {
   const authority = await syntheticSettingsAuthority();
   cleanups.push(authority.close);
   const before = authority.read();
@@ -269,13 +269,15 @@ async function reopenCredentialSave(verify: () => Promise<void>) {
     if (url.endsWith("/commands") && typeof init?.body === "string") {
       counts.writes++;
       await resume.promise;
-      return Response.json(authority.execute(ProtectedSettingsCommandRequestSchema.parse(JSON.parse(init.body))));
+      const result = authority.execute(ProtectedSettingsCommandRequestSchema.parse(JSON.parse(init.body)));
+      if (mode === "lost") throw new Error("lost reply");
+      return Response.json(result);
     }
     if (!url.endsWith("/settings/editable")) throw new Error("unexpected request");
     if (authority.credentials.read().revision === revision) return Response.json(before);
     const readsAfterWrite = ++counts.readsAfterWrite;
-    if (readsAfterWrite === 2) await verify();
-    return Response.json(readsAfterWrite === 3 ? before : authority.read());
+    if (readsAfterWrite === (mode === "lost" ? 1 : 2)) await verify();
+    return Response.json(staleReads.includes(readsAfterWrite) ? before : authority.read());
   } });
   const render = mountReopenable(client, () => createElement(SettingsPage, {
     navigation: { section: "credentials", onClose: () => undefined, onSection: () => undefined },
@@ -294,16 +296,22 @@ async function reopenCredentialSave(verify: () => Promise<void>) {
   await render(false);
   await render(true);
   assert.equal(field().disabled, true);
-  await act(async () => resume.resolve());
-  assert.equal(counts.readsAfterWrite, 2);
-  return { authority, revision, counts, field, notice, render };
+  const finish = async () => { await act(async () => resume.resolve()); };
+  if (mode === "lost") vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  if (mode !== "pending") await finish();
+  if (mode === "lost") await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  assert.equal(counts.readsAfterWrite, mode === "pending" ? 0 : mode === "lost" ? 1 : 2);
+  return { authority, revision, counts, field, notice, render, finish };
 }
 
 it("keeps reopened credentials locked through failed and mismatched verification until Retry reads the saved revision", async () => {
   const { authority, revision, counts, field, notice } = await reopenCredentialSave(async () => { throw new Error("offline"); });
   assert.equal(notice(), "Could not confirm the save");
   assert.equal(field().disabled, true);
+  const first = host?.querySelector(".settings-save-problem");
+  assert.ok(first);
   await act(async () => button("Retry").click());
+  assert.equal(first.isConnected, false);
   assert.equal(counts.readsAfterWrite, 3);
   assert.equal(notice(), "Could not confirm the save");
   assert.equal(field().disabled, true);
@@ -323,7 +331,8 @@ it.each(["pending", "failed"])("explains the credential hold across visits when 
     if (phase === "failed") throw new Error("offline");
     await read.promise;
   });
-  if (phase === "failed") assert.ok(button("Retry"));
+  const retry = phase === "failed" ? button("Retry") : undefined;
+  if (phase === "failed") assert.ok(retry);
   const replacement = "2026-08-28T18:01:00.000Z";
   const held = (readsAfterWrite: number) => {
     assert.equal(notice(), "The dashboard changed before the result could be confirmed.");
@@ -335,9 +344,76 @@ it.each(["pending", "failed"])("explains the credential hold across visits when 
   };
   await render(true, replacement);
   held(3);
+  await act(async () => retry?.click());
+  held(3);
   await render(false, replacement);
   await render(true, replacement);
   held(4);
   await act(async () => read.resolve());
   held(4);
+});
+
+it("ignores an earlier day’s matching credential verification until the current day verifies", async () => {
+  const read = Promise.withResolvers<void>();
+  const { authority, revision, counts, field, notice, render } = await reopenCredentialSave(() => read.promise, "confirmed", [3, 4]);
+  const previous = field().value;
+  await render(true, undefined, 1);
+  const held = () => {
+    assert.equal(notice(), "Could not confirm the save");
+    assert.equal(field().disabled, true);
+    assert.equal(field().value, previous);
+    assert.deepEqual(counts, { writes: 1, readsAfterWrite: 4 });
+  };
+  held();
+  await act(async () => read.resolve());
+  held();
+  await act(async () => button("Retry").click());
+  assert.equal(notice(), undefined);
+  assert.equal(field().disabled, false);
+  assert.equal(field().value, "synthetic-reopened");
+  assert.equal(authority.credentials.read().revision, revision + 1);
+  assert.deepEqual(counts, { writes: 1, readsAfterWrite: 5 });
+});
+
+it.each(["pending", "lost"] as const)("explains a %s credential reply across replacement and reopening", async mode => {
+  const read = Promise.withResolvers<void>();
+  const { authority, revision, counts, field, notice, render, finish } = await reopenCredentialSave(() => read.promise, mode, [2, 3]);
+  const replacement = "2026-08-28T18:01:00.000Z";
+  const held = () => {
+    assert.equal(notice(), "The dashboard changed before the result could be confirmed.");
+    assert.equal(host?.querySelector(".settings-save-problem button"), null);
+    assert.equal(field().disabled, true);
+    assert.equal(counts.writes, 1);
+  };
+  await render(true, replacement);
+  held();
+  await render(false, replacement);
+  await finish();
+  await act(async () => read.resolve());
+  await render(true, replacement);
+  held();
+  assert.equal(authority.credentials.read().revision, revision + 1);
+  assert.equal(authority.credentials.read().entries.ucpathUserId?.value, "synthetic-reopened");
+  assert.equal(counts.readsAfterWrite, mode === "pending" ? 2 : 3);
+});
+
+it.each(["pending", "lost"] as const)("follows a %s credential reply after a day change without another save", async mode => {
+  const read = Promise.withResolvers<void>();
+  const { authority, revision, counts, field, notice, render, finish } = await reopenCredentialSave(() => read.promise, mode, []);
+  await render(true, undefined, 1);
+  assert.equal(field().disabled, true);
+  assert.equal(host?.querySelector(".settings-save-problem button"), null);
+  if (mode === "pending") await finish();
+  assert.deepEqual(counts, { writes: 1, readsAfterWrite: 2 });
+  assert.equal(field().disabled, true);
+  await act(async () => read.resolve());
+  if (mode === "lost") {
+    assert.equal(field().disabled, true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  }
+  assert.equal(field().disabled, false);
+  assert.equal(field().value, "synthetic-reopened");
+  assert.equal(notice(), undefined);
+  assert.equal(authority.credentials.read().revision, revision + 1);
+  assert.deepEqual(counts, { writes: 1, readsAfterWrite: mode === "pending" ? 2 : 3 });
 });
