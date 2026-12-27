@@ -285,9 +285,18 @@ describe('composer model menu', () => {
         first.render(input({ preference: servedPreference, choice: { models, choose: original } }));
         mounted?.render(input({ preference: terra, choice: { models: [terra], choose: other } }));
       });
+      expect(trigger(left)).toBeTruthy();
+      expect(trigger(right)).toBeTruthy();
       expect(trigger(left).textContent).toBe('GPT-6.1 SolMedium');
       expect(trigger(right).textContent).toBe('GPT-6.1 TerraHigh');
-      await open(trigger(left));
+      const rightMenu = await open(trigger(right));
+      expect([...rightMenu!.querySelectorAll('[role="menuitemradio"]')].map(row => row.textContent))
+        .toEqual(['GPT-6.1 Terra', 'Light', 'Medium', 'High', 'xHigh', 'Max']);
+      await choose(right, 'GPT-6.1 Terra');
+      expect(other).not.toHaveBeenCalled();
+      const leftMenu = await open(trigger(left));
+      expect([...leftMenu!.querySelectorAll('[role="menuitemradio"]')].map(row => row.textContent))
+        .toEqual(['GPT-6.1 Sol', 'GPT-6.1 Terra', 'Light', 'Medium', 'High', 'xHigh', 'Max']);
       await act(async () => first.render(input({ preference: servedPreference, choice: { models, choose: latest } })));
       await choose(left, 'GPT-6.1 Terra');
       expect(latest.mock.calls).toEqual([[{ slug: terra.slug, effort: 'medium' }]]);
