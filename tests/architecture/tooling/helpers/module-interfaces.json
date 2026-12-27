@@ -1369,6 +1369,23 @@
       "frozenImports": []
     },
     {
+      "folder": "src/backend/storage/maintenance",
+      "interfaces": ["src/backend/storage/maintenance/fixed-layout.ts"],
+      "private": ["src/backend/storage/maintenance/fixed-layout-claims.ts"],
+      "privateImporters": [
+        "src/backend/storage/maintenance/fixed-layout.ts",
+        "src/backend/storage/maintenance/startup-layout-activation.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/maintenance",
+      "interfaces": ["src/backend/storage/maintenance/startup-layout.ts"],
+      "private": ["src/backend/storage/maintenance/startup-layout-activation.ts"],
+      "privateImporters": ["src/backend/storage/maintenance/startup-layout.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/backup-service.ts"],
       "private": ["src/backend/storage/sqlite/stopped-backup-verification.ts"],
