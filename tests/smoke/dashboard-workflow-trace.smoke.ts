@@ -10,7 +10,6 @@ import { lookupPerson, downloadDocuments, failDownload, saveContacts, failContac
 import { completeSeparation, submitHire, failHireRead, parkHireSubmit, failSeparation } from "./employment-traces.js";
 
 test.use({ scenario: "live-lifecycle" });
-
 const TEARDOWN_READ = "/api/v1/smoke-teardown-read";
 const teardownTest = test.extend({
   page: async ({ page }, use) => {
@@ -120,7 +119,9 @@ test("Work-Study: the Start run dialog starts one run, a second press while pend
   await expect.poll(start.sent, { message: "the held Start reached the server" }).toBe(1);
   await dashboard.pressAgain(startButton);
   start.release();
-  await dashboard.expectOneToast("Run started", "Work-Study has no worker, open Sessions");
+  const warning = "Work-Study has no worker, open Sessions";
+  await dashboard.expectOneToast("Run started", warning);
+  await expect(page.locator('.workspace-notices > [data-notice][role="status"]').getByText(warning, { exact: true })).toBeVisible();
   await expect(dashboard.dialog).toBeHidden();
   expect(start.sent(), "a second press while pending sent a second command").toBe(1);
   const row = page.locator("[data-demo-row-id]");
@@ -130,8 +131,8 @@ test("Work-Study: the Start run dialog starts one run, a second press while pend
   const run = await seeded.scripted.drive(runId);
   expect(await run.finish()).toMatchObject({ state: "done" });
   await expect(row).toContainText("Done");
+  await expect(page.getByText(warning, { exact: true })).toHaveCount(0);
   expect(seeded.scripted.writes()).toEqual([{ runId, nodeId: "save-transaction", eid: "10812345" }]);
-
   await page.goto(page.url().replace(/[?&]run=[^&]*/u, ""));
   await expect(page.getByText("Select a run", { exact: true })).toBeVisible();
   await row.click();
