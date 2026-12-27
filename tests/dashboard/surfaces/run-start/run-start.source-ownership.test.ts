@@ -355,3 +355,27 @@ it("keeps one-click expiry through an abandoned close and catalog refresh", asyn
     view.expectIdle();
   } finally { act(view.unmount); }
 });
+
+it.each(["protected", "identity"])("never offers Retry for a %s failure after rollover", async failure => {
+  const view = scopedPdf(false);
+  const invalid = RerunValuesSnapshotSchema.parse(failure === "protected"
+    ? { ...previous, sourceInput: { state: "unavailable", reason: "protected" } }
+    : { ...previous, source: { ...previous.source, version: previous.source.version + 1 } });
+  try {
+    await act(async () => view.render(0));
+    await act(async () => view.pending.resolve({ state: "available", snapshot: invalid }));
+    await settleAll();
+    assert.ok(document.querySelector(".launch-dialog"));
+    assert.ok(!retryButton());
+    const message = document.querySelector(".launch-content")?.textContent;
+    assert.ok(message);
+    await act(async () => view.render(1, { rollover: true }));
+    await settleAll();
+    assert.ok(!retryButton());
+    assert.equal(document.querySelector(".launch-content")?.textContent, message);
+    assert.equal(view.read.mock.calls.length, 1);
+    assert.equal(view.restore.mock.calls.length, 0);
+    assert.equal(view.preview.mock.calls.at(-1)?.[0].snapshot, null);
+    view.expectIdle();
+  } finally { act(view.unmount); }
+});
