@@ -3,6 +3,8 @@ import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { AssistantModelPreferenceRecordSchema } from "../../../../src/models/dashboard/assistant.js";
+import { ASSISTANT_JOURNEY_IMPORT } from "../../fixtures/backend/assistant-journey.js";
 import { GateResultRecordSchema } from "../../../../src/models/workflow/gates.js";
 import { testProcessImport } from "../../compiled-process.js";
 import { scaledMs } from "../../time-scale.js";
@@ -38,6 +40,12 @@ function storedRows(path: string) {
     return database.prepare(sql).all(...values);
   };
   return {
+    assistantPreference() {
+      const [row] = read("SELECT payload_json FROM assistant_model_preference WHERE id='current'");
+      if (!row) return undefined;
+      const { profileId, revision, commandId, preference } = AssistantModelPreferenceRecordSchema.parse(JSON.parse(String(row.payload_json)));
+      return { profileId, revision, commandId, preference };
+    },
     parkedReview: (parent: string) => read(`SELECT r.id FROM runs r WHERE r.parent_id = ? AND r.state = 'parked-gate'
       AND EXISTS (SELECT 1 FROM ocr_review_revisions v WHERE v.run_id = r.id)`, parent).map(row => String(row.id))[0],
     contacts: () => read(`SELECT i.id, i.run_id, i.status, count(a.id) AS attempts FROM write_intents i
@@ -70,13 +78,16 @@ function storedRows(path: string) {
   };
 }
 
-export async function startDashboardJourneyProcess(cleanups: (() => Promise<void> | void)[], fault: "journey" | "fail-run-insert" = "journey", capturedAt?: string) {
+export async function startDashboardJourneyProcess(cleanups: (() => Promise<void> | void)[], fault: "journey" | "fail-run-insert" | "assistant-models" = "journey", capturedAt?: string) {
   const profile = await createBoundProfileFixture();
   cleanups.push(() => profile.close());
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(profile.workspace, name));
   await profile.closeController();
   const controls = mkdtempSync(join(tmpdir(), "relay-journey-"));
   cleanups.push(() => { rmSync(controls, { recursive: true, force: true }); });
+  const setAssistantCatalog = (state: "initial" | "missing" | "recovered") => writeFileSync(join(controls, "assistant-catalog"), state);
+  const assistant = fault === "assistant-models" ? ["--experimental-test-module-mocks", "--import", ASSISTANT_JOURNEY_IMPORT] : [];
+  if (fault === "assistant-models") setAssistantCatalog("initial");
   const worker = journeyWorkerControls(controls);
   worker.releaseSearch();
   const output: string[] = [];
@@ -84,7 +95,7 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
   let origin = "";
   const { child, stop } = await startOwnedChild({
     command: process.execPath,
-    args: ["--conditions=development", "--import", testProcessImport(), DASHBOARD_CHILD, profile.workspace, controls, fault, ...(capturedAt === undefined ? [] : [capturedAt])],
+    args: ["--conditions=development", "--import", testProcessImport(), ...assistant, DASHBOARD_CHILD, profile.workspace, controls, fault, ...(capturedAt === undefined ? [] : [capturedAt])],
     env: credentialKeychainTestEnvironment(process.env), readyMs: scaledMs(60_000), stopMs: 5_000, skipTerm: true, expectedExit: 0,
     async ready(started) {
       started.once("close", (code, signal) => { exited.resolve({ code, signal }); });
@@ -96,7 +107,7 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
     assert.deepEqual(await exited.promise, { code: 0, signal: null }, output.join(""));
   });
   const failure = join(controls, "fail-ucpath");
-  return { origin, contact: contactControls(controls), output: () => output.join(""), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
+  return { origin, setAssistantCatalog, contact: contactControls(controls), output: () => output.join(""), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
     async damageQueuedEnding(writeIntentId: string, markFailed: () => Promise<void>) {
       const damage = join(controls, "damage-ending");
       writeFileSync(damage, writeIntentId);
