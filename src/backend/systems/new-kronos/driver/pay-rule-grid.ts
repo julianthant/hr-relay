@@ -51,30 +51,34 @@ export function readGridRows(value: unknown) {
 }
 
 function observePeopleGrid(table: Element, { watch, selectors }: { watch: boolean; selectors: typeof peopleSelectors }) {
-  function assignmentDate(selector: string) {
-    const inputs = table.ownerDocument.querySelectorAll<HTMLInputElement>(selector);
-    const input = inputs[0];
-    return inputs.length === 1 && input?.checkVisibility({ visibilityProperty: true }) ? input.value.trim() : null;
-  }
-  function insertion(row: Element) {
-    const controls = row.querySelectorAll(selectors.add);
-    const add = controls[0];
-    return controls.length === 1 && !!add && add.checkVisibility({ visibilityProperty: true })
-      && !add.matches(":disabled") && !add.closest('[aria-disabled="true"]');
-  }
-  function snapshot() {
-    const texts = (scope: Element, selector: string) => Array.from(scope.querySelectorAll(selector), cell => cell.textContent?.trim() ?? "");
-    const settled = table.getAttribute("aria-busy") === "false" && !table.closest('[aria-busy="true"]') && !table.querySelector('[aria-busy="true"]');
-    const assignment = { start: assignmentDate(selectors.start), end: assignmentDate(selectors.end) };
-    return { assignment, grid: { settled, count: table.getAttribute("aria-rowcount"), headings: texts(table, "[role='columnheader']"),
-      rows: Array.from(table.querySelectorAll("[id^='row'][id$='payRuleGrid']"), row => ({
-        id: row.id, insertion: insertion(row), cells: texts(row, "[role='gridcell']"),
-      })) } };
-  }
-  const observation = snapshot();
+  const grid = {
+    assignmentDate(selector: string) {
+      const inputs = table.ownerDocument.querySelectorAll<HTMLInputElement>(selector);
+      const input = inputs[0];
+      return inputs.length === 1 && input?.checkVisibility({ visibilityProperty: true }) ? input.value.trim() : null;
+    },
+    insertion(row: Element) {
+      const controls = row.querySelectorAll(selectors.add);
+      const add = controls[0];
+      return controls.length === 1 && !!add && add.checkVisibility({ visibilityProperty: true })
+        && !add.matches(":disabled") && !add.closest('[aria-disabled="true"]');
+    },
+    texts(scope: Element, selector: string) {
+      return Array.from(scope.querySelectorAll(selector), cell => cell.textContent?.trim() ?? "");
+    },
+    snapshot() {
+      const settled = table.getAttribute("aria-busy") === "false" && !table.closest('[aria-busy="true"]') && !table.querySelector('[aria-busy="true"]');
+      const assignment = { start: grid.assignmentDate(selectors.start), end: grid.assignmentDate(selectors.end) };
+      return { assignment, grid: { settled, count: table.getAttribute("aria-rowcount"), headings: grid.texts(table, "[role='columnheader']"),
+        rows: Array.from(table.querySelectorAll("[id^='row'][id$='payRuleGrid']"), row => ({
+          id: row.id, insertion: grid.insertion(row), cells: grid.texts(row, "[role='gridcell']"),
+        })) } };
+    },
+  };
+  const observation = grid.snapshot();
   if (!watch) return { observation };
   const approved = JSON.stringify(observation);
-  return { observation, table, unchanged: () => JSON.stringify(snapshot()) === approved };
+  return { observation, table, unchanged() { return JSON.stringify(grid.snapshot()) === approved; } };
 }
 
 type PeopleSave = { button: Element; emplId: string; selectors: typeof peopleSelectors; idPattern: RegExp };
@@ -86,39 +90,39 @@ function guardPeopleSave(state: ReturnType<typeof observePeopleGrid>, save: Peop
   const table = state.table, unchanged = state.unchanged;
   const controller = new AbortController();
   let phase: "pending" | "armed" | "pressed" | "spent" = "pending";
-  function possibleHeader(person: Element) {
-    return getComputedStyle(person).display === "contents" || person.checkVisibility({ visibilityProperty: true });
-  }
-  function provesPerson() {
-    const [person, duplicate] = Array.from(doc.querySelectorAll(selectors.person)).filter(possibleHeader);
-    if (!person || duplicate) return false;
-    const { width, height } = person.getBoundingClientRect();
-    const ids = new Set(`${person.getAttribute("title") ?? ""} ${person.textContent ?? ""}`.match(idPattern));
-    return width > 0 && height > 0 && ids.size === 1 && ids.has(emplId);
-  }
-  function unique(selector: string, element: Element) {
-    const matches = doc.querySelectorAll(selector);
-    return matches.length === 1 && matches[0] === element;
-  }
-  const provesSaveButton = () => unique(selectors.save, button) && !button.matches(":disabled") && !button.closest('[aria-disabled="true"]');
-  function checkGesture(event: Event) {
-    let allow = false;
-    try {
-      const expectedPhase = event.type === "pointerdown" ? "armed" : "pressed";
-      allow = phase === expectedPhase && event.isTrusted && event instanceof MouseEvent
-        && button.isConnected && event.composedPath().includes(button)
-        && button.contains(doc.elementFromPoint(event.clientX, event.clientY))
-        && provesSaveButton() && unique(selectors.grid, table) && provesPerson() && unchanged();
-    } finally {
-      phase = allow && event.type !== "click" ? "pressed" : "spent";
-      if (!allow) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
+  const guard = {
+    provesPerson() {
+      const [person, duplicate] = Array.from(doc.querySelectorAll(selectors.person)).filter(candidate =>
+        getComputedStyle(candidate).display === "contents" || candidate.checkVisibility({ visibilityProperty: true }));
+      if (!person || duplicate) return false;
+      const { width, height } = person.getBoundingClientRect();
+      const ids = new Set(`${person.getAttribute("title") ?? ""} ${person.textContent ?? ""}`.match(idPattern));
+      return width > 0 && height > 0 && ids.size === 1 && ids.has(emplId);
+    },
+    unique(selector: string, element: Element) {
+      const matches = doc.querySelectorAll(selector);
+      return matches.length === 1 && matches[0] === element;
+    },
+    provesSaveButton() { return guard.unique(selectors.save, button) && !button.matches(":disabled") && !button.closest('[aria-disabled="true"]'); },
+    checkGesture(event: Event) {
+      let allow = false;
+      try {
+        const expectedPhase = event.type === "pointerdown" ? "armed" : "pressed";
+        allow = phase === expectedPhase && event.isTrusted && event instanceof MouseEvent
+          && button.isConnected && event.composedPath().includes(button)
+          && button.contains(doc.elementFromPoint(event.clientX, event.clientY))
+          && guard.provesSaveButton() && guard.unique(selectors.grid, table) && guard.provesPerson() && unchanged();
+      } finally {
+        phase = allow && event.type !== "click" ? "pressed" : "spent";
+        if (!allow) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
       }
-    }
-  }
+    },
+  };
   for (const event of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
-    doc.defaultView.addEventListener(event, checkGesture, { capture: true, signal: controller.signal });
+    doc.defaultView.addEventListener(event, guard.checkGesture, { capture: true, signal: controller.signal });
   }
   return {
     observation: state.observation,

@@ -60,16 +60,18 @@ async function readTab(assertCurrent: () => void, page: Page, tab: Locator, colu
   const rateColumn = await header.evaluate(node => node instanceof HTMLTableCellElement ? node.cellIndex : -1);
   assertCurrent();
   const grid = HistoryGrid.parse(await page.evaluate(({ left, right }) => {
-    const read = (id: string) => {
-      const table = document.getElementById(id);
-      if (!(table instanceof HTMLTableElement)) throw new Error("Compensation history grid is absent");
-      const rows = Array.from(table.rows);
-      const ids = rows.map(row => /_row(\d+)$/u.exec(row.id)?.[1]);
-      const cells = rows.map(row => Array.from(row.cells, cell => (cell.textContent ?? "").replace(/\s+/gu, " ").trim()));
-      return { ids, cells };
+    const history = {
+      read(id: string) {
+        const table = document.getElementById(id);
+        if (!(table instanceof HTMLTableElement)) throw new Error("Compensation history grid is absent");
+        const rows = Array.from(table.rows);
+        const ids = rows.map(row => /_row(\d+)$/u.exec(row.id)?.[1]);
+        const cells = rows.map(row => Array.from(row.cells, cell => (cell.textContent ?? "").replace(/\s+/gu, " ").trim()));
+        return { ids, cells };
+      },
     };
-    const frozen = read(left);
-    const values = read(right);
+    const frozen = history.read(left);
+    const values = history.read(right);
     return { left: frozen.cells, leftIds: frozen.ids, right: values.cells, rightIds: values.ids };
   }, { left: ui.frozenLeftTableId, right: ui.frozenRightTableId }));
   assertCurrent();
