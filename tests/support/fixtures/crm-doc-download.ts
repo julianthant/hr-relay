@@ -1,3 +1,5 @@
+import { deriveTerminalFailureDigest, terminalEvidenceResult, type RunResultRecord } from "../../../src/models/run/result-record.js";
+import type { FailureRecord } from "../../../src/models/trust/failure.js";
 import { crmPdf } from "./crm-pdf.js";
 import { projectStartRows, projectStartSteps, startRowWire, startStepWireControl } from "../../../src/backend/runs/start/step-selection.js";
 import { restoreRerunDraft } from "../../../src/dashboard/surfaces/run-start/run-launch-draft-restore.js";
@@ -139,6 +141,14 @@ export async function assertCrmArchive(value: unknown, directory: string, runId:
   }
   const otherWorksheet = splitBlank ? "July 6" : "August 2";
   assert.equal(existsSync(join(directory, runId, otherWorksheet, `${otherWorksheet}.zip`)), false);
+}
+
+export function assertCrmFailure(state: string, terminal: RunResultRecord | undefined, failure: FailureRecord | undefined) {
+  assert.equal(state, "failed");
+  assert.ok(terminal && failure);
+  const evidence = terminalEvidenceResult(terminal);
+  assert.ok(evidence?.kind === "failed-evidence");
+  assert.equal(evidence.failureDigest, deriveTerminalFailureDigest(failure));
 }
 
 export function crmRerunText(descriptor: AnyWorkflowDescriptor, snapshot: RerunValuesSnapshot, libraryId: string) {

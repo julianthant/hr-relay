@@ -56,7 +56,7 @@ import { sequentialIdFactory } from "../../support/fixtures/phase1f-run-fixtures
 import { duoCeremonyGatesOver } from "../../support/helpers/duo-ceremony-fixtures.js";
 import { assertMismatchedRunRefusesRowChoices } from "../../support/helpers/backend/mismatched-row-choice.js";
 import { unexpectedWorkbookSync } from "../../support/helpers/backend/workbook-sync.js";
-import { assertCrmArchive, crmStepOmissions, crmRerunText, CRM_DOCUMENT_RECORDS_FIXTURE, prepareCrmWorkbooks } from "../../support/fixtures/crm-doc-download.js";
+import { assertCrmArchive, assertCrmFailure, crmStepOmissions, crmRerunText, CRM_DOCUMENT_RECORDS_FIXTURE, prepareCrmWorkbooks } from "../../support/fixtures/crm-doc-download.js";
 async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing" | "download-failed" | "partial" | "empty" | "search-miss"
   | "all-failed" | "shared-row" | "manual-partial" | "retry-download" | "cancelled" | "split" | "split-blank" | "manual-search" | "manual-package" | "manual-reference",
   descriptor: AnyWorkflowDescriptor = crmDocDownloadModule.descriptor,
@@ -418,7 +418,9 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
         await assertArchive(terminal);
       } else {
         assert.notEqual(result.state, "done");
-        assert.equal(f.db.authority.runResults.get(runId), undefined);
+        const terminal = f.db.authority.runResults.get(runId);
+        if (mode === "missing" || mode === "cancelled") assert.equal(terminal, undefined);
+        else assertCrmFailure(result.state, terminal, failures[0]);
         assert.equal(f.db.authority.generatedArtifacts.get(`sink:documents-file-${runId}`), undefined);
         assert.equal(existsSync(join(f.snapshot.config.paths.onboardingDocsDir, runId, "July 6", "July 6.zip")), false);
         if (mode === "missing") { assert.equal(result.state, "parked-gate"); assert.equal(downloads, 0); }
