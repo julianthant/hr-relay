@@ -1,5 +1,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
+import { ProfileOperationSchema } from "../../../models/profiles/profile.js";
+import { matchesProfileRegistryContinuity, readProfileOperations, readProfilePublicationSource } from "../admission/installation/profile-registry-evidence.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { authorityContentFingerprint } from "../sqlite/authority-inspection.js";
@@ -96,8 +98,16 @@ export function assertLayoutBackupBytes(stateRoot: string, installationId: strin
 }
 
 export function assertMovingWitnesses(intent: FixedLayoutIntent, stateRoot: string, control: string) {
-  if (!intent.profiles.some(plan => intent.control.some(row => row.kind === "file"
-    && row.path === "stopped-store-" + plan.profileId + ".enrolled" && row.digest === hash(Buffer.from(plan.profileId))))) return;
+  const locator = { schemaVersion: 3 as const, generation: 0 as const, installationId: intent.installationId, stateRoot, artifactRoot: join(stateRoot, "artifacts") };
+  const registry = readProfilePublicationSource(control, locator);
+  if (!matchesProfileRegistryContinuity(locator, registry)) throw new Error("fixed-layout-registry-changed");
+  const ids = new Set(registry.document.profiles.map(row => row.profileId));
+  for (const operation of readProfileOperations(stateRoot, ProfileOperationSchema)) {
+    if (operation.kind === "sign-up" && (operation.credentials.phase !== "planned"
+      || fileStatus(join(stateRoot, "profiles", operation.profileId, "state.db"), true)
+      || fileStatus(join(stateRoot, "machine", "credential-keys", operation.profileId + ".json"), true))) ids.add(operation.profileId);
+  }
+  if (ids.size !== intent.profiles.length || intent.profiles.some(plan => !ids.has(plan.profileId))) throw new Error("fixed-layout-profile-membership-mismatch");
   for (const plan of intent.profiles) {
     const binding = { installationId: intent.installationId, profileId: plan.profileId };
     const store = { stateRoot, control, binding };

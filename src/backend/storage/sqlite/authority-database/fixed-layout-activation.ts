@@ -9,13 +9,15 @@ import { canonicalJsonStringify } from "../../../../rules/validation/canonical-j
 import { assertReadableStore, storeOwner } from "../../admission/stopped-store-witness.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import { fixedLayoutOutputPaths, fixedLayoutSettingsUpdate, type FixedLayoutActivation } from "../../maintenance/fixed-layout.js";
-import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../../source-closure.js";
+import { retainAuthoritySourceClosure } from "../../source-closure.js";
 import { readMetaRow } from "../authority-connection.js";
 import { authorityContentFingerprint, inspectOpenDatabase } from "../authority-inspection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { assertFixedLayoutPublications, fixedLayoutAppSettings, fixedLayoutChangedAuthorityTables, fixedLayoutSettingsSnapshots, fixedLayoutUnchangedAuthorityFingerprint, FixedLayoutSettingsSnapshotRowSchema } from "../authority-upgrades.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../migrations.js";
-import { withAuthorityDatabaseReadOnly } from "../readonly-authority-snapshot.js";
+import { createNativeRows } from "./native-rows.js";
+import { withVerifiedBackupCopy } from "../verified-backup-copy.js";
+import { withReadonlyAuthoritySnapshot, withAuthorityDatabaseReadOnly } from "../readonly-authority-snapshot.js";
 import { withReadSnapshot } from "./read-snapshots.js";
 import type { AuthoritySession } from "./session.js";
 
@@ -161,14 +163,18 @@ function assertCommittedFixedLayout(connection: ActivationConnection, layout: Co
 
 function classifyFixedLayoutActivation(connection: ActivationConnection, intent: FixedLayoutActivation, verifiedBackupPath: string,
   startup: boolean): ActivationResult {
-  const { admission, path, database, readSnapshot } = connection;
+  const { admission, path } = connection;
   if (startup) admission.checks.assertReadOnlyAuthorityDatabase(path); else admission.stopped.assertFixedLayoutDatabase(path);
   if (path !== intent.authorityPath || path !== join(admission.stateRoot, "state.db")
     || verifiedBackupPath !== join(admission.stateRoot, "backups", "authority", intent.backupFileName)) throw new Error("fixed-layout-activation-path-mismatch");
+  return classifyBackup(connection, intent, verifiedBackupPath, startup);
+}
+
+function classifyBackup(connection: ActivationConnection, intent: FixedLayoutActivation, verifiedBackupPath: string, startup: boolean): ActivationResult {
+  const { admission, database, readSnapshot } = connection;
   const copy = admission.copies.verifiedReadOnlyCopy(verifiedBackupPath, intent.backupSha256);
-  let retain = false;
-  try {
-    return withAuthorityDatabaseReadOnly(copy, verifiedBackupPath, baseline => {
+  return withVerifiedBackupCopy(copy, owner =>
+    withAuthorityDatabaseReadOnly(owner, verifiedBackupPath, baseline => {
       inspectOpenDatabase(baseline, false);
       return readSnapshot(() => {
         const before = readMetaRow(baseline), after = readMetaRow(database);
@@ -186,12 +192,28 @@ function classifyFixedLayoutActivation(connection: ActivationConnection, intent:
         assertCommittedFixedLayout(connection, { ...settings, intent, before, after });
         return "committed";
       });
-    });
-  } catch (error) {
-    retain = hasUnprovedSourceClosure(error);
-    if (retain) throw retainAuthoritySourceClosure([error], { admission: copy });
-    throw error;
-  } finally { if (!retain) copy.release(); }
+    }));
+}
+
+export function inspectCommittedLayout(machine: RuntimeAdmission, plan: FixedLayoutActivation) {
+  machine.checks.assertExclusive();
+  machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
+  const root = join(machine.stateRoot, "profiles", plan.profileId);
+  const path = join(root, "state.db");
+  if (plan.authorityPath !== path || !machine.machine.readStartupProfileIds().includes(plan.profileId)) throw new Error("fixed-layout-activation-path-mismatch");
+  machine.checks.assertStateRoot(path);
+  return withReadonlyAuthoritySnapshot(path, database => {
+    const inspection = inspectOpenDatabase(database, false);
+    if (inspection.installationId !== machine.locator.installationId || inspection.profileId !== plan.profileId) throw new Error("fixed-layout-installation-required");
+    const rows = createNativeRows(database, () => { throw new Error("fixed-layout-source-read-only-required"); });
+    const state = classifyBackup({
+      admission: machine, path, database, readSnapshot: work => work(),
+      readCommand: id => rows.readRecord("commands", id, CommandRequestSchema),
+      readCommandAudit: id => rows.readRecord("command_audits", id, CommandAuditRecordSchema),
+    }, plan, join(root, "backups", "authority", plan.backupFileName), true);
+    if (state !== "committed") throw new Error("fixed-layout-activation-unproved");
+    return inspection.authorityContentFingerprint;
+  }, 250, "reader");
 }
 
 export function classifySessionLayout(

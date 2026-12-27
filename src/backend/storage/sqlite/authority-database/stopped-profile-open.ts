@@ -1,7 +1,7 @@
 import { resumePendingLogout } from "./pending-logout.js";
 import { type LogoutContext, type LogoutCustody } from "./pending-logout-custody.js";
 import { type NativeOpenPurpose, type ReadLaneImage } from "./native-open.js";
-import { publishFixedLayoutActivation } from "./fixed-layout-activation.js";
+import { inspectCommittedLayout, publishFixedLayoutActivation } from "./fixed-layout-activation.js";
 import { convertStartupUpgradeLogout } from "./stopped-upgrades.js";
 import type { LogMutation } from "../../events/log-mutations.js";
 import { existsSync } from "node:fs";
@@ -135,6 +135,7 @@ export function bindStoppedOpens(access: StoppedOpenAccess) {
       openReadLaneNative: openLane.bind(undefined, access),
       openStoppedStartupRecovery: openStoppedStartupRecovery.bind(undefined, access),
       openFixedLayoutSource: openFixedLayoutSource.bind(undefined, access),
+      inspectCommittedLayout,
       inspectFixedLayoutActivation: stoppedPublishFixedLayoutActivation.bind(undefined, access, true),
       publishFixedLayoutActivation: stoppedPublishFixedLayoutActivation.bind(undefined, access, false),
       openStoppedRestoreProjection: openStoppedRestoreProjection.bind(undefined, access),
