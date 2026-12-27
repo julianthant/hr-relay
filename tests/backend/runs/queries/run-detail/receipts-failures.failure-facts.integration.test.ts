@@ -19,6 +19,7 @@ import { onboardingModule, personLookupDescriptor, registeredModule } from "../.
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { dataOriginViewsOf } from "../../../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
+import { personLookupQueuedRun } from "../../../../support/helpers/phase1f-executor-harness.js";
 import { trustWorld } from "../../../../support/helpers/backend/trust-authority-fixture.js";
 
 const profiles = createProfileFixtureSet();
@@ -265,7 +266,9 @@ describe("served failure card facts", () => {
   it("serves a retry that the existing lifecycle accepts for an actual unwritten SQLite failure", async () => {
     const h = await trustWorld(profiles.create);
     trustWorlds.push(h);
-    const run = h.fail(h.create(451), 452);
+    const queued = h.database.authority.runs.enqueue(personLookupQueuedRun({ runId: uuidOf(451), dryRun: false }));
+    assert.equal(queued.state, "inserted");
+    const run = h.fail(queued.record, 452);
     const section = buildRunSection({ ...h.deps, descriptors: { resolve: () => personLookupDescriptor },
       canonical: { reader: h.reader, database: h.database, descriptors: { resolve: () => personLookupDescriptor } } }, run.envelope.runId, "failure");
     assert.ok(section.section === "failure" && section.payload.state === "available");
