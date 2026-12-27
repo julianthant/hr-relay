@@ -26,7 +26,7 @@ async function qualifyStoppedProtectedSettingsUpgrade(self: RuntimeAdmission, in
   assertStoppedProtectedSettingsUpgrade(self);
   const { closure, backupManifestPath, operation, clock, processLockRoot } = input;
   const { assertStoppedBackupClosure } = await import("../../maintenance/profile-inventory.js");
-  const { verifyStoppedBackupManifestAtPath } = await import("../../sqlite/backup-service.js");
+  const { verifyStoppedBackupManifestAtPath } = await import("../../sqlite/stopped-backup-verification.js");
   const { AuthorityDatabase } = await import("../../sqlite/authority-database.js");
   const assertCurrent = (): Qualified => {
     assertStoppedProtectedSettingsUpgrade(self);

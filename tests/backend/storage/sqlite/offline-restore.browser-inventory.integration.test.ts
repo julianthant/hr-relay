@@ -12,6 +12,7 @@ import { it, vi } from "vitest";
 import { z } from "zod";
 import { createBoundProfileFixture, boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
 import { storageTree } from "../../../support/helpers/integration/storage-recovery-fixture.js";
+import * as stoppedInventory from "../../../../src/backend/storage/sqlite/authority-database/stopped-inventory-reads.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { OfflineAuthorityRestoreService, OfflineRestoreFailure } from "../../../../src/backend/storage/sqlite/offline-restore.js";
@@ -33,7 +34,7 @@ for (const malformed of ["slot", "config"] as const) it(`refuses malformed curre
   const directory = join(fixture.stateRoot, "backups", "authority"), now = clock.now().toISOString();
   let primary: { error: unknown } | undefined;
   const native = vi.spyOn(profileBrowserClosure, "probeClosed");
-  const inventory = vi.spyOn(AuthorityDatabase.stopped, "readProfileRestoreBrowserInventory");
+  const inventory = vi.spyOn(stoppedInventory, "stoppedReadProfileRestoreBrowserInventory");
   try {
     const database = AuthorityDatabase.open(fixture.admission, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "restore-browser-custody" },
       { clock, credentials: boundProfileCredentials(fixture.admission) });
