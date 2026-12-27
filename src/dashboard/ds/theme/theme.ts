@@ -22,13 +22,19 @@ export function useDemoTheme(port?: PersonPreferencesPort): {
     const html = document.documentElement;
     const { body } = document;
     html.setAttribute("data-demo-theme-switching", "");
-    const settle = requestAnimationFrame(() => {
-      requestAnimationFrame(() => html.removeAttribute("data-demo-theme-switching"));
+    let frame: number | undefined = requestAnimationFrame(() => {
+      if (frame === undefined) return;
+      frame = requestAnimationFrame(() => {
+        if (frame === undefined) return;
+        frame = undefined;
+        html.removeAttribute("data-demo-theme-switching");
+      });
     });
     html.setAttribute(DEMO_THEME_ATTR, theme);
     body.setAttribute(DEMO_THEME_ATTR, theme);
     return () => {
-      cancelAnimationFrame(settle);
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = undefined;
       html.removeAttribute("data-demo-theme-switching");
       html.removeAttribute(DEMO_THEME_ATTR);
       body.removeAttribute(DEMO_THEME_ATTR);
