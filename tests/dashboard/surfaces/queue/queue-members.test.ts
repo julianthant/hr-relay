@@ -11,11 +11,12 @@ import { FIXTURE_DAY, FIXTURE_DAY_WIRE, FIXTURE_NOW } from "../../../support/fix
 
 const source = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.surfaceKind === "operation" && row.memberRunIds.length === 3);
 
-function memberListMarkup(open: boolean, onOpenRoster?: () => void, skipped = false, partial = false): string {
+function memberListMarkup(open: boolean, onOpenRoster?: () => void, skipped = false, partialCount?: number): string {
+  const partial = partialCount !== undefined;
   assert.ok(source && source.surfaceKind === "operation", "operation fixture missing");
   const [runId] = source.memberRunIds;
   const target = { partitionDay: FIXTURE_DAY, panelKind: "member", section: "logs", runId, workflowId: "emergency-contact-member", label: "Emergency Contact", status: "done" };
-  const members = Array.from({ length: MEMBER_WELL_LINES + 1 }, (_, index) => ({ kind: "record",
+  const members = Array.from({ length: partialCount ?? MEMBER_WELL_LINES + 1 }, (_, index) => ({ kind: "record",
     record: { runId: source.runId, recordId: `${"a".repeat(64)}#emergency-contact#${index + 1}` }, title: `Example, Person ${index + 1}`,
     status: "done", childRunIds: [runId], target,
     ...(skipped && index === 0 ? { statusLabel: "Skipped", previewState: "skipped", skipReason: "Oath not signed in CRM" }
@@ -44,12 +45,13 @@ describe("queue member roster link", () => {
     assert.match(memberListMarkup(open, () => undefined), /View full list/u);
   });
 
-  it.each([false, true])("uses the served roster size while two siblings are missing: %s", open => {
-    assert.doesNotMatch(memberListMarkup(open, () => undefined, false, true), /View full list/u);
+  it.each([false, true])("offers the full list for six records while two siblings are missing: %s", open => {
+    assert.match(memberListMarkup(open, () => undefined, false, MEMBER_WELL_LINES + 1), /View full list/u);
+    assert.doesNotMatch(memberListMarkup(open, () => undefined, false, MEMBER_WELL_LINES), /View full list/u);
   });
 
   it("keeps the partial roster visible without a destination handler", () => {
-    assert.doesNotMatch(memberListMarkup(false, undefined, false, true), /View full list/u);
+    assert.doesNotMatch(memberListMarkup(false, undefined, false, MEMBER_WELL_LINES + 1), /View full list/u);
   });
 
   it("offers no full list without a destination handler", () => {
@@ -80,7 +82,7 @@ it("shows the skipped signer and reason even when the child finished", () => {
 });
 
 it("keeps the skipped signer and reason while two siblings are missing", () => {
-  const markup = memberListMarkup(true, undefined, true, true);
+  const markup = memberListMarkup(true, undefined, true, MEMBER_WELL_LINES + 1);
   assert.match(markup, /data-queue-member-word="".*Skipped<\/span>/u);
   assert.match(markup, />Oath not signed in CRM</u);
   assert.match(markup, />Previewed</u);
