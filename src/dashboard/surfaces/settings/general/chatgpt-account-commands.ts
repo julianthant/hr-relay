@@ -97,8 +97,8 @@ export async function signOutAccount(m: ServedAccount): Promise<ErrorCatalogCode
     return UNAVAILABLE;
   } finally {
     if (m.disconnecting === disconnect) m.disconnecting = undefined;
-    finish(m, request);
     if (disconnect.expiryDue && isCurrent(m, request) && m.resource === original) void m.refresh();
+    else finish(m, request);
   }
 }
 
