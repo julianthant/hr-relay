@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { afterEach, it, vi } from "vitest";
+import { join } from "node:path";
+import { initializeRegisteredPersonStores } from "../../../src/backend/app/composition/startup-person-stores.js";
+import { createChatGptCredentialRepository, forgotten } from "../../../src/backend/storage/configuration/chatgpt-credential-repository.js";
+import { accountDeletionRecorded, readAccountDeletionNotice, type AccountDeletionAttempt } from "../../../src/backend/storage/maintenance/interrupted-account-deletion.js";
+import { afterEach, it, onTestFinished, vi } from "vitest";
 import * as accountService from "../../../src/backend/accounts/chatgpt-account-service.js";
 import { composeProfileSettings } from "../../../src/backend/app/composition/dashboard/settings.js";
 import { assertProfileBrowserRoot, composeProfileClosureInventory } from "../../../src/backend/app/composition/profile-credential-inventory.js";
@@ -209,6 +213,86 @@ it.each([
     try { await runtime.logout.close("shutdown"); }
     finally { await profile.close(); }
   }
+});
+
+async function deletionDrain() {
+  const profile = await createBoundProfileFixture({ sharedMachine: true });
+  const runtime = runtimeFor(profile.machine, []);
+  let busy = false;
+  let attempt: AccountDeletionAttempt | undefined;
+  let stopped = false;
+  const stop = async () => {
+    if (stopped) return;
+    stopped = true;
+    busy = false;
+    attempt?.release();
+    try { await runtime.logout.close("shutdown"); }
+    finally { await profile.closeController(); }
+  };
+  onTestFinished(async () => {
+    try { await stop(); }
+    finally { await profile.close(); }
+  });
+  const active = runtime.storage.session.openInstallationPerson(signIn);
+  assert.equal(active.state, "active");
+  const { admission } = runtime.storage.selectedContext(active.token);
+  const repository = createChatGptCredentialRepository({ admission, stateRoot: admission.stateRoot });
+  runtime.activity.registerCommandActivity(active.token, {
+    hasUnquiescedWork: () => busy,
+    requestCancellation() {},
+    async awaitCancellation() {},
+  });
+  const drain = (lateBusy: boolean, token = active.token) => runtime.logout.drainForLogout(token, {
+    async close() { busy = lateBusy; },
+    commit(assistant) {
+      attempt = profile.machine.machine.prepareProfileAccountDeletion(active.profileId, active.epoch, assistant);
+      return attempt.recordAssistant;
+    },
+  });
+  const refuse = async () => {
+    await assert.rejects(drain(true), { code: "PROFILE_LOGOUT_BLOCKED" });
+    assert.equal(runtime.logout.logoutHeld(active.profileId), true);
+    assert.equal(accountDeletionRecorded(profile.workspace), false);
+    busy = false;
+  };
+  await repository.withLock(async transaction => {
+    transaction.replace({ schemaVersion: 1, revision: 1, hostId: "urn:uuid:00000000-0000-4000-8000-000000000001",
+      clientId: "oaiapp_synthetic", registration: { subject: "synthetic", name: "Synthetic", email: "synthetic@example.test" }, session: null }, null);
+  });
+  await refuse();
+  const cleared = repository.read();
+  assert.ok(cleared);
+  assert.deepEqual([cleared.revision, cleared.registration, cleared.session, cleared.clientId], [2, null, null, null]);
+  await refuse();
+  assert.deepEqual(repository.read(), cleared);
+  return {
+    profileId: active.profileId,
+    replace: () => repository.withLock(async transaction => transaction.replace(forgotten(cleared), cleared.revision)),
+    async withdraw() {
+      await assert.rejects(drain(false, "stale"), { code: "PROFILE_SESSION_STALE" });
+      await drain(false);
+      assert.ok(attempt);
+      await stop();
+      const lifetime = await RuntimeLifetimeLock.acquire(0);
+      try {
+        await initializeRegisteredPersonStores(profile.workspace, lifetime, { primaryDisplay: null });
+        const notice = readAccountDeletionNotice(join(profile.workspace, ".tracker", "control"));
+        assert.equal(notice?.operationId, attempt.operationId);
+        assert.equal(notice?.profileId, active.profileId);
+        assert.equal(accountDeletionRecorded(profile.workspace), false);
+        return notice?.assistant;
+      } finally { await lifetime.close(); }
+    },
+  };
+}
+
+it("keeps the Assistant hint through busy retries and withdrawal only for the same cleared account", async () => {
+  const owner = await deletionDrain();
+  const other = await deletionDrain();
+  assert.notEqual(other.profileId, owner.profileId);
+  await other.replace();
+  assert.equal(await other.withdraw(), "not-needed");
+  assert.equal(await owner.withdraw(), "local");
 });
 
 it("commits cold logout settlement before publishing completion and releasing stopped custody", async () => {
