@@ -148,7 +148,6 @@ it("honors ten-minute expiry through the real query and transport, aborting the 
     assert.equal(completions, 1); assert.equal(reads, 1);
   } finally { port.dispose(); vi.useRealTimers(); }
 });
-
 it("expires a new pending attempt observed after confirmed cancellation", async () => {
   vi.useFakeTimers();
   const completion = Promise.withResolvers<ChatGptSignInCompletion>();
@@ -167,7 +166,6 @@ it("expires a new pending attempt observed after confirmed cancellation", async 
     assert.deepEqual(f.port.getSnapshot(), { state: "sign-in-expired" });
   } finally { completion.resolve({ state: "completed", attemptId, account }); f.port.dispose(); vi.useRealTimers(); }
 });
-
 it("publishes the actual unverified resource whenever its unavailable snapshot is observed", async () => {
   const unavailable = ChatGptAccountStateSchema.parse({ state: "unavailable", code: "CHATGPT_USAGE_UNAVAILABLE", message: ERROR_CATALOG.CHATGPT_USAGE_UNAVAILABLE.text });
   const f = setup({ chatGptAccount: async () => chatGptStatusFixture(unavailable) });
@@ -184,7 +182,6 @@ it("publishes the actual unverified resource whenever its unavailable snapshot i
     }
   } finally { unsubscribe(); f.port.dispose(); }
 });
-
 it("signOut forgets the connected account, and a refused disconnect leaves it connected with its catalog code", async () => {
   let outcome: Awaited<ReturnType<ChatGptAccountQueries["signOutChatGpt"]>> = { state: "refused", code: "CHATGPT_CREDENTIAL_CONFLICT", message: ERROR_CATALOG.CHATGPT_CREDENTIAL_CONFLICT.text };
   const f = setup({ signOutChatGpt: async () => outcome });
@@ -198,7 +195,6 @@ it("signOut forgets the connected account, and a refused disconnect leaves it co
     assert.deepEqual(f.port.getSnapshot(), { state: "signed-out" });
   } finally { f.port.dispose(); }
 });
-
 it.each(["refused", "uncertain", "rejected"] as const)("keeps OCR disabled when %s Disconnect settles past expiry before the timer runs", async outcome => {
   vi.useFakeTimers();
   const refresh = Promise.withResolvers<ReturnType<typeof chatGptStatusFixture>>();
@@ -210,7 +206,10 @@ it.each(["refused", "uncertain", "rejected"] as const)("keeps OCR disabled when 
       if (reads === 2 && outcome !== "refused") throw new Error("Readback unavailable");
       return refresh.promise;
     },
-    signOutChatGpt: () => { disconnects++; return reply.promise; },
+    signOutChatGpt: () => {
+      disconnects++;
+      return reply.promise;
+    },
   });
   await f.port.refresh();
   const ocr = createServedPreflightOcrPort({ testChatGptOcr: async () => { throw new Error("Unexpected OCR"); } }, f.port);
@@ -235,9 +234,12 @@ it.each(["refused", "uncertain", "rejected"] as const)("keeps OCR disabled when 
     assert.equal(reads, outcome === "refused" ? 2 : 3);
     assert.equal(disconnects, 1);
     assert.deepEqual(f.calls, ["check"]);
-  } finally { ocr.dispose(); f.port.dispose(); vi.useRealTimers(); }
+  } finally {
+    ocr.dispose();
+    f.port.dispose();
+    vi.useRealTimers();
+  }
 });
-
 it.each(["signed-out", "refused", "uncertain", "rejected", "replacement"] as const)("keeps the %s Disconnect reply when connected expiry falls during the request", async outcome => {
   vi.useFakeTimers();
   const reply = Promise.withResolvers<Awaited<ReturnType<ChatGptAccountQueries["signOutChatGpt"]>>>();
@@ -249,7 +251,10 @@ it.each(["signed-out", "refused", "uncertain", "rejected", "replacement"] as con
       if (reads === 2 && (outcome === "uncertain" || outcome === "rejected")) throw new Error("Status unavailable");
       return chatGptStatusFixture(outcome === "replacement" ? replacement : { state: "expired" });
     },
-    signOutChatGpt: () => { disconnects++; return reply.promise; },
+    signOutChatGpt: () => {
+      disconnects++;
+      return reply.promise;
+    },
   });
   try {
     await f.port.refresh();
@@ -292,7 +297,6 @@ it.each(["signed-out", "refused", "uncertain", "rejected", "replacement"] as con
     }
   } finally { f.port.dispose(); vi.useRealTimers(); }
 });
-
 it("renews an expired account through one guarded check before it is shown", async () => {
   const f = setup({ chatGptAccount: async () => ({ ...chatGptStatusFixture({ state: "expired" }), connection: { state: "unchecked", checkedAt: null, failureCode: null } }),
     checkChatGptAccount: async () => { f.calls.push("check"); return chatGptStatusFixture(account); } });
@@ -303,7 +307,6 @@ it("renews an expired account through one guarded check before it is shown", asy
     assert.equal(published.includes("expired"), false);
   } finally { unsubscribe(); f.port.dispose(); }
 });
-
 it("checks a signed-in account after a sign-in and never checks one that is signed out or signing in", async () => {
   const f = setup();
   try {
@@ -318,7 +321,6 @@ it("checks a signed-in account after a sign-in and never checks one that is sign
     assert.equal(pending.calls.includes("check"), false);
   } finally { pending.port.dispose(); }
 });
-
 it("shows a connected account whose check did not complete as failed, and recovers it on the next refresh", async () => {
   const unproved = { ...chatGptStatusFixture(account), connection: { state: "refused" as const, checkedAt: started.expiresAt, failureCode: "CHATGPT_CONNECTION_FAILED" as const } };
   let checks = 0;
@@ -330,7 +332,6 @@ it("shows a connected account whose check did not complete as failed, and recove
     assert.deepEqual(f.port.getSnapshot(), account); assert.equal(checks, 2);
   } finally { f.port.dispose(); }
 });
-
 it("bounds a hung check and aborts it on disposal", async () => {
   vi.useFakeTimers();
   const signals: (AbortSignal | undefined)[] = [];

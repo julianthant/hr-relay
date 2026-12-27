@@ -55,5 +55,9 @@ it.each(["during notification", "before acceptance"] as const)("holds Disconnect
     assert.equal(disconnects, 1);
     assert.equal(reads, 3);
     assert.deepEqual(calls, ["check"]);
-  } finally { ocr.dispose(); port.dispose(); vi.useRealTimers(); }
+  } finally {
+    ocr.dispose();
+    port.dispose();
+    vi.useRealTimers();
+  }
 });

@@ -61,7 +61,10 @@ async function mountRecovery(read?: (signal?: AbortSignal) => Promise<EditableSe
     binding = originalBindingHook();
     controller = useProtectedSettings({ actorId: "local-operator", readReady: true, editable: true, document: documentWire,
       refresh: async () => authority.read(), readCurrent: async (signal?: AbortSignal) => read?.(signal) ?? authority.read(),
-      acceptReadback: value => { accepted.push(visit); documentWire = value; }, onSaveProblem: problem => { problems.push(problem.title); } }, discard);
+      acceptReadback: value => {
+        accepted.push(visit);
+        documentWire = value;
+      }, onSaveProblem: problem => { problems.push(problem.title); } }, discard);
     useLayoutEffect(() => { onMount?.(); }, []);
     return createElement("div", null, controller.save.state);
   }
@@ -90,9 +93,19 @@ async function mountRecovery(read?: (signal?: AbortSignal) => Promise<EditableSe
     });
   };
   return { authority, sent, render, host, action, problems, accepted,
-    changeDay: async () => { requestKey++; await render(); },
-    replaceAuthority: async () => { nowIso = "2026-01-02T12:00:00.000Z"; await render(); },
-    remount: async (mount?: () => void) => { onMount = mount; key += 1; await render(); },
+    changeDay: async () => {
+      requestKey++;
+      await render();
+    },
+    replaceAuthority: async () => {
+      nowIso = "2026-01-02T12:00:00.000Z";
+      await render();
+    },
+    remount: async (mount?: () => void) => {
+      onMount = mount;
+      key += 1;
+      await render();
+    },
     beforeEffect(next: typeof beforeEffect) { beforeEffect = next; },
     controller: () => { assert.ok(controller); return controller; },
     binding: () => { assert.ok(binding); return binding; },
@@ -375,14 +388,23 @@ it("holds a confirmed in-flight save when the reopened editor cannot verify it",
   let reads = 0;
   const h = await mountRecovery(() => ++reads === 1 ? undefined : Promise.reject(new Error("offline")));
   h.restoreReply();
-  h.beforeEffect(() => { dispatched.resolve(); return resume.promise; });
+  h.beforeEffect(() => {
+    dispatched.resolve();
+    return resume.promise;
+  });
   await h.action(() => h.controller().update("sharepointOnboardingRosterUrl", "https://example.test/verify"));
-  await act(async () => { h.controller().submit(); await dispatched.promise; });
+  await act(async () => {
+    h.controller().submit();
+    await dispatched.promise;
+  });
   await h.remount();
   const { executor } = h.binding();
   const retained = executor.retainedAttempts().find(attemptUnresolved);
   assert.ok(retained);
-  await act(async () => { resume.resolve(); await executor.whenSettled(retained.request.commandId); });
+  await act(async () => {
+    resume.resolve();
+    await executor.whenSettled(retained.request.commandId);
+  });
   assert.equal(executor.retainedAttempts()[0]?.outcome?.kind, "confirmed");
   assert.equal(reads, 2);
   assert.deepEqual(h.accepted, []);
