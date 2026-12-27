@@ -2,27 +2,48 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, it } from "vitest";
-import { FooterActions } from "../../../../../src/dashboard/surfaces/shared/actions/actions.js";
+import { afterEach, it, vi } from "vitest";
+import { QueueButtons } from "../../../../../src/dashboard/surfaces/queue/queue-row-actions.js";
+import { RowRevisionSchema } from "../../../../../src/models/dashboard/primitives.js";
+import { FIXTURE_DAY_WIRE } from "../../../../support/fixtures/dashboard/fixture-queue.js";
 import { ActionDescriptorWireSchema } from "../../../../../src/models/dashboard/actions.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let root: Root | undefined;
-afterEach(async () => { await act(async () => root?.unmount()); document.body.replaceChildren(); });
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  document.body.replaceChildren();
+  vi.unstubAllGlobals();
+});
 
 const control = (command: "pause" | "resume", expectedVersion: number) => ActionDescriptorWireSchema.parse({
   key: command, kind: "command", command, expectedVersion, label: command === "pause" ? "Pause" : "Resume",
   intent: "neutral", icon: command, placement: ["footer"] });
 
 function mount() {
-  const host = document.body.appendChild(document.createElement("div")); root = createRoot(host);
-  const sent: string[] = []; let settle: (confirmed: boolean) => void = () => undefined;
-  const draw = (runId: string, command: "pause" | "resume", version: number) => act(async () => root?.render(createElement(FooterActions, {
-    actions: [control(command, version)], target: { runId, expectedVersion: version },
-    onAction: (action) => { sent.push(action.kind === "command" ? `${action.command}@${action.expectedVersion}` : action.key); return new Promise<boolean>(resolve => { settle = resolve; }); } })));
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  const sent: string[] = [];
+  const targets: unknown[] = [];
+  const replies: PromiseWithResolvers<boolean>[] = [];
+  const draw = (run: "a" | "b", command: "pause" | "resume" | null, version: number, descriptor = version) => {
+    const surface = FIXTURE_DAY_WIRE.queueSurfaces[run === "a" ? 0 : 1];
+    const actions = command === null ? [] : [control(command, descriptor)];
+    return act(async () => root?.render(createElement(QueueButtons, {
+      name: run, surface: { ...surface, rowRevision: RowRevisionSchema.parse(version) }, actions, children: "Other",
+      onAction: (action, target) => {
+        sent.push(action.kind === "command" ? `${action.command}@${action.expectedVersion}` : action.key);
+        targets.push(target);
+        const reply = Promise.withResolvers<boolean>();
+        replies.push(reply);
+        return reply.promise;
+      },
+    })));
+  };
   const button = () => host.querySelector("button");
   const click = () => act(async () => button()?.click());
-  return { host, sent, draw, button, click, settle: (confirmed: boolean) => act(async () => settle(confirmed)) };
+  const settle = (confirmed: boolean, index = 0) => act(async () => replies[index].resolve(confirmed));
+  return { host, sent, targets, draw, button, click, settle, replies };
 }
 
 it("Pause shows an enabled Resume on the next render", async () => {
@@ -98,4 +119,75 @@ it("does not show Resume on another run at the same revision", async () => {
   await m.click();
   await m.draw("b", "pause", 7);
   assert.equal(m.button()?.getAttribute("aria-label"), "Pause");
+});
+
+it("discards a queued Resume when another run replaces the row before a late success", async () => {
+  const m = mount();
+  await m.draw("a", "pause", 7);
+  await m.click();
+  await m.click();
+  await m.draw("b", "pause", 7);
+  await m.draw("a", "resume", 8);
+  await m.settle(true);
+  assert.deepEqual(m.sent, ["pause@7"]);
+  assert.deepEqual(m.targets, [{ runId: FIXTURE_DAY_WIRE.queueSurfaces[0].runId, expectedVersion: 7 }]);
+});
+
+it.each([
+  ["a missing toggle", null, 8, 8],
+  ["a newer Pause", "pause", 8, 8],
+  ["a mismatched descriptor", "resume", 8, 9],
+  ["an unchanged revision", "resume", 7, 7],
+  ["an older row", "resume", 6, 6],
+] as const)("discards queued Resume after %s even if a valid row follows", async (_, command, version, descriptor) => {
+  const m = mount();
+  await m.draw("a", "pause", 7);
+  await m.click();
+  await m.click();
+  await m.draw("a", command, version, descriptor);
+  await m.draw("a", "resume", 9);
+  await m.settle(true);
+  assert.deepEqual(m.sent, ["pause@7"]);
+});
+
+it("ignores the first reply when a new press owns the same run and revision", async () => {
+  const m = mount();
+  await m.draw("a", "pause", 7);
+  await m.click();
+  await m.draw("a", "pause", 8);
+  await m.draw("a", "pause", 7);
+  await m.click();
+  await m.click();
+  await m.draw("a", "resume", 9);
+  await m.settle(true);
+  assert.deepEqual(m.sent, ["pause@7", "pause@7"]);
+  await m.settle(true, 1);
+  assert.deepEqual(m.sent, ["pause@7", "pause@7", "resume@9"]);
+  const runId = FIXTURE_DAY_WIRE.queueSurfaces[0].runId;
+  assert.deepEqual(m.targets, [7, 7, 9].map(expectedVersion => ({ runId, expectedVersion })));
+});
+
+it("reports rejection and drops the queued Pause after Resume", async () => {
+  const reported = vi.fn();
+  vi.stubGlobal("reportError", reported);
+  const m = mount();
+  await m.draw("a", "resume", 7);
+  await m.click();
+  await m.click();
+  await m.draw("a", "pause", 8);
+  const error = new Error("Resume refused");
+  await act(async () => m.replies[0].reject(error));
+  assert.deepEqual(reported.mock.calls, [[error]]);
+  assert.deepEqual(m.sent, ["resume@7"]);
+});
+
+it("does not dispatch a queued Resume after unmount", async () => {
+  const m = mount();
+  await m.draw("a", "pause", 7);
+  await m.click();
+  await m.click();
+  await m.draw("a", "resume", 8);
+  await act(async () => root?.render(null));
+  await m.settle(true);
+  assert.deepEqual(m.sent, ["pause@7"]);
 });
