@@ -228,14 +228,30 @@ async function replayPublication(f: WindowsProfileCopy, clock: Clock, manifest: 
   checkFiles(directory, expected);
 }
 
+function rollbackFailure(error: unknown, displaced: boolean) {
+  assert.ok(error instanceof Error && error.name === "AutomaticShutdownBackupError");
+  const cause = error.cause;
+  assert.ok(cause instanceof Error);
+  if (!displaced) assert.equal(backupFailure(error).cause?.message, "authority-readonly-source-changed");
+  else {
+    assert.equal(cause.message, "windows-backup-pending");
+    const rollback = cause.cause;
+    assert.ok(rollback instanceof AggregateError);
+    assert.equal(rollback.message, "windows-backup-rollback-failed");
+    const source: unknown = rollback.errors[0];
+    const cleanup: unknown = rollback.errors[1];
+    assert.ok(source instanceof Error && source.message === "authority-readonly-source-changed");
+    assert.ok(cleanup instanceof Error && "reason" in cleanup && cleanup.reason === "native-backup-identity-changed");
+    assert.equal(rollback.cause, cleanup);
+  }
+  return true;
+}
+
 export async function checkManifestRollback(f: WindowsProfileCopy, clock: Clock, scenario: string, databaseFiles: (root: string) => unknown) {
   const displaced = scenario.endsWith("substitution");
   const directory = join(f.stateRoot, "backups", "authority");
-  const expected: Evidence = new Map();
-  for (const name of readdirSync(directory)) {
-    const path = join(directory, name);
-    expected.set(path, snapshot(path));
-  }
+  const paths = readdirSync(directory).map(name => join(directory, name));
+  const expected: Evidence = new Map(paths.map(path => [path, snapshot(path)]));
   const publish = windowsPaths.publishWindowsPrivateFile;
   const native = handles.loadCustodyNative();
   let manifest = "", prefix = "", identity = "", removed = false;
@@ -265,22 +281,7 @@ export async function checkManifestRollback(f: WindowsProfileCopy, clock: Clock,
     if (path === manifest) removed = true;
   } });
   try {
-    await assert.rejects(backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock), error => {
-      assert.ok(error instanceof Error && error.name === "AutomaticShutdownBackupError");
-      const cause = error.cause;
-      assert.ok(cause instanceof Error);
-      if (!displaced) assert.equal(backupFailure(error).cause?.message, "authority-readonly-source-changed");
-      else {
-        assert.equal(cause.message, "windows-backup-pending");
-        assert.ok(cause.cause instanceof AggregateError);
-        assert.equal(cause.cause.message, "windows-backup-rollback-failed");
-        const [source, cleanup]: unknown[] = cause.cause.errors;
-        assert.ok(source instanceof Error && source.message === "authority-readonly-source-changed");
-        assert.ok(cleanup instanceof Error && "reason" in cleanup && cleanup.reason === "native-backup-identity-changed");
-        assert.equal(cause.cause.cause, cleanup);
-      }
-      return true;
-    });
+    await assert.rejects(backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock), error => rollbackFailure(error, displaced));
   } finally {
     cleanup.mockRestore();
     move.mockRestore();
