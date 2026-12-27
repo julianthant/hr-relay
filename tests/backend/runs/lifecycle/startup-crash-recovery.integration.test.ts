@@ -1,4 +1,5 @@
-import { interruptedAttempt, interruptedIntent } from "../../../support/helpers/backend/startup-crash.js";
+import { earlierCrash, assertUnprovedPark, assertUnprovedStartup, executorHistory, insertHistory, interruptedAttempt, interruptedIntent,
+  pauseHistory, removeAudit, stoppedCrash } from "../../../support/helpers/backend/startup-crash.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
 import assert from "node:assert/strict";
@@ -19,7 +20,6 @@ import { writeFenceFixtureInput } from "../../../support/helpers/write-fence-fix
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { withReusableReadonlyAuthoritySnapshots } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
-import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { testAdmittedWorker, testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
@@ -285,28 +285,6 @@ it("parks only the exited worker's submission and keeps its generation", async (
   assert.deepEqual(f.database.authority.writeAttempts.get(intent.currentAttemptId), interruptedAttempt(attempt, f.recoveryRequest.now));
 });
 
-async function earlierCrash(f: Interrupted) {
-  const intent = await firstSave(f);
-  const attempt = f.database.authority.writeAttempts.get(intent.currentAttemptId);
-  assert.ok(attempt);
-  const parked = requireLifecycleApplied(f.service.recoverCrash(f.recoveryRequest, f.lock));
-  assert.equal(parked.lifecycle.state, "parked-write");
-  using raw = new DatabaseSync(join(f.root, "state.db"));
-  const guards = raw.prepare("SELECT sql FROM sqlite_schema WHERE name IN ('write_attempts_immutable','write_intents_no_retry')").all();
-  assert.equal(guards.length, 2);
-  raw.exec("BEGIN; DROP TRIGGER write_attempts_immutable; DROP TRIGGER write_intents_no_retry");
-  assert.equal(raw.prepare("UPDATE write_intents SET status='attempting', payload_json=?, updated_at=? WHERE id=?")
-    .run(canonicalJsonStringify(intent), intent.updatedAt, intent.writeIntentId).changes, 1);
-  assert.equal(raw.prepare("UPDATE write_attempts SET payload_json=?, created_at=? WHERE id=?")
-    .run(canonicalJsonStringify(attempt), attempt.recordedAt, intent.currentAttemptId).changes, 1);
-  for (const guard of guards) {
-    assert.ok(typeof guard.sql === "string");
-    raw.exec(guard.sql);
-  }
-  raw.exec("COMMIT");
-  return { parked, intent, attempt };
-}
-
 it.each(["direct", "twice renewed"])("repairs a %s previous crash park once without changing the run or recording a second park", async history => {
   const f = await world.interruptedFixture();
   if (history === "twice renewed") {
@@ -372,19 +350,6 @@ it("refuses a substituted crash audit ID even when the stored outcome agrees", a
   assertUnprovedPark(f, evidence, claim.workerId, claimOtherRun(f));
 });
 
-function removeAudit(f: Fixture, commandId: string) {
-  using raw = new DatabaseSync(join(f.root, "state.db"));
-  editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [commandId]);
-}
-
-function insertHistory(f: Interrupted, appliedVersion: number, command: { commandId: string }) {
-  const { runId, now } = f.recoveryRequest;
-  f.database.withAuthorityTransaction(({ lifecycleJournal }) => {
-    lifecycleJournal.insertCommand(command);
-    lifecycleJournal.insertAudit({ kind: "run-lifecycle", auditId: command.commandId, request: command, completedAt: now, result: { kind: "run", runId, appliedVersion } });
-  });
-}
-
 it.each(["missing rename audit", "duplicate crash owner"] as const)("keeps interrupted evidence with a %s and continues cleanup", async damage => {
   const f = await world.interruptedFixture();
   const evidence = await earlierCrash(f);
@@ -429,6 +394,59 @@ it.each(["missing version", "duplicate running owner", "duplicate renewal", "mis
     assertUnprovedPark(f, evidence, claim.workerId, claimOtherRun(f));
   });
 
+it.each(["acquisition", "validation", "running", "gap", "competing", "later", "false repeat", "wrong node"] as const)(
+  "rejects an unproved executor history (%s) and continues cleanup", async damage => {
+    const f = await executorHistory(world, damage === "gap");
+    const { claim, runId, now } = f.recoveryRequest;
+    if (damage === "wrong node") {
+      f.run = requireLifecycleApplied(f.service.workerTransition({ commandId: randomUUID(), runId, claim,
+        lifecycle: { state: "running", workerId: claim.workerId, claimedAt: now, heartbeatAt: now, currentNodeId: "other-node" } }));
+      f.recoveryRequest.expectedVersion = f.run.version;
+    }
+    const evidence = await earlierCrash(f);
+    if (damage === "acquisition" || damage === "validation" || damage === "running") {
+      removeAudit(f, f[damage]);
+      using raw = new DatabaseSync(join(f.root, "state.db"));
+      editStoredProof(raw, undefined, "DELETE FROM commands WHERE id=?", [f[damage]]);
+    } else if (damage === "competing" || damage === "later" || damage === "false repeat") {
+      const commandId = randomUUID();
+      const operation = damage === "false repeat" ? "pause" : "transition";
+      const expectedVersion = damage === "later" ? evidence.parked.version : f.initial.version - Number(damage === "competing");
+      const request = { commandId, runId, expectedVersion, ...(operation === "transition" ? { displayName: "Other name" } : {}) };
+      const command = { kind: "run-lifecycle", commandId, operation, request, recordedAt: now,
+        fence: { kind: "version", expectedVersion }, requestFingerprint: runLifecycleRequestFingerprint(operation, request) };
+      insertHistory(f, expectedVersion + Number(operation === "transition"), command);
+    }
+    assertUnprovedPark(f, evidence, claim.workerId, claimOtherRun(f));
+  });
+
+it.each(["pending", "withdrawn", "gap"] as const)("reopens the stopped save with a %s history", async history => {
+  const f = await executorHistory(world, history === "gap");
+  const { parked, intent, attempt } = history === "gap" ? await earlierCrash(f) : await pauseHistory(f, history === "withdrawn");
+  const result = await stoppedCrash(f);
+  assert.ok(result);
+  assert.deepEqual(result.run, parked);
+  assert.deepEqual(result.intents, [history === "gap" ? intent : interruptedIntent(intent, f.recoveryRequest.now)]);
+  assert.deepEqual(result.attempts, [history === "gap" ? attempt : interruptedAttempt(attempt, f.recoveryRequest.now)]);
+  assert.deepEqual(result.warnings.map(note => note.links), history === "gap" ? [[{ kind: "run", runId: f.recoveryRequest.runId }]] : []);
+});
+
+it("refuses cold admission for a mismatched attempt creation time before recovery", async () => {
+  const f = await executorHistory(world);
+  const { intent } = await earlierCrash(f);
+  f.clock.advanceWall(1000);
+  const path = join(f.root, "state.db");
+  const sql = "SELECT * FROM write_attempts WHERE id=?";
+  const damaged = (() => {
+    using raw = new DatabaseSync(path);
+    editStoredProof(raw, "write_attempts_immutable", "UPDATE write_attempts SET created_at=? WHERE id=?", [f.clock.now().toISOString(), intent.currentAttemptId]);
+    return raw.prepare(sql).get(intent.currentAttemptId);
+  })();
+  await stoppedCrash(f, true);
+  using reopened = new DatabaseSync(path, { readOnly: true });
+  assert.deepEqual(reopened.prepare(sql).get(intent.currentAttemptId), damaged);
+});
+
 it("preserves an attempt with a mismatched creation time and continues cleanup", async () => {
   const f = await world.interruptedFixture();
   const evidence = await earlierCrash(f);
@@ -445,34 +463,6 @@ it("preserves an attempt with a mismatched creation time and continues cleanup",
   assertUnprovedStartup(f, evidence, f.recoveryRequest.claim.workerId, claimOtherRun(f));
   assert.deepEqual(read(), damaged);
 });
-
-function assertUnprovedPark(f: Fixture, evidence: Awaited<ReturnType<typeof earlierCrash>>,
-  workerId: string, other: ReturnType<typeof claimOtherRun>) {
-  assertUnprovedStartup(f, evidence, workerId, other);
-  assert.deepEqual(f.database.authority.writeAttempts.get(evidence.intent.currentAttemptId), evidence.attempt);
-}
-
-function assertUnprovedStartup(f: Fixture, { parked, intent }: Awaited<ReturnType<typeof earlierCrash>>,
-  workerId: string, other: ReturnType<typeof claimOtherRun>) {
-  const { authority } = f.database;
-  const { runId } = parked.envelope;
-  const now = f.clock.now().toISOString();
-  const events = authority.timelineEvents.page({ runId });
-  const credentialKey = "cd".repeat(32);
-  assert.equal(authority.duoCeremonyLeases.acquire({ credentialKey, workerId, system: "ucpath", now, ttlMs: 60000 }).state, "acquired");
-  const start = () => reconcileStartupCrash({ ...f, lifecycle: f.service, lock: f.lifetime });
-  start();
-  assert.equal(authority.failures.listByRun(other.envelope.runId)[0]?.code, "RUN_INTERRUPTED_BY_CRASH");
-  assert.equal(authority.duoCeremonyLeases.get(credentialKey)?.state, "released");
-  const notes = authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID);
-  assert.deepEqual(notes.filter(note => note.title === "RUN_STOPPED_WRITE_RECOVERY_UNPROVED").map(note => note.links), [[{ kind: "run", runId }]]);
-  f.clock.advanceWall(1000);
-  start();
-  assert.deepEqual(authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID), notes);
-  assert.deepEqual(authority.runs.get(runId), parked);
-  assert.deepEqual(authority.writeIntents.get(intent.writeIntentId), intent);
-  assert.deepEqual(authority.timelineEvents.page({ runId }), events);
-}
 
 it.each(["attempting", "parked"] as const)("checks a parked run with an %s intent on the exact accepted startup image", async status => {
   const f = await world.interruptedFixture({ nativePaths: true });
