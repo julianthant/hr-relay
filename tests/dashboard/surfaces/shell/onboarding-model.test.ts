@@ -306,15 +306,14 @@ it.each(["sign-in", "cancellation", "uncertain closure", "unmount", "replace", "
   }
 });
 
-it.each(["visible", "hidden during read", "parked before read", "restored", "hidden again", "closure repeats", "hidden again and closure repeats"] as const)("keeps the due startup retry through uncertain closure when %s", async phase => {
+it.each(["visible", "hidden during read", "parked before read", "parked after failure", "restored", "hidden again", "closure repeats", "hidden again and closure repeats"] as const)("keeps the due startup retry through uncertain closure when %s", async phase => {
   vi.useFakeTimers();
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   const pending = Promise.withResolvers<Response>(), recovery = Promise.withResolvers<Response>();
   const closure = { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" } as const;
-  const fast = ["closure repeats", "hidden again and closure repeats"].includes(phase);
+  const parked = phase === "parked after failure", fast = parked || phase.endsWith("closure repeats"), restored = fast || phase === "restored" || phase === "hidden again";
   const terminal = fast ? { state: "active", profileId: duoDraft("pending").profileId, epoch: 2, duoState: "ready" } : { state: "signed-out" };
-  const restored = ["restored", "hidden again", "closure repeats", "hidden again and closure repeats"].includes(phase);
   let reads = 0, available = !fast;
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => {
     reads++;
@@ -329,14 +328,18 @@ it.each(["visible", "hidden during read", "parked before read", "restored", "hid
     session = usePublicProfileSession(client, true);
     return null;
   }
+  function change(state: DocumentVisibilityState) {
+    visibility.mockReturnValue(state);
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
   async function finishRecovery() {
     assert.deepEqual(session.state, closure);
     assert.equal(reads, 3);
-    await advance(fast ? 50 : 100);
+    if (!parked) await advance(fast ? 50 : 100);
     assert.equal(reads, 3);
-    await act(async () => { recovery.resolve(Response.json(fast ? closure : terminal)); });
+    if (!parked) await act(async () => { recovery.resolve(Response.json(fast ? closure : terminal)); });
     if (fast) {
-      await advance(25);
+      await advance(parked ? 75 : 25);
       available = true;
       await advance(24);
       assert.deepEqual(session.state, closure);
@@ -359,22 +362,21 @@ it.each(["visible", "hidden during read", "parked before read", "restored", "hid
       await advance(1);
       assert.equal(reads, 2);
       if (phase === "hidden during read" || restored) visibility.mockReturnValue("hidden");
-      await advance(phase === "visible" ? 900 : 1100);
+      if (parked) {
+        await advance(100);
+        await act(async () => { pending.reject(new Error("still unavailable")); });
+      }
+      await advance(parked ? 1000 : phase === "visible" ? 900 : 1100);
       assert.equal(reads, 2);
       if (restored) {
         await advance(700);
-        visibility.mockReturnValue("visible");
-        document.dispatchEvent(new Event("visibilitychange"));
-      }
-      if (["hidden again", "hidden again and closure repeats"].includes(phase)) {
-        visibility.mockReturnValue("hidden");
-        document.dispatchEvent(new Event("visibilitychange"));
-      }
-      if (restored) {
+        change("visible");
+        if (phase.startsWith("hidden again")) change("hidden");
+        assert.equal(reads, parked ? 3 : 2);
         await advance(100);
-        assert.equal(reads, 2);
+        assert.equal(reads, parked ? 3 : 2);
       }
-      await act(async () => { pending.resolve(Response.json(closure)); });
+      await act(async () => { (parked ? recovery : pending).resolve(Response.json(closure)); });
       if (restored) await finishRecovery();
       if (phase === "visible") {
         assert.deepEqual(session.state, closure);
@@ -387,8 +389,7 @@ it.each(["visible", "hidden during read", "parked before read", "restored", "hid
       assert.equal(reads, fast ? 4 : 3);
     }
     assert.deepEqual(session.state, terminal);
-    visibility.mockReturnValue("visible");
-    document.dispatchEvent(new Event("visibilitychange"));
+    change("visible");
     await advance(2000);
     assert.equal(reads, phase === "parked before read" ? 2 : fast ? 4 : 3);
   } finally {
