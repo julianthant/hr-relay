@@ -64,6 +64,7 @@ test("switching runs replaces the panel with the newly chosen run", async ({ das
 });
 
 function wrongDayLink(page: Page, baseUrl: string, run: string) {
+  expect(page.url()).toBe("about:blank");
   const link = new URL("/", baseUrl);
   link.searchParams.set("day", "2025-01-02");
   link.searchParams.set("run", run);
