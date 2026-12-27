@@ -1,8 +1,14 @@
+// @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { chromium, type Browser } from "playwright";
-import { afterAll, describe, it } from "vitest";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterAll, describe, it, vi } from "vitest";
+import { useDemoTheme, type DemoTheme } from "../../../../src/dashboard/ds/theme/theme.js";
+import type { PersonPreferencesPort } from "../../../../src/dashboard/lib/person-preferences.js";
+import { NEUTRAL_PERSON_PREFERENCES } from "../../../../src/models/config/person-preferences.js";
 
 const hubTheme = readFileSync(resolve("src/dashboard/ds/theme/hub-theme.css"), "utf8");
 const SURFACE = "rgb(24, 24, 27)";
@@ -49,4 +55,87 @@ button{background:rgb(1,2,3);color:rgb(4,5,6)}</style><body><button>Go</button><
     });
     assert.deepEqual(paint, { width: "2px", style: "solid", color: "rgb(157, 196, 255)", bg: "rgb(1, 2, 3)", ink: "rgb(4, 5, 6)" });
   });
+});
+
+function ThemeOwner({ port }: { port: PersonPreferencesPort }) {
+  useDemoTheme(port);
+  return null;
+}
+
+function renderTheme(root: ReturnType<typeof createRoot>, theme: DemoTheme) {
+  const value = { ...NEUTRAL_PERSON_PREFERENCES, theme };
+  const snapshot = { state: "ready", value } as const;
+  const port: PersonPreferencesPort = {
+    snapshot: () => snapshot,
+    subscribe: () => () => {},
+    change: async () => assert.fail("rendering a theme must not save preferences"),
+  };
+  act(() => root.render(createElement(ThemeOwner, { port })));
+}
+
+function assertTheme(theme: DemoTheme | null, switching: boolean) {
+  assert.equal(document.documentElement.getAttribute("data-demo-theme"), theme);
+  assert.equal(document.body.getAttribute("data-demo-theme"), theme);
+  assert.equal(document.documentElement.hasAttribute("data-demo-theme-switching"), switching);
+}
+
+function themeFrames() {
+  const pending = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    id += 1;
+    pending.set(id, callback);
+    return id;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (handle: number) => pending.delete(handle));
+  function next() {
+    assert.equal(pending.size, 1);
+    const entry = pending.entries().next().value;
+    assert.ok(entry);
+    return entry;
+  }
+  function paint() {
+    const [handle, callback] = next();
+    pending.delete(handle);
+    callback(0);
+  }
+  return { pending, next, paint };
+}
+
+it("keeps transitions suppressed through the replacement theme paint and cancels either frame on unmount", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const frames = themeFrames();
+  const root = createRoot(document.createElement("div"));
+  try {
+    renderTheme(root, "dark");
+    assertTheme("dark", true);
+    frames.paint();
+    const [, stale] = frames.next();
+    renderTheme(root, "light");
+    assertTheme("light", true);
+    stale(0);
+    assertTheme("light", true);
+    frames.paint();
+    assertTheme("light", true);
+    frames.paint();
+    assertTheme("light", false);
+    assert.equal(frames.pending.size, 0);
+
+    renderTheme(root, "dark");
+    frames.paint();
+    act(() => root.render(null));
+    assert.equal(frames.pending.size, 0);
+    assertTheme(null, false);
+
+    renderTheme(root, "light");
+    const [, outer] = frames.next();
+    act(() => root.render(null));
+    assert.equal(frames.pending.size, 0);
+    outer(0);
+    assert.equal(frames.pending.size, 0);
+    assertTheme(null, false);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
 });
