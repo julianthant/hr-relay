@@ -12,7 +12,7 @@ import { LogDecisionBlock } from "./log-decision.js";
 import type { LogDecisionAnswer } from "./log-decision-model.js";
 import { LogScreenshots, RequiredCaptureStatus } from "./log-screenshots.js";
 import { submitPresentation } from "./log-screenshots-model.js";
-import { alwaysDrawn, BLOCK_ENTRIES, gapHeight, onlyScreenshots } from "./log-feed-text.js";
+import { alwaysDrawn, BLOCK_ENTRIES, blockCount, gapHeight, onlyScreenshots } from "./log-feed-text.js";
 
 type EntryOf<K extends LogEntry["kind"]> = Extract<LogEntry, { kind: K }>;
 export type LogDecisionHandler = (id: string, option: DecisionOptionWire, answer: LogDecisionAnswer) => void;
@@ -103,6 +103,7 @@ function stepEntry(step: LogStep, entry: LogEntry, first: boolean, { entryTarget
 }
 
 function stepBlock(step: LogStep, block: number, near: boolean, feed: StepFeed) {
+  if (step.entries.length === 0) return <div key={block} data-log-block="" />;
   const start = block * BLOCK_ENTRIES;
   const entries = step.entries.slice(start, start + BLOCK_ENTRIES), { id } = entries[0];
   const drawn = near || alwaysDrawn(entries);
@@ -112,6 +113,13 @@ function stepBlock(step: LogStep, block: number, near: boolean, feed: StepFeed) 
     {drawn && entries.map((entry, index) => stepEntry(step, entry, start + index === 0, feed))}
   </div>;
 }
+
+export const StepGap = memo(function StepGap({ step, feed }: { step: LogStep; feed: StepFeed }) {
+  return <div className="flex flex-col gap-3 border-b border-transparent py-5 first:pt-0">
+    {step.header !== false && <div className="mb-1 h-5" />}
+    {Array.from({ length: blockCount(step) }, (_, block) => stepBlock(step, block, false, feed))}
+  </div>;
+});
 
 export const FeedStep = memo(function FeedStep({ step, feed, className, note, after, from, to, kept }: {
   step: LogStep;
@@ -127,7 +135,7 @@ export const FeedStep = memo(function FeedStep({ step, feed, className, note, af
   return <StepFrame leading={<>{step.time}{note}</>} title={step.title} system={step.system}
     titleId={`${feed.id}-${step.id}`} headerHidden={step.header === false} titleRef={node => track(feed.headings, step.id, node)}
     className={className} after={after}>
-    {Array.from({ length: Math.ceil(step.entries.length / BLOCK_ENTRIES) }, (_, block) =>
+    {Array.from({ length: blockCount(step) }, (_, block) =>
       stepBlock(step, block, block >= from && block < to || others.includes(String(block)), feed))}
   </StepFrame>;
 });
