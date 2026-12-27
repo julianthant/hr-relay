@@ -16,10 +16,10 @@ async function start(relay: Awaited<ReturnType<typeof world.open>>, emplId = "10
   await relay.press(() => document, /^Start run: Compensation Update$/u);
   const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
   const editor = await relay.waitFor(() => dialog()?.querySelector("textarea"), "the employee ID input");
-  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.bind(editor);
   assert.ok(setter);
   await act(async () => {
-    setter.call(editor, emplId);
+    setter(emplId);
     editor.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await relay.press(dialog, /^Next$/u);
@@ -67,7 +67,7 @@ it("stops a different employee before staging compensation", async () => {
   await relay.show(id);
   await relay.waitFor(() => logs()?.querySelector('[data-decision-state="failed"]'), "the failed employee check");
   assert.equal(relay.stored.failures()[0]?.nodeId, "compensation-eligibility");
-  assert.equal(preview(), null);
+  assert.ok(preview() === null);
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.compensationSubmissions(), []);
 }, 180_000);

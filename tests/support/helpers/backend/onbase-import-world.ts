@@ -37,8 +37,9 @@ function contactSessions(people: Parameters<typeof lookupDriver>[0]) {
   }), () => new Date(++ticks).toISOString());
   return () => {
     const session = persistence.session();
+    const lookup = lookupDriver(people);
     return { ...createDeterministicUcpathPersonOrgDriver(undefined, undefined, session.port, session.save),
-      searchPersonOrg: lookupDriver(people).searchPersonOrg };
+      searchPersonOrg: lookup.searchPersonOrg.bind(lookup) };
   };
 }
 
