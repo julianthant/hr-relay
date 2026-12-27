@@ -829,7 +829,8 @@ operator to quit Relay completely and reopen it. When a refused, failed or pendi
 `deletionRecorded: true`, the message says Relay will try to finish erasing data when it next starts.
 With `"unknown"`, Relay says it could not finish or confirm data erasure. Without a recorded request,
 a refusal says Relay data was not erased, identifies an unresolved save, or names the run whose
-Mark as failed record is damaged.
+Mark as failed record is damaged. If Relay is busy and has not recorded the request, the refusal
+tells the operator to wait for the current operation to finish, then reload Relay.
 Reload checks the workspace through the ordinary startup read.
 The confirmation returns focus to the status or refusal when the erase button is disabled.
 When startup withdraws an unfinished erasure, the workspace shows a notice above every page until the

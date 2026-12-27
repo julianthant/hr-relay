@@ -211,7 +211,7 @@ const DIALOG = {
   "edit-timekeeper-name-refused": onAccount("A name change the server refused", then(click("Edit timekeeper name"), type("Timekeeper name", "Jordan Q Lee"), click("Save"), still), '[role="dialog"] [role="alert"], [role="dialog"] [data-slot="field-error"]', { host: { account: refusedDetails } }),
   "edit-credential": onAccount("Editing the UCSD username", click("Edit UCSD username"), '[role="dialog"]'),
   "disconnect-chatgpt": scene("Asked to disconnect ChatGPT", { host: { chatGpt: { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage: "enabled" } }, play: click("Disconnect"), story: { ready: 'text="Disconnect ChatGPT?"' } }),
-  "delete-account": onAccount("Asked to delete the account", click("Erase"), 'role=dialog[name="Erase Relay data"]', { host: { deleteAccount: { state: "ready", onConfirm: () => undefined } } }),
+  "delete-account": onAccount("Erase Relay data", click("Erase"), 'role=dialog[name="Erase Relay data"]', { host: { deleteAccount: { state: "ready", onConfirm: () => undefined } } }),
   "discard-changes": scene("Asked to discard unsaved changes", { server: { save: "never" }, play: then(chooseWindow, click("Close settings")), story: { ready: 'text="Discard changes?"' } }),
   "edit-shortcut": scene("Editing a keyboard shortcut", { section: "keyboard", play: click("Edit Search shortcut"), story: { ready: 'role=dialog[name="Edit Search shortcut"]' } }),
   "edit-shortcut-two-keys": scene("Editing a command with two keys, the second one removed", { section: "keyboard", play: then(click("Edit Next run shortcut"), click("Remove Next run shortcut 2")),
