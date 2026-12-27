@@ -897,7 +897,9 @@ while unsaved date/folder choices revert within their field.
 Reopening Settings during a credential save follows the same attempt. If Relay cannot read the
 outcome, it says “Could not confirm the save.” A confirmed save keeps the reopened controls locked
 until a fresh read matches that attempt. Retry reads credentials under the original authority and
-never sends the save again.
+never sends the save again. If the dashboard changes during verification or after a failed read,
+Settings keeps credentials locked and explains why on every visit. Retry is unavailable under the
+new authority.
 
 Paths retains native pickers for ordinary document, download, and report folders. Runtime state
 and evidence roots are read-only; no location-changing action is offered. Performance and Routes retain their existing metadata/authority, and missing

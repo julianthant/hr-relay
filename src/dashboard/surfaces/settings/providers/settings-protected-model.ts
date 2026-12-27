@@ -114,7 +114,9 @@ function useAdoption(scope: CommandExecutionScope | undefined, retained: ReturnT
   const adopted = useEffectEvent(verify);
   useEffect(() => { adopted(); }, [scope, retained?.request]);
   if (save.state !== "unconfirmed" || retained?.outcome?.kind !== "confirmed") return;
-  return { retry: sameAuthority(scope, retained.scope) ? verify : undefined };
+  return sameAuthority(scope, retained.scope)
+    ? { title: "Could not confirm the save", retry: verify }
+    : { title: save.message, retry: undefined };
 }
 
 export function useProtectedSettings(input: ProtectedInput, { pending: discardPending, ref: discardRef }: Readonly<{ pending?: boolean; ref?: RefObject<boolean> }> = {}) {
@@ -155,7 +157,8 @@ export function useProtectedSettings(input: ProtectedInput, { pending: discardPe
     const timer = window.setTimeout(() => autosave(), 1200);
     return () => window.clearTimeout(timer);
   }, [available, deferredField, discardPending, draft, errors, explicitSave, failedNames, input.readReady, save.state]);
-  const verification = useAdoption(scope, retained, save, async () => {
+  const visibleSave = pending.current !== undefined && attemptScope.current && !sameAuthority(scope, attemptScope.current) ? settingsScopeRecoveryState() : save;
+  const verification = useAdoption(scope, retained, visibleSave, async () => {
     if (!binding || !retained || (busy.current && attemptScope.current === scope)) return;
     await adoptRetained(binding, retained, settleUnknown, {
       current: () => live.current && pending.current === retained.request.commandId,
@@ -163,7 +166,6 @@ export function useProtectedSettings(input: ProtectedInput, { pending: discardPe
       unconfirmed: () => setSave(codedState("unconfirmed", "COMMAND_OUTCOME_UNCERTAIN")),
     });
   });
-  const replaced = pending.current !== undefined && attemptScope.current && !sameAuthority(scope, attemptScope.current);
-  return { ...drafts, verification, save: replaced ? settingsScopeRecoveryState() : save, savingNames,
+  return { ...drafts, verification, save: visibleSave, savingNames,
     locked: !input.editable || save.state === "saving" || pending.current !== undefined, deferredField, explicitSave, setExplicitSave, submit };
 }
