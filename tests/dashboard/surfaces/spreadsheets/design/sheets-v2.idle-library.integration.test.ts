@@ -37,7 +37,7 @@ afterEach(async () => {
 
 const paths = ['list', 'catalog', 'compatibility', 'types'] as const;
 type Path = typeof paths[number];
-type View = { sheets?: boolean; search?: boolean; start?: boolean; sample?: boolean; nowIso?: string };
+type View = { selected?: string; sheets?: boolean; search?: boolean; start?: boolean; sample?: boolean; nowIso?: string };
 const workflow = { ...dialogFixtures().WORKFLOWS[0], workbookCheck: { id: 'reference-check', keyFieldId: 'eid' } } as const;
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const starting = () => Boolean(document.querySelector('[data-startup-loading]'));
@@ -91,10 +91,10 @@ function traffic(origin: string) {
   return { client, action, check, busy, signals, writes, other, diagnostics, pending, hold, delay(value: boolean) { held = value; } };
 }
 
-async function library() {
+async function library(workbook = newEditableWorkbook()) {
   const relay = await world.open();
   await relay.client.readProfileSession();
-  const saved = await relay.client.workbookCreate({ ...newEditableWorkbook(), name: sheet });
+  const saved = await relay.client.workbookCreate({ ...workbook, name: sheet });
   const net = traffic(relay.origin);
   await net.client.readProfileSession();
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
@@ -117,7 +117,7 @@ async function library() {
       start && createElement('output', { id: 'launch' }, launch.library.compatibility?.libraries.length));
   }
   async function render(view: View) {
-    const value = { view: { spreadsheet: null }, start: false, setStart() {}, update() {} };
+    const value = { view: { spreadsheet: view.selected ?? null }, start: false, setStart() {}, update() {} };
     const panel = createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(Consumers, view)));
     const children = createElement(ViewNavigationContext.Provider, { value }, panel);
     const binding = createElement(FixtureCommandBinding, { actorId: 'local-operator', nowIso: view.nowIso, children });
@@ -132,7 +132,7 @@ async function library() {
   async function flush() {
     await act(async () => { await Promise.all(net.pending); });
   }
-  async function verify(writes: string[] = [], other: string[] = [], errors: string[] = []) {
+  async function verify(writes: string[] = [], other: string[] = [], errors: string[] = [], expected = saved) {
     await flush();
     assert.deepEqual(net.writes, writes);
     assert.deepEqual(net.other, other);
@@ -140,7 +140,7 @@ async function library() {
     assert.deepEqual(relay.stored.runs(), []);
     assert.equal(relay.stored.writeIntents(), 0);
     assert.deepEqual(relay.stored.writeAttempts(), []);
-    assert.deepEqual(await relay.client.workbookOpen(saved.libraryId), saved);
+    assert.deepEqual(await relay.client.workbookOpen(saved.libraryId), expected);
   }
   return { ...net, render, show, adapter, verify, relay, saved, flush };
 }
@@ -425,4 +425,106 @@ it('replaces pre-write library requests and leaves active registration running a
   assert.match(document.querySelector('#search')?.textContent ?? '', /After\.xlsx/u);
   h.check(2, 2);
   await h.verify(['POST /api/v1/workbooks'], [path]);
+}, 180_000);
+
+it.each(['search', 'sheets'])('keeps the raw 503 budget when %s hands off to the other screen in one commit', async first => {
+  const h = await library();
+  const search = first === 'search';
+  h.busy.add('catalog');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  await h.render({ search, sheets: !search });
+  await h.flush();
+  await advance(249);
+  h.check(Number(!search), 1, Number(!search));
+  await h.render({ search: !search, sheets: search });
+  await h.flush();
+  h.check(1, 1, 1);
+  await advance(1);
+  h.check(1, 2, 1);
+  await advance(500);
+  h.check(1, 3, 1);
+  assert.ok(h.adapter().snapshot().catalogReadFailed);
+  if (search) assert.match(document.body.textContent ?? '', /Could not load spreadsheets/u);
+  else assert.ok(document.querySelector('#search')?.textContent);
+  vi.useRealTimers();
+  await h.verify([], [], ['operation-failed']);
+}, 180_000);
+
+async function retainedMapping() {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  const workbook = newEditableWorkbook();
+  const first = workbook.sheets[0];
+  const second = { ...first, id: 'second', name: 'Second', rows: first.rows.map(row => ({ ...row, id: 'second-' + row.id })),
+    columnBindings: first.columnBindings?.map(binding => ({ ...binding, id: 'second-' + binding.id, fieldId: null, basis: 'unmapped' as const })) };
+  const h = await library({ ...workbook, sheets: [first, second] });
+  const view = { sheets: true, selected: h.saved.libraryId };
+  await h.render(view);
+  await h.flush();
+  h.check(1, 1);
+  assert.ok(document.querySelector('button[aria-label="Employee ID column, Employee ID"]'));
+  await h.render({});
+  return { ...h, view, path: '/api/v1/workbooks/' + h.saved.libraryId };
+}
+
+async function clearEmployee() {
+  const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Employee ID column, Employee ID"]');
+  assert.ok(trigger);
+  await act(async () => trigger.click());
+  const none = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(item => item.textContent === 'None');
+  assert.ok(none);
+  await act(async () => none.click());
+}
+
+it.each(['edit', 'copy'])('takes over a retained list for a hidden mapping %s and verifies one receipt', async operation => {
+  const h = await retainedMapping();
+  const copy = operation === 'copy';
+  if (copy) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    h.busy.add('list');
+    await h.render(h.view);
+    await advance(249);
+    h.show('hidden');
+    await advance(1);
+    h.busy.clear();
+    vi.useRealTimers();
+  } else {
+    h.show('hidden');
+    await h.render(h.view);
+  }
+  h.check(copy ? 2 : 1, 1);
+  if (copy) await h.relay.press(() => document, /^Use for all 2 worksheets$/u);
+  else await clearEmployee();
+  const id = h.saved.libraryId;
+  await h.relay.waitFor(() => h.adapter().draft(id)?.opened?.version === 2 && h.adapter().draft(id)?.phase === 'saved' || undefined, 'saved mapping receipt');
+  const stored = await h.relay.client.workbookOpen(id);
+  assert.equal(stored.version, 2);
+  assert.deepEqual(stored.workbook.sheets.map(item => item.columnBindings?.[1].fieldId), copy ? ['eid', 'eid'] : [null, null]);
+  assert.deepEqual(h.adapter().draft(id)?.opened, stored);
+  if (copy) assert.match(document.body.textContent ?? '', /Columns copied/u);
+  else assert.ok(!document.querySelector('button[aria-label="Employee ID column, Employee ID"]'));
+  await act(async () => h.show('visible'));
+  await h.verify(['POST ' + h.path + (copy ? '/copy-mapping' : '/save')], [h.path, h.path], [], stored);
+  h.check(copy ? 3 : 2, 2);
+}, 180_000);
+
+it.each(['permission', 'epoch', 'draft', 'version'])('refuses a retained mapping when %s changes during command discovery', async change => {
+  const h = await retainedMapping();
+  h.show('hidden');
+  await h.render(h.view);
+  const id = h.saved.libraryId;
+  const stored = change === 'version' ? await h.relay.client.workbookSave(id, 1, { ...h.saved.workbook, name: 'New.xlsx' }) : h.saved;
+  h.delay(true);
+  await clearEmployee();
+  await h.flush();
+  h.check(2, 1);
+  if (change === 'permission') await h.render({ ...h.view, sample: true });
+  if (change === 'epoch') await h.render({ ...h.view, nowIso: '2026-11-21T12:00:00.000Z' });
+  if (change === 'draft') await act(async () => h.adapter().change(id, { ...h.saved.workbook, name: 'Later.xlsx' }, true));
+  await act(async () => h.hold.resolve());
+  await h.render({});
+  await act(async () => h.show('visible'));
+  await h.verify([], [h.path], [], stored);
+  h.check(2, 1);
+  assert.equal(h.adapter().draft(id)?.phase, 'edited');
+  if (change === 'draft') assert.equal(h.adapter().draft(id)?.document.name, 'Later.xlsx');
 }, 180_000);
