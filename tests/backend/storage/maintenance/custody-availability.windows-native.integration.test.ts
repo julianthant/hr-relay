@@ -33,7 +33,7 @@ import { healthyRuntimePreflightRunners } from "../../../support/fixtures/prefli
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
-import { checkEarlyAbort, checkPublishedMember } from "./custody-availability.windows-publication.js";
+import { checkEarlyAbort, checkManifestRollback, checkPublishedMember } from "./custody-availability.windows-publication.js";
 import { checkKeeperSidecar, checkSessionKeeper, writeInspectedTestBackup } from "./custody-availability.windows-keepers.js";
 import { resumeShutdownBackupRetirement } from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";
 import { createPrivateDirectory, writePrivateStage } from "../../../../src/backend/storage/private-path.js";
@@ -275,25 +275,23 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   }
   let priorBackup: ReadonlyMap<string, Buffer>;
   beforeAll(async () => { priorBackup = await captureBackup(clock); });
-  it.each(["commit", "new WAL", "WAL at manifest move"])("discards the Windows attempt after a late %s", async scenario => {
+  it.each(["commit", "new WAL", "WAL at manifest move", "WAL after manifest move", "WAL with manifest substitution"])(
+    "checks Windows attempt ownership after a late %s", async scenario => {
     await using f = await openProfile();
     f.admission.release();
     f.machine.release();
     const directory = installBackup(f, priorBackup), previous = workspaceSnapshot(directory);
     assert.equal(Object.keys(previous).filter(name => name.endsWith(".manifest.json")).length, 1);
     assert.equal(existsSync(join(f.stateRoot, "dashboard.db-wal")), false);
-    const publish = windowsPaths.publishWindowsPrivateFile, chmod = nativeFs.chmodSync;
+    if (scenario.startsWith("WAL ")) {
+      await checkManifestRollback(f, clock, scenario, databaseFiles);
+      if (!scenario.endsWith("substitution")) assert.deepEqual(workspaceSnapshot(directory), previous);
+      return;
+    }
+    const chmod = nativeFs.chmodSync;
     let injected = false, after: ReturnType<typeof databaseFiles> | undefined;
-    const move = vi.spyOn(windowsPaths, "publishWindowsPrivateFile").mockImplementation((stage, target) => {
-      if (scenario === "WAL at manifest move" && target.endsWith(".manifest.json")) {
-        injected = true;
-        writePrivateStage(join(f.stateRoot, "dashboard.db-wal"), Buffer.alloc(0));
-        after = databaseFiles(f.stateRoot);
-      }
-      publish(stage, target);
-    });
     const spy = vi.spyOn(nativeFs, "chmodSync").mockImplementation((path, mode) => {
-      if (scenario !== "WAL at manifest move" && String(path).endsWith(".sqlite.tmp")) {
+      if (String(path).endsWith(".sqlite.tmp")) {
         injected = true;
         if (scenario === "new WAL") writePrivateStage(join(f.stateRoot, "dashboard.db-wal"), Buffer.alloc(0));
         else {
@@ -308,7 +306,6 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     try {
       await assert.rejects(backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock), error => refused(error, "authority-readonly-source-changed", injected));
     } finally {
-      move.mockRestore();
       spy.mockRestore();
       syncBuiltinESMExports();
     }

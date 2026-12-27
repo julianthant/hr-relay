@@ -115,7 +115,7 @@ function checkBackupMembers(manifest: string, check: (path: string) => string) {
   }
 }
 
-function publishBackupFile(stage: string, path: string, check: (path: string) => string) {
+function publishBackupFile(stage: string, path: string, check: (path: string) => string, rolledBack: () => void) {
   if (process.platform !== "win32") return renameSync(stage, path);
   const scope = windowsBackupScope();
   if (!scope?.probed || !scope.verify || dirname(path) !== join(scope.root, "backups", "authority")) throw new Error("windows-backup-custody-required");
@@ -153,6 +153,7 @@ function publishBackupFile(stage: string, path: string, check: (path: string) =>
     if (moved && !hasUnprovedSourceClosure(error)) {
       try {
         loadCustodyNative().removeBackup(path, moved);
+        rolledBack();
         delete scope.moved;
       }
       catch (cleanup) { throw new AggregateError([error, cleanup], "windows-backup-rollback-failed", { cause: cleanup }); }
@@ -254,7 +255,7 @@ export function backupPublication() {
       attempt.create(path, "manifest.json.tmp", text);
     },
     publish(stage: string, path: string) {
-      publishBackupFile(stage, path, check);
+      publishBackupFile(stage, path, check, () => owned.delete(stage));
       if (!windows) return;
       const expected = owned.get(stage);
       if (!expected) throw new Error("windows-backup-publication-changed");

@@ -8,6 +8,8 @@ import * as custody from "../../../../src/backend/storage/maintenance/windows-ba
 import { writePrivateStage } from "../../../../src/backend/storage/private-path.js";
 import { shutdownManifestToken } from "../../../../src/backend/storage/sqlite/backup-manifests.js";
 import { parseBackupManifestFile } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import { backupFailure } from "./custody-availability.windows-diagnostics.js";
+import * as windowsPaths from "../../../../src/backend/storage/windows-private-path.js";
 import * as handles from "../../../../src/backend/storage/windows-backup-handles.js";
 import type { Clock } from "../../../../src/rules/time/clock.js";
 import type { WindowsProfileCopy } from "../../../support/helpers/windows-profile-template.js";
@@ -203,5 +205,72 @@ async function replayPublication(f: WindowsProfileCopy, clock: Clock, manifest: 
     await restart(f, clock, false);
     if (change.restore) expected.delete(note);
   }
+  checkFiles(directory, expected);
+}
+
+export async function checkManifestRollback(f: WindowsProfileCopy, clock: Clock, scenario: string, databaseFiles: (root: string) => unknown) {
+  const displaced = scenario.endsWith("substitution");
+  const directory = join(f.stateRoot, "backups", "authority");
+  const expected: Evidence = new Map();
+  for (const name of readdirSync(directory)) {
+    const path = join(directory, name);
+    expected.set(path, snapshot(path));
+  }
+  const publish = windowsPaths.publishWindowsPrivateFile;
+  const native = handles.loadCustodyNative();
+  let manifest = "", prefix = "", identity = "", removed = false;
+  let after: unknown;
+  const move = vi.spyOn(windowsPaths, "publishWindowsPrivateFile").mockImplementation((stage, target) => {
+    if (!target.endsWith(".manifest.json")) return publish(stage, target);
+    const wal = join(f.stateRoot, "dashboard.db-wal");
+    if (scenario === "WAL at manifest move") writePrivateStage(wal, Buffer.alloc(0));
+    publish(stage, target);
+    const original = snapshot(target);
+    assert.equal(existsSync(stage), false);
+    manifest = target;
+    identity = [original.dev, original.ino].join("/");
+    prefix = stage.slice(0, -".manifest.json.tmp".length);
+    if (displaced) {
+      displace(target, true);
+      expected.set(target + ".held", original);
+      expected.set(target, snapshot(target));
+      expected.set(prefix + ".attempt", snapshot(prefix + ".attempt"));
+    }
+    if (scenario !== "WAL at manifest move") writePrivateStage(wal, Buffer.alloc(0));
+    after = databaseFiles(f.stateRoot);
+  });
+  const cleanup = vi.spyOn(handles, "loadCustodyNative").mockReturnValue({ ...native, removeBackup(path, id, folder) {
+    if (path === manifest) assert.equal(id, identity);
+    native.removeBackup(path, id, folder);
+    if (path === manifest) removed = true;
+  } });
+  try {
+    await assert.rejects(backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock), error => {
+      assert.ok(error instanceof Error && error.name === "AutomaticShutdownBackupError");
+      const cause = error.cause;
+      assert.ok(cause instanceof Error);
+      if (!displaced) assert.equal(backupFailure(error).cause?.message, "authority-readonly-source-changed");
+      else {
+        assert.equal(cause.message, "windows-backup-pending");
+        assert.ok(cause.cause instanceof AggregateError);
+        assert.equal(cause.cause.message, "windows-backup-rollback-failed");
+        const [source, cleanup]: unknown[] = cause.cause.errors;
+        assert.ok(source instanceof Error && source.message === "authority-readonly-source-changed");
+        assert.ok(cleanup instanceof Error && "reason" in cleanup && cleanup.reason === "native-backup-identity-changed");
+        assert.equal(cause.cause.cause, cleanup);
+      }
+      return true;
+    });
+  } finally {
+    cleanup.mockRestore();
+    move.mockRestore();
+  }
+  assert.ok(manifest && after);
+  assert.equal(removed, !displaced);
+  assert.deepEqual(databaseFiles(f.stateRoot), after);
+  checkFiles(directory, expected);
+  rmSync(join(f.stateRoot, "dashboard.db-wal"));
+  await restart(f, clock, displaced);
+  if (displaced) recordMarker(expected, prefix);
   checkFiles(directory, expected);
 }
