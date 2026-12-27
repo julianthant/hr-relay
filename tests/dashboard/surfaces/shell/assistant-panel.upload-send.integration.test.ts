@@ -586,3 +586,19 @@ it('keeps a later file reading across confirmation and a chat switch', async () 
   expect(panel.button('Send message').disabled).toBe(false);
   expect(panel.queued).toHaveBeenCalledTimes(1);
 });
+
+it('does not stage bytes read after the sending authority was replaced', async () => {
+  const file = ready('report.pdf');
+  assert.ok(file.stage?.state === 'ready');
+  const read = Promise.withResolvers<ArrayBuffer>();
+  const bytes = vi.spyOn(file.stage.source, 'arrayBuffer').mockReturnValue(read.promise);
+  const panel = await mountPanel(stagedUpload, async () => undefined, null, [file]);
+  await panel.press('Send message');
+  expect(bytes).toHaveBeenCalledOnce();
+  await panel.show(false, 'retire');
+  await act(async () => read.resolve(new ArrayBuffer(8)));
+  expect(panel.uploaded).toEqual([]);
+  expect(panel.queued).not.toHaveBeenCalled();
+  expect(panel.chat.draft.read().files).toEqual([file]);
+  expect(panel.retained).not.toHaveBeenCalled();
+});
