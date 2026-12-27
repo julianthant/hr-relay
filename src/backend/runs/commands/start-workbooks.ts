@@ -15,6 +15,11 @@ type StartRequest = Extract<CommandRequest, { family: "start" }>;
 type Capture = ReturnType<typeof createWorkbookReferenceCapture>;
 type Bound = NonNullable<StartPlanRecord["planned"][number]["workbookReferences"]>[number];
 
+function assertCurrentBinding(bound: Bound, request: ReturnType<typeof parseRunWorkbookReference>["request"], snapshot: ReturnType<Capture>) {
+  if (canonicalJsonStringify(bindRunWorkbookReference(request, snapshot)) !== canonicalJsonStringify(bound))
+    throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+}
+
 function refreshSource(descriptor: AnyWorkflowDescriptor, bound: Bound, captureReference: Capture) {
   const requirement = descriptor.workbookReference, check = descriptor.workbookCheck;
   const reference = parseCurrentRunWorkbookReference(bound);
@@ -27,8 +32,7 @@ function refreshSource(descriptor: AnyWorkflowDescriptor, bound: Bound, captureR
       fields: [check.keyFieldId], writableFields: [], mode: "keys", keys: reference.request.keys, libraryId: snapshot.libraryId,
       sheetId: worksheet.sheetId, expectedVersion: snapshot.version,
       ...(reference.request.selectedRow === undefined ? {} : { selectedRow: reference.request.selectedRow }) });
-    if (canonicalJsonStringify(bindRunWorkbookReference(reference.request, recaptured)) !== canonicalJsonStringify(bound))
-      throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+    assertCurrentBinding(bound, reference.request, recaptured);
     return undefined;
   }
   if (requirement === undefined || reference.request.typeId !== requirement.id) throw new WorkbookLibraryError("WORKBOOK_INVALID");
@@ -42,8 +46,7 @@ function refreshSource(descriptor: AnyWorkflowDescriptor, bound: Bound, captureR
     ...("selectedRow" in reference.request && reference.request.selectedRow !== undefined
       ? { selectedRow: reference.request.selectedRow } : {}),
   });
-  if (canonicalJsonStringify(bindRunWorkbookReference(reference.request, refreshed)) !== canonicalJsonStringify(bound))
-    throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+  assertCurrentBinding(bound, reference.request, refreshed);
   return { libraryId: snapshot.libraryId, sheetId: worksheet.sheetId };
 }
 

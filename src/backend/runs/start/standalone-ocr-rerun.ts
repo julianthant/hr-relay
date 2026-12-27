@@ -77,6 +77,11 @@ function sourceEntry(repositories: AuthorityRepositories, run: RunRecord, descri
   return StandaloneOcrCanonicalValue.parse(run.input.parsed.value);
 }
 
+function missingPdf(error: unknown, document: ArtifactRef) {
+  return error instanceof Error && "code" in error && error.code === "ENOENT" && "syscall" in error && error.syscall === "open"
+    && "path" in error && typeof error.path === "string" && basename(error.path) === `${document.sha256}.artifact`;
+}
+
 function verifyPdf(repositories: AuthorityRepositories, { document, fileName }: CanonicalInput, verify: VerifyOcrRerunPdf | undefined,
   retained: boolean) {
   const upload = repositories.ocrReviews.source(document.id);
@@ -88,8 +93,7 @@ function verifyPdf(repositories: AuthorityRepositories, { document, fileName }: 
   try {
     verify(document);
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT" && "syscall" in error && error.syscall === "open"
-      && "path" in error && typeof error.path === "string" && basename(error.path) === `${document.sha256}.artifact`) return unavailable();
+    if (missingPdf(error, document)) return unavailable();
     throw error;
   }
 }

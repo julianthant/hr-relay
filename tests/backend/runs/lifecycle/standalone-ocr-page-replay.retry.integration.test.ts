@@ -9,7 +9,7 @@ import { buildRunDetail, readRunDetailBody, readRunPanel, readRunPanels, readRun
 import { bindRunDetailReadLane, buildModelPanel } from "../../../../src/backend/runs/queries/run-detail/read-lane.js";
 import { ReadSupersededError, type DashboardReadLanes } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { createReadModel } from "../../../../src/backend/storage/sqlite/read-model/read-model.js";
-import { RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
+import { RunDetailSectionResponseSchema, RunDetailWireSchema, type RunDetailSectionResponse, type RunDetailWire } from "../../../../src/models/dashboard/run-detail.js";
 import { createOperatorRunDetail, runDetailLane } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { admitStandaloneOcrRetry, readStandaloneOcrPageReplay, standaloneOcrPageRetryRoot, standaloneOcrRetryRefusal } from "../../../../src/backend/runs/lifecycle/standalone-ocr-page-replay.js";
 import { inspectArtifactDeletionFile } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
@@ -437,6 +437,19 @@ async function pageLane(mode: "current" | "stale" | "supersede" | "missing") {
   return { deps, calls, runId, opened, page, f, local: { ...deps } };
 }
 
+function assertDetailRetry(detail: RunDetailWire | undefined, page: RunRecord, available: boolean) {
+  assert.equal(detail?.header.title, "Lane title");
+  assert.equal(detail?.childRetry?.expectedVersion, available ? page.version : undefined);
+  assert.equal(detail?.decision?.type, available ? "member-failed" : undefined);
+}
+
+function assertFailureRetry(section: RunDetailSectionResponse | undefined, page: RunRecord, available: boolean) {
+  assert.ok(section?.section === "failure" && section.payload.state === "available");
+  const { retry, decision } = section.payload.value;
+  assert.equal(retry?.expectedVersion, available ? page.version : undefined);
+  assert.equal(decision?.options.some(option => option.id === "retry"), available);
+}
+
 it.each(["detail", "failure", "panel", "batch"] as const)("uses one original PDF proof after the %s lane read", async kind => {
   const { deps, calls, runId, page, f } = await pageLane("current");
   const signal = new AbortController().signal;
@@ -451,17 +464,12 @@ it.each(["detail", "failure", "panel", "batch"] as const)("uses one original PDF
       : kind === "batch" ? (await readRunPanels(deps, [runId], signal, "tab"))[0] : undefined;
     if (kind !== "failure") {
       const detail = kind === "detail" ? RunDetailWireSchema.parse(JSON.parse(await readRunDetailBody(deps, runId, signal, "tab"))) : panel?.detail;
-      assert.equal(detail?.header.title, "Lane title");
-      assert.equal(detail?.childRetry?.expectedVersion, available ? page.version : undefined);
-      assert.equal(detail?.decision?.type, available ? "member-failed" : undefined);
+      assertDetailRetry(detail, page, available);
     }
     if (kind !== "detail") {
       const section = kind === "failure" ? RunDetailSectionResponseSchema.parse(JSON.parse(await readRunSectionBody(deps, runId, "failure", { signal, tab: "tab" })))
         : panel?.sections.find(value => value.section === "failure");
-      assert.ok(section?.section === "failure" && section.payload.state === "available");
-      const { retry, decision } = section.payload.value;
-      assert.equal(retry?.expectedVersion, available ? page.version : undefined);
-      assert.equal(decision?.options.some(option => option.id === "retry"), available);
+      assertFailureRetry(section, page, available);
     }
     assert.deepEqual(calls, ["flush", kind === "failure" ? "failure" : "open", "pdf"]);
   }
