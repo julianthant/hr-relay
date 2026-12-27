@@ -27,7 +27,6 @@ vi.mock('../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-import-clie
 }));
 const world = createRunJourneyWorld();
 afterEach(world.cleanup, 60_000);
-
 it.each([
   'remount', 'refresh', 'switch', 'aborted history', 'late readback', 'explicit Retry', 'refresh before Retry',
   'held quota', 'late quota', 'actor replacement', 'direct refresh', 'direct quota', 'direct lost response', 'quota before Retry',
@@ -75,6 +74,8 @@ it.each([
   let unavailable = mode.startsWith('late'), refusal: string | undefined, directSignal: AbortSignal | undefined;
   let failedReads = 0, pushed = false;
   const { releaseRead, heldView, early, repeated, readFailed, listFailed } = historyGates(mode, chat, stored, () => pushed);
+  const storeRequest = Promise.withResolvers<void>();
+  let delivery: ReturnType<typeof client.assistantRespond> | undefined;
   const queries: AssistantQueries = {
     ...client,
     async assistantStageAttachment(...args) {
@@ -87,6 +88,7 @@ it.each([
       directSignal = signal;
       attempt(request);
       if (early) {
+        delivery = storeRequest.promise.then(() => client.assistantRespond(request));
         await gate.promise;
         throw new Error('Cancelled before storage');
       }
@@ -101,7 +103,7 @@ it.each([
       return result;
     },
     async assistantConversation(id, signal) {
-      if (unavailable || pushed) {
+      if (unavailable || pushed || repeated || mode === 'direct failed list lost response') {
         failedReads++;
         throw new Error('Readback unavailable');
       }
@@ -297,7 +299,9 @@ it.each([
     assert.equal(turn, 'unknown');
     assert.deepEqual((await conversation(chatId)).messages, []);
     await assertBlockedSend();
-    const result = await client.assistantRespond(attempts[0]);
+    assert.ok(delivery);
+    storeRequest.resolve();
+    const result = await delivery;
     assert.ok(result.receipt);
     stored.push(result.receipt.messageId);
     await pushConversation();

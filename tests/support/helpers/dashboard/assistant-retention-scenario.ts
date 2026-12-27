@@ -48,6 +48,7 @@ export function historyGates(mode: string, { reads, conversation }: Awaited<Retu
 
   const early = mode === 'direct cancel before storage', repeated = mode === 'direct repeated refresh lost response';
   const readFailed = Promise.withResolvers<void>(), listFailed = Promise.withResolvers<void>();
+  let held = false;
   function gateHistory() {
     if (!mode.startsWith('direct')) return;
     const list = reads.assistantHistory;
@@ -57,13 +58,14 @@ export function historyGates(mode: string, { reads, conversation }: Awaited<Retu
       throw new Error('List unavailable');
     };
     reads.assistantConversation = async (id, signal) => {
-      if (pushed() || early && !stored.length) {
+      if (held || pushed() || early && !stored.length) {
         readFailed.resolve();
         throw new Error('History unavailable');
       }
       if (mode === 'direct failed list lost response' && stored.length) await listFailed.promise;
       const view = await conversation(id, signal);
       if (repeated && stored.length) {
+        held = true;
         heldView.resolve(view);
         await releaseRead.promise;
       }
