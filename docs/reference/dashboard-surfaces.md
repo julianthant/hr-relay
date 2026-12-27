@@ -1372,7 +1372,9 @@ the last workflow with that warning recovers or no affected run waits. Queue row
 the Cancelled pill credits the operator only for their own cancel and otherwise shows Relay's reason
 (the profile logged out, a never-claimed run from a previous day was cancelled at startup, or a
 member's sign-in failed and no worker was left). Command-Q opens
-“Quit Relay?” with Keep working and confirmation, without a run list. If a Mark as failed record is damaged,
+“Quit Relay?” with Keep working and confirmation, without a run list. Only the latest save check in the
+current workspace can enable Quit. Press Command-Q again to retry a failed check. Reopening the dialog,
+dismissing it or leaving the workspace cancels any pending check. If a Mark as failed record is damaged,
 the dialog names the run, says that Relay cannot open the workspace again until the record is repaired, and
 offers Keep working and Quit anyway. Keep working has the focus, and Escape keeps Relay open. The app window
 asks the same when the operator closes it. Quit anyway stops Relay without a clean close. In the app window the

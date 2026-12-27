@@ -46,7 +46,9 @@ export function useWorkspaceApplication(lifecycle: ReturnType<typeof useApplicat
         if (!isIdle()) return;
         cancelCheck.current?.();
         setQuitRequest({ authority, check: LOADING });
-        cancelCheck.current = observeAsyncResource(readQuit, result => setQuitRequest({ authority, check: result }));
+        const controller = new AbortController();
+        const stop = observeAsyncResource(() => readQuit(controller.signal), result => setQuitRequest({ authority, check: result }));
+        cancelCheck.current = () => { stop(); controller.abort(); };
       }
     };
     window.addEventListener("keydown", requestQuit);
