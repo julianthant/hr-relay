@@ -240,7 +240,8 @@ function statePath(root: string, token: string) {
 export function backupPublication() {
   const owned = new Map<string, string>();
   const windows = process.platform === "win32";
-  const { check, remove, removeLogs } = ownedFiles(owned, windows);
+  const files = ownedFiles(owned, windows);
+  const { check, remove } = files;
   let attempt: ReturnType<typeof windowsAttempt> | undefined;
   return {
     statePath,
@@ -275,7 +276,7 @@ export function backupPublication() {
       if (path.endsWith(".manifest.json")) deferCompletion(path, attempt, check);
     },
     remove,
-    removeLogs,
+    removeLogs: files.removeLogs.bind(files),
     finish() {
       if (backup.getStore()?.moved || owned.size > 0) return;
       attempt?.finish();
