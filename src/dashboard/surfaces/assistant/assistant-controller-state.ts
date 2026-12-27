@@ -162,9 +162,12 @@ export function bindController(ctx: ControllerContext, next: Binding): void {
   ctx.subjectRef = next.subjectRef;
   ctx.origin = originFor(next.view, next.subjectRef, next.runLabel);
   if (sameBinding(next, ctx.binding)) return;
-  const keepFailure = ctx.state.turn.state === 'failed' && next.session !== undefined && next.session === ctx.binding.session;
+  const sameSession = next.session !== undefined && next.session === ctx.binding.session;
+  const { turn } = ctx.state;
+  const waitingForFiles = turn.state === 'waiting' && ctx.outstanding?.onReceived !== undefined
+    && (turn.staged !== undefined || ctx.state.messages.at(-1)?.attachments !== undefined);
   ctx.binding = next;
-  if (keepFailure) return;
+  if (sameSession && (turn.state === 'failed' || waitingForFiles)) return;
   ctx.failed = undefined;
   abortTurn(ctx);
   publish(ctx, assistantReducer(ctx.state, { type: 'cancel' }));

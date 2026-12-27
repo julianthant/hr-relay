@@ -15,8 +15,9 @@ import { savePreference } from './assistant-controller-commands.js';
 type AssistantM1Result = Extract<AssistantM1RespondEnvelope, { kind: 'result' }>['result'];
 type SentTurn = Exclude<AssistantTurn, { state: 'idle' }>;
 
-const live = (ctx: ControllerContext, request: Outstanding) =>
-  !ctx.retired && ctx.outstanding === request && !request.abort.signal.aborted && ctx.binding === request.binding;
+const pending = (ctx: ControllerContext, request: Outstanding) =>
+  !ctx.retired && ctx.outstanding === request && !request.abort.signal.aborted;
+const live = (ctx: ControllerContext, request: Outstanding) => pending(ctx, request) && ctx.binding === request.binding;
 const replyLine = (requestId: number, text: string) => ({ id: `assistant-${requestId}`, role: 'assistant' as const, text });
 
 function presentResult(result: AssistantM1Result, requestId: number): AssistantMessage {
@@ -37,7 +38,11 @@ function notifyEdit(binding: Binding, message: AssistantMessage): void {
 async function settleStored(ctx: ControllerContext, request: Outstanding): Promise<boolean> {
   const { requestId, messageId, binding } = request;
   const stored = await ctx.history?.outcome(messageId);
-  if (stored === undefined || !live(ctx, request)) return false;
+  if (stored === undefined || !pending(ctx, request)) return false;
+  if (ctx.binding !== binding) {
+    finishReceipt(ctx, request);
+    return true;
+  }
   publishSettled(ctx, { type: 'settle', requestId, message: { ...stored, id: `assistant-${requestId}` } });
   request.onReceived?.();
   notifyEdit(binding, stored);
@@ -47,7 +52,8 @@ async function settleStored(ctx: ControllerContext, request: Outstanding): Promi
 
 async function readBack(ctx: ControllerContext, request: Outstanding, fallback: AssistantAction): Promise<void> {
   const showFallback = () => {
-    if (!live(ctx, request)) return;
+    if (!pending(ctx, request)) return;
+    if (ctx.binding !== request.binding) return publishSettled(ctx, { type: 'uncertain', requestId: request.requestId });
     if (fallback.type === 'fail') ctx.failed = { messageId: request.messageId, onReceived: request.onReceived };
     publishSettled(ctx, fallback);
   };
@@ -109,8 +115,9 @@ function turnContext({ staged, screen, subjectRef, worksheet, attachmentsLeftOut
   };
 }
 
-function confirmReceipt(request: Outstanding, conversationId: string, receipt: AssistantM1RespondEnvelope['receipt']) {
-  if (receipt?.conversationId === conversationId && receipt.messageId === request.messageId) request.onReceived?.();
+function finishReceipt(ctx: ControllerContext, request: Outstanding) {
+  request.onReceived?.();
+  if (ctx.binding !== request.binding) publish(ctx, { ...ctx.state, turn: { state: 'idle' } });
 }
 
 async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: SentTurn): Promise<void> {
@@ -121,9 +128,14 @@ async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: Sent
     conversationId, expectedRevision: history?.revision() ?? 1, messageId, approvalMode, message, ...turnContext(turn),
   }, request.abort.signal);
   const { receipt } = envelope;
-  if (receipt !== undefined) history?.receipt(receipt);
+  if (!pending(ctx, request)) return;
+  if (receipt?.conversationId === conversationId && receipt.messageId === messageId) {
+    history?.receipt(receipt);
+    finishReceipt(ctx, request);
+  } else if (ctx.binding !== request.binding) {
+    return readBack(ctx, request, { type: 'uncertain', requestId });
+  }
   if (!live(ctx, request)) return;
-  confirmReceipt(request, conversationId, receipt);
   if (envelope.kind === 'delivery') return readBack(ctx, request, { type: 'settle', requestId, message: replyLine(requestId, ASSISTANT_UNSAVED_REPLY) });
   const { result } = envelope;
   const reply = presentResult(result, requestId);
@@ -145,7 +157,7 @@ async function respond(ctx: ControllerContext, turn: SentTurn, action: Assistant
     if (setup === 'model') await runModelCommand(ctx, request, prompt);
     else await sendTurn(ctx, request, turn);
   } catch {
-    if (live(ctx, request)) await readBack(ctx, request, { type: setup === undefined ? "fail" : "uncertain", requestId });
+    if (pending(ctx, request)) await readBack(ctx, request, { type: setup === undefined ? "fail" : "uncertain", requestId });
   } finally {
     if (ctx.outstanding === request) ctx.outstanding = undefined;
   }
