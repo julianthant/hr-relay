@@ -158,6 +158,18 @@ it("cancels the verified hire date without staging or creating an intent", async
   const f = await fixture(rejected, { hireDate: "08/03/2026" });
   const parked = await f.execute(f.start(earlier, [], true));
   assert.equal(parked.lifecycle.state, "parked-gate");
+  const { workflow, itemId, runId, attempt } = parked.envelope;
+  const assignment = f.database.authority.runCheckpoints.listByRunAttempt(workflow, itemId, runId, attempt)
+    .find(checkpoint => checkpoint.nodeId === "active-status");
+  assert.ok(assignment);
+  const proof = {
+    emplId: INPUT.emplId, emplRecord: "0", expectedName: read.displayedName, positionNumber: read.position.positionNumber,
+    requestedDate: earlier.effectiveDate, hireDate: INPUT.effectiveDate, correction: true, source: "paypath-alert",
+    observedAt: "2026-08-03T18:00:00.000Z",
+  };
+  assert.deepEqual(assignment.output.value, proof);
+  assert.deepEqual(assignment.provenance.map(fact => fact.path).sort(), Object.keys(proof).sort());
+  assert.equal(JSON.stringify(f.events(parked)).includes(rejected.dateAlert), false);
   assert.equal(f.card(parked).context, "PayPath refused 08/01/2026 · Hire date 08/03/2026");
   assert.equal(f.cancel(parked).state, "applied");
   assert.deepEqual([f.stages(), f.commits()], [0, 0]);
