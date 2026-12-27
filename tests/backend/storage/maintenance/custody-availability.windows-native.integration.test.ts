@@ -33,6 +33,7 @@ import { healthyRuntimePreflightRunners } from "../../../support/fixtures/prefli
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
+import { checkEarlyAbort } from "./custody-availability.windows-publication.js";
 import { checkKeeperSidecar, checkPublishedMember, checkSessionKeeper, writeInspectedTestBackup } from "./custody-availability.windows-keepers.js";
 import { resumeShutdownBackupRetirement } from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";
 import { createPrivateDirectory, writePrivateStage } from "../../../../src/backend/storage/private-path.js";
@@ -479,6 +480,10 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       await using f = await openProfile();
       await checkSessionKeeper(f, clock, scenario);
     });
+  it.each([false, true])("reconciles an early Windows backup abort with displaced state %s", async displaced => {
+    await using f = await openProfile();
+    await checkEarlyAbort(f, clock, displaced);
+  });
   it.each(["native state", "native timeline", "native dashboard", "native remove state", "native remove timeline", "native remove dashboard",
     "before journal", "after journal", "before remove state", "before replace timeline", "before replace dashboard",
     "after remove timeline", "after replace state", "after remove dashboard", "after remove state", "after replace dashboard"])(

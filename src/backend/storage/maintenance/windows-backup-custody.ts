@@ -272,7 +272,7 @@ export function backupPublication() {
       remove(root, true);
     },
     finish() {
-      if (backup.getStore()?.moved || [...owned.keys()].some(path => path.endsWith(".sqlite") || path.endsWith(".db"))) return;
+      if (backup.getStore()?.moved || owned.size > 0) return;
       attempt?.finish();
     },
   };
