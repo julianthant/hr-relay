@@ -9,6 +9,8 @@ import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admi
 import { runLifecycleRequestFingerprint } from "../../../../src/backend/storage/sqlite/native-lifecycle-request.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { testAdmittedWorker, testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
+import { assertSubmitResolution, createSubmit, interruptSubmit } from "./startup-crash-submit.js";
+import { WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_WORKFLOW_ID } from "../../fixtures/write-sequencer-contracts.js";
 import { attemptingOwnedWrite } from "./worker-lifetime-world.js";
 import type { createRunRecordServiceTestWorld } from "./run-record-service-world.js";
 import { personLookupDescriptor } from "../registered-workflows.js";
@@ -83,14 +85,20 @@ function interruptedBeforeNode(history: History) {
   return history === "early pause" || history === "early stop" || history === "resume at node" || history === "reclaimed paused";
 }
 
+function withdrawal(history: History) {
+  return history === "withdrawn" || history === "resume at node";
+}
+
 export async function executorHistory(world: World, history: History = "direct") {
   const f = await world.fixture(undefined, undefined, { interrupted: true, nativePaths: true });
   const { service, runtimeConfig, clock } = f;
   const reclaim = history === "reclaimed" || history === "reclaimed paused";
-  const { runId, workerId } = reclaim ? releaseFirstClaim(world, f) : { workerId: "person-lookup-worker-1",
+  const submit = withdrawal(history);
+  const workflow = submit ? WRITE_FIXTURE_WORKFLOW_ID : f.request.workflow;
+  const { runId, workerId } = submit ? createSubmit(f) : reclaim ? releaseFirstClaim(world, f) : { workerId: "person-lookup-worker-1",
     runId: world.created(service, { ...f.request, descriptorVersion: personLookupDescriptor.version, contractFingerprint: personLookupDescriptor.contractFingerprint }).envelope.runId };
   const acquisition = randomUUID(), validation = randomUUID(), running = randomUUID();
-  const claimed = requireLifecycleApplied(service.claimNext({ commandId: acquisition, workflow: f.request.workflow, workerId, runtimeConfig }));
+  const claimed = requireLifecycleApplied(service.claimNext({ commandId: acquisition, workflow, workerId, runtimeConfig }));
   assert.equal(claimed.envelope.runId, runId);
   assert.equal(claimed.claimGeneration, reclaim ? 2 : 1);
   const claim = { workerId, claimGeneration: claimed.claimGeneration };
@@ -113,8 +121,9 @@ export async function executorHistory(world: World, history: History = "direct")
   transition(validation, { ...owner, state: "validating" });
   const initial = transition(running, { ...owner, state: "running" });
   if (history === "gap") assert.equal(f.database.authority.runs.renewClaim({ runId, now, claim }).state, "renewed");
-  else transition(randomUUID(), { ...owner, state: "running", currentNodeId: "prepare-input" });
-  const run = transition(randomUUID(), { ...owner, state: "running", currentNodeId: interruptedBeforeNode(history) ? "other-node" : "crm-dates" });
+  else if (!submit) transition(randomUUID(), { ...owner, state: "running", currentNodeId: "prepare-input" });
+  const currentNodeId = submit ? WRITE_FIXTURE_NODE_ID : interruptedBeforeNode(history) ? "other-node" : "crm-dates";
+  const run = history === "resume at node" ? initial : transition(randomUUID(), { ...owner, state: "running", currentNodeId });
   return { ...f, run, lock: f.lifetime, acquisition, validation, running, initial,
     recoveryRequest: { commandId: randomUUID(), runId, claim, expectedVersion: run.version, now } };
 }
@@ -149,7 +158,11 @@ function recoverStopped(f: Interrupted, machine: RuntimeAdmission, profileId: st
       reconcileStoppedStartupCrash({ machine, admission, database, lifecycle, clock: f.clock, lock });
       const { runs, writeIntents, writeAttempts, notifications } = database.authority;
       const intents = writeIntents.listByRun(f.recoveryRequest.runId);
-      return { run: runs.get(f.recoveryRequest.runId), intents,
+      const run = runs.get(f.recoveryRequest.runId);
+      if (run?.envelope.workflow === WRITE_FIXTURE_WORKFLOW_ID && run.envelope.parent === undefined) {
+        assertSubmitResolution(database, f.clock, run);
+      }
+      return { run, intents,
         receipts: database.authority.evidenceReceipts.listByRun(f.recoveryRequest.runId),
         confirmations: database.authority.confirmedTransactionSources.select({ runId: f.run.envelope.runId, from: "0001-01-01", to: "9999-12-31" }).eventIds,
         attempts: intents.flatMap(intent => writeAttempts.listByIntent(intent.writeIntentId)),
@@ -171,30 +184,30 @@ function beforeCrash(f: Interrupted, history: History) {
     assert.deepEqual(cancel(stopped.version), stopped);
     if (history === "stop") return stopped;
   } else pauseHistory(f, false);
+  const currentNodeId = history === "resume at node" ? WRITE_FIXTURE_NODE_ID : "crm-dates";
   const atNode = requireLifecycleApplied(f.service.workerTransition({ commandId: randomUUID(), runId, claim, expectedVersion: expectedVersion + 1,
-    lifecycle: { state: "running", workerId: claim.workerId, claimedAt: now, heartbeatAt: now, currentNodeId: "crm-dates" } }));
+    lifecycle: { state: "running", workerId: claim.workerId, claimedAt: now, heartbeatAt: now, currentNodeId } }));
   if (history !== "resume at node") return atNode;
   const resumed = requireLifecycleApplied(f.service.resumePaused({ commandId: randomUUID(), runId, expectedVersion: atNode.version }));
   assert.equal(resumed.pause, undefined);
+  assert.equal(resumed.version, atNode.version + 1);
   return resumed;
 }
 
 export async function stageEarlierCrash(Database: typeof DatabaseSync, f: Interrupted, history: History = "direct") {
-  const withdrawn = history === "resume at node" || history === "withdrawn";
-  const run = withdrawn ? beforeCrash(f, history) : f.run;
-  if (withdrawn) {
-    assert.ok(run.lifecycle.state === "running" && run.lifecycle.currentNodeId === "crm-dates");
-    assert.equal(run.pause, undefined);
-    assert.deepEqual(f.database.authority.writeIntents.listByRun(run.envelope.runId), []);
-  }
-  const intent = await attemptingOwnedWrite({ database: f.database, fence: async input => f.database.authority.writeIntents.fenceAttempt(input) }, run);
+  const evidence = withdrawal(history) ? await interruptSubmit(f, beforeCrash(f, history)) : await stageOwnedWrite(f, history);
+  using raw = new Database(join(f.root, "state.db"));
+  restoreEarlierFence(raw, evidence.intent, evidence.attempt);
+  return evidence;
+}
+
+async function stageOwnedWrite(f: Interrupted, history: History) {
+  const intent = await attemptingOwnedWrite({ database: f.database, fence: async input => f.database.authority.writeIntents.fenceAttempt(input) }, f.run);
   const attempt = f.database.authority.writeAttempts.get(intent.currentAttemptId);
   assert.ok(attempt);
-  const expectedVersion = withdrawn ? run.version : beforeCrash(f, history).version;
+  const expectedVersion = beforeCrash(f, history).version;
   const parked = requireLifecycleApplied(f.service.recoverCrash({ ...f.recoveryRequest, expectedVersion }, f.lock));
   assert.equal(parked.lifecycle.state, "parked-write");
-  using raw = new Database(join(f.root, "state.db"));
-  restoreEarlierFence(raw, intent, attempt);
   return { parked, intent, attempt };
 }
 

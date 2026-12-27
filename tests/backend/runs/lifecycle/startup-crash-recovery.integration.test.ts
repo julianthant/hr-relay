@@ -309,7 +309,6 @@ it.each(["direct", "twice renewed"])("repairs a %s previous crash park once with
 });
 
 type Fixture = Awaited<ReturnType<typeof world.fixture>>;
-
 function claimOtherRun(f: Fixture) {
   const workflow = f.request.workflow;
   const { member } = testAdmittedWorker(f.database, f.clock, { path: join(f.root, "state.db"), workflow, poolIndex: 2, browserSystems: [] });
@@ -431,6 +430,7 @@ it.each(["pending", "withdrawn", "gap", "claimed", "reclaimed", "stop", "early s
   "prior pause", "late claimed", "wrong worker", "wrong generation", "wrong version"] as const)("reopens the stopped save with a %s history", async history => {
   const f = await executorHistory(world, history);
   const { parked, intent, attempt } = await stageEarlierCrash(DatabaseSync, f, history);
+  if (history === "withdrawn" || history === "resume at node") assert.equal(parked.envelope.dryRun, false);
   const unproved = ["gap", "early pause", "early stop", "reclaimed paused", "late claimed", "wrong worker", "wrong generation", "wrong version"].includes(history);
   const result = await stoppedCrash(f);
   assert.ok(result);
