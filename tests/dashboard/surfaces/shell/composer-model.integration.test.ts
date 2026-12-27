@@ -249,8 +249,9 @@ async function selectRow(row: string) {
   return scope;
 }
 
-it.each(['before the next Send', 'during the next Send'])('keeps a different selected row when the first receipt arrives %s', async timing => {
+it.each(['before the next Send', 'during the next Send', 'after removing the next selection'])('keeps a different selected row when the first receipt arrives %s', async timing => {
   const early = timing === 'before the next Send';
+  const removed = timing === 'after removing the next selection';
   const panel = await openPanel(false, early);
   const { host, requests, accepted, session } = panel;
   try {
@@ -274,7 +275,7 @@ it.each(['before the next Send', 'during the next Send'])('keeps a different sel
       expect(requests).toHaveLength(1);
     }
     const retry = await panel.send();
-    if (!early) {
+    if (removed) {
       await panel.reading.promise;
       await panel.relay.press(() => host, /^Remove 1 selected row in Roster 1, Fixture roster$/u);
       expect(host.querySelector('[data-worksheet-scope]')).toBeNull();
@@ -291,7 +292,7 @@ it.each(['before the next Send', 'during the next Send'])('keeps a different sel
     expect(session.draft.read().files).toEqual([]);
     expect(panel.staged).toEqual([]);
     expect(panel.registered).not.toHaveBeenCalled();
-    expect(host.querySelector('textarea')?.value).toBe(early ? '' : 'Read these');
+    expect(host.querySelector('textarea')?.value).toBe(removed ? 'Read these' : '');
   } finally {
     await panel.close();
     worksheetCapture.publish(undefined);
