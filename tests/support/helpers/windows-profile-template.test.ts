@@ -66,10 +66,10 @@ it.each(["controller", "early controller", "removal"])("blocks queued and later 
   await expect(copy[Symbol.asyncDispose]()).rejects.toBe(failure);
   await expect(queued).rejects.toThrow("windows-profile-cleanup-failed");
   await expect(profiles.openProfile()).rejects.toThrow("windows-profile-cleanup-failed");
-  await expect(fixture.check[0]!()).rejects.toThrow("windows-profile-cleanup-failed");
+  await expect(fixture.check[0]()).rejects.toThrow("windows-profile-cleanup-failed");
   expect(fixture.create).toHaveBeenCalledTimes(1);
   expect(fixture.remove).toHaveBeenCalledTimes(1);
-  await fixture.finish[0]!();
+  await fixture.finish[0]();
   expect(fixture.remove).toHaveBeenLastCalledWith("seed.ready", { recursive: true });
 });
 
@@ -80,9 +80,9 @@ it("never removes an occupied workspace when exclusive creation fails", async ()
   await expect(profiles.openProfile()).rejects.toBe(occupied);
   expect(fixture.remove).not.toHaveBeenCalled();
   await expect(profiles.openProfile()).rejects.toThrow("windows-profile-cleanup-failed");
-  await expect(fixture.check[0]!()).rejects.toThrow("windows-profile-cleanup-failed");
+  await expect(fixture.check[0]()).rejects.toThrow("windows-profile-cleanup-failed");
   expect(fixture.create).toHaveBeenCalledTimes(1);
-  await fixture.finish[0]!();
+  await fixture.finish[0]();
   expect(fixture.remove).toHaveBeenCalledExactlyOnceWith("seed.ready", { recursive: true });
 });
 
@@ -97,6 +97,6 @@ it("serializes simultaneous copies and permits reuse after verified removal", as
   expect(fixture.remove).toHaveBeenCalledExactlyOnceWith("seed", { recursive: true });
   expect(fixture.create).toHaveBeenCalledTimes(2);
   await next[Symbol.asyncDispose]();
-  await fixture.check[0]!();
-  await fixture.finish[0]!();
+  await fixture.check[0]();
+  await fixture.finish[0]();
 });
