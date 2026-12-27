@@ -97,9 +97,9 @@ function createExplorerOwner(resource: ExplorerResource, read: ReadExplorer) {
       return read(controller.signal, true);
     },
     dispose() {
-      unsubscribe();
       wake.clear();
       controller.abort();
+      unsubscribe();
     },
   };
 }
