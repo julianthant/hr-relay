@@ -67,7 +67,7 @@ it("stops a different employee before staging compensation", async () => {
   await relay.show(id);
   await relay.waitFor(() => logs()?.querySelector('[data-decision-state="failed"]'), "the failed employee check");
   assert.equal(relay.stored.failures()[0]?.nodeId, "compensation-eligibility");
-  assert.equal(preview(), null);
+  assert.ok(preview() === null);
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.compensationSubmissions(), []);
 }, 180_000);
