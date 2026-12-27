@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { startupFailureSentence } from "../../../../src/dashboard/app/startup/startup-gate.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
@@ -199,7 +200,7 @@ it("never carries selected public-session authority into a replacement client", 
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
-it.each(["sign-in", "cancellation", "unmount", "replace"] as const)("defers a failed startup until visible and respects %s", async outcome => {
+it.each(["sign-in", "cancellation", "uncertain closure", "unmount", "replace"] as const)("defers a failed startup until visible and respects %s", async outcome => {
   vi.useFakeTimers();
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const change = (state: DocumentVisibilityState) => act(async () => {
@@ -261,10 +262,16 @@ it.each(["sign-in", "cancellation", "unmount", "replace"] as const)("defers a fa
       assert.equal(paths.length, 2);
       return;
     }
-    const protectedState = outcome === "sign-in" ? draft : cancelling;
+    const closure = { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" };
+    const protectedState = outcome === "sign-in" ? draft : outcome === "cancellation" ? cancelling : closure;
     await act(async () => { pending.resolve(Response.json(protectedState)); });
     assert.deepEqual(session.state, protectedState);
+    if (outcome === "uncertain closure") {
+      assert.equal(startupFailureSentence(session.state, session.failure, session.refusal),
+        "The browser may not have closed. No file or credential changed.");
+    }
     await advance(1000);
+    assert.equal(paths.length, 3);
     assert.deepEqual(session.state, { state: "signed-out" });
     await change("visible");
     await advance(2000);
