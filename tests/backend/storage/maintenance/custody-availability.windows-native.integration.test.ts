@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import nativeFs, { constants, copyFileSync, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, renameSync } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
+import nativeFs, { copyFileSync, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, renameSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import { join, relative } from "node:path";
@@ -33,8 +33,7 @@ import { healthyRuntimePreflightRunners } from "../../../support/fixtures/prefli
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
-import { AuthorityBackupManifestSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";
-import { authoritySourceDatabaseIdentity } from "../../../../src/backend/storage/sqlite/database-identity.js";
+import { checkKeeperSidecar, writeInspectedTestBackup } from "./custody-availability.windows-keepers.js";
 import { resumeShutdownBackupRetirement } from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";
 import { createPrivateDirectory, writePrivateStage } from "../../../../src/backend/storage/private-path.js";
 import { restoreSchema19RunSettlementFixture } from "../../../support/fixtures/storage/historical-run-schema.js";
@@ -107,42 +106,6 @@ function parkUnknown(database: AuthorityDatabase, path: string, stateRoot: strin
     claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration }, lifecycle: { state: "parked-write", writeIntentId: WRITE_INTENT_ATTEMPTING.writeIntentId,
       intentGeneration: 1, parkedAt: now, code: "unknown", message: "synthetic-unresolved-submit" }, now }).state, "applied");
   return { intent: database.authority.writeIntents.get(WRITE_INTENT_ATTEMPTING.writeIntentId), run: database.authority.runs.get(run.envelope.runId) };
-}
-function copyBackupLog(root: string, backup: string, name: "timeline" | "dashboard") {
-  const source = join(root, `${name}.db`), target = `${backup}.${name}.db`;
-  assert.equal(lstatSync(`${source}-wal`, { throwIfNoEntry: false })?.size ?? 0, 0);
-  copyFileSync(source, target, constants.COPYFILE_EXCL);
-  const bytes = readFileSync(target);
-  return { byteSize: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
-}
-async function writeInspectedTestBackup(f: WindowsProfileCopy, createdAt: string) {
-  assert.equal(existsSync(`${f.path}-wal`), false, "close the owned SQLite writer before copying test bytes");
-  assert.equal(existsSync(`${f.path}-shm`), false);
-  const binding = f.admission.profileBinding, directory = join(f.stateRoot, "backups", "authority");
-  createPrivateDirectory(directory, { recursive: true, mode: 0o700 });
-  const stagedPath = join(directory, `.native-test-${randomUUID()}.sqlite`);
-  copyFileSync(f.path, stagedPath, constants.COPYFILE_EXCL);
-  const raw = new DatabaseSync(stagedPath, { readOnly: true });
-  let observed: ReturnType<typeof inspectOpenDatabase>;
-  try { observed = inspectOpenDatabase(raw); } finally { raw.close(); }
-  assert.equal(observed.installationId, binding.installationId); assert.equal(observed.profileId, binding.profileId);
-  const backupFileName = `authority-g${observed.authorityGeneration}-${Date.parse(createdAt)}-${randomUUID()}.shutdown.sqlite`, path = join(directory, backupFileName);
-  renameSync(stagedPath, path);
-  const bytes = readFileSync(path);
-  const manifest = AuthorityBackupManifestSchema.parse({ kind: "hrauto-authority-backup", manifestVersion: 4,
-    logFiles: { timeline: copyBackupLog(f.stateRoot, path, "timeline"), dashboard: copyBackupLog(f.stateRoot, path, "dashboard") },
-    backupFileName, sourceDatabaseIdentity: authoritySourceDatabaseIdentity({ kind: "profile", binding }),
-    applicationId: observed.applicationId, schemaVersion: observed.schemaVersion, ...binding, pageCount: observed.pageCount, authorityGeneration: observed.authorityGeneration,
-    authorityContentFingerprint: observed.authorityContentFingerprint, createdAt, byteSize: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"),
-    verification: { state: "verified", observedFrom: "backup-copy", observedAt: createdAt,
-      applicationId: observed.applicationId, schemaVersion: observed.schemaVersion, ...binding, pageCount: observed.pageCount, authorityGeneration: observed.authorityGeneration,
-      authorityContentFingerprint: observed.authorityContentFingerprint, quickCheck: observed.quickCheck,
-      foreignKeyViolations: observed.foreignKeyViolations, invariantViolations: observed.invariantViolations, exactTableRegistry: observed.exactTableRegistry } });
-  const manifestPath = `${path}.manifest.json`;
-  writePrivateStage(manifestPath, Buffer.from(JSON.stringify(manifest)));
-  const verified = await verifyBackupManifestAtPath(f.admission, manifestPath);
-  assert.deepEqual(verified.manifest, manifest); assert.equal(verified.backupPath, path);
-  return { path, manifestPath, files: verifiedBackupFiles(verified) };
 }
 function databaseFiles(root: string) {
   return readdirSync(root).filter(name => /^(state|timeline|dashboard)\.db(?:-|$)/u.test(name)).sort().map(name => {
@@ -508,6 +471,12 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
         assert.deepEqual(reopened.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId), unknown.run);
       } finally { reopened.close(); }
     } finally { reads?.close(); database.close(); operation?.release(); }
+  });
+  it.each(["-wal", "-shm", "-journal", "directory", "late journal"])("refuses Windows retirement with a keeper sidecar %s", async scenario => {
+    await using f = await openProfile();
+    AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-keeper-sidecar" },
+      { clock, credentials: boundProfileCredentials(f.admission) }).close();
+    await checkKeeperSidecar(f, clock, scenario);
   });
   it("requires offline custody to finish a valid Windows retirement with three newer keepers", async () => {
     await using f = await openProfile();
