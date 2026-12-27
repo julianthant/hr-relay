@@ -31,16 +31,19 @@ type Reply = Awaited<ReturnType<DashboardClient["rerunValues"]>>;
 async function openPdf(upload = false) {
   const pending = Promise.withResolvers<Reply>();
   const second = Promise.withResolvers<Reply>();
-  const read = vi.fn<DashboardClient["rerunValues"]>().mockReturnValueOnce(pending.promise).mockReturnValue(second.promise);
+  const latest = Promise.withResolvers<Reply>();
+  const read = vi.fn<DashboardClient["rerunValues"]>().mockReturnValueOnce(pending.promise).mockReturnValueOnce(second.promise).mockReturnValue(latest.promise);
   const restore = vi.spyOn(pdfs, "restorePdfRun");
   const preview = vi.spyOn(requests, "useRunStartInputPreview");
   const applied = vi.fn();
   const plan = vi.fn(async () => { throw new Error("unexpected plan"); });
   const command = vi.fn(async () => { throw new Error("unexpected command"); });
-  const commits: { stage: string | undefined; text: string; input: Parameters<typeof requests.useRunStartInputPreview>[0] | undefined }[] = [];
+  const commits: { stage: string | undefined; text: string; submissions: number | undefined; input: Parameters<typeof requests.useRunStartInputPreview>[0] | undefined }[] = [];
   const record = () => {
     const stage = document.querySelector('ol[aria-label="Run configuration path"] [aria-current="step"]')?.textContent?.replace(/^\d+/u, "").trim();
-    commits.push({ stage, text: document.body.textContent ?? "", input: preview.mock.calls.at(-1)?.[0] });
+    const result = preview.mock.results.at(-1);
+    const submissions = result?.type === "return" ? result.value.submissions.length : undefined;
+    commits.push({ stage, text: document.body.textContent ?? "", submissions, input: preview.mock.calls.at(-1)?.[0] });
   };
   let route: AppRouteState = { start: true, view: upload ? {} : { launchRerun: source } };
   function Routed({ children }: { children: ReactElement }) {
@@ -75,12 +78,13 @@ async function openPdf(upload = false) {
     assert.equal(first.input?.pdfInput.draft, null);
     assert.deepEqual(first.input?.pdfInput.picks, {});
     assert.equal(first.input?.snapshot, null);
+    assert.equal(first.submissions, 0);
     assert.equal(first.input?.draft.sourceInputUnchanged, false);
     assert.equal(first.input?.draft.text, "");
     assert.equal(dialog.disabled("Next"), true);
     expectIdle();
   }
-  return { dialog, navigate, pending, second, read, restore, preview, expectIdle, expectEmpty };
+  return { dialog, navigate, pending, second, latest, read, restore, preview, expectIdle, expectEmpty };
 }
 
 it.each(["Close", "Back"])("ignores a PDF rerun resolving after %s before ordinary Run reopens", async action => {
@@ -111,17 +115,22 @@ it("drops an uploaded PDF on the first ordinary Input commit after closing", asy
   expectEmpty();
 });
 
-it.each(["reopen", "switch", "refusal"])("keeps the new PDF request when a prior load settles after %s", async action => {
-  const { navigate, pending, second, read, restore, preview, expectIdle } = await openPdf();
+it.each(["reopen", "switch"])("keeps the new PDF request when a prior load settles after %s", async action => {
+  const { navigate, pending, second, latest, read, restore, preview, expectIdle } = await openPdf();
   if (action === "reopen") await navigate(false);
   const next = action === "reopen" ? source : { ...source, expectedVersion: PositiveIntSchema.parse(4) };
   await navigate(true, next);
   assert.equal(read.mock.calls.length, 2);
-  await act(async () => pending.resolve(action === "refusal" ? { state: "refused", code: "sample-run" } : { state: "available", snapshot: previous }));
+  await act(async () => pending.resolve({ state: "available", snapshot: previous }));
+  assert.equal(restore.mock.calls.length, 0);
+  const newest = { ...source, expectedVersion: PositiveIntSchema.parse(5) };
+  await navigate(true, newest);
+  assert.equal(read.mock.calls.length, 3);
+  await act(async () => second.resolve({ state: "refused", code: "sample-run" }));
   assert.equal(restore.mock.calls.length, 0);
   assert.deepEqual(h.closed, []);
-  const current = RerunValuesSnapshotSchema.parse({ ...previous, source: { ...previous.source, version: next.expectedVersion } });
-  await act(async () => second.resolve({ state: "available", snapshot: current }));
+  const current = RerunValuesSnapshotSchema.parse({ ...previous, source: { ...previous.source, version: newest.expectedVersion } });
+  await act(async () => latest.resolve({ state: "available", snapshot: current }));
   await settleAll();
   assert.equal(restore.mock.calls.length, 1);
   assert.equal(preview.mock.calls.at(-1)?.[0].pdfInput.draft?.files[0]?.source.fileName, "previous.pdf");
