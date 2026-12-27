@@ -201,9 +201,8 @@ export function inspectStartupStore(machine: RuntimeAdmission, profileId: string
 }
 type Writer = Readonly<{ admission: RuntimeAdmission; database: Source; path: string }>;
 type Commit = Writer & { upgrade?: UpgradeSource; expectedPin?: string | undefined; capture?: ReturnType<typeof beginStoreWitness>; high?: number | undefined };
-function enrolledWriter({ admission, path }: Omit<Writer, "database">) {
-  return path === join(admission.stateRoot, "state.db") && !admission.checks.isProfileInitialization() && admission.readInstallationContext() !== undefined;
-}
+const enrolledWriter = ({ admission, path }: Omit<Writer, "database">) => path === join(admission.stateRoot, "state.db")
+  && !admission.checks.isProfileInitialization() && admission.readInstallationContext() !== undefined;
 function protectedPrior(store: Store, paths: Files, { upgrade: source, database, expectedPin, capture, admission }: Commit) {
   const pin = read(paths, "pin", Pin), prior = source ? upgradePrior(store, paths, source, pin) : current(store, paths, false, pin);
   if (capture && "layout" in capture) {
@@ -247,9 +246,13 @@ export function beginStoreWitness(input: Writer, cursor: number, dataVersion: nu
   }
   return prepareFenceCommit(database, cursor, dataVersion);
 }
-function postimage(store: Store, { database, capture, high }: Commit, prior: StoreWitness | null) {
-  const fences = capture && "finish" in capture ? capture.finish(high) : undefined;
-  return { fences, next: imageOf(store, database, prior?.epoch ?? randomUUID(), { version: prior?.version, fences: fences?.digest }) };
+function postimage(store: Store, { database, capture, high }: Commit, prior: StoreWitness | null, held: { assertHeld(): void }) {
+  const fences = capture && "finish" in capture ? capture.finish(high) : undefined,
+    next = imageOf(store, database, prior?.epoch ?? randomUUID(), { version: prior?.version, fences: fences?.digest });
+  const guard = capture && "layout" in capture ? capture.files.guard(store.binding.profileId, held, () => {
+    if (!matches(next, imageOf(store, database, next.epoch, { version: next.version }))) throw new StoreWitnessRefused("generation");
+  }) : undefined;
+  return { fences, next, guard };
 }
 export function commitWithStoreWitness(input: Commit, commit: () => void) { return commitStore(input, () => undefined, commit); }
 export function commitStore<T>(input: Commit, migrate: () => T, commit: (result: T) => void): T {
@@ -266,16 +269,13 @@ export function commitStore<T>(input: Commit, migrate: () => T, commit: (result:
     if (upgrade) held.assertHeld();
     const result = migrate();
     recheck?.();
-    const { fences, next } = postimage(store, input, prior);
+    const { fences, next, guard } = postimage(store, input, prior, held);
     if (!matchesGeneration(prior, next, upgrade)) throw new StoreWitnessRefused("generation");
     const volumes = witnessVolumes(input, paths);
     if (typeof volumes === "string") throw new StoreWitnessRefused(volumes);
     if (prior?.version === 1) recheck?.();
     held.assertHeld();
     const pending = { current: prior, pending: next, ...(upgrade && { upgrade }) };
-    const guard = capture && "layout" in capture ? capture.files.guard(store.binding.profileId, held, () => {
-      if (!matches(next, imageOf(store, input.database, next.epoch, { version: next.version }))) throw new StoreWitnessRefused("generation");
-    }) : undefined;
     const publication = guard ? { ...paths, guard } : paths;
     publish(publication, "pin", pending, "full");
     if (guard) recheck?.(pending);
