@@ -122,7 +122,7 @@ export async function executeProtected(binding: DashboardCommandBinding, command
 type Adoption = {
   current: () => boolean; read: ProtectedInput["readCurrent"]; accept: ProtectedInput["acceptReadback"];
   release: ReturnType<typeof createProtectedSaver>[2];
-  unconfirmed: () => void;
+  unconfirmed: (readFailed: boolean) => void;
   returning: AbortSignal | undefined;
 };
 
@@ -144,22 +144,24 @@ export async function adoptRetained(binding: DashboardCommandBinding, retained: 
 
 async function verifyOwner(binding: DashboardCommandBinding, attempt: Retained, visit: Adoption) {
   const { request, outcome } = attempt;
-  if (request.family !== "settings" || request.type !== "apply-protected-settings" || !outcome || (outcome.kind !== "uncertain" && outcome.kind !== "confirmed")) return;
+  if (request.family !== "settings" || request.type !== "apply-protected-settings" || !outcome) return;
+  const { view } = commandAttemptView(outcome);
+  if (view !== "unknown" && view !== "landed") return;
   const current = () => visit.current() && binding.executor.isCurrentAuthority(binding.scope);
   if (!current()) return;
   let document: EditableSettingsWire;
   try {
     document = await visit.read(visit.returning);
   } catch {
-    if (current()) visit.unconfirmed();
+    if (current()) visit.unconfirmed(true);
     return;
   }
   if (!current()) return;
   if (!protectedOwnerProof(attempt, document)) {
     if (outcome.reply === undefined) visit.accept(document);
-    return visit.unconfirmed();
+    return visit.unconfirmed(false);
   }
-  if (outcome.kind === "uncertain" && !binding.executor.resolve(request.commandId, true, binding.scope, document)) return visit.unconfirmed();
+  if (view === "unknown" && !binding.executor.resolve(request.commandId, true, binding.scope, document)) return visit.unconfirmed(false);
   verifying.delete(request);
   visit.accept(document);
   visit.release(true, Object.keys(request.payload.entries));

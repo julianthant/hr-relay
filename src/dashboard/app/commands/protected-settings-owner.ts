@@ -43,5 +43,5 @@ export function protectedResolution(attempt: Attempt, current: CommandExecutionS
   { landed, proof }: { landed: boolean; proof: EditableSettingsWire | undefined }): boolean {
   if (!current || !sameScope(current, scope) || current.readOnlyReason !== undefined || !landed || !proof) return false;
   const owner = attempt.scope.settingsOwner ? sameProtectedOwner(attempt.scope, current) : sameAuthority(attempt.scope, current);
-  return owner && attempt.outcome?.kind === "uncertain" && protectedOwnerProof(attempt, proof);
+  return owner && protectedOwnerProof(attempt, proof);
 }

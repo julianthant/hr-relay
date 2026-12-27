@@ -120,7 +120,7 @@ export class CommandExecutor {
     const attempt = this.attempts.get(commandId);
     if (attempt === undefined || "targets" in attempt.request || !RESOLVABLE.has(attempt.request.family) || attempt.request.type === "check-parked-write") return undefined;
     if (attempt.request.type === "apply-protected-settings") {
-      if (!protectedResolution(attempt, this.currentScope(), scope, { landed, proof })) return undefined;
+      if (attempt.outcome?.kind !== "uncertain" || !protectedResolution(attempt, this.currentScope(), scope, { landed, proof })) return undefined;
     } else if (!sameAuthority(attempt.scope, scope)) return undefined;
     const receipt = attempt.request.type === "apply-protected-settings" ? attempt.outcome?.reply : undefined;
     const outcome: CommandOutcome = landed ? { kind: "confirmed", commandId, readback: undefined, ...(receipt && { reply: receipt }) }
