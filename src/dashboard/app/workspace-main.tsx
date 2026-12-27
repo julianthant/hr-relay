@@ -12,6 +12,7 @@ import { stoppedWorkerToasts } from "./commands/worker-startup-toast.js";
 import { ConnectionNotices } from "./connection-notices.js";
 import { DashboardPageBoundary } from "./dashboard-page-boundary.js";
 import { DashboardTakeovers } from "./dashboard-takeovers.js";
+import { priorityUnread } from "./workspace-inbox-model.js";
 import type { WorkspaceInput } from "./workspace-input.js";
 import { WorkspaceLogColumn } from "./workspace-log-column.js";
 import { usePreflightAttention } from "./workspace-signals-model.js";
@@ -81,7 +82,7 @@ export function WorkspaceMain({ workspace, input }: { workspace: Workspace; inpu
             <WorkspaceFeedback workspace={workspace} />
             <WorkspaceColumns workspace={workspace} />
           </DashboardTakeovers>
-          {assistantOffered && <AssistantLauncher key={profileId} profileId={profileId} />}
+          {assistantOffered && <AssistantLauncher key={profileId} profileId={profileId} priorityNotifications={priorityUnread(workspace.inbox)} />}
           {!pageCovered && <SessionPanel open={sessionsOpen} onOpenChange={setSessionsOpen} />}
         </div>
       </div>

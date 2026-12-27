@@ -6,7 +6,6 @@ import { useViewState } from "./navigation/view-route-model.js";
 import { FirstScreenRevealedContext } from "./startup/first-screen.js";
 import { useWorkspaceBase } from "./workspace-base-model.js";
 import type { WorkspaceCatalog } from "./workspace-catalog-model.js";
-import { priorityUnread } from "./workspace-inbox-model.js";
 import type { WorkspaceInput } from "./workspace-input.js";
 import { useWorkspaceOpening } from "./workspace-opening-model.js";
 import { commandRecoveryEntries } from "./workspace-recovery-model.js";
@@ -31,7 +30,7 @@ export function useWorkspace(input: WorkspaceInput) {
   const closeTakeoverTo = useTakeoverCloseFocus(takeover, setRoute);
   const [sessionsOpen, setSessionsOpen] = useViewState("sessions", false);
   const assistantIsOpen = useAssistantOpen();
-  useWindowSignals(pageName(takeover, route, catalog.workflows.find(flow => flow.id === rows.activeWorkflowId)?.label), priorityUnread(opening.inbox));
+  useWindowSignals(pageName(takeover, route, catalog.workflows.find(flow => flow.id === rows.activeWorkflowId)?.label));
   return { ...base, ...opening, revealed, recovery, takeover, closeTakeoverTo, sessionsOpen, setSessionsOpen, assistantIsOpen,
     pageCovered: takeover !== "none", activeLabel: workflow.labelOf(rows.activeWorkflowId), queueView: input.queueView,
     destinationProblem: destinationProblem(route, catalog), ready: !catalog.servesRuns || !dayView.loading };

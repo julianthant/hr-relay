@@ -81,7 +81,7 @@ export const LIST_READ = 'list';
 export function historyApi(store: HistoryStore) {
   const { conversations, listeners, profileId } = store;
   return {
-    profileId, notice: () => store.notice, blocked: () => store.blocked,
+    profileId, needsYou: () => store.needsYou, notice: () => store.notice, blocked: () => store.blocked,
     subscribe(this: void, listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
