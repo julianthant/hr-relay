@@ -27,10 +27,14 @@ export type OpenContext = Readonly<{
 
 function keepsOpenRerun({ form, options, source, refs: { live } }: OpenContext): boolean {
   const { openedFor: previous, restoredFor: restored } = live;
-  const reopened = previous !== undefined && previous.source === options.rerunSource && previous.text === options.rerunInputText && previous.service === form.launchService;
-  if (!reopened) return false;
+  if (!previous || previous.source !== options.rerunSource || previous.text !== options.rerunInputText || live.openedBy?.actorId !== options.actorId) return false;
+  if (source.kind === "rerun" && source.load.state === "failed" && source.load.expired) {
+    live.openedFor = { ...previous, service: form.launchService };
+    return true;
+  }
+  if (previous.service !== form.launchService) return false;
   if (live.sending || source.kind === "start" || source.load.state === "loading") return true;
-  if (source.load.state === "failed") return source.load.expired === true;
+  if (source.load.state === "failed") return false;
   return restored === undefined || sameDefinition(restored, workflowById(form.workflows, restored.workflowId));
 }
 

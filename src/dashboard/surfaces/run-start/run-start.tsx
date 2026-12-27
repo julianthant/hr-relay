@@ -59,8 +59,10 @@ function StageBar({ lifecycle, path }: { lifecycle: Lifecycle; path: DialogState
   </ol>;
 }
 
-function retrySourceOf({ view, sending, send }: Lifecycle): (() => void) | null {
-  return view.source.kind === "rerun" && view.source.load.state === "failed" && view.source.load.retryable && !sending ? () => send({ type: "retry-source" }) : null;
+function retrySourceOf({ view: { source }, sending, send, authority }: Lifecycle): (() => void) | null {
+  if (sending || source.kind !== "rerun" || source.load.state !== "failed" || !source.load.retryable) return null;
+  if (source.load.expired && authority().state !== "ok") return null;
+  return () => send({ type: "retry-source" });
 }
 
 function dialogDescription({ isRerun, workflow }: Lifecycle, rerun: RunStartDialogProps["rerun"]): string {
