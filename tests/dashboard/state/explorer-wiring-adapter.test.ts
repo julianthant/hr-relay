@@ -10,10 +10,11 @@ import { manualClock } from "../../../src/rules/time/clock.js";
 import { explorerQueryDeps, readFixtureExplorer } from "../../support/fixtures/explorer-seams.js";
 import { useExplorerWiring } from "../../../src/dashboard/state/explorer-wiring-adapter.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
-import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
+import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../src/dashboard/state/client-context.js";
 import { dropKeptResults } from "../../../src/dashboard/state/async-resource.js";
 import { FIXTURE_BOOTSTRAP } from "../../support/fixtures/dashboard/fixture-bootstrap.js";
 import { FixtureCommandBinding } from "../../support/helpers/dashboard/command-binding.js";
+import { commandBindingFixture } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 const wire = readFixtureExplorer(explorerQueryDeps(manualClock(new Date("2026-08-09T12:00:00.000Z")), FingerprintSchema.parse("d".repeat(64))));
@@ -40,8 +41,9 @@ it("reopening Explorer under the same descriptor hash displays the loaded workfl
   } });
   const container = document.createElement("div");
   const root = createRoot(container);
+  let version = served.version;
   function Probe() {
-    const { state } = useExplorerWiring(client, served.id, served.version);
+    const { state } = useExplorerWiring(client, served.id, version);
     return createElement("span", null, state.state);
   }
   const render = (open: boolean) => act(async () => root.render(createElement(DashboardClientProvider, { client,
@@ -58,6 +60,11 @@ it("reopening Explorer under the same descriptor hash displays the loaded workfl
     await act(async () => dropKeptResults(client));
     assert.equal(container.textContent, "ready");
     assert.equal(requests, 2, "reset revalidates the still-mounted definition");
+    await render(false);
+    version += 1;
+    await render(true);
+    assert.equal(requests, 3, "a cached version mismatch forces one fresh read");
+    assert.equal(container.textContent, "refused");
   } finally { await act(async () => root.unmount()); }
 });
 
@@ -286,5 +293,103 @@ it.each(["first", "second"])("keeps one Explorer refresh alive when the %s reade
     added.mockRestore();
     removed.mockRestore();
     visibility.mockRestore();
+  }
+});
+
+it.each(["client", "authority"])("keeps Retry and reset ownership across a shared Explorer %s switch", async change => {
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const pending = Promise.withResolvers<Response>();
+  const calls: string[] = [];
+  const signals: AbortSignal[] = [];
+  const response = () => Response.json({ ...wire, descriptorHash: FIXTURE_BOOTSTRAP.descriptorHash });
+  function makeClient(label: string) {
+    return createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
+      assert.equal(url, "http://fixture.test/api/v1/explorer");
+      assert.ok(init?.signal);
+      signals.push(init.signal);
+      calls.push(label);
+      return calls.length === 2 ? pending.promise : response();
+    } });
+  }
+  const a = makeClient("A");
+  const b = change === "client" ? makeClient("B") : a;
+  const next = b === a ? "A" : "B";
+  const { binding } = commandBindingFixture();
+  function bind(client: typeof a, descriptorHash: typeof FIXTURE_BOOTSTRAP.descriptorHash) {
+    const epoch = { client, bootstrap: { ...binding.authority.epoch.bootstrap, descriptorHash } };
+    const request = { ...binding.authority.dayState.request, client, epoch };
+    return { ...binding, authority: { ...binding.authority, epoch, dayState: { ...binding.authority.dayState, request } },
+      scope: { ...binding.scope, client, authority: epoch, dayRequest: request } };
+  }
+  const original = bind(a, FIXTURE_BOOTSTRAP.descriptorHash);
+  const changed = bind(b, FingerprintSchema.parse(FIXTURE_BOOTSTRAP.descriptorHash.startsWith("a") ? "b".repeat(64) : "a".repeat(64)));
+  const seen = new Map<string, ReturnType<typeof useExplorerWiring>>();
+  function Probe({ id, client }: { id: string; client: typeof a }) {
+    const read = useExplorerWiring(client, served.id, served.version);
+    seen.set(id, read);
+    return read.state.state;
+  }
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  function reader(id: string, current: typeof original) {
+    const client = current.authority.epoch.client;
+    return createElement(DashboardClientProvider, { key: id, client, children: createElement(DashboardCommandBindingProvider,
+      { binding: current, children: createElement(Probe, { id, client }) }) });
+  }
+  const show = (current?: typeof original, peer = true) => act(async () => root.render([
+    current && reader("moving", current), peer && reader("peer", original),
+  ]));
+  const reveal = async () => {
+    visibility.mockReturnValue("visible");
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  };
+  try {
+    await show(original);
+    assert.equal(container.textContent, "readyready");
+    const first = seen.get("moving")!;
+    assert.ok(first.resource === seen.get("peer")?.resource);
+    await show(changed);
+    await act(async () => { void first.retry(); });
+    assert.deepEqual(calls, ["A", next]);
+    assert.equal(signals[1].aborted, false);
+    await act(async () => pending.resolve(response()));
+    assert.equal(container.textContent, "refusedready");
+    assert.equal(seen.get("moving")?.workflows, undefined);
+    visibility.mockReturnValue("hidden");
+    await act(async () => dropKeptResults(b));
+    await act(async () => { void first.retry(); });
+    assert.deepEqual(calls, ["A", next]);
+    await show(original);
+    assert.ok(first.resource === seen.get("moving")?.resource);
+    await act(async () => dropKeptResults(a));
+    await act(async () => { void first.retry(); });
+    assert.deepEqual(calls, ["A", next]);
+    await reveal();
+    assert.deepEqual(calls, ["A", next, "A"]);
+    assert.equal(container.textContent, "readyready");
+    await show(changed);
+    assert.equal(container.textContent, "refusedready");
+    visibility.mockReturnValue("hidden");
+    await act(async () => dropKeptResults(a));
+    await show(undefined);
+    await reveal();
+    assert.deepEqual(calls, ["A", next, "A", next, "A"]);
+    assert.equal(container.textContent, "ready");
+    await act(async () => dropKeptResults(a));
+    assert.equal(calls.length, 6);
+    await show(original);
+    await show(changed);
+    visibility.mockReturnValue("hidden");
+    await act(async () => dropKeptResults(a));
+    await show(changed, false);
+    await reveal();
+    assert.deepEqual(calls.slice(6), b === a ? [next, next] : [next]);
+    assert.equal(container.textContent, "refused");
+    await show(undefined, false);
+    await reveal();
+    assert.equal(calls.length, b === a ? 8 : 7);
+  } finally {
+    visibility.mockRestore();
+    await act(async () => root.unmount());
   }
 });
