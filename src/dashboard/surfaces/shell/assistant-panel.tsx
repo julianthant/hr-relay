@@ -173,7 +173,8 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const editor = queueEdit.edit && <QueuedMessageEditor key={queueEdit.edit.item.messageId} edit={queueEdit.edit} disabled={busy}
     onEdit={queueEdit.change} onSend={queueEdit.submit} onCancel={queueEdit.end}>{card()}</QueuedMessageEditor>;
   const composer = () => <ComposerInput key={conversation.id} autoFocus={queueEdit.returned} onSend={onSend} onAttachFile={onAttachFile && model.attachFile}
-    model={{ loading, preference: modelPreference, accountNoticeShown: showsAccountNotice(served) }}
+    model={{ loading, preference: modelPreference, accountNoticeShown: showsAccountNotice(served),
+      choice: modelPreference === undefined || served.models === undefined ? undefined : { models: served.models, choose: served.chooseModel } }}
     draft={{ port, initialText, initialApproval: queueEdit.boxApproval, onEdit: value => served.onAction({ type: 'edit', value }) }}
     disabled={turn.state === 'unknown' || !served.canCompose} submission={{ onStop: stopReply(served, model), sending: busy, sendDisabled: turn.state === 'waiting',
       unsentFile: model.unsentFile }}>{card}</ComposerInput>;
