@@ -113,6 +113,11 @@ async function openShell(mode: string, holdSelection = false) {
     await edit(text);
     await press(/^Send message$/u);
   }
+  async function startPrompt() {
+    await mount('initial');
+    await send(prompt);
+    await received.promise;
+  }
   async function close() {
     response.resolve();
     readback.resolve();
@@ -128,7 +133,7 @@ async function openShell(mode: string, holdSelection = false) {
     snapshot.mockReturnValue({ ...connected, email: replace ? 'another@example.test' : connected.email });
     return mount('initial');
   };
-  return { relay, mount, close, send, edit, press, header, waitTitle, waitAnswer, settle, read, write, refresh,
+  return { relay, mount, close, send, startPrompt, edit, press, header, waitTitle, waitAnswer, settle, read, write, refresh,
     saved, response, reading, readback, panel, host, requests, renames, received: received.promise, list: client.assistantHistory };
 }
 it.each(['direct', 'lost', 'queue', 'stale', 'refresh', 'replacement'])('names only the first answered request after setup with %s', async mode => {
@@ -179,9 +184,7 @@ it.each(['header', 'history'])('preserves an identical manual title from the %s 
   const screen = await openShell('manual');
   const { relay, requests, renames } = screen;
   try {
-    await screen.mount('initial');
-    await screen.send(prompt);
-    await screen.received;
+    await screen.startPrompt();
     const [{ conversationId }] = requests;
     if (source === 'history') {
       await screen.press(/^History$/u);
@@ -209,19 +212,18 @@ it.each(['header', 'history'])('preserves an identical manual title from the %s 
     assert.equal(requests.length, 2);
   } finally { await screen.close(); }
 });
-it.each(['eligible', 'manual', 'read failure'])('waits for current History row selection and readback when %s', async mode => {
+it.each(['eligible', 'back', 'manual', 'read failure'])('waits for current History row selection and readback when %s', async mode => {
   const screen = await openShell(mode, true);
   const { host, relay, renames, saved, response, reading, readback } = screen;
   try {
-    await screen.mount('initial');
-    await screen.send(prompt);
-    await screen.received;
+    await screen.startPrompt();
     await screen.press(/^History$/u);
     await screen.settle();
     await screen.waitAnswer();
     const [{ conversationId }] = screen.requests;
     const row = host.querySelector<HTMLButtonElement>('.hub-chat-open[aria-current="true"]');
     assert.ok(row);
+    assert.deepEqual(renames, []);
     await act(async () => row.click());
     await saved.promise;
     assert.deepEqual(renames, []);
@@ -229,31 +231,31 @@ it.each(['eligible', 'manual', 'read failure'])('waits for current History row s
     assert.equal((await screen.read(conversationId)).revision, 4);
     if (mode === 'manual') assert.deepEqual(await screen.write({ operation: 'rename', conversationId, expectedRevision: 4, title: 'New chat' }),
       { state: 'saved', conversationId, revision: 5 });
+    if (mode === 'back') await relay.press(() => host.querySelector('.hub-slot-header'), /^History$/u);
     response.resolve();
     await reading.promise;
     assert.deepEqual(renames, []);
-    assert.ok(row.isConnected);
+    assert.equal(row.isConnected, mode !== 'back');
     readback.resolve();
+    const eligible = mode === 'eligible' || mode === 'back';
     if (mode === 'read failure') {
       await relay.waitFor(() => host.querySelector('.hub-history')?.textContent?.includes('Selection read failed') || undefined, 'selection failure');
       assert.ok(row.isConnected);
     } else {
       await relay.waitFor(() => !row.isConnected || undefined, 'selected chat');
-      await screen.waitTitle(mode === 'eligible' ? title : 'New chat');
+      await screen.waitTitle(eligible ? title : 'New chat');
     }
-    assert.deepEqual(renames, mode === 'eligible' ? [{ operation: 'rename', conversationId, expectedRevision: 4, title }] : []);
+    assert.deepEqual(renames, eligible ? [{ operation: 'rename', conversationId, expectedRevision: 4, title }] : []);
     const stored = await screen.read(conversationId);
     assert.equal(stored.revision, mode === 'read failure' ? 4 : 5);
-    assert.equal(stored.title, mode === 'eligible' ? title : 'New chat');
+    assert.equal(stored.title, eligible ? title : 'New chat');
   } finally { await screen.close(); }
 });
 it('keeps a delayed answer with its original chat through a switch and reselect', async () => {
   const screen = await openShell('switch');
   const { relay, requests, renames } = screen;
   try {
-    await screen.mount('initial');
-    await screen.send(prompt);
-    await screen.received;
+    await screen.startPrompt();
     const [{ conversationId }] = requests;
     await screen.press(/^History$/u);
     await relay.press(() => screen.host.querySelector('.hub-slot-header'), /^New chat$/u);
@@ -294,9 +296,7 @@ it('leaves a failed reply unnamed even after another turn answers', async () => 
 it('discards a hidden candidate when another window saves the same title before readback', async () => {
   const screen = await openShell('lost');
   try {
-    await screen.mount('initial');
-    await screen.send(prompt);
-    await screen.received;
+    await screen.startPrompt();
     const [{ conversationId }] = screen.requests;
     await screen.press(/^History$/u);
     const changed = await screen.write({ operation: 'rename', conversationId, expectedRevision: 3, title: 'New chat' });
