@@ -108,11 +108,17 @@ const servedRows = (commands: DashboardCommandBinding | undefined) => commands?.
 function useSessionOwner(authority: unknown, access: AccountAccess, shellMounted: boolean, commands?: DashboardCommandBinding) {
   const { accountPort, readOnlyReason } = access;
   const { actorId, client: commandClient, authority: commandAuthority, readOnlyReason: commandReadOnly } = commands?.scope ?? {};
-  const plan = access.account.state === 'connected' && !access.usingApiKey ? access.account.planUsage : undefined;
   const identity = access.usingApiKey ? access.apiKeyAvailable : access.account.state === 'connected' ? access.account.email : access.account.state;
   return useMemo(() => ({
-    authority, accountPort, identity, plan, readOnlyReason, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, executor: commands?.executor, feedback: commands?.feedback,
-  }), [authority, accountPort, identity, plan, readOnlyReason, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, commands?.executor, commands?.feedback]);
+    authority, accountPort, identity, readOnlyReason, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, executor: commands?.executor, feedback: commands?.feedback,
+  }), [authority, accountPort, identity, readOnlyReason, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, commands?.executor, commands?.feedback]);
+}
+
+function currentAccount({ accountPort, accountBinding }: AccountAccess) {
+  const access = accountPort.getAssistantAccess?.();
+  if (access?.mode === 'api-key') return access === accountBinding && access.apiKeyAvailable;
+  const account = accountPort.getSnapshot();
+  return account === accountBinding && (account.state !== 'connected' || account.planUsage === 'enabled');
 }
 
 export function useAssistantController(client: AssistantQueries, authority: unknown, options: AssistantControllerOptions = {}) {
@@ -129,7 +135,9 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   const { controller, controllers, servedClient } = useChatController(client, history, chatId);
   const { owns, selected } = useControllerBinding(controller, controllers, binding, session);
   const ownsSession = () => writable && owns(chatId) && (history === undefined || history.has(chatId));
-  const canDispatch = () => ownsSession() && selected() && !access.readChecking();
+  const account = accountPresentation(access);
+  const canDispatch = () => ownsSession() && selected() && commands?.scope.readOnlyReason === undefined && !access.readChecking()
+    && (accountPort.mode !== 'live' || account.accountAvailable) && currentAccount(access);
   useControllerLifecycle(controller, controllers, writable);
   useListReads(liveHistory, toast, opensChat(options), servedRows(commands));
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
@@ -137,7 +145,6 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   useChatReads(controller, chatId, { history: liveHistory, reads: writable && client.assistantConversation !== undefined && readsChat(state, servedQueue, liveHistory),
     open: opensChat(options), rows: servedRows(commands) });
   const queue: Omit<ReturnType<typeof createTurnQueue>, 'refreshQueue' | 'followQueue'> | undefined = servedQueue ? controller : undefined;
-  const account = accountPresentation(access);
   const models = useModelCatalog(servedClient, readModels, account.accountAvailable, access);
   return {
     state, currentOrigin, canCompose: account.accountAvailable, models, authorityKey, ...controllerActions(controller, access, canDispatch),
