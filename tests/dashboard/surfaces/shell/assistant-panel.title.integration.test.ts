@@ -42,7 +42,7 @@ async function openShell(mode: string) {
       return write(operation, signal);
     },
     async assistantConversation(id, signal) {
-      if (mode === 'lost' && requests.length) await release.promise;
+      if ((mode === 'lost' || mode === 'refresh') && requests.length) await release.promise;
       return read(id, signal);
     },
     async assistantRespond(request) {
@@ -57,7 +57,8 @@ async function openShell(mode: string) {
       assert.ok(operation.operation === 'enqueue');
       requests.push(operation.request);
       const result = await change(operation, signal);
-      received.resolve();
+      if (result.state === 'refused') received.reject(Error(result.code));
+      else received.resolve();
       await release.promise;
       return result;
     },
@@ -125,6 +126,7 @@ it.each(['direct', 'lost', 'queue', 'stale', 'refresh', 'replacement'])('names o
     await screen.received;
     const [{ conversationId, messageId }] = requests;
     await screen.edit('Keep my next draft');
+    if (mode === 'queue') await screen.press(/^History$/u);
     if (mode === 'replacement' || mode === 'refresh') await screen.refresh(mode === 'replacement');
     assert.deepEqual(renames, []);
     await screen.settle();
@@ -134,6 +136,10 @@ it.each(['direct', 'lost', 'queue', 'stale', 'refresh', 'replacement'])('names o
       assert.deepEqual(renames, []);
     } else {
       await screen.waitAnswer();
+      if (mode === 'queue') {
+        assert.deepEqual(renames, []);
+        await relay.press(() => screen.host.querySelector('.hub-slot-header'), /^History$/u);
+      }
       const expected = mode === 'stale' ? 'Other window' : title;
       await screen.waitTitle(expected);
       assert.equal(panel()?.querySelector('textarea')?.value, 'Keep my next draft');
@@ -219,6 +225,7 @@ it('leaves a failed reply unnamed even after another turn answers', async () => 
     await screen.received;
     await screen.settle();
     const [{ conversationId, messageId }] = screen.requests;
+    await screen.relay.waitFor(() => screen.panel()?.querySelector('[role=alert]'), 'the refusal');
     const failed = await screen.read(conversationId);
     assert.deepEqual(failed.messages.map(row => [row.id, row.delivery]), [[messageId, 'refused']]);
     await screen.send(prompt);
