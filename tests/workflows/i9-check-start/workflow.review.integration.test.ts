@@ -94,6 +94,13 @@ function card(id: string) {
   return document.querySelector<HTMLElement>(`[data-demo-row-id="${id}"]`);
 }
 
+function cancelRunDialog() {
+  return [...document.querySelectorAll('[role="dialog"]')].find(dialog => {
+    const titleId = dialog.getAttribute("aria-labelledby");
+    return titleId !== null && document.getElementById(titleId)?.textContent === "Cancel this run?";
+  }) ?? null;
+}
+
 async function pages(relay: Relay, batch: Awaited<ReturnType<typeof review>>, labels: string[]) {
   await expand(relay, batch.id);
   const root = () => card(batch.id);
@@ -201,7 +208,7 @@ it.each(["retry", "cancel"] as const)("keeps the approved people on screen throu
     await relay.ends(id, "done");
   } else {
     await relay.press(() => card(id)?.querySelector("[data-queue-row-actions]") ?? null, /^Cancel run$/u);
-    await relay.press(() => document.querySelector('[role="alertdialog"], [role="dialog"]'), /^Cancel the run$/u);
+    await relay.press(cancelRunDialog, /^Cancel the run$/u);
     await relay.ends(id, "cancelled");
   }
   const request = CommandRequestSchema.parse(relay.stored.decision(action === "retry" ? failed.id : id));
