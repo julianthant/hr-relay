@@ -73,7 +73,10 @@ it("revokes Quit approval and cancels pending save reads across workspace replac
     assert.equal(current.signal?.aborted, true);
     await relay.press(() => document.querySelector('[role="dialog"]'), /^Keep working$/);
     assert.equal(retry.signal?.aborted, true);
-    await act(async () => { current.release(); retry.release(); });
+    await act(async () => {
+      current.release();
+      retry.release();
+    });
     assert.equal(document.querySelector('[role="dialog"]') === null, true);
     await approve();
     assert.equal(commands, 0);

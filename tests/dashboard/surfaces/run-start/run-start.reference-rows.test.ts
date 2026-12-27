@@ -13,14 +13,12 @@ import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-st
 
 const h = createRunStartDialogHarness();
 afterEach(async () => { await h.cleanup(); });
-
 const CHECK = { id: "reference-check", keyFieldId: "eid" } as const;
 const lookup: RunStartWorkflow = { ...h.WORKFLOWS[0], workbookCheck: CHECK };
 const onboarding = DESCRIPTORS.find(flow => flow.id === "onboarding"); assert.ok(onboarding?.surfaces.inputRun);
 const onboardingFlow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: onboarding.id, label: onboarding.label, version: onboarding.version,
   requiredWorkbookFields: [...onboarding.requiredWorkbookFields], workbookReference: onboarding.workbookReference, workbookCheck: CHECK,
   steps: projectStartSteps(onboarding), inputRun: { state: "present", surface: onboarding.surfaces.inputRun } };
-
 const libraryEntry = (libraryId: string, name: string, worksheets: readonly string[], pinned = false) => WorkbookLibraryEntrySchema.parse({ libraryId, name, version: 2, updatedAt: "2026-11-01T00:00:00Z", rowCount: 1,
   worksheets: worksheets.map(id => ({ id, name: id })), metadata: { typeId: "any", sharePoint: null },
   type: { id: "any", name: "Any", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: libraryId },
@@ -120,7 +118,6 @@ it("picks several worksheets of one spreadsheet as separate references", async (
   await dialog.type(h.TYPED); await dialog.press("Next"); await dialog.press("Start run");
   assert.deepEqual(planned?.workbookReferences?.map(reference => [reference.libraryId, reference.sheetId]), [["roster", "First"], ["roster", "Second"]]);
 });
-
 const crm = DESCRIPTORS.find(flow => flow.id === "crm-doc-download"); assert.ok(crm?.surfaces.inputRun);
 const crmFlow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: crm.id, label: crm.label, version: crm.version,
   requiredWorkbookFields: [...crm.requiredWorkbookFields], workbookReference: crm.workbookReference,
@@ -130,7 +127,6 @@ async function toggle(name: string) {
   const item = worksheetItems("menuitemcheckbox").find(node => node.textContent === name); assert.ok(item, `no worksheet ${name}`);
   await act(async () => { item.click(); }); await h.settle();
 }
-
 it("lets CRM Doc Download choose several reference worksheets, keeps at least one and sends each", async () => {
   let planned: StartPlanRequest | undefined;
   const fields = [...crm.requiredWorkbookFields];
@@ -147,7 +143,6 @@ it("lets CRM Doc Download choose several reference worksheets, keeps at least on
   await dialog.type("hire@example.test"); await dialog.press("Next"); await dialog.press("Start run");
   assert.deepEqual(planned?.workbookReferences?.map(reference => [reference.entry, reference.libraryId, reference.sheetId]), [[1, "roster", "First"], [1, "roster", "Second"]]);
 });
-
 function crmPlan(book: typeof roster, sheetId: string, sequence: number) {
   const plan = h.planResponse(`5a000000-0000-4000-8000-00000000000${sequence}`);
   const reference = { libraryId: book.libraryId, version: book.version, worksheets: [{ sheetId, name: sheetId }], type: book.type };
@@ -161,7 +156,6 @@ async function checkedRoster(selected: string) {
     ["Second", "First"].map(name => [name, String(name === selected)]));
   await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
 }
-
 it("commits the newest compatible reference on pick and workflow return, then sends the replacement workbook", async () => {
   const fields = [...crm.requiredWorkbookFields];
   assert.ok(crm.workbookReference);
@@ -183,8 +177,14 @@ it("commits the newest compatible reference on pick and workflow return, then se
     ...current,
     workbookCatalog: () => pending === undefined ? current.workbookCatalog() : pending.then(stale.workbookCatalog),
     workbookCompatibility: () => pending === undefined ? current.workbookCompatibility() : pending.then(stale.workbookCompatibility),
-    submitStartPlan: async input => { planned.push(StartPlanRequestSchema.parse(input)); return plans[planned.length - 1]; },
-    executeCommand: async input => { commands.push(StartCommandRequestSchema.parse(input)); return h.CONFLICT; },
+    submitStartPlan: async input => {
+      planned.push(StartPlanRequestSchema.parse(input));
+      return plans[planned.length - 1];
+    },
+    executeCommand: async input => {
+      commands.push(StartCommandRequestSchema.parse(input));
+      return h.CONFLICT;
+    },
   });
   let adapter: ReturnType<typeof useWorkbookSession>;
   function Session() {
@@ -200,7 +200,10 @@ it("commits the newest compatible reference on pick and workflow return, then se
       pending = undefined;
     });
     await act(async () => { assert.equal((await adapter.refreshCatalog())?.state, "ready"); });
-    return async () => act(async () => { delayed.resolve(); assert.equal(await older, undefined); });
+    return async () => act(async () => {
+      delayed.resolve();
+      assert.equal(await older, undefined);
+    });
   }
   const dialog = await h.openDialog(client, { workflows: [crmFlow, lookup], panelWorkflowId: crm.id }, undefined,
     child => createElement(Profiler, { id: "references", onRender: record }, createElement(Session), child));
@@ -330,12 +333,10 @@ it("merges the required roster and the optional check picks into one References 
   assert.equal(text().includes("Reference spreadsheets"), false);
   assert.equal([...lists[0].querySelectorAll("button")].filter(button => button.textContent?.trim() === "Add spreadsheet").length, 1);
 });
-
 const rosterLookupReference = { id: "roster-type", keyFieldId: "eid", mode: "keys", writableFields: [] } as const;
 const rosterLookup: RunStartWorkflow = { ...h.WORKFLOWS[0], requiredWorkbookFields: ["eid"], workbookReference: rosterLookupReference, workbookCheck: CHECK };
 const rosterLookupReads = () => reads([roster, tracker], [source("roster", { First: ["eid"] }), source("tracker", { Sheet1: ["eid"] })],
   [{ id: rosterLookup.workflowId, label: rosterLookup.label, requiredWorkbookFields: ["eid"], workbookReference: rosterLookupReference }]);
-
 it("sends the lookup roster and the extra check picks the two old fields sent, from the one References field", async () => {
   let planned: StartPlanRequest | undefined;
   const dialog = await h.openDialog(h.stubClient({ ...rosterLookupReads(), submitStartPlan: async input => { planned = StartPlanRequestSchema.parse(input); return h.planResponse("5a000000-0000-4000-8000-000000000001"); } }),

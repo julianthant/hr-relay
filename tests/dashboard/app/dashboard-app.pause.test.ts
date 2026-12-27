@@ -173,7 +173,10 @@ it.each([
   const observe = resources.observeAsyncResource;
   const published = vi.fn();
   const spy = vi.spyOn(resources, "observeAsyncResource").mockImplementationOnce((load, settle) =>
-    observe(load, result => { published(result); settle(result); }));
+    observe(load, result => {
+      published(result);
+      settle(result);
+    }));
   let closed = false;
   try {
     await requestQuit();

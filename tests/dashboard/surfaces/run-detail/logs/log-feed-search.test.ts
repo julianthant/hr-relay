@@ -57,7 +57,10 @@ it.each(["covered", "hidden"])("stops queued and active note searches while %s a
     const searchNotes = vi.fn<SearchLogNotes>().mockReturnValueOnce(old.promise)
       .mockResolvedValue({ runId: RunIdSchema.parse(RUN), indexedNoteIds: ["a", "b"], matchedNoteIds: ["a", "b"] });
     let tools: LogTools | undefined;
-    const navigation = (_jump: unknown, next: LogTools) => { tools = next; return null; };
+    const navigation = (_jump: unknown, next: LogTools) => {
+      tools = next;
+      return null;
+    };
     const feed = (covered: boolean, entries: LogEntry[]) => createElement(TooltipProvider, null, createElement(LogFeed, {
       steps: [{ id: "step", time, title: "Look up", entries }], navigation, searchNotes, area: { covered },
     }));
@@ -105,7 +108,10 @@ it.each(["success", "failure"])("keeps settled note search %s and its position a
     });
     if (outcome === "failure") searchNotes.mockRejectedValueOnce(new Error("Unavailable"));
     let tools: LogTools | undefined;
-    const navigation = (_jump: unknown, next: LogTools) => { tools = next; return null; };
+    const navigation = (_jump: unknown, next: LogTools) => {
+      tools = next;
+      return null;
+    };
     const feed = (covered: boolean, ids = ["a", "b", "c"]) => createElement(TooltipProvider, null, createElement(LogFeed, {
       steps: [{ id: "step", time, title: "Look up", entries: ids.map(note) }], navigation, searchNotes, area: { covered },
     }));
