@@ -8,6 +8,7 @@ import { OcrPageReadingSchema } from "../../../../src/models/workflows/ocr/page-
 import { ReadOcrResult } from "../../../../src/models/workflows/ocr/read-result.js";
 import { OcrApprovalReferenceSchema } from "../../../../src/models/workflows/ocr/result.js";
 import { hydrateOcrReviewSeed } from "../../../../src/models/workflows/ocr/review-seed.js";
+import { workflowDelegatedDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { compileWorkflow, composeWorkflowModule, defineWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { ocrPageWorkflow } from "../../../../src/workflows/ocr-page/workflow.js";
 import { buildOcr } from "../../../../src/workflows/ocr/steps/source-pages/step.js";
@@ -60,7 +61,10 @@ it("publishes the reading and parent review when the manual checkpoint node is r
       };
     },
   })), ocrPageModule.stores);
-  const f = await world.fixture({ ocrPage });
+  const ocr = composeWorkflowModule(compileWorkflow({ ...ocrWorkflow }), ocrModule.stores);
+  const f = await world.fixture({ ocr, ocrPage });
+  assert.equal(workflowDelegatedDescriptor(f.root.descriptor, "ocr-page"), ocrPage.descriptor);
+  assert.equal(workflowDelegatedDescriptor(ocrModule.descriptor, "ocr-page"), ocrPageModule.descriptor);
   const authority = f.database.authority;
   const child = authority.runs.listChildren(f.run.envelope.runId)[0];
   assert.ok(child);
