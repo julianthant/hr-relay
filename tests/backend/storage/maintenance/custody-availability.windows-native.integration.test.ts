@@ -7,6 +7,7 @@ import { join, relative } from "node:path";
 import { beforeAll, describe, it, vi } from "vitest";
 import { initializeDashboard } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import * as windowsPaths from "../../../../src/backend/storage/windows-private-path.js";
+import { backupRefusalMessage } from "../../../../src/backend/storage/maintenance/windows-backup-custody.js";
 import { readPendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
@@ -271,7 +272,9 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     assert.equal(length === 0, scenario === "checkpoint");
     if (scenario === "torn frame") nativeFs.truncateSync(wal, length - 1);
     const before = databaseFiles(f.stateRoot);
-    assert.deepEqual(await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock), new Set([profiles.profileId]));
+    const settled = await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock)
+      .catch((error: unknown) => assert.fail(`Windows WAL shutdown failed. ${backupRefusalMessage(error)}`));
+    assert.deepEqual(settled, new Set([profiles.profileId]));
     const directory = join(f.stateRoot, "backups", "authority");
     const file = readdirSync(directory).find(name => name.endsWith(log ? ".sqlite.timeline.db" : ".shutdown.sqlite"));
     assert.ok(file);
@@ -279,26 +282,37 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     assert.equal(recovered.prepare(query).get()?.value, expected);
     assert.deepEqual(databaseFiles(f.stateRoot), before);
   });
-  let priorBackup: Map<string, Buffer>;
-  beforeAll(async () => {
+  async function captureBackup(at: typeof clock) {
     await using f = await openProfile();
     f.admission.release();
     f.machine.release();
-    assert.deepEqual(await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock), new Set([profiles.profileId]));
+    assert.deepEqual(await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, at), new Set([profiles.profileId]));
     const directory = join(f.stateRoot, "backups", "authority");
     const names = readdirSync(directory);
     const file = names.find(name => name.endsWith(".shutdown.sqlite"));
     assert.ok(file);
     assert.deepEqual(names.sort(), [file, file + ".manifest.json", file + ".timeline.db", file + ".dashboard.db"].sort());
-    priorBackup = new Map(names.map(name => [name, readFileSync(join(directory, name))]));
-  });
+    return new Map(names.map(name => [name, readFileSync(join(directory, name))] as const));
+  }
+  function installBackup(f: WindowsProfileCopy, backup: ReadonlyMap<string, Buffer>) {
+    const directory = join(f.stateRoot, "backups", "authority");
+    createPrivateDirectory(directory, { recursive: true, mode: 0o700 });
+    for (const [name, bytes] of backup) {
+      const path = join(directory, name);
+      writePrivateStage(path, bytes);
+      assert.equal(lstatSync(path).nlink, 1);
+      assert.ok(readFileSync(path).equals(bytes), "prior backup copy changed");
+    }
+    assert.equal(readdirSync(directory).length, 4);
+    return directory;
+  }
+  let priorBackup: ReadonlyMap<string, Buffer>;
+  beforeAll(async () => { priorBackup = await captureBackup(clock); });
   it.each(["commit", "new WAL", "WAL at manifest move"])("discards the Windows attempt after a late %s", async scenario => {
     await using f = await openProfile();
     f.admission.release();
     f.machine.release();
-    const directory = join(f.stateRoot, "backups", "authority");
-    createPrivateDirectory(directory, { recursive: true, mode: 0o700 });
-    for (const [name, bytes] of priorBackup) writePrivateStage(join(directory, name), bytes);
+    const directory = installBackup(f, priorBackup);
     const previous = workspaceSnapshot(directory);
     assert.equal(Object.keys(previous).filter(name => name.endsWith(".manifest.json")).length, 1);
     assert.equal(existsSync(join(f.stateRoot, "dashboard.db-wal")), false);
@@ -335,9 +349,25 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     assert.deepEqual(databaseFiles(f.stateRoot), after);
     assert.deepEqual(workspaceSnapshot(directory), previous);
   });
-  it.each(["move", "torn", "missing", "linked", "linked move"] as const)("recovers a Windows backup after %s", async scenario => {
-    await using f = await openProfile();
-    await checkInterruptedBackup(f, profiles.profileId, scenario);
+  describe("with a verified prior shutdown", () => {
+    const createdAt = "2000-01-01T00:00:00.000Z";
+    let recoveryBackup: ReadonlyMap<string, Buffer>;
+    beforeAll(async () => {
+      recoveryBackup = await captureBackup(manualClock(new Date(createdAt)));
+      await using f = await openProfile();
+      const directory = installBackup(f, recoveryBackup);
+      const name = readdirSync(directory).find(entry => entry.endsWith(".manifest.json"));
+      assert.ok(name);
+      const verified = await verifyBackupManifestAtPath(f.admission, join(directory, name));
+      assert.equal(verified.manifest.createdAt, createdAt);
+      assert.equal(verified.manifest.verification.observedAt, createdAt);
+      assert.equal(verifiedBackupFiles(verified).length, 3);
+    });
+    it.each(["move", "torn", "missing", "linked", "linked move"] as const)("recovers a Windows backup after %s", async scenario => {
+      await using f = await openProfile();
+      installBackup(f, recoveryBackup);
+      await checkInterruptedBackup(f, profiles.profileId, scenario);
+    });
   });
   it.each(["close", "retention", "retry", "identity"] as const)("reports a Windows backup failure during %s", async scenario => {
     await using f = await openProfile();

@@ -186,7 +186,6 @@ async function freshStartupWarnings(workspace: string) {
 export async function checkInterruptedBackup(f: Profile, id: string, scenario: "move" | "torn" | "missing" | "linked" | "linked move") {
   f.admission.release();
   f.machine.release();
-  await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, manualClock(new Date("2000-01-01T00:00:00Z")));
   await f.closeController();
   const directory = join(f.stateRoot, "backups", "authority");
   const manifests = () => readdirSync(directory).filter(name => name.endsWith(".manifest.json"));
