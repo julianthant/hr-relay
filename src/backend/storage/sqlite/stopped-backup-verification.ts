@@ -19,12 +19,17 @@ export type VerifiedBackup = Readonly<{
   manifest: StoppedAuthorityBackupManifest;
 }>;
 
-function verifyDescriptor(backupPath: string, manifest: StoppedAuthorityBackupManifest, snapshot: ReturnType<typeof createReadonlyAuthoritySnapshot>) {
+function checkedBackupStatus(backupPath: string, manifest: StoppedAuthorityBackupManifest) {
   const before = fileStatus(backupPath);
   if (!before.isFile() || before.isSymbolicLink() || privateFileNumber(before.nlink) !== 1
     || privatePathRejects(backupPath, before, "private") || privateFileNumber(before.size) !== manifest.byteSize) {
     throw new Error("profile-maintenance-backup-identity-invalid");
   }
+  return before;
+}
+
+function verifyDescriptor(backupPath: string, manifest: StoppedAuthorityBackupManifest, snapshot: ReturnType<typeof createReadonlyAuthoritySnapshot>) {
+  const before = checkedBackupStatus(backupPath, manifest);
   const descriptor = openSync(backupPath, constants.O_RDONLY | constants.O_NOFOLLOW), hash = createHash("sha256");
   let descriptorIdentity = before;
   let descriptorFailure: { error: unknown } | undefined;
