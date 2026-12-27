@@ -79,7 +79,7 @@ function useHistoryResource(client: AssistantQueries, enabled: boolean, authorit
       void loadHistory(scope.client, abort.signal, { reason: scope.readOnlyReason, changes: () => served.current?.assistantChanges() }).then(
         ({ store, preference }) => {
           if (abort.signal.aborted) return;
-          setAttention?.(store);
+          setAttention?.({ subscribe: store.subscribe, needsYou: store.needsYou });
           setResource({ scope, state: 'ready', attempt, store, preference });
         },
         () => { if (!abort.signal.aborted) setResource({ scope, state: 'failed', error: ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE }); });
