@@ -36,6 +36,7 @@ export interface SpreadsheetLibrary {
   listed: boolean;
   pendingList?: Promise<void>;
   opening: number;
+  panelOpen?: { owner: object; controller: AbortController };
   catalogRequest: number;
   pendingCatalog?: Promise<CatalogRefresh | undefined>;
   catalogRead?: Promise<CatalogRead>;
@@ -134,6 +135,8 @@ export function resetLibraryReads(library: SpreadsheetLibrary, authority: object
   library.listed = false;
   library.listing++;
   library.opening++;
+  library.panelOpen?.controller.abort();
+  library.panelOpen = undefined;
   library.pendingList = undefined;
   library.catalogRequest++;
   library.pendingCatalog = undefined;

@@ -1,9 +1,8 @@
-import type { ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 import { PROFILE_UNREPORTED_REFUSALS, PublicProfileStateSchema } from "../../models/profiles/public-profile.js";
 import { debugFailureOutcomes, diagnosticRequestRoute } from "../../models/events/debug-report.js";
 import { DashboardClientError, WIRE_ERROR_BODY, httpError, networkError, dashboardRequestCancelled, markDashboardErrorReported, markDashboardRequestCancelled } from "./errors.js";
-import { BOUNDED_READ_ATTEMPTS, BOUNDED_READ_RETRY_MS, CHATGPT_ACCOUNT_READ_DEADLINE_MS, CHATGPT_COMPLETION_READ_DEADLINE_MS, SETTINGS_READ_DEADLINE_MS, readDeadlineExpired, readWithDeadline } from "./read-deadline.js";
-import type { BinaryResponse, DashboardTransportInput, FetchLike, JsonResponse } from "./transport.js";
+import { BOUNDED_READ_RETRY_MS, boundedRead, type BoundedRead, readDeadlineExpired, readWithDeadline } from "./read-deadline.js";
+import type { BinaryResponse, DashboardTransportInput, FetchLike, JsonReadOptions, JsonResponse } from "./transport.js";
 
 export interface TransportContext {
   readonly input: DashboardTransportInput;
@@ -12,7 +11,6 @@ export interface TransportContext {
   readonly fetchImpl: FetchLike;
 }
 
-type BoundedRead = Readonly<{ code: ErrorCatalogCode; deadline: number; attempts: number }>;
 type FailureReport = Readonly<{ path: string; body: unknown; status?: number; method?: string | undefined; reason?: string }>;
 
 const XLSX_ACCEPT = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -73,30 +71,19 @@ async function sendUnbounded(context: TransportContext, path: string, init?: Req
   return Object.freeze({ headers: response.headers, status: response.status, ok: response.ok, body });
 }
 
-function readCode(route: string, account: boolean, retry: boolean): ErrorCatalogCode | undefined {
-  if (account) return "CHATGPT_AUTH_UNAVAILABLE";
-  if (route === "/api/v1/preflight") return "PREFLIGHT_READ_UNAVAILABLE";
-  if (route === "/api/v1/settings/editable") return "SETTINGS_INITIAL_READ_UNAVAILABLE";
-  return route.startsWith("/api/v1/workbooks") || route === "/api/v1/explorer" || route.startsWith("/api/v1/reports/activity") || retry
-    ? "DASHBOARD_READ_FAILED" : undefined;
-}
-
-function readDeadline(accountStatus: boolean, accountCompletion: boolean): number {
-  if (accountCompletion) return CHATGPT_COMPLETION_READ_DEADLINE_MS;
-  return accountStatus ? CHATGPT_ACCOUNT_READ_DEADLINE_MS : SETTINGS_READ_DEADLINE_MS;
-}
-
-const canReadBounded = (method: string, allowPost: boolean): boolean => method === "GET" || allowPost && method === "POST";
-
-function boundedRead(path: string, init: RequestInit | undefined, retry: boolean): BoundedRead | undefined {
-  if (!canReadBounded(init?.method?.toUpperCase() ?? "GET", retry || path === "/api/v1/reports/activity/population/selected")) return undefined;
-  const route = path.split("?")[0] ?? "";
-  const accountStatus = route === "/api/v1/settings/chatgpt-account";
-  const accountCompletion = /^\/api\/v1\/settings\/chatgpt-account\/sign-in\/[^/]+$/u.test(route);
-  const code = readCode(route, accountStatus || accountCompletion, retry);
-  if (code === undefined || accountCompletion && init?.signal !== undefined) return undefined;
-  const retried = retry || route === "/api/v1/preflight" || route.startsWith("/api/v1/workbooks");
-  return { code, deadline: readDeadline(accountStatus, accountCompletion), attempts: retried ? BOUNDED_READ_ATTEMPTS : 1 };
+function waitForRead(signal: AbortSignal | undefined, delay: boolean): Promise<void> {
+  return new Promise(resolve => {
+    if (signal?.aborted) return resolve();
+    const finish = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      else document.removeEventListener("visibilitychange", finish);
+      signal?.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = delay ? setTimeout(finish, BOUNDED_READ_RETRY_MS) : undefined;
+    if (!delay) document.addEventListener("visibilitychange", finish);
+    signal?.addEventListener("abort", finish, { once: true });
+  });
 }
 
 const finalResponse = (response: JsonResponse, last: boolean): boolean =>
@@ -106,23 +93,34 @@ function finalFailure(error: unknown, last: boolean): boolean {
   return last || !(error instanceof DashboardClientError && error.kind === "network");
 }
 
+function panelHidden(signal?: AbortSignal) {
+  return signal && !signal.aborted && document.visibilityState === "hidden";
+}
+
+function cancelledRead(error: unknown, attempt?: AbortSignal) {
+  return attempt?.aborted !== false && !readDeadlineExpired(error);
+}
+
 async function readBounded(context: TransportContext, path: string, init: RequestInit | undefined, read: BoundedRead): Promise<JsonResponse> {
+  const callerSignal = init?.signal ?? undefined;
+  const panel = read.visibleOnly ? callerSignal : undefined;
   for (let attempt = 1; ; attempt += 1) {
+    while (panelHidden(panel)) await waitForRead(panel, false);
     let attemptSignal: AbortSignal | undefined;
     try {
       const response = await readWithDeadline(signal => {
         attemptSignal = signal;
         return sendUnbounded(context, path, { ...init, signal });
-      }, read.code, read.deadline, init?.signal ?? undefined);
+      }, read.code, read.deadline, callerSignal);
       if (finalResponse(response, attempt === read.attempts)) return response;
     } catch (error) {
-      const callerSignal = init?.signal;
-      if (callerSignal?.aborted && attemptSignal?.aborted !== false && !readDeadlineExpired(error)) {
+      if (callerSignal?.aborted) {
+        if (!cancelledRead(error, attemptSignal)) throw error;
         throw requestFailure(path, init, callerSignal.reason);
       }
-      if (callerSignal?.aborted || finalFailure(error, attempt === read.attempts)) throw error;
+      if (finalFailure(error, attempt === read.attempts)) throw error;
     }
-    await new Promise(resolve => setTimeout(resolve, BOUNDED_READ_RETRY_MS));
+    await waitForRead(panel, true);
   }
 }
 
@@ -142,9 +140,9 @@ function reportFailure(context: TransportContext, { path, body, status = 200, me
   }
 }
 
-export async function send(context: TransportContext, path: string, init?: RequestInit, retry = false): Promise<JsonResponse> {
+export async function send(context: TransportContext, path: string, init?: RequestInit, options?: JsonReadOptions): Promise<JsonResponse> {
   try {
-    const read = boundedRead(path, init, retry);
+    const read = boundedRead(path, init, options);
     const response = await (read === undefined ? sendUnbounded(context, path, init) : readBounded(context, path, init, read));
     reportFailure(context, { path, body: response.body, status: response.ok ? response.status : Math.max(400, response.status), method: init?.method });
     return response;
@@ -157,8 +155,8 @@ export async function send(context: TransportContext, path: string, init?: Reque
   }
 }
 
-export async function requestJson(context: TransportContext, path: string, init?: RequestInit, options?: Readonly<{ retry?: boolean }>): Promise<unknown> {
-  const response = await send(context, path, init, options?.retry);
+export async function requestJson(context: TransportContext, path: string, init?: RequestInit, options?: JsonReadOptions): Promise<unknown> {
+  const response = await send(context, path, init, options);
   if (!response.ok && !isTypedCommandResultStatus(path, response.status)) {
     const error = httpError(response.status, response.body);
     markDashboardErrorReported(error);

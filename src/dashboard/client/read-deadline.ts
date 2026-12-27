@@ -1,4 +1,5 @@
 import { ERROR_CATALOG, type ErrorCatalogCode } from "../../models/failures/error-catalog.js";
+import type { JsonReadOptions } from "./transport.js";
 import { DashboardClientError } from "./errors.js";
 
 export const SETTINGS_READ_DEADLINE_MS = 10_000;
@@ -8,6 +9,34 @@ export const CHATGPT_COMPLETION_READ_DEADLINE_MS = 310_000;
 export const BOUNDED_READ_ATTEMPTS = 3;
 export const BOUNDED_READ_RETRY_MS = 250;
 export const BOUNDED_READ_BUDGET_MS = BOUNDED_READ_ATTEMPTS * SETTINGS_READ_DEADLINE_MS + (BOUNDED_READ_ATTEMPTS - 1) * BOUNDED_READ_RETRY_MS;
+
+export type BoundedRead = Readonly<{ code: ErrorCatalogCode; deadline: number; attempts: number; visibleOnly: boolean }>;
+
+function readCode(route: string, account: boolean, retry: boolean): ErrorCatalogCode | undefined {
+  if (account) return "CHATGPT_AUTH_UNAVAILABLE";
+  if (route === "/api/v1/preflight") return "PREFLIGHT_READ_UNAVAILABLE";
+  if (route === "/api/v1/settings/editable") return "SETTINGS_INITIAL_READ_UNAVAILABLE";
+  return route.startsWith("/api/v1/workbooks") || route === "/api/v1/explorer" || route.startsWith("/api/v1/reports/activity") || retry
+    ? "DASHBOARD_READ_FAILED" : undefined;
+}
+
+function readDeadline(accountStatus: boolean, accountCompletion: boolean): number {
+  if (accountCompletion) return CHATGPT_COMPLETION_READ_DEADLINE_MS;
+  return accountStatus ? CHATGPT_ACCOUNT_READ_DEADLINE_MS : SETTINGS_READ_DEADLINE_MS;
+}
+
+const canReadBounded = (method: string, allowPost: boolean): boolean => method === "GET" || allowPost && method === "POST";
+
+export function boundedRead(path: string, init: RequestInit | undefined, { retry = false, visibleOnly = false }: JsonReadOptions = {}): BoundedRead | undefined {
+  if (!canReadBounded(init?.method?.toUpperCase() ?? "GET", retry || path === "/api/v1/reports/activity/population/selected")) return undefined;
+  const route = path.split("?")[0] ?? "";
+  const accountStatus = route === "/api/v1/settings/chatgpt-account";
+  const accountCompletion = /^\/api\/v1\/settings\/chatgpt-account\/sign-in\/[^/]+$/u.test(route);
+  const code = readCode(route, accountStatus || accountCompletion, retry);
+  if (code === undefined || accountCompletion && init?.signal !== undefined) return undefined;
+  const retried = retry || route === "/api/v1/preflight" || route.startsWith("/api/v1/workbooks");
+  return { code, visibleOnly, deadline: readDeadline(accountStatus, accountCompletion), attempts: retried ? BOUNDED_READ_ATTEMPTS : 1 };
+}
 
 const expiredReads = new WeakSet<Error>();
 export const readDeadlineExpired = (error: unknown): boolean => error instanceof Error && expiredReads.has(error);

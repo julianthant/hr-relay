@@ -34,8 +34,10 @@ export interface BinaryResponse {
   readonly bytes: ArrayBuffer;
 }
 
+export type JsonReadOptions = Readonly<{ retry?: boolean; visibleOnly?: boolean }>;
+
 export interface DashboardTransport {
-  requestJson(path: string, init?: RequestInit, options?: Readonly<{ retry?: boolean }>): Promise<unknown>;
+  requestJson(path: string, init?: RequestInit, options?: JsonReadOptions): Promise<unknown>;
   requestJsonResponse(path: string, init?: RequestInit): Promise<JsonResponse>;
   requestBinary(path: string, init?: RequestInit): Promise<BinaryResponse>;
   resolveUrl(path: string): string;

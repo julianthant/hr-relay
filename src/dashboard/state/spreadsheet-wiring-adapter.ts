@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { WorkbookLibraryAction, WorkbookLibraryActionResult, WorkbookLibraryEntry } from '../../models/dashboard/workbook-library.js';
 import type { WorkbookType } from '../../models/dashboard/workbooks.js';
 import type { EditableWorkbook } from '../../rules/spreadsheets/workbook-io.js';
 import { useDashboardClient, useDashboardCommandBinding } from './client-context-model.js';
 import { loadCatalog, readCatalog, refreshCatalog } from './spreadsheet-catalog.js';
 import { addLibrary, changeLibrary, saveType, settleLibrary } from './spreadsheet-changes.js';
-import { closeFile, discardFiles, listFiles, markFileRegistered, openFile, readFileVersion } from './spreadsheet-files.js';
+import { closeFile, discardFiles, listFiles, markFileRegistered, openFile, openPanel, readFileVersion, releasePanel } from './spreadsheet-files.js';
 import { createSpreadsheetLibrary, draftKey, resetLibraryReads, showDraft, stepDraft, type OriginStatus, type SpreadsheetLibrary, type WorkbookLibraryQueries } from './spreadsheet-library.js';
 import { copyMapping, reconcileSave, saveFile } from './spreadsheet-save.js';
 
@@ -50,6 +50,8 @@ function libraryChanges(library: SpreadsheetLibrary) {
 
 function libraryFiles(library: SpreadsheetLibrary) {
   return {
+    openPanel: (id: string, owner: object) => openPanel(library, id, owner),
+    releasePanel: (owner: object) => releasePanel(library, owner),
     open: (id: string | null) => openFile(library, id),
     close: (id: string) => closeFile(library, id),
     discard: () => discardFiles(library),
@@ -91,6 +93,25 @@ export function useSpreadsheetWiringAdapter(enabled: boolean, selectedId: string
   const snapshot = useSyncExternalStore(adapter.subscribe, adapter.snapshot, adapter.snapshot);
   useEffect(() => { if (enabled && loadList) void adapter.list(); }, [adapter, enabled, loadList, authority]);
   useEffect(() => { if (enabled && showCatalog) void adapter.loadCatalog(); }, [adapter, enabled, showCatalog, authority]);
-  useEffect(() => { if (enabled) void adapter.open(selectedId); }, [adapter, enabled, selectedId, authority]);
-  return { ...snapshot, adapter, key: selectedId === null ? null : adapter.key(selectedId), draft: adapter.draft(selectedId) };
+  const panel = useRef<object>(undefined);
+  useEffect(() => {
+    if (!enabled) return;
+    if (selectedId === null) {
+      void adapter.open(null);
+      return;
+    }
+    const owner = {};
+    panel.current = owner;
+    void adapter.openPanel(selectedId, owner);
+    return () => {
+      panel.current = undefined;
+      adapter.releasePanel(owner);
+    };
+  }, [adapter, enabled, selectedId, authority]);
+  const retryOpen = () => {
+    if (panel.current && selectedId !== null && snapshot.openFailure?.id === selectedId && adapter.snapshot().openFailure === snapshot.openFailure) {
+      void adapter.openPanel(selectedId, panel.current);
+    }
+  };
+  return { ...snapshot, adapter, retryOpen, key: selectedId === null ? null : adapter.key(selectedId), draft: adapter.draft(selectedId) };
 }
