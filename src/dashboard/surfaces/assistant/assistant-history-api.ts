@@ -5,15 +5,16 @@ import {
 import type { AssistantMessage, AssistantState } from './assistant-model.js';
 import { restoredState } from './assistant-transcript-model.js';
 
-async function followList(store: HistoryStore): Promise<void> {
-  const { client, signal, conversations } = store;
+async function followList(store: HistoryStore, signal: AbortSignal): Promise<void> {
+  const { client, conversations } = store;
   signal.throwIfAborted();
-  const list = await readServedList(store);
+  const list = await readServedList(store, signal);
+  signal.throwIfAborted();
   const listed = new Set<string | null>(list.chats.map(chat => chat.id));
   const kept = store.view.selectedId;
   const selectedId = listed.has(kept) ? kept : list.selectedId ?? list.chats[0]?.id ?? null;
   const missing = selectedId === null || conversations.has(selectedId) ? undefined
-    : await readBounded(store, current => client.assistantConversation(selectedId, current));
+    : await readBounded(signal, current => client.assistantConversation(selectedId, current));
   signal.throwIfAborted();
   reportServed(store, list);
   if (missing !== undefined) conversations.set(missing.id, missing);
@@ -92,12 +93,13 @@ export function historyApi(store: HistoryStore) {
       store.fresh.delete(id);
       return read;
     },
-    poll: async (): Promise<true> => {
+    poll: async (reader?: AbortSignal): Promise<true> => {
+      const signal = reader ? AbortSignal.any([store.signal, reader]) : store.signal;
       try {
-        await inTurn(store, () => followList(store));
+        await inTurn(store, () => followList(store, signal));
         return true;
       } catch (cause) {
-        if (!store.signal.aborted) flagUnavailable(store);
+        if (!signal.aborted) flagUnavailable(store);
         throw cause;
       }
     },
