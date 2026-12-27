@@ -141,6 +141,7 @@ function sleepingLaptop(readInstant: () => Promise<string>) {
   const stop = clock.subscribe(() => undefined);
   return {
     clock,
+    stop,
     awake: (ms: number) => {
       time.monotonic += ms;
       time.wall += ms;
@@ -283,5 +284,73 @@ it("reads the server instant when the wall time was set back", async () => {
     assert.equal(read.mock.calls.length, 1);
     await laptop.awake(10_000);
     assert.equal(read.mock.calls.length, 1);
+  } finally { laptop.end(); }
+});
+
+it("keeps a hidden wake failure until one visible retry despite repeated live signals", async () => {
+  const first = Promise.withResolvers<string>();
+  const second = Promise.withResolvers<string>();
+  const read = vi.fn(() => second.promise).mockReturnValueOnce(first.promise);
+  const laptop = sleepingLaptop(read);
+  const visibility = vi.spyOn(document, "visibilityState", "get");
+  const live = laptop.clock.retry;
+  const seen: string[] = [];
+  const unsubscribe = laptop.clock.subscribe(() => seen.push(laptop.clock.checking()));
+  try {
+    laptop.sleep(10_000);
+    await laptop.focus();
+    visibility.mockReturnValue("hidden");
+    await laptop.show();
+    live();
+    first.reject(new Error("offline"));
+    await laptop.awake(0);
+    assert.equal(laptop.clock.checking(), "failed");
+    live();
+    live();
+    await laptop.focus();
+    assert.equal(read.mock.calls.length, 1);
+    assert.equal(laptop.clock.checking(), "failed");
+    assert.deepEqual(seen, ["pending"]);
+    visibility.mockReturnValue("visible");
+    await laptop.show();
+    assert.equal(read.mock.calls.length, 2);
+    live();
+    await laptop.focus();
+    assert.equal(read.mock.calls.length, 2);
+    assert.equal(laptop.clock.checking(), "pending");
+    visibility.mockReturnValue("hidden");
+    await laptop.show();
+    second.resolve("2026-08-20T15:03:42.000Z");
+    await laptop.awake(0);
+    assert.equal(laptop.clock.checking(), "idle");
+    assert.equal(laptop.clock.current(), BOOTSTRAP_INSTANT);
+    visibility.mockReturnValue("visible");
+    await laptop.show();
+    assert.equal(laptop.clock.current(), "2026-08-20T15:03:42.000Z");
+    assert.equal(read.mock.calls.length, 2);
+  } finally {
+    unsubscribe();
+    laptop.end();
+  }
+});
+
+it("ignores a retained retry after the last clock listener leaves", async () => {
+  const read = vi.fn<() => Promise<string>>().mockRejectedValue(new Error("offline"));
+  const laptop = sleepingLaptop(read);
+  const retry = laptop.clock.retry;
+  try {
+    laptop.sleep(10_000);
+    await laptop.focus();
+    assert.equal(laptop.clock.checking(), "failed");
+    retry();
+    assert.equal(read.mock.calls.length, 2);
+    await laptop.awake(0);
+    assert.equal(laptop.clock.checking(), "failed");
+    laptop.stop();
+    retry();
+    await laptop.focus();
+    await laptop.show();
+    assert.equal(read.mock.calls.length, 2);
+    assert.equal(vi.getTimerCount(), 0);
   } finally { laptop.end(); }
 });
