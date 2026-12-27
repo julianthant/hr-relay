@@ -155,7 +155,8 @@ export function useLogScroll(visual: readonly LogStep[], reach: LogReach, stops:
   const headings = useRef(new Map<string, HTMLHeadingElement>());
   const entryTargets = useRef(new Map<string, HTMLDivElement>());
   const jumpFrame = useRef<number | undefined>(undefined);
-  const measureEnd = () => { const node = scroller.current; if (node) setAtEnd(atLogEnd(node, atEnd)); };
+  const measureEnd = () => { const node = scroller.current;
+    if (node) setAtEnd(atLogEnd(node, atEnd)); };
   const { near, heights, look, lookAgain, onFocus } = useNearBlocks(scroller, reach, stops, measureEnd);
   const place = (put: () => void) => {
     put();
@@ -190,9 +191,10 @@ export function useLogScroll(visual: readonly LogStep[], reach: LogReach, stops:
   };
   const listHeightChanged = (height: number) => {
     opening.heightChanged(height);
-    measureEnd();
-  };
+    measureEnd(); };
   const onKeyDown = reach === "every" ? undefined : (event: KeyboardEvent<HTMLElement>) => goToEdgeOnKey(event, goTo);
   return { scroller, list, headings, entryTargets, near, heights, viewport, atEnd, attachScroller, onScroll, onKeyDown, onFocus, listHeightChanged,
-    skipOpening: opening.skip, reveal, goLatest: () => { scroller.current?.focus({ preventScroll: true }); goTo("end"); measureEnd(); }, jump };
+    skipOpening: opening.skip, reveal, goLatest: () => { scroller.current?.focus({ preventScroll: true });
+      goTo("end");
+      measureEnd(); }, jump };
 }
