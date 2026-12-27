@@ -243,3 +243,60 @@ it("stops a pending run browse before it can start a day read while hidden", asy
     await act(async () => root.unmount());
   }
 });
+
+it.each(["changed", "rejected"])("keeps the original Analytics pair when a closed refresh is %s", async reason => {
+  const a = selection(), b = selection([{ status: "done", title: "Obsolete" }]), fresh = selection([]);
+  b.snapshot.token = "ap1.fixture.obsolete";
+  const client = clientOf(a);
+  const population = vi.mocked(client.activityPopulation).mockResolvedValueOnce(a).mockResolvedValueOnce(b).mockResolvedValue(fresh);
+  const reads = vi.mocked(client.readActivityPopulation);
+  const held = Promise.withResolvers<Awaited<ReturnType<ActivityClient["readActivityPopulation"]>>>();
+  const browse = { metric: "completed" as const, page: 0 };
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const root = createRoot(document.createElement("div"));
+  const frames: ReturnType<typeof useActivityWiring>[] = [];
+  function Probe() {
+    frames.push(useActivityWiring(client, a.report, browse, { sources, enabled: true }));
+    return null;
+  }
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    const original = frames.at(-1)!;
+    assert.equal(original.browse?.state, "loaded");
+    reads.mockReturnValueOnce(held.promise).mockResolvedValue({ selection: fresh, browse: browseResult(fresh, browse) });
+    await act(async () => changeRunData(client, a.report.from));
+    const signal = reads.mock.calls[1]?.[2];
+    await act(async () => root.render(null));
+    changeRunData(client, "2026-08-31");
+    assert.equal(signal?.aborted, false);
+    if (reason === "changed") {
+      changeRunData(client, a.report.to);
+      assert.equal(signal?.aborted, true);
+      await act(async () => held.resolve({ selection: b, browse: browseResult(b, browse) }));
+    } else {
+      await act(async () => held.reject(new Error("closed refresh failed")));
+    }
+    assert.equal(population.mock.calls.length, 2);
+    assert.equal(reads.mock.calls.length, 2);
+    visibility.mockReturnValue("hidden");
+    frames.length = 0;
+    await act(async () => root.render(createElement(Probe)));
+    for (const frame of frames) {
+      assert.deepEqual(frame.data, original.data);
+      assert.deepEqual(frame.browse, original.browse);
+    }
+    assert.equal(frames.at(-1)?.reading, true);
+    assert.equal(frames.at(-1)?.exportReady, false);
+    assert.equal(population.mock.calls.length, 2);
+    assert.equal(reads.mock.calls.length, 2);
+    visibility.mockReturnValue("visible");
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    assert.equal(population.mock.calls.length, 3);
+    assert.deepEqual(reads.mock.calls.map(([value]) => value), [a, b, fresh]);
+    await frames.at(-1)!.exportCsv();
+    assert.deepEqual(vi.mocked(client.exportActivityPopulationCsv).mock.calls.map(([value]) => value), [fresh]);
+  } finally {
+    visibility.mockRestore();
+    await act(async () => root.unmount());
+  }
+});
