@@ -18,8 +18,7 @@ type Seed = Awaited<ReturnType<typeof createBoundProfileFixture>>;
 
 export function useWindowsProfileTemplate(clock: Clock) {
   let seed: Seed;
-  let profileId: string;
-  let template: string;
+  let profileId: string, template: string;
   let released: Promise<void> | undefined;
   let failed = false;
   function assertReusable() {
