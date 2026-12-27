@@ -236,6 +236,7 @@ export function inspectStartupStore(machine: RuntimeAdmission, profileId: string
   const store = storeOwner(machine, profileId);
   if (inspection.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION) return inspectStoppedStore(store, "enroll");
   const paths = files(store), pin = read(paths, "pin", Pin);
+  if (pin?.current?.version === 2 && !pin.pending) return inspectStoppedStore(store, "enroll");
   if (pin?.current?.version === 1 && !pin.upgrade && (!pin.pending || pin.pending.version === 2)) return inspectStoppedStore(store, "enroll");
   const source = { schemaVersion: inspection.schemaVersion, generation: inspection.authorityGeneration, fingerprint: inspection.authorityContentFingerprint };
   const prior = upgradePrior(store, paths, source, pin);
