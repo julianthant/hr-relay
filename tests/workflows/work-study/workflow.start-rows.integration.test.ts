@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { describe, it } from "vitest";
 import { WORKFLOW_MODULES } from "../../../src/backend/app/registries/workflow-registry.js";
 import { StartStepOmissionRefusedError, projectStartRows, projectStartSteps, resolveStartStepOmissions } from "../../../src/backend/runs/start/step-selection.js";
@@ -28,7 +27,17 @@ describe("Work-Study Start run rows", () => {
   it("keeps the reference checks and transaction graph when all steps are selected", () => {
     assert.equal(resolveStartStepOmissions(descriptor, projectStartSteps(descriptor).map(({ key }) => key), undefined), undefined);
     const nodes = descriptorRuntimeNodes(descriptor).map((node) => [String(node.id), node.kind, node.dependsOn.map(String), "dryRun" in node ? node.dryRun ?? null : null]);
-    // Full graph, including both reference review points, dependencies and dry-run stops.
-    assert.equal(createHash("sha256").update(JSON.stringify(nodes)).digest("hex"), "6860780d9bfc2276555e6daa12f34aee5d8b3905cfbe3c8b900ac9ee20d63943");
+    assert.deepEqual(nodes, [
+      ["reference-fields-start", "task", [], null],
+      ["reference-field-review-start", "gate", ["reference-fields-start"], null],
+      ["paypath-position", "task", [], null],
+      ["reference-fields-paypath-position", "task", ["paypath-position", "reference-fields-start", "reference-field-review-start"], null],
+      ["reference-field-review-paypath-position", "gate", ["reference-fields-paypath-position"], null],
+      ["transaction-plan", "task", ["paypath-position"], null],
+      ["active-status", "task", ["transaction-plan"], null],
+      ["review-work-study-date", "gate", ["active-status"], null],
+      ["kronos-clock-in", "task", ["active-status", "review-work-study-date"], null],
+      ["save-transaction", "transaction", ["transaction-plan", "active-status", "kronos-clock-in"], "stop-after-prepare"],
+    ]);
   });
 });
