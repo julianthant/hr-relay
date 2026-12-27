@@ -20,7 +20,7 @@ const control = (command: "pause" | "resume", expectedVersion: number) => Action
   key: command, kind: "command", command, expectedVersion, label: command === "pause" ? "Pause" : "Resume",
   intent: "neutral", icon: command, placement: ["footer"] });
 
-function mount() {
+function mount(key?: string) {
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   const sent: string[] = [];
@@ -28,7 +28,7 @@ function mount() {
   const replies: PromiseWithResolvers<boolean>[] = [];
   const draw = (run: "a" | "b", command: "pause" | "resume" | null, version: number, descriptor = version) => {
     const surface = FIXTURE_DAY_WIRE.queueSurfaces[run === "a" ? 0 : 1];
-    const actions = command === null ? [] : [control(command, descriptor)];
+    const actions = command === null ? [] : [{ ...control(command, descriptor), key: key ?? command }];
     return act(async () => root?.render(createElement(QueueButtons, {
       name: run, surface: { ...surface, rowRevision: RowRevisionSchema.parse(version) }, actions, children: "Other",
       onAction: (action, target) => {
@@ -190,4 +190,19 @@ it("does not dispatch a queued Resume after unmount", async () => {
   await act(async () => root?.render(null));
   await m.settle(true);
   assert.deepEqual(m.sent, ["pause@7"]);
+});
+
+it("uses the served command when the same button key covers both directions", async () => {
+  const m = mount("run-toggle");
+  await m.draw("a", "pause", 7);
+  await m.click();
+  assert.equal(m.button()?.getAttribute("aria-label"), "Resume");
+  await m.click();
+  await m.settle(true);
+  assert.deepEqual(m.sent, ["pause@7"]);
+  await m.draw("a", "resume", 8);
+  await m.draw("a", "resume", 8);
+  assert.deepEqual(m.sent, ["pause@7", "resume@8"]);
+  const runId = FIXTURE_DAY_WIRE.queueSurfaces[0].runId;
+  assert.deepEqual(m.targets, [{ runId, expectedVersion: 7 }, { runId, expectedVersion: 8 }]);
 });
