@@ -86,9 +86,11 @@ function createExplorerOwner(resource: ExplorerResource, read: ReadExplorer) {
     deferredReads.add(resource.snapshot());
     wake.invalidate();
   });
-  void read(controller.signal, resource.snapshot().state !== "loaded");
+  const retained = resource.snapshot();
+  void read(controller.signal, retained.state !== "loaded");
+  const reopening = retained.state === "loaded" ? resource.snapshot() : undefined;
   return {
-    readers: 0,
+    readers: 0, reopening,
     defer: wake.defer,
     retry() {
       wake.clear();
@@ -107,6 +109,7 @@ function mountExplorer(resource: ExplorerResource, read: ReadExplorer) {
   mountedReaders.set(resource, owner);
   owner.readers += 1;
   return {
+    reopening: owner.reopening,
     defer: owner.defer,
     retry: owner.retry,
     dispose() {
@@ -123,9 +126,12 @@ function refreshMismatch(owner: ReturnType<typeof mountExplorer>, resource: Expl
   let cancel = owner.defer(() => {
     const settled = resource.snapshot();
     const pending = retry();
-    if (settled.state !== "loaded" || resource.snapshot() !== settled) return;
+    if (resource.snapshot() !== settled) return;
+    if (settled.state !== "loaded" && settled !== owner.reopening) return;
     void pending?.then(() => {
-      if (current && resource.snapshot() === settled) cancel = owner.defer(retry);
+      const result = resource.snapshot();
+      const cached = settled === owner.reopening && result.state === "loaded" && result.value === settled.value;
+      if (current && (result === settled || cached)) cancel = owner.defer(retry);
     });
   });
   return () => {
@@ -138,34 +144,35 @@ export function useExplorerWiring(client: Pick<ExplorerQueries, "workflowExplore
   state: ExplorerWiringState; retry: () => void; workflows: WorkflowExplorerWire["workflows"] | undefined; resource: ExplorerResource; reading: boolean; deferred: boolean;
 }> {
   const descriptorHash = useDashboardCommandBinding()?.authority.epoch.bootstrap.descriptorHash;
-  const resource = useSettingsRead<WorkflowExplorerWire>(client ?? unavailableExplorerClient, "explorer", { invalidation: "retain-deferred" });
+  const resource = useSettingsRead<WorkflowExplorerWire>(client ?? unavailableExplorerClient, "explorer", { invalidation: "retain-deferred", shared: true });
   const result = useSyncExternalStore(resource.subscribe, resource.snapshot, resource.snapshot);
   const [requestedRefresh, setRequestedRefresh] = useState<RetainedRead<WorkflowExplorerWire>>();
-  const owner = useRef<ReturnType<typeof mountExplorer> | undefined>(undefined);
+  const selected = workflowId !== undefined;
+  const owner = useRef<{ mounted: ReturnType<typeof mountExplorer>; retry: () => void } | undefined>(undefined);
   if (requestedRefresh !== undefined && requestedRefresh !== result) setRequestedRefresh(undefined);
-  const retry = useCallback(() => {
+  const retry = useCallback(function retry() {
+    if (!selected || owner.current?.retry !== retry) return;
     const before = resource.snapshot();
-    const pending = owner.current?.retry();
+    const pending = owner.current.mounted.retry();
     const after = resource.snapshot();
     if (after !== before && after.state === "loading") setRequestedRefresh(after);
     return pending;
-  }, [resource]);
-  const selected = workflowId !== undefined;
+  }, [resource, selected]);
   useEffect(() => {
     if (!selected || client === undefined) return;
     const mounted = mountExplorer(resource, (signal, refresh) =>
       resource.read(requestSignal => client.workflowExplorer(requestSignal, { descriptorHash, refresh }),
         "DASHBOARD_READ_FAILED", undefined, signal).catch(() => resource.snapshot()));
-    owner.current = mounted;
+    owner.current = { mounted, retry };
     return () => {
       owner.current = undefined;
       mounted.dispose();
     };
-  }, [client, descriptorHash, resource, selected]);
+  }, [client, descriptorHash, resource, retry, selected]);
   const held = result.value?.workflows.find(candidate => candidate.id === workflowId);
   const mismatched = held !== undefined && version !== undefined && held.version !== version;
   useEffect(() => {
-    if (mismatched && owner.current) return refreshMismatch(owner.current, resource, retry);
+    if (mismatched && owner.current) return refreshMismatch(owner.current.mounted, resource, retry);
   }, [mismatched, resource, retry, version, workflowId]);
   const state = ((): ExplorerWiringState => {
     if (workflowId === undefined) return { state: "idle" };

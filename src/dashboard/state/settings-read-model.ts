@@ -78,22 +78,36 @@ export function createSettingsRead<Value>(invalidation?: SettingsReadInvalidatio
 export type SettingsRead<Value> = ReturnType<typeof createSettingsRead<Value>>;
 export const SETTINGS_READS_LIMIT = 16;
 type SettingsReadLifecycle = Pick<SettingsRead<unknown>, "idle" | "invalidate" | "reset">;
-const scopes = new WeakMap<object, { authority: object; coordinate: string; resources: Map<string, SettingsReadLifecycle> }>();
-function scopedSettingsRead<Value>(client: object, authority: object, coordinate: string, options: { name: string; invalidation?: SettingsReadInvalidation }): SettingsRead<Value> {
-  const { name, invalidation } = options;
-  let scope = scopes.get(client);
-  if (scope === undefined || scope.authority !== authority || scope.coordinate !== coordinate) {
-    if (scope !== undefined) for (const resource of scope.resources.values()) resource.reset();
-    scope = { authority, coordinate, resources: new Map() };
-    scopes.set(client, scope);
+type ReadIdentity = { authority: object; coordinate: string; name: string };
+type ReadScope = { authority: object; coordinate: string; resources: Map<string | ReadIdentity, SettingsReadLifecycle> };
+type ReadOptions = { name: string; invalidation?: SettingsReadInvalidation; shared?: boolean };
+const scopes = new WeakMap<object, ReadScope>();
+
+function changeScope(client: object, authority: object, coordinate: string) {
+  const previous = scopes.get(client);
+  if (previous?.authority === authority && previous.coordinate === coordinate) return previous;
+  const scope: ReadScope = { authority, coordinate, resources: new Map() };
+  for (const [key, resource] of previous?.resources ?? []) {
+    if (typeof key !== "string" && !resource.idle()) scope.resources.set(key, resource);
+    else resource.reset();
   }
-  let resource = scope.resources.get(name) as SettingsRead<Value> | undefined;
+  scopes.set(client, scope);
+  return scope;
+}
+
+function scopedSettingsRead<Value>(client: object, authority: object, coordinate: string, options: ReadOptions): SettingsRead<Value> {
+  const { name, invalidation } = options;
+  const scope = changeScope(client, authority, coordinate);
+  const key = options.shared ? [...scope.resources.keys()].find(held =>
+    typeof held !== "string" && held.name === name && held.authority === authority && held.coordinate === coordinate)
+    ?? { name, authority, coordinate } : name;
+  let resource = scope.resources.get(key) as SettingsRead<Value> | undefined;
   if (resource === undefined) resource = createSettingsRead<Value>(invalidation);
-  scope.resources.delete(name);
-  scope.resources.set(name, resource);
+  scope.resources.delete(key);
+  scope.resources.set(key, resource);
   for (const [oldest, held] of scope.resources) {
     if (scope.resources.size <= SETTINGS_READS_LIMIT) break;
-    if (oldest === name || !held.idle()) continue;
+    if (oldest === key || !held.idle()) continue;
     held.reset();
     scope.resources.delete(oldest);
   }
@@ -117,17 +131,30 @@ export function clearSettingsReads(client: object): void {
   if (scope !== undefined) for (const resource of scope.resources.values()) resource.reset();
   scopes.delete(client);
 }
-export function useSettingsRead<Value>(client: object, name: string, input?: { actorId?: string; descriptorFingerprint?: string; invalidation?: SettingsReadInvalidation }): SettingsRead<Value> {
+function detachSettingsReads(client: object) {
+  const scope = scopes.get(client);
+  if (!scope) return;
+  for (const [key, resource] of scope.resources) {
+    if (typeof key === "string" || resource.idle()) scope.resources.delete(key);
+  }
+  if (!scope.resources.size) scopes.delete(client);
+}
+
+export function useSettingsRead<Value>(client: object, name: string, input?: Omit<ReadOptions, "name"> & { actorId?: string; descriptorFingerprint?: string }): SettingsRead<Value> {
   const binding = useDashboardCommandBinding();
   const authority = binding?.authority.epoch ?? client;
   const coordinate = canonicalJsonStringify([input?.actorId ?? binding?.scope.actorId ?? null,
     input?.descriptorFingerprint ?? binding?.authority.epoch.bootstrap.descriptorHash ?? null]);
-  const invalidation = input?.invalidation;
-  const resource = useMemo(() => scopedSettingsRead<Value>(client, authority, coordinate, { name, invalidation }), [client, authority, coordinate, name, invalidation]);
+  const { invalidation, shared } = input ?? {};
+  const resource = useMemo(() => scopedSettingsRead<Value>(client, authority, coordinate, { name, invalidation, shared }), [client, authority, coordinate, name, invalidation, shared]);
   const previous = useRef({ client, resource });
   if (previous.current.resource !== resource) {
-    previous.current.resource.reset();
-    if (previous.current.client !== client) scopes.delete(previous.current.client);
+    if (shared) {
+      if (resource.idle()) resource.reset();
+    } else {
+      previous.current.resource.reset();
+      if (previous.current.client !== client) detachSettingsReads(previous.current.client);
+    }
     previous.current = { client, resource };
   }
   return resource;
