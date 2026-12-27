@@ -142,13 +142,14 @@ export function useProtectedSettings(input: ProtectedInput, { pending: discardPe
     return () => window.clearTimeout(timer);
   }, [available, deferredField, discardPending, draft, errors, explicitSave, failedNames, input.readReady, save.state]);
   const adopted = useEffectEvent(() => {
-    if (!busy.current || attemptScope.current !== scope) adoptRetained(binding, retained, settleUnknown, (commandId, confirmed, names) => {
-      if (!live.current || pending.current !== commandId) return;
-      void input.readCurrent().then(input.acceptReadback, () => undefined);
-      release(confirmed, names);
+    if (!binding || !retained || (busy.current && attemptScope.current === scope)) return;
+    void adoptRetained(binding, retained, settleUnknown, {
+      current: () => live.current && pending.current === retained.request.commandId,
+      read: input.readCurrent, accept: input.acceptReadback, release,
+      unconfirmed: () => setSave(codedState("unconfirmed", "COMMAND_OUTCOME_UNCERTAIN")),
     });
   });
-  useEffect(() => { adopted(); }, [scope, retained?.request.commandId, retained?.state]);
+  useEffect(() => { adopted(); }, [scope, retained?.request]);
   return { ...drafts, save: pending.current !== undefined && attemptScope.current !== scope ? settingsScopeRecoveryState() : save, savingNames,
     locked: !input.editable || save.state === "saving" || pending.current !== undefined, deferredField, explicitSave, setExplicitSave, submit };
 }

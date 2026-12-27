@@ -69,7 +69,10 @@ function protectedRecovery(binding: DashboardCommandBinding, attempt: ProtectedR
   if (!retained || !attemptUnresolved(retained) || !executor.isCurrentAuthority(retained.scope)) return;
   const active = recoveries.get(retained.request);
   if (active) return active;
-  const recovery = readBack(read, document => protectedSaveLanded(attempt, document)).then(document => {
+  const recovery = readBack<EditableSettingsWire | undefined>(
+    signal => executor.isCurrentAuthority(retained.scope) ? read(signal) : Promise.resolve(undefined),
+    document => document === undefined || protectedSaveLanded(attempt, document),
+  ).then(document => {
     recoveries.delete(retained.request);
     if (!executor.isCurrentAuthority(retained.scope)) return;
     const landed = protectedSaveLanded(attempt, document);
@@ -146,21 +149,45 @@ export async function executeProtected(binding: DashboardCommandBinding, command
     publish: outcome => publish(command, outcome, document) });
 }
 
-export function adoptRetained(
-  binding: DashboardCommandBinding | undefined,
-  retained: Retained | undefined,
+function verifiedAdoption(attempt: ProtectedReadbackAttempt, outcome: CommandOutcome, document: EditableSettingsWire): boolean {
+  if (outcome.reply === undefined) return protectedSaveLanded(attempt, document);
+  const command = ProtectedSettingsCommandRequestSchema.safeParse(attempt);
+  return command.success && protectedReadbackConfirms(command.data, checkedSettingsResult(command.data, outcome.reply), document);
+}
+
+type Adoption = {
+  current: () => boolean;
+  read: ProtectedInput["readCurrent"];
+  accept: ProtectedInput["acceptReadback"];
+  release: ReturnType<typeof createProtectedSaver>[2];
+  unconfirmed: () => void;
+};
+
+export async function adoptRetained(
+  binding: DashboardCommandBinding,
+  retained: Retained,
   settleUnknown: (attempt: ProtectedReadbackAttempt) => void,
-  settled: (commandId: string, confirmed: boolean, names: readonly string[]) => void,
-): void {
-  const attempt = retained?.request;
-  if (binding === undefined || attempt?.family !== "settings" || attempt.type !== "apply-protected-settings") return;
-  if (retained?.state === "settled") {
-    settleUnknown(attempt);
-    return;
+  visit: Adoption,
+): Promise<void> {
+  const { executor } = binding;
+  const { request, scope } = retained;
+  if (request.family !== "settings" || request.type !== "apply-protected-settings") return;
+  const current = () => visit.current() && executor.isCurrentAuthority(scope);
+  if (retained.state === "pending") await executor.whenSettled(request.commandId);
+  const after = executor.retainedAttempts().find(next => next.request === request);
+  if (!after || !current()) return;
+  if (attemptUnresolved(after)) return settleUnknown(request);
+  const confirmed = after.outcome?.kind === "confirmed" ? after.outcome : undefined;
+  const names = Object.keys(request.payload.entries);
+  let document: EditableSettingsWire;
+  try {
+    document = await visit.read();
+  } catch {
+    if (!current()) return;
+    return confirmed ? visit.unconfirmed() : visit.release(false, names);
   }
-  void binding.executor.whenSettled(attempt.commandId).then(() => {
-    const after = binding.executor.retainedAttempts().find(next => next.request.commandId === attempt.commandId);
-    if (after !== undefined && attemptUnresolved(after)) settleUnknown(attempt);
-    else settled(attempt.commandId, after?.outcome?.kind === "confirmed", Object.keys(attempt.payload.entries));
-  });
+  if (!current()) return;
+  if (confirmed && !verifiedAdoption(request, confirmed, document)) return visit.unconfirmed();
+  visit.accept(document);
+  visit.release(confirmed !== undefined, names);
 }

@@ -57,10 +57,11 @@ async function mountRecovery(read?: (signal?: AbortSignal) => Promise<EditableSe
     return Response.json(result);
   } });
   function Harness() {
+    const visit = key;
     binding = originalBindingHook();
     controller = useProtectedSettings({ actorId: "local-operator", readReady: true, editable: true, document: documentWire,
       refresh: async () => authority.read(), readCurrent: async (signal?: AbortSignal) => read?.(signal) ?? authority.read(),
-      acceptReadback: value => { accepted.push(key); documentWire = value; }, onSaveProblem: problem => { problems.push(problem.title); } }, discard);
+      acceptReadback: value => { accepted.push(visit); documentWire = value; }, onSaveProblem: problem => { problems.push(problem.title); } }, discard);
     useLayoutEffect(() => { onMount?.(); }, []);
     return createElement("div", null, controller.save.state);
   }
@@ -330,7 +331,7 @@ it("clears a credential without claiming refusal or resending when no read succe
   assert.equal(h.sent.length, 1);
 });
 
-it("verifies a recovery settled between render and passive adoption before unlocking", async () => {
+it.each(["current", "replaced"])("verifies recovery settled between render and adoption with %s authority", async authority => {
   const h = await holdRecovery();
   const { executor, scope } = h.binding();
   const retained = executor.retainedAttempts().find(attemptUnresolved);
@@ -346,9 +347,10 @@ it("verifies a recovery settled between render and passive adoption before unloc
   assert.equal(h.controller().locked, true);
   await h.finish();
   assert.deepEqual(h.accepted, []);
+  if (authority === "replaced") await h.replaceAuthority();
   await act(async () => { fresh.resolve(h.authority.read()); });
-  assert.deepEqual(h.accepted, [1]);
-  assert.equal(h.controller().locked, false);
+  assert.deepEqual(h.accepted, authority === "current" ? [1] : []);
+  assert.equal(h.controller().locked, authority === "replaced");
   assert.equal(h.sent.length, 1);
 });
 
