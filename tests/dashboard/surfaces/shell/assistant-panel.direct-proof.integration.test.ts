@@ -137,51 +137,18 @@ async function directProof(mode: string) {
     await act(async () => retry.click());
     assert.equal(history.notice(), '');
   }
-  try {
-    await show(false);
-    if (refusal || privateAnswer) {
-      const code = 'CHATGPT_USAGE_UNAVAILABLE', message = ERROR_CATALOG[code].text;
-      const held = { state: 'unavailable', code, message } as const;
-      resource = { state: 'failed', code, account: held };
-      snapshot.mockReturnValue({ ...held, account: held });
-      await show(false);
-    }
-    const send = host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
-    assert.ok(send);
-    assert.equal(send.disabled, false);
-    await act(async () => send.click());
-    assert.equal(respond.mock.calls.length, 1);
-    const [input, signal] = respond.mock.calls[0];
-    assert.deepEqual([input.conversationId, input.message], [chatId, prompt]);
-    if (refusal) return await refuse(input, signal);
-    if (mode === 'accepted pending') await checkForeground();
-    const cancelled = mode === 'cancel before storage', observed = mode === 'observed before failed read';
-    if (cancelled) {
-      await act(async () => current.onAction({ type: 'cancel' }));
-      assert.ok(signal);
-      assert.equal(signal.aborted, true);
-      await act(async () => { response.reject(Error('Request cancelled')); });
-      assert.equal(current.state.turn.state, 'unknown');
-      assert.deepEqual((await server.client.assistantConversation(chatId)).messages, []);
-      await tick();
-      assert.equal(chat.draft.read().text, prompt);
-    }
-    const accepted = repository.accept({ conversationId: input.conversationId, expectedRevision: input.expectedRevision, messageId: input.messageId,
-      text: prompt, modelText: prompt, subjectRef: null, attachments: [], proposalAnswer: null, now: now() });
-    assert.ok(accepted.state === 'accepted');
-    const pending = await server.client.assistantConversation(chatId);
-    assert.deepEqual(pending.messages.map(row => [row.id, row.delivery]), [[input.messageId, 'sending']]);
+  const cancelled = mode === 'cancel before storage', observed = mode === 'observed before failed read';
+  const rebound = mode === 'rebound success';
+  async function checkPending(envelope: Extract<AssistantM1RespondEnvelope, { kind: 'delivery' }>) {
     const held = vi.fn(() => readback.promise);
     if (observed) reads.assistantConversation = held;
-    const rebound = mode === 'rebound success';
     if (rebound) await show(true);
     else if (sending) {
       const failed = vi.fn(async () => { throw Error('Read unavailable'); });
       reads.assistantConversation = failed;
-      await act(async () => response.resolve({ kind: 'delivery', acceptedTurn: accepted.acceptedTurn, usage: { state: 'pending' }, history: { state: 'observed' },
-        receipt: { conversationId: chatId, messageId: input.messageId, ordinal: accepted.ordinal, delivery: 'sending', revision: pending.revision } }));
+      await act(async () => response.resolve(envelope));
       assert.equal(failed.mock.calls.length, 2);
-      assert.equal(history.sending(chatId, input.messageId), false);
+      assert.equal(history.sending(envelope.receipt.conversationId, envelope.receipt.messageId), false);
       assert.match(host.textContent ?? '', /It is unclear whether this finished/u);
       const blocked = host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
       assert.ok(blocked?.disabled);
@@ -197,22 +164,8 @@ async function directProof(mode: string) {
       if (!sending) assert.ok(!host.querySelector('[aria-label="Retry"]'));
       assert.deepEqual(current.state.messages.map(row => row.text), [prompt]);
     }
-    const parts: AssistantReplyPart[] = [{ kind: 'text', editId: crypto.randomUUID(), runs: [{ kind: 'plain', text: 'Stored answer.' }] }];
-    const navigationTarget = { kind: 'page', page: 'explorer' } as const;
-    const usage = { state: 'measured', callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 } as const;
-    const answerId = crypto.randomUUID();
-    const revision = repository.settle(accepted, { delivery: 'answered', usage,
-      reply: { id: answerId, kind: 'answer', parts, modelText: 'Stored answer.', navigation: navigationTarget } }, now());
-    assert.ok(revision);
-    if (rebound || privateAnswer) {
-      assert.ok(signal);
-      assert.equal(signal.aborted, false);
-      await act(async () => response.resolve({ kind: 'result', result: { state: 'answered', reply: { acceptedTurn: accepted.acceptedTurn, usage, parts, navigation: navigationTarget } },
-        receipt: { conversationId: chatId, messageId: input.messageId, ordinal: accepted.ordinal, delivery: 'answered', revision } }));
-    } else {
-      await tick();
-      assert.equal(history.observedOutcome(chatId, input.messageId)?.id, answerId);
-    }
+  }
+  async function checkAnswer() {
     if (privateAnswer) {
       assert.equal(current.state.turn.state, 'unknown');
       assert.deepEqual(current.state.messages.map(row => row.text), [prompt]);
@@ -243,6 +196,59 @@ async function directProof(mode: string) {
     assert.equal(conversation.mock.calls.length, count);
     assert.equal(refreshed.mock.calls.length, 0);
     assert.deepEqual([respond.mock.calls.length, navigation.mock.calls.length, toast.mock.calls.length], [1, 0, 0]);
+  }
+  try {
+    await show(false);
+    if (refusal || privateAnswer) {
+      const code = 'CHATGPT_USAGE_UNAVAILABLE', message = ERROR_CATALOG[code].text;
+      const held = { state: 'unavailable', code, message } as const;
+      resource = { state: 'failed', code, account: held };
+      snapshot.mockReturnValue({ ...held, account: held });
+      await show(false);
+    }
+    const send = host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
+    assert.ok(send);
+    assert.equal(send.disabled, false);
+    await act(async () => send.click());
+    assert.equal(respond.mock.calls.length, 1);
+    const [input, signal] = respond.mock.calls[0];
+    assert.deepEqual([input.conversationId, input.message], [chatId, prompt]);
+    if (refusal) return await refuse(input, signal);
+    if (mode === 'accepted pending') await checkForeground();
+    if (cancelled) {
+      await act(async () => current.onAction({ type: 'cancel' }));
+      assert.ok(signal);
+      assert.equal(signal.aborted, true);
+      await act(async () => { response.reject(Error('Request cancelled')); });
+      assert.equal(current.state.turn.state, 'unknown');
+      assert.deepEqual((await server.client.assistantConversation(chatId)).messages, []);
+      await tick();
+      assert.equal(chat.draft.read().text, prompt);
+    }
+    const accepted = repository.accept({ conversationId: input.conversationId, expectedRevision: input.expectedRevision, messageId: input.messageId,
+      text: prompt, modelText: prompt, subjectRef: null, attachments: [], proposalAnswer: null, now: now() });
+    assert.ok(accepted.state === 'accepted');
+    const pending = await server.client.assistantConversation(chatId);
+    assert.deepEqual(pending.messages.map(row => [row.id, row.delivery]), [[input.messageId, 'sending']]);
+    await checkPending({ kind: 'delivery', acceptedTurn: accepted.acceptedTurn, usage: { state: 'pending' }, history: { state: 'observed' },
+      receipt: { conversationId: chatId, messageId: input.messageId, ordinal: accepted.ordinal, delivery: 'sending', revision: pending.revision } });
+    const parts: AssistantReplyPart[] = [{ kind: 'text', editId: crypto.randomUUID(), runs: [{ kind: 'plain', text: 'Stored answer.' }] }];
+    const navigationTarget = { kind: 'page', page: 'explorer' } as const;
+    const usage = { state: 'measured', callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 } as const;
+    const answerId = crypto.randomUUID();
+    const revision = repository.settle(accepted, { delivery: 'answered', usage,
+      reply: { id: answerId, kind: 'answer', parts, modelText: 'Stored answer.', navigation: navigationTarget } }, now());
+    assert.ok(revision);
+    if (rebound || privateAnswer) {
+      assert.ok(signal);
+      assert.equal(signal.aborted, false);
+      await act(async () => response.resolve({ kind: 'result', result: { state: 'answered', reply: { acceptedTurn: accepted.acceptedTurn, usage, parts, navigation: navigationTarget } },
+        receipt: { conversationId: chatId, messageId: input.messageId, ordinal: accepted.ordinal, delivery: 'answered', revision } }));
+    } else {
+      await tick();
+      assert.equal(history.observedOutcome(chatId, input.messageId)?.id, answerId);
+    }
+    await checkAnswer();
   } finally {
     await act(async () => root.unmount());
     lifetime.abort();
