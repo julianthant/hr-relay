@@ -3,7 +3,7 @@ import { spreadsheetRowsWithoutEid } from '../spreadsheet-column-import-model.js
 import { ChevronDown, Link2, Plus, TriangleAlert, Upload } from 'lucide-react';
 import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
   Field as FormField, Input, PageHeading, Tooltip } from '../../../ds/ui.js';
-import { dsIcon } from '../../../ds/theme/tokens.js';
+import { dsFocus, dsIcon } from '../../../ds/theme/tokens.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { copyColumnMapping } from '../../../../rules/spreadsheets/column-mapping.js';
 import { LibraryLink, SheetDetailGridSkeleton, WorkbookGrid } from './sheets-v2-detail.js';
@@ -57,6 +57,8 @@ export function DraftDetail({ draft, bank, fields, locked, onChange, onDiscard, 
     else onDiscard();
   };
   const unusable = useMemo(() => document === undefined ? 0 : spreadsheetRowsWithoutEid(document), [document]);
+  const tagLockReason = adding ? 'Tags are locked while the spreadsheet is being added' : draft.pendingNote;
+  const tagMenu = <TagMenu disabled={locked} name={draft.name || 'the new spreadsheet'} text="Add tag" tags={draft.tags} bank={bank} onChange={tags => onChange({ ...draft, tags })} />;
   const edit = (next: EditableWorkbook) => onChange({ ...draft, document: next });
   return <div className="min-w-0">
     <LibraryLink disabled={adding} onClick={discard} />
@@ -67,7 +69,9 @@ export function DraftDetail({ draft, bank, fields, locked, onChange, onDiscard, 
       description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
         <DraftNote pending={draft.pendingNote} unusable={unusable} />
         {draft.tags.map(tag => <Tag key={tag} onRemove={locked ? undefined : () => onChange({ ...draft, tags: draft.tags.filter(item => item !== tag) })}>{tag}</Tag>)}
-        <TagMenu disabled={locked} name={draft.name || 'the new spreadsheet'} text="Add tag" tags={draft.tags} bank={bank} onChange={tags => onChange({ ...draft, tags })} /></span>}
+        {locked ? <Tooltip content={tagLockReason}>
+          <span role="group" tabIndex={0} aria-label={tagLockReason} className={`inline-flex ${dsFocus}`}>{tagMenu}</span>
+        </Tooltip> : tagMenu}</span>}
       actions={<><V2Button look="plain" disabled={adding} onClick={discard}>Discard</V2Button>
         <V2Button look="primary" disabled={!document || !draft.name.trim() || adding} onClick={onAdd}>Add to library</V2Button></>} />
     {document ? <WorkbookGrid readOnly={locked} document={document} fields={fields}
