@@ -69,11 +69,7 @@ export function recordedSkipLookup(repositories: AuthorityRepositories, descript
   const { runId, traceId, workflow, descriptorVersion, contractFingerprint } = run.envelope;
   let records: ReturnType<typeof readTimelineRecords>["records"] | undefined;
   let facts: ReturnType<AuthorityRepositories["runStateFacts"]["list"]> | undefined;
-  return (node: RuntimeFlowNode | undefined, checkpoint: RunCheckpointRecord | undefined, outputs: Record<string, JsonValue>): boolean | { at: string } => {
-    if (node?.kind === "task" && node.when !== undefined && checkpoint !== undefined) {
-      facts ??= repositories.runStateFacts.list(runId);
-      return recordedTaskSkip({ descriptor, run, checkpoint, facts }, node, outputs);
-    }
+  function gateWasSkipped(node: RuntimeFlowNode | undefined, checkpoint: RunCheckpointRecord | undefined) {
     if (node?.kind !== "gate" || node.resolvedBy !== "operator" || node.when === undefined
       || descriptorVersion !== descriptor.version || contractFingerprint !== descriptor.contractFingerprint) return false;
     records ??= readTimelineRecords(repositories.timelineEvents, 0, runId).records;
@@ -92,6 +88,13 @@ export function recordedSkipLookup(repositories: AuthorityRepositories, descript
     if (opened(records)) return false;
     facts ??= repositories.runStateFacts.list(runId);
     return recordedSkip(facts, { attempt, claimGeneration, traceId, node });
+  }
+  return (node: RuntimeFlowNode | undefined, checkpoint: RunCheckpointRecord | undefined, outputs: Record<string, JsonValue>): boolean | { at: string } => {
+    if (node?.kind === "task" && node.when !== undefined && checkpoint !== undefined) {
+      facts ??= repositories.runStateFacts.list(runId);
+      return recordedTaskSkip({ descriptor, run, checkpoint, facts }, node, outputs);
+    }
+    return gateWasSkipped(node, checkpoint);
   };
 }
 
@@ -155,12 +158,16 @@ function dependencyOutputs(input: TransactionEvidence, nodes: ReturnType<typeof 
       if (skip || orderOnlyOmission(descriptor.stepOmissions, run.envelope.stepOmissions, node.id, id)) continue;
       throw new RerunRefusedError("invalid-value", "Rerun transaction dependency is unavailable");
     }
-    if (dependency?.kind !== "gate" || (schemaReader?.({ kind: "gate-result", id: canonicalJsonStringify([gate.runId, gate.gateId]) }, gate,
-      gate.result.schemaHash, deriveSchemaHash(dependency.result, "output")) ?? gate.result.schemaHash) !== deriveSchemaHash(dependency.result, "output")
-      || !dependency.result.safeParse(gate.result.value).success) throw new RerunRefusedError("schema-mismatch", "Rerun transaction gate is invalid");
-    outputs[id] = gate.result.value;
+    outputs[id] = gateOutput(dependency, gate, schemaReader);
   }
   return { outputs, taskSkips };
+}
+
+function gateOutput(dependency: RuntimeFlowNode | undefined, gate: GateResultRecord, schemaReader?: EvidenceSchemaReader) {
+  if (dependency?.kind !== "gate" || (schemaReader?.({ kind: "gate-result", id: canonicalJsonStringify([gate.runId, gate.gateId]) }, gate,
+    gate.result.schemaHash, deriveSchemaHash(dependency.result, "output")) ?? gate.result.schemaHash) !== deriveSchemaHash(dependency.result, "output")
+    || !dependency.result.safeParse(gate.result.value).success) throw new RerunRefusedError("schema-mismatch", "Rerun transaction gate is invalid");
+  return gate.result.value;
 }
 
 function checkpointOutput(dependency: RuntimeFlowNode | undefined, stored: RunCheckpointRecord, schemaReader?: EvidenceSchemaReader) {
