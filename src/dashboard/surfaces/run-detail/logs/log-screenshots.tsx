@@ -132,7 +132,7 @@ function CaptureWorkspace({ screenshots, keys, selected, choose }: { screenshots
     viewer.setOther(selected === 0 ? 1 : 0);
   }
   return <div className={cn("log-viewer", screenshots.length === 1 && "log-viewer--single")} onKeyDown={viewer.onKeyDown}>
-    {screenshots.length > 1 && captureSidebar(screenshots, keys, viewer.switchCapture)}
+    {screenshots.length > 1 && captureSidebar(screenshots, keys, selected, viewer.switchCapture)}
     <div className="log-image-workspace">{viewerToolbar(viewer, selected, screenshots.length)}{viewerPanes(viewer, screenshots)}{viewerCaption(viewer, screenshots, selected)}</div>
   </div>;
 }
