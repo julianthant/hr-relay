@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { it } from 'vitest';
-import { applyMapping, queuedMapping, retainedMapping } from '../../../../support/helpers/dashboard/idle-library-screen.js';
+import { applyMapping, mappingLibrary, queuedMapping, retainedMapping } from '../../../../support/helpers/dashboard/idle-library-screen.js';
 
 function noMappingToast() {
   assert.doesNotMatch(document.body.textContent ?? '', /library is not ready|Could not save the columns|Columns not copied|Columns copied|Changed elsewhere/u);
@@ -180,4 +180,40 @@ it.each(['cancel', 'takeover'])('keeps failed raw authority through Search %s an
   assert.deepEqual(await h.relay.client.workbookOpen(other.libraryId), other);
   if (mode === 'cancel') h.check(3, 8, 5);
   else h.check(2, 11, 6);
+}, 180_000);
+
+it.each(['edit', 'copy'])('refuses %s on first open after a conflicting savedAt list settles and never replays it', async operation => {
+  const h = await mappingLibrary();
+  const id = h.saved.libraryId;
+  const draft = () => h.adapter().draft(id);
+  h.queueMapping(id, 'savedAt');
+  h.delay(false);
+  await h.render({ sheets: true });
+  await h.flush();
+  h.check(1, 1);
+  assert.equal(h.adapter().snapshot().refreshing, false);
+  assert.equal(h.adapter().snapshot().error, '');
+  assert.ok(document.querySelector('[data-sheet][aria-label="Library.xlsx"]'));
+  assert.equal(draft(), undefined);
+  await h.verify();
+  await h.render(h.view);
+  await h.flush();
+  assert.deepEqual(draft()?.opened, h.saved);
+  await applyMapping(operation, h);
+  await h.relay.waitFor(() => document.body.textContent?.includes('library is not ready') || undefined, 'first open revision refused');
+  const phase = operation === 'edit' ? 'edited' : 'saved';
+  assert.equal(draft()?.phase, phase);
+  await h.verify([], [h.path]);
+  h.check(1, 1);
+  h.queueMapping(id, 'current');
+  h.delay(false);
+  await act(async () => {
+    const records = await h.adapter().list();
+    assert.equal(records?.find(record => record.libraryId === id)?.savedAt, h.saved.savedAt);
+  });
+  await h.verify([], [h.path]);
+  h.check(2, 1);
+  assert.equal(draft()?.phase, phase);
+  assert.deepEqual(draft()?.opened, h.saved);
+  assert.deepEqual(await h.relay.client.workbookOpen(h.otherFile.libraryId), h.otherFile);
 }, 180_000);

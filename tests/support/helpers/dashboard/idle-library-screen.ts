@@ -94,7 +94,7 @@ export async function library(workbook = newEditableWorkbook()) {
   return { ...net, render, show, adapter, verify, relay, saved, flush };
 }
 
-async function mappingLibrary() {
+export async function mappingLibrary() {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const workbook = newEditableWorkbook();
   const first = workbook.sheets[0];
