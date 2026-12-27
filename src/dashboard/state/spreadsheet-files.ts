@@ -46,14 +46,20 @@ async function readPanel(library: SpreadsheetLibrary, id: string, signal: AbortS
   return library.client.workbookOpen(id, signal);
 }
 
-export async function openPanel(library: SpreadsheetLibrary, id: string, owner: object) {
-  if (library.panelOpen?.owner === owner && library.panelOpen.id === id && library.snapshot.opening === id) return;
+function acquirePanel(library: SpreadsheetLibrary, id: string, owner: object) {
   library.panelOpen?.controller.abort();
   const controller = new AbortController();
-  library.panelOpen = { id, owner, controller };
+  const panel = { id, owner, controller };
+  library.panelOpen = panel;
   window.addEventListener('pagehide', event => {
     if (!event.persisted) releasePanel(library, owner);
   }, { signal: controller.signal });
+  return panel;
+}
+
+export async function openPanel(library: SpreadsheetLibrary, id: string, owner: object) {
+  if (library.panelOpen?.owner === owner && library.panelOpen.id === id && library.snapshot.opening === id) return;
+  const { controller } = acquirePanel(library, id, owner);
   const key = draftKey(library, id);
   if (library.ordinaryOpen && draftKey(library, library.ordinaryOpen.id) === key) library.ordinaryOpen = undefined;
   if (library.drafts.has(key)) return publishLibrary(library, cleared);
@@ -77,6 +83,13 @@ function openFailure(id: string, cause: unknown) {
   return { opening: undefined, openFailure: { id, cause }, openError: ERROR_CATALOG.DASHBOARD_READ_FAILED.text };
 }
 
+function finishOpen(library: SpreadsheetLibrary, request: { id: string }) {
+  const selected = library.panelOpen === request;
+  if (library.ordinaryOpen === request) library.ordinaryOpen = undefined;
+  else if (!selected) return 'superseded';
+  return selected || !library.panelOpen ? 'visible' : 'background';
+}
+
 export async function openFile(library: SpreadsheetLibrary, id: string | null): Promise<void> {
   library.ordinaryOpen = undefined;
   const key = id === null ? undefined : draftKey(library, id);
@@ -84,20 +97,22 @@ export async function openFile(library: SpreadsheetLibrary, id: string | null): 
     if (!library.panelOpen) publishLibrary(library, cleared);
     return;
   }
-  const request = { id };
+  const panel = library.panelOpen;
+  const selected = panel && draftKey(library, panel.id) === key;
+  const request = selected ? acquirePanel(library, panel.id, panel.owner) : { id };
   library.ordinaryOpen = request;
-  if (!library.panelOpen) publishLibrary(library, { ...cleared, opening: id });
+  if (!panel || selected) publishLibrary(library, { ...cleared, opening: request.id });
+  let opened: SavedWorkbook;
   try {
-    const opened = await library.client.workbookOpen(id);
-    if (request !== library.ordinaryOpen) return;
-    acceptOpen(library, key, opened);
-    library.ordinaryOpen = undefined;
-    publishLibrary(library, library.panelOpen ? {} : cleared);
+    opened = await library.client.workbookOpen(id);
   } catch (cause) {
-    if (request !== library.ordinaryOpen) return;
-    library.ordinaryOpen = undefined;
-    if (!library.panelOpen) publishLibrary(library, openFailure(id, cause));
+    if (finishOpen(library, request) === 'visible') publishLibrary(library, openFailure(request.id, cause));
+    return;
   }
+  const target = finishOpen(library, request);
+  if (target === 'superseded') return;
+  acceptOpen(library, key, opened);
+  publishLibrary(library, target === 'visible' ? cleared : {});
 }
 
 export async function readFileVersion({ client }: SpreadsheetLibrary, libraryId: string, version: number): Promise<SavedWorkbook> {
