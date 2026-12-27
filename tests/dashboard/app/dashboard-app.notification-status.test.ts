@@ -143,7 +143,8 @@ it.each(["main", "Search"])("keeps focus on %s after opening a run and closing N
   const m = await mount();
   await m.greet(READY);
   await m.openBell();
-  const previous = { state: window.history.state, url: location.href };
+  const previousState: unknown = window.history.state;
+  const previousUrl = location.href;
   const row = m.open();
   row.focus();
   const frames: FrameRequestCallback[] = [];
@@ -157,8 +158,8 @@ it.each(["main", "Search"])("keeps focus on %s after opening a run and closing N
     if (destination === "Search") {
       target.focus();
       await act(async () => {
-        window.history.replaceState(previous.state, "", previous.url);
-        window.dispatchEvent(new PopStateEvent("popstate", { state: previous.state }));
+        window.history.replaceState(previousState, "", previousUrl);
+        window.dispatchEvent(new PopStateEvent("popstate", { state: previousState }));
       });
       assert.equal(new URLSearchParams(location.search).get("run"), null);
     }
