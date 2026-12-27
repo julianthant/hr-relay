@@ -257,9 +257,10 @@ export function backupPublication() {
       publishBackupFile(stage, path, check);
       if (!windows) return;
       const expected = owned.get(stage);
-      if (!expected || backupIdentity(path) !== expected) throw new Error("windows-backup-publication-changed");
+      if (!expected) throw new Error("windows-backup-publication-changed");
       owned.delete(stage);
       owned.set(path, expected);
+      if (backupIdentity(path) !== expected) throw new Error("windows-backup-publication-changed");
       if (path.endsWith(".manifest.json")) deferCompletion(path, attempt, check);
     },
     remove,
