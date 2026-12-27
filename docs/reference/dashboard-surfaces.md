@@ -1160,8 +1160,12 @@ controls and settled rows, mark stale authority, and refuse row navigation and e
 Analytics reuses a current report when you return to its date range. If runs changed in that range
 or the report expired, the previous figures stay visible while browsing and CSV export wait.
 While the dashboard is hidden, changes accumulate for one population read when it becomes visible.
-Leaving the range cancels that wait or its pending read. Closing or changing a Runs selection
+Leaving the range cancels that wait or its pending read. Clearing or changing a Runs selection
 cancels its pending browse, day, run detail and Logs requests.
+Closing Analytics can leave a Runs list refresh in progress. Reopening the same list with the same
+client and population rejoins that request even while hidden. No new read starts while hidden.
+If the refreshed report expires or runs change in the range before Analytics reopens, the first
+render keeps the previous report and rows together. Export stays blocked until fresh results arrive.
 A same-authority reset keeps the last complete report and browse together, including the focused
 Runs or Logs control. The browser reads the current population before refreshing its browse.
 If a population or browse refresh fails, the report, Runs or Logs leave the screen and one centered
