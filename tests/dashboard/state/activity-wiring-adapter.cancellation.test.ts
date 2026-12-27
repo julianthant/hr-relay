@@ -156,16 +156,17 @@ it.each(["browse", "day", "detail", "logs"])("stops a closed Analytics selection
     const signal = vi.mocked(client.readActivityPopulation).mock.calls[0]?.[2];
     assert.equal(signal?.aborted, false);
     if (stage !== "browse") assert.equal(vi.mocked(client.dashboardDay).mock.calls[0]?.[1], signal);
-    if (stage === "detail" || stage === "logs") assert.equal(vi.mocked(client.runDetail).mock.calls[0]?.[1], signal);
-    if (stage === "logs") {
+    const startedRunReads = stage === "detail" || stage === "logs";
+    if (startedRunReads) {
+      assert.equal(vi.mocked(client.runDetail).mock.calls[0]?.[1], signal);
       assert.equal(vi.mocked(client.runSection).mock.calls[0]?.[2]?.signal, signal);
     }
     await act(async () => root.render(null));
     assert.equal(signal?.aborted, true);
     await act(async () => held.resolve());
     assert.equal(vi.mocked(client.dashboardDay).mock.calls.length, stage === "browse" ? 0 : 1);
-    assert.equal(vi.mocked(client.runDetail).mock.calls.length, stage === "detail" || stage === "logs" ? 1 : 0);
-    assert.equal(vi.mocked(client.runSection).mock.calls.length, stage === "logs" ? 1 : 0);
+    assert.equal(vi.mocked(client.runDetail).mock.calls.length, startedRunReads ? 1 : 0);
+    assert.equal(vi.mocked(client.runSection).mock.calls.length, startedRunReads ? 1 : 0);
     await assert.rejects(state!.exportCsv());
     assert.equal(vi.mocked(client.exportActivityPopulationCsv).mock.calls.length, 0);
   } finally {
