@@ -1,6 +1,9 @@
 import { join } from "node:path";
-import type { RuntimeAdmission } from "../admission/admission.js";
-import { inspectStartupStore, StoreWitnessRefused } from "../admission/stopped-store-witness.js";
+import { randomUUID } from "node:crypto";
+import { authorityContentFingerprint } from "../sqlite/authority-inspection.js";
+import { publish, replaceWitnessFile, type PublicationGuard } from "../admission/store-witness-publication.js";
+import type { LayoutFiles } from "./layout-files.js";
+import { assertReadableStore, requireStoreWitness, StoreWitnessRefused } from "../admission/stopped-store-witness.js";
 import { assertOwner, checkEnrollment, readSignedWitness, same, witnessFiles } from "../admission/store-witness-files.js";
 import { Pin, StoreWitnessSchema } from "../admission/store-witness-schema.js";
 import { readPrivateFile, withPrivateFileLock } from "../configuration/credential-safe-file.js";
@@ -21,15 +24,33 @@ function layoutStore(intent: FixedLayoutIntent, profileId: string) {
   return { store, paths, pin, current: pin.current };
 }
 
-export function needsLayoutConversion(intent: FixedLayoutIntent) {
-  return intent.profiles.some(({ profileId }) => {
-    const marker = intent.control.find(row => row.path === "stopped-store-" + profileId + ".enrolled");
-    if (marker?.kind !== "file") throw new StoreWitnessRefused("enrollment");
-    return marker.digest === hash(Buffer.from(profileId)) && layoutStore(intent, profileId).current.version === 1;
+export function legacyLayout(intent: FixedLayoutIntent) {
+  return intent.control.some(entry => {
+    const id = /^stopped-store-([0-9a-f-]+)\.enrolled$/iu.exec(entry.path)?.[1];
+    return id !== undefined && entry.kind === "file" && entry.digest === hash(Buffer.from(id));
   });
 }
 
-function provePublication(source: ReturnType<typeof layoutStore>, plan: FixedLayoutActivation) {
+export function needsLayoutConversion(intent: FixedLayoutIntent) {
+  let pending = false;
+  for (const plan of intent.profiles) {
+    const source = layoutStore(intent, plan.profileId);
+    if (source.current.version === 1) pending = true;
+    else {
+      const { store, paths, current, pin } = source;
+      if (pin.pending || pin.upgrade || current.generation < plan.preAuthorityGeneration + 1
+        || fileStatus(join(store.control, paths.lock), true)) throw new StoreWitnessRefused("stale");
+      const verified = requireStoreWitness(store, plan.authorityPath, path => withReadonlyAuthoritySnapshot(path, database => {
+        assertReadableStore(store, { database });
+        return readMetaRow(database);
+      }, 250, "reader"));
+      if (!same(current, verified)) throw new StoreWitnessRefused("replay");
+    }
+  }
+  return pending;
+}
+
+function provePublication(source: ReturnType<typeof layoutStore>, plan: FixedLayoutActivation, fingerprint?: string) {
   const { store, paths, pin, current } = source;
   const published = readSignedWitness(StoreWitnessRefused, paths, "witness", StoreWitnessSchema);
   if (!published || pin.upgrade || pin.replaced || current.generation !== plan.preAuthorityGeneration + 1) throw new StoreWitnessRefused("transition");
@@ -40,16 +61,30 @@ function provePublication(source: ReturnType<typeof layoutStore>, plan: FixedLay
       || !same(published, current) && !same(published, next)) throw new StoreWitnessRefused("transition");
   } else if (!same(published, current)) throw new StoreWitnessRefused("stale");
   assertOwner(StoreWitnessRefused, store, published);
-  withReadonlyAuthoritySnapshot(plan.authorityPath, database => {
+  const fences = withReadonlyAuthoritySnapshot(plan.authorityPath, database => {
     const meta = readMetaRow(database);
     if (meta.installation_id !== current.installationId || meta.profile_id !== current.profileId || meta.schema_version !== current.schemaVersion
       || meta.authority_generation !== current.generation || current.fences !== witnessDigest(database, current.version)
       || next && next.fences !== witnessDigest(database, next.version)) throw new StoreWitnessRefused("generation");
-  });
-  return published;
+    if (fingerprint !== undefined && authorityContentFingerprint(database) !== fingerprint) throw new StoreWitnessRefused("replay");
+    return fingerprint && current.version === 1 ? witnessDigest(database, 2) : current.fences;
+  }, 250, "reader");
+  return { published, fences };
 }
 
-type Conversion = Readonly<{ machine: RuntimeAdmission; inspection: Parameters<typeof inspectStartupStore>[2] }>;
+type Conversion = Readonly<{ files: LayoutFiles; fingerprint: string }>;
+
+function convert(source: ReturnType<typeof layoutStore>, proof: ReturnType<typeof provePublication>, changed: boolean, guard: PublicationGuard) {
+  const { current, pin } = source;
+  const paths = { ...source.paths, guard };
+  const next = pin.pending ?? { ...current, version: 2 as const, publication: randomUUID(), fences: proof.fences };
+  guard.check();
+  if (!pin.pending) publish(paths, "pin", { current, pending: next }, "full");
+  if (!changed) replaceWitnessFile(paths.enrolled, Buffer.from("2:" + current.profileId), "full", guard);
+  if (!same(proof.published, next)) publish(paths, "witness", next, "full");
+  publish(paths, "pin", { current: next }, "full");
+  guard.check();
+}
 
 export function completedLayoutWitness(intent: FixedLayoutIntent, plan: FixedLayoutActivation, conversion?: Conversion) {
   if (intent.phase !== "complete") throw new StoreWitnessRefused("transition");
@@ -59,19 +94,13 @@ export function completedLayoutWitness(intent: FixedLayoutIntent, plan: FixedLay
   return withPrivateFileLock(store.control, paths.lock, held => {
     const locked = layoutStore(intent, plan.profileId);
     if (!same(locked.pin, source.pin) || !locked.paths.key.equals(paths.key)) throw new StoreWitnessRefused("replay");
-    const published = provePublication(locked, plan);
+    const proof = provePublication(locked, plan, conversion?.fingerprint);
     const marker = readPrivateFile(paths.enrolled, { label: "lock", maxBytes: 64 });
     const changed = marker?.bytes.equals(Buffer.from("2:" + plan.profileId)) === true;
-    checkEnrollment(StoreWitnessRefused, paths, changed && locked.pin.pending ? locked.pin.pending : published);
-    if (conversion && locked.current.version === 1) {
-      if (conversion.machine.stateRoot !== store.stateRoot || conversion.machine.locator.installationId !== store.binding.installationId
-        || conversion.inspection.authorityGeneration !== locked.current.generation || conversion.inspection.schemaVersion !== locked.current.schemaVersion) {
-        throw new StoreWitnessRefused("binding");
-      }
-      held.assertHeld();
-      inspectStartupStore(conversion.machine, plan.profileId, conversion.inspection);
-      held.assertHeld();
-    }
+    checkEnrollment(StoreWitnessRefused, paths, changed && locked.pin.pending ? locked.pin.pending : proof.published);
+    held.assertHeld();
+    if (conversion && locked.current.version === 1) convert(locked, proof, changed, conversion.files.guard(plan.profileId, held));
+    held.assertHeld();
     return { image: locked.current, changed };
   }, "witness");
 }

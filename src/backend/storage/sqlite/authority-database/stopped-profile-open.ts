@@ -1,7 +1,7 @@
 import { resumePendingLogout } from "./pending-logout.js";
 import { type LogoutContext, type LogoutCustody } from "./pending-logout-custody.js";
 import { type NativeOpenPurpose, type ReadLaneImage } from "./native-open.js";
-import { inspectCommittedLayout, publishFixedLayoutActivation } from "./fixed-layout-activation.js";
+import { inspectCommittedLayout, inspectLayoutActivation, publishFixedLayoutActivation } from "./fixed-layout-activation.js";
 import { convertStartupUpgradeLogout } from "./stopped-upgrades.js";
 import type { LogMutation } from "../../events/log-mutations.js";
 import { existsSync } from "node:fs";
@@ -53,15 +53,15 @@ function openFixedLayoutSource(access: StoppedOpenAccess, options: { machine: Ru
     migrationOwner: "fixed-layout-source", openMode: "storage-doctor-read-only-no-migrate" }, { clock, purpose: "stopped-layout-source", slowOperation });
 }
 
-function stoppedPublishFixedLayoutActivation(access: StoppedOpenAccess, inspect: boolean, admission: RuntimeAdmission) {
+function stoppedPublishFixedLayoutActivation(access: StoppedOpenAccess, admission: RuntimeAdmission) {
   return publishFixedLayoutActivation(admission, (path, clock) => {
     const resource = access.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "fixed-layout-target",
-      openMode: inspect ? "storage-doctor-read-only-no-migrate" : "read-write" }, { clock, purpose: "stopped-layout-target" });
+      openMode: "read-write" }, { clock, purpose: "stopped-layout-target" });
     return {
       resource, close: () => resource.close(), classify: (intent, backupPath) => access.classify(resource, intent, backupPath),
       readApp: () => fixedLayoutAppSettings(access.native(resource)), withPublication: work => resource.withAuthorityTransaction(work),
     };
-  }, inspect);
+  });
 }
 
 function openStoppedRestoreProjection(access: StoppedOpenAccess, request: { admission: RuntimeAdmission, input: unknown, clock?: Clock, slowOperation?: SlowOperationHook }): AuthorityDatabase {
@@ -136,8 +136,8 @@ export function bindStoppedOpens(access: StoppedOpenAccess) {
       openStoppedStartupRecovery: openStoppedStartupRecovery.bind(undefined, access),
       openFixedLayoutSource: openFixedLayoutSource.bind(undefined, access),
       inspectCommittedLayout,
-      inspectFixedLayoutActivation: stoppedPublishFixedLayoutActivation.bind(undefined, access, true),
-      publishFixedLayoutActivation: stoppedPublishFixedLayoutActivation.bind(undefined, access, false),
+      inspectFixedLayoutActivation: inspectLayoutActivation,
+      publishFixedLayoutActivation: stoppedPublishFixedLayoutActivation.bind(undefined, access),
       openStoppedRestoreProjection: openStoppedRestoreProjection.bind(undefined, access),
       openStoppedSpanRootRepair: openStoppedSpanRootRepair.bind(undefined, access),
       initializeProfile: initializeProfileStore.bind(undefined, access),

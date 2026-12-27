@@ -1,16 +1,14 @@
-import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
-import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { authorityContentFingerprint } from "../sqlite/authority-inspection.js";
 import { AuthorityBackupManifestSchema } from "../sqlite/recovery-contracts.js";
 import { readMetaRow } from "../sqlite/authority-connection.js";
 import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
 import { assertReadableStore, requireStoreWitness } from "../admission/stopped-store-witness.js";
-import { numericFileIdentity, fileStatus, privateFileNumber } from "../file-identity.js";
+import { fileStatus, privateFileNumber } from "../file-identity.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
 import { file, hash } from "./existing-data-backup-files.js";
-import { fixedLayoutEntries, type FixedLayoutActivation, type FixedLayoutIntent, type FixedLayoutRewrite } from "./fixed-layout-plan.js";
+import type { FixedLayoutActivation, FixedLayoutIntent, FixedLayoutRewrite } from "./fixed-layout-plan.js";
 import { completedLayoutWitness } from "./layout-conversion.js";
 
 export function bindLayoutDatabase(path: string) {
@@ -54,35 +52,6 @@ export function layoutWitnessRewrites(intent: FixedLayoutIntent, plan: FixedLayo
     if (hasUnprovedSourceClosure(cause)) throw cause;
     throw new Error("fixed-layout-entry-changed", { cause });
   }
-}
-
-function layoutPrestate(intent: FixedLayoutIntent, plan: FixedLayoutActivation, locked: boolean) {
-  const root = join(intent.targetWorkspace, ".tracker"), name = "stopped-store-" + plan.profileId;
-  const path = "profiles/" + plan.profileId + "/state.db";
-  const control = fixedLayoutEntries(join(root, "control")).filter(row => !locked || row.path !== name + ".lock");
-  const data = fixedLayoutEntries(join(root, "data")).filter(row => ![path, path + "-wal", path + "-shm"].includes(row.path));
-  const journal = readdirSync(root).sort().filter(entry => entry !== "data" && entry !== "control").map(entry => {
-    const record = file(join(root, entry));
-    return { entry, ...numericFileIdentity(record.identity), digest: hash(record.bytes) };
-  });
-  for (const [entries, original, leaf] of [[data, intent.data, "machine/" + name + ".json"], [control, intent.control, name + ".pin"]] as const) {
-    const expected = original.find(row => row.path === leaf);
-    if (expected?.kind !== "file" || canonicalJsonStringify(entries.find(row => row.path === leaf)) !== canonicalJsonStringify(expected)) {
-      throw new Error("fixed-layout-entry-changed");
-    }
-  }
-  return canonicalJsonStringify({ data, control, journal });
-}
-
-export function bindLayoutPrestate(intent: FixedLayoutIntent, plan: FixedLayoutActivation) {
-  const marker = intent.control.find(row => row.path === "stopped-store-" + plan.profileId + ".enrolled");
-  const original = intent.control.find(row => row.path === "stopped-store-" + plan.profileId + ".pin");
-  const initial = marker?.kind === "file" && marker.digest === hash(Buffer.from(plan.profileId))
-    && original?.kind === "file" && original.digest === hash(file(join(intent.targetWorkspace, ".tracker", "control", original.path)).bytes)
-    ? layoutPrestate(intent, plan, false) : undefined;
-  return (locked: boolean) => {
-    if (!initial || initial !== layoutPrestate(intent, plan, locked)) throw new Error("fixed-layout-entry-changed");
-  };
 }
 
 export function assertLayoutBackupBytes(stateRoot: string, installationId: string, plan: FixedLayoutActivation) {

@@ -8,18 +8,17 @@ import { capturedInstantClock, type Clock } from "../../../../rules/time/clock.j
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { assertReadableStore, storeOwner } from "../../admission/stopped-store-witness.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
-import { fixedLayoutOutputPaths, fixedLayoutSettingsUpdate, type FixedLayoutActivation } from "../../maintenance/fixed-layout.js";
+import { fixedLayoutOutputPaths, fixedLayoutSettingsUpdate, readFixedLayoutIntent, type FixedLayoutActivation } from "../../maintenance/fixed-layout.js";
 import { retainAuthoritySourceClosure } from "../../source-closure.js";
 import { readMetaRow } from "../authority-connection.js";
 import { authorityContentFingerprint, inspectOpenDatabase } from "../authority-inspection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { assertFixedLayoutPublications, fixedLayoutAppSettings, fixedLayoutChangedAuthorityTables, fixedLayoutSettingsSnapshots, fixedLayoutUnchangedAuthorityFingerprint, FixedLayoutSettingsSnapshotRowSchema } from "../authority-upgrades.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../migrations.js";
-import { createNativeRows } from "./native-rows.js";
 import { withVerifiedBackupCopy } from "../verified-backup-copy.js";
 import { withReadonlyAuthoritySnapshot, withAuthorityDatabaseReadOnly } from "../readonly-authority-snapshot.js";
 import { withReadSnapshot } from "./read-snapshots.js";
-import type { AuthoritySession } from "./session.js";
+import { stoppedLayoutRecordReader, type AuthoritySession } from "./session.js";
 
 type ActivationResult = "prestate" | "committed";
 type SettingsRepositories = Readonly<{
@@ -63,30 +62,31 @@ function writeFixedLayoutActivation(intent: FixedLayoutActivation, readApp: Acti
   }
 }
 
-export function publishFixedLayoutActivation(admission: RuntimeAdmission, openTarget: (path: string, clock: Clock) => ActivationTarget, inspect: boolean) {
+export function publishFixedLayoutActivation(admission: RuntimeAdmission, openTarget: (path: string, clock: Clock) => ActivationTarget) {
   const intent = admission.stopped.fixedLayoutActivation(), path = join(admission.stateRoot, "state.db");
   const clock = capturedInstantClock(intent.snapshot.capturedAt);
   admission.stopped.assertFixedLayoutDatabase(path);
+  const layout = admission.stopped.layoutWitness();
+  if (!layout) throw new Error("fixed-layout-admission-required");
+  layout.files.check();
+  const observed = inspectLayoutActivation(admission);
+  layout.files.check();
+  if (observed.state === "already-activated") return { state: "already-activated" as const, configSnapshotId: intent.snapshot.configSnapshotId };
   const database = openTarget(path, clock);
   let primary: { error: unknown } | undefined;
-  let result: Readonly<{ state: "activated" | "already-activated" | "prestate"; configSnapshotId: string }> | undefined;
   try {
     const backupPath = join(admission.stateRoot, "backups", "authority", intent.backupFileName);
-    const prior = database.classify(intent, backupPath);
-    if (!inspect && prior === "prestate") {
-      database.withPublication(repositories => {
-        admission.stopped.assertFixedLayoutDatabase(path);
-        writeFixedLayoutActivation(intent, database.readApp, repositories);
-      });
-    }
-    if (!inspect && database.classify(intent, backupPath) !== "committed") throw new Error("fixed-layout-activation-unproved");
-    result = { state: prior === "committed" ? "already-activated" : inspect ? "prestate" : "activated", configSnapshotId: intent.snapshot.configSnapshotId };
+    if (database.classify(intent, backupPath) !== "prestate") throw new Error("fixed-layout-activation-baseline-changed");
+    database.withPublication(repositories => {
+      admission.stopped.assertFixedLayoutDatabase(path);
+      writeFixedLayoutActivation(intent, database.readApp, repositories);
+    });
+    if (database.classify(intent, backupPath) !== "committed") throw new Error("fixed-layout-activation-unproved");
   } catch (error) { primary = { error }; }
   try { database.close(); }
   catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { database: database.resource, admission }); }
   if (primary !== undefined) throw primary.error;
-  if (result === undefined) throw new Error("fixed-layout-activation-result-missing");
-  return result;
+  return { state: "activated" as const, configSnapshotId: intent.snapshot.configSnapshotId };
 }
 
 function baselineOutputPaths(baseline: DatabaseSync, intent: FixedLayoutActivation, baselineApp: ReturnType<typeof fixedLayoutAppSettings>,
@@ -198,21 +198,39 @@ function classifyBackup(connection: ActivationConnection, intent: FixedLayoutAct
 export function inspectCommittedLayout(machine: RuntimeAdmission, plan: FixedLayoutActivation) {
   machine.checks.assertExclusive();
   machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
+  const context = machine.readInstallationContext();
+  const journal = context && readFixedLayoutIntent(context.workspace);
+  if (!journal || journal.phase === "moving" || journal.installationId !== machine.locator.installationId
+    || !journal.profiles.some(member => canonicalJsonStringify(member) === canonicalJsonStringify(plan))) throw new Error("fixed-layout-claim-changed");
   const root = join(machine.stateRoot, "profiles", plan.profileId);
   const path = join(root, "state.db");
   if (plan.authorityPath !== path || !machine.machine.readStartupProfileIds().includes(plan.profileId)) throw new Error("fixed-layout-activation-path-mismatch");
   machine.checks.assertStateRoot(path);
+  const result = inspectLayoutSnapshot(machine, plan, true);
+  if (result.state !== "committed") throw new Error("fixed-layout-activation-unproved");
+  return result.fingerprint;
+}
+
+export function inspectLayoutActivation(admission: RuntimeAdmission) {
+  const plan = admission.stopped.fixedLayoutActivation();
+  admission.stopped.assertFixedLayoutDatabase(plan.authorityPath);
+  const result = inspectLayoutSnapshot(admission, plan, false);
+  admission.stopped.assertFixedLayoutDatabase(plan.authorityPath);
+  return { state: result.state === "committed" ? "already-activated" : "prestate", configSnapshotId: plan.snapshot.configSnapshotId };
+}
+
+function inspectLayoutSnapshot(admission: RuntimeAdmission, plan: FixedLayoutActivation, committed: boolean) {
+  const path = plan.authorityPath;
   return withReadonlyAuthoritySnapshot(path, database => {
     const inspection = inspectOpenDatabase(database, false);
-    if (inspection.installationId !== machine.locator.installationId || inspection.profileId !== plan.profileId) throw new Error("fixed-layout-installation-required");
-    const rows = createNativeRows(database, () => { throw new Error("fixed-layout-source-read-only-required"); });
+    if (inspection.installationId !== admission.locator.installationId || inspection.profileId !== plan.profileId) throw new Error("fixed-layout-installation-required");
+    const readRecord = stoppedLayoutRecordReader(database);
     const state = classifyBackup({
-      admission: machine, path, database, readSnapshot: work => work(),
-      readCommand: id => rows.readRecord("commands", id, CommandRequestSchema),
-      readCommandAudit: id => rows.readRecord("command_audits", id, CommandAuditRecordSchema),
-    }, plan, join(root, "backups", "authority", plan.backupFileName), true);
-    if (state !== "committed") throw new Error("fixed-layout-activation-unproved");
-    return inspection.authorityContentFingerprint;
+      admission, path, database, readSnapshot: work => work(),
+      readCommand: id => readRecord("commands", id, CommandRequestSchema),
+      readCommandAudit: id => readRecord("command_audits", id, CommandAuditRecordSchema),
+    }, plan, join(dirname(path), "backups", "authority", plan.backupFileName), committed);
+    return { state, fingerprint: inspection.authorityContentFingerprint };
   }, 250, "reader");
 }
 

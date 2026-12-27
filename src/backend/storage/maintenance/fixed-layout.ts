@@ -1,3 +1,4 @@
+import type { LayoutFiles } from "./layout-files.js";
 import { assertMovingWitnesses, layoutWitnessRewrites } from "./fixed-layout-witness.js";
 import { assertMaintenanceCustodyAvailable } from "./custody-availability.js";
 import { lstatSync, readdirSync } from "node:fs";
@@ -41,7 +42,7 @@ function assertPublication(intent: FixedLayoutIntent, directory: string) {
   return previous;
 }
 
-export function publishFixedLayoutIntent(operation: OfflineMaintenanceOperation, input: FixedLayoutIntent): FixedLayoutIntent {
+export function publishFixedLayoutIntent(operation: OfflineMaintenanceOperation, input: FixedLayoutIntent, files?: LayoutFiles): FixedLayoutIntent {
   const intent = FixedLayoutIntentSchema.parse(input), workspace = offlineMaintenanceWorkspace(operation);
   if (workspace !== intent.sourceWorkspace && workspace !== intent.targetWorkspace) throw new Error("fixed-layout-operation-foreign");
   operation.assertHeld();
@@ -53,9 +54,14 @@ export function publishFixedLayoutIntent(operation: OfflineMaintenanceOperation,
   const content = Buffer.from(`${JSON.stringify(intent)}\n`);
   if (lstatSync(path, { throwIfNoEntry: false }) !== undefined && previous?.phase === intent.phase) return previous;
   operation.assertHeld();
+  files?.check();
   if (lstatSync(stage, { throwIfNoEntry: false }) === undefined) writePrivateStage(stage, content);
   else if (hash(file(stage, "managed data").bytes) !== hash(content)) throw new Error("fixed-layout-journal-stage-changed");
-  operation.assertHeld(); replacePrivateFile(stage, path); fsyncPath(directory);
+  files?.replace({}, stage, path, content);
+  operation.assertHeld();
+  replacePrivateFile(stage, path);
+  fsyncPath(directory);
+  files?.check();
   return readFixedLayoutIntent(intent.targetWorkspace) ?? (() => { throw new Error("fixed-layout-journal-missing"); })();
 }
 

@@ -186,8 +186,8 @@ export function createStopped(self: RuntimeAdmission, issue: IssueAdmission) {
     fixedLayoutActivation: () => fixedLayoutActivation(self),
     layoutWitness: () => {
       if (recordOf(self).scope !== "profile-layout") return undefined;
-      const { activation, assertOriginal } = fixedLayoutSource(self);
-      return { activation, assertOriginal };
+      const { activation, files } = fixedLayoutSource(self);
+      return { activation, files };
     },
     assertFixedLayoutDatabase: (path: string) => { assertFixedLayoutDatabase(self, path); },
     readStoppedControlCredentialInventorySource: (claim: StoppedControlProfileInventory) => readStoppedControlCredentialInventorySource(self, claim),

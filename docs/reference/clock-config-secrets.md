@@ -1158,7 +1158,11 @@ witness and file identities again under lock and hashes the sorted protected row
 An interrupted activation with a pending pin stays held. The journal cannot reconstruct the old pin inode or its optional replaced image.
 
 After all children close and the complete journal is durable, stopped startup converts version 1 witnesses to version 2.
-A completed restart finishes that conversion before writable admission, including when the enrollment marker already advanced.
+On restart, stopped startup syncs the completed journal directory again. Before conversion it compares every
+person’s committed settings, command history and unchanged authority rows with the recorded backup.
+It checks the same journal, stage, registry, backups, protected rows and file identities through both passes.
+Each replacement must match its private stage under the held lock. A settled version 2 pin still requires
+the matching signed witness, live protected rows and version 2 enrollment marker.
 Command identity checks authenticate protected history through the exact stopped layout admission.
 Retained run snapshots remain immutable. Named output publication binds their former person root to
 the completed same-person layout plan before resolving the moved physical destination; external

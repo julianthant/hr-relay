@@ -5,7 +5,11 @@ import { darwinWitness, fsyncPath, replacePrivateFile, writePrivateStage } from 
 import { readIntPragma, readTextPragma } from "../sqlite/authority-connection.js";
 import type { Head, StoreWitness } from "./store-witness-schema.js";
 
-type Files = Readonly<{ pin: string; witness: string; key: Buffer }>;
+export type PublicationGuard = {
+  check(): void;
+  replace(stage: string, path: string, bytes: Buffer): void;
+};
+type Files = Readonly<{ pin: string; witness: string; key: Buffer; guard?: PublicationGuard }>;
 export type Role = "pin" | "witness";
 
 export function mac(paths: Files, role: Role, value: unknown) {
@@ -14,14 +18,17 @@ export function mac(paths: Files, role: Role, value: unknown) {
 
 export function publish(paths: Files, role: Role, value: Head | StoreWitness, sync?: "full" | "barrier") {
   const bytes = Buffer.from(canonicalJsonStringify({ value, mac: mac(paths, role, value).toString("hex") }));
-  replaceWitnessFile(paths[role], bytes, sync);
+  replaceWitnessFile(paths[role], bytes, sync, paths.guard);
 }
 
-export function replaceWitnessFile(path: string, bytes: Buffer, sync?: "full" | "barrier") {
+export function replaceWitnessFile(path: string, bytes: Buffer, sync?: "full" | "barrier", guard?: PublicationGuard) {
   const stage = join(dirname(path), `.stopped-store.${randomUUID()}.tmp`);
+  guard?.check();
   writePrivateStage(stage, bytes, sync && "barrier");
+  guard?.replace(stage, path, bytes);
   replacePrivateFile(stage, path);
   fsyncPath(dirname(path), sync);
+  guard?.check();
 }
 
 export function witnessVolumes(input: { database: Parameters<typeof readIntPragma>[0]; path: string }, paths: Files) {

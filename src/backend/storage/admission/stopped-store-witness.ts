@@ -37,9 +37,7 @@ const files = witnessFiles.bind(null, StoreWitnessRefused);
 const assertEnrollment = checkEnrollment.bind(null, StoreWitnessRefused);
 type Files = ReturnType<typeof files>;
 const assertOwner = verifyOwner.bind(null, StoreWitnessRefused);
-function read<T>(paths: Files, role: Role, schema: z.ZodType<T>) {
-  return readSignedWitness(StoreWitnessRefused, paths, role, schema);
-}
+function read<T>(paths: Files, role: Role, schema: z.ZodType<T>) { return readSignedWitness(StoreWitnessRefused, paths, role, schema); }
 function current(store: Store, paths: Files, allowInitial = false, pin = read(paths, "pin", Pin)): StoreWitness {
   const image = read(paths, "witness", StoreWitnessSchema);
   if (!pin || !image || pin.pending || !same(pin.current, image)) {
@@ -210,11 +208,12 @@ function protectedPrior(store: Store, paths: Files, { upgrade: source, database,
   const pin = read(paths, "pin", Pin), prior = source ? upgradePrior(store, paths, source, pin) : current(store, paths, false, pin);
   if (capture && "layout" in capture) {
     admission.stopped.assertFixedLayoutDatabase(capture.layout.authorityPath);
-    capture.recheck(true);
+    capture.files.check({ profileId: capture.layout.profileId, locked: true, writing: true });
     if (source || !same(pin, capture.pin)) throw new StoreWitnessRefused("replay");
     return { prior, pin: undefined, recheck(expected?: Head) {
       admission.stopped.assertFixedLayoutDatabase(capture.layout.authorityPath);
-      if (!expected) return capture.recheck(true);
+      capture.files.check({ profileId: capture.layout.profileId, locked: true, writing: true });
+      if (!expected) return;
       assertLayoutPending(StoreWitnessRefused, store, paths, expected);
     } };
   }
@@ -242,10 +241,9 @@ export function beginStoreWitness(input: Writer, cursor: number, dataVersion: nu
     const store = storeOwner(admission, admission.profileBinding.profileId);
     const pin = readablePin(store, files(store), { database });
     if (!pin?.current || pin.upgrade || pin.current.generation !== layout.activation.preAuthorityGeneration) throw new StoreWitnessRefused("generation");
-    if (pin.current.version === 1) {
-      layout.assertOriginal(false);
-      return { layout: layout.activation, pin, digest: pin.current.fences, publication: pin.current.publication, recheck: layout.assertOriginal };
-    }
+    layout.files.check({ profileId: layout.activation.profileId, writing: true });
+    const before = pin.current.version === 1 ? { digest: pin.current.fences, publication: pin.current.publication } : prepareFenceCommit(database, cursor, dataVersion);
+    return { ...before, layout: layout.activation, pin, files: layout.files };
   }
   return prepareFenceCommit(database, cursor, dataVersion);
 }
@@ -253,9 +251,7 @@ function postimage(store: Store, { database, capture, high }: Commit, prior: Sto
   const fences = capture && "finish" in capture ? capture.finish(high) : undefined;
   return { fences, next: imageOf(store, database, prior?.epoch ?? randomUUID(), { version: prior?.version, fences: fences?.digest }) };
 }
-export function commitWithStoreWitness(input: Commit, commit: () => void) {
-  return commitStore(input, () => undefined, commit);
-}
+export function commitWithStoreWitness(input: Commit, commit: () => void) { return commitStore(input, () => undefined, commit); }
 export function commitStore<T>(input: Commit, migrate: () => T, commit: (result: T) => void): T {
   const { admission, capture, upgrade } = input;
   if (!enrolledWriter(input)) {
@@ -277,12 +273,18 @@ export function commitStore<T>(input: Commit, migrate: () => T, commit: (result:
     if (prior?.version === 1) recheck?.();
     held.assertHeld();
     const pending = { current: prior, pending: next, ...(upgrade && { upgrade }) };
-    publish(paths, "pin", pending, "full");
+    const guard = capture && "layout" in capture ? capture.files.guard(store.binding.profileId, held, () => {
+      if (!matches(next, imageOf(store, input.database, next.epoch, { version: next.version }))) throw new StoreWitnessRefused("generation");
+    }) : undefined;
+    const publication = guard ? { ...paths, guard } : paths;
+    publish(publication, "pin", pending, "full");
+    if (guard) recheck?.(pending);
+    held.assertHeld();
     commit(result);
     if (volumes.wal) fsyncPath(volumes.wal, "full");
     held.assertHeld();
     recheck?.(pending);
-    settle(paths, next, prior, volumes.machineSync);
+    settle(publication, next, prior, volumes.machineSync);
     fences?.settled(next.publication);
     return result;
   }, "witness");

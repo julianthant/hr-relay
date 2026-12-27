@@ -43,10 +43,26 @@ export function fixedLayoutBindings({ lease, readLocator }: FixedLayoutOwner, ta
   ];
 }
 
+function retainJournal(intent: FixedLayoutIntent) {
+  const root = join(intent.targetWorkspace, ".tracker");
+  const observe = () => readdirSync(root).filter(name => name === "fixed-layout.json" || name.startsWith(".fixed-layout-")).sort().map(name => {
+    const { identity, bytes } = backupFile(join(root, name));
+    return { name, device: String(identity.device), inode: String(identity.inode), digest: backupHash(bytes) };
+  });
+  const initial = canonicalJsonStringify(observe());
+  return () => {
+    if (canonicalJsonStringify(observe()) !== initial) fail("fixed-layout-journal-changed");
+  };
+}
+
 function issueFixedLayoutPublication(movingProfileIds: MovingIds, lifetime: RuntimeLifetimeLock, intent: FixedLayoutIntent): FixedLayoutPublication {
   const journal = readFixedLayoutIntent(intent.targetWorkspace);
-  if (journal === undefined) throw new Error("fixed-layout-journal-missing");
-  return issuePublication(intent.operationId, lifetime, consume => publishLayout(movingProfileIds, journal, lifetime, consume));
+  if (journal === undefined || canonicalJsonStringify(journal) !== canonicalJsonStringify(intent)) throw new Error("fixed-layout-journal-changed");
+  const checkJournal = retainJournal(journal);
+  return issuePublication(intent.operationId, lifetime, consume => {
+    checkJournal();
+    return publishLayout(movingProfileIds, journal, lifetime, consume);
+  });
 }
 
 type ProfileSource = Readonly<{ admission: RuntimeAdmission; closure: StoppedBackupClosure }>;
@@ -134,12 +150,15 @@ function checkMovingLayout(movingProfileIds: MovingIds, intent: FixedLayoutInten
 function moveFixedLayoutFiles(movingProfileIds: MovingIds, operation: OfflineMaintenanceOperation, intent: FixedLayoutIntent): FixedLayoutIntent {
   if (offlineMaintenanceWorkspace(operation) !== intent.sourceWorkspace || intent.phase !== "moving"
     || canonicalJsonStringify(readFixedLayoutIntent(intent.targetWorkspace)) !== canonicalJsonStringify(intent)) throw new Error("fixed-layout-move-unbound");
+  checkMovingLayout(movingProfileIds, intent);
   publishFixedLayoutIntent(operation, intent);
+  const checkJournal = retainJournal(intent);
   const source = join(intent.sourceWorkspace, ".tracker"), target = join(intent.targetWorkspace, ".tracker");
   const held = () => {
     operation.assertHeld();
     checkMovingLayout(movingProfileIds, intent);
     proveProfileRootsUnused([join(source, "data"), join(target, "data")]);
+    checkJournal();
     operation.assertHeld();
   };
   held();
@@ -150,6 +169,7 @@ function moveFixedLayoutFiles(movingProfileIds: MovingIds, operation: OfflineMai
   if (lstatSync(join(source, "data"), { throwIfNoEntry: false }) === undefined) {
     createPrivateDirectory(join(source, "data"), { mode: 0o700 }); fsyncPath(source);
   }
+  held();
   const fence = join(source, "data", ".runtime-source-fence.json");
   if (lstatSync(fence, { throwIfNoEntry: false }) === undefined) {
     if (readdirSync(join(source, "data")).length !== 0) throw new Error("fixed-layout-source-fence-unknown");
@@ -166,10 +186,13 @@ function moveFixedLayoutFiles(movingProfileIds: MovingIds, operation: OfflineMai
     const stage = join(dirname(path), `.fixed-layout-${intent.operationId}.stage`);
     if (lstatSync(stage, { throwIfNoEntry: false }) === undefined) writePrivateStage(stage, Buffer.from(binding.content));
     else if (backupHash(backupFile(stage, "managed data").bytes) !== binding.after) throw new Error("fixed-layout-binding-stage-changed");
-    replacePrivateFile(stage, path); fsyncPath(dirname(path));
+    held();
+    replacePrivateFile(stage, path);
+    fsyncPath(dirname(path));
   }
   operation.assertHeld();
   checkMovingLayout(movingProfileIds, intent, true);
+  checkJournal();
   return publishFixedLayoutIntent(operation, { ...intent, phase: "configuring" });
 }
 

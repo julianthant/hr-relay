@@ -19,7 +19,7 @@ import {
   readFixedLayoutIntent, type FixedLayoutActivation
 } from "./fixed-layout.js";
 import { prepareStoppedBackupClosure, type StoppedBackupClosure } from "./profile-inventory.js";
-import { needsLayoutConversion } from "./layout-conversion.js";
+import { legacyLayout } from "./layout-conversion.js";
 import { activateFixedLayoutProfiles, convertLayoutProfiles } from "./startup-layout-activation.js";
 import { startupStandingsFor, startupHolds, type StartupContext } from "./startup-standing.js";
 import { repairBeforeStartupConversion, resumePendingAutomaticRestore } from "./startup-store-restore.js";
@@ -156,7 +156,7 @@ export async function prepareLayout(context: StartupContext, targetWorkspace: st
   }
   else {
     if (!needsMigration(sourceWorkspace, targetWorkspace, isolated, journal)) {
-      if (journal?.phase === "complete" && needsLayoutConversion(journal)) {
+      if (journal?.phase === "complete" && legacyLayout(journal)) {
         await withStoppedMachineStorage(targetWorkspace, lifetime, machine => convertLayoutProfiles(machine, journal));
       }
       return;

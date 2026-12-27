@@ -13,7 +13,7 @@ import type { bindTerminalResultProof } from "./execution-binding.js";
 import type { HistoryLaneConnection, HistoryLaneState } from "./history-lanes.js";
 import type { NativeClosure, NativeClosureState } from "./native-closure.js";
 import type { NativeOpenPurpose, ObservedOpen, openNativeHandle, ReadLaneImage } from "./native-open.js";
-import type { createNativeRows } from "./native-rows.js";
+import { createNativeRows } from "./native-rows.js";
 import type { LogoutCustody } from "./pending-logout-custody.js";
 import type { ProfileCustodyConnection } from "./profile-custody.js";
 import type { QueueDayReadConnection } from "./queue-day-reads.js";
@@ -108,3 +108,7 @@ export type AuthoritySession = SessionOwner & RowPorts & {
 };
 
 export type SessionReader<Keys extends keyof AuthoritySession> = () => Pick<AuthoritySession, Keys>;
+
+export function stoppedLayoutRecordReader(database: OpenedAuthority["database"]) {
+  return createNativeRows(database, () => { throw new Error("fixed-layout-source-read-only-required"); }).readRecord;
+}
