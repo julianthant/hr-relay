@@ -61,7 +61,7 @@ function workbookOf(seed: Seed, version: number): EditableWorkbookWire {
       return { id: `sheet-${sheet + 1}`, name: worksheetName(sheet), width: HEADERS.length, hidden: [], headerRow: 1,
         columnBindings: HEADERS.map((sourceHeader, column) => { const mapped = seed.mapped !== false && sheet === 0 && FIELDS[column] !== null;
           return { id: `sheet-${sheet + 1}-column-${column}`, sourceColumn: column, sourceHeader, fieldId: mapped ? FIELDS[column] : null, basis: mapped ? "header" as const : "unmapped" as const }; }),
-        get rows() { rows ??= rowsOf(seed.rows ?? 4, version); return rows; } };
+        get rows() { return (rows ??= rowsOf(seed.rows ?? 4, version)); } };
     }) };
 }
 interface Library { entry: WorkbookLibraryEntry; workbook: EditableWorkbookWire; createdAt: ReturnType<typeof at> }
@@ -132,7 +132,6 @@ function sheetsState(options: SheetsStoryServerOptions, actions: WorkbookLibrary
   };
   return { options, catalog, open, action, save, libraries, actions, catalogReads: 0, entries, compatibility, saved, summary, addLibrary };
 }
-
 type SheetsState = ReturnType<typeof sheetsState>;
 
 export function sheetsStoryServer(options: SheetsStoryServerOptions = {}): SheetsStoryServer {

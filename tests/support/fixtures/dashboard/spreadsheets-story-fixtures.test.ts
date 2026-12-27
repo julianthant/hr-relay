@@ -3,7 +3,12 @@ import { sheetsStoryServer } from "./spreadsheets-story-fixtures.js";
 
 it("seeds workbooks only on first request and keeps edits within one story", async () => {
   let seeds = 0;
-  const options = { get seed() { seeds += 1; return "few" as const; } };
+  const options = {
+    get seed() {
+      seeds += 1;
+      return "few" as const;
+    },
+  };
   const first = sheetsStoryServer(options);
   const next = sheetsStoryServer(options);
   expect(seeds).toBe(0);
