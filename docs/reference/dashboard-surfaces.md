@@ -1135,6 +1135,11 @@ coverage/performance sections, and snapshot-bound browse. The server filters and
 and appear in its drilldown. Screen readers announce each summary label once. The colored dots
 are decorative. Pending filter reads retain
 controls and settled rows, mark stale authority, and refuse row navigation and export until settlement.
+Analytics reuses a current report when you return to its date range. If runs changed in that range
+or the report expired, the previous figures stay visible while browsing and CSV export wait.
+While the dashboard is hidden, changes accumulate for one population read when it becomes visible.
+Leaving the range cancels that wait or its pending read. Closing or changing a Runs selection
+cancels its pending browse, day, run detail and Logs requests.
 A same-authority reset keeps the last complete report and browse together, including the focused
 Runs or Logs control. The browser reads the current population before refreshing its browse.
 If a population or browse refresh fails, the report, Runs or Logs leave the screen and one centered
