@@ -60,8 +60,8 @@ function waitFlags(state: PublicProfileState | undefined, failure: boolean, star
 
 export const staleRead = (value: PublicProfileState): boolean => value.state === "refused" && value.code === "PROFILE_SESSION_STALE";
 
-export function settlesWait(value: PublicProfileState, loggingOut: boolean, pendingLogout: string | undefined, recovering: boolean): boolean {
+export function settlesWait(value: PublicProfileState, { idle, recovering, loggingOut, pendingLogout }: ReturnType<typeof waitFlags>): boolean {
   if (value.state === "active") return true;
-  if (recovering && !closureUncertain(value) && !staleRead(value)) return true;
+  if (recovering && !staleRead(value) && (idle || !closureUncertain(value))) return true;
   return loggingOut && !staleRead(value) && (value.state !== "cancelling" || pendingLogout === undefined || value.operationId === pendingLogout);
 }

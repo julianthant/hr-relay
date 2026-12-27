@@ -128,7 +128,7 @@ function useAwaitingSessionPoll(core: SessionCore, { idle, awaitingSession, logg
     return everySecond(() => core.busy.current, () => {
       const current = core.watch(core.generation.current);
       return core.read().then(value => {
-        if (current() && settlesWait(value, loggingOut, pendingLogout, recovering)) core.settle(value);
+        if (current() && settlesWait(value, { idle, awaitingSession, loggingOut, pendingLogout, recovering })) core.settle(value);
       }, (error: unknown) => {
         if (current() && error instanceof DashboardClientError && error.kind === "schema") core.settle({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" });
       });
