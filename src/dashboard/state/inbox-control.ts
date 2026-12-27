@@ -79,14 +79,16 @@ export async function readAllNotices(session: InboxSession): Promise<void> {
 }
 
 export interface NoticeNavigation {
-  readonly navigate: (target: NotificationDestination, opened: () => void, refused: (message: string) => void, attempt: Pick<NoticeNavigation, "current" | "ignored">) => void;
+  readonly controller?: AbortController;
+  readonly navigate: (target: NotificationDestination, opened: () => void, refused: (message: string) => void, attempt: Pick<NoticeNavigation, "current" | "ignored" | "controller">) => void;
   readonly current: () => boolean;
   readonly ignored: () => void;
   readonly opened: () => void;
   readonly refused: (message: string) => void;
 }
 
-function openTarget(session: InboxSession, item: NotificationItem, target: NotificationTarget, { navigate, opened, refused, current, ignored }: NoticeNavigation): void {
+function openTarget(session: InboxSession, item: NotificationItem, target: NotificationTarget, navigation: NoticeNavigation): void {
+  const { navigate, opened, refused, current, ignored } = navigation;
   if (!current()) {
     ignored();
     return;
@@ -109,7 +111,7 @@ function openTarget(session: InboxSession, item: NotificationItem, target: Notif
     }
     opened();
     if (row.kind !== "backfill-gap" && !item.read) void readNotice(session, item.id);
-  }, refused, { current, ignored });
+  }, refused, navigation);
 }
 
 function currentNotice(session: InboxSession, item: NotificationItem): boolean {

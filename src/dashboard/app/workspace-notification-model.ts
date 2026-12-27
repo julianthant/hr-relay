@@ -21,7 +21,7 @@ import { workflowUnavailableText } from "./workspace-workflow-model.js";
 
 type Opened = () => void;
 type Refused = (message: string) => void;
-type OpenIntent = Readonly<{ controller: AbortController; opened: Opened; refused: Refused; current: () => boolean; cancel: (() => void) | undefined }>;
+type OpenIntent = Readonly<{ controller: AbortController; opened: Opened; refused: Refused; current: () => boolean; cancel: () => void }>;
 type BulkDestination = Extract<NotificationDestination, { kind: "bulk-result" }>;
 type RunDestination = Exclude<NotificationDestination, BulkDestination | { kind: "command-result" | "local-command-result" | "local-bulk-result" | "settings" | "none" | "preview-run" }>;
 type NotificationInput = Readonly<{ commandScope: WorkspaceScope; commands: WorkspaceCommands; catalog: WorkspaceCatalog; dayView: WorkspaceDay; rows: WorkspaceRows;
@@ -89,7 +89,7 @@ function watchNavigation(controller: AbortController, current: () => boolean, su
     window.addEventListener("popstate", check);
     controller.signal.addEventListener("abort", stop, { once: true });
   }
-  return stop;
+  return () => { if (!controller.signal.aborted) stop(); };
 }
 
 function useRunDestination(input: NotificationInput, context: ReturnType<typeof useNavigationContext>) {
@@ -108,7 +108,7 @@ function useRunDestination(input: NotificationInput, context: ReturnType<typeof 
     const owns = () => current() && currentScope.current === scope;
     const active = () => {
       if (owns()) return true;
-      cancel?.();
+      cancel();
       return false;
     };
     const resolve = async () => {
@@ -142,16 +142,21 @@ function useRunDestination(input: NotificationInput, context: ReturnType<typeof 
   }, [client, scope, currentScope, subscribeQueueRows, context, resolveRun, leaveSettings, pendingRunFocus, routeRef, setRoute, setLaunchOpen, onFilter]);
 }
 
+function cancelOpening(controller: AbortController, ignored?: () => void) {
+  controller.abort();
+  ignored?.();
+}
+
 export function useNotificationOpening(input: NotificationInput, review: ReturnType<typeof useBulkResults>["review"]) {
   const { commands: { commandResults, consumeResult }, navigation: { leaveSettings, popstateRevision }, routeRef, setRoute } = input;
   const context = useNavigationContext(input);
   const openRun = useRunDestination(input, context);
   const pending = useRef<AbortController | undefined>(undefined);
-  return useCallback((requested: NotificationDestination, opened: Opened, refused: Refused, attempt?: Pick<NoticeNavigation, "current" | "ignored">): void => {
+  return useCallback((requested: NotificationDestination, opened: Opened, refused: Refused, attempt?: Pick<NoticeNavigation, "current" | "ignored" | "controller">): void => {
     pending.current?.abort();
-    const controller = new AbortController(), origin = routeRef.current, historyRevision = popstateRevision.current;
+    const controller = attempt?.controller ?? new AbortController(), origin = routeRef.current, historyRevision = popstateRevision.current;
     pending.current = controller;
-    const cancel = attempt?.ignored;
+    const cancel = () => cancelOpening(controller, attempt?.ignored);
     const current = () => (attempt === undefined || attempt.current()) && !controller.signal.aborted && routeRef.current === origin
       && popstateRevision.current === historyRevision;
     const destination = commandResultRun(requested);
