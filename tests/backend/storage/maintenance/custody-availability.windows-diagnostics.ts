@@ -48,25 +48,30 @@ export function traceBackup(initial: "wal-shutdown" | "move-child" | "runtime-st
   const refusal = channel("relay.windows.backup-refusal");
   const record = (stage: unknown) => { phases[phases.length - 1].stage = maskedStage(stage); };
   const original = profileProcessQuery.spawnSync;
-  const trace = {
-    warning: false,
-    failed(error: unknown): never { record(backupFailure(error).stage); throw error; },
-    phase(phase: string) { phases.push({ phase, calls: 0, stage: "unknown" }); },
-    [Symbol.dispose]() {
-      refusal.unsubscribe(record);
-      profileProcessQuery.spawnSync = original;
-    },
-  };
-  onTestFailed(() => {
-    process.stderr.write(`Windows backup ${JSON.stringify({ phases, warning: trace.warning })}\n`);
-  });
-  refusal.subscribe(record);
-  profileProcessQuery.spawnSync = new Proxy(original, {
+  const proxy = new Proxy(original, {
     apply(target, receiver, args) {
       phases[phases.length - 1].calls++;
       return Reflect.apply(target, receiver, args);
     },
   });
+  let disposed = false;
+  const trace = {
+    warning: false,
+    failed(error: unknown): never { record(backupFailure(error).stage); throw error; },
+    phase(phase: string) { phases.push({ phase, calls: 0, stage: "unknown" }); },
+    [Symbol.dispose]() {
+      if (disposed) return;
+      disposed = true;
+      refusal.unsubscribe(record);
+      if (profileProcessQuery.spawnSync === proxy) profileProcessQuery.spawnSync = original;
+    },
+  };
+  onTestFailed(() => {
+    process.stderr.write(`Windows backup ${JSON.stringify({ phases, warning: trace.warning })}\n`);
+  });
+  onTestFinished(trace[Symbol.dispose]);
+  refusal.subscribe(record);
+  profileProcessQuery.spawnSync = proxy;
   return trace;
 }
 
