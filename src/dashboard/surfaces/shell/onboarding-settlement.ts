@@ -4,7 +4,7 @@ import type { DashboardClient } from "../../client/index.js";
 import { closureUncertain, failedState, heldLogout, type PendingLogout } from "./onboarding-profile-state.js";
 
 
-export type SessionSettlement = { client: DashboardClient; state?: PublicProfileState; failure: boolean; gate?: boolean;
+export type SessionSettlement = { client: DashboardClient; state?: PublicProfileState; failure: boolean; startupFailure?: boolean; gate?: boolean;
   signInRefusal?: Extract<PublicProfileState, { state: "refused" }> };
 
 function logoutSettlement(current: SessionSettlement, pending: PendingLogout, value: PublicProfileState, client: DashboardClient): SessionSettlement | undefined {
@@ -46,12 +46,22 @@ export function sessionView(settlement: SessionSettlement | undefined, client: D
   const active = state?.state === "active" ? state : undefined;
   const onboarding = state?.state === PROFILE_ONBOARDING_STATE ? state : undefined;
   const refusal = owned.gate === true && state?.state === "refused" ? state.code : undefined;
-  return { state, failure: owned.failure === true, active, onboarding, refusal, signInRefusal };
+  const failure = owned.failure === true;
+  const wait = waitFlags(state, failure, owned.startupFailure === true);
+  return { state, failure, active, onboarding, refusal, signInRefusal, wait };
 }
 
-export function waitFlags(state: PublicProfileState | undefined, failure: boolean) {
+function waitFlags(state: PublicProfileState | undefined, failure: boolean, startupFailure: boolean) {
   const loggingOut = heldLogout(state) !== undefined;
   const recovering = failure && state === undefined || closureUncertain(state);
   const awaitingSession = recovering || loggingOut;
-  return { awaitingSession, loggingOut, pendingLogout: state?.state === "cancelling" ? state.operationId : undefined, recovering };
+  return { idle: startupFailure && state === undefined, awaitingSession, loggingOut, pendingLogout: state?.state === "cancelling" ? state.operationId : undefined, recovering };
+}
+
+export const staleRead = (value: PublicProfileState): boolean => value.state === "refused" && value.code === "PROFILE_SESSION_STALE";
+
+export function settlesWait(value: PublicProfileState, loggingOut: boolean, pendingLogout: string | undefined, recovering: boolean): boolean {
+  if (value.state === "active") return true;
+  if (recovering && !closureUncertain(value) && !staleRead(value)) return true;
+  return loggingOut && !staleRead(value) && (value.state !== "cancelling" || pendingLogout === undefined || value.operationId === pendingLogout);
 }
