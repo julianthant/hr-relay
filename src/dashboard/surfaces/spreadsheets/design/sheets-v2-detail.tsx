@@ -71,7 +71,12 @@ export class SheetDetail extends Component<SheetDetailProps, object> {
       <LibraryLink onClick={onBack} />
       <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={sheet.name} description={
         <span className="flex min-h-6 min-w-0 items-center gap-1.5 whitespace-nowrap">
-          {sheet.sync && <><span className="inline-flex shrink-0"><SyncStatus sheet={sheet} /></span><span aria-hidden>·</span></>}
+          {sheet.sync && <>
+            <span className="inline-flex shrink-0 has-[[data-sync=failed]]:ps-[var(--ds-space-tight)] has-[[data-sync=failed]]:leading-[var(--ds-lh-body-caption)]">
+              <SyncStatus sheet={sheet} />
+            </span>
+            <span aria-hidden>·</span>
+          </>}
           {metadata}
         </span>}
         actions={onMenu && <><PinButton sheet={sheet} onClick={() => onMenu('pin')} /><SheetMenu sheet={sheet} label={sheet.name} onAction={onMenu} /></>} />
