@@ -6,7 +6,7 @@ import { isFinalSignedOut } from "../../client/profile-wire.js";
 import { STARTUP_READ_DEADLINE_MS } from "../../state/use-bootstrap.js";
 import { createServedOnboardingPort, scopeReplaced, type ServedOnboardingPort } from "./onboarding-model.js";
 import { closureUncertain, failedState, sameDraft } from "./onboarding-profile-state.js";
-import { nextSettlement, readSession, readWaitingSession, sessionView, staleRead, type SessionSettlement } from "./onboarding-settlement.js";
+import { nextSettlement, readSession, readWaitingSession, sessionView, staleRead, type RetryGate, type SessionSettlement } from "./onboarding-settlement.js";
 import { runExclusive, useProfileAccountActions } from "./onboarding-account-model.js";
 
 export type SessionCore = Readonly<{
@@ -78,8 +78,6 @@ function useStaleSessionReads(core: SessionCore, profileId: RefObject<string | u
   }, [core, profileId]);
 }
 
-type RetryGate = { idle: boolean; resume?: () => void };
-
 export function everySecond(blocked: () => boolean, read: () => Promise<void>, gate?: RetryGate): () => void {
   let reading = false;
   function tick() {
@@ -135,7 +133,7 @@ function useSessionPoll(core: SessionCore, { onboarding, wait }: ReturnType<type
     }));
     if (!awaitingSession) return;
     const retry = gate.current;
-    return everySecond(blocked, () => readWaitingSession(core, { idle: retry.idle, awaitingSession, loggingOut, pendingLogout, recovering }), retry);
+    return everySecond(blocked, () => readWaitingSession(core, { loggingOut, pendingLogout, recovering }, retry), retry);
   }, [core, onboarding, awaitingSession, loggingOut, pendingLogout, recovering]);
 }
 

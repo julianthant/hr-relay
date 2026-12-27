@@ -63,7 +63,10 @@ function waitFlags(state: PublicProfileState | undefined, failure: boolean, star
 
 export const staleRead = (value: PublicProfileState): boolean => value.state === "refused" && value.code === "PROFILE_SESSION_STALE";
 
-function settlesWait(value: PublicProfileState, { idle, recovering, loggingOut, pendingLogout }: ReturnType<typeof waitFlags>): boolean {
+export type RetryGate = { idle: boolean; resume?: () => void };
+type SessionWait = Pick<ReturnType<typeof waitFlags>, "recovering" | "loggingOut" | "pendingLogout">;
+
+function settlesWait(value: PublicProfileState, { recovering, loggingOut, pendingLogout }: SessionWait, idle: boolean): boolean {
   if (value.state === "active") return true;
   if (recovering && !staleRead(value) && (idle || !closureUncertain(value))) return true;
   return loggingOut && !staleRead(value) && (value.state !== "cancelling" || pendingLogout === undefined || value.operationId === pendingLogout);
@@ -78,10 +81,13 @@ export function readSession(core: SessionCore, current: () => boolean, settle = 
   });
 }
 
-export function readWaitingSession(core: SessionCore, wait: ReturnType<typeof waitFlags>): Promise<void> {
+export function readWaitingSession(core: SessionCore, wait: SessionWait, gate: RetryGate): Promise<void> {
+  const { idle } = gate;
   const current = core.watch(core.generation.current);
   return core.read().then(value => {
-    if (current() && settlesWait(value, wait)) core.settle(value);
+    if (!current() || !settlesWait(value, wait, idle)) return;
+    if (idle && closureUncertain(value)) gate.idle = false;
+    core.settle(value);
   }, (error: unknown) => {
     if (current() && error instanceof DashboardClientError && error.kind === "schema") core.settle({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" });
   });
