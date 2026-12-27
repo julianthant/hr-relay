@@ -67,10 +67,16 @@ it.each([
 });
 
 it.each([
-  ["foreign retained workflow", separationsDescriptor, "separations", "person-lookup", true],
-  ["foreign workflow on both runs", personLookupDescriptor, "person-lookup", "person-lookup", true],
-  ["live source", separationsDescriptor, "separations", "separations", false],
-] as const)("requires repeat consent for a %s", (_, descriptor, workflow, retained, dryRun) => {
+  ["foreign retained workflow", {
+    descriptor: separationsDescriptor, workflow: "separations", retained: "person-lookup", dryRun: true,
+  }],
+  ["foreign workflow on both runs", {
+    descriptor: personLookupDescriptor, workflow: "person-lookup", retained: "person-lookup", dryRun: true,
+  }],
+  ["live source", {
+    descriptor: separationsDescriptor, workflow: "separations", retained: "separations", dryRun: false,
+  }],
+] as const)("requires repeat consent for a %s", (_, { descriptor, workflow, retained, dryRun }) => {
   const run = runRecordOf({ seed: 1, workflow: retained, dryRun, lifecycle: prior.lifecycle });
   const evidence = FailureRecordSchema.parse({ ...failure, workflowId: retained });
   assert.equal(emptySweepAfterCorrection({ ...preview, descriptor, workflow }, {
