@@ -1,3 +1,5 @@
+import { createBulkReservationReads } from "../authority-repositories/command-journal.js";
+import { stoppedProfileOwnsCredentialCommand } from "../../configuration/protected-settings-upgrade.js";
 import { dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
@@ -102,13 +104,27 @@ function baselineOutputPaths(baseline: DatabaseSync, intent: FixedLayoutActivati
   return {};
 }
 
+function assertFreshLayoutIds(baseline: DatabaseSync, intent: FixedLayoutActivation) {
+  if (fixedLayoutSettingsSnapshots(baseline).some(row =>
+    FixedLayoutSettingsSnapshotRowSchema.parse(JSON.parse(row)).id === intent.snapshot.configSnapshotId)) throw new Error("fixed-layout-snapshot-collision");
+  const command = intent.settingsUpdate ?? intent.settingsInitialization;
+  if (!command) return;
+  const read = stoppedLayoutRecordReader(baseline);
+  const reservations = createBulkReservationReads({ prepare: baseline.prepare.bind(baseline), savepointRollbacks: () => 0 });
+  if (read("commands", command.commandId, CommandRequestSchema) !== undefined
+    || read("command_audits", command.auditId, CommandAuditRecordSchema) !== undefined
+    || reservations.parentsOf(command.commandId).length !== 0) throw new Error("fixed-layout-command-collision");
+}
+
 function verifyBaselineSettings(baseline: DatabaseSync, intent: FixedLayoutActivation) {
+  assertFreshLayoutIds(baseline, intent);
   const baselineApp = fixedLayoutAppSettings(baseline), baselineSettings = baselineApp?.saved ?? initialSettingsFileRecord();
   if (baselineSettings.revision !== intent.settingsRevision || baselineSettings.settingsFingerprint !== intent.settingsFingerprint
     || canonicalJsonStringify(baselineApp?.active ?? null) !== canonicalJsonStringify(intent.priorActive)) throw new Error("fixed-layout-activation-settings-changed");
   const outputPaths = baselineOutputPaths(baseline, intent, baselineApp, baselineSettings.settings);
   if (canonicalJsonStringify(intent.settingsUpdate?.outputPaths ?? {}) !== canonicalJsonStringify(outputPaths)
     || baselineSettings.settings.paths?.browserProfileRoot !== intent.settingsUpdate?.previousBrowserRoot) throw new Error("fixed-layout-output-defaults-changed");
+  if (intent.settingsUpdate) fixedLayoutSettingsUpdate(intent, baselineSettings.settings);
   return { baselineApp, baselineSettings };
 }
 
@@ -214,6 +230,8 @@ export function inspectCommittedLayout(machine: RuntimeAdmission, plan: FixedLay
 export function inspectLayoutActivation(admission: RuntimeAdmission) {
   const plan = admission.stopped.fixedLayoutActivation();
   admission.stopped.assertFixedLayoutDatabase(plan.authorityPath);
+  const command = plan.settingsUpdate ?? plan.settingsInitialization;
+  if (command && stoppedProfileOwnsCredentialCommand(admission, "layout", command.commandId)) throw new Error("fixed-layout-command-collision");
   const result = inspectLayoutSnapshot(admission, plan, false);
   admission.stopped.assertFixedLayoutDatabase(plan.authorityPath);
   return { state: result.state === "committed" ? "already-activated" : "prestate", configSnapshotId: plan.snapshot.configSnapshotId };

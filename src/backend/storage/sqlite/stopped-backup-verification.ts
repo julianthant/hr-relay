@@ -1,3 +1,4 @@
+import { withVerifiedBackupCopy } from "./verified-backup-copy.js";
 import { createHash } from "node:crypto";
 import { closeSync, constants, openSync, readSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -58,8 +59,7 @@ function verifyDescriptor(backupPath: string, manifest: StoppedAuthorityBackupMa
 
 function inspectCopy(admission: RuntimeAdmission, backupPath: string, manifest: StoppedAuthorityBackupManifest) {
   const copy = admission.copies.verifiedReadOnlyCopy(backupPath, manifest.sha256);
-  try { return inspectVerifiedBackupCopyReadOnly(copy, backupPath, manifest.schemaVersion); }
-  finally { copy.release(); }
+  return withVerifiedBackupCopy(copy, owner => inspectVerifiedBackupCopyReadOnly(owner, backupPath, manifest.schemaVersion));
 }
 
 export function verifyStoppedBackupManifestAtPath(admissionInput: RuntimeAdmission, manifestPathInput: string): VerifiedBackup {

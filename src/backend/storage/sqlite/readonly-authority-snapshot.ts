@@ -23,11 +23,9 @@ export { AuthoritySourceChangedError, readonlyAuthorityCopyPrefix } from "./auth
 export function isAuthoritySourceChanged(error: unknown): boolean {
   return error instanceof AuthoritySourceChangedError || error instanceof Error && error.cause !== undefined && isAuthoritySourceChanged(error.cause);
 }
-
 function identity(stats: BigIntStats | undefined, includeTimes = true): string {
   return stats === undefined ? "absent" : [stats.dev, stats.ino, stats.mode, stats.size, ...(includeTimes ? [stats.mtimeNs, stats.ctimeNs] : [])].join(":");
 }
-
 function inspect(path: string): BigIntStats | undefined {
   try {
     const stats = lstatSync(path, { bigint: true });
@@ -61,6 +59,10 @@ type ReusableSnapshot = {
   readers: number;
   retired: boolean;
 };
+const readerScope = new AsyncLocalStorage<true>();
+export function withReaderScopedSnapshots<T>(work: () => T): T {
+  return readerScope.run(true, work);
+}
 const reusableSnapshots = new AsyncLocalStorage<{ active: boolean; bytes: bigint; copies: Map<string, ReusableSnapshot> }>();
 const maxReusableSnapshotBytes = 256n * 1024n * 1024n;
 
@@ -83,12 +85,10 @@ export async function withReusableReadonlyAuthoritySnapshots<T>(body: () => Prom
   if (result === undefined) throw new Error("authority-readonly-snapshot-reuse-result-missing");
   return result.value;
 }
-
 function retireSnapshot(copy: ReusableSnapshot): void {
   copy.retired = true;
   if (copy.readers === 0) copy.snapshot.dispose();
 }
-
 function borrowSnapshot(copy: ReusableSnapshot): ReadonlySnapshot {
   copy.readers++;
   let released = false;
@@ -118,7 +118,6 @@ export async function withActiveAuthorityObservation<T>(statePath: string, owner
   releaseObservation(scope);
   return result;
 }
-
 function releaseObservation({ view, snapshot }: ActiveObservation): void {
   if (snapshot !== undefined && !isRetainedSnapshot(snapshot) && (view === undefined || !isRetainedSnapshot(view))) snapshot.dispose();
 }
@@ -156,6 +155,7 @@ export function createReadonlyAuthoritySnapshot(sourcePath: string): ReadonlySna
       return scope.view ??= Object.freeze({ path: scope.snapshot.path, assertUnchanged: scope.snapshot.assertUnchanged, dispose() {}, pointInTime: true, startupProof: scope.snapshot.startupProof, startupRows: scope.snapshot.startupRows });
     }
   }
+  if (readerScope.getStore()) return copyReadonlyAuthoritySnapshot(sourcePath);
   const marker = snapshotMarker(sourcePath);
   const reuse = reusableSnapshots.getStore();
   if (reuse?.active) {

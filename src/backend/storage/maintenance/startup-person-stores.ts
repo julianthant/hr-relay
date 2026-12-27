@@ -10,7 +10,7 @@ import { acquireEntrypointAdmission } from "../admission/bootstrap-admission.js"
 import type { RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
 import { AuthorityDatabase } from "../sqlite/authority-database.js";
-import { withReusableReadonlyAuthoritySnapshots } from "../sqlite/readonly-authority-snapshot.js";
+import { withReaderScopedSnapshots, withReusableReadonlyAuthoritySnapshots } from "../sqlite/readonly-authority-snapshot.js";
 import { permitAccountDeletionRecovery, takeInterruptedAccountDeletion } from "./interrupted-account-deletion.js";
 import { accountDeletionWithdrawalDecided, isAccountDeletionRefusal, refuseUnsettledAccountDeletion, settleInterruptedAccountDeletion } from "./startup-account-deletion.js";
 import { recoverRegisteredPersonCrash } from "./startup-person-crash-recovery.js";
@@ -211,7 +211,8 @@ export function createStartupPersonStores(dependencies: StartupPersonStoreDepend
     },
     async prepareApplicationDataWorkspace(sourceWorkspace: string, targetWorkspace: string, lifetime: RuntimeLifetimeLock,
       { hostFacts, clock = systemClock }: { hostFacts: HostConfigFacts; clock?: Clock }) {
-      await prepareLayout({ dependencies, workspace: sourceWorkspace, lifetime, hostFacts, clock }, targetWorkspace, prepareRegisteredPersonStores);
+      await withReaderScopedSnapshots(() =>
+        prepareLayout({ dependencies, workspace: sourceWorkspace, lifetime, hostFacts, clock }, targetWorkspace, prepareRegisteredPersonStores));
     },
   });
 }

@@ -429,7 +429,7 @@ function layoutEvidence(workspace: string, target: string) {
   return [workspace, target].map(root => fixedLayoutEntries(join(root, ".tracker")));
 }
 
-it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "normal pending", "missing enrollment", "stale v2", "old enrollment", "sync fault", "omitted plan", "late journal", "snapshot collision", "command collision", "audit collision", "changed backup", "changed last image", "substituted stage"] as const)(
+it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "normal pending", "missing enrollment", "stale v2", "old enrollment", "sync fault", "omitted plan", "late journal", "snapshot collision", "command collision", "protected collision", "audit collision", "changed backup", "changed last image", "substituted stage"] as const)(
   "proves every layout member before resuming mixed witnesses (%s)", async point => {
     const f = await predecessor(true, CURRENT_AUTHORITY_SCHEMA_VERSION, true), workspace = f.profile.workspace;
     const other = await createBoundProfileFixture({ workspace, email: `second-${BOUND_FIXTURE_SIGN_IN.email}` });
@@ -531,7 +531,7 @@ it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "n
         assert.ok(plan?.priorActive && plan.settingsUpdate);
         const update = plan.settingsUpdate;
         if (point === "snapshot collision") plan.snapshot.configSnapshotId = plan.priorActive.configSnapshotId;
-        if (point === "command collision") update.commandId = f.before.commandId;
+        if (point === "command collision" || point === "protected collision") update.commandId = point === "protected collision" ? f.before.protectedCommandId : f.before.commandId;
         if (point === "audit collision") update.auditId = f.before.auditId;
         writeFileSync(path, JSON.stringify({ ...moving, phase: "configuring", profiles: [...plans.filter(row => row !== plan), plan] }));
       }
