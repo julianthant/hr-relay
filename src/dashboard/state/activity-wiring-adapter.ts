@@ -56,8 +56,11 @@ function useActivityRange(client: ActivityClient | undefined, range: ActivityDat
     if (kept !== undefined && resource.snapshot().value !== kept.selection) resource.accept(kept.selection);
     if (kept !== undefined && kept.readVersion === version && systemClock.monotonicMs() - kept.readAt < kept.lifetimeMs) return;
     const controller = new AbortController();
-    queueMicrotask(() => {
-      if (controller.signal.aborted) return;
+    queueMicrotask(function refresh() {
+      if (controller.signal.aborted || revision.version !== version || resource.stale() !== reset) return;
+      if (document.visibilityState === "hidden") {
+        return document.addEventListener("visibilitychange", refresh, { once: true, signal: controller.signal });
+      }
       const readAt = systemClock.monotonicMs();
       void resource.read(signal => activeClient.activityPopulation(request.from, request.to, signal), "DASHBOARD_READ_FAILED", undefined, controller.signal).then(next => {
         keptActivityRanges.keep(activeClient, owner, rangeKey, { value: { selection: next, revision, readVersion: version, readAt,
