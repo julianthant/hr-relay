@@ -15,7 +15,6 @@ import type { AssistantStageResult } from '../../../../src/models/dashboard/assi
 import { CatalogedError } from '../../../../src/models/failures/cataloged-error.js';
 import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings-storage-doctor-fixtures.js';
-
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 const ACTIVE = '5b7f1f0e-6a3c-4a55-9a0e-0c1f6f1f2a10';
 const NOT_SENT = { tone: 'warning', title: 'Message not sent' };
@@ -26,7 +25,6 @@ const ready = (name: string): AssistantFile => ({ id: name, name, status: 'Attac
 const staged = (name: string): AssistantStageResult => ({ state: 'staged',
   attachment: { id: crypto.randomUUID(), mediaType: 'application/pdf', name, byteLength: 8, expiresAt: '2099-01-01T00:00:00.000Z' } });
 let root: Root | undefined;
-
 beforeEach(() => { vi.stubGlobal('ResizeObserver', MeasurementFreeResizeObserver); });
 afterEach(async () => {
   await act(async () => root?.unmount());
@@ -34,12 +32,10 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
-
 type Enqueue = NonNullable<ReturnType<typeof useAssistantController>['queue']>['enqueue'];
-
 async function mountPanel(upload: (name: string) => Promise<AssistantStageResult>, enqueue: Enqueue | undefined, activeId: string | null = null,
   files: readonly AssistantFile[] = [ready('a.pdf'), ready('b.pdf')]) {
-  const toast = vi.fn(() => 'toast');
+  const toast = vi.fn(() => 'toast'), refreshed = vi.fn(() => 'toast');
   const stopTurn = vi.fn(async () => undefined);
   const uploaded: string[] = [];
   const queued = vi.fn<Enqueue>(enqueue);
@@ -55,7 +51,7 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
   function Harness({ away, mode }: { away: boolean; mode: string }) {
     const session = away ? other : mode === 'replace' ? replacement : chat;
     const { draft, conversationPort } = session;
-    const served = useAssistantController(enqueue ? client : direct, mode === 'retire' ? 'next' : 'profile', { shellMounted: false, toast });
+    const served = useAssistantController(enqueue ? client : direct, mode === 'retire' ? 'next' : 'profile', { shellMounted: false, toast: mode === 'refresh' ? refreshed : toast });
     return createElement(AssistantPanel, { controls: { shown: mode !== 'hidden' }, conversationPort, draft,
       onAttachFile: file => file ? session.attach(file) : Promise.resolve(null), served: {
       ...served, canCompose: true, accountAvailable: true, onAction: mode === 'suppress' || enqueue ? () => undefined : served.onAction,
@@ -82,7 +78,6 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
   const press = (label: string) => act(async () => { button(label).click(); });
   return { host, button, press, toast, stopTurn, uploaded, queued, show, change, chat, other, retained, replacement, reply, respond };
 }
-
 function fileStatus(removeButton: HTMLButtonElement) {
   return removeButton.closest('.hub-file')?.querySelector('[role="status"]')?.textContent;
 }
@@ -503,17 +498,21 @@ it.each(['receipt', 'closed chat', 'reopened chat', 'hidden'])('clears only the 
   expect(panel.chat.conversationPort.initial().files.map(file => file.name)).toEqual(['report.pdf', 'next.pdf']);
 });
 
-it.each(['suppress', 'refuse', 'accept'])('retains direct attachments only after a receipt (%s)', async mode => {
+it.each(['suppress', 'refuse', 'accept', 'refresh accept', 'refresh refuse'])('retains direct attachments only after a receipt (%s)', async mode => {
   const panel = await mountPanel(stagedUpload, undefined, null, [ready('report.pdf')]);
+  const accepted = mode.endsWith('accept');
   await panel.show(false, mode);
   await panel.press('Send message');
+  if (mode.startsWith('refresh')) await panel.show(false, 'refresh');
   expect(panel.respond).toHaveBeenCalledTimes(mode === 'suppress' ? 0 : 1);
   expect(panel.retained).not.toHaveBeenCalled();
   await act(async () => {
-    panel.reply.resolve(mode === 'accept' ? { state: 'answered', text: 'Done' } : { state: 'no-reply', reason: 'ASSISTANT_UNAVAILABLE' });
+    panel.reply.resolve(accepted ? { state: 'answered', text: 'Done' } : { state: 'no-reply', reason: 'ASSISTANT_UNAVAILABLE' });
   });
-  expect(panel.retained).toHaveBeenCalledTimes(mode === 'accept' ? 1 : 0);
-  expect(panel.chat.draft.read().files).toHaveLength(mode === 'accept' ? 0 : 1);
+  expect(panel.retained).toHaveBeenCalledTimes(accepted ? 1 : 0);
+  expect(panel.chat.draft.read().files).toHaveLength(accepted ? 0 : 1);
+  if (mode === 'refresh accept') expect(panel.host.textContent).toContain('Done');
+  if (mode === 'refresh refuse') expect(panel.host.querySelectorAll('.hub-message.operator')).toHaveLength(0);
 });
 
 it.each(['replace', 'retire', 'remount'])('isolates a pending enqueue across a same-key change (%s)', async mode => {
