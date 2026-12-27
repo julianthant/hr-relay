@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { it, vi } from "vitest";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import type { ChatGptAccountQueries } from "../../../../../src/dashboard/client/queries/chatgpt-account-queries.js";
+import { createServedPreflightOcrPort } from "../../../../../src/dashboard/surfaces/settings/preflight/preflight-ocr-model.js";
 import { createServedChatGptAccountPort } from "../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import { ChatGptAccountStateSchema, ChatGptSignInStartSchema, type ChatGptSignInCompletion } from "../../../../../src/models/dashboard/chatgpt-account.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
@@ -196,6 +197,45 @@ it("signOut forgets the connected account, and a refused disconnect leaves it co
     assert.equal(await f.port.signOut(), undefined);
     assert.deepEqual(f.port.getSnapshot(), { state: "signed-out" });
   } finally { f.port.dispose(); }
+});
+
+it.each(["refused", "uncertain", "rejected"] as const)("keeps OCR disabled when %s Disconnect settles past expiry before the timer runs", async outcome => {
+  vi.useFakeTimers();
+  const refresh = Promise.withResolvers<ReturnType<typeof chatGptStatusFixture>>();
+  const reply = Promise.withResolvers<Awaited<ReturnType<ChatGptAccountQueries["signOutChatGpt"]>>>();
+  let reads = 0, disconnects = 0;
+  const f = setup({
+    chatGptAccount: async () => {
+      if (++reads === 1) return chatGptStatusFixture(account);
+      if (reads === 2 && outcome !== "refused") throw new Error("Readback unavailable");
+      return refresh.promise;
+    },
+    signOutChatGpt: () => { disconnects++; return reply.promise; },
+  });
+  await f.port.refresh();
+  const ocr = createServedPreflightOcrPort({ testChatGptOcr: async () => { throw new Error("Unexpected OCR"); } }, f.port);
+  try {
+    assert.equal(ocr.getSnapshot().state, "idle");
+    const observed: [ReturnType<typeof f.port.getResource>, string][] = [];
+    f.port.subscribe(() => { observed.push([f.port.getResource(), ocr.getSnapshot().state]); });
+    await vi.advanceTimersByTimeAsync(3_599_999);
+    const disconnect = f.port.signOut();
+    vi.setSystemTime(Date.now() + 2);
+    if (outcome === "rejected") reply.reject(new Error("Disconnect response lost"));
+    else reply.resolve({ state: outcome, code: "CHATGPT_CREDENTIAL_CONFLICT", message: ERROR_CATALOG.CHATGPT_CREDENTIAL_CONFLICT.text });
+    assert.equal(await disconnect, outcome === "rejected" ? "CHATGPT_AUTH_UNAVAILABLE" : "CHATGPT_CREDENTIAL_CONFLICT");
+    const loading = [{ state: "loading" }, "disabled"];
+    assert.deepEqual(observed, [loading, loading]);
+    assert.equal(reads, outcome === "refused" ? 2 : 3);
+    await vi.advanceTimersByTimeAsync(1);
+    refresh.reject(new Error("Refresh unavailable"));
+    await vi.advanceTimersByTimeAsync(0);
+    const failed = [{ state: "failed", code: "CHATGPT_AUTH_UNAVAILABLE", account }, "disabled"];
+    assert.deepEqual(observed, [loading, loading, failed, failed, failed, failed]);
+    assert.equal(reads, outcome === "refused" ? 2 : 3);
+    assert.equal(disconnects, 1);
+    assert.deepEqual(f.calls, ["check"]);
+  } finally { ocr.dispose(); f.port.dispose(); vi.useRealTimers(); }
 });
 
 it.each(["signed-out", "refused", "uncertain", "rejected", "replacement"] as const)("keeps the %s Disconnect reply when connected expiry falls during the request", async outcome => {

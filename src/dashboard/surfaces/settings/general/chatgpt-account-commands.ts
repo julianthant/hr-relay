@@ -3,7 +3,7 @@ import { ChatGptAuthorizationUrlSchema } from "../../../../models/dashboard/chat
 import type { ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
 import type { ChatGptAuthorizationWindow } from "./chatgpt-account-model.js";
 import { checkCompleted, completeSignIn } from "./chatgpt-account-reads.js";
-import { accept, begin, closePopup, finish, isCurrent, problem, queryAccount, reconcileProblem, scheduleSignInExpiry, signingIn, UNAVAILABLE, type ServedAccount } from "./chatgpt-account-served.js";
+import { accept, begin, closePopup, finish, isCurrent, msUntil, problem, queryAccount, reconcileProblem, scheduleSignInExpiry, signingIn, UNAVAILABLE, type ServedAccount } from "./chatgpt-account-served.js";
 
 type SignInInput = { readonly usePlan: boolean };
 
@@ -76,6 +76,11 @@ export async function signInAccount(m: ServedAccount, input: SignInInput): Promi
   }
 }
 
+function connectedDeadlinePassed(m: ServedAccount): boolean {
+  const account = m.snapshot;
+  return account.state === "connected" && account.expiresAt !== undefined && msUntil(m, account.expiresAt) === 0;
+}
+
 export async function signOutAccount(m: ServedAccount): Promise<ErrorCatalogCode | undefined> {
   const shown = pendingAccount(m)?.state;
   if (m.disposed || m.busy || shown !== "connected" && shown !== "expired") return undefined;
@@ -97,8 +102,10 @@ export async function signOutAccount(m: ServedAccount): Promise<ErrorCatalogCode
     return UNAVAILABLE;
   } finally {
     if (m.disconnecting === disconnect) m.disconnecting = undefined;
-    if (disconnect.expiryDue && isCurrent(m, request) && m.resource === original) void m.refresh();
-    else finish(m, request);
+    if (isCurrent(m, request) && m.resource === original && (disconnect.expiryDue || connectedDeadlinePassed(m))) {
+      m.expiry();
+      void m.refresh();
+    } else finish(m, request);
   }
 }
 
