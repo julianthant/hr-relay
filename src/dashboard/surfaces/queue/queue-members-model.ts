@@ -182,13 +182,13 @@ export function queueMemberPresentation(line: QueueMemberLine, selectedRunId?: s
   return line.kind === "record" ? recordPresentation(line, workflowLabel, run) : runPresentation(line, selectedRunId, workflowLabel);
 }
 export function queueMemberRollup(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf):
-  OperationSurfaceWire["memberRollup"] & { cancelled?: number; interrupted?: number; partial?: boolean; skipped?: number; unavailable?: number; missing?: ReturnType<typeof missingAttempts> } {
+  OperationSurfaceWire["memberRollup"] & { failedRecords?: number; cancelled?: number; interrupted?: number; partial?: boolean; skipped?: number; unavailable?: number; missing?: ReturnType<typeof missingAttempts> } {
   const missing = "kind" in surface ? undefined : missingAttempts(surface, members, membersOf);
-  if (!("kind" in surface) && missing !== undefined) {
-    const recordsOnly = surface.recordMembers !== undefined && membersOf === undefined && members.length === 0;
-    if (!recordsOnly) return { ...surface.memberRollup, missing };
-  }
   const lines = queueMemberLines(surface, members, membersOf).filter(countedMember);
+  if (!("kind" in surface) && missing !== undefined) {
+    const failedRecords = lines.filter(line => line.kind === "record" && memberLineStatus(line) === "failed").length;
+    return { ...surface.memberRollup, missing, failedRecords };
+  }
   const statuses = lines.map(memberLineStatus);
   const count = (state: "skipped" | "unavailable") => lines.filter(line =>
     line.kind === "record" && line.member.kind === "record" && line.member.previewState === state).length;

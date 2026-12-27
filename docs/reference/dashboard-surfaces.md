@@ -210,8 +210,9 @@ back-chip route, title and status. Inline children appear under the immediate op
 linked children have their own rows and linked-run chips; hidden-unless-failed children appear only
 as failed member lines. Queue groups attempts of the same item under their immediate operation
 and expands only the latest attempt. Served records cover the run IDs they replace. While other
-attempts are missing from the current tree, the group keeps its served counts and the open list
-shows how many attempts loaded.
+attempts are missing from the current tree, the group keeps its served attempt counts. The card lists
+known failed records separately, and the open list shows how many attempts loaded. Once all
+attempts load, each failed record counts once in the current total.
 
 Queue counts each current item and record once. An operation whose children succeeded still
 shows its own warnings and actions. A failure or partial result counts separately when no child
