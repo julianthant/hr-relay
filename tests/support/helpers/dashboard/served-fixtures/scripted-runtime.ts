@@ -193,6 +193,12 @@ function blocksPeopleCheck(database: AuthorityDatabase, rootId: string, childId:
     && group.children.every(({ dependency }) => dependency.state !== "active"));
 }
 
+function continuesTree(rootId: string, root: RunRecord | undefined, run: RunRecord, outcome: ScriptedOutcome) {
+  if (root?.lifecycle.state === "terminal") return false;
+  if (outcome.state === "done" || outcome.state === "yielded-delegation") return true;
+  return outcome.state === "failed" && run.envelope.runId !== rootId && root?.lifecycle.state === "queued";
+}
+
 export async function startRuntime(context: RuntimeContext, script: ScriptedWorkflow): Promise<Runtime> {
   const { database } = context.deps;
   const worker = workerFor(context, script);
@@ -203,9 +209,7 @@ export async function startRuntime(context: RuntimeContext, script: ScriptedWork
     let executed = await executeOne(rootId);
     for (;;) {
       const root = database.authority.runs.get(rootId);
-      const continues = executed.outcome.state === "done" || executed.outcome.state === "yielded-delegation"
-        || executed.outcome.state === "failed" && executed.run.envelope.runId !== rootId && root?.lifecycle.state === "queued";
-      if (root?.lifecycle.state === "terminal" || !continues) return executed.outcome;
+      if (!continuesTree(rootId, root, executed.run, executed.outcome)) return executed.outcome;
       if (script === I9_CHECK_START_SCRIPT && executed.outcome.state === "failed"
         && executed.run.envelope.parent?.runId === rootId && executed.outcome.runId === executed.run.envelope.runId
         && blocksPeopleCheck(database, rootId, executed.outcome.runId)) return executed.outcome;
