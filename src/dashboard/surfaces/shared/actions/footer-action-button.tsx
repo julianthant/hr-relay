@@ -8,7 +8,7 @@ import { useDashboardReadOnlyReason } from "../../../state/client-context-model.
 import { isToggle } from "./action-toggle-model.js";
 
 export type Pressed = { key: string; version: number } | null;
-export type Flip = { runId: string; command: string; version: number; queued: boolean; confirmed: boolean } | null;
+export type Flip = { press: Press; command: string; queued: boolean; confirmed: boolean } | null;
 type Press = Readonly<{ key: string; runId: string; version: number }>;
 
 const ICONS: Record<ActionIconKey, ReactNode> = {
@@ -40,7 +40,7 @@ const unconfirmedCommand = (action: ActionDescriptorWire): boolean => action.kin
 
 function shownAction(action: ActionDescriptorWire, isFlipped: boolean): { key: string; label: string; icon?: ActionIconKey } {
   if (!isFlipped) return { key: action.key, label: action.label, icon: action.icon };
-  return action.key === "pause" ? { key: "resume", label: "Resume", icon: "resume" } : { key: "pause", label: "Pause", icon: "pause" };
+  return isToggle(action) && action.command === "pause" ? { key: "resume", label: "Resume", icon: "resume" } : { key: "pause", label: "Pause", icon: "pause" };
 }
 
 type FooterButtonProps = Readonly<{
@@ -49,7 +49,7 @@ type FooterButtonProps = Readonly<{
 }>;
 
 function settleToggle(settled: ReturnType<DashboardActionHandler>, press: Press, setFlip: Dispatch<SetStateAction<Flip>>): void {
-  const settle = (confirmed: unknown) => setFlip(now => now?.runId !== press.runId || now.version !== press.version ? now
+  const settle = (confirmed: unknown) => setFlip(now => now?.press !== press ? now
     : confirmed === true ? { ...now, confirmed: true } : null);
   if (settled === undefined) settle(false);
   else void settled.then(settle, (cause: unknown) => {
@@ -66,14 +66,14 @@ function settlePending(settled: ReturnType<DashboardActionHandler>, press: Press
 
 function holdsPress(action: ActionDescriptorWire, flipped: boolean, flip: Flip, target: ActionTarget): boolean {
   if (flipped) return true;
-  return isToggle(action) && flip !== null && !flip.confirmed && flip.runId === target.runId && action.command !== flip.command;
+  return isToggle(action) && flip !== null && !flip.confirmed && flip.press.runId === target.runId && action.command !== flip.command;
 }
 
 function press(event: MouseEvent<HTMLButtonElement>, props: FooterButtonProps): void {
   const { action, target, onAction, setFlip, setPressed } = props;
   event.stopPropagation();
   if (holdsPress(action, props.flipped, props.flip, target)) {
-    setFlip(now => now === null ? now : { ...now, queued: true });
+    setFlip(now => now !== null && now.press === props.flip?.press ? { ...now, queued: true } : now);
     return;
   }
   const pressed = { key: action.key, runId: target.runId, version: target.expectedVersion };
@@ -81,7 +81,7 @@ function press(event: MouseEvent<HTMLButtonElement>, props: FooterButtonProps): 
   if (toggle || (unconfirmedCommand(action) && document.activeElement === event.currentTarget)) {
     event.currentTarget.closest("[data-demo-row-id]")?.querySelector<HTMLElement>("[data-queue-open], [data-queue-member-open]")?.focus({ preventScroll: true });
   }
-  if (toggle) setFlip({ runId: pressed.runId, command: action.key, version: pressed.version, queued: false, confirmed: false });
+  if (toggle) setFlip({ press: pressed, command: action.command, queued: false, confirmed: false });
   else if (unconfirmedCommand(action)) setPressed({ key: action.key, version: target.expectedVersion });
   const settled = onAction(action, target);
   if (toggle) settleToggle(settled, pressed, setFlip);
