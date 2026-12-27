@@ -11,7 +11,9 @@ export type RunNavigation = Readonly<{ state: "ready"; route: AppRouteState; wor
   | Readonly<{ state: "refused"; message: string }>;
 
 type RunTarget = Extract<NotificationTarget, { kind: "run" | "failure" }>;
-type NavigationClient = Pick<DashboardClient, "dashboardDay" | "runDetail" | "runSection">;
+type NavigationClient = Pick<DashboardClient, "dashboardDay" | "runDetail" | "runSection"> & {
+  waitForReveal?: () => Promise<void>;
+};
 
 function visibilityChange(signal: AbortSignal): Promise<void> {
   return new Promise(resolve => {
@@ -35,9 +37,20 @@ export function notificationRunReads(client: NavigationClient, controller: Abort
     if (document.visibilityState === "hidden") await wait();
     if (!current()) controller.abort();
     signal.throwIfAborted();
-    return start();
+    const cancelled = Promise.withResolvers<never>();
+    const abort = () => cancelled.reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      return await Promise.race([start(), cancelled.promise]);
+    } finally {
+      signal.removeEventListener("abort", abort);
+    }
   }
   return {
+    waitForReveal: async () => {
+      await wait();
+      signal.throwIfAborted();
+    },
     dashboardDay: day => read(() => client.dashboardDay(day, signal, wait)),
     runDetail: id => read(() => client.runDetail(id, signal)),
     runSection: (id, section) => read(() => client.runSection(id, section, { signal })),
@@ -66,6 +79,17 @@ function readyRoute(target: RunTarget, route: AppRouteState, workflowId: string)
     view: { ...route.view, preview: null, mockRun: undefined, records: undefined, workflow: workflowId, logFailure } } };
 }
 
+async function verifiedDetail(client: NavigationClient, target: RunTarget, row: QueueSurfaceWire, eligible: () => boolean): Promise<boolean> {
+  const detail = await client.runDetail(target.runId);
+  if (!runDetailMatches(detail, row)) return false;
+  if (client.waitForReveal) await client.waitForReveal();
+  if (!eligible()) return false;
+  if (target.kind === "run") return true;
+  if (!await failureMatches(client, target, detail, row)) return false;
+  if (client.waitForReveal) await client.waitForReveal();
+  return eligible();
+}
+
 export async function resolveRunNavigation(client: NavigationClient,
   target: NotificationTarget, route: AppRouteState, canSelectWorkflow: (id: string, row: QueueSurfaceWire) => boolean): Promise<RunNavigation> {
   if (target.kind === "archive") return { state: "refused", message: formatErrorCatalogFailure(createErrorCatalogFailure("NOTIFICATION_ARCHIVE_RETIRED", {})).text };
@@ -73,11 +97,11 @@ export async function resolveRunNavigation(client: NavigationClient,
   try {
     const day = await client.dashboardDay(target.day);
     const row = day.queueSurfaces.find(item => item.runId === target.runId);
-    if (day.day !== target.day || row === undefined || !canSelectWorkflow(row.workflowId, row)) return refuse();
-    const detail = await client.runDetail(target.runId);
-    if (!runDetailMatches(detail, row)) return refuse();
-    if (target.kind === "failure" && !await failureMatches(client, target, detail, row)) return refuse();
-    return canSelectWorkflow(row.workflowId, row) ? readyRoute(target, route, row.workflowId) : refuse();
+    if (day.day !== target.day || row === undefined) return refuse();
+    const eligible = () => canSelectWorkflow(row.workflowId, row);
+    if (client.waitForReveal) await client.waitForReveal();
+    if (!eligible() || !await verifiedDetail(client, target, row, eligible)) return refuse();
+    return readyRoute(target, route, row.workflowId);
   } catch {
     return refuse();
   }
