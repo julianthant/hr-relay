@@ -134,8 +134,7 @@ describe("Separations composition with a reference spreadsheet", () => {
     const missing = () => f.spreadsheet("Badge list", "Issued", ["eid"], [["10000009"]]);
     const renamed = () => f.spreadsheet("Separations roster", "People", ["fullName", "eid"], [[ROW_ONLY_NAME, COMPOSITION_EID]]);
     const parkedAt = (run: RunRecord) => run.lifecycle.state === "parked-gate" ? String(run.lifecycle.gateId) : run.lifecycle.state;
-    const assertNoWrites = (run: RunRecord) => { assert.deepEqual(writeIntents(run), []); assert.deepEqual(commits(), []); };
-    return { ...f, assertNoWrites, jobDates: drivers.jobDates, commits, begin, writeIntents, holding, missing, renamed, parkedAt, searches, ucpath, kuali, systemClock: clock };
+    return { ...f, jobDates: drivers.jobDates, commits, begin, writeIntents, holding, missing, renamed, parkedAt, searches, ucpath, kuali, systemClock: clock };
   }
   it.each(["", "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2", "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 1 PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2"])(
     "stops before UCPath when the checklist is %j", async instruction => {
@@ -144,13 +143,14 @@ describe("Separations composition with a reference spreadsheet", () => {
       const run = await c.execute(c.begin([]));
       assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
       assert.deepEqual(c.searches, []);
-      c.assertNoWrites(run);
+      assert.deepEqual(c.writeIntents(run), []); assert.deepEqual(c.commits(), []);
       assert.deepEqual(c.kuali.events.filter(event => event.startsWith("stage-finalization:")), []);
     },
   );
   it.each(["matching", "foreign", "missing", "mixed", "approved with stale", "wrong position", "wrong comments", "duplicate"])(
     "holds a %s pending filing before selection or submission", async variant => {
-      const c = await composition(), exact = variant !== "foreign" && variant !== "missing";
+      const c = await composition();
+      const exact = variant !== "foreign" && variant !== "missing";
       const row = { transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending" as const,
         startDate: exact ? COMPOSITION_EFFECTIVE_DATE : "06/15/2026", displayedName: COMPOSITION_UCPATH_NAME };
       c.ucpath.rows.push(variant === "approved with stale" ? { ...row, approvalStatus: "Approved" } : row);
@@ -164,7 +164,7 @@ describe("Separations composition with a reference spreadsheet", () => {
       }
       const run = await c.execute(c.begin([]));
       assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
-      c.assertNoWrites(run);
+      assert.deepEqual(c.writeIntents(run), []); assert.deepEqual(c.commits(), []);
       const [failure] = c.database.authority.failures.listByRun(run.envelope.runId);
       assert.equal(failure?.nodeId, "clear-pending");
       assert.equal(projectFailureForOperator(failure, true).summary, "Review the pending terminations in UCPath, then start again.");
@@ -187,7 +187,7 @@ describe("Separations composition with a reference spreadsheet", () => {
     const [failure] = c.database.authority.failures.listByRun(run.envelope.runId);
     assert.equal(failure?.nodeId, "file-termination");
     assert.equal(projectFailureForOperator(failure, true).summary, "Review the pending terminations in UCPath, then start again.");
-    c.assertNoWrites(run);
+    assert.deepEqual(c.commits(), []); assert.deepEqual(c.writeIntents(run), []);
   });
   const typedIdentity = (changes: Record<string, string> = {}) => [...OMIT_KRONOS, { step: "identity-check", facts: {
     emplId: COMPOSITION_EID, emplRecord: "0", department: "000412 - Housing/Dining/Hospitality", payrollTitleCode: "004921", payrollTitle: "STDT 2", ...changes,
@@ -203,7 +203,7 @@ describe("Separations composition with a reference spreadsheet", () => {
     const [failure] = c.database.authority.failures.listByRun(run.envelope.runId);
     assert.equal(failure?.nodeId, variant === "no employee" ? "filing-job" : "file-termination");
     assert.equal(projectFailureForOperator(failure, true).summary, "Check the position for the selected UCPath job.");
-    c.assertNoWrites(run);
+    assert.deepEqual(c.commits(), []); assert.deepEqual(c.writeIntents(run), []);
     assert.equal(c.ucpath.staged, undefined);
   });
   it.each([["Pending", true], ["Pending", false], ["Pushed Back", true], ["Pushed Back", false]] as const)("holds an earlier unclassified %s action with sweep included %s", async (approvalStatus, sweep) => {
@@ -214,7 +214,7 @@ describe("Separations composition with a reference spreadsheet", () => {
     const [failure] = c.database.authority.failures.listByRun(run.envelope.runId);
     assert.equal(failure?.nodeId, sweep ? "clear-pending" : "file-termination");
     assert.equal(projectFailureForOperator(failure, true).summary, "Review the pending terminations in UCPath, then start again.");
-    c.assertNoWrites(run);
+    assert.deepEqual(c.commits(), []); assert.deepEqual(c.writeIntents(run), []);
   });
   it("previews one manually selected filing with the effective position and no submit", async () => {
     const c = await composition();
@@ -224,10 +224,11 @@ describe("Separations composition with a reference spreadsheet", () => {
     assert.deepEqual(c.ucpath.events.filter(event => event.startsWith("stage:")), ["stage:06/20/2026"]);
     assert.equal(c.ucpath.staged?.positionNumber, "40012346");
     assert.equal(c.ucpath.staged?.typedJob?.hrStatus, "Active");
-    c.assertNoWrites(run);
+    assert.deepEqual(c.commits(), []); assert.deepEqual(c.writeIntents(run), []);
   });
   it("reads the manually selected job and verifies one filing through Task 1", async () => {
-    const c = await composition(), run = await c.execute(c.begin([], false, typedIdentity()));
+    const c = await composition();
+    const run = await c.execute(c.begin([], false, typedIdentity()));
     assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done", JSON.stringify(run.lifecycle));
     assert.deepEqual(c.searches, []);
     assert.equal(c.nodeSpans(run, "job-summary").length, 1);
@@ -241,14 +242,13 @@ describe("Separations composition with a reference spreadsheet", () => {
     } });
     c.ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Approved",
       startDate: COMPOSITION_EFFECTIVE_DATE, displayedName: COMPOSITION_UCPATH_NAME });
-    c.ucpath.employmentRecords.push({
-      transactionId: COMPOSITION_RECEIPT, emplRecord: "0", positionNumber: "40012345", comments: operatorComments, initiatorComments: operatorComments,
-    });
+    c.ucpath.employmentRecords.push({ transactionId: COMPOSITION_RECEIPT, emplRecord: "0", positionNumber: "40012345",
+      comments: operatorComments, initiatorComments: operatorComments });
     const run = await c.execute(c.begin([]));
     assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
     assert.match(c.kuali.checklist, /Task 2/u);
     assert.deepEqual(c.kuali.events.filter(event => event.startsWith("stage-finalization:")), []);
-    c.assertNoWrites(run);
+    assert.deepEqual(c.writeIntents(run), []); assert.deepEqual(c.commits(), []);
   });
   it("stops before searching UCPath when the Kuali document has no Employee ID", async () => {
     const c = await composition({ documentEid: "" });
