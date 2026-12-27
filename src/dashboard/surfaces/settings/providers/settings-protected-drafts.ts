@@ -78,7 +78,8 @@ export function validDraft(draft: ProtectedDraft, errors: Errors): boolean {
 }
 
 function useDraftOwner(input: ProtectedInput, scope: CommandExecutionScope | undefined, draft: ProtectedDraft, clear: (names: readonly string[]) => void) {
-  const owner = [scope?.client, scope?.actorId, scope?.settingsOwner?.profileId, scope?.settingsOwner?.descriptorHash, input.actorId, input.descriptorFingerprint];
+  const session = scope?.settingsOwner;
+  const owner = [scope?.client, scope?.actorId, session?.profileId, session?.epoch ?? scope?.authority, session?.descriptorHash, input.actorId, input.descriptorFingerprint];
   const [previous, setPrevious] = useState(owner);
   if (owner.every((value, index) => value === previous[index])) return;
   setPrevious(owner);

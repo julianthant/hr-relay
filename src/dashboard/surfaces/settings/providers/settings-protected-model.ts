@@ -80,23 +80,25 @@ function useProtectedAutosave({ draft, errors, failedNames }: ReturnType<typeof 
   }, [available, deferredField, draft, errors, explicitSave, failedNames, ready, save.state]);
 }
 
-function useProtectedAttempt(retained: ReturnType<typeof retainedProtectedAttempt>) {
+function useProtectedAttempt(binding: ReturnType<typeof useDashboardCommandBinding>) {
   const [failures, setFailures] = useState(0);
   const [savingNames, setSavingNames] = useState<readonly string[]>([]);
   const pending = useRef<string | undefined>(undefined);
   const busy = useRef(false);
   const attemptScope = useRef<CommandExecutionScope | undefined>(undefined);
-  pending.current ??= retained?.request.commandId;
-  attemptScope.current ??= retained?.scope;
-  return { savingNames, setSavingNames, pending, busy, attemptScope, failures, setFailures };
+  const retained = retainedProtectedAttempt(binding, pending.current);
+  if (pending.current === undefined) {
+    pending.current = retained?.request.commandId;
+    attemptScope.current = retained?.scope;
+  }
+  return { retained, savingNames, setSavingNames, pending, busy, attemptScope, failures, setFailures };
 }
 
 export function useProtectedSettings(input: ProtectedInput, { pending: discardPending, ref: discardRef }: Readonly<{ pending?: boolean; ref?: RefObject<boolean> }> = {}) {
   const binding = useDashboardCommandBinding();
   const scope = binding?.scope;
   const [save, setSave] = useState<SettingsSaveState>({ state: "idle" });
-  const retained = retainedProtectedAttempt(binding);
-  const { savingNames, setSavingNames, pending, busy, attemptScope, failures, setFailures } = useProtectedAttempt(retained);
+  const { retained, savingNames, setSavingNames, pending, busy, attemptScope, failures, setFailures } = useProtectedAttempt(binding);
   const available = input.document?.protectedSettings;
   const [drafts, clearDraft, markFailed, deferredField, defer, mark] = useProtectedDrafts(input, busy, pending, setSave);
   const { draft, errors, failedNames } = drafts;

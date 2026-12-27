@@ -55,7 +55,7 @@ export function useWorkspaceScope({ authority: { epoch, catalog, profileTarget, 
   const executor = useDashboardCommandExecutor();
   const readOnlyReason = useDashboardReadOnlyReason();
   const scope = useMemo(() => Object.freeze({ actorId, client, authority: epoch, dayRequest: state.request, readOnlyReason,
-    settingsOwner: profileTarget && Object.freeze({ profileId: profileTarget.profileId, descriptorHash: epoch.bootstrap.descriptorHash }) }),
+    settingsOwner: profileTarget && Object.freeze({ ...profileTarget, descriptorHash: epoch.bootstrap.descriptorHash }) }),
   [actorId, client, epoch, state.request, readOnlyReason, profileTarget]);
   const currentScope = useCurrentScope(scope);
   const feedback = useCommandFeedback(executor, toast);

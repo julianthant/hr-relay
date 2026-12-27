@@ -12,7 +12,7 @@ import type { EditableSettingsWire } from "../../../models/dashboard/settings-ed
 import { protectedResolution } from "./protected-settings-owner.js";
 
 export interface CommandExecutionScope {
-  readonly settingsOwner?: Readonly<{ profileId: string; descriptorHash: string }> | undefined;
+  readonly settingsOwner?: Readonly<{ profileId: string; epoch: number; descriptorHash: string }> | undefined;
   readonly actorId: string;
   readonly client: SharedCommands;
   readonly authority: object;
@@ -62,7 +62,6 @@ export class CommandExecutor {
   private readonly reservations = new AttemptReservations();
 
   constructor(private readonly currentScope: () => CommandExecutionScope | undefined) {}
-
   isCurrentAuthority(scope: CommandExecutionScope): boolean {
     return sameAuthority(this.currentScope(), scope);
   }
@@ -93,7 +92,7 @@ export class CommandExecutor {
 
   async check(commandId: string, options: CheckOptions): Promise<CommandOutcome> {
     const attempt = this.attempts.get(commandId);
-    if (attempt === undefined || "targets" in attempt.request) return this.publish(this.refuse(commandId, "attempt-unavailable"), options);
+    if (!attempt || "targets" in attempt.request || attempt.request.type === "apply-protected-settings") return this.publish(this.refuse(commandId, "attempt-unavailable"), options);
     if (!sameScope(this.currentScope(), options.scope) || !sameAuthority(attempt.scope, options.scope)) return this.publish(this.refuse(commandId, "scope-replaced"), options);
     const opened = attemptTransition(attempt.state, { type: "check", retained: commandAttemptView(attempt) });
     if ("refused" in opened) return this.publish(this.refuse(commandId, opened.refused), options);
@@ -113,7 +112,7 @@ export class CommandExecutor {
     if (attempt === undefined) return this.publish(this.refuse(commandId, "attempt-unavailable"), options);
     if (!sameScope(this.currentScope(), options.scope)) return this.publish(this.refuse(commandId, "scope-replaced"), options);
     if (attempt.scope.actorId !== options.scope.actorId) return this.publish(this.refuse(commandId, "actor-mismatch"), options);
-    if (attempt.state === "pending") return this.publish(this.refuse(commandId, "locked"), options);
+    if (attempt.state === "pending" || attempt.request.type === "apply-protected-settings") return this.publish(this.refuse(commandId, "locked"), options);
     return this.send(attempt, options, "replay");
   }
 
@@ -123,7 +122,8 @@ export class CommandExecutor {
     if (attempt.request.type === "apply-protected-settings") {
       if (!protectedResolution(attempt, this.currentScope(), scope, { landed, proof })) return undefined;
     } else if (!sameAuthority(attempt.scope, scope)) return undefined;
-    const outcome: CommandOutcome = landed ? { kind: "confirmed", commandId, readback: undefined }
+    const receipt = attempt.request.type === "apply-protected-settings" ? attempt.outcome?.reply : undefined;
+    const outcome: CommandOutcome = landed ? { kind: "confirmed", commandId, readback: undefined, ...(receipt && { reply: receipt }) }
       : { kind: "refused", commandId, feedback: commandFeedback("COMMAND_REFUSED") };
     const step = attemptTransition(attempt.state, { type: "resolve", retained: commandAttemptView(attempt), outcome });
     if ("refused" in step) return undefined;

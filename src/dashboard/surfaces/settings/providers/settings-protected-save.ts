@@ -66,6 +66,7 @@ export function createProtectedSaver(binding: DashboardCommandBinding | undefine
     if (!live() || pending.current !== attempt.commandId || !binding.executor.isCurrentAuthority(binding.scope)) return;
     const retained = retainedProtectedAttempt(binding);
     if (!retained || retained.request !== recovery.request || retained.request.family !== "settings" || retained.request.type !== "apply-protected-settings") return;
+    if (!retained.outcome?.reply) clearDraft(Object.keys(retained.request.payload.entries));
     if (document?.protectedSettings.state !== "available") input.onUnconfirmed?.();
     if (document !== undefined) input.acceptReadback(document);
     if (!document || !protectedOwnerProof(retained, document)) return;
@@ -99,8 +100,8 @@ export function createProtectedSaver(binding: DashboardCommandBinding | undefine
   return [publish, settleUnknown, release] as const;
 }
 
-export function retainedProtectedAttempt(binding: DashboardCommandBinding | undefined): Retained | undefined {
-  return binding?.executor.retainedAttempts().find(attempt => (attemptUnresolved(attempt) || verifying.has(attempt.request))
+export function retainedProtectedAttempt(binding: DashboardCommandBinding | undefined, pending?: string): Retained | undefined {
+  return binding?.executor.retainedAttempts().find(attempt => (attempt.request.commandId === pending || attemptUnresolved(attempt) || verifying.has(attempt.request))
     && attempt.request.family === "settings" && attempt.request.type === "apply-protected-settings");
 }
 
@@ -133,11 +134,10 @@ export async function adoptRetained(binding: DashboardCommandBinding, retained: 
   const current = () => visit.current() && executor.isCurrentAuthority(scope);
   if (retained.state === "pending") await executor.whenSettled(request.commandId);
   const after = executor.retainedAttempts().find(next => next.request === request);
-  if (!after || !visit.current()) return;
+  if (!after || !visit.current() || (!visit.returning && !current())) return;
+  if (!attemptUnresolved(after) && after.outcome?.kind !== "confirmed") return visit.release(false, Object.keys(request.payload.entries));
   if (visit.returning) return verifyOwner(binding, after, visit);
-  if (!current()) return;
   if (attemptUnresolved(after)) return settleUnknown(request);
-  if (after.outcome?.kind !== "confirmed") return visit.release(false, Object.keys(request.payload.entries));
   verifying.add(request);
   return verifyOwner(binding, after, visit);
 }

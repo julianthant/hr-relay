@@ -8,7 +8,7 @@ import type { CommandExecutionScope, RetainedCommandAttempt } from "./command-ex
 export function sameProtectedOwner(original: CommandExecutionScope, current: CommandExecutionScope): boolean {
   const owner = original.settingsOwner;
   const next = current.settingsOwner;
-  return owner !== undefined && next !== undefined && owner.profileId === next.profileId && owner.descriptorHash === next.descriptorHash
+  return owner !== undefined && next !== undefined && owner.profileId === next.profileId && owner.epoch === next.epoch && owner.descriptorHash === next.descriptorHash
     && original.client === current.client && original.actorId === current.actorId && current.readOnlyReason === undefined;
 }
 
