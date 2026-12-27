@@ -19,12 +19,19 @@ it("reports only fixed Windows query failures without changing command or mappin
     [result("private", 27), "malformed"], [result("private", 45), "malformed"],
     [result("", 39), "malformed"], [result("", 40), "malformed"], [result("", 54), "malformed"],
     [{ ...result("clear"), status: null }, "malformed"], [result("", 1), "1"], [result("", 38), "38"],
-    [result("", 41), "41"], [result("", 53), "53"],
+    [result("", 41), "41"], [result("", 44), "44"], [result("", 50), "50"], [result("", 53), "53"],
+    [result("", 60), "60"], [result("", 61), "61"], [result("", 62), "62"], [result("", 63), "63"],
+    [result("", 64), "64"], [result("", 65), "65"], [result("", 66), "66"], [result("", 67), "67"],
+    [result("", 68), "68"], [result("", 69), "69"], [result("", 70), "70"], [result("", 71), "71"],
+    [result("", 72), "72"], [result("", 73), "73"], [result("", 74), "74"], [result("", 75), "75"],
+    [result("", 76), "malformed"],
   ] as const) {
+    const calls = query.mock.calls.length;
     query.mockReturnValueOnce(answer);
     const outcomes: string[] = [];
     assert.equal(windowsCommandState("private", "private", outcome => outcomes.push(outcome)), "unproved");
     assert.deepEqual(outcomes, [expected]);
+    assert.equal(query.mock.calls.length, calls + 1);
   }
   for (const [answer, expected] of [[result("", 27), "command"], [result("", 45), "mapped"], [result("clear"), { protected: "clear" }]] as const) {
     query.mockReturnValueOnce(answer);
