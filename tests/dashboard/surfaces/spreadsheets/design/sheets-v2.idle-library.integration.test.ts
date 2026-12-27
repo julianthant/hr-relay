@@ -1,0 +1,361 @@
+// @vitest-environment jsdom
+import assert from 'node:assert/strict';
+import { act, createElement, StrictMode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, it, vi } from 'vitest';
+import { WorkbookLibraryActionResultSchema } from '../../../../../src/models/dashboard/workbook-library.js';
+import { DashboardErrorReportSchema } from '../../../../../src/models/events/debug-report.js';
+import { ViewNavigationContext } from '../../../../../src/dashboard/app/navigation/view-route-model.js';
+import { createDashboardClient } from '../../../../../src/dashboard/client/index.js';
+import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
+import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
+import { DashboardAccessContext, useDashboardClient, useDashboardCommandBinding } from '../../../../../src/dashboard/state/client-context-model.js';
+import { useLibrarySheets } from '../../../../../src/dashboard/state/search-wiring-adapter.js';
+import { useWorkbookSession } from '../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
+import { freshLaunchDraft } from '../../../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js';
+import { useRunStartSpreadsheets } from '../../../../../src/dashboard/surfaces/run-start/run-start-spreadsheets-model.js';
+import { useHubAssistant } from '../../../../../src/dashboard/surfaces/shell/hub-assistant-model.js';
+import { StartupLoading } from '../../../../../src/dashboard/surfaces/shell/startup-loading.js';
+import { SheetsV2 } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js';
+import { createSpreadsheetChatRegistrationPort } from '../../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-chat-registration-model.js';
+import { newEditableWorkbook } from '../../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
+import { FixtureCommandBinding } from '../../../../support/helpers/dashboard/command-binding.js';
+import { createRunJourneyWorld } from '../../../../support/helpers/dashboard/run-journey-world.js';
+import { dialogFixtures } from '../../../../support/helpers/dashboard/run-start-dialog-fixtures.js';
+
+const world = createRunJourneyWorld();
+let root: Root | undefined;
+afterEach(async () => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  await act(async () => root?.unmount());
+  root = undefined;
+  document.body.replaceChildren();
+  window.history.replaceState(null, '', '/');
+  await world.cleanup();
+}, 60_000);
+
+const paths = ['list', 'catalog', 'compatibility', 'types'] as const;
+type Path = typeof paths[number];
+type View = { sheets?: boolean; search?: boolean; start?: boolean; sample?: boolean; nowIso?: string };
+const workflow = { ...dialogFixtures().WORKFLOWS[0], workbookCheck: { id: 'reference-check', keyFieldId: 'eid' } } as const;
+const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const starting = () => Boolean(document.querySelector('[data-startup-loading]'));
+const row = () => document.querySelector('[data-sheet]')?.getAttribute('aria-label');
+const sheet = 'Library.xlsx';
+
+function traffic(origin: string) {
+  const counts = { list: 0, catalog: 0, compatibility: 0, types: 0 };
+  const busy = new Set<Path>();
+  const signals: AbortSignal[] = [];
+  const writes: string[] = [];
+  const other: string[] = [];
+  const diagnostics: ReturnType<typeof DashboardErrorReportSchema.parse>[] = [];
+  const pending: Promise<Response>[] = [];
+  const hold = Promise.withResolvers<void>();
+  let held = false;
+  const action = { lose: false, id: '' };
+  const client = createDashboardClient({ baseUrl: origin, surface: () => 'settings', fetchImpl: async (url, init) => {
+    const { pathname, search } = new URL(url);
+    const method = init?.method ?? 'GET';
+    const headers = new Headers(init?.headers);
+    headers.set('origin', origin);
+    const name = paths.find(key => pathname + search === '/api/v1/workbooks/' + key);
+    if (pathname === '/api/v1/debug/errors') diagnostics.push(DashboardErrorReportSchema.parse(JSON.parse(String(init?.body))));
+    else if (method !== 'GET') writes.push(method + ' ' + pathname + search);
+    else if (name) {
+      counts[name]++;
+      assert.ok(init?.signal);
+      signals.push(init.signal);
+      if (busy.has(name)) return Response.json({ state: 'error', code: 'DASHBOARD_READ_FAILED', message: 'busy', retryable: true }, { status: 503 });
+    } else if (pathname.startsWith('/api/v1/workbooks/')) other.push(pathname + search);
+    const wait = held && name !== undefined;
+    const served = fetch(url, { ...init, headers, signal: wait ? null : init?.signal }).then(async response =>
+      new Response(response.status === 204 ? null : await response.arrayBuffer(), { status: response.status, headers: response.headers }));
+    pending.push(served);
+    if (method === 'POST' && pathname.endsWith('/library-actions')) {
+      const record = WorkbookLibraryActionResultSchema.parse(await (await served).clone().json());
+      action.id = record.action.operationId;
+      if (action.lose) throw new TypeError('lost action reply');
+    }
+    if (wait) await hold.promise;
+    return served;
+  } });
+  function check(list: number, catalog: number, compatibility = catalog, types = compatibility) {
+    assert.deepEqual(counts, { list, catalog, compatibility, types });
+  }
+  return { client, action, check, busy, signals, writes, other, diagnostics, pending, hold, delay(value: boolean) { held = value; } };
+}
+
+async function library() {
+  const relay = await world.open();
+  await relay.client.readProfileSession();
+  const saved = await relay.client.workbookCreate({ ...newEditableWorkbook(), name: sheet });
+  const net = traffic(relay.origin);
+  await net.client.readProfileSession();
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const show = (state: DocumentVisibilityState) => {
+    visibility.mockReturnValue(state);
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  window.history.replaceState(null, '', '/?settings=spreadsheets');
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  let session: ReturnType<typeof useWorkbookSession> | undefined;
+  function Consumers({ sheets, search, start }: View) {
+    const client = useDashboardClient();
+    const epoch = useDashboardCommandBinding()?.authority.epoch;
+    session = useWorkbookSession(client, epoch);
+    useHubAssistant(() => {});
+    const palette = useLibrarySheets(client, Boolean(search), epoch);
+    const launch = useRunStartSpreadsheets(Boolean(start), [workflow], workflow.workflowId, freshLaunchDraft(workflow));
+    return createElement('div', null, sheets && createElement(SheetsV2),
+      search && createElement('output', { id: 'search' }, palette.unavailable ?? palette.sheets.map(item => item.name).join()),
+      start && createElement('output', { id: 'launch' }, launch.library.compatibility?.libraries.length));
+  }
+  async function render(view: View) {
+    const value = { view: { spreadsheet: null }, start: false, setStart() {}, update() {} };
+    const panel = createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(Consumers, view)));
+    const children = createElement(ViewNavigationContext.Provider, { value }, panel);
+    const binding = createElement(FixtureCommandBinding, { actorId: 'local-operator', nowIso: view.nowIso, children });
+    const access = createElement(DashboardAccessContext.Provider, { value: view.sample ? 'sample' : 'installed' }, binding);
+    const app = createElement(DashboardClientProvider, { client: net.client, children: createElement(StartupLoading, null, access) });
+    await act(async () => root?.render(createElement(StrictMode, null, app)));
+  }
+  function adapter() {
+    assert.ok(session);
+    return session;
+  }
+  async function flush() {
+    await act(async () => { await Promise.all(net.pending); });
+  }
+  async function verify(writes: string[] = [], other: string[] = [], errors: string[] = []) {
+    await flush();
+    assert.deepEqual(net.writes, writes);
+    assert.deepEqual(net.other, other);
+    assert.deepEqual(net.diagnostics.map(report => report.reason), errors);
+    assert.deepEqual(relay.stored.runs(), []);
+    assert.equal(relay.stored.writeIntents(), 0);
+    assert.deepEqual(relay.stored.writeAttempts(), []);
+    assert.deepEqual(await relay.client.workbookOpen(saved.libraryId), saved);
+  }
+  return { ...net, render, show, adapter, verify, relay, saved, flush };
+}
+
+it.each(['installed', 'sample'])('defers a hidden %s table through replay and reuses the successful catalogue', async mode => {
+  const h = await library();
+  const view = { sheets: true, sample: mode === 'sample' };
+  h.show('hidden');
+  await h.render(view);
+  h.check(0, 0);
+  assert.ok(starting());
+  await act(async () => h.show('visible'));
+  await h.flush();
+  assert.equal(row(), sheet);
+  assert.equal(starting(), false);
+  assert.equal(Boolean(document.querySelector('[aria-label="Pin Library.xlsx"]')), !view.sample);
+  await h.render({});
+  await h.render(view);
+  await h.flush();
+  h.check(2, 1);
+  assert.equal(row(), sheet);
+  await h.verify();
+}, 180_000);
+
+it.each(['search', 'start', 'sheets', 'none'])('retains only the demand of %s after overlapping consumers leave', async remaining => {
+  const h = await library();
+  h.show('hidden');
+  await h.render({ search: true, start: true, sheets: true });
+  await h.render({ search: remaining === 'search', start: remaining === 'start', sheets: remaining === 'sheets' });
+  h.check(0, 0);
+  await act(async () => h.show('visible'));
+  await h.flush();
+  const full = Number(remaining === 'start' || remaining === 'sheets');
+  h.check(Number(remaining === 'sheets'), Number(remaining !== 'none'), full);
+  if (remaining === 'search') assert.equal(document.querySelector('#search')?.textContent, sheet);
+  if (remaining === 'start') assert.equal(document.querySelector('#launch')?.textContent, '1');
+  if (remaining === 'sheets') assert.equal(row(), sheet);
+  const state = h.adapter().snapshot();
+  assert.equal(state.catalogRefreshing || state.refreshing || state.catalogReadFailed, false);
+  assert.equal(state.error + state.catalogError + state.typesError, '');
+  await h.verify();
+}, 180_000);
+
+it.each(['epoch', 'discard', 'exit', 'close'])('retires delayed library replies on %s before accepting newer facts', async reason => {
+  const h = await library();
+  h.delay(true);
+  await h.render({ sheets: true });
+  await h.flush();
+  h.check(1, 1);
+  window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+  assert.deepEqual(h.signals.map(signal => signal.aborted), [false, false, false, false]);
+  h.delay(false);
+  const nowIso = '2026-11-21T12:00:00.000Z';
+  if (reason === 'discard') await act(async () => h.adapter().discard());
+  if (reason === 'exit') await act(async () => { window.dispatchEvent(new PageTransitionEvent('pagehide')); });
+  if (reason === 'close') await h.render({});
+  if (reason === 'epoch') await h.render({ sheets: true, nowIso });
+  assert.deepEqual(h.signals.slice(0, 4).map(signal => signal.aborted), [true, true, true, true]);
+  if (reason !== 'epoch') {
+    await h.render({});
+    await h.render({ sheets: true });
+  }
+  await h.flush();
+  h.check(2, 2);
+  assert.equal(row(), sheet);
+  const current = h.adapter().snapshot();
+  await act(async () => h.hold.resolve());
+  assert.ok(h.adapter().snapshot() === current);
+  assert.equal(row(), sheet);
+  await h.verify();
+}, 180_000);
+
+async function parked(...busy: Path[]) {
+  const h = await library();
+  for (const name of busy) h.busy.add(name);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  await h.render({ sheets: true });
+  await h.flush();
+  await advance(249);
+  h.check(1, 1);
+  h.show('hidden');
+  await advance(1);
+  h.check(1, 1);
+  return h;
+}
+
+it.each(['catalog', 'compatibility', 'types'] as const)('expires a hidden %s retry with the cold screen and never wakes that attempt', async name => {
+  const h = await parked(name);
+  await advance(19_749);
+  assert.ok(starting());
+  assert.ok(document.querySelector('[data-loading-layout], [data-slot="skeleton"]'));
+  await advance(1);
+  assert.equal(starting(), false);
+  assert.ok(!document.querySelector('[data-loading-layout], [data-slot="skeleton"]'));
+  const snapshot = h.adapter().snapshot();
+  assert.equal(snapshot.refreshing || snapshot.catalogRefreshing, false);
+  assert.equal(snapshot.files.length, 1);
+  assert.equal(Boolean(snapshot.typesError), name === 'types');
+  assert.equal(Boolean(snapshot.catalogError), name !== 'types');
+  assert.equal(snapshot.catalogReadFailed, name === 'catalog');
+  if (name === 'types') {
+    assert.equal(snapshot.compatibility?.libraries.length, 1);
+    assert.equal(row(), sheet);
+  } else assert.match(document.body.textContent ?? '', /Could not load spreadsheets/u);
+  h.busy.clear();
+  await act(async () => h.show('visible'));
+  await advance(250);
+  h.check(1, 1);
+  vi.useRealTimers();
+  h.show('hidden');
+  if (name === 'types') {
+    await h.render({});
+    await h.render({ sheets: true });
+    h.check(1, 1);
+    await act(async () => h.show('visible'));
+  } else await h.relay.press(() => document.body, /^Retry$/u);
+  await h.flush();
+  if (name === 'types') h.check(2, 1, 2);
+  else h.check(1, 2);
+  assert.equal(row(), sheet);
+  assert.equal(h.adapter().snapshot().typesError + h.adapter().snapshot().catalogError, '');
+  await h.verify();
+}, 180_000);
+
+it.each(['revealed', 'blocked'])('keeps the list on the original startup deadline with a %s table', async table => {
+  const blocked = table === 'blocked';
+  const h = blocked ? await parked('list', 'compatibility') : await parked('list');
+  assert.equal(starting(), blocked);
+  assert.ok(h.adapter().snapshot().refreshing);
+  await advance(19_750);
+  const state = h.adapter().snapshot();
+  assert.equal(Boolean(state.error), blocked);
+  assert.equal(state.refreshing, !blocked);
+  assert.equal(starting(), false);
+  h.busy.clear();
+  vi.useRealTimers();
+  await act(async () => h.show('visible'));
+  await h.flush();
+  h.check(blocked ? 1 : 2, 1);
+  if (blocked) assert.match(document.body.textContent ?? '', /Could not load spreadsheets/u);
+  else {
+    assert.equal(row(), sheet);
+    assert.equal(h.adapter().snapshot().files[0]?.id, h.saved.libraryId);
+  }
+  await h.verify();
+}, 180_000);
+
+it.each(['close', 'resume'])('honors %s during a hidden catalogue backoff without renewing attempts', async step => {
+  const h = await parked('catalog');
+  if (step === 'close') await h.render({});
+  await act(async () => {
+    h.show('visible');
+    h.show('hidden');
+  });
+  h.check(1, 1);
+  await act(async () => h.show('visible'));
+  await advance(249);
+  const closed = step === 'close';
+  h.check(1, closed ? 1 : 2, 1);
+  h.show('hidden');
+  await advance(1);
+  h.check(1, closed ? 1 : 2, 1);
+  await act(async () => h.show('visible'));
+  await advance(500);
+  h.check(1, closed ? 1 : 3, 1);
+  assert.equal(Boolean(h.adapter().snapshot().catalogError), !closed);
+  assert.equal(h.adapter().snapshot().catalogRefreshing, false);
+  if (!closed) assert.match(document.body.textContent ?? '', /Could not load spreadsheets/u);
+  vi.useRealTimers();
+  await h.verify([], [], closed ? [] : ['operation-failed']);
+}, 180_000);
+
+it('takes over hidden list and catalogue reads for registration and exact save readback', async () => {
+  const h = await library();
+  h.show('hidden');
+  await h.render({ sheets: true, search: true });
+  h.check(0, 0);
+  const port = createSpreadsheetChatRegistrationPort(h.adapter());
+  const request = { operationId: 'create', status: 'Generated' as const, workbook: { ...newEditableWorkbook(), name: 'Generated.xlsx' } };
+  const result = await port.register(request);
+  assert.equal(result.state, 'confirmed');
+  assert.deepEqual(await port.register(request), result);
+  const path = '/api/v1/workbooks/' + result.file.libraryId;
+  h.check(1, 1);
+  const original = await port.open(result.file);
+  const workbook = { ...original, name: 'Changed.xlsx' };
+  const updated = await port.register({ operationId: 'update', status: 'Updated', workbook, base: result.file });
+  assert.equal(updated.state, 'confirmed');
+  assert.equal(updated.file.version, 2);
+  h.check(2, 2);
+  await act(async () => h.show('visible'));
+  await h.flush();
+  h.check(2, 2);
+  assert.match(document.querySelector('#search')?.textContent ?? '', /Changed.xlsx/u);
+  assert.ok(document.querySelector('[aria-label="Changed.xlsx"]'));
+  assert.deepEqual((await h.relay.client.workbookOpen(result.file.libraryId)).workbook, workbook);
+  await h.verify(['POST /api/v1/workbooks', 'POST ' + path + '/save'], [path, path, path]);
+}, 180_000);
+
+it.each(['known', 'lost'])('settles a %s pin reply while hidden with a fresh list after a parked refresh', async reply => {
+  const h = await library();
+  await h.render({ sheets: true });
+  await h.flush();
+  await h.render({});
+  h.show('hidden');
+  await h.render({ sheets: true });
+  h.check(1, 1);
+  h.action.lose = reply === 'lost';
+  await h.relay.press(() => document.body, /^Pin Library\.xlsx$/u);
+  await h.relay.waitFor(() => h.adapter().snapshot().catalog[0]?.state.pinned && !h.adapter().snapshot().refreshing
+    && !h.adapter().snapshot().pendingLibraries.length || undefined, 'confirmed pin and list');
+  const path = '/api/v1/workbooks/' + h.saved.libraryId + '/library-actions';
+  assert.ok(h.action.id);
+  h.check(2, 2);
+  assert.ok(document.querySelector('[aria-label="Unpin Library.xlsx"]'));
+  assert.equal((await h.relay.client.workbookLibraryActionStatus(h.saved.libraryId, h.action.id)).state, 'recorded');
+  assert.equal((await h.relay.client.workbookCatalog())[0].state.pinned, true);
+  await act(async () => h.show('visible'));
+  h.check(2, 2);
+  const lost = reply === 'lost';
+  await h.verify(['POST ' + path], lost ? [path + '/' + h.action.id] : [], lost ? ['network-failed'] : []);
+}, 180_000);
