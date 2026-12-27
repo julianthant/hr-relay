@@ -1,4 +1,4 @@
-import { projectQueueFacts } from "../../../src/backend/runs/projections/run-queue-projection/projection-row-evidence.js";
+import { runStatePresentation } from "../../../src/backend/runs/projections/run-state-presentation.js";
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { deriveTerminalFailureDigest, terminalEvidenceResult } from "../../../src/models/run/result.js";
 import { i9CheckModule, i9CheckStartModule, registeredDescriptors } from "../../support/helpers/registered-workflows.js";
@@ -470,14 +470,14 @@ describe("I-9 saved checks", () => {
     expect(text).toContain("Employee ID does not match");
     expect(text).toContain("Needs review");
     expect(text).not.toContain("Not found");
-    expect(projection.queueSurface(id)?.facts.state).toBe("absent");
+    expect(runStatePresentation(child, authority.runStateFacts).queueFacts).toEqual([{ key: "employee-id", value: "10000002" }]);
+    const facts = projection.queueSurface(id)?.facts;
+    expect(facts?.state).toBe("absent");
+    expect(facts).toEqual({ state: "absent", reason: "The employee ID differs from the approved record" });
     const output = I9CheckStartResultSchema.parse(authority.runResults.get(f.run.envelope.runId)?.result.value);
     const cells = f.library.read(output.workbook.libraryId).workbook.sheets[0].rows[1].cells.map(cell => cell.value);
     expect(cells.slice(1, 7)).toEqual(["", "", "", "", "Employee ID does not match", ""]);
     expect(cells[8]).toBe("Needs review");
-    const facts = projectQueueFacts({ run: child, descriptor: i9CheckModule.descriptor, stored: [{ key: "employee-id", value: "10000002" }],
-      lookup: id => authority.runs.get(id) });
-    expect(facts.state).toBe("absent");
     const rows = readOcrQueueMembers(authority, f.canonical.lifecycle, document, registeredDescriptors.resolve);
     expect(rows?.members.map(row => row.statusLabel)).toEqual(["Needs review", "Needs review", "Done", "Done"]);
   });
