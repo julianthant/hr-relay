@@ -3,7 +3,6 @@ import type { AssistantChanges } from '../../../models/dashboard/subscription.js
 import { systemClock } from '../../../rules/time/clock.js';
 import type { HubChat, HubChatsPort } from '../shell/hub-shell-model.js';
 import { changed, refresh, reload, requireRevision, write, type HistoryStore } from './assistant-history-store.js';
-import { createChatTitle } from './assistant-chat-title.js';
 
 const DAY_MS = 86_400_000;
 
@@ -19,9 +18,9 @@ type ServedChanges = () => AssistantChanges | undefined;
 export async function createChat(store: HistoryStore, served?: ServedChanges): Promise<string> {
   const id = crypto.randomUUID();
   const result = await write(store, { operation: 'create', conversationId: id, title: 'New chat' });
-  if (result.state === 'saved' && result.conversationId === id && result.revision === 1) store.titles.set(id, createChatTitle(id, store));
+  const created = result.state === 'saved' && result.conversationId === id && result.revision === 1;
   const changes = served?.();
-  await reload(store);
+  await reload(store, false, created ? id : undefined);
   store.fresh.set(id, { changes });
   return id;
 }

@@ -5,7 +5,7 @@ import {
 import type { AssistantChanges } from '../../../models/dashboard/subscription.js';
 import type { AssistantQueries } from '../../client/index.js';
 import { readWithDeadline } from '../../client/read-deadline.js';
-import type { createChatTitle } from './assistant-chat-title.js';
+import { createChatTitle } from './assistant-chat-title.js';
 import { createHistoryWatch } from './assistant-history-watch.js';
 
 export type HistoryClient = Required<Pick<AssistantQueries, 'assistantHistory' | 'assistantConversation' | 'assistantHistoryWrite'>>;
@@ -104,15 +104,18 @@ export function inTurn(store: HistoryStore, readList: () => Promise<void>): Prom
   return next;
 }
 
-export const reload = (store: HistoryStore, all = false): Promise<void> => inTurn(store, () => readChats(store, all));
+export const reload = (store: HistoryStore, all = false, created?: string): Promise<void> => inTurn(store, () => readChats(store, all, created));
 
-async function readChats(store: HistoryStore, all: boolean): Promise<void> {
+async function readChats(store: HistoryStore, all: boolean, created?: string): Promise<void> {
   const { client, signal, conversations } = store;
   signal.throwIfAborted();
   const list = await readServedList(store);
   signal.throwIfAborted();
   const selected = store.view.selectedId;
   store.view = store.readOnlyReason !== undefined && selected !== null && list.chats.some(chat => chat.id === selected) ? { ...list, selectedId: selected } : list;
+  if (created && list.chats.some(chat => chat.id === created && chat.revision === 1 && chat.title === 'New chat')) {
+    store.titles.set(created, createChatTitle(created, store));
+  }
   reportServed(store, list);
   const open = store.view.selectedId ?? store.view.chats[0]?.id;
   const { chats } = store.view;
