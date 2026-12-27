@@ -168,19 +168,19 @@ export function useAssistantPanel({ conversationPort, ports, served, onOpenTarge
   }
   async function send(value: ComposerValue, onReceived?: ComposerReceipt): Promise<ComposerResult> {
     if (onReceived?.blocked?.() || refuseAttachments(value)) return 'stopped';
-    const identity = generation.current;
-    const progress: SendProgress = { requested: false, result: 'stopped' };
+    const identity = generation.current, progress: SendProgress = { requested: false, result: 'stopped' };
     const isShown = () => shown(identity);
     const isCurrent = () => isShown() && !onReceived?.blocked?.() && served.canDispatch(value.files.length === 0);
     let committed = false;
     const received = (upload: AssistantUpload, queued = false): boolean => {
       if (committed || !served.acceptReceipt(() => received(upload), onReceived?.hold)) return false;
       committed = true;
+      if (!queued) {
+        releaseUploads(value.files);
+        if (isShown()) setError(error => error === ASSISTANT_UNKNOWN_NOTICE ? null : error);
+        onReceived?.();
+      }
       if (upload.sent.length) retain(upload.sent, identity);
-      if (queued) return true;
-      releaseUploads(value.files);
-      if (isShown()) setError(error => error === ASSISTANT_UNKNOWN_NOTICE ? null : error);
-      onReceived?.();
       return true;
     };
     const failures: unknown[] = [];

@@ -52,15 +52,13 @@ function promptReceipt(blocked: () => boolean, hold: () => void, settle: () => v
 
 export function createSessionDraft(text: string, save?: (text: string, settled: boolean) => void, files: readonly AssistantFile[] = []) {
   let draft: ComposerDraft = { text, files };
-  let revision = 0;
   let prompt = { held: false };
   let sending = false;
   const listeners = new Set<() => void>();
   function retain(next: ComposerDraft, settled = false, release = false) {
     const changed = draft.text !== next.text;
-    if (changed || draft.files.length !== next.files.length || draft.files.some((file, i) => file.id !== next.files[i]?.id)) {
-      if (!settled) revision++;
-    } else if (!release && draft.pending === next.pending && draft.files.every((file, i) => file.missing === next.files[i]?.missing)) return;
+    if (!changed && !release && draft.pending === next.pending && draft.files.length === next.files.length
+      && draft.files.every((file, i) => file.id === next.files[i]?.id && file.missing === next.files[i]?.missing)) return;
     draft = next;
     if (changed || release) prompt = { held: false };
     if (changed) save?.(next.text, settled);
@@ -81,7 +79,7 @@ export function createSessionDraft(text: string, save?: (text: string, settled: 
       finally { sending = false; }
     },
     receipt(dropFailed?: DropFailed) {
-      const version = revision, sent = draft.files, submitted = prompt;
+      const sent = draft.files, submitted = prompt;
       return promptReceipt(() => submitted.held, () => {
         if (submitted !== prompt || submitted.held) return;
         submitted.held = true;
@@ -90,7 +88,7 @@ export function createSessionDraft(text: string, save?: (text: string, settled: 
       }, () => {
         const release = submitted === prompt && submitted.held;
         const remaining = draft.files.filter(file => !sent.some(original => original.id === file.id));
-        const clear = revision === version || release && remaining.length === 0;
+        const clear = submitted === prompt && remaining.length === 0;
         retain(afterReceipt(draft, remaining, clear, dropFailed), true, release);
       });
     },
