@@ -27,7 +27,7 @@ vi.mock('../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-import-clie
 const world = createRunJourneyWorld();
 afterEach(world.cleanup, 60_000);
 
-async function openPanel(holdRegistration = false, delayFirstRead = false) {
+async function openPanel(holdRegistration = false, delayFirstRead = false, holdSecond = false) {
   const relay = await world.open(), { client } = relay;
   await client.readProfileSession();
   assert.ok(client.assistantModelPreference && client.assistantHistory && client.assistantHistoryWrite && client.assistantConversation && client.assistantChangeTurn);
@@ -35,6 +35,7 @@ async function openPanel(holdRegistration = false, delayFirstRead = false) {
   const { profileId } = await client.assistantModelPreference(), lifetime = new AbortController();
   const requests: AssistantM1Request[] = [], accepted: string[] = [], staged: string[] = [];
   const proof = Promise.withResolvers<void>(), reading = Promise.withResolvers<void>();
+  const secondReady = Promise.withResolvers<void>(), acknowledge = Promise.withResolvers<void>();
   let retrying = false;
   const queries = {
     ...client,
@@ -54,6 +55,10 @@ async function openPanel(holdRegistration = false, delayFirstRead = false) {
       const result = await change(operation, signal);
       if (result.state === 'updated') accepted.push(operation.request.messageId);
       if (requests.length === 1) throw new Error('Lost acknowledgement');
+      if (holdSecond && requests.length === 2) {
+        secondReady.resolve();
+        await acknowledge.promise;
+      }
       return result;
     },
     async assistantStageAttachment(...args) {
@@ -91,6 +96,7 @@ async function openPanel(holdRegistration = false, delayFirstRead = false) {
   async function close() {
     release.resolve();
     proof.resolve();
+    acknowledge.resolve();
     await act(async () => root.unmount());
     lifetime.abort();
     host.remove();
@@ -135,7 +141,7 @@ async function openPanel(holdRegistration = false, delayFirstRead = false) {
     assert.ok(result?.type === 'return');
     return { done: result.value };
   }
-  return { relay, session, host, close, requests, accepted, staged, proof, reading, registered, verifyBooks, stored, send, attach, started, release, show };
+  return { relay, session, host, close, requests, accepted, staged, proof, reading, registered, verifyBooks, stored, send, attach, started, release, show, secondReady, acknowledge };
 }
 
 async function edit(host: HTMLElement, text: string) {
@@ -252,9 +258,14 @@ async function selectRow(row: string) {
 it.each(['before the next Send', 'during the next Send', 'after removing the next selection'])('keeps a different selected row when the first receipt arrives %s', async timing => {
   const early = timing === 'before the next Send';
   const removed = timing === 'after removing the next selection';
-  const panel = await openPanel(false, early);
+  const panel = await openPanel(false, early, !early);
   const { host, requests, accepted, session } = panel;
   try {
+    const receipt = session.draft.receipt;
+    const receipts = vi.spyOn(session.draft, 'receipt').mockImplementationOnce((...args) => {
+      const receive = receipt(...args);
+      return Object.assign(vi.fn(receive), receive);
+    });
     const first = await selectRow('row-1');
     await edit(host, 'Read these');
     const initial = await panel.send();
@@ -263,6 +274,8 @@ it.each(['before the next Send', 'during the next Send', 'after removing the nex
       await act(async () => { await initial.done; });
       expect(host.textContent).toContain('It is unclear whether this finished');
     }
+    const firstReceipt = receipts.mock.results[0]?.value;
+    expect(firstReceipt).not.toHaveBeenCalled();
     expect(requests.map(request => request.worksheet)).toEqual([first]);
     const second = await selectRow('row-2');
     expect(host.querySelector('[data-worksheet-scope]')?.textContent).toContain('1 selected row');
@@ -271,17 +284,26 @@ it.each(['before the next Send', 'during the next Send', 'after removing the nex
         panel.proof.resolve();
         await initial.done;
       });
+      expect(firstReceipt).toHaveBeenCalledTimes(1);
       expect(host.querySelector('textarea')?.value).toBe('Read these');
       expect(requests).toHaveLength(1);
     }
     const retry = await panel.send();
+    if (!early) await panel.reading.promise;
     if (removed) {
-      await panel.reading.promise;
       await panel.relay.press(() => host, /^Remove 1 selected row in Roster 1, Fixture roster$/u);
       expect(host.querySelector('[data-worksheet-scope]')).toBeNull();
     }
+    if (!early) {
+      await act(async () => {
+        panel.proof.resolve();
+        await panel.secondReady.promise;
+      });
+      expect(firstReceipt).toHaveBeenCalledTimes(1);
+      expect(host.querySelector('textarea')?.value).toBe('Read these');
+    }
     await act(async () => {
-      panel.proof.resolve();
+      panel.acknowledge.resolve();
       await retry.done;
     });
     expect(requests.map(request => request.worksheet)).toEqual([first, second]);
