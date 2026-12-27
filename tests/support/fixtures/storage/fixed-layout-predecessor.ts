@@ -107,3 +107,42 @@ export function damageLayoutPeer(point: string, target: string, peer: ReturnType
     writeFileSync(path, JSON.stringify({ ...journal, phase: "complete" }), { mode: 0o600 });
   }
 }
+
+export function damageActivatedLayout(change: string, files: ReturnType<typeof legacyLayoutFiles>, original: readonly [Buffer, Buffer],
+  binding: { installationId: string; profileId: string }) {
+  const root = join(files.stateRoot, "profiles", binding.profileId);
+  const { witness, pin } = files;
+  const image = requireStoreWitness({ ...files, binding });
+  if (change === "rollback") {
+    writeFileSync(witness, original[0]);
+    writeFileSync(pin, original[1]);
+  } else if (change === "invalid MAC") {
+    writeFileSync(witness, JSON.stringify({ value: image, mac: "0".repeat(64) }));
+  } else if (change === "unrelated file") {
+    writeFileSync(join(root, "files", "downloads", "preserved.txt"), "changed");
+  } else {
+    const next = change === "another person" ? { ...image, profileId: randomUUID() } : { ...image, generation: image.generation + 1 };
+    writeFileSync(witness, files.signed("witness", next));
+    writeFileSync(pin, files.signed("pin", { current: next }));
+    if (change === "generation +2") {
+      using db = new files.open(join(root, "state.db"));
+      db.exec("UPDATE database_states SET authority_generation=authority_generation+1,search_generation=search_generation+1 WHERE id=1");
+    }
+  }
+}
+
+export function damageCompletedLayout(point: string, target: string, files: ReturnType<typeof legacyLayoutFiles>) {
+  const journal = readFixedLayoutIntent(target);
+  const first = journal?.profiles[0];
+  assert.ok(journal && first);
+  if (point === "missing enrollment") {
+    const control = journal.control.filter(row => row.path !== "stopped-store-" + first.profileId + ".enrolled");
+    writeFileSync(join(target, ".tracker", "fixed-layout.json"), JSON.stringify({ ...journal, control }) + "\n");
+  }
+  if (point === "normal pending") {
+    const binding = { installationId: journal.installationId, profileId: first.profileId };
+    const current = requireStoreWitness({ ...files, binding }, files.path);
+    const pending = { ...current, generation: current.generation + 1, publication: randomUUID() };
+    writeFileSync(files.pin, files.signed("pin", { current, pending }));
+  }
+}

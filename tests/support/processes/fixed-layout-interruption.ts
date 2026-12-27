@@ -1,5 +1,7 @@
+import { syncBuiltinESMExports } from "node:module";
+import { readonlyAuthorityCopyPrefix } from "../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import assert from "node:assert/strict";
-import { fstatSync, lstatSync, readFileSync, rmSync } from "node:fs";
+import fs, { fstatSync, lstatSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { darwinWitness } from "../../../src/backend/storage/private-path.js";
 import { DatabaseSync } from "node:sqlite";
@@ -10,9 +12,46 @@ import { withVerifiedBackupCopy } from "../../../src/backend/storage/sqlite/veri
 import { hasUnprovedSourceClosure } from "../../../src/backend/storage/source-closure.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
 
-const [point, workspace, target, pin] = z.tuple([z.enum(["before commit", "after commit", "close", "lost lock", "WAL failure"]), z.string(), z.string(), z.string()]).parse(process.argv.slice(2));
+const [point, workspace, target, pin] = z.tuple([z.enum(["before commit", "after commit", "close", "reader disposal", "dual disposal", "lost lock", "WAL failure"]), z.string(), z.string(), z.string()]).parse(process.argv.slice(2));
 const lifetime = await RuntimeLifetimeLock.acquire(0);
 const start = () => prepareApplicationDataWorkspace(workspace, target, lifetime, { hostFacts: { primaryDisplay: null } });
+function containsFailure(error: unknown, fault: Error): boolean {
+  return error === fault || error instanceof AggregateError && error.errors.some(child => containsFailure(child, fault))
+    || error instanceof Error && containsFailure(error.cause, fault);
+}
+
+if (point === "reader disposal" || point === "dual disposal") {
+  const primary = new Error("layout-read-fault"), cleanup = new Error("layout-disposal-fault");
+  const remove = fs.rmSync, execute = DatabaseSync.prototype.exec;
+  let attempts = 0, reading = false;
+  const prior = readFileSync(pin);
+  DatabaseSync.prototype.exec = function (sql) {
+    if (sql === "PRAGMA query_only=ON; BEGIN") {
+      reading = true;
+      if (point === "dual disposal") throw primary;
+    }
+    execute.call(this, sql);
+  };
+  fs.rmSync = (path, options) => {
+    if (reading && basename(String(path)).startsWith(readonlyAuthorityCopyPrefix + process.pid + "-")) {
+      attempts++;
+      throw cleanup;
+    }
+    remove(path, options);
+  };
+  syncBuiltinESMExports();
+  await assert.rejects(start(), error => {
+    assert.ok(hasUnprovedSourceClosure(error));
+    assert.ok(containsFailure(error, cleanup));
+    assert.equal(containsFailure(error, primary), point === "dual disposal");
+    return true;
+  });
+  assert.throws(() => lifetime.assertSourceCustody(), hasUnprovedSourceClosure);
+  await assert.rejects(lifetime.close(), hasUnprovedSourceClosure);
+  assert.deepEqual(readFileSync(pin), prior);
+  assert.equal(attempts, 1);
+  process.exit(0);
+}
 if (point === "close") {
   const primary = new Error("layout-primary-fault"), cleanup = new Error("layout-copy-release-fault");
   let releases = 0;
@@ -28,14 +67,19 @@ if (point === "close") {
   });
   assert.equal(releases, 1);
   let calls = 0;
-  AuthorityDatabase.prototype.withAuthorityTransaction = () => { throw new Error("layout-primary-fault"); };
+  AuthorityDatabase.prototype.withAuthorityTransaction = () => { throw primary; };
   const close = AuthorityDatabase.prototype.close;
   AuthorityDatabase.prototype.close = function () {
     calls++;
     close.call(this);
-    throw new Error("layout-close-fault");
+    throw cleanup;
   };
-  await assert.rejects(start(), hasUnprovedSourceClosure);
+  await assert.rejects(start(), error => {
+    assert.ok(hasUnprovedSourceClosure(error));
+    assert.ok(containsFailure(error, primary));
+    assert.ok(containsFailure(error, cleanup));
+    return true;
+  });
   assert.throws(() => lifetime.assertSourceCustody(), hasUnprovedSourceClosure);
   await assert.rejects(lifetime.close(), hasUnprovedSourceClosure);
   assert.equal(calls, 1);

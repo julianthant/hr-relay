@@ -1,12 +1,11 @@
 import * as privatePath from "../../../../src/backend/storage/private-path.js";
 import { once } from "node:events";
 import { startOwnedChild } from "../../../support/helpers/owned-child.js";
-import { damageLayoutPeer, assertInterruptedLayout, legacyLayoutFiles, seedLayoutPredecessor, corruptPrestate, seedInterruptedPin, seedCompletePrefix } from "../../../support/fixtures/storage/fixed-layout-predecessor.js";
+import { damageCompletedLayout, damageActivatedLayout, damageLayoutPeer, assertInterruptedLayout, legacyLayoutFiles, seedLayoutPredecessor, corruptPrestate, seedInterruptedPin, seedCompletePrefix } from "../../../support/fixtures/storage/fixed-layout-predecessor.js";
 import { testProcessImport } from "../../../support/compiled-process.js";
 import { credentialKeychainTestEnvironment } from "../../../support/helpers/credential-keychain-fake.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { requireStoreWitness } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
-import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { stoppedProfileOwnsCredentialCommand } from "../../../../src/backend/storage/configuration/protected-settings-upgrade.js";
 import { removeSchema16PersonPreferences } from "../../../support/fixtures/storage/person-preferences-predecessor.js";
 import { PREFERENCES_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -18,7 +17,7 @@ import { DatabaseSync } from "node:sqlite";
 import { inspectOpenDatabase } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
 import { StoppedAuthorityBackupManifestSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";
 import assert from "node:assert/strict";
-import { createHmac, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,renameSync,rmSync,writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -73,6 +72,7 @@ async function predecessor(explicitBrowserRoot = false, sourceVersion: 10 | 11 |
   const resolve = (settings: unknown) => resolveConfigWithProvenance(settings, hostFacts, systemClock, { stateRoot: profile.stateRoot, artifactRoot: profile.admission.artifactRoot });
   const now = systemClock.now().toISOString();
   try {
+    const commandId = randomUUID(), auditId = randomUUID();
     database.withAuthorityTransaction(repositories => {
       const initial = resolve({});
       repositories.runtimeConfig.initialize({ ...PREFERENCES_SNAPSHOT, configSnapshotId: randomUUID(), revision: 1, fingerprint: initial.fingerprint,
@@ -81,10 +81,10 @@ async function predecessor(explicitBrowserRoot = false, sourceVersion: 10 | 11 |
         ...(explicitBrowserRoot ? { browserProfileRoot: join(profile.stateRoot, "browsers") } : {}) } };
       const patch = { "actor.label": { set: settings.actor.label }, "paths.reportsDir": { set: settings.paths.reportsDir },
         ...(explicitBrowserRoot ? { "paths.browserProfileRoot": { set: settings.paths.browserProfileRoot } } : {}) };
-      const request = SettingsCommandRequestSchema.parse({ commandId: randomUUID(), family: "settings", type: "apply-settings", source: "settings-surface",
+      const request = SettingsCommandRequestSchema.parse({ commandId, family: "settings", type: "apply-settings", source: "settings-surface",
         requestedAt: now, requestedBy: LOCAL_OPERATOR_ACTOR_ID, target: { expectedRevision: 1 },
         payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveRawSettingsPatchFingerprint(patch), patch } });
-      const resolved = resolve(settings), configSnapshotId = randomUUID(), settingsFingerprint = derivePersistedSettingsFingerprint(settings), auditId = randomUUID();
+      const resolved = resolve(settings), configSnapshotId = randomUUID(), settingsFingerprint = derivePersistedSettingsFingerprint(settings);
       const target = { family: "settings", revision: 2 };
       repositories.commands.insert(request);
       repositories.configSnapshots.insert({ ...PREFERENCES_SNAPSHOT, configSnapshotId, revision: 2, fingerprint: resolved.fingerprint, config: resolved.config,
@@ -102,7 +102,8 @@ async function predecessor(explicitBrowserRoot = false, sourceVersion: 10 | 11 |
       .parse(readAuthenticatedCredentialFixture(profile.machine.stateRoot, binding.profileId)).record.lastApplied.commandId;
     assert.throws(() => stoppedProfileOwnsCredentialCommand(profile.admission, "layout", protectedCommandId), /fixed-layout-admission-required/u);
     assert.throws(() => stoppedProfileOwnsCredentialCommand(profile.admission, "startup-recovery", protectedCommandId), /startup-recovery-admission-required/u);
-    const before = { binding, protectedCommandId, meta: database.getMeta(), registry: profile.machine.readProfileRegistry(), snapshots: database.custody.readProfileResourceCustody().configSnapshots,
+    const before = { binding, commandId, auditId, protectedCommandId, meta: database.getMeta(), registry: profile.machine.readProfileRegistry(),
+      snapshots: database.custody.readProfileResourceCustody().configSnapshots,
       settings: readSettings(database.authority), config: currentSnapshot.config };
     database.close();
     mkdirSync(join(profile.stateRoot, "files", "downloads"), { recursive: true, mode: 0o700 });
@@ -230,26 +231,7 @@ it.each(["another person", "generation +2", "invalid MAC", "rollback", "unrelate
       const journal = readFixedLayoutIntent(target);
       assert.ok(journal);
       assertFixedLayoutConfiguring(journal);
-      const image = requireStoreWitness({ control, stateRoot, binding });
-      if (change === "rollback") {
-        writeFileSync(witness, original[0]);
-        writeFileSync(pin, original[1]);
-      } else if (change === "invalid MAC") {
-        writeFileSync(witness, JSON.stringify({ value: image, mac: "0".repeat(64) }));
-      } else if (change === "unrelated file") {
-        writeFileSync(join(admission.stateRoot, "files", "downloads", "preserved.txt"), "changed");
-      } else {
-        const key = readFileSync(join(stateRoot, "machine", "authority-seal-key"));
-        const next = change === "another person" ? { ...image, profileId: randomUUID() } : { ...image, generation: image.generation + 1 };
-        const signed = (role: string, value: unknown) => canonicalJsonStringify({ value,
-          mac: createHmac("sha256", key).update(`relay:stopped-store:${role}:v1\0`).update(canonicalJsonStringify(value)).digest("hex") });
-        writeFileSync(witness, signed("witness", next));
-        writeFileSync(pin, signed("pin", { current: next }));
-        if (change === "generation +2") {
-          using db = new DatabaseSync(join(admission.stateRoot, "state.db"));
-          db.exec("UPDATE database_states SET authority_generation=authority_generation+1,search_generation=search_generation+1 WHERE id=1");
-        }
-      }
+      damageActivatedLayout(change, legacyLayoutFiles(target, binding.profileId, DatabaseSync), original, binding);
       changed = true;
       return result;
     });
@@ -295,7 +277,6 @@ it("leaves the source untouched when its required backup fails", async () => {
   } finally { backup.mockRestore(); await lifetime.close(); await f.profile.close(); rmSync(target, { recursive: true, force: true }); }
 });
 
-
 it("moves an unfinished sign-up with no settings activation, preserving its operation and credentials", async () => {
   const lifetime = await RuntimeLifetimeLock.acquire(0), profile = await createBoundProfileFixture({ pending: "onboarding", lifetime });
   const draft = profile.draft; assert.ok(draft?.state === "onboarding");
@@ -319,20 +300,11 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
   try {
     seedRegisteredSignupBrowser(profile.machine, operation);
     await profile.closeController();
-    const source = new DatabaseSync(profile.path);
-    try {
-      source.exec("BEGIN EXCLUSIVE");
-      restoreSchema18WorkbookReferenceFixture(source);
-      removeEmptySchema18WorkbookCatalog(source);
-      removeEmptySchema17OcrReview(source);
-      removeSchema16PersonPreferences(source);
-      removeSchema15RunPause(source);
-      removeEmptyExclusiveSessionLeaseFixture(source);
-      restoreEmptyPreMasterWorkbookFixture(source);
-      restorePreReadingArtifactRetention(source);
-      source.exec("UPDATE database_states SET schema_version=10 WHERE id=1; PRAGMA user_version=10; COMMIT");
-    }
-    finally { source.close(); }
+    restorePredecessorSchema(profile.path, 10);
+    const move = vi.spyOn(lifetime, "transferFixedLayout").mockRejectedValueOnce(new Error("before draft move"));
+    try { await assert.rejects(prepareApplicationDataWorkspace(profile.workspace, target, lifetime, { hostFacts }), /before draft move/u); }
+    finally { move.mockRestore(); }
+    seedLayoutPredecessor(target, operation.profileId, DatabaseSync);
     await prepareApplicationDataWorkspace(profile.workspace, target, lifetime, { hostFacts });
     assert.equal(observedLayoutOwner, true);
     await upgradeRegisteredPersonStores(target, lifetime, hostFacts);
@@ -352,11 +324,18 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
     const resumed = runtime.storage.session.openInstallationPerson({ createWorkspace: true, at: systemClock.now().toISOString() });
     assert.equal(resumed.state, "active");
     assert.notEqual("profileId" in resumed ? resumed.profileId : undefined, operation.profileId);
+    await runtime.logout.close();
+    runtime = undefined;
+    machine.release();
+    machine = undefined;
+    const settled = layoutEvidence(profile.workspace, target);
+    await prepareApplicationDataWorkspace(profile.workspace, target, lifetime, { hostFacts });
+    assert.deepEqual(layoutEvidence(profile.workspace, target), settled);
   } finally { layout.mockRestore(); await runtime?.logout.close(); machine?.release(); await profile.close(); await lifetime.close(); rmSync(target, { recursive: true, force: true }); }
 });
 
 it.each(["moving", "configuring", "settled", "complete stage", "durable complete", "pin inode", "stale lock", "extra stage", "bad fences",
-  "before commit", "after commit", "close", "lost lock", "WAL failure", "rollback pending", "committed pending", "published pending", "old marker", "new marker", "new witness"] as const)(
+  "before commit", "after commit", "close", "reader disposal", "dual disposal", "lost lock", "WAL failure", "rollback pending", "committed pending", "published pending", "old marker", "new marker", "new witness"] as const)(
   "resumes only proved stopped predecessor layout prefixes across lifetimes (%s)", async point => {
     const f = await predecessor(true), target = realpathSync(mkdtempSync(join(tmpdir(), "relay-layout-legacy-")));
     const { workspace } = f.profile, binding = f.before.binding;
@@ -380,18 +359,26 @@ it.each(["moving", "configuring", "settled", "complete stage", "durable complete
         await assert.rejects(restart(), /before settings/u);
         const files = legacyLayoutFiles(target, binding.profileId, DatabaseSync);
         const original = readFileSync(files.witness);
-        if (["close", "before commit", "after commit", "lost lock", "WAL failure"].includes(point)) {
+        if (["close", "reader disposal", "dual disposal", "before commit", "after commit", "lost lock", "WAL failure"].includes(point)) {
           await lifetime.close();
+          const prior = layoutEvidence(workspace, target);
           await interruptLayout(point, workspace, target, files);
-          if (point !== "close") await assert.rejects(restart());
+          const interrupted = layoutEvidence(workspace, target);
+          if (point.endsWith("disposal")) assert.deepEqual(interrupted, prior);
+          else if (point !== "close") {
+            await assert.rejects(restart());
+            assert.deepEqual(layoutEvidence(workspace, target), interrupted);
+          }
           assert.equal(readFixedLayoutIntent(target)?.phase, "configuring");
           assert.deepEqual(readFileSync(files.witness), original);
           return false;
         }
         corruptPrestate(point, target, files, before);
         if (["pin inode", "stale lock", "extra stage", "bad fences", "rollback pending"].includes(point)) {
+          const prior = layoutEvidence(workspace, target);
           const pin = readFileSync(files.pin);
           await assert.rejects(restart());
+          assert.deepEqual(layoutEvidence(workspace, target), prior);
           assert.deepEqual(readFileSync(files.pin), pin);
           assert.deepEqual(readFileSync(files.witness), original);
           assert.equal(publish.mock.calls.length, 1);
@@ -409,7 +396,9 @@ it.each(["moving", "configuring", "settled", "complete stage", "durable complete
           assert.equal(after.generation, before.generation + 1);
           assert.notEqual(after.publication, before.publication);
           if (seedInterruptedPin(point, files, { before, after, original })) {
+            const prior = layoutEvidence(workspace, target);
             await assert.rejects(restart());
+            assert.deepEqual(layoutEvidence(workspace, target), prior);
             assert.equal(readFixedLayoutIntent(target)?.phase, "configuring");
             return false;
           }
@@ -440,7 +429,7 @@ function layoutEvidence(workspace: string, target: string) {
   return [workspace, target].map(root => fixedLayoutEntries(join(root, ".tracker")));
 }
 
-it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "stale v2", "old enrollment", "sync fault", "omitted plan", "late journal", "changed backup", "changed last image", "substituted stage"] as const)(
+it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "normal pending", "missing enrollment", "stale v2", "old enrollment", "sync fault", "omitted plan", "late journal", "snapshot collision", "command collision", "audit collision", "changed backup", "changed last image", "substituted stage"] as const)(
   "proves every layout member before resuming mixed witnesses (%s)", async point => {
     const f = await predecessor(true, CURRENT_AUTHORITY_SCHEMA_VERSION, true), workspace = f.profile.workspace;
     const other = await createBoundProfileFixture({ workspace, email: `second-${BOUND_FIXTURE_SIGN_IN.email}` });
@@ -512,6 +501,7 @@ it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "s
             assert.equal(current.generation, plan.preAuthorityGeneration + 1);
           }
           const final = legacyLayoutFiles(target, first.profileId, DatabaseSync);
+          damageCompletedLayout(point, target, final);
           if (point === "old enrollment") writeFileSync(final.enrolled, first.profileId);
           if (point === "stale v2") {
             const binding = { installationId: moving.installationId, profileId: first.profileId };
@@ -520,13 +510,13 @@ it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "s
           }
           const settled = layoutEvidence(workspace, target);
           await renew();
-          if (point === "stale v2" || point === "old enrollment") await assert.rejects(start());
+          if (point === "stale v2" || point === "old enrollment" || point === "missing enrollment") await assert.rejects(start());
           else await start();
           assert.deepEqual(layoutEvidence(workspace, target), settled);
         }
         assert.equal(publish.mock.calls.length, 2);
       };
-      if (["two legacy", "mixed complete", "wrong snapshot", "stale v2", "old enrollment", "sync fault"].includes(point)) return await complete();
+      if (["two legacy", "mixed complete", "wrong snapshot", "normal pending", "missing enrollment", "stale v2", "old enrollment", "sync fault"].includes(point)) return await complete();
       publish.mockImplementationOnce(admission => {
         if (point === "committed first") activate(admission);
         throw new Error("interrupted mixed activation");
@@ -535,6 +525,16 @@ it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "s
       const saved = legacyLayoutFiles(target, first.profileId, DatabaseSync), peer = legacyLayoutFiles(target, last.profileId, DatabaseSync);
       const prior = readFileSync(saved.pin), bystander = readFileSync(peer.pin);
       damageLayoutPeer(point, target, peer);
+      if (point.endsWith("collision")) {
+        const plans = structuredClone(moving.profiles);
+        const plan = plans.find(row => row.profileId === f.before.binding.profileId);
+        assert.ok(plan?.priorActive && plan.settingsUpdate);
+        const update = plan.settingsUpdate;
+        if (point === "snapshot collision") plan.snapshot.configSnapshotId = plan.priorActive.configSnapshotId;
+        if (point === "command collision") update.commandId = f.before.commandId;
+        if (point === "audit collision") update.auditId = f.before.auditId;
+        writeFileSync(path, JSON.stringify({ ...moving, phase: "configuring", profiles: [...plans.filter(row => row !== plan), plan] }));
+      }
       await renew();
       const checkResume = async () => {
         if (point === "committed first") {
