@@ -62,7 +62,7 @@ function environment() {
 
 type Hold = { phase: "detail" | "failure" | "local" | "before-section"; until: Promise<void> };
 
-async function inbox(day: () => Promise<Response>, hold?: Hold) {
+async function inbox(day: () => Promise<Response>, hold?: Hold, search = false) {
   environment();
   const destination = hold?.phase === "failure" || hold?.phase === "before-section" ? failureTarget() : target;
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
@@ -108,13 +108,17 @@ async function inbox(day: () => Promise<Response>, hold?: Hold) {
     actionLabel: "Cancel run", clock: "9:41 AM", actorId: "local-operator",
     settlement: { kind: "refused", reason: "conflict", problem: "Changed", message: "Changed", currentVersion: 2 },
   }] as const;
-  const composition = hold?.phase === "local" ? { ...PRODUCT_WORKFLOW_COMPOSITION, harness: { commandResults } } : PRODUCT_WORKFLOW_COMPOSITION;
+  const useSearch = () => ({ today: target.day, counts: {}, results: [
+    { id: target.runId, subject: "Earlier run", workflow: "Person Lookup", day: target.day, state: "Failed", status: "failed" as const, destination: target },
+  ] });
+  const harness = search ? { useSearch } : hold?.phase === "local" ? { commandResults } : undefined;
+  const composition = harness ? { ...PRODUCT_WORKFLOW_COMPOSITION, harness } : PRODUCT_WORKFLOW_COMPOSITION;
   const children = createElement(DashboardApp, { workflowComposition: () => composition });
   await act(async () => root?.render(createElement(DashboardClientProvider, { client, children })));
-  const bell = document.querySelector<HTMLButtonElement>('button[aria-label^="Notifications,"]');
-  assert(bell);
-  await act(async () => bell.click());
-  const button = document.querySelector<HTMLButtonElement>("button.notice-main");
+  const trigger = document.querySelector<HTMLButtonElement>(search ? 'button[aria-label="Search"]' : 'button[aria-label^="Notifications,"]');
+  assert(trigger);
+  await act(async () => trigger.click());
+  const button = document.querySelector<HTMLElement>(search ? `.search-palette-row[data-value="run:${target.runId}"]` : "button.notice-main");
   assert(button);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const listeners = watchListeners();
@@ -216,6 +220,44 @@ it("aborts an outstanding day fetch when a reopened notice replaces the earlier 
 async function escapeRail() {
   await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
 }
+
+it.each(["fetch", "hidden", "query"])("releases historical Search navigation on same-day replacement during %s", async phase => {
+  const held = Promise.withResolvers<Response>();
+  const { days, details, show, writes, listeners, streams, route } = await inbox(() => held.promise, undefined, true);
+  if (phase === "hidden") {
+    await show("hidden");
+    await act(async () => held.resolve(Response.json(FIXTURE_DAY_WIRE)));
+    assert.equal(details.length, 0);
+  }
+  const active = listeners();
+  if (phase === "query") {
+    const field = document.querySelector<HTMLInputElement>('input[aria-label="Search Relay"]');
+    assert(field);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "Earlier");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    assert.equal(field.isConnected, true);
+  } else {
+    await escapeRail();
+    assert(!document.querySelector(".search-palette"));
+  }
+  const replaced = location.search;
+  assert.notEqual(replaced, route);
+  assert.equal(new URLSearchParams(replaced).get("day"), "2026-08-02");
+  assert.equal(days[0]?.aborted, true);
+  assert.deepEqual(active, { history: 1, visibility: phase === "hidden" ? 1 : 0 });
+  assert.deepEqual(listeners(), { history: 0, visibility: 0 });
+  if (phase !== "hidden") await act(async () => held.resolve(Response.json(FIXTURE_DAY_WIRE)));
+  await show("visible");
+  await advance(750);
+  assert.equal(days.length, 1);
+  assert.equal(details.length, 0);
+  assert.equal(writes.length, 0);
+  assert.equal(streams.length, 1);
+  assert.equal(location.search, replaced);
+  assert(!document.querySelector(".search-palette-notice"));
+});
 
 it.each(["fetch", "backoff", "hidden", "removed"])("releases historical navigation immediately on rail disposal during %s", async phase => {
   const held = Promise.withResolvers<Response>();
