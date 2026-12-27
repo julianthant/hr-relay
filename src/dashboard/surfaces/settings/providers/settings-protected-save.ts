@@ -27,7 +27,7 @@ type SaveSetters = readonly [
   clearDraft: (names: readonly string[]) => void,
   markFailed: (names: readonly ProtectedSettingsName[]) => void,
 ];
-type SaveRefs = readonly [live: RefObject<boolean>, pending: RefObject<string | undefined>, readingBack: RefObject<string | undefined>];
+type SaveRefs = readonly [live: () => boolean, pending: RefObject<string | undefined>];
 type ReadbackEntry = { readonly set: unknown } | { readonly clear: true } | undefined;
 type ProtectedReadbackAttempt = Pick<ProtectedSettingsAttempt, "commandId" | "target"> & { readonly payload: { readonly entries: Readonly<Record<string, ReadbackEntry>> } };
 type Available = Extract<EditableSettingsWire["protectedSettings"], { state: "available" }>;
@@ -60,52 +60,45 @@ export function codedState(state: "refused" | "unconfirmed", code: "PROTECTED_SE
   return { state, code, message: formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text };
 }
 
-type Recovery = { landed: boolean; document: EditableSettingsWire | undefined };
-const recoveries = new WeakMap<Retained["request"], Promise<Recovery | undefined>>();
+type Recovery = { request: Retained["request"]; scope: DashboardCommandBinding["scope"]; read: Promise<EditableSettingsWire | undefined> };
+const recoveries = new WeakMap<Retained["request"], Recovery>();
 const evidence = new WeakMap<Retained["request"], "mismatch" | "unavailable" | "verifying">();
 
 function protectedRecovery(binding: DashboardCommandBinding, attempt: ProtectedReadbackAttempt, read: ProtectedInput["readCurrent"]) {
   const { executor } = binding;
   const retained = executor.retainedAttempts().find(item => item.request.commandId === attempt.commandId);
   if (!retained || !attemptUnresolved(retained) || !executor.isCurrentAuthority(retained.scope)) return;
-  const current = () => executor.isCurrentAuthority(retained.scope)
-    && executor.retainedAttempts().some(item => item.request === retained.request && attemptUnresolved(item));
   const active = recoveries.get(retained.request);
-  if (active) return active;
-  const recovery = readBack<EditableSettingsWire | undefined>(
+  if (active?.scope === binding.scope) return active;
+  const current = () => recoveries.get(retained.request)?.scope === binding.scope && executor.isCurrentAuthority(retained.scope)
+    && executor.retainedAttempts().some(item => item.request === retained.request && attemptUnresolved(item));
+  const recovery: Recovery["read"] = readBack<EditableSettingsWire | undefined>(
     signal => current() ? read(signal) : Promise.resolve(undefined),
     document => document === undefined || protectedSaveLanded(attempt, document),
-  ).then(document => {
-    recoveries.delete(retained.request);
-    if (!current()) return;
-    const landed = protectedSaveLanded(attempt, document);
-    if (!executor.resolve(attempt.commandId, landed, retained.scope)) return;
-    if (!landed) evidence.set(retained.request, document?.protectedSettings.state === "available" ? "mismatch" : "unavailable");
-    return { landed, document };
-  });
-  recoveries.set(retained.request, recovery);
-  return recovery;
+  ).finally(() => { if (recoveries.get(retained.request)?.read === recovery) recoveries.delete(retained.request); });
+  const entry = { request: retained.request, scope: binding.scope, read: recovery };
+  recoveries.set(retained.request, entry);
+  return entry;
 }
 
-export function createProtectedSaver(binding: DashboardCommandBinding | undefined, input: ProtectedInput, [live, pending, readingBack]: SaveRefs, [setSave, clearDraft, markFailed]: SaveSetters) {
+export function createProtectedSaver(binding: DashboardCommandBinding | undefined, input: ProtectedInput, [live, pending]: SaveRefs, [setSave, clearDraft, markFailed]: SaveSetters) {
   const release = (landed: boolean, names: readonly string[], unknown = false): void => {
-    pending.current = undefined;
-    setSave({ state: "idle" });
+    pending.current = undefined; setSave({ state: "idle" });
     clearDraft(names);
     if (unknown) input.onUnconfirmed?.();
     if (!landed) input.onSaveProblem?.(unknown ? settingsSaveFailure(true) : { ...settingsSaveFailure(), title: "Credentials weren't saved" });
   };
   const settleUnknown = (attempt: ProtectedReadbackAttempt): void => {
-    if (!binding || !live.current || pending.current !== attempt.commandId || readingBack.current === attempt.commandId) return;
+    if (!binding || !live() || pending.current !== attempt.commandId) return;
     const recovery = protectedRecovery(binding, attempt, input.readCurrent);
     if (!recovery) return;
-    readingBack.current = attempt.commandId;
     setSave(codedState("unconfirmed", "COMMAND_OUTCOME_UNCERTAIN"));
-    void recovery.then(result => {
-      if (readingBack.current !== attempt.commandId) return;
-      readingBack.current = undefined;
-      if (!result || !live.current || pending.current !== attempt.commandId || !binding.executor.isCurrentAuthority(binding.scope)) return;
-      const { landed, document } = result;
+    void recovery.read.then(document => {
+      if (!live() || pending.current !== attempt.commandId || !binding.executor.isCurrentAuthority(binding.scope)) return;
+      const landed = protectedSaveLanded(attempt, document);
+      if (!binding.executor.retainedAttempts().some(item => item.request === recovery.request && attemptUnresolved(item))) return;
+      if (!binding.executor.resolve(attempt.commandId, landed, binding.scope)) return;
+      if (!landed) evidence.set(recovery.request, document?.protectedSettings.state === "available" ? "mismatch" : "unavailable");
       if (document !== undefined) input.acceptReadback(document);
       release(landed, Object.keys(attempt.payload.entries), document?.protectedSettings.state !== "available");
     });
@@ -118,7 +111,7 @@ export function createProtectedSaver(binding: DashboardCommandBinding | undefine
       next.state === "applied" && next.replayed));
   };
   const publish = (command: ProtectedSettingsAttempt, outcome: CommandOutcome, document: EditableSettingsWire | undefined): void => {
-    if (!live.current) return;
+    if (!live()) return;
     binding?.feedback(outcome);
     if (document !== undefined) input.acceptReadback(document);
     if (outcome.kind === "conflict") void input.refresh().catch(() => undefined);
@@ -128,8 +121,11 @@ export function createProtectedSaver(binding: DashboardCommandBinding | undefine
     const next = outcome.kind === "refused" && outcome.reason === "locked" ? settingsScopeRecoveryState() : commandSaveState(outcome);
     setSave(next);
     const names = Object.keys(command.payload.entries).map(name => ProtectedSettingsNameSchema.parse(name));
-    if (outcome.kind === "confirmed") announce(names, next, document);
-    else markFailed(names);
+    if (outcome.kind === "confirmed") {
+      const retained = retainedProtectedAttempt(binding);
+      if (retained?.request.commandId === command.commandId) evidence.delete(retained.request);
+      announce(names, next, document);
+    } else markFailed(names);
     const problem = settingsSaveProblem(next, true);
     if (problem) input.onSaveProblem?.(problem);
   };
@@ -144,10 +140,12 @@ export function retainedProtectedAttempt(binding: DashboardCommandBinding | unde
 export async function executeProtected(binding: DashboardCommandBinding, command: ProtectedSettingsAttempt, input: ProtectedInput, publish: ReturnType<typeof createProtectedSaver>[0]): Promise<void> {
   let document: EditableSettingsWire | undefined;
   await binding.executor.execute(command, { scope: binding.scope,
-    readback: async (_request, reply) => {
+    readback: async (request, reply) => {
       const result = checkedSettingsResult(command, reply);
       document = await input.readCurrent();
-      return { state: protectedReadbackConfirms(command, result, document) ? "matched" : "mismatch", evidence: document };
+      const matched = protectedReadbackConfirms(command, result, document);
+      if (matched) evidence.set(request, "verifying");
+      return { state: matched ? "matched" : "mismatch", evidence: document };
     },
     publish: outcome => publish(command, outcome, document) });
 }
