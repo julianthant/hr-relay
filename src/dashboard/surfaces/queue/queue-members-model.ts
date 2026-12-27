@@ -11,7 +11,6 @@ import { queueWarningTitle } from "./queue-row-model.js";
 import { queuePauseLabel, queueRowTitle, type OperationSurfaceWire, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
 
 export type QueueActionsOf = (surface: QueueSurfaceWire) => readonly ActionDescriptorWire[];
-
 export const NO_ACTIONS: QueueActionsOf = () => [];
 export const NO_MEMBERS: readonly QueueSurfaceWire[] = [];
 
@@ -182,7 +181,8 @@ export function queueMemberPresentation(line: QueueMemberLine, selectedRunId?: s
   return line.kind === "record" ? recordPresentation(line, workflowLabel, run) : runPresentation(line, selectedRunId, workflowLabel);
 }
 export function queueMemberRollup(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf):
-  OperationSurfaceWire["memberRollup"] & { failedRecords?: number; cancelled?: number; interrupted?: number; partial?: boolean; skipped?: number; unavailable?: number; missing?: ReturnType<typeof missingAttempts> } {
+  OperationSurfaceWire["memberRollup"] & { failedRecords?: number; cancelled?: number; interrupted?: number;
+    partial?: boolean; skipped?: number; unavailable?: number; missing?: ReturnType<typeof missingAttempts> } {
   const missing = "kind" in surface ? undefined : missingAttempts(surface, members, membersOf);
   const lines = queueMemberLines(surface, members, membersOf).filter(countedMember);
   if (!("kind" in surface) && missing !== undefined) {

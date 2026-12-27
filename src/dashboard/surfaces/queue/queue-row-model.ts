@@ -159,7 +159,8 @@ function needLine(surface: QueueSurfaceWire, status: ProposedStatus, need: Membe
   return [...person, ...stated(outcome?.label), ...warningLine(warningChip(surface, status, undefined))];
 }
 
-type Rollup = Readonly<{ total: number; terminal: number; failed: number; failedRecords?: number; interrupted?: number; cancelled?: number; partial?: boolean; skipped?: number; unavailable?: number }>;
+type Rollup = Readonly<{ total: number; terminal: number; failed: number; failedRecords?: number;
+  interrupted?: number; cancelled?: number; partial?: boolean; skipped?: number; unavailable?: number }>;
 
 export function rollupLine({ total, terminal, failed, failedRecords = 0, interrupted = 0, cancelled, partial, skipped = 0, unavailable = 0 }: Rollup): CardRollup {
   const rest = [[failed, "failed"], [interrupted, "interrupted"], [cancelled ?? 0, "cancelled"], [skipped, "skipped"], [unavailable, "unavailable"]] as const;
