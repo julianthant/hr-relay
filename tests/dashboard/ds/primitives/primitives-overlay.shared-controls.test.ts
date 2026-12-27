@@ -2,8 +2,10 @@
 import assert from "node:assert/strict";
 import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { describe, it } from "vitest";
+import { describe, it, vi } from "vitest";
 import { ConfirmDialog, Dialog, DialogContent, DialogFooter } from "../../../../src/dashboard/ds/primitives/primitives-overlay.js";
+import { Popover, PopoverContent, PopoverTrigger } from "../../../../src/dashboard/ds/primitives/primitives-popover.js";
+import { TakeoverFrame } from "../../../../src/dashboard/ds/primitives/primitives-surface.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -68,5 +70,84 @@ describe("Dialog and ConfirmDialog", () => {
     await act(async () => buttons[1].click());
     assert.equal(confirmed, 1);
     await unmount();
+  });
+});
+
+async function withEntryFrames(check: (root: ReturnType<typeof createRoot>) => Promise<void>) {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+  try {
+    await check(root);
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    host.remove();
+  }
+}
+
+async function nextFrame() {
+  assert.equal(vi.getTimerCount(), 1);
+  await act(async () => { vi.advanceTimersToNextFrame(); });
+}
+
+it.each([0, 1])("cancels takeover entry after %i frames and starts fresh on reopen", async frames => {
+  await withEntryFrames(async root => {
+    const open = () => act(async () => root.render(createElement(TakeoverFrame, { label: "Records", children: "Rows" })));
+    const phase = () => document.querySelector('[aria-label="Records"]')?.getAttribute("data-demo-enter");
+    await open();
+    if (frames === 1) await nextFrame();
+    assert.equal(phase(), "from");
+    assert.equal(vi.getTimerCount(), 1);
+    await act(async () => root.render(null));
+    assert.equal(phase(), undefined);
+    assert.equal(vi.getTimerCount(), 0);
+
+    await open();
+    assert.equal(phase(), "from");
+    await nextFrame();
+    assert.equal(phase(), "from");
+    await nextFrame();
+    assert.equal(phase(), "to");
+    assert.equal(vi.getTimerCount(), 0);
+  });
+});
+
+it("cancels popover entry on close and enters at the new placement on immediate reopen", async () => {
+  await withEntryFrames(async root => {
+    const render = (open: boolean, side: "bottom" | "right") => act(async () => root.render(
+      createElement(Popover, { open },
+        createElement(PopoverTrigger, null, "Options"),
+        createElement(PopoverContent, { title: "Options", side, children: "Filters" })),
+    ));
+    const popup = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Options"]');
+    await render(true, "bottom");
+    const first = popup();
+    assert.ok(first);
+    assert.equal(first.dataset.side, "bottom");
+    assert.ok(first.classList.contains("opacity-0"));
+    assert.equal(vi.getTimerCount(), 1);
+    await render(false, "bottom");
+    assert.equal(first.isConnected, false);
+    assert.equal(vi.getTimerCount(), 0);
+
+    await render(true, "right");
+    const reopened = popup();
+    assert.ok(reopened && reopened !== first);
+    assert.equal(reopened.dataset.side, "right");
+    assert.ok(reopened.classList.contains("opacity-0"));
+    assert.ok(reopened.classList.contains("scale-[0.97]"));
+    await nextFrame();
+    assert.ok(reopened.isConnected);
+    assert.ok(reopened.classList.contains("opacity-100"));
+    assert.ok(reopened.classList.contains("scale-100"));
+    assert.equal(vi.getTimerCount(), 0);
+    await render(false, "right");
+    await render(true, "bottom");
+    assert.equal(vi.getTimerCount(), 1);
+    await act(async () => root.render(null));
+    assert.ok(!popup());
+    assert.equal(vi.getTimerCount(), 0);
   });
 });
