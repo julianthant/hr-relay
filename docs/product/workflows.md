@@ -37,7 +37,6 @@ numbers, records the reason and keeps the worksheet and row identity. Repeated t
 unreadable results and name mismatches leave the employee ID blank. An exact transaction
 without an ID stays pending. A new results workbook preserves the source and any earlier results.
 
-
 Oath Upload holds live runs until ServiceNow can verify the ticket and its saved attachment
 together. Relay checks the hold when it plans the run, when I confirm it and when the run executes,
 so no signer is saved in UCPath while it stands. The

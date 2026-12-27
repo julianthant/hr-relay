@@ -705,7 +705,6 @@ roster output and historical-status verification are also unimplemented.
   Contact's PDF proposal uses its saved roster (§15).
 - Assistant duplicate review for a batch of employee IDs (§14).
 
-
 ## Activation
 
 - Workflow wiring connects Run, Rerun, Queue, Logs, Explorer, applicable OCR/Records, notifications
