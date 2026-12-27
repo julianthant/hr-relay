@@ -158,19 +158,41 @@ it.each([
   ["the environment is unavailable", READ_ONLY_REASONS.unavailable, "Open Settings", false],
   ["the dashboard shows samples", READ_ONLY_REASONS.sample, undefined, true],
 ])("says the problem once when %s", async (_, readOnlyReason, action, namesModel) => {
-  const served = { state: { draft: "", messages: [], sequence: 0, turn: { state: "idle" as const } }, canCompose: false, readOnlyReason, accountAvailable: false,
-    accountAction: "settings" as const, accountNotice: readOnlyReason, accountRetry() {}, onAction() {} };
+  const conversationPort = { initial: () => ({ id: "chat", title: "New chat", files: [] }) };
+  const controls = { onOpenSettings() {} };
+  const state = { draft: "", messages: [], sequence: 0, turn: { state: "idle" as const } };
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
-  try {
+  async function show(reason: string, expectedAction: string | undefined, showsModel: boolean) {
+    const served = {
+      state, canCompose: false, readOnlyReason: reason, accountAvailable: false,
+      accountAction: "settings" as const, accountNotice: reason, accountRetry() {}, onAction() {},
+    };
     await act(async () => root.render(createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(AssistantPanel, {
-      conversationPort: { initial: () => ({ id: "chat", title: "New chat", files: [] }) }, served: served as never, controls: { onOpenSettings() {} },
+      conversationPort, served: served as never, controls,
     })))));
     const alerts = host.querySelectorAll('.hub-composer-wrap > [data-notice][role="alert"]');
-    assert.equal(alerts.length, action === undefined ? 0 : 1);
-    assert.equal(alerts[0]?.querySelector("button")?.textContent, action);
-    assert.equal(host.textContent?.split(readOnlyReason).length, 2);
-    assert.equal(host.textContent?.includes("Model unavailable"), namesModel);
+    assert.equal(alerts.length, expectedAction === undefined ? 0 : 1);
+    assert.equal(alerts[0]?.querySelector("button")?.textContent, expectedAction);
+    assert.equal(host.textContent?.split(reason).length, 2);
+    assert.equal(host.textContent?.includes("Model unavailable"), showsModel);
+    assert.equal(host.querySelectorAll('[role="alert"]').length, alerts.length);
+    assert.equal(host.querySelectorAll("[data-notice]").length, alerts.length);
+    assert.equal(host.textContent?.includes(showsModel ? READ_ONLY_REASONS.unavailable : READ_ONLY_REASONS.sample), false);
+    assert.equal(host.textContent?.split("Open Settings").length, showsModel ? 1 : 2);
+    assert.equal(host.textContent?.split("Model unavailable").length, showsModel ? 2 : 1);
+    if (showsModel) {
+      assert.equal(host.querySelector(".hub-composer-wrap .hub-model-text")?.textContent, "Model unavailable");
+      assert.ok([...host.querySelectorAll(".sr-only")].some(note => note.textContent === reason));
+    } else {
+      assert.ok(alerts[0]?.textContent?.includes(reason));
+    }
+  }
+  try {
+    await show(readOnlyReason, action, namesModel);
+    if (namesModel) await show(READ_ONLY_REASONS.unavailable, "Open Settings", false);
+    else await show(READ_ONLY_REASONS.sample, undefined, true);
+    await show(readOnlyReason, action, namesModel);
   } finally {
     await act(async () => root.unmount());
     host.remove();
