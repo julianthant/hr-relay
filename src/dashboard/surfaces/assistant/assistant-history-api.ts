@@ -86,7 +86,7 @@ export function historyApi(store: HistoryStore) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    has: (id: string) => conversations.has(id),
+    has: (id: string) => !store.signal.aborted && conversations.has(id),
     onWatch: store.watch.onWatch,
     takeFresh: (id: string = LIST_READ) => {
       const read = store.fresh.get(id);

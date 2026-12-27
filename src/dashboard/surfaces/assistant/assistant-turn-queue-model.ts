@@ -87,7 +87,10 @@ async function resolveUnresolved(tracking: QueueTracking, previous: Unresolved, 
   const view = await served.refresh().catch(() => { throw new AssistantTurnDeliveryUnknown(); });
   if (view?.turnQueue === undefined) throw new AssistantTurnDeliveryUnknown();
   const settled = readbackSettled(previous.operation, view);
-  finishEnqueue(tracking, previous.operation.request.messageId, settled);
+  if (tracking.unresolved.current === previous) {
+    if (settled && previous.onReceived) settleReceived(tracking, view);
+    else finishEnqueue(tracking, previous.operation.request.messageId, settled);
+  }
   if (settled && previous.key === key) throw alreadyReceived();
   return view.turnQueue.revision;
 }

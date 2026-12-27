@@ -1,5 +1,5 @@
 import type { DashboardCommandBinding } from '../../app/dashboard-app-model.js';
-import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AssistantQueries, RowStore } from '../../client/index.js';
 import type { AssistantRunWatchEvent, AssistantModelCatalog } from '../../../models/dashboard/assistant.js';
 import { readWithDeadline } from '../../client/read-deadline.js';
@@ -35,10 +35,13 @@ function useChatController(client: AssistantQueries, history: AssistantHistory |
   return { controller, controllers, servedClient: sessions.client };
 }
 
-function useControllerBinding(controller: Controller, controllers: Map<string, Controller>, binding: Binding, accountPort: AccountAccess["accountPort"]): void {
+function useControllerBinding(controller: Controller, controllers: Map<string, Controller>, binding: Binding, accountPort: AccountAccess["accountPort"]) {
+  const owner = useRef({ controllers, authority: binding.authority });
   useLayoutEffect(() => {
+    owner.current = { controllers, authority: binding.authority };
     for (const current of controllers.values()) current.bind(binding);
   }, [controller, controllers, binding, accountPort]);
+  return (id: string) => owner.current.controllers.get(id) === controller && owner.current.authority === binding.authority;
 }
 
 function useControllerLifecycle(controller: Controller, controllers: Map<string, Controller>, writable: boolean): void {
@@ -113,7 +116,7 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
     [authorityKey, subjectRef, view, runLabel, commands, preferenceChanged, toast, onNavigation]);
   const currentOrigin = useMemo(() => originFor(view, subjectRef, runLabel), [view, subjectRef, runLabel]);
   const { controller, controllers, servedClient } = useChatController(client, history, chatId);
-  useControllerBinding(controller, controllers, binding, accountPort);
+  const owns = useControllerBinding(controller, controllers, binding, accountPort);
   useControllerLifecycle(controller, controllers, writable);
   useListReads(liveHistory, toast, opensChat(options), servedRows(commands));
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
@@ -125,6 +128,7 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   const models = useModelCatalog(servedClient, readModels, account.accountAvailable, access);
   return {
     state, currentOrigin, canCompose: account.accountAvailable, models, authorityKey, ...controllerActions(controller, access),
+    ownsSession: () => owns(chatId) && (history === undefined || history.has(chatId)),
     forgetSession: (id: string) => {
       controllers.get(id)?.retire();
       controllers.delete(id);

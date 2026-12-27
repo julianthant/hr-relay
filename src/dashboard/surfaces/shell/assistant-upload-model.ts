@@ -83,7 +83,7 @@ export async function enqueueUpload(queue: AssistantSendQueue, value: ComposerVa
     if (code === undefined) throw error;
     if (RELEASING_REFUSALS.has(code)) releaseUploads(value.files);
     if (refusal?.code === 'ASSISTANT_ATTACHMENT_UNAVAILABLE') return { state: 'expired', cause: refusal };
-    if (code === 'ASSISTANT_EARLIER_MESSAGE_RECEIVED') return { state: tracking.atPress?.receivedKey === undefined ? 'queued' : 'received' };
+    if (code === 'ASSISTANT_EARLIER_MESSAGE_RECEIVED') return { state: 'received' };
     throw error;
   }
   releaseUploads(value.files);
