@@ -3,7 +3,7 @@ import { spreadsheetRowsWithoutEid } from '../spreadsheet-column-import-model.js
 import { ChevronDown, Link2, Plus, TriangleAlert, Upload } from 'lucide-react';
 import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
   Field as FormField, Input, PageHeading, Tooltip } from '../../../ds/ui.js';
-import { dsIcon } from '../../../ds/theme/tokens.js';
+import { dsFocus, dsIcon } from '../../../ds/theme/tokens.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { copyColumnMapping } from '../../../../rules/spreadsheets/column-mapping.js';
 import { LibraryLink, SheetDetailGridSkeleton, WorkbookGrid } from './sheets-v2-detail.js';
@@ -70,7 +70,7 @@ export function DraftDetail({ draft, bank, fields, locked, onChange, onDiscard, 
         <DraftNote pending={draft.pendingNote} unusable={unusable} />
         {draft.tags.map(tag => <Tag key={tag} onRemove={locked ? undefined : () => onChange({ ...draft, tags: draft.tags.filter(item => item !== tag) })}>{tag}</Tag>)}
         {locked ? <Tooltip content={tagLockReason}>
-          <span role="group" aria-label={tagLockReason} className="inline-flex">{tagMenu}</span>
+          <span role="group" tabIndex={0} aria-label={tagLockReason} className={`inline-flex ${dsFocus}`}>{tagMenu}</span>
         </Tooltip> : tagMenu}</span>}
       actions={<><V2Button look="plain" disabled={adding} onClick={discard}>Discard</V2Button>
         <V2Button look="primary" disabled={!document || !draft.name.trim() || adding} onClick={onAdd}>Add to library</V2Button></>} />
