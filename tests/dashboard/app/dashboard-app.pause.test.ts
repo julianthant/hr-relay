@@ -147,7 +147,8 @@ it("quit names the run whose Mark as failed record is damaged and quits only on 
     const warningId = f.button("Quit anyway").getAttribute("aria-describedby");
     assert.ok(warningId);
     const warning = document.getElementById(warningId);
-    assert.ok(warning?.closest('[role="dialog"]'));
+    assert.ok(warning);
+    assert.ok(warning.closest('[role="dialog"]'));
     assert.equal(warning.querySelector('[role="alert"]')?.textContent,
       `Could not quit: the Mark as failed record for run ${runId} is damaged.`);
     assert.equal(warning.querySelector("p")?.textContent,
