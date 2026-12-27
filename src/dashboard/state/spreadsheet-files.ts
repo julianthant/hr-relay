@@ -2,10 +2,10 @@ import { ERROR_CATALOG } from '../../models/failures/error-catalog.js';
 import type { SavedWorkbook } from '../../models/dashboard/workbooks.js';
 import { spreadsheetSaveMatches } from '../surfaces/spreadsheets/spreadsheet-editor-model.js';
 import { beginRead, discardReads, libraryRead } from './spreadsheet-demand.js';
-import { isDraftRefusal } from './spreadsheet-draft.js';
+import { draftHoldsSave, isDraftRefusal } from './spreadsheet-draft.js';
 import { draftKey, draftRow, libraryRow, moveDraft, publishLibrary, showDraft, summaryRow, withOrigin, type OriginStatus, type SpreadsheetLibrary } from './spreadsheet-library.js';
 
-async function requestList(library: SpreadsheetLibrary, passive: boolean): Promise<void> {
+async function requestList(library: SpreadsheetLibrary, passive: boolean) {
   const group = beginRead(library, 'list', passive);
   const { client, drafts } = library, request = ++library.listing;
   library.readReady = false;
@@ -21,18 +21,35 @@ async function requestList(library: SpreadsheetLibrary, passive: boolean): Promi
     library.listed = true;
     library.readReady = true;
     publishLibrary(library, { files, loading: false, refreshing: false });
+    return records;
   } catch {
     if (request === library.listing) publishLibrary(library, { loading: false, refreshing: false, error: ERROR_CATALOG.DASHBOARD_READ_FAILED.text });
+    return undefined;
   } finally {
     if (request === library.listing) library.passive.list = undefined;
   }
 }
 
-export function listFiles(library: SpreadsheetLibrary, mode: 'passive' | 'command' | 'refresh' = 'refresh'): Promise<void> {
+export function listFiles(library: SpreadsheetLibrary, mode: 'passive' | 'command' | 'refresh' = 'refresh') {
   if (library.pendingList && (mode === 'passive' || (mode === 'command' && !library.passive.list))) return library.pendingList;
-  const listing: Promise<void> = requestList(library, mode === 'passive').finally(() => { if (library.pendingList === listing) library.pendingList = undefined; });
+  const listing: ReturnType<typeof requestList> = requestList(library, mode === 'passive').finally(() => { if (library.pendingList === listing) library.pendingList = undefined; });
   library.pendingList = listing;
   return listing;
+}
+
+export function prepareMapping(library: SpreadsheetLibrary, id: string) {
+  const key = draftKey(library, id), draft = library.drafts.get(key);
+  if (!library.passive.list || !draft?.opened || draftHoldsSave(draft) || library.libraryIntents.has(draft.opened.libraryId)) return;
+  const { opened } = draft;
+  const authority = library.readAuthority;
+  const pending = listFiles(library, 'command');
+  const revision = library.listing;
+  return pending.then(records => {
+    const record = records?.find(item => item.libraryId === opened.libraryId);
+    return () => library.readAuthority === authority && library.listing === revision && library.readReady
+      && draftKey(library, id) === key && library.drafts.get(key) === draft && !library.libraryIntents.has(opened.libraryId)
+      && record?.createdAt === opened.createdAt && record.version === opened.version && record.savedAt === opened.savedAt;
+  });
 }
 
 const cleared = { opening: undefined, openError: '', openFailure: undefined };

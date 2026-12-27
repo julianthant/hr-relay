@@ -6,7 +6,7 @@ import { useDashboardClient, useDashboardCommandBinding } from './client-context
 import { loadCatalog, readCatalog, refreshCatalog } from './spreadsheet-catalog.js';
 import { addLibrary, changeLibrary, saveType, settleLibrary } from './spreadsheet-changes.js';
 import { watchLibrary } from './spreadsheet-demand.js';
-import { closeFile, discardFiles, listFiles, markFileRegistered, openFile, openPanel, readFileVersion, releasePanel } from './spreadsheet-files.js';
+import { closeFile, discardFiles, listFiles, markFileRegistered, openFile, openPanel, prepareMapping, readFileVersion, releasePanel } from './spreadsheet-files.js';
 import { createSpreadsheetLibrary, draftKey, resetLibraryReads, showDraft, stepDraft, type OriginStatus, type SpreadsheetLibrary, type WorkbookLibraryQueries } from './spreadsheet-library.js';
 import { copyMapping, reconcileSave, saveFile } from './spreadsheet-save.js';
 
@@ -33,6 +33,7 @@ function libraryReads(library: SpreadsheetLibrary) {
     watchCatalogOnly: () => watchLibrary(library, 'raw', () => void readCatalog(library)),
     watchCatalog: () => watchLibrary(library, 'full', () => void loadCatalog(library, true)),
     watchList: () => watchLibrary(library, 'list', () => void listFiles(library, 'passive')),
+    prepareMapping: (id: string) => prepareMapping(library, id),
     list: () => listFiles(library, 'command'),
     readVersion: (libraryId: string, version: number) => readFileVersion(library, libraryId, version),
   };

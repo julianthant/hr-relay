@@ -99,6 +99,11 @@ export function editMapping(
     for (let attempt = 0; attempt < 5; attempt++) {
       const latest = adapter.draft(id);
       if (!canEdit() || !latest || !draftHasUnsavedWork(latest)) break;
+      const pending = adapter.snapshot().refreshing && adapter.prepareMapping(id);
+      if (pending && (!(await pending)() || !canEdit())) {
+        result = { state: 'refused', reason: changesUnavailable.message };
+        break;
+      }
       result = await adapter.save(id, latest.document);
       const after = adapter.draft(id);
       if (latest.phase === 'unconfirmed' || result.state !== 'uncertain' || after?.phase !== 'edited') break;
@@ -133,8 +138,12 @@ export function reloadSavedMapping(adapter: Adapter, id: string, canEdit: () => 
 
 export function copyMapping(adapter: Adapter, id: string, worksheet: string, canEdit: () => boolean): Promise<LibraryChangeResult> {
   const writes = writesOf(adapter), draft = adapter.draft(id);
-  const turn = writes.queue.then(() => canEdit() && draft?.phase === 'saved' && adapter.draft(id) === draft
-    ? adapter.copyMapping(id, worksheet) : changesUnavailable);
+  const turn = writes.queue.then(async () => {
+    if (!canEdit() || draft?.phase !== 'saved' || adapter.draft(id) !== draft) return changesUnavailable;
+    const pending = adapter.snapshot().refreshing && adapter.prepareMapping(id);
+    if (pending && (!(await pending)() || !canEdit())) return changesUnavailable;
+    return adapter.copyMapping(id, worksheet);
+  });
   writes.queue = turn;
   return turn;
 }

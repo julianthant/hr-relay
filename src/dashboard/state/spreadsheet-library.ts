@@ -38,7 +38,7 @@ export interface SpreadsheetLibrary {
   readReady: boolean;
   listing: number;
   listed: boolean;
-  pendingList?: Promise<void>;
+  pendingList?: Promise<readonly WorkbookSummary[] | undefined>;
   ordinaryOpen?: { id: string };
   panelOpen?: { id: string; owner: object; controller: AbortController };
   catalogRequest: number;
