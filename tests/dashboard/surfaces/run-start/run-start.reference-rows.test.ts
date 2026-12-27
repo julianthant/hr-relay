@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act } from "react";
+import { act, createElement, Profiler } from "react";
 import { afterEach, it } from "vitest";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
@@ -145,6 +145,45 @@ it("lets CRM Doc Download choose several reference worksheets, keeps at least on
   await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   await dialog.type("hire@example.test"); await dialog.press("Next"); await dialog.press("Start run");
   assert.deepEqual(planned?.workbookReferences?.map(reference => [reference.entry, reference.libraryId, reference.sheetId]), [[1, "roster", "First"], [1, "roster", "Second"]]);
+});
+
+it("commits the newest compatible reference on pick and workflow return, then sends the replacement workbook", async () => {
+  const fields = [...crm.requiredWorkbookFields];
+  const other = libraryEntry("other", "Other roster", ["Second", "Third"]);
+  const labels: string[] = [];
+  const record = () => {
+    const label = h.buttons().map(h.buttonName).find(name => name.includes("roster worksheets,"));
+    if (label !== undefined) labels.push(label);
+  };
+  let planned: StartPlanRequest | undefined;
+  const dialog = await h.openDialog(h.stubClient({
+    ...reads([roster, other], [source("roster", { First: fields, Second: fields }), source("other", { Second: fields, Third: fields })], [crm]),
+    submitStartPlan: async input => { planned = StartPlanRequestSchema.parse(input); return h.planResponse("5a000000-0000-4000-8000-000000000001"); },
+  }), { workflows: [crmFlow, lookup], panelWorkflowId: crm.id }, undefined,
+  child => createElement(Profiler, { id: "references", onRender: record }, child));
+  await h.settle();
+  await add("References", "Contact roster");
+  assert.equal(labels[0], "Contact roster worksheets, Second");
+  await click("Contact roster worksheets, Second");
+  await toggle("First");
+  await toggle("Second");
+  await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  assert.equal(labels.at(-1), "Contact roster worksheets, First");
+  await click(lookup.label);
+  labels.length = 0;
+  await click(crmFlow.label);
+  assert.equal(labels[0], "Contact roster worksheets, Second");
+  await click("Remove Contact roster");
+  await dialog.type("hire@example.test");
+  assert.equal(dialog.disabled("Next"), true);
+  await add("References", "Other roster");
+  await click("Other roster worksheets, Third");
+  assert.deepEqual(worksheetItems("menuitemcheckbox").map(item => [item.textContent, item.getAttribute("aria-checked")]),
+    [["Third", "true"], ["Second", "false"]]);
+  await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  await dialog.press("Next");
+  await dialog.press("Start run");
+  assert.deepEqual(planned?.workbookReferences, [{ entry: 1, libraryId: "other", sheetId: "Third", expectedVersion: 2 }]);
 });
 
 it("stops CRM Doc Download at the 32 worksheet cap a run can start with", async () => {

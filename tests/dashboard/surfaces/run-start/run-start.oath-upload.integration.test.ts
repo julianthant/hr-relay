@@ -27,7 +27,19 @@ it("locks Oath Upload to a dry run before Start and refuses direct and rerun liv
   Object.defineProperty(input, "files", { configurable: true, value: [file] });
   await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
   await relay.waitFor(() => buttonsIn(document).find(button => button.textContent === "Add spreadsheet" && !button.disabled), "roster picker");
-  await chooseReference("Oath roster");
+  const previousLabels: (string | null)[] = [];
+  const changes = new MutationObserver(records => previousLabels.push(...records.map(record => record.oldValue)));
+  changes.observe(document.body, { subtree: true, attributeFilter: ["aria-label"], attributeOldValue: true });
+  try {
+    await chooseReference("Oath roster");
+  } finally {
+    changes.disconnect();
+  }
+  assert.ok(!previousLabels.includes("Oath roster worksheets, none chosen"));
+  await relay.press(dialog, /^Oath roster worksheets, People$/u);
+  const people = [...document.querySelectorAll('[role="menuitemcheckbox"]')].find(item => item.textContent === "People");
+  assert.equal(people?.getAttribute("aria-checked"), "true");
+  await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   await relay.press(dialog, /^Next$/u);
   const toggle = [...document.querySelectorAll<HTMLInputElement>('[role="switch"]')].find(node => node.closest("label")?.textContent === "Dry run");
   assert.ok(toggle);
