@@ -108,6 +108,12 @@ async function setup(resources: AsyncDisposableStack) {
   return { root, nested, file, lifetime, admission, workspace: fixture.root, run };
 }
 
+function watchQueries(resources: AsyncDisposableStack) {
+  const calls = vi.spyOn(profileProcessQuery, "spawnSync");
+  resources.defer(() => calls.mockRestore());
+  return calls;
+}
+
 function failFinalQuery(fault: string, work: Error) {
   const native = windowsPath.loadNative();
   let active = false;
@@ -153,8 +159,7 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
   it("proves the fixture command census with the real Windows query", async () => {
     await using resources = new AsyncDisposableStack();
     const { run } = await setup(resources);
-    const calls = vi.spyOn(profileProcessQuery, "spawnSync");
-    resources.defer(() => calls.mockRestore());
+    const calls = watchQueries(resources);
     let stage: string | undefined;
     try {
       run(() => undefined);
@@ -172,19 +177,28 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     }
     assert.ok(calls.mock.calls.length >= 4);
   });
-  it.each(["busy", "lost", "changed", "unknown", "none", "failed", "stable"])("checks protected process evidence for %s", async mode => {
+  it.each(["busy", "lost", "changed", "unknown", "none", "failed", "stable", "timeout"])("checks protected process evidence for %s", async mode => {
     await using resources = new AsyncDisposableStack();
     const { file, run } = await setup(resources);
     if (mode === "busy") resources.defer((await hold(file, "writer")).stop);
-    const calls = vi.spyOn(profileProcessQuery, "spawnSync");
-    resources.defer(() => calls.mockRestore());
+    const calls = watchQueries(resources);
     const answer = (stdout: string, status = 0) => ({ pid: 1, output: [], status, signal: null, stdout, stderr: "" });
     calls.mockReturnValue(answer("clear|42:123:3"));
     if (mode === "lost" || mode === "changed") calls.mockReturnValueOnce(answer("clear|42:123:3")).mockReturnValueOnce(answer(mode === "lost" ? "clear" : "clear|42:123:2"));
     if (mode === "unknown" || mode === "none") calls.mockReturnValueOnce(answer("clear|42:123:" + (mode === "none" ? "4294967294" : "99")));
     if (mode === "failed") calls.mockReturnValueOnce(answer("", 50));
-    if (mode === "stable") run(() => undefined);
-    else assert.throws(() => run(() => assert.fail()), { message: mode === "busy" ? "windows-root-busy" : "windows-root-unproved" });
+    if (mode === "timeout") calls.mockReturnValueOnce({ ...answer(""), status: null, error: Object.assign(new Error("query"), { code: "ETIMEDOUT" }) });
+    const observations: number[] = [];
+    const step = (): undefined => { observations.push(calls.mock.calls.length); };
+    if (mode === "stable") run(step);
+    else assert.throws(() => run(step), error => {
+      assert.ok(error instanceof Error);
+      assert.equal(error.message, mode === "busy" ? "windows-root-busy" : "windows-root-unproved");
+      if (mode === "timeout") assert.equal(custodyFailureStage(error), "process-query timeout");
+      return true;
+    });
+    assert.deepEqual(observations, mode === "stable" ? [2] : []);
+    if (mode === "stable" || mode === "timeout") assert.equal(calls.mock.calls.length, mode === "stable" ? 4 : 1);
   });
   it.each(["same", "changed", "mapped same", "mapped changed", "mapped final same"])("checks an exited process with a %s creation time", async identity => {
     const mapped = identity.startsWith("mapped");
@@ -192,8 +206,7 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     await using resources = new AsyncDisposableStack();
     const { run } = await setup(resources);
     const query = profileProcessQuery.spawnSync;
-    const calls = vi.spyOn(profileProcessQuery, "spawnSync");
-    resources.defer(() => calls.mockRestore());
+    const calls = watchQueries(resources);
     calls.mockImplementationOnce((command, args, options) => {
       const script = args?.at(-1);
       assert.ok(args && script);
@@ -246,8 +259,7 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     resources.defer(visitor.stop);
     assert.ok(visitor.child.pid);
     const query = profileProcessQuery.spawnSync;
-    const calls = vi.spyOn(profileProcessQuery, "spawnSync");
-    resources.defer(() => calls.mockRestore());
+    const calls = watchQueries(resources);
     calls.mockImplementationOnce((command, args, options) => {
       const script = args?.at(-1);
       assert.ok(args && script);
@@ -263,7 +275,6 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     assert.throws(() => run(() => assert.fail()), { message: error });
     assert.equal(calls.mock.calls.length, 1);
   });
-
   it.each([
     ["reader", "file"], ["writer", "file"], ["directory", "folder"], ["mapping", "file"], ["command", "file"],
     ["read", "file"], ["write", "file"], ["append", "file"], ["execute", "file"], ["delete", "file"],
@@ -286,8 +297,7 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     const visitor = await hold(path, mode);
     resources.defer(visitor.stop);
     if (mode === "wal") for (const suffix of ["-wal", "-shm"]) assert.ok(statSync(file + suffix).size > 0);
-    const calls = vi.spyOn(profileProcessQuery, "spawnSync");
-    resources.defer(() => calls.mockRestore());
+    const calls = watchQueries(resources);
     const step = vi.fn(() => undefined);
     const probe = (phase: "held" | "released") => {
       try { run(step); }
@@ -346,7 +356,6 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     run(step);
     assert.equal(step.mock.calls.length, 1);
   });
-
   it.each(["file", "folder", "root"])("refuses a named stream on a %s even after its writer leaves", async target => {
     await using resources = new AsyncDisposableStack();
     const { root, nested, file, run, lifetime } = await setup(resources);
@@ -367,7 +376,6 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     run(clear);
     assert.equal(clear.mock.calls.length, 2);
   });
-
   it.each(["substitution", "network", "incomplete streams"])("refuses a native answer showing %s", async fault => {
     await using resources = new AsyncDisposableStack();
     const { run, lifetime } = await setup(resources);
@@ -404,7 +412,6 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     assert.equal(step.mock.calls.length, 0);
     lifetime.assertRuntimeAvailable();
   });
-
   it.each(["RmRegisterResources", "RmGetList", "FindNextStreamW"])("retains custody when %s and its close fail together", async fault => {
     await using resources = new AsyncDisposableStack();
     const { run, admission, lifetime, workspace } = await setup(resources);
@@ -449,15 +456,13 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     lifetime.assertRuntimeAvailable();
     admission.machine.beginOfflineMaintenance().release();
   });
-
   it.each(["clear", "changed"])("retains an unproved callback close with a %s final census", async final => {
     await using resources = new AsyncDisposableStack();
     const { file, run, lifetime, admission, workspace } = await setup(resources);
     const failure = new AuthoritySourceClosureUnprovedError([new Error("synthetic close")]);
     const recovery = createBrowserSourceRecovery();
     recovery.retain(failure);
-    const calls = vi.spyOn(profileProcessQuery, "spawnSync");
-    resources.defer(() => calls.mockRestore());
+    const calls = watchQueries(resources);
     let before = 0;
     let retained: unknown;
     assert.throws(() => run(() => {
@@ -495,8 +500,7 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     const visitor = await hold(file, "reader");
     resources.defer(visitor.stop);
     const query = profileProcessQuery.spawnSync;
-    const calls = vi.spyOn(profileProcessQuery, "spawnSync");
-    resources.defer(() => calls.mockRestore());
+    const calls = watchQueries(resources);
     calls.mockImplementationOnce((...args) => {
       visitor.child.send("release");
       return query(...args);
@@ -510,8 +514,7 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     await using resources = new AsyncDisposableStack();
     const { file, run } = await setup(resources);
     const query = profileProcessQuery.spawnSync;
-    const calls = vi.spyOn(profileProcessQuery, "spawnSync");
-    resources.defer(() => calls.mockRestore());
+    const calls = watchQueries(resources);
     calls.mockImplementationOnce((...args) => {
       writeFileSync(file + "-shm", "synthetic");
       return query(...args);
@@ -522,8 +525,7 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
   it.each([0, 1, 23, 31, 32, 33, 34, 35, 41, 42, 43, 44])("refuses incomplete process output without disclosing the root at exit %i", async status => {
     await using resources = new AsyncDisposableStack();
     const { file, run, lifetime } = await setup(resources);
-    const calls = vi.spyOn(profileProcessQuery, "spawnSync");
-    resources.defer(() => calls.mockRestore());
+    const calls = watchQueries(resources);
     calls.mockReturnValueOnce({ pid: 1, output: [], status, signal: null, stdout: status === 0 ? file : "", stderr: "" });
     const events: unknown[] = [];
     const diagnostics = channel("relay.windows.backup-refusal");
@@ -567,8 +569,7 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
   it("holds Relay locks across SQLite, repeats the census and releases after an exception", async () => {
     await using resources = new AsyncDisposableStack();
     const { file, run, lifetime } = await setup(resources);
-    const calls = vi.spyOn(profileProcessQuery, "spawnSync");
-    resources.defer(() => calls.mockRestore());
+    const calls = watchQueries(resources);
     run(check => {
       assert.throws(() => lifetime.assertRuntimeAvailable(), { reason: "offline-maintenance-busy" });
       const db = new DatabaseSync(file);
