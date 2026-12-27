@@ -282,3 +282,63 @@ it.each(["sign-in", "cancellation", "uncertain closure", "unmount", "replace"] a
     vi.useRealTimers();
   }
 });
+
+it.each(["visible", "hidden during read", "parked before read"] as const)("keeps the due startup retry through uncertain closure when %s", async phase => {
+  vi.useFakeTimers();
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const pending = Promise.withResolvers<Response>();
+  const closure = { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" } as const;
+  const terminal = { state: "signed-out" };
+  let reads = 0;
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => {
+    reads++;
+    if (reads === 1) throw new Error("startup unavailable");
+    if (reads === 2 && phase !== "parked before read") return pending.promise;
+    return Response.json(terminal);
+  } });
+  const root = createRoot(document.createElement("div"));
+  let session!: ReturnType<typeof usePublicProfileSession>;
+  function Probe() {
+    session = usePublicProfileSession(client, true);
+    return null;
+  }
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    assert.equal(session.failure, true);
+    if (phase === "parked before read") {
+      visibility.mockReturnValue("hidden");
+      await advance(1100);
+      assert.equal(reads, 1);
+      await act(async () => session.settleProfile(closure));
+      assert.equal(reads, 2);
+    } else {
+      await advance(999);
+      assert.equal(reads, 1);
+      await advance(1);
+      assert.equal(reads, 2);
+      if (phase === "hidden during read") visibility.mockReturnValue("hidden");
+      await advance(phase === "visible" ? 900 : 1100);
+      assert.equal(reads, 2);
+      await act(async () => { pending.resolve(Response.json(closure)); });
+      if (phase === "visible") {
+        assert.deepEqual(session.state, closure);
+        assert.equal(startupFailureSentence(session.state, session.failure, session.refusal),
+          "The browser may not have closed. No file or credential changed.");
+        await advance(99);
+        assert.equal(reads, 2);
+        await advance(1);
+      }
+      assert.equal(reads, 3);
+    }
+    assert.deepEqual(session.state, terminal);
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await advance(2000);
+    assert.equal(reads, phase === "parked before read" ? 2 : 3);
+  } finally {
+    await act(async () => root.unmount());
+    visibility.mockRestore();
+    vi.useRealTimers();
+  }
+});
