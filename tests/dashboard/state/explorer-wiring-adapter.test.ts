@@ -382,12 +382,15 @@ it.each(["client", "authority"])("keeps Retry and reset ownership across a share
     visibility.mockReturnValue("hidden");
     await act(async () => dropKeptResults(a));
     await show(changed, false);
+    await act(async () => dropKeptResults(b));
+    await act(async () => { void first.retry(); });
+    assert.deepEqual(calls.slice(6), [next]);
     await reveal();
-    assert.deepEqual(calls.slice(6), b === a ? [next, next] : [next]);
+    assert.deepEqual(calls.slice(6), [next, next]);
     assert.equal(container.textContent, "refused");
     await show(undefined, false);
     await reveal();
-    assert.equal(calls.length, b === a ? 8 : 7);
+    assert.equal(calls.length, 8);
   } finally {
     visibility.mockRestore();
     await act(async () => root.unmount());
