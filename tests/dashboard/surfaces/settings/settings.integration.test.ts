@@ -122,6 +122,45 @@ describe("independent protected Settings surface", () => {
     assert.equal(ProtectedSettingsCommandRequestSchema.parse(h.commands[1]).target.expectedRevision, credentialRevision + 1);
     assert.equal(h.controller().protectedEditor.save.state, "applied");
   });
+  it("drops only submitted input when a later write supersedes the receipt across Discard and section changes", async () => {
+    const h = await setup();
+    const editor = () => h.controller().protectedEditor;
+    const revision = h.authority.credentials.read().revision;
+    h.ports.execute = input => {
+      const result = h.authority.execute(input);
+      assert.equal(result.state, "applied");
+      assert.equal(h.authority.protectedApply({ ucpathUserId: { set: "synthetic-later" } }).state, "applied");
+      return result;
+    };
+    await settingsAction(() => {
+      editor().update("ucpathPassword", "synthetic-unsent", true);
+      editor().update("ucpathUserId", "synthetic-submitted");
+    });
+    await settingsAction(() => editor().submit());
+    const held = () => {
+      assert.equal(editor().dirtyCount, 1);
+      assert.deepEqual(editor().draft, { ucpathPassword: { kind: "set", raw: "synthetic-unsent", explicit: true } });
+      assert.equal(editor().locked, true);
+      assert.equal(editor().save.state, "unconfirmed");
+      assert.equal(editor().verification?.retry, undefined);
+      const field = h.host.querySelector<HTMLInputElement>('input[name="ucpathUserId"]');
+      assert.equal(field?.value, "synthetic-later");
+      assert.equal(field?.disabled, true);
+      assert.equal(h.commands.length, 1);
+    };
+    await vi.waitFor(async () => {
+      await settingsAction(() => undefined);
+      held();
+    }, { timeout: 5000, interval: 50 });
+    await settingsAction(() => editor().discard());
+    held();
+    await h.render("keyboard");
+    await h.render("protected-store");
+    await settingsAction(() => editor().submit("ucpathPassword"));
+    held();
+    assert.deepEqual(ProtectedSettingsCommandRequestSchema.parse(h.commands[0]).payload.entries, { ucpathUserId: { set: "synthetic-submitted" } });
+    assert.equal(h.authority.credentials.read().revision, revision + 2);
+  });
   it.each(["lost-response", "failed-readback", "pending-reply", "intervening-writer", "foreign-result", "legacy-readback"] as const)(
     "requires exact protected evidence without resending after %s", async failure => {
       const h = await setup();
@@ -156,7 +195,7 @@ describe("independent protected Settings surface", () => {
         assert.equal(editor().verification?.retry, undefined);
       }, { timeout: 5000, interval: 50 });
       const draft = structuredClone(editor().draft);
-      assert.equal(editor().dirtyCount, failure === "intervening-writer" ? 1 : 0);
+      assert.equal(editor().dirtyCount, 0);
       assert.equal(h.commands.length, 1, "an unknown outcome is read back, never resent");
       assert.deepEqual(h.problems, []);
       assert.deepEqual(h.notices, [], "a save found by reading back shows no message");
