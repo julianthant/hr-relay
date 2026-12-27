@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { WorkbookLibraryActionResultSchema } from '../../../../src/models/dashboard/workbook-library.js';
+import { WorkbookLibraryCatalogSchema, WorkbookLibraryActionResultSchema } from '../../../../src/models/dashboard/workbook-library.js';
 import { DashboardErrorReportSchema } from '../../../../src/models/events/debug-report.js';
 import { createDashboardClient } from '../../../../src/dashboard/client/index.js';
 import { WorkbookListWireSchema } from '../../../../src/models/dashboard/workbooks.js';
@@ -29,11 +29,15 @@ function replies(origin: string) {
   const hold = Promise.withResolvers<void>();
   let held = false;
   const mapping = { list: 'current', reply: 'known', target: '' };
+  const save = Promise.withResolvers<void>();
+  const refresh = { pauseSave: false, remove: '', fail: false };
   const action = { lose: false, id: '' };
   async function respond(url: string, init: RequestInit | undefined, name?: Path) {
     const { pathname } = new URL(url);
     const method = init?.method ?? 'GET';
     const reply = pathname.endsWith('/save') ? mapping.reply : undefined;
+    if (reply && refresh.pauseSave) await save.promise;
+    if (name === 'catalog' && refresh.fail) throw new TypeError('catalogue interrupted');
     if (reply === 'ambiguous') throw new TypeError('save interrupted');
     if (reply === 'refused') {
       return Response.json({ state: 'error', code: 'WORKBOOK_VERSION_CONFLICT', message: 'Conflict', retryable: false }, { status: 409 });
@@ -51,6 +55,10 @@ function replies(origin: string) {
       await served;
       throw new TypeError('lost save reply');
     }
+    if (name === 'catalog' && refresh.remove) {
+      const catalog = WorkbookLibraryCatalogSchema.parse(await (await served).json());
+      return Response.json(catalog.filter(entry => entry.libraryId !== refresh.remove));
+    }
     if (name === 'list' && mapping.list !== 'current') return changedList(await served, mapping);
     return served;
   }
@@ -60,7 +68,7 @@ function replies(origin: string) {
     mapping.list = change === 'missing' || change === 'replacement' ? change : 'current';
     held = true;
   }
-  return { respond, queueMapping, action, pending, hold, delay(value: boolean) { held = value; } };
+  return { respond, save, refresh, queueMapping, action, pending, hold, delay(value: boolean) { held = value; } };
 }
 
 export function libraryTraffic(origin: string) {

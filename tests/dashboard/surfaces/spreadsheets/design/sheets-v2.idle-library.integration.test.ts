@@ -1,99 +1,14 @@
 // @vitest-environment jsdom
+import { act } from 'react';
+import { it, vi } from 'vitest';
+import { clearColumn, library, retainedMapping, sheet } from '../../../../support/helpers/dashboard/idle-library-screen.js';
 import assert from 'node:assert/strict';
-import { act, createElement, StrictMode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, it, vi } from 'vitest';
-import { ViewNavigationContext } from '../../../../../src/dashboard/app/navigation/view-route-model.js';
-import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
-import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
-import { DashboardAccessContext, useDashboardClient, useDashboardCommandBinding } from '../../../../../src/dashboard/state/client-context-model.js';
-import { useLibrarySheets } from '../../../../../src/dashboard/state/search-wiring-adapter.js';
-import { useWorkbookSession } from '../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
-import { freshLaunchDraft } from '../../../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js';
-import { useRunStartSpreadsheets } from '../../../../../src/dashboard/surfaces/run-start/run-start-spreadsheets-model.js';
-import { useHubAssistant } from '../../../../../src/dashboard/surfaces/shell/hub-assistant-model.js';
-import { StartupLoading } from '../../../../../src/dashboard/surfaces/shell/startup-loading.js';
-import { SheetsV2 } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js';
 import { createSpreadsheetChatRegistrationPort } from '../../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-chat-registration-model.js';
 import { newEditableWorkbook } from '../../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
-import { FixtureCommandBinding } from '../../../../support/helpers/dashboard/command-binding.js';
-import { createRunJourneyWorld } from '../../../../support/helpers/dashboard/run-journey-world.js';
-import { libraryTraffic, mappingOutcome, type Path } from '../../../../support/helpers/dashboard/idle-library-traffic.js';
-import { dialogFixtures } from '../../../../support/helpers/dashboard/run-start-dialog-fixtures.js';
-
-const world = createRunJourneyWorld();
-let root: Root | undefined;
-afterEach(async () => {
-  vi.useRealTimers();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  await act(async () => root?.unmount());
-  root = undefined;
-  document.body.replaceChildren();
-  window.history.replaceState(null, '', '/');
-  await world.cleanup();
-}, 60_000);
-
-type View = { selected?: string; sheets?: boolean; search?: boolean; start?: boolean; sample?: boolean; nowIso?: string };
-const workflow = { ...dialogFixtures().WORKFLOWS[0], workbookCheck: { id: 'reference-check', keyFieldId: 'eid' } } as const;
+import { mappingOutcome, type Path } from '../../../../support/helpers/dashboard/idle-library-traffic.js';
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const starting = () => Boolean(document.querySelector('[data-startup-loading]'));
 const row = () => document.querySelector('[data-sheet]')?.getAttribute('aria-label');
-const sheet = 'Library.xlsx';
-
-async function library(workbook = newEditableWorkbook()) {
-  const relay = await world.open();
-  await relay.client.readProfileSession();
-  const saved = await relay.client.workbookCreate({ ...workbook, name: sheet });
-  const net = libraryTraffic(relay.origin);
-  await net.client.readProfileSession();
-  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-  const show = (state: DocumentVisibilityState) => {
-    visibility.mockReturnValue(state);
-    document.dispatchEvent(new Event('visibilitychange'));
-  };
-  window.history.replaceState(null, '', '/?settings=spreadsheets');
-  root = createRoot(document.body.appendChild(document.createElement('div')));
-  let session: ReturnType<typeof useWorkbookSession> | undefined;
-  function Consumers({ sheets, search, start }: View) {
-    const client = useDashboardClient();
-    const epoch = useDashboardCommandBinding()?.authority.epoch;
-    session = useWorkbookSession(client, epoch);
-    useHubAssistant(() => {});
-    const palette = useLibrarySheets(client, Boolean(search), epoch);
-    const launch = useRunStartSpreadsheets(Boolean(start), [workflow], workflow.workflowId, freshLaunchDraft(workflow));
-    return createElement('div', null, sheets && createElement(SheetsV2),
-      search && createElement('output', { id: 'search' }, palette.unavailable ?? palette.sheets.map(item => item.name).join()),
-      start && createElement('output', { id: 'launch' }, launch.library.compatibility?.libraries.length));
-  }
-  async function render(view: View) {
-    const value = { view: { spreadsheet: view.selected ?? null }, start: false, setStart() {}, update() {} };
-    const panel = createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(Consumers, view)));
-    const children = createElement(ViewNavigationContext.Provider, { value }, panel);
-    const binding = createElement(FixtureCommandBinding, { actorId: 'local-operator', nowIso: view.nowIso, children });
-    const access = createElement(DashboardAccessContext.Provider, { value: view.sample ? 'sample' : 'installed' }, binding);
-    const app = createElement(DashboardClientProvider, { client: net.client, children: createElement(StartupLoading, null, access) });
-    await act(async () => root?.render(createElement(StrictMode, null, app)));
-  }
-  function adapter() {
-    assert.ok(session);
-    return session;
-  }
-  async function flush() {
-    await act(async () => { await Promise.all(net.pending); });
-  }
-  async function verify(writes: string[] = [], other: string[] = [], errors: string[] = [], expected = saved) {
-    await flush();
-    assert.deepEqual(net.writes, writes);
-    assert.deepEqual(net.other, other);
-    assert.deepEqual(net.diagnostics.map(report => report.reason), errors);
-    assert.deepEqual(relay.stored.runs(), []);
-    assert.equal(relay.stored.writeIntents(), 0);
-    assert.deepEqual(relay.stored.writeAttempts(), []);
-    assert.deepEqual(await relay.client.workbookOpen(saved.libraryId), expected);
-  }
-  return { ...net, render, show, adapter, verify, relay, saved, flush };
-}
 
 it.each(['installed', 'sample'])('defers a hidden %s table through replay and reuses the successful catalogue', async mode => {
   const h = await library();
@@ -408,32 +323,6 @@ it.each(['search', 'sheets'])('keeps the raw 503 budget when %s hands off to the
   await h.verify([], [], ['operation-failed']);
 }, 180_000);
 
-async function retainedMapping() {
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-  const workbook = newEditableWorkbook();
-  const first = workbook.sheets[0];
-  const second = { ...first, id: 'second', name: 'Second', rows: first.rows.map(row => ({ ...row, id: 'second-' + row.id })),
-    columnBindings: first.columnBindings?.map(binding => ({ ...binding, id: 'second-' + binding.id, fieldId: null, basis: 'unmapped' as const })) };
-  const h = await library({ ...workbook, sheets: [first, second] });
-  const otherFile = await h.relay.client.workbookCreate({ ...workbook, name: 'Other.xlsx' });
-  const view = { sheets: true, selected: h.saved.libraryId };
-  await h.render(view);
-  await h.flush();
-  h.check(1, 1);
-  assert.ok(document.querySelector('button[aria-label="Employee ID column, Employee ID"]'));
-  await h.render({});
-  return { ...h, view, otherFile, path: '/api/v1/workbooks/' + h.saved.libraryId };
-}
-
-async function clearColumn(label = 'Employee ID column, Employee ID') {
-  const trigger = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
-  assert.ok(trigger);
-  await act(async () => trigger.click());
-  const none = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(item => item.textContent === 'None');
-  assert.ok(none);
-  await act(async () => none.click());
-}
-
 it.each(['edit', 'copy'])('takes over a retained list for a hidden mapping %s and verifies one receipt', async operation => {
   const h = await retainedMapping();
   const copy = operation === 'copy';
@@ -595,3 +484,100 @@ it('ignores the mounted Retry after pagehide retires the failed catalogue', asyn
   h.check(1, 1);
   await h.verify();
 }, 180_000);
+
+it('keeps confirmed v2 editable when a delayed revisit lists v1 and saves exactly one v3', async () => {
+  const h = await retainedMapping();
+  const id = h.saved.libraryId;
+  const draft = () => h.adapter().draft(id);
+  await h.render(h.view);
+  await h.flush();
+  h.refresh.pauseSave = true;
+  await clearColumn();
+  assert.deepEqual(h.writes, ['POST ' + h.path + '/save']);
+  const second = draft()?.document;
+  await h.render({});
+  h.delay(true);
+  await h.render(h.view);
+  await h.flush();
+  h.check(3, 1);
+  assert.ok(h.adapter().snapshot().refreshing);
+  assert.deepEqual(await h.relay.client.workbookOpen(id), h.saved);
+  h.delay(false);
+  await act(async () => h.save.resolve());
+  await h.relay.waitFor(() => draft()?.phase === 'saved' || undefined, 'confirmed v2');
+  const v2 = await h.relay.client.workbookOpen(id);
+  assert.equal(v2.version, 2);
+  assert.deepEqual(v2.workbook, second);
+  assert.deepEqual(draft()?.opened, v2);
+  await act(async () => h.hold.resolve());
+  assert.equal(h.adapter().snapshot().refreshing, false);
+  await clearColumn('Legal name column, Name');
+  const third = draft()?.document;
+  await h.relay.waitFor(() => draft()?.opened?.version === 3 && draft()?.phase === 'saved' || undefined, 'confirmed v3');
+  const v3 = await h.relay.client.workbookOpen(id);
+  assert.equal(v3.version, 3);
+  assert.deepEqual(v3.workbook, third);
+  assert.deepEqual(v3.workbook.sheets[0].columnBindings?.map(binding => binding.fieldId), [null, null, 'roster.notes']);
+  assert.deepEqual(draft()?.opened, v3);
+  await h.verify(Array.from({ length: 2 }, () => 'POST ' + h.path + '/save'), [h.path, h.path, h.path], [], v3);
+  h.check(3, 3);
+}, 180_000);
+
+async function applyMapping(operation: string, h: Awaited<ReturnType<typeof retainedMapping>>) {
+  if (operation === 'edit') await clearColumn();
+  else await h.relay.press(() => document, /^Use for all 2 worksheets$/u);
+}
+
+function noMappingToast() {
+  assert.doesNotMatch(document.body.textContent ?? '', /library is not ready|Could not save the columns|Columns not copied|Columns copied|Changed elsewhere/u);
+}
+
+it.each([['edit', 'selection'], ['edit', 'pagehide'], ['copy', 'selection'], ['copy', 'pagehide']])(
+  'drops delayed %s feedback after %s without replay', async (operation, exit) => {
+    const h = await retainedMapping();
+    h.show('hidden');
+    await h.render(h.view);
+    h.delay(true);
+    await applyMapping(operation, h);
+    await h.flush();
+    h.check(2, 1);
+    if (exit === 'selection') await h.render({ sheets: true, selected: h.otherFile.libraryId });
+    else await act(async () => { window.dispatchEvent(new PageTransitionEvent('pagehide')); });
+    h.delay(false);
+    await act(async () => h.hold.resolve());
+    noMappingToast();
+    await h.render({});
+    await act(async () => h.show('visible'));
+    await h.verify([], [h.path]);
+    assert.deepEqual(await h.relay.client.workbookOpen(h.otherFile.libraryId), h.otherFile);
+    h.check(2, 1);
+  }, 180_000);
+
+it.each([['edit', 'removed'], ['copy', 'removed'], ['edit', 'failed'], ['copy', 'failed']])(
+  'blocks queued %s when the previous save returns a %s catalogue target', async (operation, loss) => {
+    const h = await retainedMapping();
+    const a = h.otherFile.libraryId;
+    const path = '/api/v1/workbooks/' + a;
+    await h.render({ sheets: true, selected: a });
+    await h.flush();
+    h.refresh.pauseSave = true;
+    await clearColumn();
+    const expected = h.adapter().draft(a)?.document;
+    assert.deepEqual(h.writes, ['POST ' + path + '/save']);
+    await h.render(h.view);
+    await applyMapping(operation, h);
+    assert.equal(h.adapter().draft(h.saved.libraryId)?.phase, operation === 'edit' ? 'edited' : 'saved');
+    if (loss === 'removed') h.refresh.remove = h.saved.libraryId;
+    else h.refresh.fail = true;
+    await act(async () => h.save.resolve());
+    await h.relay.waitFor(() => h.adapter().draft(a)?.phase === 'saved' || undefined, 'first save settled');
+    const stored = await h.relay.client.workbookOpen(a);
+    assert.equal(stored.version, 2);
+    assert.deepEqual(stored.workbook, expected);
+    assert.deepEqual(h.adapter().draft(a)?.opened, stored);
+    assert.equal(h.adapter().snapshot().catalogReadFailed, loss === 'failed');
+    assert.ok(!document.body.textContent?.includes('Use for all 2 worksheets'));
+    noMappingToast();
+    await h.verify(['POST ' + path + '/save'], [h.path, path, path], loss === 'failed' ? ['network-failed'] : []);
+    h.check(2, 2);
+  }, 180_000);
