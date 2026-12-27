@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useCallback, useContext, useMemo, useRef, useState, type RefObject } from "react";
 import type { DashboardCommandBinding } from "../../app/dashboard-app-model.js";
 import { useViewNavigation, useViewState } from "../../app/navigation/view-route-model.js";
 import { useToasts } from "../../ds/primitives/toast-model.js";
@@ -16,7 +16,7 @@ import { typedControlAvailable, typedInputDefaults } from "./run-start-typed-dra
 import { usePdfRunInput } from "./run-start-pdfs.js";
 import { runStartRequestFingerprint } from "./run-start-request-model.js";
 import { useRunStartSpreadsheets, useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
-import { reconcileRunStartStage, runStartStages, type RunStartStage } from "./run-start-timeline.js";
+import { reconcileRunStartStage, runStartStages } from "./run-start-timeline.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import { rowFieldsOpen, startRowsOf, type StepRow } from "./run-steps-model.js";
 
@@ -136,15 +136,7 @@ function inputFacts(workflow: RunStartWorkflow | undefined, draft: LaunchDraft) 
   return { inputRun, pdfSurface, typedDeclaration, declaredInput: typedDeclaration !== undefined, supportsDryRun };
 }
 
-function useStageReconcile(isRerun: boolean, customizeSteps: boolean, setCurrentStage: Dispatch<SetStateAction<RunStartStage>>) {
-  const launchStages = useMemo(() => runStartStages(isRerun, customizeSteps), [isRerun, customizeSteps]);
-  useEffect(() => {
-    setCurrentStage((current) => reconcileRunStartStage(launchStages, current));
-  }, [launchStages, setCurrentStage]);
-  return launchStages;
-}
-
-export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, rerunSource }: RunStartLifecycleOptions) {
+export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, rerunSource }: RunStartLifecycleOptions, fromRerun: boolean) {
   const workflows = useMemo(() => servedLaunchWorkflows(catalog), [catalog]);
   const routed = useViewNavigation() !== undefined;
   const [pickerQuery, setPickerQuery] = useState("");
@@ -157,7 +149,7 @@ export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, reru
   const isRerun = rerunSource !== undefined;
   const [workflowId, setWorkflowId] = useViewState("launchServed", () => defaultWorkflowId(workflows, panelWorkflowId));
   const selection = useSelectedWorkflowRef(workflowId);
-  const [currentStage, setCurrentStage] = useViewState("launchStage", "Input");
+  const [requestedStage, setCurrentStage] = useViewState("launchStage", "Input");
   const draftState = useDraftState(() => launchDraft.freshLaunchDraft(workflowById(workflows, defaultWorkflowId(workflows, panelWorkflowId)), today));
   const { draft } = draftState;
   const spreadsheets = useRunStartSpreadsheets(open, workflows, workflowId, draft);
@@ -172,7 +164,10 @@ export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, reru
     [typedDeclaration, typedDraft, workflow, chosenStepKeys, draft.interruptedRerun]);
   const defaultStepKeys = useMemo(() => defaultStepKeysOf(workflow, declaredInput, typedValues), [workflow, declaredInput, typedValues]);
   const base = { client, commandBinding, isRerun, workflowId, workflow, spreadsheets, customizeSteps, ...draftState, ...input };
-  const launchStages = useStageReconcile(isRerun, customizeSteps, setCurrentStage);
+  const customizedPath = customizeSteps && !fromRerun;
+  const launchStages = useMemo(() => runStartStages(isRerun, customizedPath), [isRerun, customizedPath]);
+  const currentStage = reconcileRunStartStage(launchStages, requestedStage);
+  if (!routed && currentStage !== requestedStage) setCurrentStage(currentStage);
   const form = {
     ...base, ...service, ...selection, ...useLaunchSteps(base, typedValues, chosenStepKeys ?? defaultStepKeys),
     savedRows: useRunStartWorkbookRows(base, open, actorId), dryRun: workflow?.liveHold !== undefined || input.supportsDryRun && draft.dryRunRequested,

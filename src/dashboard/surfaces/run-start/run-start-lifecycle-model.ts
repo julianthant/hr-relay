@@ -168,8 +168,8 @@ type LifecycleMachine = ReturnType<typeof useLifecycleMachine>;
 
 export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRef: RefObject<(() => void) | null>) {
   const { open, hidden, catalog, rerunSource, rerunInOneClick } = options;
-  const form = useRunStartDraft(options);
   const refs = useOpenRefs(open);
+  const form = useRunStartDraft(options, refs.live.fromRerun === true);
   const machine = useLifecycleMachine(form, options, refs, submitRef);
   const { view, send, sending, sourceError } = machine;
   const authority = (): AuthorityCheck => {
