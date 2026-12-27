@@ -112,7 +112,7 @@ function queueProjection(authority: Authority, input: ServerInput, { dateNavigat
       : input.scriptedRuns === true ? scriptedDescriptorOf(workflowId) : undefined,
   };
   const reader = input.dateNavigation === true ? dateNavigationReader(database, clock) : sqliteRunReader(database, clock);
-  const operator = operatorAuthority({ database, reader, descriptors });
+  const { reviewAvailable, delegationWait, aggregateMemberRetryAvailable } = operatorAuthority({ database, reader, descriptors });
   const projection = createRunQueueProjection({
     timeline,
     reader,
@@ -127,7 +127,9 @@ function queueProjection(authority: Authority, input: ServerInput, { dateNavigat
       readReplayEvent: (eventId, runId) => database.authority.timelineEvents.get(eventId, runId),
       listGateResults: runId => database.authority.gateResults.listByRun(runId),
       runStateFacts: database.authority.runStateFacts,
-      reviewAvailable: runId => operator.reviewAvailable?.(runId) === true,
+      reviewAvailable: runId => reviewAvailable?.(runId) === true,
+      ...(input.scriptedRuns === true && delegationWait !== undefined ? { delegationWait } : {}),
+      ...(input.scriptedRuns === true && aggregateMemberRetryAvailable !== undefined ? { aggregateMemberRetryAvailable } : {}),
       listWorkerSlots: () => database.authority.workerSlots.list(),
       listWorkerRuns: workerId => database.authority.runs.listByWorker(workerId),
       workerMembers: () => database.authority.workerSlots.list().flatMap(slot => { const activity = workers.get(slot.workerId); return activity === undefined ? [] : [runningWorkerView(slot, { activity, browsers: [openWorkerBrowser(slot)] })]; }),
@@ -150,11 +152,7 @@ async function seedServices(authority: Authority, input: ServerInput, setup: Set
   const { seedRuntimeConfig, seedDateNavigation, composeFixtureServices } = setup;
   seedRuntimeConfig(database, clock);
   const { descriptors, projection } = queueProjection(authority, input, setup);
-  const timelineWriter = createTimelineEmitter({
-    repository: database.authority.timelineEvents,
-    clock,
-    pid: 4242,
-  });
+  const timelineWriter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
 
   const spans: ReturnType<typeof createTimelineEmitter> = input.scriptedRuns === true ? timelineWriter : Object.freeze({
     emit: (event: unknown): void => {
