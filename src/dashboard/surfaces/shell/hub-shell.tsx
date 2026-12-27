@@ -68,12 +68,13 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
   const [model, assistant] = useShellChats(shell.chatsPort, history.store);
   const [editor, edit, announcement, setAnnouncement] = useChatEditing(model);
   const hidden = assistantHidden(settingsOpen, opened, runAside);
-  const controller = useShellAssistant(shell, history, { readModels: everOpened, panelOpen: !hidden }, [panel, model.currentId, list, restoreFocus]);
   const writable = history.readOnlyReason === undefined;
   const historyPending = !writable || history.pending || history.blocked || history.store === undefined;
-  const served = historyPending ? { ...controller, canCompose: false } : controller;
   const current = currentChatOf(model);
   const currentSession = current ? assistant.session(current.id, current.title) : undefined;
+  const onAutomaticTitle = historyPending ? undefined : currentSession?.autoTitle;
+  const controller = useShellAssistant(shell, history, { readModels: everOpened, panelOpen: !hidden, onAutomaticTitle }, [panel, model.currentId, list, restoreFocus]);
+  const served = historyPending ? { ...controller, canCompose: false } : controller;
   const leave = () => setList(false);
   const retryChats = () => {
     listed[1](true);
@@ -108,7 +109,7 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
               history={{ loading: history.pending, notice: history.notice || model.error, onRetry: history.retry, modelPreference: history.preference }}
               controls={{ title: current.title, shown: !hidden && !list, onOpenSettings, onOpenTarget,
                 onReturnToRun: returnToRunOf(runAside), onClose: closePanel, onChats: () => { setList(true); }, onNewChat: newChat,
-                onRename: historyPending ? undefined : () => edit("rename", current.id), onAutomaticTitle: writable ? currentSession.autoTitle : undefined }} /></Suspense></PanelBoundary>}
+                onRename: historyPending ? undefined : () => edit("rename", current.id) }} /></Suspense></PanelBoundary>}
         </div>
       </section>
     <span role="status" className="sr-only">{announcement}</span>

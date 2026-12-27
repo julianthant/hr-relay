@@ -1,3 +1,4 @@
+import type { TitleReceiver } from './assistant-chat-title.js';
 import type { DashboardCommandBinding } from '../../app/dashboard-app-model.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AssistantQueries, RowStore } from '../../client/index.js';
@@ -32,7 +33,8 @@ function useChatController(client: AssistantQueries, history: AssistantHistory |
   }, [controllers, sessions, chatId, history]);
   return { controller, controllers, servedClient: sessions.client };
 }
-function useControllerBinding(controller: Controller, controllers: Map<string, Controller>, binding: Binding, { session, verified }: ReturnType<typeof useSessionOwner>) {
+function useControllerBinding(controller: Controller, controllers: Map<string, Controller>, binding: Binding,
+  { session, verified, title }: ReturnType<typeof useSessionOwner> & { title: TitleReceiver | undefined }) {
   const deferred = useMemo(() => new Set<() => void>(), [controllers, session]);
   const owner = useRef({ controller, controllers, authority: binding.authority, session, verified });
   useLayoutEffect(() => {
@@ -42,7 +44,8 @@ function useControllerBinding(controller: Controller, controllers: Map<string, C
       for (const receive of deferred) receive();
       deferred.clear();
     }
-  }, [controller, controllers, binding, session, verified, deferred]);
+    return controller.showTitle?.(session, verified ? title : undefined);
+  }, [controller, controllers, binding, session, verified, deferred, title]);
   return {
     owns: (id: string) => owner.current.controllers.get(id) === controller && owner.current.session === session,
     defer: (receive: () => void) => {
@@ -102,18 +105,15 @@ function useModelCatalog(client: AssistantQueries, readModels: boolean, accountA
   }, [readModels, accountAvailable, accountBinding, client]);
   return models;
 }
-
 function readsChat(state: ReturnType<Controller["snapshot"]>, servedQueue: boolean, recovering: boolean, history?: AssistantHistory): boolean {
   return directReply(state) || history !== undefined && (servedQueue || recovering && state.turn.state === 'unknown' || state.restored === true && !state.turnQueue);
 }
-
 function hasServedQueue(client: AssistantQueries, state: ReturnType<Controller["snapshot"]>, writable: boolean): boolean {
   return writable && state.turnQueue !== undefined && client.assistantChangeTurn !== undefined;
 }
 type AssistantControllerOptions = Readonly<Pick<Binding, "subjectRef" | "view" | "runLabel" | "preferenceChanged" | "toast" | "onNavigation"> & {
-  shellMounted?: boolean; chatId?: string; commands?: DashboardCommandBinding; history?: AssistantHistory; readModels?: boolean; panelOpen?: boolean;
+  onAutomaticTitle?: TitleReceiver | undefined; shellMounted?: boolean; chatId?: string; commands?: DashboardCommandBinding; history?: AssistantHistory; readModels?: boolean; panelOpen?: boolean;
 }>;
-
 const opensChat = ({ readModels = true, panelOpen = true }: AssistantControllerOptions) => readModels && panelOpen;
 const servedRows = (commands: DashboardCommandBinding | undefined) => commands?.authority.dayState.rows;
 
@@ -165,7 +165,7 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
     [authorityKey, session, subjectRef, view, runLabel, commands, preferenceChanged, toast, onNavigation]);
   const currentOrigin = useMemo(() => originFor(view, subjectRef, runLabel), [view, subjectRef, runLabel]);
   const { controller, controllers, servedClient } = useChatController(client, history, chatId);
-  const { owns, selected, defer } = useControllerBinding(controller, controllers, binding, owner);
+  const { owns, selected, defer } = useControllerBinding(controller, controllers, binding, { ...owner, title: writable && opensChat(options) ? options.onAutomaticTitle : undefined });
   const ownsSession = () => writable && owns(chatId) && (history === undefined || history.has(chatId));
   const account = accountPresentation(access);
   const writableScope = commands?.scope.readOnlyReason === undefined;

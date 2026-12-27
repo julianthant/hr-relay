@@ -1,3 +1,4 @@
+import { createChatTitle } from './assistant-chat-title.js';
 import { sameAuthority } from '../../app/commands/command-attempt.js';
 import type { DashboardCommandBinding } from '../../app/dashboard-app-model.js';
 import type { AssistantQueries } from '../../client/index.js';
@@ -21,6 +22,7 @@ export type Binding = Readonly<{
 }>;
 
 export interface AssistantControllerHistory {
+  readonly title?: ReturnType<typeof createChatTitle> | undefined;
   readonly conversationId: string;
   read(): AssistantState | undefined;
   retain(state: AssistantState): void;
@@ -38,7 +40,7 @@ export interface AssistantControllerHistory {
 
 export function historyFor(history: AssistantHistory, chatId: string): AssistantControllerHistory {
   return {
-    conversationId: chatId, available: () => history.has(chatId), read: () => history.read(chatId), retain: state => history.retain(chatId, state),
+    title: history.title(chatId), conversationId: chatId, available: () => history.has(chatId), read: () => history.read(chatId), retain: state => history.retain(chatId, state),
     revision: () => history.revision(chatId), receipt: history.receipt, local: text => history.local(chatId, text),
     sending: messageId => history.sending(chatId, messageId),
     observedOutcome: messageId => history.observedOutcome(chatId, messageId),
@@ -50,6 +52,7 @@ export function historyFor(history: AssistantHistory, chatId: string): Assistant
 export type Outstanding = Readonly<{ requestId: number; messageId: string; abort: AbortController; binding: Binding; onReceived?: (() => void) | undefined }>;
 
 export interface ControllerContext {
+  readonly title: ReturnType<typeof createChatTitle> | undefined;
   readonly client: AssistantQueries; readonly history?: AssistantControllerHistory; readonly listeners: Set<() => void>;
   state: AssistantState; binding: Binding; commands: Binding['commands']; screen?: AssistantScreen; subjectRef?: string; origin: AssistantOrigin;
   failed?: Pick<Outstanding, 'messageId' | 'onReceived'>;
@@ -60,10 +63,12 @@ export interface ControllerContext {
 const emptyState = (): AssistantState => ({ draft: '', messages: [], sequence: 0, turn: { state: 'idle' } });
 
 export function createControllerContext(client: AssistantQueries, binding: Binding, history?: AssistantControllerHistory): ControllerContext {
+  const conversationId = history?.conversationId ?? crypto.randomUUID();
   return {
+    title: history ? history.title : createChatTitle(conversationId),
     client, history, binding, commands: binding.commands, screen: sentScreen(binding.view), subjectRef: binding.subjectRef,
     origin: originFor(binding.view, binding.subjectRef, binding.runLabel),
-    state: history?.read() ?? emptyState(), conversationId: history?.conversationId ?? crypto.randomUUID(),
+    state: history?.read() ?? emptyState(), conversationId,
     listeners: new Set(), retired: false,
   };
 }
@@ -123,6 +128,7 @@ export function retire(ctx: ControllerContext): void {
   abortTurn(ctx);
   ctx.failed = undefined;
   ctx.recovery = undefined;
+  ctx.title?.revoke();
   ctx.retired = true;
   ctx.listeners.clear();
 }
@@ -180,6 +186,7 @@ export function bindController(ctx: ControllerContext, next: Binding): void {
   const sameSession = next.session !== undefined && next.session === ctx.binding.session;
   const { turn } = ctx.state;
   const waitingForReply = turn.state === 'waiting' && ctx.outstanding !== undefined && ctx.outstanding === ctx.recovery;
+  if (!sameSession && ctx.binding.session !== undefined) ctx.title?.replace();
   ctx.binding = next;
   if (!sameSession) {
     ctx.recovery = undefined;

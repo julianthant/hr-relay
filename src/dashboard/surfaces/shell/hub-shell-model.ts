@@ -5,7 +5,8 @@ export interface HubChat { readonly id: string; readonly title: string; readonly
 export interface HubChatsPort {
   readonly source: "local";
   read(this: void): readonly HubChat[];
-  rename(id: string, title: string): Promise<void>;
+  manualTitle?(id: string): void;
+  rename(id: string, title: string, revision?: number): Promise<void>;
   remove(id: string): Promise<void>;
   create(): Promise<HubChat>;
   selectedId?(): string | undefined;
@@ -66,9 +67,10 @@ export function useHubChats(supplied?: HubChatsPort) {
   };
   return { chats, currentId, error, source: port.source,
     select: (id: string) => settle(async () => { await port.select?.(id); setCurrentId(id); }, 'Chat could not be opened.'),
+    manualTitle: (id: string) => port.manualTitle?.(id),
     rename: (id: string, title: string) => settle(() => port.rename(id, title), 'Chat could not be renamed.'),
-    nameAutomatically: async (id: string, title: string) => {
-      const result = await attempt(() => port.rename(id, title));
+    nameAutomatically: async (id: string, title: string, revision?: number) => {
+      const result = await attempt(() => port.rename(id, title, revision));
       if (!result.saved && !changedElsewhere(result)) setError(refusalText(result, 'Chat could not be renamed.'));
       setSettled(count => count + 1);
     },

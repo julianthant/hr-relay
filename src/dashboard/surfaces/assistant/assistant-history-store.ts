@@ -5,6 +5,7 @@ import {
 import type { AssistantChanges } from '../../../models/dashboard/subscription.js';
 import type { AssistantQueries } from '../../client/index.js';
 import { readWithDeadline } from '../../client/read-deadline.js';
+import type { createChatTitle } from './assistant-chat-title.js';
 import { createHistoryWatch } from './assistant-history-watch.js';
 
 export type HistoryClient = Required<Pick<AssistantQueries, 'assistantHistory' | 'assistantConversation' | 'assistantHistoryWrite'>>;
@@ -17,6 +18,7 @@ export interface HistoryStore {
   readonly signal: AbortSignal;
   readonly readOnlyReason?: string;
   readonly conversations: Map<string, AssistantM1ConversationWire>;
+  readonly titles: Map<string, ReturnType<typeof createChatTitle>>;
   readonly drafts: Map<string, DraftEntry>;
   readonly listeners: Set<() => void>;
   readonly watch: ReturnType<typeof createHistoryWatch>;
@@ -31,11 +33,14 @@ export interface HistoryStore {
 export function createHistoryStore(client: HistoryClient, profileId: string, signal: AbortSignal, readOnlyReason?: string): HistoryStore {
   return {
     client, profileId, signal, readOnlyReason, conversations: new Map(), drafts: new Map(), listeners: new Set(), watch: createHistoryWatch(profileId), fresh: new Map(),
-    view: { chats: [], selectedId: null }, lists: Promise.resolve(), needsYou: 0, notice: '', blocked: false,
+    titles: new Map(), view: { chats: [], selectedId: null }, lists: Promise.resolve(), needsYou: 0, notice: '', blocked: false,
   };
 }
 
 export function changed(store: HistoryStore): void {
+  for (const [id, title] of store.titles) {
+    if (!store.view.chats.some(chat => chat.id === id && chat.title === 'New chat')) title.revoke();
+  }
   for (const listener of store.listeners) listener();
 }
 
@@ -65,6 +70,11 @@ export async function write(store: HistoryStore, operation: AssistantHistoryOper
   if (result.state === 'refused') {
     if (result.code === 'ASSISTANT_CONVERSATION_STALE') await reload(store);
     throw Error(ASSISTANT_FAILURES[result.code], { cause: result.code });
+  }
+  if (operation.operation === 'select' || operation.operation === 'local') {
+    if (result.state === 'saved' && result.conversationId === operation.conversationId && result.revision === operation.expectedRevision + 1) {
+      store.titles.get(operation.conversationId)?.advance();
+    }
   }
   return result;
 }

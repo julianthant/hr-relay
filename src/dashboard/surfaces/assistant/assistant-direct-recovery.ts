@@ -34,8 +34,10 @@ export function recoverDirect(ctx: ControllerContext, lost?: Outstanding): void 
   const stored = history?.observedOutcome?.(recovery.messageId);
   if (!stored && !history?.sending?.(recovery.messageId)) return;
   recovery.onReceived?.();
-  if (stored) displayDirect(ctx, recovery, stored);
-  else if (ctx.state.turn.state === 'waiting') publishSettled(ctx, { type: 'uncertain', requestId: recovery.requestId });
+  if (stored) {
+    displayDirect(ctx, recovery, stored);
+    ctx.title?.read();
+  } else if (ctx.state.turn.state === 'waiting') publishSettled(ctx, { type: 'uncertain', requestId: recovery.requestId });
 }
 
 export const pending = (ctx: ControllerContext, request: Outstanding) =>
@@ -62,10 +64,12 @@ async function settleStored(ctx: ControllerContext, request: Outstanding): Promi
     if (!ownsDirectTurn(ctx, request)) return false;
     request.onReceived?.();
     displayDirect(ctx, request, stored);
+    ctx.title?.read();
     return !ctx.binding.deferred;
   }
   publishSettled(ctx, { type: 'settle', requestId, message: { ...stored, id: `assistant-${requestId}` } });
   request.onReceived?.();
+  ctx.title?.read();
   if (hasSession(stored)) await refreshSessions(ctx);
   return true;
 }

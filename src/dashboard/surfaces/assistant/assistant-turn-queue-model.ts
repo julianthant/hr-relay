@@ -1,5 +1,4 @@
-import type { AssistantM1ConversationWire, AssistantTurnOperation, AssistantWorksheetScope } from '../../../models/dashboard/assistant.js';
-import { ASSISTANT_FAILURES } from '../../../models/dashboard/assistant.js';
+import { ASSISTANT_FAILURES, type AssistantM1ConversationWire, type AssistantTurnOperation, type AssistantWorksheetScope } from '../../../models/dashboard/assistant.js';
 import { ASSISTANT_UNKNOWN_NOTICE } from './assistant-model.js';
 import { CatalogedError } from '../../../models/failures/cataloged-error.js';
 import type { AssistantOrigin } from './assistant-origin-model.js';
@@ -43,7 +42,6 @@ function settleReplies(tracking: QueueTracking, view: AssistantM1ConversationWir
     if (edit && 'editId' in edit) announceEdit(owner, edit.editId);
   }
 }
-
 function readbackSettled(operation: AssistantTurnOperation, readback: AssistantM1ConversationWire): boolean {
   const id = operation.operation === 'enqueue' ? operation.request.messageId : operation.messageId;
   const saved = readback.messages.find(row => row.id === id);
@@ -56,12 +54,10 @@ function readbackSettled(operation: AssistantTurnOperation, readback: AssistantM
     case 'remove': return saved === undefined && queued === undefined;
   }
 }
-
 async function readBackChange(operation: AssistantTurnOperation, reading: Promise<AssistantM1ConversationWire | undefined>): Promise<void> {
   const readback = await reading.catch(() => { throw new AssistantTurnDeliveryUnknown(); });
   if (readback === undefined || !readbackSettled(operation, readback)) throw new AssistantTurnDeliveryUnknown();
 }
-
 export type CheckedQueue = { revision?: number | undefined };
 type SendContext = Readonly<{ revision: number | undefined; spreadsheets: readonly string[]; worksheet?: AssistantWorksheetScope | undefined;
   attachmentsLeftOut?: true | undefined; checked?: CheckedQueue; atPress?: Unresolved | undefined; isCurrent?: () => boolean; onReceived?: () => void }>;
@@ -92,7 +88,6 @@ function finishEnqueue(tracking: QueueTracking, messageId: string, settled: bool
   if (tracking.unresolved.current?.operation.request.messageId === messageId) tracking.unresolved.current = undefined;
   if (!settled) forget(tracking, messageId);
 }
-
 function forget({ pending, origins }: QueueTracking, messageId: string): void {
   pending.delete(messageId);
   origins.delete(messageId);
@@ -101,7 +96,6 @@ function forget({ pending, origins }: QueueTracking, messageId: string): void {
 export function worksheetIdentity(worksheet?: AssistantWorksheetScope) {
   return worksheet === undefined ? undefined : [worksheet.kind, worksheet.libraryId, worksheet.sheetId, worksheet.rowIds];
 }
-
 function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: Change, served: ServedQueue) {
   return async (message: string, approvalMode: ApprovalMode, attachments: string[],
     { revision, spreadsheets, worksheet, attachmentsLeftOut, checked = {}, atPress, isCurrent, onReceived }: SendContext
@@ -116,6 +110,7 @@ function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: 
     if (isCurrent && !isCurrent()) throw new Error(ASSISTANT_FAILURES.ASSISTANT_UNAVAILABLE);
     const submitted = newEnqueue(ctx, request, { conversation: revision, queue: checked.revision });
     const entry = tracking.unresolved.current = { operation: submitted, key };
+    ctx.title?.submit(submitted.request.messageId, message, ctx.binding.session);
     tracking.pending.set(submitted.request.messageId, ctx.binding);
     tracking.origins.set(submitted.request.messageId, origin);
     return submit(tracking, entry, change, onReceived);
@@ -143,6 +138,19 @@ function settleReceived(tracking: QueueTracking, view: AssistantM1ConversationWi
   current.onReceived();
 }
 
+async function changeTurn(ctx: ControllerContext, operation: AssistantTurnOperation,
+  refreshQueue: (signal: AbortSignal, owner: Binding) => Promise<AssistantM1ConversationWire | undefined>): Promise<void> {
+  const { client } = ctx;
+  if (ctx.retired || client.assistantChangeTurn === undefined) throw new Error(ASSISTANT_FAILURES.ASSISTANT_UNAVAILABLE);
+  const owner = ctx.binding;
+  const { signal } = new AbortController();
+  let result;
+  try { result = await client.assistantChangeTurn(operation, signal); }
+  catch { return readBackChange(operation, refreshQueue(signal, owner)); }
+  await Promise.allSettled([refreshQueue(signal, owner)]);
+  if (result.state === 'refused') throw new CatalogedError(result.code, { disposition: 'refused', retryable: false, wireText: 'catalog' });
+}
+
 export function createTurnQueue(ctx: ControllerContext) {
   const { client, history } = ctx;
   const tracking: QueueTracking = { pending: new Map(), origins: new Map(), unresolved: { current: undefined } };
@@ -158,6 +166,7 @@ export function createTurnQueue(ctx: ControllerContext) {
     if (owner !== ctx.binding) {
       if (!owner.session || owner.session !== ctx.binding.session) return undefined;
       settleReceived(tracking, view);
+      ctx.title?.read(view);
       return { view, shown: false };
     }
     if (!history.observe(view)) return undefined;
@@ -167,6 +176,7 @@ export function createTurnQueue(ctx: ControllerContext) {
       restoreQueueView(ctx, view, tracking.origins);
       shown = view;
     }
+    ctx.title?.read(view);
     settleReplies(tracking, view, ctx.conversationId, owner);
     return { view, shown: true };
   }
@@ -175,16 +185,7 @@ export function createTurnQueue(ctx: ControllerContext) {
     const read = await readQueue(signal, ctx.binding);
     return read?.shown === false ? 'deferred' : read?.view;
   }
-  async function change(operation: AssistantTurnOperation): Promise<void> {
-    if (ctx.retired || client.assistantChangeTurn === undefined) throw new Error(ASSISTANT_FAILURES.ASSISTANT_UNAVAILABLE);
-    const owner = ctx.binding;
-    const { signal } = new AbortController();
-    let result;
-    try { result = await client.assistantChangeTurn(operation, signal); }
-    catch { return readBackChange(operation, refreshQueue(signal, owner)); }
-    await Promise.allSettled([refreshQueue(signal, owner)]);
-    if (result.state === 'refused') throw new CatalogedError(result.code, { disposition: 'refused', retryable: false, wireText: 'catalog' });
-  }
+  const change: Change = operation => changeTurn(ctx, operation, refreshQueue);
   return {
     refreshQueue,
     followQueue,

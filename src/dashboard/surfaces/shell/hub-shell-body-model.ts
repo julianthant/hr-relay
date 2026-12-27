@@ -82,7 +82,9 @@ export function useHistoryList([listed, keepListed]: readonly [boolean, (listed:
 export function useShellChats(chatsPort: HubChatsPort | undefined, history: AssistantHistory | undefined) {
   const localChats = useMemo(() => history?.chats ?? createLocalHubChatsPort(), [history]);
   const model = useHubChats(chatsPort ?? localChats);
-  const assistant = useHubAssistant((id, title) => { if (model.chats.some(chat => chat.id === id)) void model.nameAutomatically(id, title); }, history);
+  const assistant = useHubAssistant((id, title, revision) => {
+    if (revision !== undefined && model.currentId === id) void model.nameAutomatically(id, title, revision);
+  }, history);
   return [model, assistant] as const;
 }
 
@@ -94,6 +96,7 @@ export function useChatEditing(model: ChatModel) {
   const edit: EditChat = (kind, id) => {
     const chat = model.chats.find(chat => chat.id === id);
     if (!chat) throw new Error("HUB_CHAT_UNAVAILABLE");
+    if (kind === "rename") model.manualTitle(id);
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setTitle(chat.title);
     setEditing([kind, id]);
@@ -146,15 +149,17 @@ function useComposerFocus(onOpenTarget: HubShellProps["onOpenTarget"], [panel, c
   return onNavigation;
 }
 
-type AssistantReads = Readonly<{ readModels: boolean; panelOpen: boolean }>;
+type AssistantReads = Readonly<{ readModels: boolean; panelOpen: boolean; onAutomaticTitle: ((title: string, revision: number) => void) | undefined }>;
 
-export function useShellAssistant(shell: HubShellProps, history: ShellHistory, { readModels, panelOpen }: AssistantReads,
+export function useShellAssistant(shell: HubShellProps, history: ShellHistory, { readModels, panelOpen, onAutomaticTitle }: AssistantReads,
   focus: readonly [PanelRef, string | undefined, boolean, () => void]) {
   const { toast } = useToasts();
   const onNavigation = useComposerFocus(shell.onOpenTarget, focus);
-  const [, conversationId] = focus;
+  const [, conversationId, list] = focus;
+  const fresh = !list && !shell.chatsPort && conversationId && history.store?.title(conversationId);
   return useAssistantController(useDashboardClient(), shell.authority, {
     subjectRef: shell.subjectRef, view: shell.view, runLabel: shell.runLabel, shellMounted: false, chatId: conversationId, commands: shell.commands,
     history: history.store, preferenceChanged: history.preferenceChanged, readModels, panelOpen, toast, onNavigation,
+    onAutomaticTitle: fresh ? onAutomaticTitle : undefined,
   });
 }

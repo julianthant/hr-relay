@@ -74,11 +74,6 @@ function panelView(served: Served, loading: boolean, context: Parameters<typeof 
   return { historyFailed, shown: notice?.reply ? shown.slice(0, -1) : shown, notice };
 }
 
-function automaticTitle(title: string | undefined, messages: Messages): string | undefined {
-  if (title !== 'New chat' || !messages.some(message => message.role === 'assistant')) return undefined;
-  return messages.find(message => message.role === 'operator')?.text.slice(0, 55);
-}
-
 const sampleNote = ({ readOnlyReason, accountAvailable, accountNotice }: Served, loading: boolean) =>
   !loading && readOnlyReason === READ_ONLY_REASONS.sample && !accountAvailable && <span className="sr-only">{accountNotice}</span>;
 
@@ -108,7 +103,7 @@ const headerAction = (label: string, glyph: ReactNode, onClick: (() => void) | u
 type AssistantPanelHistory = { loading?: boolean; notice?: string; onRetry?: () => void; modelPreference?: AssistantModelPreferenceView['preference'] };
 type AssistantPanelControls = {
   title?: string; onClose?: () => void; onChats?: () => void; onNewChat?: () => void; onRename?: () => void;
-  onOpenSettings?: OpenSettings; onOpenTarget?: OpenTarget; onAutomaticTitle?: (title: string) => void;
+  onOpenSettings?: OpenSettings; onOpenTarget?: OpenTarget;
   onReturnToRun?: () => void; shown?: boolean;
 };
 const NO_HISTORY: AssistantPanelHistory = {};
@@ -116,7 +111,7 @@ const NO_CONTROLS: AssistantPanelControls = {};
 
 export function AssistantPanel({ served, conversationPort, draft, onAttachFile, onRegisterSpreadsheet, onSendMessage, initialText,
   history: { loading: historyLoading, notice: historyNotice, onRetry, modelPreference } = NO_HISTORY,
-  controls: { title, onClose, onChats, onNewChat, onRename, onOpenSettings, onOpenTarget, onAutomaticTitle, onReturnToRun, shown } = NO_CONTROLS }: AssistantPorts & {
+  controls: { title, onClose, onChats, onNewChat, onRename, onOpenSettings, onOpenTarget, onReturnToRun, shown } = NO_CONTROLS }: AssistantPorts & {
   served: Served; conversationPort: AssistantConversationPort; draft?: ComposerDraftPort; onSendMessage?: () => void; initialText?: string;
   history?: AssistantPanelHistory; controls?: AssistantPanelControls;
 }) {
@@ -129,8 +124,6 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const { messages, turn, turnQueue } = state;
   const queued = turnQueue?.items ?? NO_ITEMS;
   const panel = useRef<HTMLElement>(null);
-  const newTitle = shown === false || loading ? undefined : automaticTitle(title, messages);
-  useEffect(() => { if (newTitle !== undefined) onAutomaticTitle?.(newTitle); }, [newTitle, onAutomaticTitle]);
   const waiting = replyWaits(state), phase = activityOf(state);
   const sessions = useMemo(() => new Map(state.sessions?.map(view => [view.runId, view])), [state.sessions]);
   useEffect(() => report(conversationPort, phase), [report, conversationPort, phase]);

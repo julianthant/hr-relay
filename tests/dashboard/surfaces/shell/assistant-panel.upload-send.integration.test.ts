@@ -113,22 +113,22 @@ it('retains sent files once across chat switches without undoing a rename during
   expect(panel.queued).toHaveBeenCalledTimes(1);
 });
 it('defers a restored transcript title until shown and respects an explicit New chat rename', async () => {
-  const titles: string[] = [];
-  const chat = createHubAssistantSession('chat', adapter, { onTitle: title => titles.push(title) });
+  const titles: string[] = [], chat = createHubAssistantSession('chat', adapter, { onTitle: title => titles.push(title) });
+  const reply = Promise.withResolvers<ScriptedReply>(), direct = resultClient({ assistantRespond: () => reply.promise });
+  let served!: ReturnType<typeof useAssistantController>;
   function Harness({ shown }: { shown: boolean }) {
-    const served = useAssistantController(client, 'profile', { shellMounted: false });
-    return createElement(AssistantPanel, {
-      conversationPort: chat.conversationPort,
-      controls: { shown, title: 'New chat', onAutomaticTitle: chat.autoTitle },
-      served: { ...served, state: { ...served.state, messages: [
-        { id: 'question', role: 'operator', text: 'Review files' },
-        { id: 'answer', role: 'assistant', text: 'Done' },
-      ] } },
-    });
+    served = useAssistantController(direct, 'profile', { shellMounted: false, panelOpen: shown, onAutomaticTitle: chat.autoTitle });
+    return createElement(AssistantPanel, { conversationPort: chat.conversationPort, controls: { shown, title: 'New chat' }, served });
   }
   root = createRoot(document.body.appendChild(document.createElement('div')));
   const show = (shown: boolean) => act(async () => root?.render(createElement(TooltipProvider, null, createElement(Harness, { shown }))));
+  await show(true);
+  await act(async () => {
+    served.onAction({ type: 'edit', value: 'Review files' });
+    served.onAction({ type: 'send' });
+  });
   await show(false);
+  await act(async () => reply.resolve({ state: 'answered', text: 'Done' }));
   expect(titles).toEqual([]);
   await show(true);
   expect(titles).toEqual(['Review files']);

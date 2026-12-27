@@ -91,6 +91,7 @@ export const LIST_READ = 'list';
 export function historyApi(store: HistoryStore) {
   const { conversations, listeners, profileId } = store;
   return {
+    title: (id: string) => store.titles.get(id),
     profileId, needsYou: () => store.needsYou, notice: () => store.notice, blocked: () => store.blocked,
     subscribe(this: void, listener: () => void) {
       listeners.add(listener);

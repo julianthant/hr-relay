@@ -7,7 +7,11 @@ import { createSessionDraft } from './composer-model.js';
 import { readAssistantAttachment, type AssistantConversation, type AssistantConversationPort, type AssistantFile, type AssistantPorts } from './assistant-panel-model.js';
 import type { AssistantHistory } from '../assistant/assistant-history-model.js';
 
-type HubAssistantSessionOptions = Readonly<{ onTitle?: (title: string) => void; initialTitle?: string; retainedDraft?: { read(): string; retain: (text: string, settled: boolean) => void } }>;
+type HubAssistantSessionOptions = Readonly<{
+  onTitle?: (title: string, revision?: number) => void;
+  initialTitle?: string;
+  retainedDraft?: { read(): string; retain: (text: string, settled: boolean) => void };
+}>;
 
 export function createHubAssistantSession(id: string, adapter: ReturnType<typeof useSpreadsheetWiringAdapter>['adapter'], { onTitle, initialTitle, retainedDraft }: HubAssistantSessionOptions = {}) {
   let conversation: AssistantConversation = { id, title: initialTitle ?? 'New chat', files: [] };
@@ -17,9 +21,11 @@ export function createHubAssistantSession(id: string, adapter: ReturnType<typeof
   const references = new Map<string, SpreadsheetFileReference>();
   return {
     draft: createSessionDraft(retainedDraft?.read() ?? '', retainedDraft?.retain),
-    autoTitle(title: string) {
+    autoTitle(title: string, revision?: number) {
       if (renamedTitle !== undefined || conversation.title !== 'New chat') return;
-      renamedTitle = title.trim(); conversation = { ...conversation, title: renamedTitle }; onTitle?.(conversation.title);
+      renamedTitle = title.trim();
+      conversation = { ...conversation, title: renamedTitle };
+      onTitle?.(conversation.title, revision);
     },
     rename(title: string) { renamedTitle = title.trim(); conversation = { ...conversation, title: renamedTitle }; },
     conversationPort: {
@@ -53,7 +59,7 @@ export function createHubAssistantSession(id: string, adapter: ReturnType<typeof
   };
 }
 
-export function useHubAssistant(onTitle: (id: string, title: string) => void, history?: AssistantHistory) {
+export function useHubAssistant(onTitle: (id: string, title: string, revision?: number) => void, history?: AssistantHistory) {
   const titleChanged = useRef(onTitle); titleChanged.current = onTitle;
   const client = useDashboardClient();
   const { adapter } = useSpreadsheetWiringAdapter(false, null);
@@ -61,7 +67,8 @@ export function useHubAssistant(onTitle: (id: string, title: string) => void, hi
   const session = (id: string, initialTitle?: string) => {
     let value = sessions.values.get(id);
     if (!value) {
-      value = createHubAssistantSession(id, sessions.adapter, { onTitle: title => titleChanged.current(id, title), initialTitle, retainedDraft: history?.draft(id) });
+      value = createHubAssistantSession(id, sessions.adapter, { initialTitle, retainedDraft: history?.draft(id),
+        onTitle: (title, revision) => titleChanged.current(id, title, revision) });
       sessions.values.set(id, value);
     }
     return value;

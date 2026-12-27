@@ -3,6 +3,7 @@ import type { AssistantChanges } from '../../../models/dashboard/subscription.js
 import { systemClock } from '../../../rules/time/clock.js';
 import type { HubChat, HubChatsPort } from '../shell/hub-shell-model.js';
 import { changed, refresh, reload, requireRevision, write, type HistoryStore } from './assistant-history-store.js';
+import { createChatTitle } from './assistant-chat-title.js';
 
 const DAY_MS = 86_400_000;
 
@@ -17,7 +18,8 @@ type ServedChanges = () => AssistantChanges | undefined;
 
 export async function createChat(store: HistoryStore, served?: ServedChanges): Promise<string> {
   const id = crypto.randomUUID();
-  await write(store, { operation: 'create', conversationId: id, title: 'New chat' });
+  const result = await write(store, { operation: 'create', conversationId: id, title: 'New chat' });
+  if (result.state === 'saved' && result.conversationId === id && result.revision === 1) store.titles.set(id, createChatTitle(id, store));
   const changes = served?.();
   await reload(store);
   store.fresh.set(id, { changes });
@@ -58,13 +60,16 @@ export function historyChats(store: HistoryStore, served?: ServedChanges): HubCh
       if (created === undefined) throw Error('HUB_CHAT_UNAVAILABLE');
       return chatOf(created, systemClock.nowMs());
     },
-    async rename(id, name) {
+    manualTitle: id => store.titles.get(id)?.revoke(),
+    async rename(id, name, revision) {
+      store.titles.get(id)?.revoke();
       const title = name.trim();
       if (!title || title.length > 200) throw Error('HUB_CHAT_TITLE_INVALID');
-      await write(store, { operation: 'rename', ...target(id), title });
+      await write(store, { operation: 'rename', conversationId: id, expectedRevision: revision ?? target(id).expectedRevision, title });
       await refresh(store, id);
     },
     async remove(id) {
+      store.titles.get(id)?.revoke();
       await write(store, { operation: 'clear', ...target(id) });
       await reload(store);
     },
