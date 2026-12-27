@@ -244,9 +244,10 @@ it("stops a pending run browse before it can start a day read while hidden", asy
   }
 });
 
-it.each(["changed", "rejected", "changed after success"])("keeps the original Analytics pair when a closed refresh is %s", async reason => {
+it.each(["changed", "rejected", "changed after success", "expired after success", "changed and expired after success"])("keeps the original Analytics pair when a closed refresh is %s", async reason => {
   const a = selection(), b = selection([{ status: "done", title: "Obsolete" }]), fresh = selection([]);
   b.snapshot.token = "ap1.fixture.obsolete";
+  if (reason === "changed and expired after success") fresh.snapshot.expiresAt = fresh.snapshot.generatedAt;
   const client = clientOf(a);
   const population = vi.mocked(client.activityPopulation).mockResolvedValueOnce(a).mockResolvedValueOnce(b).mockResolvedValue(fresh);
   const reads = vi.mocked(client.readActivityPopulation);
@@ -273,18 +274,27 @@ it.each(["changed", "rejected", "changed after success"])("keeps the original An
       changeRunData(client, a.report.to);
       assert.equal(signal?.aborted, true);
       await act(async () => held.resolve({ selection: b, browse: browseResult(b, browse) }));
-    } else if (reason === "changed after success") {
-      await act(async () => held.resolve({ selection: b, browse: browseResult(b, browse) }));
-      changeRunData(client, a.report.to);
-      assert.equal(signal?.aborted, false);
-    } else {
+    } else if (reason === "rejected") {
       await act(async () => held.reject(new Error("closed refresh failed")));
+    } else {
+      await act(async () => held.resolve({ selection: b, browse: browseResult(b, browse) }));
+      if (reason !== "changed after success") {
+        const key = `${a.report.from}:${a.report.to}`, owner = [client, undefined, client];
+        const entry = keptActivityRanges.get(client, owner, key);
+        assert.ok(entry);
+        assert.equal(entry.value.selection, b);
+        assert.equal(entry.value.readVersion, entry.value.revision.version);
+        keptActivityRanges.keep(client, owner, key, { ...entry, value: { ...entry.value, lifetimeMs: 0 } });
+      }
+      if (reason !== "expired after success") changeRunData(client, a.report.to);
+      assert.equal(signal?.aborted, false);
     }
     assert.equal(population.mock.calls.length, 2);
     assert.equal(reads.mock.calls.length, 2);
     visibility.mockReturnValue("hidden");
     frames.length = 0;
     await act(async () => root.render(createElement(Probe)));
+    assert.ok(frames.length > 0);
     for (const frame of frames) {
       assert.deepEqual(frame.data, original.data);
       assert.deepEqual(frame.browse, original.browse);
@@ -300,6 +310,8 @@ it.each(["changed", "rejected", "changed after success"])("keeps the original An
     await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
     assert.equal(population.mock.calls.length, 3);
     assert.deepEqual(reads.mock.calls.map(([value]) => value), [a, b, fresh]);
+    assert.equal(frames.at(-1)?.reading, false);
+    assert.equal(frames.at(-1)?.exportReady, true);
     await frames.at(-1)!.exportCsv();
     assert.deepEqual(vi.mocked(client.exportActivityPopulationCsv).mock.calls.map(([value]) => value), [fresh]);
   } finally {
