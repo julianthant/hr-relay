@@ -8,6 +8,19 @@ import { StorageMaintenanceCustodyUnavailableError } from "../../../../src/backe
 import { createPrivateDirectory, writePrivateStage } from "../../../../src/backend/storage/private-path.js";
 import type { WindowsProfileCopy } from "../../../support/helpers/windows-profile-template.js";
 
+function assertControlRefusal(begin: () => { release(): void }) {
+  let unexpected: ReturnType<typeof begin> | undefined;
+  try {
+    assert.throws(() => { unexpected = begin(); }, error => {
+      assert.ok(error instanceof StorageMaintenanceCustodyUnavailableError);
+      assert.equal(error.constructor, StorageMaintenanceCustodyUnavailableError);
+      assert.equal(error.code, "STORAGE_MAINTENANCE_CUSTODY_UNAVAILABLE");
+      assert.equal(error.operation, "schema-upgrade");
+      return true;
+    });
+  } finally { unexpected?.release(); }
+}
+
 export async function checkWindowsControlIntent(openProfile: (held: RuntimeLifetimeLock) => Promise<WindowsProfileCopy>,
   snapshot: (root: string) => Record<string, string>) {
   await using resources = new AsyncDisposableStack();
@@ -32,19 +45,18 @@ export async function checkWindowsControlIntent(openProfile: (held: RuntimeLifet
   const control = join(workspace, ".tracker", "control"), archives = join(control, "profile-control-upgrades");
   const intent = join(control, "profile-control-upgrade.json"), operationId = randomUUID();
   const stage = join(archives, `${operationId}.browser.stage`);
-  const pending = acquire();
+  const stray = acquire();
   try {
-    const operation = pending.machine.maintenanceOperation();
+    const operation = stray.machine.maintenanceOperation();
     operation.consume();
     createPrivateDirectory(archives, { recursive: true, mode: 0o700 });
-    writePrivateStage(stage, Buffer.from("pending browser roots"));
-    writePrivateStage(intent, Buffer.from(JSON.stringify({ operationId, phase: "publishing" })));
+    writePrivateStage(stage, Buffer.from("synthetic browser roots"));
+    writePrivateStage(intent, Buffer.from(JSON.stringify({ operationId })));
     const before = snapshot(workspace);
-    assert.throws(() => pending.machine.beginStoppedMachineControlUpgrade(operation), error =>
-      error instanceof StorageMaintenanceCustodyUnavailableError && error.code === "STORAGE_MAINTENANCE_CUSTODY_UNAVAILABLE" && error.operation === "schema-upgrade");
+    assertControlRefusal(() => stray.machine.beginStoppedMachineControlUpgrade(operation));
     assert.deepEqual(snapshot(workspace), before);
     assert.equal(existsSync(join(archives, `${operationId}.receipt.json`)), false);
-  } finally { pending.release(); }
+  } finally { stray.release(); }
   const next = lifetime.beginOfflineMaintenance(workspace);
   try {
     const release = lifetime.retainExclusiveAdmission(workspace, next);
