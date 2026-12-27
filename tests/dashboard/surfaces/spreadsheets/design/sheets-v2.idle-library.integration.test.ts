@@ -387,7 +387,12 @@ it('expires all four hidden first reads without dispatch and retries only the fa
   await advance(500);
   h.check(0, 0);
   vi.useRealTimers();
-  await h.relay.press(() => document.body, /^Retry$/u);
+  const retry = [...document.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Retry');
+  assert.ok(retry);
+  await act(async () => {
+    retry.click();
+    retry.click();
+  });
   await h.flush();
   h.check(0, 1);
   assert.equal(row(), sheet);
@@ -432,7 +437,10 @@ it.each(['search', 'sheets'])('keeps the raw 503 budget when %s hands off to the
   const search = first === 'search';
   h.busy.add('catalog');
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  h.show('hidden');
   await h.render({ search, sheets: !search });
+  h.check(0, 0);
+  await act(async () => h.show('visible'));
   await h.flush();
   await advance(249);
   h.check(Number(!search), 1, Number(!search));
@@ -512,7 +520,8 @@ it.each(['permission', 'epoch', 'draft', 'version'])('refuses a retained mapping
   h.show('hidden');
   await h.render(h.view);
   const id = h.saved.libraryId;
-  const stored = change === 'version' ? await h.relay.client.workbookSave(id, 1, { ...h.saved.workbook, name: 'New.xlsx' }) : h.saved;
+  h.check(1, 1);
+  const stored = change === 'version' ? await h.relay.client.workbookSave(id, 1, h.saved.workbook) : h.saved;
   h.delay(true);
   await clearEmployee();
   await h.flush();
@@ -527,4 +536,24 @@ it.each(['permission', 'epoch', 'draft', 'version'])('refuses a retained mapping
   h.check(2, 1);
   assert.equal(h.adapter().draft(id)?.phase, 'edited');
   if (change === 'draft') assert.equal(h.adapter().draft(id)?.document.name, 'Later.xlsx');
+}, 180_000);
+
+it('shares a pending raw Search request when the full Sheets screen joins and Search then closes', async () => {
+  const h = await library();
+  h.show('hidden');
+  await h.render({ search: true });
+  h.check(0, 0);
+  h.delay(true);
+  await act(async () => h.show('visible'));
+  await h.flush();
+  h.check(0, 1, 0);
+  await h.render({ search: true, sheets: true });
+  await h.flush();
+  h.check(1, 1);
+  await h.render({ sheets: true });
+  assert.equal(h.signals[0].aborted, false);
+  await act(async () => h.hold.resolve());
+  assert.equal(row(), sheet);
+  await h.verify();
+  h.check(1, 1);
 }, 180_000);
