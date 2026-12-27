@@ -14,7 +14,7 @@ import { DashboardClientProvider } from '../../../../src/dashboard/state/client-
 import { ChatGptAccountContext } from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
 import { assistantOpen } from '../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js';
 import { HubShell } from '../../../../src/dashboard/surfaces/shell/hub-shell.js';
-import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_MODEL_COMMAND, type AssistantHistoryOperation, type AssistantM1Request } from '../../../../src/models/dashboard/assistant.js';
+import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_MODEL_COMMAND, type AssistantHistoryOperation, type AssistantM1ConversationWire, type AssistantM1Request } from '../../../../src/models/dashboard/assistant.js';
 import { assistantAccountPort } from '../../../support/fixtures/dashboard/assistant-story-fixtures.js';
 import { FIXTURE_CHATGPT_OCR_AVAILABLE } from '../../../support/fixtures/dashboard/fixture-chatgpt-account.js';
 import { createRunJourneyWorld } from '../../../support/helpers/dashboard/run-journey-world.js';
@@ -309,7 +309,7 @@ function queuedChat(mode: string) {
   const server = assistantHistoryServer();
   const { repository, now } = server;
   const sent: string[] = [];
-  const release = Promise.withResolvers<void>(), captured = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>(), captured = Promise.withResolvers<AssistantM1ConversationWire>();
   let hold = false;
   const client = {
     ...server.client,
@@ -317,7 +317,7 @@ function queuedChat(mode: string) {
       const view = { ...await server.client.assistantConversation(id), turnQueue: repository.queueView(id, now()) };
       if (hold) {
         hold = false;
-        captured.resolve();
+        captured.resolve(view);
         await release.promise;
       }
       return view;
@@ -406,6 +406,55 @@ it.each(['reverse', 'edit', 'unreceived', 'rejected', 'ambiguous', 'refused'])('
     const veto = mode === 'refused' || mode === 'ambiguous';
     assert.deepEqual(server.writes.slice(1), veto ? [] : [{ operation: 'rename', conversationId: id, expectedRevision: mode === 'reverse' ? 5 : 3, title }]);
     assert.equal((await client.assistantConversation(id)).title, veto ? 'New chat' : title);
+    controller.retire();
+  } finally {
+    queue.release();
+    server.close();
+  }
+});
+
+it.each(['New chat', 'Manual title'])('rejects a captured answer after the list reports a manual save of %s', async manual => {
+  const queue = queuedChat('held');
+  const { server, client } = queue;
+  const session = {}, { signal } = new AbortController();
+  try {
+    const history = await createAssistantHistory(client, sessionStorage, server.profileId, signal);
+    const id = history.chats.selectedId?.();
+    assert.ok(id);
+    const controller = createAssistantController(client, { authority: 1, session }, historyFor(history, id));
+    const refresh = () => controller.refreshQueue(signal);
+    await refresh();
+    await controller.enqueue(prompt, 'ask', []);
+    queue.settle(id);
+    queue.holdNext();
+    const held = refresh();
+    const answerView = await queue.captured;
+    assert.equal(answerView.revision, 3);
+    const stale = await client.assistantHistory();
+    const saved = server.repository.apply({ operation: 'rename', conversationId: id, expectedRevision: 3, title: manual }, server.now());
+    assert.deepEqual(saved, { state: 'saved', conversationId: id, revision: 4 });
+    await history.poll();
+    assert.equal(history.revision(id), 1);
+    assert.equal(history.chats.read()[0].title, manual);
+    queue.release();
+    assert.equal(await held, undefined);
+    const writes: Promise<void>[] = [];
+    const reveal = () => controller.showTitle?.(session, (name, revision) => writes.push(history.chats.rename(id, name, revision)));
+    reveal()?.();
+    await Promise.all(writes);
+    assert.equal(server.writes.length, 1);
+    client.assistantHistory = async () => stale;
+    await history.poll();
+    assert.equal(history.chats.read()[0].title, manual);
+    assert.equal(history.observe(answerView), false);
+    assert.equal((await refresh())?.revision, 4);
+    reveal();
+    await Promise.all(writes);
+    assert.deepEqual(writes, []);
+    assert.equal(server.writes.length, 1);
+    const stored = await server.client.assistantConversation(id);
+    assert.equal(stored.revision, 4);
+    assert.equal(stored.title, manual);
     controller.retire();
   } finally {
     queue.release();
