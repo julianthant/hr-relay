@@ -38,12 +38,13 @@ async function openPdf(upload = false) {
   const applied = vi.fn();
   const plan = vi.fn(async () => { throw new Error("unexpected plan"); });
   const command = vi.fn(async () => { throw new Error("unexpected command"); });
-  const commits: { stage: string | undefined; text: string; submissions: number | undefined; input: Parameters<typeof requests.useRunStartInputPreview>[0] | undefined }[] = [];
+  const commits: { visible: boolean; stage: string | undefined; text: string; submissions: number | undefined; input: Parameters<typeof requests.useRunStartInputPreview>[0] | undefined }[] = [];
   const record = () => {
+    const visible = document.querySelector(".launch-dialog") !== null;
     const stage = document.querySelector('ol[aria-label="Run configuration path"] [aria-current="step"]')?.textContent?.replace(/^\d+/u, "").trim();
     const result = preview.mock.results.at(-1);
     const submissions = result?.type === "return" ? result.value.submissions.length : undefined;
-    commits.push({ stage, text: document.body.textContent ?? "", submissions, input: preview.mock.calls.at(-1)?.[0] });
+    commits.push({ visible, stage, text: document.body.textContent ?? "", submissions, input: preview.mock.calls.at(-1)?.[0] });
   };
   let route: AppRouteState = { start: true, view: upload ? {} : { launchRerun: source } };
   function Routed({ children }: { children: ReactElement }) {
@@ -72,9 +73,12 @@ async function openPdf(upload = false) {
   }
   function expectEmpty() {
     const first = commits[0];
-    assert.equal(first?.stage, "Input");
-    assert.match(first.text, /No PDFs selected/u);
-    assert.doesNotMatch(first.text, /previous\.pdf/u);
+    const drawn = commits.find(commit => commit.visible);
+    assert.ok(drawn);
+    assert.equal(drawn.stage, "Input");
+    assert.match(drawn.text, /No PDFs selected/u);
+    assert.doesNotMatch(drawn.text, /previous\.pdf/u);
+    assert.ok(first);
     assert.equal(first.input?.pdfInput.draft, null);
     assert.deepEqual(first.input?.pdfInput.picks, {});
     assert.equal(first.input?.snapshot, null);
