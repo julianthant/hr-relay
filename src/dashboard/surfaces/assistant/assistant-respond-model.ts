@@ -7,17 +7,15 @@ import { assistantSetupCommand, assistantReducer, type AssistantAction, type Ass
 import { replyText } from './assistant-reply-parts-model.js';
 import { ASSISTANT_UNSAVED_REPLY } from './assistant-transcript-model.js';
 import {
-  abortTurn, announceEdit, ownsDirectTurn, publish, publishSettled, refreshSessions, restoreDirectTurn, retainEdit,
-  type AssistantControllerHistory, type Binding, type ControllerContext, type Outstanding,
+  abortTurn, publish, publishSettled, refreshSessions, retainEdit,
+  type AssistantControllerHistory, type ControllerContext, type Outstanding,
 } from './assistant-controller-state.js';
+import { displayDirect, hasSession, live, notifyEdit, ownsDirectTurn, pending, readBack, recoverDirect } from './assistant-direct-recovery.js';
 import { savePreference } from './assistant-controller-commands.js';
 
 type AssistantM1Result = Extract<AssistantM1RespondEnvelope, { kind: 'result' }>['result'];
 type SentTurn = Exclude<AssistantTurn, { state: 'idle' }>;
 
-const pending = (ctx: ControllerContext, request: Outstanding) =>
-  !ctx.retired && ctx.outstanding === request && !request.abort.signal.aborted;
-const live = (ctx: ControllerContext, request: Outstanding) => pending(ctx, request) && ctx.binding === request.binding;
 const replyLine = (requestId: number, text: string) => ({ id: `assistant-${requestId}`, role: 'assistant' as const, text });
 
 function presentResult(result: AssistantM1Result, requestId: number): AssistantMessage {
@@ -28,41 +26,6 @@ function presentResult(result: AssistantM1Result, requestId: number): AssistantM
 
 const preferenceText = ({ preference }: AssistantModelPreferenceView) =>
   `Assistant model: ${assistantModelLabel(preference.slug)} (${ASSISTANT_EFFORT_LABELS[preference.effort]}).`;
-const hasSession = (message: AssistantMessage) => message.parts?.some(part => part.kind === 'session') === true;
-
-function notifyEdit(binding: Binding, message: AssistantMessage): void {
-  const edit = message.parts?.find(part => part.kind === "text" && part.editId !== undefined);
-  if (edit?.kind === "text") announceEdit(binding, edit.editId);
-}
-
-async function settleStored(ctx: ControllerContext, request: Outstanding, refreshed = false): Promise<boolean> {
-  const { requestId, messageId, binding } = request;
-  if (!live(ctx, request) && !ownsDirectTurn(ctx, request)) return false;
-  const owner = ctx.binding;
-  if (!live(ctx, request) && owner.deferred) {
-    owner.deferred.add(() => { void readBack(ctx, request, { type: 'uncertain', requestId }); });
-    return false;
-  }
-  const stored = await ctx.history?.outcome(messageId);
-  if (stored === undefined) return false;
-  if (owner !== ctx.binding) return !refreshed && ownsDirectTurn(ctx, request) && settleStored(ctx, request, true);
-  if (!live(ctx, request)) return restoreDirectTurn(ctx, request, stored);
-  publishSettled(ctx, { type: 'settle', requestId, message: { ...stored, id: `assistant-${requestId}` } });
-  request.onReceived?.();
-  notifyEdit(binding, stored);
-  if (hasSession(stored)) await refreshSessions(ctx);
-  return true;
-}
-
-async function readBack(ctx: ControllerContext, request: Outstanding, fallback: AssistantAction): Promise<void> {
-  const showFallback = () => {
-    if (!pending(ctx, request)) return;
-    if (ctx.binding !== request.binding) return publishSettled(ctx, { type: 'uncertain', requestId: request.requestId });
-    if (fallback.type === 'fail') ctx.failed = { messageId: request.messageId, onReceived: request.onReceived };
-    publishSettled(ctx, fallback);
-  };
-  await settleStored(ctx, request).then(settled => { if (!settled) showFallback(); }, showFallback);
-}
 
 async function storeLocal(history: AssistantControllerHistory | undefined, message: string): Promise<void> {
   await history?.local(message);
@@ -122,6 +85,16 @@ function turnContext({ staged, screen, subjectRef, worksheet, attachmentsLeftOut
 const refusedBeforeAcceptance = (envelope: AssistantM1RespondEnvelope) =>
   envelope.receipt === undefined && envelope.kind === 'result' && envelope.result.state === 'no-reply' && envelope.result.turn === null;
 
+function lateResult(ctx: ControllerContext, request: Outstanding, envelope: AssistantM1RespondEnvelope, accepted: boolean) {
+  const { requestId } = request;
+  if (envelope.kind === 'result' && (accepted || refusedBeforeAcceptance(envelope))) {
+    displayDirect(ctx, request, presentResult(envelope.result, requestId), !accepted);
+    if (pending(ctx, request) && ctx.binding.deferred) publishSettled(ctx, { type: 'uncertain', requestId });
+    return;
+  }
+  return readBack(ctx, request, { type: 'uncertain', requestId });
+}
+
 async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: SentTurn): Promise<void> {
   const { prompt: message, approvalMode = 'ask' } = turn;
   const { client, history, conversationId } = ctx;
@@ -131,14 +104,12 @@ async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: Sent
   }, request.abort.signal);
   const { receipt } = envelope;
   if (!live(ctx, request) && !ownsDirectTurn(ctx, request)) return;
-  if (receipt?.conversationId === conversationId && receipt.messageId === messageId) {
+  const accepted = receipt?.conversationId === conversationId && receipt.messageId === messageId;
+  if (accepted) {
     history?.receipt(receipt, live(ctx, request));
     request.onReceived?.();
   }
-  if (!live(ctx, request)) {
-    if (pending(ctx, request) && refusedBeforeAcceptance(envelope)) return publish(ctx, { ...ctx.state, turn: { state: 'idle' } });
-    return readBack(ctx, request, { type: 'uncertain', requestId });
-  }
+  if (!live(ctx, request)) return lateResult(ctx, request, envelope, accepted);
   if (envelope.kind === 'delivery') return readBack(ctx, request, { type: 'settle', requestId, message: replyLine(requestId, ASSISTANT_UNSAVED_REPLY) });
   const { result } = envelope;
   const reply = presentResult(result, requestId);
@@ -156,6 +127,7 @@ async function respond(ctx: ControllerContext, turn: SentTurn, action: Assistant
   const request = { requestId, messageId, onReceived, abort: new AbortController(), binding: ctx.binding };
   ctx.outstanding = request;
   const setup = assistantSetupCommand(prompt);
+  if (setup === undefined) ctx.recovery = request;
   try {
     if (setup === 'model') await runModelCommand(ctx, request, prompt);
     else await sendTurn(ctx, request, turn);
@@ -163,6 +135,8 @@ async function respond(ctx: ControllerContext, turn: SentTurn, action: Assistant
     if (pending(ctx, request) || setup === undefined && ownsDirectTurn(ctx, request)) await readBack(ctx, request, { type: setup === undefined ? "fail" : "uncertain", requestId });
   } finally {
     if (ctx.outstanding === request) ctx.outstanding = undefined;
+    if (ctx.recovery === request && ctx.state.turn.state !== 'unknown') ctx.recovery = undefined;
+    recoverDirect(ctx);
   }
 }
 
@@ -184,10 +158,14 @@ export function controllerAction(ctx: ControllerContext, action: AssistantAction
     editDraft(ctx, action);
     return;
   }
-  if (type === 'new-chat') ctx.conversationId = crypto.randomUUID();
+  if (type === 'new-chat') {
+    ctx.recovery = undefined;
+    ctx.conversationId = crypto.randomUUID();
+  }
   if (type === 'new-chat' || type === 'cancel') {
     ctx.failed = undefined;
     abortTurn(ctx);
+    recoverDirect(ctx);
   }
   const previous = ctx.state;
   publish(ctx, assistantReducer(previous, action.type === 'send'

@@ -29,6 +29,7 @@ export interface AssistantControllerHistory {
   available?(): boolean;
   local(text: string): Promise<void>;
   refresh(): Promise<void>;
+  observedOutcome?(messageId: string): AssistantMessage | undefined;
   outcome(messageId: string): Promise<AssistantMessage | undefined>;
   observe?(view: AssistantM1ConversationWire): boolean;
   unsaved(): void;
@@ -38,6 +39,7 @@ export function historyFor(history: AssistantHistory, chatId: string): Assistant
   return {
     conversationId: chatId, available: () => history.has(chatId), read: () => history.read(chatId), retain: state => history.retain(chatId, state),
     revision: () => history.revision(chatId), receipt: history.receipt, local: text => history.local(chatId, text),
+    observedOutcome: messageId => history.observedOutcome(chatId, messageId),
     outcome: messageId => history.outcome(chatId, messageId), refresh: () => history.refresh(chatId),
     observe: view => history.has(chatId) && history.observe(view), unsaved: history.unsaved,
   };
@@ -49,7 +51,7 @@ export interface ControllerContext {
   readonly client: AssistantQueries; readonly history?: AssistantControllerHistory; readonly listeners: Set<() => void>;
   state: AssistantState; binding: Binding; commands: Binding['commands']; screen?: AssistantScreen; subjectRef?: string; origin: AssistantOrigin;
   failed?: Pick<Outstanding, 'messageId' | 'onReceived'>;
-  outstanding?: Outstanding; retired: boolean; conversationId: string;
+  recovery?: Outstanding; outstanding?: Outstanding; retired: boolean; conversationId: string;
 }
 
 const emptyState = (): AssistantState => ({ draft: '', messages: [], sequence: 0, turn: { state: 'idle' } });
@@ -117,6 +119,7 @@ export function retire(ctx: ControllerContext): void {
   if (ctx.retired) return;
   abortTurn(ctx);
   ctx.failed = undefined;
+  ctx.recovery = undefined;
   ctx.retired = true;
   ctx.listeners.clear();
 }
@@ -139,10 +142,10 @@ function applyProgress(ctx: ControllerContext, view: AssistantM1ConversationWire
   publish(ctx, { ...ctx.state, messages: progressMessages(messages, messages, chain, origin), sessions });
 }
 
-export async function refreshProgress(ctx: ControllerContext, signal: AbortSignal, current: () => boolean): Promise<boolean> {
+export async function refreshProgress(ctx: ControllerContext, signal: AbortSignal, current: (view: AssistantM1ConversationWire) => boolean): Promise<boolean> {
   if (ctx.client.assistantConversation === undefined) return false;
   const view = await ctx.client.assistantConversation(ctx.conversationId, signal);
-  if (!signal.aborted && current()) applyProgress(ctx, view);
+  if (!signal.aborted && view.id === ctx.conversationId && current(view)) applyProgress(ctx, view);
   return true;
 }
 
@@ -169,24 +172,9 @@ export function bindController(ctx: ControllerContext, next: Binding): void {
   const waitingForFiles = turn.state === 'waiting' && ctx.outstanding?.onReceived !== undefined
     && (turn.staged !== undefined || ctx.state.messages.at(-1)?.attachments !== undefined);
   ctx.binding = next;
+  if (!sameSession) ctx.recovery = undefined;
   if (sameSession && (turn.state === 'failed' || waitingForFiles)) return;
   ctx.failed = undefined;
   abortTurn(ctx);
   publish(ctx, assistantReducer(ctx.state, { type: 'cancel' }));
-}
-
-export function ownsDirectTurn(ctx: ControllerContext, request: Outstanding): boolean {
-  const { history, binding, state: { turn } } = ctx;
-  return !ctx.retired && history !== undefined && history.conversationId === ctx.conversationId && history.available?.() !== false
-    && request.binding.session !== undefined && request.binding.session === binding.session
-    && (turn.state === 'waiting' || turn.state === 'unknown') && turn.requestId === request.requestId && turn.messageId === request.messageId;
-}
-
-export function restoreDirectTurn(ctx: ControllerContext, request: Outstanding, stored: AssistantMessage): boolean {
-  const owner = ctx.binding, restored = ctx.history?.read();
-  if (owner.deferred || !ownsDirectTurn(ctx, request) || !restored?.messages.some(row => row.id === stored.id)) return false;
-  request.onReceived?.();
-  if (ctx.binding !== owner || !ownsDirectTurn(ctx, request)) return false;
-  publish(ctx, { ...restored, draft: ctx.state.draft, sequence: Math.max(ctx.state.sequence, restored.sequence) });
-  return true;
 }
