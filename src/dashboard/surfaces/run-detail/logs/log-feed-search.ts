@@ -10,7 +10,7 @@ export type SearchLogNotes = (query: string, signal: AbortSignal) => Promise<Run
 
 type Match = Range | HTMLElement;
 type Found = Readonly<{ matches: readonly Match[]; stepIds: ReadonlySet<string> }>;
-type ServedSearch = Readonly<{ query: string; result?: RunLogSearchResponse }>;
+type ServedSearch = Readonly<{ query: string; noteIds: string; searchNotes: SearchLogNotes; result?: RunLogSearchResponse }>;
 type SearchScroll = Readonly<{
   scroller: RefObject<HTMLDivElement | null>;
   viewport: HTMLDivElement | null;
@@ -61,6 +61,7 @@ function useServedSearch(needle: string, steps: readonly LogStep[], searchNotes:
   const noteIds = useMemo(() => searched ? indexedNotes(steps) : "", [searched, steps]);
   useLayoutEffect(() => {
     if (!needle || needle.length > MAX_SEARCH_LENGTH || searchNotes === undefined) return;
+    if (servedSearch?.query === needle && servedSearch.noteIds === noteIds && servedSearch.searchNotes === searchNotes) return;
     const pause = createPause(SEARCH_PAUSE_MS);
     let controller: AbortController | undefined;
     const stop = () => {
@@ -76,7 +77,8 @@ function useServedSearch(needle: string, steps: readonly LogStep[], searchNotes:
         if (signal.aborted) return;
         if (document.visibilityState === "hidden") return stop();
         document.removeEventListener("visibilitychange", sync);
-        setServedSearch({ query: needle, result });
+        controller = undefined;
+        setServedSearch({ query: needle, noteIds, searchNotes, result });
       };
       void searchNotes(needle, signal).then(settle, () => settle());
     };
@@ -90,7 +92,7 @@ function useServedSearch(needle: string, steps: readonly LogStep[], searchNotes:
       document.removeEventListener("visibilitychange", sync);
       stop();
     };
-  }, [needle, searchNotes, noteIds]);
+  }, [needle, searchNotes, noteIds, servedSearch]);
   return [servedSearch?.query === needle ? servedSearch : undefined, () => setServedSearch(undefined)] as const;
 }
 

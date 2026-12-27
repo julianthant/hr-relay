@@ -358,7 +358,9 @@ under its icon, in the middle of the panel below the header. The covered `LogFee
 position and every typed or chosen value. A run whose last two reads failed shows the message at once when it is opened again,
 also from another day, until a read works. Search and log exports are off while it is covered. An unconfirmed answer keeps its row.
 Covering Logs or hiding the window cancels queued and in-flight note searches. When Logs is visible
-again, it searches once for the current text if a search was interrupted or the notes changed.
+again, it searches once for the current text if a search was interrupted or the text or indexed notes changed.
+Otherwise it keeps the matches and current position or the search failure without another read.
+Clearing the text cancels the search and discards its result even while Logs is covered or hidden.
 When no read has succeeded, the first failure shows the same words in the same place.
 
 `LogFeed` displays steps and chronological `fields`, `click`, `note`, and `decision` entries.
