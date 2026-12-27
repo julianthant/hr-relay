@@ -5,6 +5,7 @@ import type { EditableWorkbook } from '../../rules/spreadsheets/workbook-io.js';
 import { useDashboardClient, useDashboardCommandBinding } from './client-context-model.js';
 import { loadCatalog, readCatalog, refreshCatalog } from './spreadsheet-catalog.js';
 import { addLibrary, changeLibrary, saveType, settleLibrary } from './spreadsheet-changes.js';
+import { watchLibrary } from './spreadsheet-demand.js';
 import { closeFile, discardFiles, listFiles, markFileRegistered, openFile, openPanel, readFileVersion, releasePanel } from './spreadsheet-files.js';
 import { createSpreadsheetLibrary, draftKey, resetLibraryReads, showDraft, stepDraft, type OriginStatus, type SpreadsheetLibrary, type WorkbookLibraryQueries } from './spreadsheet-library.js';
 import { copyMapping, reconcileSave, saveFile } from './spreadsheet-save.js';
@@ -29,8 +30,10 @@ function libraryReads(library: SpreadsheetLibrary) {
     setReadAuthority: (authority: object) => resetLibraryReads(library, authority),
     refreshCatalog: () => refreshCatalog(library),
     loadCatalog: () => loadCatalog(library),
-    loadCatalogOnly: () => readCatalog(library),
-    list: () => listFiles(library),
+    watchCatalogOnly: () => watchLibrary(library, 'raw', () => void readCatalog(library)),
+    watchCatalog: () => watchLibrary(library, 'full', () => void loadCatalog(library, true)),
+    watchList: () => watchLibrary(library, 'list', () => void listFiles(library, 'passive')),
+    list: () => listFiles(library, 'command'),
     readVersion: (libraryId: string, version: number) => readFileVersion(library, libraryId, version),
   };
 }
@@ -91,8 +94,8 @@ export function useSpreadsheetWiringAdapter(enabled: boolean, selectedId: string
   const authority = useDashboardCommandBinding()?.authority.epoch;
   const adapter = useWorkbookSession(client, authority);
   const snapshot = useSyncExternalStore(adapter.subscribe, adapter.snapshot, adapter.snapshot);
-  useEffect(() => { if (enabled && loadList) void adapter.list(); }, [adapter, enabled, loadList, authority]);
-  useEffect(() => { if (enabled && showCatalog) void adapter.loadCatalog(); }, [adapter, enabled, showCatalog, authority]);
+  useEffect(() => enabled && loadList ? adapter.watchList() : undefined, [adapter, enabled, loadList, authority]);
+  useEffect(() => enabled && showCatalog ? adapter.watchCatalog() : undefined, [adapter, enabled, showCatalog, authority]);
   const panel = useRef<object>(undefined);
   useEffect(() => {
     if (!enabled) return;

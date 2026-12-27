@@ -21,6 +21,8 @@ export type CatalogRead = { state: 'ready'; catalog: readonly WorkbookLibraryEnt
 export type CatalogRefresh = CatalogRead & { readonly types: readonly WorkbookType[] | undefined };
 export type OriginStatus = 'Attached' | 'Generated' | 'Updated';
 
+type LibraryDemand = 'list' | 'raw' | 'full';
+
 export interface SpreadsheetLibrary {
   readonly client: WorkbookLibraryQueries;
   readonly listeners: Set<() => void>;
@@ -30,6 +32,8 @@ export interface SpreadsheetLibrary {
   readonly libraryIntents: Map<string, WorkbookLibraryAction>;
   readonly typeIntents: Map<string, WorkbookType>;
   snapshot: LibrarySnapshot;
+  readonly consumers: Map<AbortController, LibraryDemand>;
+  readonly passive: Partial<Record<LibraryDemand, Set<AbortController>>>;
   readAuthority: object;
   readReady: boolean;
   listing: number;
@@ -47,7 +51,7 @@ const UNREAD: LibrarySnapshot = { files: [], loading: true, refreshing: false, o
 
 export function createSpreadsheetLibrary(client: WorkbookLibraryQueries): SpreadsheetLibrary {
   return { client, listeners: new Set(), drafts: new Map(), aliases: new Map(), origins: new Map(), libraryIntents: new Map(), typeIntents: new Map(),
-    snapshot: UNREAD, readAuthority: client, readReady: true, listing: 0, listed: false, catalogRequest: 0 };
+    consumers: new Map(), passive: {}, snapshot: UNREAD, readAuthority: client, readReady: true, listing: 0, listed: false, catalogRequest: 0 };
 }
 
 function operatorReason(error: unknown): string | undefined {
@@ -141,6 +145,13 @@ export function resetLibraryReads(library: SpreadsheetLibrary, authority: object
   library.catalogRequest++;
   library.pendingCatalog = undefined;
   library.catalogRead = undefined;
+  for (const owner of library.consumers.keys()) owner.abort();
+  library.consumers.clear();
+  for (const kind of ['list', 'raw', 'full'] as const) {
+    const group = library.passive[kind];
+    library.passive[kind] = undefined;
+    if (group) for (const controller of group) controller.abort();
+  }
 
   for (const [key, draft] of library.drafts) if (draft.phase === 'saved') library.drafts.delete(key);
   library.snapshot = { ...UNREAD, pendingLibraries: [...library.libraryIntents.keys()], pendingTypes: [...library.typeIntents.values()] };

@@ -1,15 +1,17 @@
 import { ERROR_CATALOG } from '../../models/failures/error-catalog.js';
 import type { SavedWorkbook } from '../../models/dashboard/workbooks.js';
 import { spreadsheetSaveMatches } from '../surfaces/spreadsheets/spreadsheet-editor-model.js';
+import { beginRead, discardReads, libraryRead } from './spreadsheet-demand.js';
 import { isDraftRefusal } from './spreadsheet-draft.js';
 import { draftKey, draftRow, libraryRow, moveDraft, publishLibrary, showDraft, summaryRow, withOrigin, type OriginStatus, type SpreadsheetLibrary } from './spreadsheet-library.js';
 
-async function requestList(library: SpreadsheetLibrary): Promise<void> {
+async function requestList(library: SpreadsheetLibrary, passive: boolean): Promise<void> {
+  const group = beginRead(library, 'list', passive);
   const { client, drafts } = library, request = ++library.listing;
   library.readReady = false;
   publishLibrary(library, { loading: !library.listed, refreshing: true, error: '' });
   try {
-    const records = await client.workbookList();
+    const records = await libraryRead(group, signal => client.workbookList(signal));
     if (request !== library.listing) return;
     const files = records.map(record => {
       const key = draftKey(library, record.libraryId), draft = drafts.get(key);
@@ -21,12 +23,14 @@ async function requestList(library: SpreadsheetLibrary): Promise<void> {
     publishLibrary(library, { files, loading: false, refreshing: false });
   } catch {
     if (request === library.listing) publishLibrary(library, { loading: false, refreshing: false, error: ERROR_CATALOG.DASHBOARD_READ_FAILED.text });
+  } finally {
+    if (request === library.listing) library.passive.list = undefined;
   }
 }
 
-export function listFiles(library: SpreadsheetLibrary): Promise<void> {
-  if (library.pendingList !== undefined) return library.pendingList;
-  const listing: Promise<void> = requestList(library).finally(() => { if (library.pendingList === listing) library.pendingList = undefined; });
+export function listFiles(library: SpreadsheetLibrary, mode: 'passive' | 'command' | 'refresh' = 'refresh'): Promise<void> {
+  if (library.pendingList && (mode === 'passive' || (mode === 'command' && !library.passive.list))) return library.pendingList;
+  const listing: Promise<void> = requestList(library, mode === 'passive').finally(() => { if (library.pendingList === listing) library.pendingList = undefined; });
   library.pendingList = listing;
   return listing;
 }
@@ -157,6 +161,7 @@ export function closeFile(library: SpreadsheetLibrary, id: string, mode: 'close'
 }
 
 export function discardFiles(library: SpreadsheetLibrary): void {
+  discardReads(library);
   library.listing++;
   library.ordinaryOpen = undefined;
   if (library.panelOpen) releasePanel(library, library.panelOpen.owner);
