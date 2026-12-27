@@ -192,7 +192,7 @@ export async function checkPublishedMember(f: WindowsProfileCopy, clock: Clock, 
     assert.ok(member && existsSync(member + ".held"));
     assert.equal(existsSync(member), replace);
     assert.equal(existsSync(manifest), !before);
-    if (!before || replace) assert.ok(readdirSync(directory).some(name => name.endsWith(".attempt")));
+    assert.equal(readdirSync(directory).filter(name => name.endsWith(".attempt")).length, 1);
     if (!before) assert.throws(() => parseBackupManifestFile(manifest), /windows-backup-pending/u);
     if (replace) assert.deepEqual(readFileSync(member), readFileSync(member + ".held"));
   } finally { spy.mockRestore(); }
