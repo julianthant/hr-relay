@@ -57,11 +57,16 @@ it.each([
   'key replacement', 'unidentified session replacement', 'unidentified edited draft',
   'held unidentified', 'late unidentified', 'unidentified replacement', 'unidentified aborted history', 'direct unidentified',
   'crossed usage', 'text usage Send', 'file usage before Retry', 'text usage before Retry', 'disabled before Retry',
+  'pushed unidentified text', 'pushed unidentified removed', 'pushed unidentified edited', 'pushed unidentified replacement',
+  'initial owner missing', 'late initial owner missing', 'late unidentified text',
   'direct refusal', 'direct uncertain', 'disabled during staging',
 ] as const)('retains the stored attachment once after %s', async mode => {
   const { relay, client, profileId, lifetime, history, chatId, change, conversation } = await openChat();
-  const { retry, direct, restricted, replaced, rejected, spreadsheet } = scenario(mode);
-  const textOnly = mode.startsWith('text usage');
+  const { retry, direct, restricted, replaced, rejected, spreadsheet: withWorkbook } = scenario(mode);
+  const initialMissing = mode.includes('initial owner missing');
+  const pushedFinal = mode.startsWith('pushed unidentified');
+  const textOnly = mode.startsWith('text usage') || initialMissing || mode.endsWith('text') || pushedFinal && !mode.endsWith('removed');
+  const spreadsheet = !textOnly && withWorkbook;
   const crossed = mode === 'crossed usage';
   const unidentified = mode.includes('unidentified');
   const names = textOnly ? [] : spreadsheet ? ['note.txt', 'sample.csv'] : ['note.txt'];
@@ -156,7 +161,7 @@ it.each([
   let controller!: ReturnType<typeof useAssistantController>;
   function Harness({ current, version, open }: { current: typeof session; version: number; open: boolean }) {
     const id = current.conversationPort.initial().id;
-    const withCommands = mode === 'actor replacement' || crossed || mode === 'pushed usage';
+    const withCommands = mode === 'actor replacement' || crossed || pushedFinal || mode === 'pushed usage';
     const served = useAssistantController(queries, profileId, { history, chatId: id, readModels: open, commands: withCommands ? commands : undefined });
     controller = served;
     turn = served.state.turn.state;
@@ -206,6 +211,12 @@ it.each([
       key = { ...key };
       await show();
     }
+    if (pushedFinal) {
+      const revision = controller.state.turnQueue?.revision;
+      await pushConversation();
+      assert.ok(revision !== undefined && controller.state.turnQueue && controller.state.turnQueue.revision > revision);
+    }
+    if (initialMissing) await refresh();
     if (unidentified && !unavailable) await unread();
     if (mode === 'refresh') await refresh();
     if (mode === 'held quota') await refresh('limit-reached');
@@ -263,6 +274,7 @@ it.each([
       gate.resolve();
       await sending.value;
     });
+    if (pushedFinal) assert.ok(failedReads > 0);
     if (crossed) {
       assert.ok(failedReads > 0);
       assert.equal(observed.mock.calls.length, 0);
@@ -332,11 +344,12 @@ it.each([
   }
   async function assertBlockedSend() {
     const button = host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
-    assert.equal(button?.disabled, true);
+    assert.ok(button?.form);
+    assert.equal(button.disabled, true);
     const count = sends.mock.calls.length;
     await act(async () => {
-      button?.click();
-      button?.form?.requestSubmit();
+      button.click();
+      button.form?.requestSubmit();
     });
     assert.equal(sends.mock.calls.length, count);
   }
@@ -345,27 +358,61 @@ it.each([
     assert.equal(host.querySelector('textarea')?.value, 'Read this note');
     assert.deepEqual(session.draft.read().files.map(file => file.name), names);
     await assertBlockedSend();
+    if (mode === 'pushed unidentified removed') {
+      await relay.press(() => host, /^Remove attachment note\.txt$/u);
+      await relay.press(() => host, /^Remove attachment sample\.csv$/u);
+      assert.deepEqual(session.draft.read().files, []);
+      await assertBlockedSend();
+    }
+    if (pushedFinal) {
+      await assertBlockedSend();
+      assert.equal(sends.mock.calls.length, 1);
+      assert.equal(controller.queue?.unresolved(), undefined);
+    }
+    assert.equal(attempts.length, 1);
     if (mode === 'unidentified aborted history') lifetime.abort();
     if (mode === 'unidentified session replacement') controller.forgetSession(chatId);
-    if (mode === 'unidentified edited draft') {
-      const box = host.querySelector('textarea');
-      assert.ok(box);
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'A different question');
-        box.dispatchEvent(new Event('input', { bubbles: true }));
-      });
+    if (mode === 'unidentified edited draft') await editPrompt('A different question');
+    if (mode === 'pushed unidentified edited') {
+      await editPrompt('A different question');
+      await editPrompt('Read this note');
+      assertSendEnabled();
     }
-    if (mode === 'unidentified replacement') {
+    if (mode === 'unidentified replacement' || mode === 'pushed unidentified replacement') {
       const replacement = { ...connected, email: 'replacement@example.test' };
       resource = { state: 'loaded', account: replacement };
       snapshot.mockReturnValue(replacement);
       await show();
+      if (pushedFinal) {
+      await assertBlockedSend();
+      assert.equal(sends.mock.calls.length, 1);
+      assert.equal(controller.queue?.unresolved(), undefined);
+    }
     }
     await refresh();
     await refresh();
   }
+  async function editPrompt(text: string) {
+    const box = host.querySelector('textarea');
+    assert.ok(box);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, text);
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+  function assertSendEnabled() {
+    assert.equal(host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')?.disabled, false);
+  }
   async function verifyStoredSend() {
-    if (!replaced && !rejected && mode !== 'unidentified edited draft') {
+    if (initialMissing || mode === 'pushed unidentified replacement') {
+      assert.equal(host.querySelector('textarea')?.value, 'Read this note');
+      await assertBlockedSend();
+      await editPrompt('A different question');
+      assertSendEnabled();
+    } else if (mode === 'pushed unidentified edited') {
+      assert.equal(host.querySelector('textarea')?.value, 'Read this note');
+      assertSendEnabled();
+    } else if (!replaced && !rejected && mode !== 'unidentified edited draft') {
       const send = host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
       const form = host.querySelector<HTMLFormElement>('form[aria-label="Message composer"]');
       assert.ok(form);
@@ -414,7 +461,7 @@ it.each([
     assert.deepEqual(relay.stored.writeAttempts(), []);
   }
   async function verifyDraft() {
-    if (replaced || rejected) {
+    if (replaced || rejected || initialMissing || mode === 'pushed unidentified edited') {
       assert.equal(session.conversationPort.initial().files.length, 0);
       assert.equal(retained.mock.calls.length, 0);
       assert.equal(session.draft.read().files.length, names.length);
@@ -435,9 +482,12 @@ it.each([
     if (other) assert.deepEqual(other.conversationPort.initial().files, []);
   }
   async function prepareDraft() {
-    await show();
-    await refresh();
-    assert.equal(account.getSnapshot().state, 'connected');
+    if (initialMissing) await unread();
+    else {
+      await show();
+      await refresh();
+      assert.equal(account.getSnapshot().state, 'connected');
+    }
     const input = host.querySelector<HTMLInputElement>('input[type="file"]');
     const box = host.querySelector('textarea');
     assert.ok(input && box);
@@ -466,6 +516,8 @@ it.each([
   }
   try {
     await prepareDraft();
+    assert.equal(attempts.length, 0);
+    assert.deepEqual(operations, []);
     await relay.press(() => host, /^Send message$/u);
     if (mode === 'disabled during staging') {
       await relay.waitFor(() => stagedReady || undefined, 'the staged file');

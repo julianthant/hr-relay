@@ -301,7 +301,7 @@ async function mountUnknownDelivery(screen = false) {
   return { server, sent, uploaded, reads, sends, id };
 }
 
-it.each(['text', 'same spreadsheet', 'different spreadsheet'])('reconciles the composer draft after unknown delivery with %s', async scenario => {
+it.each(['text', 'same spreadsheet', 'different spreadsheet', 'edited prompt with same spreadsheet'])('reconciles the composer draft after unknown delivery with %s', async scenario => {
   const { server, sent, reads, id } = await mountUnknownDelivery();
   try {
     if (scenario !== 'text') await act(async () => composer.setFiles([{ ...file, stage: { state: 'spreadsheet' } }]));
@@ -314,8 +314,10 @@ it.each(['text', 'same spreadsheet', 'different spreadsheet'])('reconciles the c
     assert.ok(sent[0]?.operation === 'enqueue');
     expect(sent[0].request.attachments).toBeUndefined();
     reads.failing = false;
-    if (scenario === 'different spreadsheet') {
-      await act(async () => composer.setFiles([{ ...file, id: 'other-book', stage: { state: 'spreadsheet' } }]));
+    if (scenario === 'different spreadsheet' || scenario === 'edited prompt with same spreadsheet') {
+      const edited = scenario === 'edited prompt with same spreadsheet';
+      if (edited) await act(async () => composer.setText('Check totals'));
+      else await act(async () => composer.setFiles([{ ...file, id: 'other-book', stage: { state: 'spreadsheet' } }]));
       await act(async () => { await composer.send(); });
       expect(model.error).toBeNull();
       expect(composer.text).toBe('');
@@ -323,7 +325,10 @@ it.each(['text', 'same spreadsheet', 'different spreadsheet'])('reconciles the c
       expect(sent).toHaveLength(2);
       assert.ok(sent[1]?.operation === 'enqueue');
       expect(sent[1].request.attachments).toBeUndefined();
-      expect(server.repository.queueView(id, server.now())?.items).toHaveLength(2);
+      expect(model.conversation.files.map(entry => entry.id)).toEqual(edited ? [file.id] : [file.id, 'other-book']);
+      const items = server.repository.queueView(id, server.now())?.items;
+      expect(items).toHaveLength(2);
+      expect(items?.map(item => item.message)).toEqual(['yes', edited ? 'Check totals' : 'yes']);
       return;
     }
     await act(async () => { await composer.send(); });
