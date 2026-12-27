@@ -178,13 +178,15 @@ it('gives a replacement panel its own deadline immediately after cancellation', 
   const settled = Promise.allSettled([history.poll(closing.signal), history.poll(panel.signal)]);
   await vi.advanceTimersByTimeAsync(0);
   expect(assistantHistory).toHaveBeenCalledTimes(1);
-  closing.abort(new Error('panel closed'));
+  const reason = new Error('panel closed');
+  closing.abort(reason);
   await vi.advanceTimersByTimeAsync(0);
   expect(assistantHistory).toHaveBeenCalledTimes(2);
   expect(history.notice()).toBe('');
   await vi.advanceTimersByTimeAsync(SETTINGS_READ_DEADLINE_MS);
   const [cancelled, expired] = await settled;
-  expect(cancelled).toEqual({ status: 'rejected', reason: closing.signal.reason });
+  assert.equal(cancelled.status, 'rejected');
+  expect(cancelled.reason).toBe(reason);
   assert.equal(expired.status, 'rejected');
   expect(readDeadlineExpired(expired.reason)).toBe(true);
   expect(panel.signal.aborted).toBe(false);
