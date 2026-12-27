@@ -565,21 +565,23 @@ it.each(["client", "scope"])("drops pending PDF results from the first commit af
   try {
     const [initial] = await view.render(served, 0);
     const file = pdf("late.pdf", "%PDF late");
-    await attach([file]);
+    await attach([file, pdf("remaining.pdf", "%PDF remaining")]);
     await view.render(served, 0, true);
     expect(view.snapshot().reading).toBe(true);
     expect(signals[0]?.aborted).toBe(false);
     const commits = change === "client" ? await view.render(client({}), 0) : await view.render(served, 1);
     expect(commits[0]).toEqual(initial);
     expect(signals[0]?.aborted).toBe(true);
-    await view.render(served, 0);
-    await view.press("Restore");
     await act(async () => {
       if (change === "scope") pending.reject(new DashboardClientError({ kind: "http", message: "unavailable", status: 503 }));
       else pending.resolve(OcrSourceUploadSchema.parse({ fileName: file.name, uploadedBy: h.ACTOR_ID, uploadedAt: "2026-08-03T00:00:00.000Z",
         artifact: { id: "00000000-0000-4000-8000-000000000002", mediaType: "application/pdf", bytes: file.size, sha256: "2".repeat(64) } }));
     });
+    expect(signals).toHaveLength(1);
     expect(document.body.textContent).not.toContain(file.name);
+    expect(view.snapshot()).toEqual(initial);
+    await view.render(served, 0);
+    await view.press("Restore");
     expect(view.snapshot()).toEqual({ ...initial, empty: false, saved: true, checked: false });
     await attach([pdf("unmount.pdf", "%PDF unmount")]);
   } finally { await view.unmount(); }
