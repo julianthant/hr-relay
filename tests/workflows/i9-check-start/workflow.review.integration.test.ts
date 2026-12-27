@@ -137,27 +137,35 @@ it("opens both PDFs and each failed signer from Queue without showing conflictin
     owners.push({ owner, records });
   }
   await relay.ends(id, "done");
-  await relay.show(id);
+  const parent = await relay.waitFor(() => card(id)?.querySelector<HTMLButtonElement>("button[data-queue-open]"), "the I-9 parent");
+  await act(async () => { parent.click(); });
+  await opened(relay, id, "logs");
   await expand(relay, id);
   for (const [index, { owner, records }] of owners.entries()) {
     for (const [page, record] of records.entries()) {
       const label = `PDF ${index + 1} · Page ${page + 1} · Section ${page + 1}`;
-      const line = await relay.waitFor(() => card(id)?.querySelector<HTMLButtonElement>(`tr[data-queue-record-id="${record.recordId}"] button[aria-pressed]`), label);
+      const status = index === 0 ? ", needs review" : ", done";
+      const line = await relay.waitFor(() => card(id)?.querySelector<HTMLButtonElement>(
+        `tr[data-queue-record-id="${record.recordId}"] button[aria-pressed][aria-label$="${status}"]`), label + status);
       assert.ok(line.textContent?.includes(label));
-      assert.ok(line.getAttribute("aria-label")?.endsWith(index === 0 ? ", needs review" : ", done"));
+      assert.ok(line.getAttribute("aria-label")?.endsWith(status));
       await act(async () => { line.click(); });
       await opened(relay, owner, "review");
     }
     const signer = relay.stored.signer(owner);
     assert.ok(signer);
-    const line = await relay.waitFor(() => card(signer)?.querySelector<HTMLButtonElement>("button[aria-pressed]"), "failed signer");
+    const line = await relay.waitFor(() => card(signer)?.querySelector<HTMLButtonElement>('button[aria-pressed][aria-label$=", failed"]'), "failed signer");
     assert.ok(line.getAttribute("aria-label")?.endsWith(", failed"));
     await act(async () => { line.click(); });
     await opened(relay, signer, "logs");
   }
   const [avery, blair] = relay.stored.i9People(id);
-  assert.equal((await relay.queueRow(avery.id)).facts.state, "absent");
-  const facts = (await relay.queueRow(blair.id)).facts;
+  const { queueSurfaces } = await relay.client.dashboardDay(systemClock.todayLocal());
+  const averyRow = queueSurfaces.find(row => row.runId === avery.id);
+  const blairRow = queueSurfaces.find(row => row.runId === blair.id);
+  assert.ok(averyRow && blairRow);
+  assert.equal(averyRow.facts.state, "absent");
+  const facts = blairRow.facts;
   assert.ok(facts.state === "present");
   expect(facts.value).toContainEqual({ label: "EID", value: "10000002" });
   const row = card(avery.id);
