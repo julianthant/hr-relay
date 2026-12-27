@@ -182,12 +182,14 @@ function runPresentation(line: Extract<QueueMemberLine, { kind: "run" }>, select
 export function queueMemberPresentation(line: QueueMemberLine, selectedRunId?: string, workflowLabel = "", run?: QueueSurfaceWire) {
   return line.kind === "record" ? recordPresentation(line, workflowLabel, run) : runPresentation(line, selectedRunId, workflowLabel);
 }
-
 export function queueMemberRollup(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf):
   OperationSurfaceWire["memberRollup"] & { cancelled?: number; interrupted?: number; partial?: boolean; skipped?: number; unavailable?: number } {
   const lines = queueMemberLines(surface, members, membersOf);
+  if (!("kind" in surface) && surface.recordMembers === undefined && lines.length !== surface.memberRollup.total) {
+    const loaded = lines.reduce((sum, line) => sum + (line.kind === "run" ? line.item.attempts.length : 1), 0);
+    if (members.length !== surface.memberRollup.total || loaded !== members.length) return surface.memberRollup;
+  }
   const statuses = lines.map(memberLineStatus);
-  if (!("kind" in surface) && surface.recordMembers === undefined && statuses.length !== surface.memberRollup.total) return surface.memberRollup;
   const count = (state: "skipped" | "unavailable") => lines.filter(line =>
     line.kind === "record" && line.member.kind === "record" && line.member.previewState === state).length;
   return { total: statuses.length, terminal: statuses.filter(status => isTerminalQueueStatus(status)).length,

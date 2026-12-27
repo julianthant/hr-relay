@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { QueueSurfaceWireSchema } from "../../../../src/models/dashboard/projection.js";
 import { filterQueueSurfaces, queueCards, QUEUE_STATUS_FILTER_GROUPS } from "../../../../src/dashboard/surfaces/queue/queue-filter-model.js";
+import { queueItemKey } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { group, NOW, run, uuid, queueSectionsHost } from "../../../support/helpers/dashboard/queue-sections-fixtures.js";
 
 const { host, render } = queueSectionsHost();
@@ -44,6 +45,40 @@ it("finds an unloaded failed group under Failed and Needs you or failed only onc
   assert.deepEqual(Object.fromEntries(filterQueueSurfaces(rows, ["all"], cards).counts), { all: 1, failed: 1, done: 1, needsYou: 1 });
   assert.deepEqual(filterQueueSurfaces(rows, ["failed"]).surfaces, rows);
   assert.deepEqual(filterQueueSurfaces(rows, ["needsYou"]).surfaces, rows);
+});
+
+it("counts a retried member once when all attempts load and keeps the failed attempt selectable", async () => {
+  const [parent, latest, sibling, failed] = group(10, "August", "done", [["Ann", "done"], ["Ben", "done"], ["Ann", "failed"]]);
+  assert.ok(parent && latest && sibling && failed);
+  const replacement = QueueSurfaceWireSchema.parse({ ...latest, itemId: failed.itemId, attempt: 2 });
+  const wells = [queueItemKey(parent)];
+  await render([parent, failed, replacement], { wells });
+  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "3 of 3 ended");
+  assert.match(host.textContent ?? "", /1 failed/u);
+
+  const rows = [parent, failed, sibling, replacement];
+  await render(rows, { wells });
+  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "2 of 2 done");
+  assert.doesNotMatch(host.textContent ?? "", /failed|members loaded/iu);
+  assert.ok(host.querySelector(`[data-demo-row-id="${replacement.runId}"]`));
+  assert.ok(host.querySelector(`[data-demo-row-id="${sibling.runId}"]`));
+  await render(rows, { wells, selectedRunId: failed.runId });
+  assert.ok(host.querySelector(`[data-demo-row-id="${failed.runId}"] button[aria-label$=", failed"]`));
+  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "2 of 2 done");
+});
+
+it("counts a current retry alongside a nested inline group only after its child loads", async () => {
+  const [parent, latest, failed, document] = group(10, "August", "done", [["Ann", "done"], ["Ann", "failed"], ["Document", "done"]]);
+  const [nested, child] = group(13, "Document", "done", [["Page", "done"]]);
+  assert.ok(parent && latest && failed && document && nested && child);
+  const replacement = QueueSurfaceWireSchema.parse({ ...latest, itemId: failed.itemId, attempt: 2 });
+  const rows = [parent, failed, replacement, QueueSurfaceWireSchema.parse({ ...nested, parent: document.parent })];
+  await render(rows);
+  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "3 of 3 ended");
+  await render([...rows, child], { wells: [queueItemKey(parent)] });
+  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "2 of 2 done");
+  assert.doesNotMatch(host.textContent ?? "", /failed|members loaded/iu);
+  assert.ok(host.querySelector(`[data-demo-row-id="${child.runId}"]`));
 });
 
 it("counts a partial result as ended without claiming both people succeeded", async () => {

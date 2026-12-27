@@ -208,7 +208,8 @@ it is today and the Start run handler). Wire surfaces are single, preview or ope
 nullable `parent`: null for a physical root, otherwise its authenticated run, visibility and complete
 back-chip route, title and status. Inline children appear under the immediate operation presentation;
 linked children have their own rows and linked-run chips; hidden-unless-failed children appear only
-as failed member lines. Native operation/member scheduling shapes do not change. A delegating
+as failed member lines. Once all inline attempts load, Queue counts each item once using its current
+attempt. Earlier attempts stay selectable. Native operation/member scheduling shapes do not change. A delegating
 single or member can present an operation without changing its stored shape.
 
 A nondelegated Person Lookup start with served `groupInQueue` appears as one presentation batch.
