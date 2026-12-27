@@ -285,9 +285,7 @@ it("parks only the exited worker's submission and keeps its generation", async (
   assert.deepEqual(f.database.authority.writeAttempts.get(intent.currentAttemptId), interruptedAttempt(attempt, f.recoveryRequest.now));
 });
 
-function earlierCrash(f: Interrupted, pause?: "pending" | "withdrawn") {
-  return stageEarlierCrash(DatabaseSync, f, pause);
-}
+const earlierCrash = (f: Interrupted) => stageEarlierCrash(DatabaseSync, f);
 
 it.each(["direct", "twice renewed"])("repairs a %s previous crash park once without changing the run or recording a second park", async history => {
   const f = await world.interruptedFixture();
@@ -405,7 +403,7 @@ it.each(["missing version", "duplicate running owner", "duplicate renewal", "mis
 
 it.each(["acquisition", "validation", "running", "gap", "competing", "later", "false repeat", "wrong node"] as const)(
   "rejects an unproved executor history (%s) and continues cleanup", async damage => {
-    const f = await executorHistory(world, damage === "gap");
+    const f = await executorHistory(world, damage === "gap" ? "gap" : "direct");
     const { claim, runId, now } = f.recoveryRequest;
     if (damage === "wrong node") {
       f.run = requireLifecycleApplied(f.service.workerTransition({ commandId: randomUUID(), runId, claim,
@@ -429,15 +427,17 @@ it.each(["acquisition", "validation", "running", "gap", "competing", "later", "f
     assertUnprovedPark(f, evidence, claim.workerId, claimOtherRun(f));
   });
 
-it.each(["pending", "withdrawn", "gap"] as const)("reopens the stopped save with a %s history", async history => {
-  const f = await executorHistory(world, history === "gap");
-  const { parked, intent, attempt } = await earlierCrash(f, history === "gap" ? undefined : history);
+it.each(["pending", "withdrawn", "gap", "claimed", "reclaimed", "stop", "early stop", "early pause", "resume at node", "reclaimed paused",
+  "prior pause", "late claimed", "wrong worker", "wrong generation", "wrong version"] as const)("reopens the stopped save with a %s history", async history => {
+  const f = await executorHistory(world, history);
+  const { parked, intent, attempt } = await stageEarlierCrash(DatabaseSync, f, history);
+  const unproved = ["gap", "early pause", "early stop", "reclaimed paused", "late claimed", "wrong worker", "wrong generation", "wrong version"].includes(history);
   const result = await stoppedCrash(f);
   assert.ok(result);
   assert.deepEqual(result.run, parked);
-  assert.deepEqual(result.intents, [history === "gap" ? intent : interruptedIntent(intent, f.recoveryRequest.now)]);
-  assert.deepEqual(result.attempts, [history === "gap" ? attempt : interruptedAttempt(attempt, f.recoveryRequest.now)]);
-  assert.deepEqual(result.warnings.map(note => note.links), history === "gap" ? [[{ kind: "run", runId: f.recoveryRequest.runId }]] : []);
+  assert.deepEqual(result.intents, [unproved ? intent : interruptedIntent(intent, f.recoveryRequest.now)]);
+  assert.deepEqual(result.attempts, [unproved ? attempt : interruptedAttempt(attempt, f.recoveryRequest.now)]);
+  assert.deepEqual(result.warnings.map(note => note.links), unproved ? [[{ kind: "run", runId: f.recoveryRequest.runId }]] : []);
 });
 
 it("refuses cold admission for a mismatched attempt creation time before recovery", async () => {

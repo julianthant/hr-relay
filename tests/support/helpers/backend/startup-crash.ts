@@ -6,8 +6,9 @@ import { canonicalJsonStringify } from "../../../../src/rules/validation/canonic
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
+import { runLifecycleRequestFingerprint } from "../../../../src/backend/storage/sqlite/native-lifecycle-request.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
-import { testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
+import { testAdmittedWorker, testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
 import { attemptingOwnedWrite } from "./worker-lifetime-world.js";
 import type { createRunRecordServiceTestWorld } from "./run-record-service-world.js";
 import { personLookupDescriptor } from "../registered-workflows.js";
@@ -46,24 +47,73 @@ type World = ReturnType<typeof createRunRecordServiceTestWorld>;
 type Fixture = Awaited<ReturnType<World["fixture"]>>;
 type Interrupted = Awaited<ReturnType<World["interruptedFixture"]>>;
 
-export async function executorHistory(world: World, gap = false) {
+function releaseFirstClaim(world: World, f: Fixture) {
+  const run = world.runningRun(f.service, f.request, f.runtimeConfig);
+  assert.ok(run.lifecycle.state === "running" && run.lifecycle.currentNodeId === "crm-dates");
+  const claim = { workerId: run.lifecycle.workerId, claimGeneration: run.claimGeneration };
+  const released = requireLifecycleApplied(f.service.workerTransition({ commandId: randomUUID(), runId: run.envelope.runId,
+    claim, expectedVersion: run.version, lifecycle: { state: "queued" } }));
+  assert.equal(released.lifecycle.state, "queued");
+  const { member } = testAdmittedWorker(f.database, f.clock, { path: join(f.root, "state.db"), workflow: f.request.workflow, poolIndex: 2, browserSystems: [] });
+  assert.notEqual(member.workerId, claim.workerId);
+  return { runId: run.envelope.runId, workerId: member.workerId };
+}
+
+type InvalidClaim = "late claimed" | "wrong worker" | "wrong generation" | "wrong version";
+
+function insertInvalidClaim(f: Fixture, run: Interrupted["run"], history: InvalidClaim) {
+  assert.ok(run.lifecycle.state === "claimed" || run.lifecycle.state === "validating");
+  const { runId } = run.envelope;
+  const now = f.clock.now().toISOString();
+  const claim = { workerId: run.lifecycle.workerId, claimGeneration: run.claimGeneration };
+  assert.equal(f.database.authority.runs.renewClaim({ runId, now, claim }).state, "renewed");
+  const commandId = randomUUID();
+  const owner = history === "wrong generation" ? { ...claim, claimGeneration: claim.claimGeneration + 1 } : claim;
+  const lifecycle = { ...run.lifecycle, state: "claimed", workerId: history === "wrong worker" ? "person-lookup-worker-2" : claim.workerId };
+  const request = { commandId, runId, claim: owner, lifecycle, expectedVersion: run.version + Number(history === "wrong version") };
+  const command = { kind: "run-lifecycle", commandId, operation: "worker-transition", request, recordedAt: now,
+    fence: { kind: "claim", ...owner }, requestFingerprint: runLifecycleRequestFingerprint("worker-transition", request) };
+  insertHistory({ database: f.database, recoveryRequest: { runId, now } }, run.version + 1, command);
+}
+
+type History = InvalidClaim | "prior pause" | "direct" | "pending" | "withdrawn" | "gap" | "claimed" | "reclaimed" | "stop" | "early stop" | "early pause" | "resume at node" | "reclaimed paused";
+
+function interruptedBeforeNode(history: History) {
+  return history === "early pause" || history === "early stop" || history === "resume at node" || history === "reclaimed paused";
+}
+
+export async function executorHistory(world: World, history: History = "direct") {
   const f = await world.fixture(undefined, undefined, { interrupted: true, nativePaths: true });
   const { service, runtimeConfig, clock } = f;
-  const created = world.created(service, { ...f.request, descriptorVersion: personLookupDescriptor.version, contractFingerprint: personLookupDescriptor.contractFingerprint });
-  const runId = created.envelope.runId;
-  const workerId = "person-lookup-worker-1";
+  const reclaim = history === "reclaimed" || history === "reclaimed paused";
+  const { runId, workerId } = reclaim ? releaseFirstClaim(world, f) : { workerId: "person-lookup-worker-1",
+    runId: world.created(service, { ...f.request, descriptorVersion: personLookupDescriptor.version, contractFingerprint: personLookupDescriptor.contractFingerprint }).envelope.runId };
   const acquisition = randomUUID(), validation = randomUUID(), running = randomUUID();
   const claimed = requireLifecycleApplied(service.claimNext({ commandId: acquisition, workflow: f.request.workflow, workerId, runtimeConfig }));
   assert.equal(claimed.envelope.runId, runId);
+  assert.equal(claimed.claimGeneration, reclaim ? 2 : 1);
   const claim = { workerId, claimGeneration: claimed.claimGeneration };
   const now = clock.now().toISOString();
   const owner = { workerId, claimedAt: now, heartbeatAt: now };
   const transition = (commandId: string, lifecycle: unknown) => requireLifecycleApplied(service.workerTransition({ commandId, runId, claim, lifecycle }));
+  if (history === "claimed") {
+    const repeated = requireLifecycleApplied(service.workerTransition({ commandId: randomUUID(), runId, claim,
+      expectedVersion: claimed.version, lifecycle: claimed.lifecycle }));
+    assert.equal(repeated.version, claimed.version + 1);
+  }
+  if (history === "prior pause") {
+    const requested = requireLifecycleApplied(service.pause({ commandId: randomUUID(), runId, expectedVersion: claimed.version }));
+    assert.equal(requested.pause?.state, "requested");
+    const resumed = requireLifecycleApplied(service.resumePaused({ commandId: randomUUID(), runId, expectedVersion: requested.version }));
+    assert.equal(resumed.pause, undefined);
+  }
+  if (history === "late claimed") insertInvalidClaim(f, transition(randomUUID(), { ...owner, state: "validating" }), history);
+  if (history === "wrong worker" || history === "wrong generation" || history === "wrong version") insertInvalidClaim(f, claimed, history);
   transition(validation, { ...owner, state: "validating" });
   const initial = transition(running, { ...owner, state: "running" });
-  if (gap) assert.equal(f.database.authority.runs.renewClaim({ runId, now, claim }).state, "renewed");
+  if (history === "gap") assert.equal(f.database.authority.runs.renewClaim({ runId, now, claim }).state, "renewed");
   else transition(randomUUID(), { ...owner, state: "running", currentNodeId: "prepare-input" });
-  const run = transition(randomUUID(), { ...owner, state: "running", currentNodeId: "crm-dates" });
+  const run = transition(randomUUID(), { ...owner, state: "running", currentNodeId: interruptedBeforeNode(history) ? "other-node" : "crm-dates" });
   return { ...f, run, lock: f.lifetime, acquisition, validation, running, initial,
     recoveryRequest: { commandId: randomUUID(), runId, claim, expectedVersion: run.version, now } };
 }
@@ -105,11 +155,32 @@ function recoverStopped(f: Interrupted, machine: RuntimeAdmission, profileId: st
   } finally { admission.release(); }
 }
 
-export async function stageEarlierCrash(Database: typeof DatabaseSync, f: Interrupted, pause?: "pending" | "withdrawn") {
+function beforeCrash(f: Interrupted, history: History) {
+  const { runId, claim, now, expectedVersion } = f.recoveryRequest;
+  if (history === "pending" || history === "withdrawn") return pauseHistory(f, history === "withdrawn");
+  const stop = history === "early stop" || history === "stop";
+  if (!stop && !interruptedBeforeNode(history)) return expectedVersion;
+  if (stop) {
+    const cancel = (version: number) => requireLifecycleApplied(f.service.transition({ commandId: randomUUID(), runId, expectedVersion: version,
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: now } }));
+    const stopped = cancel(expectedVersion);
+    assert.equal(stopped.cancelRequested, true);
+    assert.deepEqual(cancel(stopped.version), stopped);
+    if (history === "stop") return stopped.version;
+  } else pauseHistory(f, false);
+  const atNode = requireLifecycleApplied(f.service.workerTransition({ commandId: randomUUID(), runId, claim, expectedVersion: expectedVersion + 1,
+    lifecycle: { state: "running", workerId: claim.workerId, claimedAt: now, heartbeatAt: now, currentNodeId: "crm-dates" } }));
+  if (history !== "resume at node") return atNode.version;
+  const resumed = requireLifecycleApplied(f.service.resumePaused({ commandId: randomUUID(), runId, expectedVersion: atNode.version }));
+  assert.equal(resumed.pause, undefined);
+  return resumed.version;
+}
+
+export async function stageEarlierCrash(Database: typeof DatabaseSync, f: Interrupted, history: History = "direct") {
   const intent = await attemptingOwnedWrite({ database: f.database, fence: async input => f.database.authority.writeIntents.fenceAttempt(input) }, f.run);
   const attempt = f.database.authority.writeAttempts.get(intent.currentAttemptId);
   assert.ok(attempt);
-  const expectedVersion = pause === undefined ? f.recoveryRequest.expectedVersion : pauseHistory(f, pause === "withdrawn");
+  const expectedVersion = beforeCrash(f, history);
   const parked = requireLifecycleApplied(f.service.recoverCrash({ ...f.recoveryRequest, expectedVersion }, f.lock));
   assert.equal(parked.lifecycle.state, "parked-write");
   using raw = new Database(join(f.root, "state.db"));
@@ -156,7 +227,8 @@ export function assertUnprovedStartup(f: Fixture, { parked, intent }: Awaited<Re
   assert.deepEqual(authority.timelineEvents.page({ runId }), events);
 }
 
-export function insertHistory(f: Interrupted, appliedVersion: number, command: { commandId: string }) {
+export function insertHistory(f: { database: AuthorityDatabase; recoveryRequest: { runId: string; now: string } },
+  appliedVersion: number, command: { commandId: string }) {
   const { runId, now } = f.recoveryRequest;
   f.database.withAuthorityTransaction(({ lifecycleJournal }) => {
     lifecycleJournal.insertCommand(command);
