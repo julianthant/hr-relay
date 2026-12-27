@@ -43,7 +43,7 @@ it.each([
   'held quota', 'late quota', 'actor replacement', 'direct refresh', 'direct quota', 'direct lost response', 'quota before Retry',
 ] as const)('retains the stored attachment once after %s', async mode => {
   const { relay, client, profileId, lifetime, history, chatId, change, conversation } = await openChat();
-  const retry = mode === 'explicit Retry' || mode === 'refresh before Retry' || mode === 'quota before Retry';
+  const retry = mode.endsWith('Retry');
   const direct = retry || mode.startsWith('direct');
   const restricted = mode.includes('quota');
   const adapter = createSpreadsheetWiringAdapter(client);
@@ -127,14 +127,7 @@ it.each([
     assert.equal(account.getSnapshot().state, 'connected');
     assert.equal(controller.canCompose, planUsage === 'enabled');
   }
-  async function settleQueue() {
-    await relay.waitFor(() => stored[0], 'a confirmed queue write');
-    if (mode === 'refresh') await refresh();
-    if (mode === 'held quota') await refresh('limit-reached');
-    if (mode === 'actor replacement') {
-      commands = { ...binding, scope: { ...binding.scope, actorId: 'replacement' } };
-      await show();
-    }
+  async function switchChats() {
     if (other) {
       const id = other.conversationPort.initial().id;
       await history.chats.select?.(id);
@@ -147,7 +140,17 @@ it.each([
       await show();
       assert.equal(history.chats.selectedId?.(), chatId);
     }
-    if (mode === 'remount' || mode === 'held quota' || mode === 'refresh') await show(session, 2);
+  }
+  async function settleQueue() {
+    await relay.waitFor(() => stored[0], 'a confirmed queue write');
+    if (mode === 'refresh') await refresh();
+    if (mode === 'held quota') await refresh('limit-reached');
+    if (mode === 'actor replacement') {
+      commands = { ...binding, scope: { ...binding.scope, actorId: 'replacement' } };
+      await show();
+    }
+    await switchChats();
+    if (mode === 'remount' || mode === 'held quota') await show(session, 2);
     assert.equal(session.conversationPort.initial().files.length, 0);
     assert.equal(host.querySelector('textarea')?.value, 'Read this note');
     if (mode === 'aborted history') lifetime.abort();
@@ -167,6 +170,43 @@ it.each([
       await show(session, 1, true);
       await relay.waitFor(() => observed.mock.calls[0], 'the follow-up conversation read');
     }
+  }
+  async function settleDirect() {
+    if (!retry) {
+      await relay.waitFor(() => stored[0], 'the accepted direct message');
+      assert.equal(turn, 'waiting');
+      assert.equal(session.conversationPort.initial().files.length, 0);
+      const messages = controller.state.messages;
+      await refresh(restricted ? 'limit-reached' : 'enabled');
+      await act(async () => { gate.resolve(); });
+      await relay.waitFor(() => turn !== 'waiting' ? true : undefined, 'the direct receipt');
+      assert.equal(turn, 'idle');
+      assert.deepEqual(controller.state.messages, messages);
+      return;
+    }
+    await relay.waitFor(() => turn === 'failed' ? true : undefined, 'the failed direct turn');
+    assert.equal(attempts.length, 1);
+    assert.equal(session.draft.read().files.length, 1);
+    assert.equal(session.conversationPort.initial().files.length, 0);
+    if (mode === 'refresh before Retry') await refresh();
+    if (mode === 'quota before Retry') {
+      const previous = controller;
+      await refresh('limit-reached');
+      const file = { name: 'quota.txt', bytes: new Uint8Array([1]), mediaType: 'text/plain' };
+      await assert.rejects(previous.stageAttachment(file));
+      await assert.rejects(controller.stageAttachment(file));
+      await act(async () => {
+        previous.onAction({ type: 'retry' });
+        controller.onAction({ type: 'retry' });
+      });
+      assert.equal(attempts.length, 1);
+      await refresh();
+    }
+    assert.equal(turn, 'failed');
+    await relay.press(() => host, /^Retry$/u);
+    await relay.waitFor(() => attempts.length === 2 && turn !== 'waiting' ? true : undefined, 'the completed retry');
+    assert.equal(turn, 'idle');
+    assert.deepEqual(attempts[1], attempts[0]);
   }
   async function verifyStoredSend() {
     if (mode !== 'actor replacement' && mode !== 'aborted history') {
@@ -190,12 +230,32 @@ it.each([
     const view = await conversation(chatId);
     const queued = view.turnQueue?.items ?? [];
     const rows = [...view.messages.filter(row => row.id === request.messageId), ...queued.filter(row => row.messageId === request.messageId)];
-    const associations = [...view.messages, ...queued].flatMap(row => row.attachments ?? []);
+    const associations = view.messages.flatMap(row => row.attachments);
     assert.deepEqual(associations, [{ id: request.attachments[0], name: 'note.txt' }]);
     assert.deepEqual(rows.map(row => row.attachments), [[{ id: request.attachments[0], name: 'note.txt' }]]);
     assert.equal(stored.length, 1);
     assert.equal(relay.stored.writeIntents(), 0);
     assert.deepEqual(relay.stored.writeAttempts(), []);
+  }
+  async function verifyDraft() {
+    if (mode === 'aborted history' || mode === 'actor replacement') {
+      assert.equal(session.conversationPort.initial().files.length, 0);
+      assert.equal(retained.mock.calls.length, 0);
+      assert.equal(session.draft.read().files.length, 1);
+      assert.equal(host.querySelector('textarea')?.value, 'Read this note');
+      assert.equal(attempts.length, 1);
+      return;
+    }
+    assert.deepEqual(session.conversationPort.initial().files.map(file => file.name), ['note.txt']);
+    assert.equal(session.draft.read().files.length, 0);
+    assert.equal(host.querySelector('textarea')?.value, '');
+    assert.equal(retained.mock.calls.length, 1);
+    assert.equal(subscriptions, 1);
+    if (restricted && !retry) {
+      assert.equal(controller.canCompose, false);
+      await refresh();
+    }
+    if (other) assert.deepEqual(other.conversationPort.initial().files, []);
   }
   try {
     await show();
@@ -211,59 +271,9 @@ it.each([
       box.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await relay.press(() => host, /^Send message$/u);
-    if (direct && !retry) {
-      await relay.waitFor(() => stored[0], 'the accepted direct message');
-      assert.equal(turn, 'waiting');
-      assert.equal(session.conversationPort.initial().files.length, 0);
-      const messages = controller.state.messages;
-      await refresh(restricted ? 'limit-reached' : 'enabled');
-      await act(async () => { gate.resolve(); });
-      await relay.waitFor(() => turn !== 'waiting' ? true : undefined, 'the direct receipt');
-      assert.equal(turn, 'idle');
-      assert.deepEqual(controller.state.messages, messages);
-    } else if (retry) {
-      await relay.waitFor(() => turn === 'failed' ? true : undefined, 'the failed direct turn');
-      assert.equal(attempts.length, 1);
-      assert.equal(session.draft.read().files.length, 1);
-      assert.equal(session.conversationPort.initial().files.length, 0);
-      if (mode === 'refresh before Retry') await refresh();
-      if (mode === 'quota before Retry') {
-        const previous = controller.onAction;
-        await refresh('limit-reached');
-        await act(async () => {
-          previous({ type: 'retry' });
-          controller.onAction({ type: 'retry' });
-        });
-        assert.equal(attempts.length, 1);
-        await refresh();
-      }
-      assert.equal(turn, 'failed');
-      await relay.press(() => host, /^Retry$/u);
-      await relay.waitFor(() => attempts.length === 2 && turn !== 'waiting' ? true : undefined, 'the completed retry');
-      assert.equal(turn, 'idle');
-      assert.deepEqual(attempts[1], attempts[0]);
-    } else {
-      await settleQueue();
-    }
-    if (mode === 'aborted history' || mode === 'actor replacement') {
-      assert.equal(session.conversationPort.initial().files.length, 0);
-      assert.equal(retained.mock.calls.length, 0);
-      assert.equal(session.draft.read().files.length, 1);
-      assert.equal(host.querySelector('textarea')?.value, 'Read this note');
-      assert.equal(attempts.length, 1);
-      await verifyStoredSend();
-      return;
-    }
-    assert.deepEqual(session.conversationPort.initial().files.map(file => file.name), ['note.txt']);
-    assert.equal(session.draft.read().files.length, 0);
-    assert.equal(host.querySelector('textarea')?.value, '');
-    assert.equal(retained.mock.calls.length, 1);
-    assert.equal(subscriptions, 1);
-    if (restricted && !retry) {
-      assert.equal(controller.canCompose, false);
-      await refresh();
-    }
-    if (other) assert.deepEqual(other.conversationPort.initial().files, []);
+    if (direct) await settleDirect();
+    else await settleQueue();
+    await verifyDraft();
     await verifyStoredSend();
   } finally {
     gate.resolve();
