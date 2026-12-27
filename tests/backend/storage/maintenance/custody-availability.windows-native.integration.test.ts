@@ -33,7 +33,7 @@ import { healthyRuntimePreflightRunners } from "../../../support/fixtures/prefli
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
-import { checkKeeperSidecar, writeInspectedTestBackup } from "./custody-availability.windows-keepers.js";
+import { checkKeeperSidecar, checkPublishedMember, checkSessionKeeper, writeInspectedTestBackup } from "./custody-availability.windows-keepers.js";
 import { resumeShutdownBackupRetirement } from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";
 import { createPrivateDirectory, writePrivateStage } from "../../../../src/backend/storage/private-path.js";
 import { restoreSchema19RunSettlementFixture } from "../../../support/fixtures/storage/historical-run-schema.js";
@@ -471,6 +471,22 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
         assert.deepEqual(reopened.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId), unknown.run);
       } finally { reopened.close(); }
     } finally { reads?.close(); database.close(); operation?.release(); }
+  });
+  it.each(["shutdown", "cached shutdown", "session", "late shutdown", "late session", "late shutdown replacement", "late shutdown removal", "older session"])(
+    "refuses unsafe Windows scheduler approval for %s", async scenario => {
+    await using f = await openProfile();
+    await checkSessionKeeper(f, clock, scenario);
+  });
+  it.each(["before remove state", "before replace timeline", "before replace dashboard", "after remove timeline", "after replace state", "after remove dashboard"])(
+    "refuses a changed Windows backup member %s", async scenario => {
+      await using f = await openProfile();
+      await checkPublishedMember(f, clock, scenario);
+    });
+  it.each(["missing state", "replaced log"])("keeps the Windows victim manifest before retirement with a %s", async scenario => {
+    await using f = await openProfile();
+    AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-keeper-change" },
+      { clock, credentials: boundProfileCredentials(f.admission) }).close();
+    await checkKeeperSidecar(f, clock, scenario);
   });
   it.each(["-wal", "-shm", "-journal", "directory", "late journal"])("refuses Windows retirement with a keeper sidecar %s", async scenario => {
     await using f = await openProfile();

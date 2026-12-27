@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { constants, copyFileSync, existsSync, lstatSync, readFileSync, renameSync } from "node:fs";
+import { constants, copyFileSync, existsSync, lstatSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { vi } from "vitest";
 import { withStoppedMachineStorage } from "../../../../src/backend/app/composition/storage-compose.js";
 import { retainCleanShutdownBackups } from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";
+import { createSessionBackups } from "../../../../src/backend/storage/maintenance/session-backups.js";
+import { backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
 import * as custody from "../../../../src/backend/storage/maintenance/windows-backup-custody.js";
 import { createPrivateDirectory, writePrivateStage } from "../../../../src/backend/storage/private-path.js";
 import { inspectOpenDatabase } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
@@ -23,7 +27,7 @@ function copyBackupLog(root: string, backup: string, name: "timeline" | "dashboa
   const bytes = readFileSync(target);
   return { byteSize: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
 }
-export async function writeInspectedTestBackup(f: WindowsProfileCopy, createdAt: string) {
+export async function writeInspectedTestBackup(f: WindowsProfileCopy, createdAt: string, purpose = "shutdown") {
   assert.equal(existsSync(`${f.path}-wal`), false, "close the owned SQLite writer before copying test bytes");
   assert.equal(existsSync(`${f.path}-shm`), false);
   const binding = f.admission.profileBinding, directory = join(f.stateRoot, "backups", "authority");
@@ -35,7 +39,7 @@ export async function writeInspectedTestBackup(f: WindowsProfileCopy, createdAt:
   try { observed = inspectOpenDatabase(raw); } finally { raw.close(); }
   assert.equal(observed.installationId, binding.installationId);
   assert.equal(observed.profileId, binding.profileId);
-  const backupFileName = `authority-g${observed.authorityGeneration}-${Date.parse(createdAt)}-${randomUUID()}.shutdown.sqlite`, path = join(directory, backupFileName);
+  const backupFileName = `authority-g${observed.authorityGeneration}-${Date.parse(createdAt)}-${randomUUID()}.${purpose}.sqlite`, path = join(directory, backupFileName);
   renameSync(stagedPath, path);
   const bytes = readFileSync(path);
   const manifest = AuthorityBackupManifestSchema.parse({ kind: "hrauto-authority-backup", manifestVersion: 4,
@@ -61,6 +65,8 @@ export async function checkKeeperSidecar(f: WindowsProfileCopy, clock: Clock, sc
   const [oldest, keeper, , fresh] = backups;
   assert.ok(oldest && keeper && fresh);
   const marker = oldest.manifestPath + ".retiring";
+  const changed = scenario === "missing state" || scenario === "replaced log";
+  const member = scenario === "missing state" ? fresh.path : keeper.path + ".timeline.db";
   const late = scenario === "late journal";
   const sidecar = keeper.path + (late || scenario === "directory" ? "-journal" : scenario);
   const profileId = f.admission.profileBinding.profileId;
@@ -72,11 +78,23 @@ export async function checkKeeperSidecar(f: WindowsProfileCopy, clock: Clock, sc
     const verify = custody.verifyWindowsBackup;
     const spy = vi.spyOn(custody, "verifyWindowsBackup").mockImplementation(() => {
       verify();
+      if (changed && !existsSync(member + ".held")) displace(member, scenario === "replaced log");
       if (late && existsSync(marker)) writePrivateStage(sidecar, Buffer.alloc(0));
     });
     try {
       if (scenario === "directory") createPrivateDirectory(sidecar, { mode: 0o700 });
-      else if (!late) writePrivateStage(sidecar, Buffer.alloc(0));
+      else if (!late && !changed) writePrivateStage(sidecar, Buffer.alloc(0));
+      if (changed) {
+        await assert.rejects(retainCleanShutdownBackups(admission, clock, fresh.verified),
+          scenario === "missing state" ? { code: "ENOENT" } : /shutdown-backup-retirement-changed/u);
+        assert.ok(existsSync(member + ".held"));
+        assert.equal(existsSync(marker), false);
+        for (const backup of backups) {
+          assert.ok(existsSync(backup.manifestPath));
+          for (const path of backup.files) assert.equal(existsSync(path), path !== member || scenario === "replaced log");
+        }
+        return;
+      }
       const refusal = /windows-backup-stage-changed/u;
       await assert.rejects(retainCleanShutdownBackups(admission, clock, fresh.verified), refusal);
       assert.equal(existsSync(marker), late);
@@ -93,4 +111,76 @@ export async function checkKeeperSidecar(f: WindowsProfileCopy, clock: Clock, sc
       else assert.equal(entry.size, 0);
     } finally { spy.mockRestore(); }
   }));
+}
+
+function displace(path: string, replace: boolean) {
+  renameSync(path, path + ".held");
+  if (replace) copyFileSync(path + ".held", path, constants.COPYFILE_EXCL);
+}
+
+export async function checkSessionKeeper(f: WindowsProfileCopy, clock: Clock, scenario: string) {
+  const options = { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-session-keeper" };
+  const services = { clock, credentials: boundProfileCredentials(f.admission) };
+  AuthorityDatabase.open(f.admission, options, services).close();
+  const at = (age: number) => new Date(clock.nowMs() - age).toISOString();
+  const shutdown = scenario.includes("shutdown");
+  const newest = await writeInspectedTestBackup(f, at(1000), shutdown ? "shutdown" : "session");
+  const older = await writeInspectedTestBackup(f, at(2000), "session");
+  const directory = join(f.stateRoot, "backups", "authority");
+  const journal = (scenario === "older session" ? older : newest).path + "-journal";
+  const changed = scenario.endsWith("replacement") || scenario.endsWith("removal");
+  let calls = 0;
+  const observed = { ...clock, nowMs() {
+    if (++calls === 3 && scenario.startsWith("late")) {
+      if (changed) displace(newest.path, scenario.endsWith("replacement"));
+      else writePrivateStage(journal, Buffer.alloc(0));
+    }
+    return clock.nowMs();
+  } };
+  using database = AuthorityDatabase.open(f.admission, options, services);
+  const scheduler = createSessionBackups({ admission: f.admission, database, clock: observed, directory });
+  if (scenario === "cached shutdown") assert.equal(await scheduler.check(), "recent");
+  if (!scenario.startsWith("late")) writePrivateStage(journal, Buffer.alloc(0));
+  assert.equal(await scheduler.check(), "failed");
+  if (changed) {
+    if (scenario.endsWith("replacement")) rmSync(newest.path);
+    renameSync(newest.path + ".held", newest.path);
+  } else {
+    assert.equal(lstatSync(journal).size, 0);
+    rmSync(journal);
+  }
+  for (const backup of [older, newest]) {
+    for (const path of [...backup.files, backup.manifestPath]) assert.ok(existsSync(path));
+  }
+  assert.equal(await scheduler.check(), "recent");
+  assert.equal(existsSync(older.manifestPath), shutdown);
+}
+
+export async function checkPublishedMember(f: WindowsProfileCopy, clock: Clock, scenario: string) {
+  f.admission.release();
+  f.machine.release();
+  const directory = join(f.stateRoot, "backups", "authority");
+  const before = scenario.startsWith("before"), replace = scenario.includes("replace");
+  const suffix = scenario.includes("timeline") ? ".timeline.db" : scenario.includes("dashboard") ? ".dashboard.db" : "";
+  const factory = custody.backupPublication;
+  let member = "", manifest = "";
+  const spy = vi.spyOn(custody, "backupPublication").mockImplementation(() => {
+    const files = factory();
+    return { ...files, publish(stage, path) {
+      if (!path.endsWith(".manifest.json")) return files.publish(stage, path);
+      manifest = path;
+      member = path.slice(0, -".manifest.json".length) + suffix;
+      if (before) displace(member, replace);
+      files.publish(stage, path);
+      if (!before) displace(member, replace);
+    } };
+  });
+  try {
+    await assert.rejects(backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock), { name: "AutomaticShutdownBackupError" });
+    assert.ok(member && existsSync(member + ".held"));
+    assert.equal(existsSync(member), replace);
+    assert.equal(existsSync(manifest), !before);
+    if (!before || replace) assert.ok(readdirSync(directory).some(name => name.endsWith(".attempt")));
+    if (replace) assert.deepEqual(readFileSync(member), readFileSync(member + ".held"));
+  } finally { spy.mockRestore(); }
 }
