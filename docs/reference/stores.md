@@ -593,7 +593,8 @@ ChatGPT connection remains an execution requirement.
 
 ## 3 · Workflow consumers
 
-`src/workflows/registry.ts` lists public, Assistant-only, and child-only workflows.
+`src/workflows/registry.ts` lists public and Assistant-only workflows.
+`src/backend/app/registries/workflow-registrations.ts` adds child-only workflows.
 `src/backend/app/registries/workflow-bindings.ts` composes their modules from compiled contract
 namespaces. These examples show three of those compositions.
 

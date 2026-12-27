@@ -2,7 +2,8 @@ import type { RuntimeProfile } from "../../../models/config/define-runtime-isola
 import { composeWorkflowModule, type AnyWorkflowDefinition, type WorkflowModule } from "../../../workflow-kit/workflow-definition.js";
 import { taskStoreRegistry } from "./task-registry.js";
 import { compileRegisteredWorkflow } from "./workflow-descriptors.js";
-import { ASSISTANT_ONLY_WORKFLOWS, CHILD_ONLY_WORKFLOWS, PUBLIC_WORKFLOWS, WORKFLOW_REGISTRATIONS } from "../../../workflows/registry.js";
+import { ASSISTANT_ONLY_WORKFLOWS, PUBLIC_WORKFLOWS } from "../../../workflows/registry.js";
+import { CHILD_ONLY_WORKFLOWS, WORKFLOW_REGISTRATIONS } from "./workflow-registrations.js";
 
 export { workflowQueueCapabilities } from "./workflow-descriptors.js";
 

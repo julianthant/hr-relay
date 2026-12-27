@@ -31,5 +31,3 @@ export const registration = deepFreeze({
     defineStepProof(onboardingWorkflow, onboardingReferenceCheckDefinition),
   ],
 } as const);
-
-export { registration as i9Lookup } from "../i9-lookup/index.js";

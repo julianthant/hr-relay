@@ -57,7 +57,7 @@ export async function registeredWorkflowFingerprints(
   registrations?: readonly Readonly<{ definition: AnyWorkflowDefinition; proofs?: readonly Readonly<{ definition: AnyWorkflowDefinition }>[] }>[],
 ): Promise<Readonly<Record<string, string>>> {
   const [{ WORKFLOW_REGISTRATIONS }, { compileWorkflow }] = await Promise.all([
-    import("../../src/workflows/registry.js"), import("../../src/workflow-kit/workflow-definition.js"),
+    import("../../src/backend/app/registries/workflow-registrations.js"), import("../../src/workflow-kit/workflow-definition.js"),
   ]);
   const table = new Map<string, string>();
   for (const { definition } of (registrations ?? WORKFLOW_REGISTRATIONS).flatMap(registration => [registration, ...registration.proofs ?? []])) {

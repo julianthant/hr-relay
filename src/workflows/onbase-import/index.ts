@@ -11,5 +11,3 @@ export const registration = deepFreeze({
   loadStore: async () => (await import("./task-registry.js")).onbaseImportStore,
   proofs: [defineStepProof(onbaseImportWorkflow, onbaseImportPagesDefinition)],
 } as const);
-
-export { registration as onbase } from "../onbase/index.js";

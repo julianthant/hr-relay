@@ -2,14 +2,13 @@ import { bindRegisteredWorkflows } from "../workflow-kit/validation/workflow-mod
 import { registration as compensation } from "./comp-update/index.js";
 import type { AnyWorkflowDescriptor } from "../workflow-kit/workflow.js";
 import { registration as crmDocDownload } from "./crm-doc-download/index.js";
-import { registration as emergencyContact, emergencyContactMember } from "./emergency-contact/index.js";
-import { registration as i9CheckStart, i9Check } from "./i9-check-start/index.js";
+import { registration as emergencyContact } from "./emergency-contact/index.js";
+import { registration as i9CheckStart } from "./i9-check-start/index.js";
 import { registration as kronosPayRule } from "./kronos-pay-rule/index.js";
-import { registration as ocr, ocrPage } from "./ocr/index.js";
-import { registration as onbaseImport, onbase } from "./onbase-import/index.js";
+import { registration as onbaseImport } from "./onbase-import/index.js";
 import { registration as onbaseLookup } from "./onbase-lookup/index.js";
-import { registration as onboarding, i9Lookup } from "./onboarding/index.js";
-import { registration as processEid, processEidRow, processEidResults } from "./process-eid/index.js";
+import { registration as onboarding } from "./onboarding/index.js";
+import { registration as processEid } from "./process-eid/index.js";
 import { registration as personLookup } from "./person-lookup/index.js";
 import { registration as salaryCostTransfer } from "./salary-cost-transfer/index.js";
 import { registration as separations } from "./separations/index.js";
@@ -43,18 +42,7 @@ export const PUBLIC_WORKFLOWS = Object.freeze([
 
 export const ASSISTANT_ONLY_WORKFLOWS = Object.freeze([ucpathCheck] as const);
 
-export const CHILD_ONLY_WORKFLOWS = Object.freeze([
-  processEidRow,
-  processEidResults,
-  emergencyContactMember,
-  i9Check,
-  i9Lookup,
-  ocr,
-  ocrPage,
-  onbase,
-] as const);
-
-export const WORKFLOW_REGISTRATIONS = Object.freeze([...PUBLIC_WORKFLOWS, ...ASSISTANT_ONLY_WORKFLOWS, ...CHILD_ONLY_WORKFLOWS]);
+export const STANDALONE_WORKFLOWS = Object.freeze([...PUBLIC_WORKFLOWS, ...ASSISTANT_ONLY_WORKFLOWS]);
 
 export function createWorkflowDescriptorRegistry(
   publicDescriptors: readonly AnyWorkflowDescriptor[],
