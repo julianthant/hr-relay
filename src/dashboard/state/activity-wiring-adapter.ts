@@ -43,8 +43,7 @@ function useActivityRange(client: ActivityClient | undefined, range: ActivityDat
     resource.invalidate();
     listener();
   }), [activeClient, resource, revision]);
-  const snapshot = useCallback(() => revision.version, [revision]);
-  const version = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const version = useSyncExternalStore(subscribe, () => revision.version, () => revision.version);
   const [settledReport, setSettledReport] = useState<{ owner: typeof owner; selection: ActivityPopulationSelection }>();
   const settled = enabled && settledReport?.owner === owner ? settledReport : undefined;
   const nextSettled = enabled && base.state === "loaded" && settled?.selection !== base.value ? { owner, selection: base.value } : settled;
@@ -55,6 +54,7 @@ function useActivityRange(client: ActivityClient | undefined, range: ActivityDat
     const kept = keptActivityRanges.get(activeClient, owner, rangeKey)?.value;
     if (kept !== undefined && resource.snapshot().value !== kept.selection) resource.accept(kept.selection);
     if (kept !== undefined && kept.readVersion === version && systemClock.monotonicMs() - kept.readAt < kept.lifetimeMs) return;
+    if (resource.snapshot().state === "loaded") return resource.invalidate();
     const controller = new AbortController();
     queueMicrotask(function refresh() {
       if (controller.signal.aborted || revision.version !== version || resource.stale() !== reset) return;
