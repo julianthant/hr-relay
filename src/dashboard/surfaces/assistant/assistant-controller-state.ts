@@ -46,6 +46,7 @@ export type Outstanding = Readonly<{ requestId: number; messageId: string; abort
 export interface ControllerContext {
   readonly client: AssistantQueries; readonly history?: AssistantControllerHistory; readonly listeners: Set<() => void>;
   state: AssistantState; binding: Binding; commands: Binding['commands']; screen?: AssistantScreen; subjectRef?: string; origin: AssistantOrigin;
+  failed?: Pick<Outstanding, 'messageId' | 'onReceived'>;
   outstanding?: Outstanding; retired: boolean; conversationId: string;
 }
 
@@ -113,6 +114,7 @@ export function subscribe(ctx: ControllerContext, listener: () => void): () => v
 export function retire(ctx: ControllerContext): void {
   if (ctx.retired) return;
   abortTurn(ctx);
+  ctx.failed = undefined;
   ctx.retired = true;
   ctx.listeners.clear();
 }
@@ -160,6 +162,7 @@ export function bindController(ctx: ControllerContext, next: Binding): void {
   ctx.subjectRef = next.subjectRef;
   ctx.origin = originFor(next.view, next.subjectRef, next.runLabel);
   if (sameBinding(next, ctx.binding)) return;
+  ctx.failed = undefined;
   ctx.binding = next;
   abortTurn(ctx);
   publish(ctx, assistantReducer(ctx.state, { type: 'cancel' }));

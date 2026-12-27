@@ -47,7 +47,9 @@ async function settleStored(ctx: ControllerContext, request: Outstanding): Promi
 
 async function readBack(ctx: ControllerContext, request: Outstanding, fallback: AssistantAction): Promise<void> {
   const showFallback = () => {
-    if (live(ctx, request)) publishSettled(ctx, fallback);
+    if (!live(ctx, request)) return;
+    if (fallback.type === 'fail') ctx.failed = { messageId: request.messageId, onReceived: request.onReceived };
+    publishSettled(ctx, fallback);
   };
   await settleStored(ctx, request).then(settled => { if (!settled) showFallback(); }, showFallback);
 }
@@ -133,7 +135,9 @@ async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: Sent
 
 async function respond(ctx: ControllerContext, turn: SentTurn, action: AssistantAction) {
   const { requestId, prompt, messageId = crypto.randomUUID() } = turn;
-  const onReceived = action.type === 'send' ? action.onDispatch?.() : undefined;
+  const retry = ctx.failed;
+  ctx.failed = undefined;
+  const onReceived = action.type === 'send' ? action.onDispatch?.() : retry?.messageId === messageId ? retry.onReceived : undefined;
   const request = { requestId, messageId, onReceived, abort: new AbortController(), binding: ctx.binding };
   ctx.outstanding = request;
   const setup = assistantSetupCommand(prompt);
@@ -166,7 +170,10 @@ export function controllerAction(ctx: ControllerContext, action: AssistantAction
     return;
   }
   if (type === 'new-chat') ctx.conversationId = crypto.randomUUID();
-  if (type === 'new-chat' || type === 'cancel') abortTurn(ctx);
+  if (type === 'new-chat' || type === 'cancel') {
+    ctx.failed = undefined;
+    abortTurn(ctx);
+  }
   const previous = ctx.state;
   publish(ctx, assistantReducer(previous, action.type === 'send'
     ? { ...action, messageId: action.messageId ?? crypto.randomUUID(), screen: ctx.screen, subjectRef: ctx.subjectRef, origin: ctx.origin }
