@@ -11,7 +11,7 @@ import { createTimelineEmitter } from "../../../src/backend/storage/events/timel
 import { createNoteTimelineWriter } from "../../../src/backend/storage/events/note-timeline-writer.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
 import type { Clock } from "../../../src/rules/time/clock.js";
-import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../support/fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../../support/fixtures/intake-kernel-seams.js";
 import { testRunContinuation, testRunLifecycle, testRunService, testWorkerLifetime } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { unusedWorkerPool } from "../../support/helpers/backend/unused-worker-pool.js";
 import { AuthorityDatabase } from "../../support/helpers/synthetic-storage-admission.js";
@@ -181,8 +181,7 @@ function resolveWrite(database: AuthorityDatabase, clock: Clock, parked: RunReco
   const ids = { uuid: randomUUID };
   const kernel = createCommandKernel({
     authority: database, lifecycle: testRunService(database, clock), clock, ids, appVersion: "0.1.0",
-    descriptors, configIdentity: UNSTORED_CONFIG_IDENTITY, intakeParser: UNWIRED_INTAKE_PARSER,
-    intakeProjections: NO_INTAKE_PROJECTIONS, workerRuntime: { pool: unusedWorkerPool() },
+    descriptors, configIdentity: UNSTORED_CONFIG_IDENTITY, workerRuntime: { pool: unusedWorkerPool() },
     writeResolution: createWriteResolutionExecutor({ ids, descriptors,
       continuation: testRunContinuation(database, clock) }),
   });
