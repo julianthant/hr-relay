@@ -11,6 +11,7 @@ import * as launch from "../../../src/backend/app/config/launch-workspace.js";
 import * as lifetime from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../../src/backend/storage/configuration/duo-signing.js";
 import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
+import { DISPOSABLE_PROFILE_WORKSPACE_ENV } from "../../../src/models/config/secrets.js";
 import * as shutdown from "../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 
 const overrides = vi.hoisted(() => ({ kind: "", inodeAlias: "" }));
@@ -100,6 +101,7 @@ afterEach(() => {
     lock = undefined;
     busyLauncher = 0;
     busyLifetime = 0;
+    vi.unstubAllEnvs();
     overrides.kind = "";
     overrides.inodeAlias = "";
     vi.mocked(tmpdir).mockReset();
@@ -256,4 +258,46 @@ it.each([".tracker", join(".tracker", "data")])("refuses a linked %s before read
   const inspect = vi.spyOn(shutdown, "readPendingShutdownBackup");
   await refusedBeforeCopy("disposable-upgrade-source-refused");
   assert.equal(inspect.mock.calls.length, 0);
+});
+
+it.each([
+  ["missing", "ENOENT"],
+  ["private", "disposable-upgrade-failed"],
+  ["backup", "disposable-upgrade-backup-pending"],
+  ["control", "disposable-upgrade-control-refused"],
+  ["target", "disposable-profile-overlaps-installed-profile"],
+  ["launcher", "dashboard launcher already running"],
+  ["lifetime", "RUNTIME_ALREADY_RUNNING"],
+] as const)("prints only the safe CLI failure for %s", async (kind, expected) => {
+  const { disposableUpgradeCli } = await import("../../../scripts/profiles/disposable-upgrade.js");
+  const error = vi.fn<(line: string) => void>();
+  if (kind === "missing") renameSync(source, join(sandbox, "missing"));
+  if (kind === "private") vi.spyOn(rehearsal, "rebindControlWorkspace").mockImplementation(() => { throw new Error(source); });
+  if (kind === "backup") writeFileSync(join(source, ".tracker", "data", "shutdown-backup.pending.json"), JSON.stringify({ people: [randomUUID()] }));
+  if (kind === "control") writeFileSync(join(source, rehearsal.rehearsalControlFiles[0]), "{");
+  if (kind === "target") vi.mocked(tmpdir).mockReturnValue(source);
+  const held = await acquire(0);
+  try {
+    if (kind === "launcher") busyLauncher = held.port;
+    if (kind === "lifetime") busyLifetime = held.port;
+    assert.equal(await disposableUpgradeCli(["--copy-only"], report, error), 1);
+    assert.deepEqual(error.mock.calls, [[expected + "\n"]]);
+    assert.equal(report.mock.calls.length, 0);
+    assert.equal(vi.mocked(runDevDashboard).mock.calls.length, 0);
+    assert.deepEqual(readdirSync(root), []);
+  } finally { await held.close(); }
+});
+
+it("launches the ordinary backend once after releasing both locks and returns its exit code", async () => {
+  const { disposableUpgradeCli } = await import("../../../scripts/profiles/disposable-upgrade.js");
+  const error = vi.fn<(line: string) => void>();
+  vi.stubEnv(DISPOSABLE_PROFILE_WORKSPACE_ENV, undefined);
+  assert.equal(await disposableUpgradeCli([], report, error), 7);
+  const [folder] = readdirSync(root);
+  const target = join(root, folder);
+  assert.deepEqual(error.mock.calls, []);
+  assert.deepEqual(report.mock.calls, [[`Disposable profile: ${target}\n`]]);
+  assert.equal(process.env[DISPOSABLE_PROFILE_WORKSPACE_ENV], target);
+  assert.deepEqual(vi.mocked(runDevDashboard).mock.calls, [[{ mode: "backend", profile: "development", frontendOwnerFile: join(target, "frontend-owner") }]]);
+  assert.ok(report.mock.invocationCallOrder[0] < vi.mocked(runDevDashboard).mock.invocationCallOrder[0]);
 });
