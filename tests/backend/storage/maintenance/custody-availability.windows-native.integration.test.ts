@@ -171,8 +171,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     const directory = join(f.stateRoot, "backups", "authority");
     const donor = join(f.workspace, "donor.db");
     const timestamp = "2026-11-04T02:00:01.000Z";
-    f.admission.release();
-    f.machine.release();
+    f.admission.release(); f.machine.release();
     copyFileSync(f.path, donor);
     {
       using database = new DatabaseSync(donor);
@@ -245,8 +244,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   });
   it.each(["killed writer", "torn frame", "checkpoint", "log only"])("reads the last Windows commit after %s", async scenario => {
     await using f = await openProfile();
-    f.admission.release();
-    f.machine.release();
+    f.admission.release(); f.machine.release();
     const log = scenario === "log only";
     const source = log ? join(f.stateRoot, "timeline.db") : f.path;
     const sql = log ? "UPDATE activity_timing_revision SET revision=revision+1 WHERE id=1"
@@ -287,8 +285,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   });
   async function captureBackup(at: typeof clock) {
     await using f = await openProfile();
-    f.admission.release();
-    f.machine.release();
+    f.admission.release(); f.machine.release();
     const settled = await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, at).catch((error: unknown) => {
       const seen = new Set<Error>();
       let cause = error;
@@ -324,8 +321,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   beforeAll(async () => { priorBackup = await captureBackup(clock); });
   it.each(["commit", "new WAL", "WAL at manifest move"])("discards the Windows attempt after a late %s", async scenario => {
     await using f = await openProfile();
-    f.admission.release();
-    f.machine.release();
+    f.admission.release(); f.machine.release();
     const directory = installBackup(f, priorBackup);
     const previous = workspaceSnapshot(directory);
     assert.equal(Object.keys(previous).filter(name => name.endsWith(".manifest.json")).length, 1);
@@ -392,6 +388,8 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     await f.closeController();
     const directory = join(f.stateRoot, "backups", "authority");
     createPrivateDirectory(directory, { recursive: true, mode: 0o700 });
+    assert.equal(lstatSync(f.path + "-wal", { throwIfNoEntry: false }), undefined);
+    assert.equal(lstatSync(f.path + "-shm", { throwIfNoEntry: false }), undefined);
     const before = databaseFiles(f.stateRoot);
     writePrivateStage(join(directory, "unrelated"), Buffer.from("keep"));
     await crashBackup(f.workspace, directory, "copy");
