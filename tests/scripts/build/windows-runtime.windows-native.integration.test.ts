@@ -44,8 +44,9 @@ it.each([
 
 it("reports the packaged worker step and code without its private diagnostics", () => {
   const warning = "[dashboard] Backup not made. Windows could not confirm that the files were closed.";
-  expect(backupWarning("private text\r\n" + warning + "\r\n")).toBe(warning);
+  expect(backupWarning("private text\r\n" + warning + "\r\n")).toEqual({ reason: "windows-root-unproved", message: warning });
   expect(backupWarning(warning + " private text")).toBeUndefined();
+  expect(backupWarning("[dashboard] Backup not made. Windows private text")).toBeUndefined();
   const stderr = [
     "private text",
     "worker-step:openWorker:124:8",
@@ -67,8 +68,8 @@ function backupWarning(stderr: string) {
   const lines = new Set(stderr.split(/\r?\n/u));
   return ["windows-root-unproved", "windows-root-busy", "windows-root-changed", "authority-readonly-source-journal-unsettled",
     "windows-backup-stage-changed", "windows-backup-pending", "windows-backup-published", "unclassified"]
-    .map(reason => "[dashboard] " + backupRefusalMessage(new Error(reason)))
-    .find(message => lines.has(message));
+    .map(reason => ({ reason, message: "[dashboard] " + backupRefusalMessage(new Error(reason)) }))
+    .find(({ message }) => lines.has(message));
 }
 
 type Profile = Awaited<ReturnType<typeof createBoundProfileFixture>>;
@@ -182,7 +183,8 @@ async function runSession(runtime: string, folder: string, options: WindowsRun) 
     });
   });
   expect(messages).toEqual([{ type: "hrauto-dashboard-ready" }, { type: "relay-dashboard-stopped", state: "clean" }]);
-  expect(backupWarning(stderr)).toBeUndefined();
+  const warning = backupWarning(stderr);
+  expect(warning?.message, warning?.reason).toBeUndefined();
   expect(readPendingShutdownBackup(workspace)?.size, "Packaged shutdown left a pending backup").toBeUndefined();
   expect(existsSync(backupDirectory), "Packaged dashboard skipped the profile backup").toBe(true);
   expect(readdirSync(backupDirectory).filter(name => name.endsWith(".shutdown.sqlite.manifest.json"))).toHaveLength(1);
