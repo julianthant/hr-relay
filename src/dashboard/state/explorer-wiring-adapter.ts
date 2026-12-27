@@ -29,53 +29,107 @@ function projectDefinition(result: RetainedRead<WorkflowExplorerWire>, held: Wor
   return held === undefined ? { state: "loading" } : { state: "ready", spec: held.reviewSpec };
 }
 
-function refreshMismatch(resource: SettingsRead<WorkflowExplorerWire>, retry: () => Promise<unknown> | undefined) {
-  const settled = resource.snapshot();
-  const pending = retry();
-  if (settled.state !== "loaded" || resource.snapshot() !== settled || pending === undefined) return;
-  let current = true;
-  void pending.then(() => {
-    if (current && resource.snapshot() === settled) void retry();
+type ExplorerResource = SettingsRead<WorkflowExplorerWire>;
+type ReadExplorer = (signal: AbortSignal, refresh: boolean) => Promise<unknown>;
+
+function mountExplorer(resource: ExplorerResource, read: ReadExplorer) {
+  let controller = new AbortController();
+  let generation = resource.stale();
+  let reset = false;
+  let mismatch: (() => void) | undefined;
+  function clearWake() {
+    document.removeEventListener("visibilitychange", wake);
+    mismatch = undefined;
+    reset = false;
+  }
+  function wake() {
+    if (controller.signal.aborted || (!reset && !mismatch)) return;
+    if (document.visibilityState === "hidden") {
+      document.addEventListener("visibilitychange", wake);
+      return;
+    }
+    if (mismatch) return mismatch();
+    clearWake();
+    void read(controller.signal, true);
+  }
+  const unsubscribe = resource.subscribe(() => {
+    if (generation === resource.stale()) return;
+    generation = resource.stale();
+    controller.abort();
+    controller = new AbortController();
+    reset = true;
+    wake();
   });
-  return () => { current = false; };
+  void read(controller.signal, resource.snapshot().state !== "loaded");
+  return {
+    retry() {
+      clearWake();
+      return read(controller.signal, true);
+    },
+    defer(retry: () => void) {
+      mismatch = retry;
+      wake();
+      return () => {
+        if (mismatch === retry) mismatch = undefined;
+        if (!reset && !mismatch) clearWake();
+      };
+    },
+    dispose() {
+      unsubscribe();
+      clearWake();
+      controller.abort();
+    },
+  };
+}
+
+function refreshMismatch(owner: ReturnType<typeof mountExplorer>, resource: ExplorerResource, retry: () => Promise<unknown> | undefined) {
+  let current = true;
+  let cancel = owner.defer(() => {
+    const settled = resource.snapshot();
+    const pending = retry();
+    if (settled.state !== "loaded" || resource.snapshot() !== settled) return;
+    void pending?.then(() => {
+      if (current && resource.snapshot() === settled) cancel = owner.defer(retry);
+    });
+  });
+  return () => {
+    current = false;
+    cancel();
+  };
 }
 
 export function useExplorerWiring(client: Pick<ExplorerQueries, "workflowExplorer"> | undefined, workflowId: string | undefined, version?: number): Readonly<{
   state: ExplorerWiringState; retry: () => void; workflows: WorkflowExplorerWire["workflows"] | undefined; resource: SettingsRead<WorkflowExplorerWire>; reading: boolean;
 }> {
   const descriptorHash = useDashboardCommandBinding()?.authority.epoch.bootstrap.descriptorHash;
-  const resource = useSettingsRead<WorkflowExplorerWire>(client ?? unavailableExplorerClient, "explorer", { invalidation: "retain" });
+  const resource = useSettingsRead<WorkflowExplorerWire>(client ?? unavailableExplorerClient, "explorer", { invalidation: "retain-deferred" });
   const result = useSyncExternalStore(resource.subscribe, resource.snapshot, resource.snapshot);
   const [requestedRefresh, setRequestedRefresh] = useState<RetainedRead<WorkflowExplorerWire>>();
-  const readScope = useRef<AbortController | undefined>(undefined);
+  const owner = useRef<ReturnType<typeof mountExplorer> | undefined>(undefined);
   if (requestedRefresh !== undefined && requestedRefresh !== result) setRequestedRefresh(undefined);
-  const read = useCallback((refresh: boolean) => {
-    const signal = readScope.current?.signal;
-    if (client === undefined || signal === undefined) return;
-    const generation = resource.stale();
-    const fresh = refresh || resource.snapshot().state !== "loaded";
-    return resource.read(requestSignal => client.workflowExplorer(requestSignal, { descriptorHash, refresh: fresh || resource.stale() !== generation }),
-      "DASHBOARD_READ_FAILED", undefined, signal).catch(() => resource.snapshot());
-  }, [client, descriptorHash, resource]);
   const retry = useCallback(() => {
     const before = resource.snapshot();
-    const pending = read(true);
+    const pending = owner.current?.retry();
     const after = resource.snapshot();
     if (after !== before && after.state === "loading") setRequestedRefresh(after);
     return pending;
-  }, [read, resource]);
+  }, [resource]);
   const selected = workflowId !== undefined;
   useEffect(() => {
-    if (!selected) return;
-    const controller = new AbortController();
-    readScope.current = controller;
-    void read(false);
-    return () => { readScope.current = undefined; controller.abort(); };
-  }, [read, selected]);
+    if (!selected || client === undefined) return;
+    const mounted = mountExplorer(resource, (signal, refresh) =>
+      resource.read(requestSignal => client.workflowExplorer(requestSignal, { descriptorHash, refresh }),
+        "DASHBOARD_READ_FAILED", undefined, signal).catch(() => resource.snapshot()));
+    owner.current = mounted;
+    return () => {
+      owner.current = undefined;
+      mounted.dispose();
+    };
+  }, [client, descriptorHash, resource, selected]);
   const held = result.value?.workflows.find(candidate => candidate.id === workflowId);
   const mismatched = held !== undefined && version !== undefined && held.version !== version;
   useEffect(() => {
-    if (mismatched) return refreshMismatch(resource, retry);
+    if (mismatched && owner.current) return refreshMismatch(owner.current, resource, retry);
   }, [mismatched, resource, retry, version, workflowId]);
   const state = ((): ExplorerWiringState => {
     if (workflowId === undefined) return { state: "idle" };
