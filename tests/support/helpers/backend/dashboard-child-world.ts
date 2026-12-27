@@ -2,6 +2,7 @@ import { testProcessImport } from "../../compiled-process.js";
 import { ownWorkerChild } from "../owned-child.js";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { realWorkerProcessSpawner, type WorkerCliLaunchSpec, type WorkerProcessSpawner } from "../../../../src/backend/app/composition/dashboard/worker-process.js";
 import { createNominatimGeocodeAdapter } from "../../../../src/backend/processing/providers/geocode-adapters.js";
 import type { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
@@ -17,8 +18,8 @@ export interface RealChildRecord {
 }
 
 export function journeyPreload(fault: string) {
-  if (fault === "hire-journey") return ["--import", new URL("../onboarding-journey-preload.ts", import.meta.url).href];
-  if (fault === "pay-rule-journey") return ["--import", new URL("../pay-rule-journey-preload.ts", import.meta.url).href];
+  if (fault === "hire-journey") return ["--import", pathToFileURL(join(import.meta.dirname, "..", "onboarding-journey-preload.ts")).href];
+  if (fault === "pay-rule-journey") return ["--import", pathToFileURL(join(import.meta.dirname, "..", "pay-rule-journey-preload.ts")).href];
   return [];
 }
 
