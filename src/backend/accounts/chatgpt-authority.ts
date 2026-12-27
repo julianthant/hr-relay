@@ -110,6 +110,11 @@ async function revoke(ctx: AccountContext, prepared: Parameters<typeof request>[
 
 const hasSignIn = (record: ChatGptCredentialRecord | undefined, cleared: boolean) => cleared || record?.registration != null;
 
+function signOutReplacement(current: ChatGptCredentialRecord | undefined) {
+  if (current === undefined || current.registration === null && current.clientId === null) return undefined;
+  return { record: forgotten(current), revision: current.revision };
+}
+
 export async function disconnect(ctx: AccountContext, prepareBoundary?: (
   record?: { revision: number; clearedSignIn: boolean },
 ) => Promise<(remoteRevocation: ChatGptSignedOut["remoteRevocation"], signedIn: boolean) => void>): Promise<ChatGptSignedOut> {
@@ -133,8 +138,7 @@ export async function disconnect(ctx: AccountContext, prepareBoundary?: (
       const refreshToken = current?.session?.refreshToken, clientId = current?.clientId;
       const renewable = refreshToken != null && clientId != null;
       const prepared = renewable ? await prepareRevocation(ctx, refreshToken, clientId) : undefined;
-      const replacement = current === undefined || current.registration === null && current.clientId === null
-        ? undefined : { record: forgotten(current), revision: current.revision };
+      const replacement = signOutReplacement(current);
       assertResourceClosure(ctx); assertCurrent();
       let remoteRevocation: ChatGptSignedOut["remoteRevocation"] = renewable ? "unconfirmed" : "not-needed";
       if (commit !== undefined) {
