@@ -97,7 +97,7 @@ it("drops add progress when the panel unmounts and ignores its late settlement",
 
 it.each(["normal", "refused"] as const)("reports each %s Add once to the current toast callback even when it changes", async outcome => {
   vi.useFakeTimers();
-  window.history.replaceState(null, "", `/?sessionsPreview=empty&workerCommandPreview=${outcome}`);
+  window.history.replaceState(null, "", `/?sessionsPreview=empty${outcome === "normal" ? "" : `&workerCommandPreview=${outcome}`}`);
   root = createRoot(document.createElement("div"));
   const calls: Parameters<ToastContextValue["toast"]>[0][] = [];
   let add: () => void;
