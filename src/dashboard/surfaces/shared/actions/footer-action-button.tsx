@@ -92,13 +92,14 @@ export function FooterActionButton(props: FooterButtonProps) {
   const { action, target, flipped, pressed } = props;
   const shown = shownAction(action, flipped);
   const reason = useDashboardReadOnlyReason();
-  const disabled = action.kind === "command" && reason !== undefined;
+  const stale = isToggle(action) && action.expectedVersion !== target.expectedVersion;
+  const disabled = stale || (action.kind === "command" && reason !== undefined);
   return <IconActionButton
     pending={pressed?.key === action.key && pressed.version === target.expectedVersion}
     tone={INTENT_TONE[action.intent]}
     icon={ICONS[shown.icon ?? "external"]}
     label={shown.label}
-    title={disabled ? reason : shown.label}
+    title={disabled ? reason ?? "The action is out of date." : shown.label}
     disabled={disabled}
     onClick={event => press(event, props)}
   />;

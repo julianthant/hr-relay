@@ -47,7 +47,9 @@ export function FooterActions({
   const [flip, setFlip] = useState<Flip>(null);
   const delivered = useRef<NonNullable<Flip>["press"] | null>(null);
   const servedToggle = footer.find(isToggle);
-  const matches = flip !== null && flip.press.runId === target.runId && servedToggle !== undefined && servedToggle.expectedVersion === target.expectedVersion;
+  const writable = useDashboardReadOnlyReason() === undefined;
+  const matches = writable && flip !== null && flip.press.runId === target.runId
+    && servedToggle !== undefined && servedToggle.expectedVersion === target.expectedVersion;
   const flipHolds = matches && flip.command === servedToggle.command && flip.press.version === target.expectedVersion;
   useEffect(() => {
     if (flip === null || flipHolds) return;
@@ -56,7 +58,7 @@ export function FooterActions({
     setFlip(null);
     if (opposite && flip.queued && delivered.current !== flip.press) {
       delivered.current = flip.press;
-      void onAction(servedToggle, target);
+      void onAction(servedToggle, target)?.catch((cause: unknown) => window.reportError(cause));
     }
   }, [flip, flipHolds, matches, servedToggle, target, onAction]);
   if (footer.length === 0) return null;
