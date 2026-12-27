@@ -17,13 +17,11 @@ import { resultClient, type ScriptedReply } from '../../../support/helpers/dashb
 import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings-storage-doctor-fixtures.js';
 
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
-
 const ACTIVE = '5b7f1f0e-6a3c-4a55-9a0e-0c1f6f1f2a10';
 const NOT_SENT = { tone: 'warning', title: 'Message not sent' };
 const row = { messageId: '10000000-0000-4000-8000-000000000001', message: 'Earlier question', attachments: [] };
 const adapter = createSpreadsheetWiringAdapter(createDashboardClient({ baseUrl: 'http://localhost', fetchImpl: () => { throw Error('Unused'); } }));
 const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { throw new Error('unexpected direct send'); } });
-
 const ready = (name: string): AssistantFile => ({ id: name, name, status: 'Attached', stage: { state: 'ready', source: new File(['%PDF-1.4'], name) } });
 const staged = (name: string): AssistantStageResult => ({ state: 'staged',
   attachment: { id: crypto.randomUUID(), mediaType: 'application/pdf', name, byteLength: 8, expiresAt: '2099-01-01T00:00:00.000Z' } });
@@ -88,7 +86,6 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
 function fileStatus(removeButton: HTMLButtonElement) {
   return removeButton.closest('.hub-file')?.querySelector('[role="status"]')?.textContent;
 }
-
 const type = (host: HTMLElement, text: string) => act(async () => {
   const textarea = host.querySelector('textarea');
   assert.ok(textarea);
@@ -183,7 +180,6 @@ it('does not claim an unsent message when the chat closes after the message left
   await act(async () => { gate.reject(new Error('Delivery unknown')); });
   expect(panel.toast).not.toHaveBeenCalled();
 });
-
 const expired = new CatalogedError('ASSISTANT_ATTACHMENT_UNAVAILABLE', { disposition: 'refused', retryable: false, wireText: 'catalog' });
 
 it('uploads expired copies again in the same Send', async () => {
