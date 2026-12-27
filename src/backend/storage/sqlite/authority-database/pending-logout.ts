@@ -17,7 +17,11 @@ import { inspectNativeAuthority, type NativeInspection } from "../authority-insp
 import type { AuthorityRepositories, PendingLogoutServices } from "../authority-repositories.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../migrations.js";
 import { withAuthorityDatabaseReadOnly } from "../readonly-authority-snapshot.js";
-import { createLogoutContext, probeLogoutCopyBrowsers, publishPendingLogout, type LogoutContext, type LogoutCustody, type LogoutInspection, assertPendingLogoutCompletion, assertPendingLogoutPublication, capturePendingLogoutSource } from "./pending-logout-custody.js";
+import {
+  createLogoutContext, probeLogoutCopyBrowsers, publishPendingLogout,
+  type LogoutContext, type LogoutCustody, type LogoutInspection,
+  assertPendingLogoutCompletion, assertPendingLogoutPublication, capturePendingLogoutSource,
+} from "./pending-logout-custody.js";
 import type { SessionReader } from "./session.js";
 
 type OpenLogoutInspection = (admission: RuntimeAdmission, path: string, clock: Clock) => {
