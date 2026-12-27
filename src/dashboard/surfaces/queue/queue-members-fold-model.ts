@@ -92,8 +92,12 @@ function showDoneWord(label: string, shown?: QueueSurfaceWire): boolean {
   return label === "Done outside Relay" || (outcome !== undefined && outcome.tone !== "success");
 }
 
+function memberDisplayStatus(line: QueueMemberLine, shown?: QueueSurfaceWire) {
+  return dsStatusOf(shown?.status ?? memberLineStatus(line));
+}
+
 export function memberWord(line: QueueMemberLine, groupWaits: boolean, label: string, shown?: QueueSurfaceWire): string | undefined {
-  const status = dsStatusOf(shown?.status ?? memberLineStatus(line));
+  const status = memberDisplayStatus(line, shown);
   if (shown === undefined ? unclearSave(line) : status === "parked") return "Unclear save";
   const record = recordOf(line);
   if (hasPreviewOrQueuedFiling(record)) return label;
