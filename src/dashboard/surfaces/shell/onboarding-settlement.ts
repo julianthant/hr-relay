@@ -1,10 +1,13 @@
 import { ProfileOnboardingBrowserFailureCodeSchema, PROFILE_ONBOARDING_STATE, profilePendingStep } from "../../../models/profiles/public-profile.js";
 import type { PublicProfileState } from "../../../models/profiles/public-profile.js";
+import { DashboardClientError } from "../../client/errors.js";
 import type { DashboardClient } from "../../client/index.js";
+import { readDeadlineExpired } from "../../client/read-deadline.js";
+import { DASHBOARD_READ_FAILED } from "./onboarding-account-model.js";
+import type { SessionCore } from "./onboarding-session-model.js";
 import { closureUncertain, failedState, heldLogout, type PendingLogout } from "./onboarding-profile-state.js";
 
-
-export type SessionSettlement = { client: DashboardClient; state?: PublicProfileState; failure: boolean; gate?: boolean;
+export type SessionSettlement = { client: DashboardClient; state?: PublicProfileState; failure: boolean; startupFailure?: boolean; gate?: boolean;
   signInRefusal?: Extract<PublicProfileState, { state: "refused" }> };
 
 function logoutSettlement(current: SessionSettlement, pending: PendingLogout, value: PublicProfileState, client: DashboardClient): SessionSettlement | undefined {
@@ -46,12 +49,49 @@ export function sessionView(settlement: SessionSettlement | undefined, client: D
   const active = state?.state === "active" ? state : undefined;
   const onboarding = state?.state === PROFILE_ONBOARDING_STATE ? state : undefined;
   const refusal = owned.gate === true && state?.state === "refused" ? state.code : undefined;
-  return { state, failure: owned.failure === true, active, onboarding, refusal, signInRefusal };
+  const failure = owned.failure === true;
+  const wait = waitFlags(state, failure, owned.startupFailure === true);
+  return { state, failure, active, onboarding, refusal, signInRefusal, wait };
 }
 
-export function waitFlags(state: PublicProfileState | undefined, failure: boolean) {
+function waitFlags(state: PublicProfileState | undefined, failure: boolean, startupFailure: boolean) {
   const loggingOut = heldLogout(state) !== undefined;
   const recovering = failure && state === undefined || closureUncertain(state);
   const awaitingSession = recovering || loggingOut;
-  return { awaitingSession, loggingOut, pendingLogout: state?.state === "cancelling" ? state.operationId : undefined, recovering };
+  return { idle: startupFailure && state === undefined, awaitingSession, loggingOut, pendingLogout: state?.state === "cancelling" ? state.operationId : undefined, recovering };
+}
+
+export const staleRead = (value: PublicProfileState): boolean => value.state === "refused" && value.code === "PROFILE_SESSION_STALE";
+
+export type RetryGate = { idle: boolean; resume?: () => void };
+type SessionWait = Pick<ReturnType<typeof waitFlags>, "recovering" | "loggingOut" | "pendingLogout">;
+
+function settlesWait(value: PublicProfileState, { recovering, loggingOut, pendingLogout }: SessionWait, idle: boolean): boolean {
+  if (value.state === "active") return true;
+  if (recovering && !staleRead(value) && (idle || !closureUncertain(value))) return true;
+  return loggingOut && !staleRead(value) && (value.state !== "cancelling" || pendingLogout === undefined || value.operationId === pendingLogout);
+}
+
+export function readSession(core: SessionCore, current: () => boolean, settle = core.settle, startup = false): Promise<void> {
+  return core.read().then(value => { if (current()) settle(value); }, (error: unknown) => {
+    if (!current()) return;
+    if (readDeadlineExpired(error)) settle({ state: "error", code: DASHBOARD_READ_FAILED });
+    else if (error instanceof DashboardClientError && error.kind === "schema") settle({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" });
+    else core.fail(startup);
+  });
+}
+
+export function readWaitingSession(core: SessionCore, wait: SessionWait, gate: RetryGate, stop: () => void): Promise<void> {
+  const { idle } = gate;
+  const current = core.watch(core.generation.current);
+  function settle(value: PublicProfileState) {
+    if (closureUncertain(value)) gate.idle = false;
+    else if (wait.recovering) stop();
+    core.settle(value);
+  }
+  return core.read().then(value => {
+    if (current() && settlesWait(value, wait, idle)) settle(value);
+  }, (error: unknown) => {
+    if (current() && error instanceof DashboardClientError && error.kind === "schema") settle({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" });
+  });
 }
