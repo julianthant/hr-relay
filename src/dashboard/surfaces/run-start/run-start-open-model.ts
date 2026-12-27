@@ -29,12 +29,12 @@ type OpenContext = Readonly<{
 
 function keepsOpenRerun({ form, options, source, sending, refs: { live } }: OpenContext): boolean {
   const { openedFor: previous, restoredFor: restored } = live;
-  if (!previous || previous.source !== options.rerunSource || previous.text !== options.rerunInputText) return false;
+  if (!previous || previous.source !== options.rerunSource) return false;
   if (source.kind === "rerun" && source.load.state === "failed") {
-    live.openedFor = { ...previous, service: form.launchService };
+    live.openedFor = { ...previous, text: options.rerunInputText, service: form.launchService };
     return true;
   }
-  if (previous.service !== form.launchService) return false;
+  if (previous.text !== options.rerunInputText || previous.service !== form.launchService) return false;
   if (sending || source.kind === "start" || source.load.state === "loading") return true;
   return restored === undefined || sameDefinition(restored, workflowById(form.workflows, restored.workflowId));
 }
@@ -66,6 +66,7 @@ export function openRunStartDialog(context: OpenContext): void {
   if (!context.options.open || context.refs.retired) {
     live.openedFor = undefined;
     live.restoredFor = undefined;
+    if (context.options.open && context.refs.retired) context.options.retire?.();
     return;
   }
   if (keepsSending(context) || keepsOpenRerun(context)) return;

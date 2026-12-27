@@ -17,7 +17,7 @@ const offersOcrReadings = ({ form }: Pick<StepRow, "form">): boolean => form?.fi
 export type Lifecycle = ReturnType<typeof useRunStartLifecycle>;
 export type Checks = ReturnType<typeof useRunChecks>;
 type SubmitRef = RefObject<(() => void) | null>;
-type RunStartRerun = Readonly<{ source: RerunLaunchSource; inputText?: string | undefined; oneClick?: boolean | undefined }>;
+type RunStartRerun = Readonly<{ source: RerunLaunchSource; inputText?: string | undefined; oneClick?: boolean | undefined; retire?: () => void }>;
 
 const ENTER_SKIPS = 'a, button, select, input[type="radio"], input[type="checkbox"], [role="checkbox"], [role="switch"], [role="combobox"], [role="listbox"], [role="menu"], [role="option"], [data-run-check], [data-check-result]';
 
@@ -74,7 +74,7 @@ export type RunStartDialogProps = {
 };
 
 function lifecycleOptionsOf({ rerun, ...props }: RunStartDialogProps) {
-  return { hidden: false, onApplied: undefined, ...props, rerunSource: rerun?.source, rerunInputText: rerun?.inputText, rerunInOneClick: rerun?.oneClick ?? false };
+  return { hidden: false, onApplied: undefined, ...props, retire: rerun?.retire, rerunSource: rerun?.source, rerunInputText: rerun?.inputText, rerunInOneClick: rerun?.oneClick ?? false };
 }
 
 function requiresOcrOf({ isRerun, customizeSteps, currentStage, rows, pdfSurface, pdfInput, selectedStepKeys }: Lifecycle, typedOcr: boolean): boolean {
@@ -101,17 +101,18 @@ function refusedStart(refusable: boolean, { dialogView, primaryInput }: ReturnTy
 export function useRunStartDialog(props: RunStartDialogProps) {
   const { rerun } = props;
   const options = lifecycleOptionsOf(props);
-  const { open, hidden } = options;
+  const { hidden } = options;
   const submitRef = useRef<(() => void) | null>(null);
   const autoStart = useRef<(() => void) | null>(null);
   const lifecycle = useRunStartLifecycle(options, autoStart);
-  const { isRerun, currentStage, workflow, openRowDrafts, send } = lifecycle;
+  const { open, isRerun, currentStage, workflow, openRowDrafts, send } = lifecycle;
+  const active = open && !hidden;
   const typedOcr = openRowDrafts.some(offersOcrReadings);
   const checksStage = currentStage === "Start" || (!isRerun && currentStage === "Steps");
   const { duoNotSetUp, duoKeys } = props.settingsFix ?? {};
-  const checks = useRunChecks(lifecycle.client, { workflowId: workflow?.workflowId, active: open && !hidden, duoNotSetUp, duoKeys,
+  const checks = useRunChecks(lifecycle.client, { workflowId: workflow?.workflowId, active, duoNotSetUp, duoKeys,
     revision: lifecycle.view.checksRevision, prepare: checksStage, open, requiresOcr: requiresOcrOf(lifecycle, typedOcr) });
-  const { fixCheck, recheck, releaseReviewFocus, settleReview } = useRunCheckNavigation(checks, props, lifecycle);
+  const { fixCheck, recheck, releaseReviewFocus, settleReview } = useRunCheckNavigation(checks, { ...props, open }, lifecycle);
   useEffect(settleReview);
   const typedInputRef = useRef<HTMLTextAreaElement>(null);
   const preview = useRunStartInputPreview(lifecycle, rerun?.source);
@@ -119,12 +120,12 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const openRows: readonly OpenStepRow[] = useMemo(() => openRowDrafts.map(({ row, form, draft }) => rowOpenFold(row, form, draft, { submissions })),
     [openRowDrafts, submissions]);
   const derived = runStartDerived({ lifecycle, checks, preview, openRows, typedOcr, typedInputRef });
-  const allowed = open && !hidden && checks.eligible;
+  const allowed = active && checks.eligible;
   const oneClickReady = !derived.spreadsheetsReading && oneClickReadyOf(lifecycle, checks);
   useKeepFocusInDialog(lifecycle.drawn, releaseReviewFocus);
   const continuing = useOneClickStart(allowed, oneClickReady, submitRef, lifecycle);
   const explicit = useRef(false);
-  const submit = hidden || !derived.dialogView.primary.enabled ? null : () => {
+  const submit = !active || !derived.dialogView.primary.enabled ? null : () => {
     try {
       const event = derived.dialogView.primary.event(derived.primaryInput);
       if (event.type === "start") continuing.current = allowed;

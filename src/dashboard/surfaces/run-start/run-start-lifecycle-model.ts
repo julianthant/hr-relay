@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import { commandAttemptView } from "../../app/commands/command-outcome.js";
 import { sampleRunRefusalToast } from "../../app/commands/command-result.js";
@@ -139,12 +139,10 @@ function useCloseAndReset(form: Draft, options: RunStartLifecycleOptions, send: 
 
 function useLifecycleMachine(form: Draft, options: RunStartLifecycleOptions, refs: Refs, submitRef: RefObject<(() => void) | null>) {
   const [requestProblem, setRequestProblem] = useState<string | null>(null);
-  const { open, rerunSource, rerunInputText } = options;
   const scope = form.commandBinding?.scope;
-  const sourceOwner = useMemo(() => open && !refs.retired && rerunSource !== undefined ? { rerunSource, rerunInputText, scope, service: form.launchService } : undefined,
-    [open, refs.retired, rerunSource, rerunInputText, scope, form.launchService]);
   const { state: machine, send } = useRunDialogMachine({
-    sourceOwner,
+    sourceOwner: form.sourceOwner,
+    commitBinding: form.commitBinding,
     stage: form.currentStage,
     setStage: next => { if (!refs.live.suppressStage) form.setCurrentStage(next); },
     fingerprint: form.requestFingerprint,
@@ -173,15 +171,15 @@ type LifecycleMachine = ReturnType<typeof useLifecycleMachine>;
 export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRef: RefObject<(() => void) | null>) {
   const { open, hidden, catalog, rerunSource, rerunInOneClick } = options;
   const refs = useOpenRefs(options);
-  const form = useRunStartDraft(options);
+  const form = useRunStartDraft(options, open && !refs.retired);
   const machine = useLifecycleMachine(form, options, refs, submitRef);
   const { view, send, sending } = machine;
   const authority = (): AuthorityCheck => {
-    const binding = form.commandBindingRef.current;
+    const binding = form.installed ? form.commandBinding : undefined;
     return binding !== undefined && binding.scope.readOnlyReason === undefined && binding.scope.client === form.client && binding.scope.actorId === options.actorId ? { state: "ok" } : { state: "replaced" };
   };
   const { selectWorkflow, pickWorkflow } = useWorkflowSelection(form, machine, refs, catalog);
-  const drawn = open && !refs.retired && !hidden && view.unattended === undefined && !(rerunInOneClick && refs.opened?.source !== rerunSource);
+  const drawn = form.open && !hidden && view.unattended === undefined && !(rerunInOneClick && refs.opened?.source !== rerunSource);
   const syncOpen = useEffectEvent(() => openRunStartDialog({
     form, options, send, selectWorkflow, refs, sending, unattended: view.unattended, source: view.source,
   }));

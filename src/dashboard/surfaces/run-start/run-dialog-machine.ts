@@ -10,7 +10,8 @@ import { useLaunchMounted } from "./run-launch-model.js";
 import { sourceFailure } from "./run-source-failure.js";
 
 type SourceOwner = Readonly<{ rerunSource: Parameters<RunDialogEffects["loadSource"]>[0] }>;
-type MachineInput = Readonly<{ sourceOwner?: SourceOwner | undefined; stage: RunStartStage; setStage: (stage: RunStartStage) => void; fingerprint: string; effects: RunDialogEffects }>;
+type MachineInput = Readonly<{ commitBinding?: () => void; sourceOwner?: SourceOwner | undefined;
+  stage: RunStartStage; setStage: (stage: RunStartStage) => void; fingerprint: string; effects: RunDialogEffects }>;
 
 type Machine = {
   live: RunDialogState;
@@ -117,6 +118,7 @@ function presentedState(machine: Machine, input: MachineInput): RunDialogState {
     detached: state.detached.filter(entry => entry.kind === "submitting"),
   }, ["unattended", "shown", "problem", "warningsFor"]);
   if (input.sourceOwner?.rerunSource !== state.source.request) return { ...next, source: { kind: "start" } };
+  if (state.source.load.state === "failed" && !state.source.load.retryable) return next;
   return { ...next, source: { ...state.source, load: {
     state: "failed", message: catalogText("DASHBOARD_AUTHORITY_REPLACED"), retryable: true, expired: true,
   } } };
@@ -132,6 +134,7 @@ export function useRunDialogMachine(input: MachineInput): { readonly state: RunD
   const send = useCallback((event: RunDialogEvent): RunDialogStep => dispatch(machine, event), [machine]);
 
   useLayoutEffect(() => {
+    input.commitBinding?.();
     if (machine.latest.sourceOwner !== input.sourceOwner) machine.autoStart = false;
     machine.live = presentedState(machine, input);
     if (machine.droppedSource !== undefined) {

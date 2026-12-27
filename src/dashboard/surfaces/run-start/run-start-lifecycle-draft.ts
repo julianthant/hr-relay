@@ -31,6 +31,7 @@ export type RunStartLifecycleOptions = {
   rerunSource: RerunLaunchSource | undefined;
   rerunInputText: string | undefined;
   rerunInOneClick: boolean;
+  retire: (() => void) | undefined;
 };
 
 const EMPTY_STEPS: RunStartWorkflow["steps"] = Object.freeze([]);
@@ -63,9 +64,9 @@ function boundNow(bindingRef: RefObject<DashboardCommandBinding | undefined>, cl
 function useLaunchService(client: DashboardClient, actorId: string, commandBinding: DashboardCommandBinding | undefined) {
   const commandBindingRef = useRef(commandBinding);
   const installed = useContext(DashboardAccessContext) === "installed";
-  commandBindingRef.current = installed ? commandBinding : undefined;
+  const commitBinding = () => { commandBindingRef.current = installed ? commandBinding : undefined; };
   const launchService = useMemo(() => createRunLaunchService(client, actorId, { uuid: () => crypto.randomUUID(), now: () => boundNow(commandBindingRef, client, actorId) }), [client, actorId]);
-  return { commandBindingRef, launchService, installed };
+  return { commandBindingRef, commitBinding, launchService, installed };
 }
 
 function useSelectedWorkflowRef(workflowId: string) {
@@ -79,15 +80,14 @@ function useSelectedWorkflowRef(workflowId: string) {
   return { selectedWorkflowRef, lastOpenedWorkflow };
 }
 
-function useDraftState(fresh: () => LaunchDraft, { open, actorId, rerunSource }: RunStartLifecycleOptions, routed: boolean) {
+function useDraftState(fresh: () => LaunchDraft, sourceOwner: object | undefined, routed: boolean) {
   const [stored, setDraft] = useState(fresh);
   const [customized, setCustomizeSteps] = useViewState("launchCustomize", false);
-  const isRerun = rerunSource !== undefined;
-  const [owner, setOwner] = useState({ actorId, isRerun });
-  const returning = open && owner.isRerun && (!isRerun || owner.actorId !== actorId);
+  const [owner, setOwner] = useState(sourceOwner);
+  const returning = owner !== sourceOwner;
   const draft = returning ? fresh() : stored;
-  if (open && (owner.isRerun !== isRerun || owner.actorId !== actorId)) setOwner({ actorId, isRerun });
   if (returning) {
+    setOwner(sourceOwner);
     setDraft(draft);
     if (!routed) setCustomizeSteps(false);
   }
@@ -98,7 +98,7 @@ function useDraftState(fresh: () => LaunchDraft, { open, actorId, rerunSource }:
     draftRef.current = next;
     setDraft(next);
   }, []);
-  return { draft, setDraft, draftRef, update, customizeSteps: isRerun || customized && (routed || !returning), setCustomizeSteps };
+  return { draft, setDraft, draftRef, update, customizeSteps: sourceOwner !== undefined || customized && (routed || !returning), setCustomizeSteps };
 }
 
 function typedValuesOf(typedDeclaration: TypedInputSurface | undefined, typedDraft: TypedInputDraft, steps: RunStartWorkflow["steps"], chosenKeys: readonly string[] | undefined): TypedInputDraft {
@@ -146,8 +146,8 @@ function inputFacts(workflow: RunStartWorkflow | undefined, draft: LaunchDraft) 
   return { inputRun, pdfSurface, typedDeclaration, declaredInput: typedDeclaration !== undefined, supportsDryRun };
 }
 
-export function useRunStartDraft(options: RunStartLifecycleOptions) {
-  const { open, catalog, panelWorkflowId, actorId, rerunSource } = options;
+export function useRunStartDraft(options: RunStartLifecycleOptions, open: boolean) {
+  const { catalog, panelWorkflowId, actorId, rerunSource, rerunInputText } = options;
   const workflows = useMemo(() => servedLaunchWorkflows(catalog), [catalog]);
   const routed = useViewNavigation() !== undefined;
   const [pickerQuery, setPickerQuery] = useState("");
@@ -156,12 +156,15 @@ export function useRunStartDraft(options: RunStartLifecycleOptions) {
   const today = commandBinding?.authority.today;
   const pdfInput = usePdfRunInput(client, open ? commandBinding : undefined, rerunSource);
   const service = useLaunchService(client, actorId, commandBinding);
+  const scope = commandBinding?.scope;
+  const sourceOwner = useMemo(() => open && rerunSource !== undefined ? { rerunSource, rerunInputText, scope, service: service.launchService } : undefined,
+    [open, rerunSource, rerunInputText, scope, service.launchService]);
   const { toast } = useToasts();
   const isRerun = rerunSource !== undefined;
   const [workflowId, setWorkflowId] = useViewState("launchServed", () => defaultWorkflowId(workflows, panelWorkflowId));
   const selection = useSelectedWorkflowRef(workflowId);
   const [requestedStage, setCurrentStage] = useViewState("launchStage", "Input");
-  const draftState = useDraftState(() => launchDraft.freshLaunchDraft(workflowById(workflows, workflowId), today), options, routed);
+  const draftState = useDraftState(() => launchDraft.freshLaunchDraft(workflowById(workflows, workflowId), sourceOwner === undefined ? today : undefined), sourceOwner, routed);
   const { draft, customizeSteps } = draftState;
   const spreadsheets = useRunStartSpreadsheets(open, workflows, workflowId, draft);
   const workflow = spreadsheets.selectedWorkflow;
@@ -173,7 +176,7 @@ export function useRunStartDraft(options: RunStartLifecycleOptions) {
   const typedValues = useMemo(() => typedValuesOf(typedDeclaration, typedDraft, draft.interruptedRerun ? EMPTY_STEPS : workflow?.steps ?? EMPTY_STEPS, chosenStepKeys),
     [typedDeclaration, typedDraft, workflow, chosenStepKeys, draft.interruptedRerun]);
   const defaultStepKeys = useMemo(() => defaultStepKeysOf(workflow, declaredInput, typedValues), [workflow, declaredInput, typedValues]);
-  const base = { client, commandBinding, isRerun, workflowId, workflow, spreadsheets, ...draftState, ...input };
+  const base = { open, sourceOwner, client, commandBinding, isRerun, workflowId, workflow, spreadsheets, ...draftState, ...input };
   const launchStages = useMemo(() => runStartStages(isRerun, customizeSteps), [isRerun, customizeSteps]);
   const currentStage = reconcileRunStartStage(launchStages, requestedStage);
   if (!routed && currentStage !== requestedStage) setCurrentStage(currentStage);
