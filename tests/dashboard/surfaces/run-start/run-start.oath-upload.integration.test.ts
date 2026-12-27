@@ -39,7 +39,11 @@ it("locks Oath Upload to a dry run before Start and refuses direct and rerun liv
   await relay.press(dialog, /^Oath roster worksheets, People$/u);
   const people = [...document.querySelectorAll('[role="menuitemcheckbox"]')].find(item => item.textContent === "People");
   assert.equal(people?.getAttribute("aria-checked"), "true");
-  await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  const search = dialog()?.querySelector<HTMLInputElement>('input[aria-label="Find a worksheet"]');
+  assert.ok(search);
+  await act(async () => {
+    search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
   await relay.press(dialog, /^Next$/u);
   const toggle = [...document.querySelectorAll<HTMLInputElement>('[role="switch"]')].find(node => node.closest("label")?.textContent === "Dry run");
   assert.ok(toggle);
