@@ -154,11 +154,22 @@ function databaseFiles(root: string) {
     return { name, dev, ino, size, mtimeNs, ctimeNs, digest: createHash("sha256").update(readFileSync(path)).digest("hex") };
   });
 }
-function refused(error: unknown, reason: string) {
-  assert.ok(error instanceof Error && error.name === "AutomaticShutdownBackupError");
-  let cause = error.cause;
-  while (cause instanceof Error && cause.cause !== undefined) cause = cause.cause;
-  assert.ok(cause instanceof Error);
+function backupFailure(error: unknown) {
+  const seen = new Set<Error>();
+  let stage: ReturnType<typeof custodyFailureStage>, cause = error;
+  while (cause instanceof Error && !seen.has(cause)) {
+    seen.add(cause);
+    stage ??= custodyFailureStage(cause);
+    if (cause.cause === undefined) return { stage, cause };
+    cause = cause.cause;
+  }
+  return { stage, cause: undefined };
+}
+function refused(error: unknown, reason: string, injected?: boolean) {
+  const { stage, cause } = backupFailure(error);
+  const wrapped = error instanceof Error && error.name === "AutomaticShutdownBackupError" && error.cause !== undefined;
+  if (injected !== undefined && (!wrapped || cause?.message !== reason)) assert.fail(`stage=${stage ?? "unknown"} injected=${injected}`);
+  assert.ok(wrapped && cause);
   assert.equal(cause.message, reason);
   return true;
 }
@@ -286,20 +297,10 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   async function captureBackup(at: typeof clock) {
     await using f = await openProfile();
     f.admission.release(); f.machine.release();
-    const settled = await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, at).catch((error: unknown) => {
-      const seen = new Set<Error>();
-      let cause = error;
-      while (cause instanceof Error && !seen.has(cause)) {
-        seen.add(cause);
-        const stage = custodyFailureStage(cause);
-        if (stage) assert.fail(`Windows backup setup failed. ${backupRefusalMessage(error)} ${stage}`);
-        cause = cause.cause;
-      }
-      assert.fail(`Windows backup setup failed. ${backupRefusalMessage(error)}`);
-    });
+    const settled = await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, at).catch((error: unknown) =>
+      assert.fail(`Windows backup setup failed. ${backupRefusalMessage(error)} ${backupFailure(error).stage ?? "unknown"}`));
     assert.deepEqual(settled, new Set([profiles.profileId]));
-    const directory = join(f.stateRoot, "backups", "authority");
-    const names = readdirSync(directory);
+    const directory = join(f.stateRoot, "backups", "authority"), names = readdirSync(directory);
     const file = names.find(name => name.endsWith(".shutdown.sqlite"));
     assert.ok(file);
     assert.deepEqual(names.sort(), [file, file + ".manifest.json", file + ".timeline.db", file + ".dashboard.db"].sort());
@@ -322,22 +323,22 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   it.each(["commit", "new WAL", "WAL at manifest move"])("discards the Windows attempt after a late %s", async scenario => {
     await using f = await openProfile();
     f.admission.release(); f.machine.release();
-    const directory = installBackup(f, priorBackup);
-    const previous = workspaceSnapshot(directory);
+    const directory = installBackup(f, priorBackup), previous = workspaceSnapshot(directory);
     assert.equal(Object.keys(previous).filter(name => name.endsWith(".manifest.json")).length, 1);
     assert.equal(existsSync(join(f.stateRoot, "dashboard.db-wal")), false);
-    const publish = windowsPaths.publishWindowsPrivateFile;
+    const publish = windowsPaths.publishWindowsPrivateFile, chmod = nativeFs.chmodSync;
+    let injected = false, after: ReturnType<typeof databaseFiles> | undefined;
     const move = vi.spyOn(windowsPaths, "publishWindowsPrivateFile").mockImplementation((stage, target) => {
       if (scenario === "WAL at manifest move" && target.endsWith(".manifest.json")) {
+        injected = true;
         writePrivateStage(join(f.stateRoot, "dashboard.db-wal"), Buffer.alloc(0));
         after = databaseFiles(f.stateRoot);
       }
       publish(stage, target);
     });
-    const chmod = nativeFs.chmodSync;
-    let after: ReturnType<typeof databaseFiles> | undefined;
     const spy = vi.spyOn(nativeFs, "chmodSync").mockImplementation((path, mode) => {
       if (scenario !== "WAL at manifest move" && String(path).endsWith(".sqlite.tmp")) {
+        injected = true;
         if (scenario === "new WAL") writePrivateStage(join(f.stateRoot, "dashboard.db-wal"), Buffer.alloc(0));
         else {
           using db = new DatabaseSync(join(f.stateRoot, "timeline.db"));
@@ -349,10 +350,9 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     });
     syncBuiltinESMExports();
     try {
-      await assert.rejects(backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock), error => refused(error, "authority-readonly-source-changed"));
+      await assert.rejects(backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock), error => refused(error, "authority-readonly-source-changed", injected));
     } finally {
-      move.mockRestore();
-      spy.mockRestore();
+      move.mockRestore(); spy.mockRestore();
       syncBuiltinESMExports();
     }
     assert.ok(after, "the late change must run before the backup is refused");
