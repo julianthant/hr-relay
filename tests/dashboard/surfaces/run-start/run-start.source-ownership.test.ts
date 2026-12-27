@@ -7,7 +7,7 @@ import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
 import { RunStartDialog } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
 import { FixtureCommandBinding } from "../../../support/helpers/dashboard/command-binding.js";
 import { afterEach, it, vi } from "vitest";
-import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
+import { createRowStore, type DashboardClient } from "../../../../src/dashboard/client/index.js";
 import * as requests from "../../../../src/dashboard/surfaces/run-start/run-start-request-model.js";
 import * as pdfs from "../../../../src/dashboard/surfaces/run-start/run-start-pdfs.js";
 import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
@@ -44,7 +44,7 @@ function scopedPdf(defaultOneClick: boolean, overrides: Partial<DashboardClient>
   const blocked = Promise.withResolvers<void>();
   const suspended = vi.fn((): never => { throw blocked.promise; });
   function render(requestKey: number, { open = true, actorId = h.ACTOR_ID, oneClick = defaultOneClick,
-    abandon = false, hide = false, rollover = false, refresh = false, swap = false, mismatched = false } = {}) {
+    abandon = false, hide = false, rollover = false, refresh = false, swap = false, mismatched = false, newDayState = false } = {}) {
     const catalog = abandon ? RUN_DIALOG_ONBOARDING_CATALOG : refresh ? [...RUN_DIALOG_PDF_CATALOG] : RUN_DIALOG_PDF_CATALOG;
     const clock = rollover ? { nowIso: "2026-08-04T17:05:00.000Z" } : {};
     const dialog = createElement(RunStartDialog, {
@@ -53,6 +53,7 @@ function scopedPdf(defaultOneClick: boolean, overrides: Partial<DashboardClient>
     });
     root.render(createElement(ToastProvider, null, createElement(DashboardClientProvider, { client: swap ? replacement : client,
       children: createElement(FixtureCommandBinding, { actorId: mismatched ? "other-operator" : actorId, requestKey, ...clock,
+        ...(newDayState ? { rows: createRowStore() } : {}),
         children: createElement(Suspense, { fallback: "Launch hidden" }, dialog, abandon || hide ? createElement(suspended) : null) }) })));
   }
   function expectIdle() {
@@ -215,10 +216,7 @@ it("keeps one outstanding one-click submission through Today rollover until its 
   } finally { act(view.unmount); }
 });
 
-it.each([
-  { phase: "warnings", replaced: false }, { phase: "plan", replaced: false },
-  { phase: "warnings", replaced: true }, { phase: "plan", replaced: true },
-])("rechecks one-click ownership after hidden $phase with replaced authority $replaced", async ({ phase, replaced }) => {
+async function revealOneClick(phase: string, reveal: "current" | "closed" | "replaced") {
   const held = Promise.withResolvers<void>();
   const warnings = vi.fn<DashboardClient["previewRerunWarnings"]>(async request => {
     if (phase === "warnings") await held.promise;
@@ -242,10 +240,14 @@ it.each([
     await act(async () => held.resolve());
     await settleAll();
     assert.deepEqual([plan.mock.calls.length, execute.mock.calls.length], [plans, 0]);
-    await act(async () => view.render(replaced ? 1 : 0));
+    await act(async () => view.render(reveal === "replaced" ? 1 : 0, { open: reveal !== "closed", newDayState: true }));
     await settleLong();
     assert.deepEqual([view.read.mock.calls.length, warnings.mock.calls.length], [1, 1]);
-    if (replaced) {
+    if (reveal === "closed") {
+      assert.ok(!document.querySelector(".launch-dialog"));
+      assert.deepEqual([plan.mock.calls.length, execute.mock.calls.length], [plans, 0]);
+      view.expectIdle();
+    } else if (reveal === "replaced") {
       assert.match(document.body.textContent ?? "", /The dashboard changed before the result could be confirmed/u);
       assert.equal(plan.mock.calls.length, plans);
       assert.equal(execute.mock.calls.length, 0);
@@ -254,7 +256,16 @@ it.each([
       assert.deepEqual([plan.mock.calls.length, execute.mock.calls.length], [1, 1]);
       assert.deepEqual(view.close.mock.calls, [[false]]);
     }
-  } finally { act(view.unmount); }
+  } finally {
+    await act(view.unmount);
+    vi.restoreAllMocks();
+  }
+}
+
+it.each(["warnings", "plan"])("resumes hidden one-click %s only for a fresh binding on the same open scope", async phase => {
+  await revealOneClick(phase, "current");
+  await revealOneClick(phase, "replaced");
+  await revealOneClick(phase, "closed");
 });
 
 function retryButton() {

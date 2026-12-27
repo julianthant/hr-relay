@@ -39,7 +39,7 @@ const root = () => createRoot(document.body.appendChild(document.createElement("
 let mounted: ReturnType<typeof root>;
 
 const ordinaryCatalog = buildWorkflowCatalog(h.WORKFLOWS, servedFixtureSources(h.WORKFLOWS));
-type Display = { ordinary: boolean; closing: boolean };
+type Display = { ordinary: boolean; closing: boolean; hidden: boolean };
 
 function Host(props: Routing & Display) {
   const binding = useDashboardCommandBinding();
@@ -47,7 +47,7 @@ function Host(props: Routing & Display) {
   const panelWorkflowId = props.ordinary ? h.WORKFLOW_ID : workflow.workflowId;
   controller = useWorkspaceLaunch(props, binding.authority.epoch, panelWorkflowId, vi.fn()).controller;
   return createElement(RunLaunchHost, { controller: props.closing ? { ...controller, open: false } : controller,
-    catalog: props.ordinary ? ordinaryCatalog : catalog, actorId: binding.scope.actorId, panelWorkflowId });
+    hidden: props.hidden, catalog: props.ordinary ? ordinaryCatalog : catalog, actorId: binding.scope.actorId, panelWorkflowId });
 }
 
 function Workspace(display: Display) {
@@ -67,8 +67,8 @@ function launchFixture(ordinary = false) {
     workbookCompatibility: async () => projectWorkbookCompatibility([{ ...workflow, id: workflow.workflowId }], []), workbookTypes: books, workbookOpen: unexpected });
   const blocked = Promise.withResolvers<void>();
   const suspended = vi.fn((): never => { throw blocked.promise; });
-  function draw(actorId: string, rollover: boolean, pending?: "close" | "scope") {
-    const workspace = createElement(Workspace, { ordinary, closing: pending === "close" });
+  function draw(actorId: string, rollover: boolean, pending?: "close" | "hidden-close" | "scope") {
+    const workspace = createElement(Workspace, { ordinary, closing: pending === "close" || pending === "hidden-close", hidden: pending === "hidden-close" });
     mounted.render(createElement(ToastProvider, null, createElement(DashboardClientProvider, { client,
       children: createElement(FixtureCommandBinding, { actorId, requestKey: pending === "scope" ? 1 : 0,
         ...(rollover ? { nowIso: "2026-08-05T17:05:00.000Z" } : {}),
@@ -78,7 +78,8 @@ function launchFixture(ordinary = false) {
     await act(async () => draw(actorId, rollover));
     await settleAll();
   }
-  async function suspend(pending: "close" | "scope") {
+  async function suspend(pending: "close" | "hidden-close" | "scope") {
+    suspended.mockClear();
     const calls = preview.mock.calls.length;
     await act(async () => startTransition(() => draw(h.ACTOR_ID, false, pending)));
     assert.ok(suspended.mock.calls.length > 0);
@@ -183,7 +184,7 @@ it.each(["close", "scope"] as const)("edits the restored rerun while a speculati
   assert.deepEqual(before.snapshot, restored);
   assert.equal(before.draft.priority, "interactive");
   assert.equal(before.draft.text, "10000001");
-  assert.equal(before.typedValues.effectiveDate, "2026-08-03");
+  assert.equal(before.typedValues.effectiveDate, "08/03/2026");
   assert.ok(before.draft.stepSelection?.keys.length);
   assert.deepEqual(before.draft.referenceSelections, { roster: { libraryId: "people", sheetIds: ["a"] } });
   assert.deepEqual(before.draft.checkPicks, { extra: { sheetIds: ["b"] } });
@@ -207,13 +208,19 @@ it("advances ordinary Input once on Enter while a speculative close is suspended
   await view.render();
   await act(async () => controller.openStart());
   await view.dialog.type(h.TYPED);
-  await view.suspend("close");
-  assert.equal(view.dialog.stage(), "Input");
-  assert.equal(view.dialog.disabled("Next"), false);
-  assert.equal(await view.dialog.enter(), true);
-  assert.equal(view.dialog.stage(), "Start");
-  await view.render();
-  assert.equal(view.dialog.stage(), "Start");
-  assert.deepEqual(transition.mock.calls.flatMap(([, event]) => event.type === "continue" || event.type === "start" ? [event.type] : []), ["continue"]);
-  assert.equal(view.unexpected.mock.calls.length, 0);
+  for (const pending of ["close", "hidden-close"] as const) {
+    if (pending === "hidden-close") {
+      await act(async () => routing.setRoute(current => ({ ...current, view: { ...current.view, launchStage: "Input" } })));
+      transition.mockClear();
+    }
+    await view.suspend(pending);
+    assert.equal(view.dialog.stage(), "Input");
+    assert.equal(view.dialog.disabled("Next"), false);
+    assert.equal(await view.dialog.enter(), true);
+    assert.equal(view.dialog.stage(), "Start");
+    await view.render();
+    assert.equal(view.dialog.stage(), "Start");
+    assert.deepEqual(transition.mock.calls.flatMap(([, event]) => event.type === "continue" || event.type === "start" ? [event.type] : []), ["continue"]);
+    assert.equal(view.unexpected.mock.calls.length, 0);
+  }
 });

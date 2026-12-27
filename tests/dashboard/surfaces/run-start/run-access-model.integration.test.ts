@@ -203,6 +203,7 @@ it("discards a delayed credential read when the replacement check reports an out
   assert.equal(readPreflight.mock.calls.length, 1);
   assert.equal(launchSettings.mock.calls.length, 1);
   assert.equal(await dialog.enter({ on: document.body }), false);
+  assert.equal(dialog.disabled("Start run"), false);
   assertCheckingStart();
   await dialog.press("Start run");
   assert.deepEqual(submitStartPlan.mock.calls, []);
