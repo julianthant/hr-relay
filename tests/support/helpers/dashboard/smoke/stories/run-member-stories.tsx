@@ -2,7 +2,7 @@ import { useState, type ComponentProps } from "react";
 import { Pause, Square } from "lucide-react";
 import { logTimelineSample, separationLogs } from "../../../../fixtures/dashboard/log-preview/log-fixture.js";
 import { LogHeaderButton } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-action-button.js";
-import type { UnconfirmedAnswer } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
+import type { LogStep, UnconfirmedAnswer } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { LogNotices, LogsNotLoaded, RunNotices, RunToolbar } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-sample-parts.js";
 import { RunStateChips } from "../../../../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
 import { captureOf, captureStep } from "../../../../fixtures/dashboard/run-panel-story-fixtures.js";
@@ -32,7 +32,7 @@ function ReplayNotice() {
   return <LogNotices unconfirmed={{ replaying, replay: () => replay(true) }} />;
 }
 
-const longRun = Array.from({ length: 241 }, (_, index) => {
+const buildLongRun = () => Array.from({ length: 241 }, (_, index) => {
   const id = String(index);
   const title = `Read record ${index + 1}`;
   const time = `09:0${Math.floor(index / 60)}:01`;
@@ -42,11 +42,21 @@ const longRun = Array.from({ length: 241 }, (_, index) => {
   return { id, title, time, entries };
 });
 
+function longRunStories() {
+  let full: readonly LogStep[] | undefined;
+  let before: readonly LogStep[] | undefined;
+  let after: readonly LogStep[] | undefined;
+  const longRun = () => full ??= buildLongRun();
+  return {
+    "before-append": panel("Two hundred steps", { get steps() { return before ??= longRun().slice(0, 200); }, timeline: [] }),
+    "after-append": panel("One more step", { get steps() { return after ??= longRun().slice(0, 201); }, timeline: [] }),
+    "long-run": panel("Screenshots far apart in a long run", { get steps() { return longRun(); },
+      timeline: [{ id: "middle", label: "Middle", state: "completed", stepId: "119", substeps: [] }] }),
+  };
+}
+
 export const MEMBER = {
-  "before-append": panel("Two hundred steps", { steps: longRun.slice(0, 200), timeline: [] }),
-  "after-append": panel("One more step", { steps: longRun.slice(0, 201), timeline: [] }),
-  "long-run": panel("Screenshots far apart in a long run", { steps: longRun,
-    timeline: [{ id: "middle", label: "Middle", state: "completed", stepId: "119", substeps: [] }] }),
+  ...longRunStories(),
   "replay-focus": panel("Sending an answer again by keyboard", { steps: separationLogs.slice(0, 6), timeline: logTimelineSample("reading"), logNotices: <ReplayNotice /> }),
   loaded: member("A running child run", {}),
   refreshing: member("A running child run while its logs refresh", {}, { refreshing: true }),
