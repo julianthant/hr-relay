@@ -35,7 +35,8 @@ export interface SpreadsheetLibrary {
   listing: number;
   listed: boolean;
   pendingList?: Promise<void>;
-  opening: number;
+  ordinaryOpen?: { id: string };
+  panelOpen?: { id: string; owner: object; controller: AbortController };
   catalogRequest: number;
   pendingCatalog?: Promise<CatalogRefresh | undefined>;
   catalogRead?: Promise<CatalogRead>;
@@ -46,7 +47,7 @@ const UNREAD: LibrarySnapshot = { files: [], loading: true, refreshing: false, o
 
 export function createSpreadsheetLibrary(client: WorkbookLibraryQueries): SpreadsheetLibrary {
   return { client, listeners: new Set(), drafts: new Map(), aliases: new Map(), origins: new Map(), libraryIntents: new Map(), typeIntents: new Map(),
-    snapshot: UNREAD, readAuthority: client, readReady: true, listing: 0, listed: false, opening: 0, catalogRequest: 0 };
+    snapshot: UNREAD, readAuthority: client, readReady: true, listing: 0, listed: false, catalogRequest: 0 };
 }
 
 function operatorReason(error: unknown): string | undefined {
@@ -133,7 +134,9 @@ export function resetLibraryReads(library: SpreadsheetLibrary, authority: object
   library.readReady = false;
   library.listed = false;
   library.listing++;
-  library.opening++;
+  library.ordinaryOpen = undefined;
+  library.panelOpen?.controller.abort();
+  library.panelOpen = undefined;
   library.pendingList = undefined;
   library.catalogRequest++;
   library.pendingCatalog = undefined;

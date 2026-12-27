@@ -28,7 +28,7 @@ export interface WorkbookLibraryQueries {
   workbookLibraryAction(libraryId: string, action: WorkbookLibraryAction): Promise<WorkbookLibraryActionResult>;
   workbookLibraryActionStatus(libraryId: string, operationId: string): Promise<z.infer<typeof WorkbookLibraryActionStatusSchema>>;
   workbookList(): Promise<readonly WorkbookSummary[]>;
-  workbookOpen(libraryId: string): Promise<SavedWorkbook>;
+  workbookOpen(libraryId: string, panelSignal?: AbortSignal): Promise<SavedWorkbook>;
   workbookSaveState(libraryId: string): Promise<z.infer<typeof WorkbookSaveStateSchema>>;
   workbookCreate(workbook: unknown): Promise<SavedWorkbook>;
   workbookSave(libraryId: string, expectedVersion: number, workbook: unknown): Promise<SavedWorkbook>;
@@ -111,9 +111,10 @@ async function workbookList(transport: DashboardTransport): Promise<readonly Wor
   return deepFreeze(records);
 }
 
-async function workbookOpen(transport: DashboardTransport, libraryId: string): Promise<SavedWorkbook> {
+async function workbookOpen(transport: DashboardTransport, libraryId: string, panelSignal?: AbortSignal): Promise<SavedWorkbook> {
   const path = `/api/v1/workbooks/${encodeURIComponent(libraryId)}`;
-  const record = parseOrThrow(SavedWorkbookWireSchema, path, await transport.requestJson(path));
+  const body = panelSignal ? await transport.requestJson(path, { signal: panelSignal }, { visibleOnly: true }) : await transport.requestJson(path);
+  const record = parseOrThrow(SavedWorkbookWireSchema, path, body);
   if (record.libraryId !== libraryId) throw schemaError(path, "workbook identity mismatch");
   return decodeSavedWorkbook(record);
 }
@@ -177,7 +178,7 @@ export function createWorkbookLibraryQueries(transport: DashboardTransport): Wor
     workbookLibraryAction: (libraryId, value) => workbookLibraryAction(transport, libraryId, value),
     workbookLibraryActionStatus: (libraryId, operationId) => workbookLibraryActionStatus(transport, libraryId, operationId),
     workbookList: () => workbookList(transport),
-    workbookOpen: libraryId => workbookOpen(transport, libraryId),
+    workbookOpen: (libraryId, panelSignal) => workbookOpen(transport, libraryId, panelSignal),
     workbookSaveState: libraryId => workbookSaveState(transport, libraryId),
     workbookCreate: workbook => workbookCreate(transport, workbook),
     workbookSave: (libraryId, expectedVersion, workbook) => workbookSave(transport, libraryId, expectedVersion, workbook),

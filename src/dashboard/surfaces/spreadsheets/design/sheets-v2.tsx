@@ -133,7 +133,7 @@ export function SheetsV2({ onOpenRun, leaveSheet }: { onOpenRun?: (runId: string
         }}>
           <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="Could not open this spreadsheet" action={{ label: 'Retry', onClick: () => {
             focus.hold();
-            void adapter.open(open.id);
+            wiring.retryOpen();
           } }} />
         </div>
         : <SheetDetailGridSkeleton name={open.name} />}
