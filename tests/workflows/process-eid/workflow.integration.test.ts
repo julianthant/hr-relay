@@ -1,3 +1,8 @@
+import { delegationRefreshEligible } from "../../../src/backend/storage/sqlite/delegation-refresh.js";
+import { authorizeWorkflowDelegationRefresh } from "../../../src/workflow-kit/workflow.js";
+import { WriteIntentRecordSchema, deriveWriteBindingProofDigest } from "../../../src/rules/write-safety/write-safety.js";
+import { deriveWriteAuthorityReason } from "../../../src/rules/write-safety/write-authority-reason.js";
+import { ATOMIC_WRITE_COMMIT, WRITE_INTENT_ATTEMPTING } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { createRunTerminalEvidenceResult, terminalEvidenceResult } from "../../../src/models/run/result.js";
 import { randomUUID } from "node:crypto";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
@@ -174,7 +179,7 @@ it("cancels a queued roster through the kernel before any browser acquisition", 
   assert.equal(f.sessions.opens(), 0);
 });
 
-it("publishes a new immutable results workbook after a member retry", async () => {
+async function failedRoster() {
   const f = await fixture();
   f.failNextRead();
   const run = f.start({ source: "roster" }, [f.sheet]);
@@ -187,9 +192,46 @@ it("publishes a new immutable results workbook after a member retry", async () =
   assert.ok(member);
   assert.equal(member.envelope.parent?.runId, run.envelope.runId);
   assert.equal(member.envelope.workflow, child.id);
+  return { f, run: f.current(run), member, before };
+}
+
+it("refuses roster refresh for preview, publication retries and outstanding or unknown writes", async () => {
+  const { f, run, member } = await failedRoster();
+  assert.equal(authorizeWorkflowDelegationRefresh(parent, { ...run, envelope: { ...run.envelope, dryRun: true } }), undefined);
+  const authorization = authorizeWorkflowDelegationRefresh(parent, run);
+  assert.ok(authorization);
+  f.database.withAuthorityTransaction(repositories => {
+    assert.equal(delegationRefreshEligible(repositories, run, authorization, "members"), true);
+    assert.equal(delegationRefreshEligible(repositories, run, authorization, "read-results"), false);
+    const publisher = repositories.runs.listChildren(run.envelope.runId).find(row => row.envelope.workflow === results.id);
+    assert.ok(publisher);
+    for (const owner of [run, member, publisher]) {
+      const { runId, itemId, workflow } = owner.envelope;
+      const bindingProof = { ...WRITE_INTENT_ATTEMPTING.bindingProof, runId };
+      for (const state of [{ status: "attempting" },
+        { status: "committed", completionProof: ATOMIC_WRITE_COMMIT.completionProof, confirmedAt: ATOMIC_WRITE_COMMIT.confirmedAt },
+        { status: "parked", parkedCode: "unknown", message: "Synthetic UNKNOWN",
+          authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "probe", "synthetic") }]) {
+        const intent = WriteIntentRecordSchema.parse({ ...WRITE_INTENT_ATTEMPTING, workflowId: workflow, itemId, runId,
+          bindingProof, bindingProofDigest: deriveWriteBindingProofDigest(bindingProof), ...state });
+        const observed = { ...repositories, writeIntents: { ...repositories.writeIntents,
+          listByRun: (id: string) => id === runId ? [intent] : repositories.writeIntents.listByRun(id) } };
+        assert.equal(delegationRefreshEligible(observed, run, authorization, "members"), false);
+      }
+    }
+  });
+});
+
+it("publishes a new immutable results workbook after a member retry", async () => {
+  const { f, run, member, before } = await failedRoster();
+  const original = f.database.authority.runResults.getSettlement(run.envelope.runId, run.version);
+  assert.ok(original);
+  assert.ok(before.workbook?.state === "saved");
+  const workbook = f.library.read(before.workbook.libraryId);
   f.clock.advanceWall(1);
   const retried = f.retry(member);
   assert.equal(retried.state, "applied");
+  assert.equal(f.current(run).delegationRefresh?.phase, "waiting");
   await f.step(run, new AbortController().signal);
   await f.execute(run);
   assert.deepEqual(f.database.authority.failures.listByRun(run.envelope.runId).map(failure => failure.summary), []);
@@ -210,6 +252,12 @@ it("publishes a new immutable results workbook after a member retry", async () =
   const corrected = ProcessEidRowResult.parse(f.database.authority.runResults.get(replacement.envelope.runId)?.result.value);
   assert.equal(corrected.state, "found");
   assert.equal(corrected.emplId, "10000001");
+  assert.equal(f.current(run).delegationRefresh?.phase, "settled");
+  assert.deepEqual(f.database.authority.runResults.getSettlement(run.envelope.runId, run.version), original);
+  assert.deepEqual(f.library.read(workbook.libraryId), workbook);
+  const children = f.database.authority.runs.listChildren(run.envelope.runId);
+  assert.equal(children.filter(row => row.envelope.workflow === results.id).length, 2);
+  for (const row of [run, ...children]) assert.deepEqual(f.database.authority.writeIntents.listByRun(row.envelope.runId), []);
 });
 
 it("publishes the independent row while refusing repeated transactions before lookup", async () => {
