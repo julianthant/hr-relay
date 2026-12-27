@@ -52,7 +52,7 @@ function promptReceipt(blocked: () => boolean, hold: () => void, settle: () => v
 
 export function createSessionDraft(text: string, save?: (text: string, settled: boolean) => void, files: readonly AssistantFile[] = []) {
   let draft: ComposerDraft = { text, files };
-  let prompt = { held: false };
+  let prompt: { held: boolean; accepted?: ReadonlySet<string> } = { held: false };
   let sending = false;
   const listeners = new Set<() => void>();
   function retain(next: ComposerDraft, settled = false, release = false) {
@@ -79,15 +79,18 @@ export function createSessionDraft(text: string, save?: (text: string, settled: 
       finally { sending = false; }
     },
     receipt(dropFailed?: DropFailed) {
-      const sent = draft.files, submitted = prompt;
-      return promptReceipt(() => submitted.held, () => {
+      const sent = draft.files, submitted = prompt, previous = submitted.accepted;
+      const blocked = () => submitted.held || (submitted.accepted !== previous && sent.every(file => submitted.accepted?.has(file.id)));
+      return promptReceipt(blocked, () => {
         if (submitted !== prompt || submitted.held) return;
         submitted.held = true;
         draft = { ...draft };
         for (const listener of listeners) listener();
       }, () => {
         const release = submitted === prompt && submitted.held;
-        const remaining = draft.files.filter(file => !sent.some(original => original.id === file.id));
+        const accepted = new Set(sent.map(file => file.id));
+        submitted.accepted = accepted;
+        const remaining = draft.files.filter(file => !accepted.has(file.id));
         const clear = submitted === prompt && remaining.length === 0;
         retain(afterReceipt(draft, remaining, clear, dropFailed), true, release);
       });
