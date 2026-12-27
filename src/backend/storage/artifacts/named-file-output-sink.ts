@@ -1,3 +1,4 @@
+import { primaryFirstAggregate } from "./verified-artifact-io.js";
 import { assertNoSymlinkComponents } from "../admission/process-root.js";
 import { crmArchiveLock, reclaimCrmArchiveStages } from "./crm-archive-stages.js";
 import { asyncFileStatus, asyncDescriptorStatus, privateFileNumber } from "../file-identity.js";
@@ -208,7 +209,7 @@ async function stageFiles({ options, target, request, custody }: {
 
 async function failStageClaim(directory: string, error: unknown): Promise<never> {
   try { await rmdir(directory); }
-  catch (cleanup) { throw new AggregateError([error, cleanup], String(error), { cause: error }); }
+  catch (cleanup) { throw primaryFirstAggregate(error, cleanup, "named-file-output-claim-cleanup-failed"); }
   throw error;
 }
 
@@ -233,7 +234,7 @@ async function removeStage(file: StagedFile, links: number, changed: Error) {
       await link(claimed, file.stage);
       await unlink(claimed);
     } catch (restore) {
-      throw new AggregateError([error, restore], String(error), { cause: error });
+      throw primaryFirstAggregate(error, restore, "named-file-output-claim-restore-failed");
     }
     return failStageClaim(directory, error);
   }
