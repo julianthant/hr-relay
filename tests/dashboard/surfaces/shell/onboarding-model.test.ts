@@ -8,6 +8,7 @@ import { createServedOnboardingPort, duoSummary, signInProblems } from "../../..
 import { useDuoBrowser } from "../../../../src/dashboard/surfaces/shell/onboarding-duo-model.js";
 import { usePublicProfileSession } from "../../../../src/dashboard/surfaces/shell/onboarding-session-model.js";
 import { PROFILE_PENDING_WAITS } from "../../../../src/models/profiles/public-profile.js";
+import { duoDraft } from "../../../support/fixtures/dashboard/sign-in-story-fixtures.js";
 
 describe("Duo summary", () => {
   it("summarises each confirmed Duo method on its own", () => {
@@ -196,4 +197,81 @@ it("never carries selected public-session authority into a replacement client", 
     await act(async () => { response.resolve(Response.json({ state: "signed-out" })); });
     assert.deepEqual(seen.at(-1), { state: "signed-out" });
   } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+it.each(["sign-in", "closure", "unmount", "replace"] as const)("defers a failed startup until visible and respects %s", async outcome => {
+  vi.useFakeTimers();
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const change = (state: DocumentVisibilityState) => act(async () => {
+    visibility.mockReturnValue(state);
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const pending = Promise.withResolvers<Response>();
+  const draft = duoDraft("pending");
+  const closure = { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" };
+  const paths: string[] = [];
+  let signal: AbortSignal | null | undefined;
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
+    paths.push(new URL(url).pathname);
+    if (paths.length === 1) throw new Error("startup unavailable");
+    if (paths.length === 2) {
+      signal = init?.signal;
+      return pending.promise;
+    }
+    return Response.json({ state: "signed-out" });
+  } });
+  const root = createRoot(document.createElement("div"));
+  let session!: ReturnType<typeof usePublicProfileSession>;
+  function Probe({ owner }: { owner: typeof client }) {
+    session = usePublicProfileSession(owner, true);
+    return null;
+  }
+  try {
+    await act(async () => root.render(createElement(Probe, { owner: client })));
+    assert.equal(session.failure, true);
+    assert.equal(session.state, undefined);
+    await advance(500);
+    await change("hidden");
+    await advance(3000);
+    assert.equal(paths.length, 1);
+    if (outcome === "unmount") {
+      await act(async () => root.render(null));
+      await change("visible");
+      await advance(2000);
+      assert.equal(paths.length, 1);
+      return;
+    }
+    await change("visible");
+    assert.equal(paths.length, 2);
+    await change("hidden");
+    await advance(2000);
+    await change("visible");
+    await change("visible");
+    assert.equal(paths.length, 2);
+    await change("hidden");
+    if (outcome === "replace") {
+      const owner = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => Response.json({ state: "signed-out" }) });
+      await act(async () => root.render(createElement(Probe, { owner })));
+      assert.equal(signal?.aborted, true);
+      await act(async () => { pending.resolve(Response.json(draft)); });
+      await change("visible");
+      await advance(2000);
+      assert.deepEqual(session.state, { state: "signed-out" });
+      assert.equal(paths.length, 2);
+      return;
+    }
+    const protectedState = outcome === "sign-in" ? draft : closure;
+    await act(async () => { pending.resolve(Response.json(protectedState)); });
+    assert.deepEqual(session.state, protectedState);
+    await advance(1000);
+    assert.deepEqual(session.state, { state: "signed-out" });
+    await change("visible");
+    await advance(2000);
+    assert.deepEqual(paths, Array(3).fill("/api/v1/profile/state"));
+  } finally {
+    await act(async () => root.unmount());
+    visibility.mockRestore();
+    vi.useRealTimers();
+  }
 });
