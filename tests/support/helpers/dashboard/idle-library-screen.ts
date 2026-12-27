@@ -213,3 +213,48 @@ export async function recoverMapping(race: Awaited<ReturnType<typeof discoveryRa
   h.check(cold ? 2 : 3, 2);
   assert.deepEqual(await h.relay.client.workbookOpen(h.otherFile.libraryId), h.otherFile);
 }
+
+export async function newerOpenMapping(operation: string) {
+  const h = await mappingLibrary();
+  const id = h.saved.libraryId;
+  const draft = () => h.adapter().draft(id);
+  h.refresh.pausePath = '/api/v1/workbooks/list';
+  await h.render({ sheets: true });
+  await h.flush();
+  h.check(1, 1);
+  assert.ok(h.adapter().snapshot().refreshing);
+  assert.equal(draft(), undefined);
+  const v2 = await h.relay.client.workbookSave(id, 1, h.saved.workbook);
+  assert.equal(v2.version, 2);
+  assert.equal(v2.createdAt, h.saved.createdAt);
+  await h.render(h.view);
+  await h.flush();
+  assert.deepEqual(draft()?.opened, v2);
+  assert.ok(h.adapter().snapshot().refreshing);
+  h.refresh.pausePath = '';
+  await act(async () => h.hold.resolve());
+  await h.relay.waitFor(() => !h.adapter().snapshot().refreshing || undefined, 'older list settled');
+  assert.deepEqual(draft()?.opened, v2);
+  assert.ok(document.querySelector('button[aria-label="Employee ID column, Employee ID"]'));
+  await h.verify([], [h.path], [], v2);
+  h.check(1, 1);
+  h.refresh.pauseList = true;
+  await applyMapping(operation, h);
+  await h.verify([], [h.path], [], v2);
+  h.check(2, 1);
+  assert.ok(h.adapter().snapshot().refreshing);
+  await act(async () => h.list.resolve());
+  await h.relay.waitFor(() => draft()?.opened?.version === 3 && draft()?.phase === 'saved' || undefined, 'mapping saved on this visit');
+  const v3 = await h.relay.client.workbookOpen(id);
+  const copy = operation === 'copy';
+  assert.equal(v3.version, 3);
+  assert.equal(v3.createdAt, v2.createdAt);
+  assert.deepEqual(v3.workbook.sheets.map(item => item.columnBindings?.[1].fieldId), copy ? ['eid', 'eid'] : [null, null]);
+  assert.deepEqual(draft()?.opened, v3);
+  if (copy) assert.match(document.body.textContent ?? '', /Columns copied/u);
+  else assert.ok(document.querySelector('button[aria-label="Employee ID column, not mapped"]'));
+  assert.doesNotMatch(document.body.textContent ?? '', /library is not ready|Could not save the columns|Columns not copied/u);
+  await h.verify(['POST ' + h.path + (copy ? '/copy-mapping' : '/save')], [h.path, h.path], [], v3);
+  h.check(2, 2);
+  assert.deepEqual(await h.relay.client.workbookOpen(h.otherFile.libraryId), h.otherFile);
+}

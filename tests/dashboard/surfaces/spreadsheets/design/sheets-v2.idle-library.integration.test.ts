@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { it, vi } from 'vitest';
-import { applyMapping, clearColumn, discoveryRace, library, queuedMapping, recoverMapping, retainedMapping, sheet } from '../../../../support/helpers/dashboard/idle-library-screen.js';
+import { applyMapping, clearColumn, discoveryRace, library, newerOpenMapping, queuedMapping, recoverMapping, retainedMapping, sheet } from '../../../../support/helpers/dashboard/idle-library-screen.js';
 import assert from 'node:assert/strict';
 import { createSpreadsheetChatRegistrationPort } from '../../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-chat-registration-model.js';
 import { newEditableWorkbook } from '../../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
@@ -597,3 +597,4 @@ it.each([['edit', 'before'], ['copy', 'before'], ['edit', 'after'], ['copy', 'af
     assert.deepEqual(await h.relay.client.workbookOpen(h.otherFile.libraryId), h.otherFile);
     await recoverMapping(race, operation, order);
   }, 180_000);
+it.each(['edit', 'copy'])('revalidates a newer open once before %s on the same visit', newerOpenMapping, 180_000);
