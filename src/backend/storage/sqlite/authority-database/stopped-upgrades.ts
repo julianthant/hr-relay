@@ -11,17 +11,16 @@ import type { RuntimeAdmission } from "../../admission/admission.js";
 import type { InstallationLease } from "../../admission/installation.js";
 import type { OfflineMaintenanceOperation } from "../../admission/lifetime-lock.js";
 import { reclaimDiagnosticStages } from "../../artifacts/content-addressed-artifact-writer.js";
-import { withOperationProof } from "../../configuration/credential-safe-file.js";
 import { readFixedLayoutIntent, type FixedLayoutActivation } from "../../maintenance/fixed-layout.js";
 import { retainAuthoritySourceClosure } from "../../source-closure.js";
 import { existingDatabaseLocation, readIntPragma } from "../authority-connection.js";
-import { authorityContentFingerprint, inspectNativeAuthority, inspectNormalAuthority } from "../authority-inspection.js";
-import { readManagedArtifactReferencesFromDatabase, requireStoppedUpgradeSource, withDirectReaderAdmission } from "../authority-stopped-reads.js";
+import { authorityContentFingerprint, inspectNativeAuthority, inspectNormalAuthority, type NativeInspection } from "../authority-inspection.js";
+import { readManagedArtifactReferencesFromDatabase, requireStoppedUpgradeSource } from "../authority-stopped-reads.js";
 import { convertedLogoutOperation, migrateStoppedAuthority, readAuthorityUpgradeJournal, readAuthorityUpgradeRecords, startupLogoutConversionBrand,
   type StartupLogoutConversion } from "../authority-upgrades.js";
 import { verifyStoppedBackupManifestAtPath, type VerifiedBackup } from "../stopped-backup-verification.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS, deriveAuthorityUpgradePlanDigest } from "../migrations.js";
-import { withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "../readonly-authority-snapshot.js";
+import { withAuthorityDatabaseReadOnly } from "../readonly-authority-snapshot.js";
 
 type VerifyBackup = (admission: RuntimeAdmission, path: string) => VerifiedBackup;
 type ConvertLogout = (admission: RuntimeAdmission, operation: LogoutOperation) => LogoutOperation | undefined;
@@ -32,15 +31,7 @@ type OpenLayoutSource = (path: string, clock: Clock) => Readonly<{
   fingerprint: () => string;
 }>;
 type StoppedSource = Readonly<{ admission: RuntimeAdmission; path: string; processLockRoot: string; clock: Clock }>;
-type InspectStopped = (source: StoppedSource) => ReturnType<typeof inspectStoppedUpgrade>;
-
-export function inspectStoppedUpgrade(input: StoppedSource & { snapshotLifetime?: "operation" | "reader" }) {
-  const { admission, path, processLockRoot, clock, snapshotLifetime = "operation" } = input;
-  return withDirectReaderAdmission(admission, () => withOperationProof(() => {
-    requireStoppedUpgradeSource(admission, path, processLockRoot, clock, true);
-    return withReadonlyAuthoritySnapshot(path, database => inspectNativeAuthority(database, readIntPragma(database, "user_version")), undefined, snapshotLifetime);
-  }));
-}
+type InspectStopped = (source: StoppedSource) => NativeInspection;
 
 export function upgradeStopped(input: StoppedSource & { expectedPin?: string | undefined; expectedFingerprint?: string | undefined;
   backup?: VerifiedBackup | undefined; verifyBackup?: VerifyBackup | undefined }, inspect: InspectStopped) {
