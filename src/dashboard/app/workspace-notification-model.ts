@@ -4,7 +4,6 @@ import { RunIdSchema } from "../../rules/identity/ids.js";
 import type { NoticeNavigation } from "../state/inbox-control.js";
 import type { NotificationDestination } from "../surfaces/notifications/notifications-view-model.js";
 import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
-import { DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js";
 import type { StatusBucket } from "../surfaces/shell/shell-model.js";
 import { BULK_VERB_LABEL, type BulkBatchOutcome } from "./commands/bulk-dispatch.js";
 import { notificationTargetUnavailable, resolveRunNavigation } from "./navigation/run-navigation.js";
@@ -27,7 +26,7 @@ type BulkDestination = Extract<NotificationDestination, { kind: "bulk-result" }>
 type RunDestination = Exclude<NotificationDestination, BulkDestination | { kind: "command-result" | "local-command-result" | "local-bulk-result" | "settings" | "none" | "preview-run" }>;
 type NotificationInput = Readonly<{ commandScope: WorkspaceScope; commands: WorkspaceCommands; catalog: WorkspaceCatalog; dayView: WorkspaceDay; rows: WorkspaceRows;
   navigation: WorkspaceNavigation; launch: WorkspaceLaunch; onFilter: (filter: readonly StatusBucket[]) => void;
-  routeRef: RefObject<AppRouteState>; setRoute: RouteSetter }>;
+  pendingRunFocus: RefObject<AppRouteState | undefined>; routeRef: RefObject<AppRouteState>; setRoute: RouteSetter }>;
 
 export function useBulkResults(initial: BulkBatchOutcome | undefined) {
   const [reviewing, setReviewing] = useState(false);
@@ -73,7 +72,7 @@ function useNavigationContext({ catalog: { dataSources, workflows }, dayView: { 
 }
 
 function useRunDestination(input: NotificationInput, context: ReturnType<typeof useNavigationContext>) {
-  const { onFilter, routeRef, setRoute, launch: { controller: { setOpen: setLaunchOpen } }, navigation: { leaveSettings } } = input;
+  const { onFilter, pendingRunFocus, routeRef, setRoute, launch: { controller: { setOpen: setLaunchOpen } }, navigation: { leaveSettings } } = input;
   const { client, scope, currentScope } = input.commandScope, resolveRun = input.catalog.harness?.resolveRun;
   return useCallback((destination: RunDestination, { opened, refused, current, cancel }: OpenIntent): void => {
     const { day, rows, canOpenRegisteredWorkflow } = context.current;
@@ -101,15 +100,15 @@ function useRunDestination(input: NotificationInput, context: ReturnType<typeof 
         }
         setLaunchOpen(false);
         onFilter(["all"]);
+        pendingRunFocus.current = result.route;
         setRoute({ ...result.route, view: { ...result.route.view, queueFilter: ["all"] } });
         opened();
-        requestAnimationFrame(() => document.getElementById(DASHBOARD_MAIN_REGION_ID)?.focus({ preventScroll: true }));
         return true;
       },
       leaveSettings: (proceed, _cancel, current, prepare) => leaveSettings(proceed, cancel, current, prepare),
       settingsOpen: origin.settings !== undefined,
     });
-  }, [client, scope, currentScope, context, resolveRun, leaveSettings, routeRef, setRoute, setLaunchOpen, onFilter]);
+  }, [client, scope, currentScope, context, resolveRun, leaveSettings, pendingRunFocus, routeRef, setRoute, setLaunchOpen, onFilter]);
 }
 
 export function useNotificationOpening(input: NotificationInput, review: ReturnType<typeof useBulkResults>["review"]) {

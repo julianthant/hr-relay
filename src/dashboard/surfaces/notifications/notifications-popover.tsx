@@ -149,7 +149,8 @@ export function NotificationsPopover({ state, view: { open, onOpenChange, show, 
     <Tooltip side="bottom" content="Notifications" {...(open ? { open: false as const } : {})}><PopoverTrigger asChild>
       <IconButton variant="ghost" size="sm" className="notice-bell" label={label} title="" icon={<BellIcon unread={unread} />} />
     </PopoverTrigger></Tooltip>
-    <PopoverContent title="Notifications" hideTitle side="bottom" align="start" sideOffset={8} className="notice-popover font-ui outline-none"
+    {open && <PopoverContent title="Notifications" hideTitle side="bottom" align="start" sideOffset={8} className="notice-popover font-ui outline-none"
+      onCloseAutoFocus={event => { if (document.activeElement !== document.body) event.preventDefault(); }}
       onOpenAutoFocus={event => { event.preventDefault(); (event.currentTarget as HTMLElement).focus(); }}>
       <header ref={headRef} tabIndex={-1} className={cn("notice-popover-head", dsFocus)}>
         <p className="notice-popover-title">Notifications</p>
@@ -171,6 +172,6 @@ export function NotificationsPopover({ state, view: { open, onOpenChange, show, 
       </div>
       {notice !== "" && <p role="status" className="notice-status">{notice}</p>}
       <p role="status" className={openError === undefined ? "sr-only" : "notice-status"}>{openError !== undefined && <span key={openError.revision}>{openError.message}</span>}</p>
-    </PopoverContent>
+    </PopoverContent>}
   </Popover>;
 }

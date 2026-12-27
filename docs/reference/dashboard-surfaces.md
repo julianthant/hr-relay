@@ -636,7 +636,8 @@ When one read of the list fails after a good one, the rows stay with their actio
 the panel shows only "Could not load notifications" until a read works. A notice about a command sent from this window stays listed above the loading rows or that message.
 
 The rail reads one `InboxWiring`; the harness supplies sample notifications derived from current queue rows by `useNotificationsSampleInbox`, with read flags in memory. Read is separate from urgency resolution. Opening a valid target marks read and
-closes the popover. An open failure appears in the panel's status region, with focus and unread state
+closes the popover. When the run opens, focus moves to the main region if no control has taken focus.
+Closing the popover leaves that focus in place. An open failure appears in the panel's status region, with focus and unread state
 preserved for another attempt. Each refusal updates the same mounted status region, including repeated
 refusals with identical text. An enabled recovery notice without a destination announces a refusal.
 While a row is opening, activating it again does nothing. If Settings
