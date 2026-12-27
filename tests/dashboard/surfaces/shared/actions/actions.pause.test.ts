@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
+import { DashboardAccessContext } from "../../../../../src/dashboard/state/client-context-model.js";
+import type { DashboardAccess } from "../../../../../src/dashboard/state/dashboard-access-model.js";
 import { QueueButtons } from "../../../../../src/dashboard/surfaces/queue/queue-row-actions.js";
 import { RowRevisionSchema } from "../../../../../src/models/dashboard/primitives.js";
 import { FIXTURE_DAY_WIRE } from "../../../../support/fixtures/dashboard/fixture-queue.js";
@@ -26,10 +28,11 @@ function mount(key?: string) {
   const sent: string[] = [];
   const targets: unknown[] = [];
   const replies: PromiseWithResolvers<boolean>[] = [];
+  const access: { value: DashboardAccess } = { value: "installed" };
   const draw = (run: "a" | "b", command: "pause" | "resume" | null, version: number, descriptor = version) => {
     const surface = FIXTURE_DAY_WIRE.queueSurfaces[run === "a" ? 0 : 1];
     const actions = command === null ? [] : [{ ...control(command, descriptor), key: key ?? command }];
-    return act(async () => root?.render(createElement(QueueButtons, {
+    const buttons = createElement(QueueButtons, {
       name: run, surface: { ...surface, rowRevision: RowRevisionSchema.parse(version) }, actions, children: "Other",
       onAction: (action, target) => {
         sent.push(action.kind === "command" ? `${action.command}@${action.expectedVersion}` : action.key);
@@ -38,12 +41,13 @@ function mount(key?: string) {
         replies.push(reply);
         return reply.promise;
       },
-    })));
+    });
+    return act(async () => root?.render(createElement(DashboardAccessContext.Provider, { value: access.value }, buttons)));
   };
   const button = () => host.querySelector("button");
   const click = () => act(async () => button()?.click());
   const settle = (confirmed: boolean, index = 0) => act(async () => replies[index].resolve(confirmed));
-  return { host, sent, targets, draw, button, click, settle, replies };
+  return { access, host, sent, targets, draw, button, click, settle, replies };
 }
 
 it("Pause shows an enabled Resume on the next render", async () => {
@@ -205,4 +209,90 @@ it("uses the served command when the same button key covers both directions", as
   assert.deepEqual(m.sent, ["pause@7", "resume@8"]);
   const runId = FIXTURE_DAY_WIRE.queueSurfaces[0].runId;
   assert.deepEqual(m.targets, [{ runId, expectedVersion: 7 }, { runId, expectedVersion: 8 }]);
+});
+
+it.each(["sample", "loading", "unavailable"] as const)("forgets queued Resume across %s access even when restored before confirmation", async access => {
+  const m = mount();
+  await m.draw("a", "pause", 7);
+  await m.click();
+  await m.click();
+  m.access.value = access;
+  await m.draw("a", "pause", 7);
+  assert.equal(m.button()?.disabled, true);
+  await m.click();
+  m.access.value = "installed";
+  await m.draw("a", "resume", 8);
+  await m.settle(true);
+  assert.deepEqual(m.sent, ["pause@7"]);
+  assert.equal(m.button()?.disabled, false);
+  await m.click();
+  assert.deepEqual(m.sent, ["pause@7", "resume@8"]);
+  const runId = FIXTURE_DAY_WIRE.queueSurfaces[0].runId;
+  assert.deepEqual(m.targets, [7, 8].map(expectedVersion => ({ runId, expectedVersion })));
+});
+
+it("drops a confirmed queued Pause when the opposite row arrives read-only", async () => {
+  const m = mount();
+  await m.draw("a", "resume", 7);
+  await m.click();
+  await m.click();
+  await m.settle(true);
+  m.access.value = "sample";
+  await m.draw("a", "pause", 8);
+  assert.equal(m.button()?.disabled, true);
+  m.access.value = "installed";
+  await m.draw("a", "pause", 8);
+  assert.deepEqual(m.sent, ["resume@7"]);
+});
+
+it.each([["pause", 6], ["resume", 8]] as const)("blocks an initial %s at revision %i until the descriptor matches", async (command, descriptor) => {
+  const m = mount();
+  await m.draw("a", command, 7, descriptor);
+  assert.equal(m.button()?.disabled, true);
+  await m.click();
+  assert.deepEqual(m.sent, []);
+  await m.draw("a", command, 7);
+  assert.equal(m.button()?.disabled, false);
+  await m.click();
+  assert.deepEqual(m.sent, [`${command}@7`]);
+  assert.deepEqual(m.targets, [{ runId: FIXTURE_DAY_WIRE.queueSurfaces[0].runId, expectedVersion: 7 }]);
+});
+
+it("ignores superseded success when the latest Pause is refused", async () => {
+  const m = mount();
+  await m.draw("a", "pause", 7);
+  await m.click();
+  await m.click();
+  m.access.value = "unavailable";
+  await m.draw("a", "pause", 7);
+  m.access.value = "installed";
+  await m.draw("a", "pause", 7);
+  await m.click();
+  await m.click();
+  await m.draw("a", "resume", 8);
+  await m.settle(true);
+  assert.deepEqual(m.sent, ["pause@7", "pause@7"]);
+  await m.settle(false, 1);
+  await m.draw("a", "resume", 9);
+  assert.deepEqual(m.sent, ["pause@7", "pause@7"]);
+  assert.deepEqual(m.targets, [7, 7].map(expectedVersion => ({ runId: FIXTURE_DAY_WIRE.queueSurfaces[0].runId, expectedVersion })));
+});
+
+it("reports a rejected queued Resume once without resending it", async () => {
+  const reported = vi.fn();
+  vi.stubGlobal("reportError", reported);
+  const m = mount();
+  await m.draw("a", "pause", 7);
+  await m.click();
+  await m.click();
+  await m.draw("a", "resume", 8);
+  await m.settle(true);
+  const error = new Error("Queued Resume failed");
+  await act(async () => m.replies[1].reject(error));
+  await m.draw("a", "resume", 8);
+  await m.draw("a", "resume", 9);
+  assert.deepEqual(reported.mock.calls, [[error]]);
+  assert.deepEqual(m.sent, ["pause@7", "resume@8"]);
+  const runId = FIXTURE_DAY_WIRE.queueSurfaces[0].runId;
+  assert.deepEqual(m.targets, [7, 8].map(expectedVersion => ({ runId, expectedVersion })));
 });
