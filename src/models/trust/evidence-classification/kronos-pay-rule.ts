@@ -12,8 +12,8 @@ function proposed(scope: EvidenceValueScope, prefix: string) {
 
 function receipt(scope: EvidenceValueScope, prefix: string) {
   return [
-    ...person(scope, `${prefix}emplId`), ...privateHr(scope, `${prefix}payRule`),
-    ...open(scope, `${prefix}kind`, `${prefix}effectiveDate`, `${prefix}source`, `${prefix}presentAtReview`),
+    ...person(scope, `${prefix}emplId`), ...privateHr(scope, `${prefix}payRule`, `${prefix}presentAtReview`),
+    ...open(scope, `${prefix}kind`, `${prefix}effectiveDate`, `${prefix}source`),
   ];
 }
 
@@ -27,6 +27,7 @@ function plan(scope: EvidenceValueScope, prefix: string) {
 
 const skipped = taskOutput("workflow:kronos-pay-rule/read-no-change");
 const planned = taskOutput("workflow:kronos-pay-rule/read-election");
+const history = taskOutput("new-kronos/read-pay-rule-history");
 const staged = taskOutput("new-kronos/stage-pay-rule");
 const election = workflowResult("kronos-pay-rule-election");
 
@@ -42,8 +43,8 @@ export function privateElectionField(workflow: string, task: string, path: strin
 export const payRuleRows: readonly unknown[] = deepFreeze([
   ...plan(planned, ""), ...proposed(planned, "target."),
   ...open(skipped, "state"), ...plan(skipped, "plan."),
-  ...identifierDigest(taskOutput("new-kronos/read-pay-rule-history"), "historyDigest"),
-  ...receipt(taskOutput("new-kronos/read-pay-rule-history"), "existing."),
+  ...identifierDigest(history, "historyDigest"), ...privateHr(history, "existing"),
+  ...receipt(history, "existing."),
   ...identifierDigest(staged, "staged.historyDigest"),
   ...proposed(staged, "staged."), ...open(staged, "stagedPageState"),
   ...receipt(taskOutput("new-kronos/save-pay-rule"), "receipt."),
