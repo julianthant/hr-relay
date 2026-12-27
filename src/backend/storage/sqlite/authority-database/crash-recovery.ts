@@ -145,7 +145,7 @@ function appliedAudit(connection: CrashRecoveryConnection, commandId: string) {
 
 type Command = z.infer<typeof RunLifecycleCommandAuditRecordSchema>["request"];
 
-function provedCrash(connection: CrashRecoveryConnection, run: RunRecord, intent: Attempting) {
+function provedCrash(connection: CrashRecoveryConnection, repositories: AuthorityRepositories, run: RunRecord, intent: Attempting) {
   const { runId } = run.envelope;
   const rows = crashRecoveryReads.claimThroughLatest(connection, runId, run.claimGeneration);
   const commands: { command: Command; version: number }[] = [];
@@ -156,7 +156,7 @@ function provedCrash(connection: CrashRecoveryConnection, run: RunRecord, intent
     if (result?.runId !== runId) return false;
     commands.push({ command, version: result.appliedVersion });
   }
-  return provedCrashHistory(commands, run, intent.bindingProof.afterPrepareSpanPath);
+  return provedCrashHistory(repositories, commands, run, intent.bindingProof.afterPrepareSpanPath);
 }
 
 const invalidJournal = new Set(["command-row-identity-mismatch", "command-row-outcome-mismatch", "command-row-outcome-missing",
@@ -181,13 +181,15 @@ function proveEarlierPark(connection: CrashRecoveryConnection, repositories: Aut
   try {
     const intent = earlierAttempt(repositories, run, lifecycle);
     if (typeof intent === "string") return intent;
-    if (!provedCrash(connection, run, intent)) return "crash-audit-unproved";
+    if (!provedCrash(connection, repositories, run, intent)) return "crash-audit-unproved";
     connection.authenticatePristineRetry(run);
     return intent;
   } catch (error) {
     if (error instanceof RunContinuationRefusedError) return "retry-ancestry-unproved";
     if (error instanceof z.ZodError) return "invalid-recovery-record";
     if (error instanceof SyntaxError) return "invalid-recovery-json";
+    if (error instanceof Error && run.envelope.parent !== undefined
+      && (error.message.startsWith("delegation-") || isNativeRecordIntegrityFailure(error))) return "delegation-unproved";
     if (error instanceof Error && invalidJournal.has(error.message)) return "invalid-lifecycle-command";
     throw error;
   }

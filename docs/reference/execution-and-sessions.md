@@ -175,6 +175,8 @@ Even when startup accepts the inspection receipt for an identical database, a pa
 `attempting` intent requires recovery. Relay checks the audited claim, validation and running
 transitions, including any initial step without a node. The same worker can repeat the claimed
 state before validation. The worker and claim generation must match the latest acquisition.
+For a root run, the claim must name its workflow. For a child, Relay verifies the root and each
+delegation link and checks that the claim names the root workflow.
 The last running node must match the save attempt’s prepare path. During that visit to the node,
 the worker must have had a chance to save with neither Pause nor Stop pending. A later interrupt
 does not erase that evidence. Each version through the latest result needs one audited change.
