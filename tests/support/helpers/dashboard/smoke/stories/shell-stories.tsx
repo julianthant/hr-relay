@@ -177,9 +177,9 @@ const HEADER = {
   "status-open": header("Status choices", false, submenu("Status"), { ready: '[aria-label="Filter by status"]' }),
   "kept-day": header("The queue header over a kept day, the spinner beside Options once the read is slow", false, undefined, { ready: '[data-queue-stale] [role="status"]', dayMark: <KeptDayMark /> }),
   closed: header("The queue header with Options closed", false),
-  "options-open": header("The Options menu open: Date, Group by, Sort by, Status, Attention first, Reset", false, openOptions),
+  "options-open": header("Queue options with Date, Status, Group by, Sort by, Attention first and Reset to defaults", false, openOptions),
   "options-changed": header("The queue header with options changed from their defaults", true),
-  "options-changed-open": header("The Options menu open with Date, Group by, Sort by and Status changed", true, openOptions),
+  "options-changed-open": header("The Options menu open with Date, Status, Group by and Sort by changed", true, openOptions),
 } satisfies Record<HeaderState, Story>;
 
 type LauncherState = "corner" | "focus" | "moved" | "held";
