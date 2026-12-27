@@ -174,7 +174,7 @@ function scopedPdf(oneClick: boolean, overrides: Partial<DashboardClient> = {}) 
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   const blocked = Promise.withResolvers<void>();
   const suspended = vi.fn((): never => { throw blocked.promise; });
-  function render(requestKey: number, { abandon = false, hide = false, rollover = false, refresh = false, swap = false } = {}) {
+  function render(requestKey: number, { abandon = false, hide = false, rollover = false, refresh = false, swap = false, mismatched = false } = {}) {
     const catalog = abandon ? RUN_DIALOG_ONBOARDING_CATALOG : refresh ? [...RUN_DIALOG_PDF_CATALOG] : RUN_DIALOG_PDF_CATALOG;
     const clock = rollover ? { nowIso: "2026-08-04T17:05:00.000Z" } : {};
     const dialog = createElement(RunStartDialog, {
@@ -182,7 +182,7 @@ function scopedPdf(oneClick: boolean, overrides: Partial<DashboardClient> = {}) 
       rerun: { source: abandon ? { ...source } : source, oneClick },
     });
     root.render(createElement(ToastProvider, null, createElement(DashboardClientProvider, { client: swap ? replacement : client,
-      children: createElement(FixtureCommandBinding, { actorId: h.ACTOR_ID, requestKey, ...clock,
+      children: createElement(FixtureCommandBinding, { actorId: mismatched ? "other-operator" : h.ACTOR_ID, requestKey, ...clock,
         children: createElement(Suspense, { fallback: "Launch hidden" }, dialog, abandon || hide ? createElement(suspended) : null) }) })));
   }
   function expectIdle() {
@@ -240,6 +240,9 @@ it.each([true, false])("keeps an expired source attended across client replaceme
     await act(async () => view.render(0));
     await act(async () => view.render(1));
     assert.match(document.body.textContent ?? "", /The dashboard changed before the result could be confirmed/u);
+    await act(async () => view.render(1, { swap: true, mismatched: true }));
+    assert.equal(h.buttons().some(button => h.buttonName(button) === "Retry"), false);
+    assert.equal(view.currentRead.mock.calls.length, 0);
     await act(async () => view.render(1, { swap: true }));
     await act(async () => view.pending.resolve({ state: "refused", code: "sample-run" }));
     await settleAll();
