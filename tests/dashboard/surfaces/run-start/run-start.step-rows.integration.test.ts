@@ -125,12 +125,12 @@ describe("the Steps stage draws the served rows", () => {
     }
     await dialog.fill("Reference spreadsheet result", "Not checked");
     await dialog.fill(choice, value);
-    assert.equal(dialog.disabled("Start run"), true);
+    assert.equal(dialog.disabled("Start dry run"), true);
     assert.equal(alerts().length, 1);
     assert.match(alerts()[0], /employee ID/u);
     await dialog.fill(idField, "10800001");
     assert.deepEqual(alerts(), []);
-    assert.equal(dialog.disabled("Start run"), false);
+    assert.equal(dialog.disabled("Start dry run"), false);
   });
 
   it("ties the failing field to its alert for assistive technology", async () => {
