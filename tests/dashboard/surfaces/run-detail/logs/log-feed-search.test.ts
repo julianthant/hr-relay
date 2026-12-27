@@ -49,6 +49,112 @@ it("asks the server for the last typed text and again only when the log has a ne
   await asked(searchNotes, 2);
 });
 
+it.each(["covered", "hidden"])("stops queued and active note searches while %s and resumes only the current search", async mode => {
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const old = Promise.withResolvers<Awaited<ReturnType<SearchLogNotes>>>();
+    const searchNotes = vi.fn<SearchLogNotes>().mockReturnValueOnce(old.promise)
+      .mockResolvedValue({ runId: RunIdSchema.parse(RUN), indexedNoteIds: ["a", "b"], matchedNoteIds: ["a", "b"] });
+    let tools: LogTools | undefined;
+    const navigation = (_jump: unknown, next: LogTools) => { tools = next; return null; };
+    const feed = (covered: boolean, entries: LogEntry[]) => createElement(TooltipProvider, null, createElement(LogFeed, {
+      steps: [{ id: "step", time, title: "Look up", entries }], navigation, searchNotes, area: { covered },
+    }));
+    const root = await mount(feed(false, [note("a")]));
+    const suspend = (off: boolean, entries = [note("a")]) => act(async () => {
+      if (mode === "hidden") {
+        visibility.mockReturnValue(off ? "hidden" : "visible");
+        document.dispatchEvent(new Event("visibilitychange"));
+      }
+      root.render(feed(mode === "covered" && off, entries));
+    });
+    const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(SEARCH_PAUSE_MS); });
+    await act(async () => tools?.setQuery(" record "));
+    await suspend(true);
+    await flush();
+    assert.equal(searchNotes.mock.calls.length, 0);
+    await suspend(false);
+    await flush();
+    const signal = searchNotes.mock.calls[0]?.[1];
+    assert.ok(signal && !signal.aborted);
+    await suspend(true);
+    assert.ok(signal.aborted);
+    await suspend(true, [note("a"), note("b")]);
+    await flush();
+    assert.equal(searchNotes.mock.calls.length, 1);
+    await suspend(false, [note("a"), note("b")]);
+    await flush();
+    await act(async () => old.reject(new Error("Late failure")));
+    await flush();
+    assert.deepEqual(searchNotes.mock.calls.map(([query]) => query), ["record", "record"]);
+    assert.equal(tools?.query, " record ");
+    assert.equal(tools?.searchFailed, false);
+    assert.equal(tools?.total, 2);
+  } finally {
+    vi.useRealTimers();
+    visibility.mockRestore();
+  }
+});
+
+it.each(["success", "failure"])("keeps settled note search %s and its position across cover until notes or text change", async outcome => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const searchNotes = vi.fn<SearchLogNotes>().mockResolvedValue({
+      runId: RunIdSchema.parse(RUN), indexedNoteIds: ["a", "b", "c"], matchedNoteIds: ["a", "c"],
+    });
+    if (outcome === "failure") searchNotes.mockRejectedValueOnce(new Error("Unavailable"));
+    let tools: LogTools | undefined;
+    const navigation = (_jump: unknown, next: LogTools) => { tools = next; return null; };
+    const feed = (covered: boolean, ids = ["a", "b", "c"]) => createElement(TooltipProvider, null, createElement(LogFeed, {
+      steps: [{ id: "step", time, title: "Look up", entries: ids.map(note) }], navigation, searchNotes, area: { covered },
+    }));
+    const root = await mount(feed(false));
+    const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(SEARCH_PAUSE_MS); });
+    const show = async (covered: boolean, ids?: string[]) => {
+      await act(async () => root.render(feed(covered, ids)));
+      await flush();
+    };
+    await act(async () => tools?.setQuery("record"));
+    await flush();
+    await act(async () => tools?.step(1));
+    const checkSettled = () => {
+      assert.equal(searchNotes.mock.calls.length, 1);
+      assert.equal(tools?.searchFailed, outcome === "failure");
+      assert.equal(tools?.total, outcome === "failure" ? 3 : 2);
+      assert.equal(tools?.position, 2);
+    };
+    checkSettled();
+    await show(true);
+    await show(false);
+    checkSettled();
+
+    const updated = ["a", "b", "c", "d"];
+    await show(true, updated);
+    assert.equal(searchNotes.mock.calls.length, 1);
+    await show(false, updated);
+    assert.equal(searchNotes.mock.calls.length, 2);
+    assert.equal(tools?.searchFailed, false);
+    await show(true, updated);
+    await act(async () => tools?.setQuery("read"));
+    await flush();
+    assert.equal(searchNotes.mock.calls.length, 2);
+    await show(false, updated);
+    assert.deepEqual(searchNotes.mock.calls.map(([query]) => query), ["record", "record", "read"]);
+    await show(true, updated);
+    await act(async () => tools?.setQuery(""));
+    await show(false, updated);
+    assert.equal(tools?.total, 0);
+    assert.equal(searchNotes.mock.calls.length, 3);
+    await act(async () => tools?.setQuery("read"));
+    await flush();
+    assert.deepEqual(searchNotes.mock.calls.map(([query]) => query), ["record", "record", "read", "read"]);
+    assert.equal(tools?.position, 1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("searches both sections of a parked stage without dimming the question", async () => {
   const title = "UCPath transaction";
   const steps: LogStep[] = [

@@ -104,7 +104,7 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
   const { reach, entering, stops, sparse } = feedReach(model, needle, browsing);
   const windowed = reach === "listed";
   const scroll = useLogScroll(visual, reach, stops, openingReady ? initialStepId ?? opening : null);
-  const search = useLogSearch(needle, visual, searchNotes, scroll);
+  const search = useLogSearch(needle, visual, area?.covered ? undefined : searchNotes, scroll);
   const tools: LogTools = {
     query, position: search.position, total: search.total, searchFailed: search.searchFailed, step: search.step, copyState, canCopy: visual.length > 0,
     setQuery: next => {
