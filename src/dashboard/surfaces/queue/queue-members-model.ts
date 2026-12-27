@@ -26,8 +26,8 @@ const MEMBER_TIER: Record<ProposedStatus, number> = {
   running: 3, cancelling: 3, queued: 4, cancelled: 5, verifiedDone: 6,
 };
 
-export function canViewAllMembers(memberCount: number): boolean {
-  return memberCount > MEMBER_WELL_LINES;
+export function canViewAllMembers(total: number, lines: readonly QueueMemberLine[]): boolean {
+  return total > MEMBER_WELL_LINES || lines.filter(countedMember).length > MEMBER_WELL_LINES;
 }
 
 export function orderMembers(members: readonly QueueSurfaceWire[]): QueueSurfaceWire[] {

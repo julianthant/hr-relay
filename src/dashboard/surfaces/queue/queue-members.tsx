@@ -184,7 +184,7 @@ export function GroupMemberList({
   const factLabel = memberFactLabel(shown, runs, state.selectedRunId);
   const title = batch ? "Person Lookup" : queueRowTitle(surface);
   const rows = { runs, actionsOf, factColumn: factLabel !== undefined, groupWaits: waits, workflowLabel: batch ? title : workflowLabelOf(surface.workflowId), state, handlers };
-  const canOpenRoster = !batch && canViewAllMembers(rollup.total) && handlers.onOpenRoster !== undefined;
+  const canOpenRoster = !batch && handlers.onOpenRoster !== undefined && canViewAllMembers(rollup.total, ordered);
   return <div data-queue-members={group.fold} className="-mx-[var(--ds-space-cozy)] -mb-1.5 flex min-w-0 flex-col">
     {group.fold !== "folded" && rollup.missing !== undefined && <LoadedNote loaded={rollup.missing.loaded} total={rollup.missing.total} />}
     <div className={cn("overflow-y-auto", group.fold === "all" && "max-h-[var(--ds-h-member-well-open)]")}>
