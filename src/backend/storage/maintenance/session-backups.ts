@@ -159,6 +159,7 @@ function backupTaker(context: BackupContext, state: BackupState) {
       const result = await service.request({ trigger: "interval", requiredGeneration: database.getMeta().authorityGeneration });
       const fresh = result.manifests.at(-1);
       if (fresh === undefined) throw new Error("session-backup-result-missing");
+      if (fresh.manifestVersion !== 4) throw new Error("session-backup-fresh-unproved");
       const freshPath = join(directory, fresh.backupFileName), keep = proofs(freshPath);
       assertWindowsMembership(keep, fresh);
       const written = readManifest(`${freshPath}${ManifestSuffix}`);
