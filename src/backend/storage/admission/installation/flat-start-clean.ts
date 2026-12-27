@@ -67,45 +67,52 @@ export function createFlatStartClean(ports: FlatStartCleanPorts) {
   };
 }
 
-function prepareFlatStartClean({ control, workspace, resolvedLocator: locator, assertStoppedMachineMaintenance, mutate }: FlatStartCleanPorts,
-  owner: FlatLease, restore: OfflineMaintenanceOperation, timing: FlatStartCleanIntent["timing"]): void {
-  return mutate(() => {
-    assertStoppedMachineMaintenance(owner, restore);
-    if (!owner.requiresFlatStoreMigration() || owner.flatStoreMigrationPending()) fail("flat-start-clean-source-required");
-    const reference = retainedStorageBackup(workspace, locator.installationId);
-    if (reference === undefined) fail("flat-start-clean-backup-required");
-    const bytes = backupFile(join(dirname(reference.backupPath), "source.json")).bytes;
-    const source = SourceRecordSchema.parse(JSON.parse(bytes.toString("utf8")));
-    const pepper = randomBytes(32);
-    const intent = FlatStartCleanIntentSchema.parse({ schemaVersion: 2, kind: "flat-start-clean", installationId: locator.installationId,
-      operationId: source.operationId, sourceDigest: backupHash(bytes), backup: reference, credentialLayout: "flat-plaintext",
-      pepperDigest: backupHash(pepper), timing, phase: "erasing", cursor: 0, pending: false });
-    readFlatStartCleanSource(workspace, locator.installationId, intent);
-    assertFlatStartCleanFiles(source, intent); assertFlatStartCleanCredentials(source);
-    const stage = join(control, `.flat-start-clean-${intent.operationId}.pepper`);
-    if (lstatMaybe(stage)) fail("flat-start-clean-pepper-stage-exists");
-    atomicJson(join(control, "flat-start-clean.json"), intent);
-    writePrivateStage(stage, pepper); fsyncPath(control);
-  });
+function publishFlatStartCleanIntent({ control, workspace, resolvedLocator: locator }: FlatStartCleanPorts,
+  timing: FlatStartCleanIntent["timing"], assertClosed: () => void): void {
+  const reference = retainedStorageBackup(workspace, locator.installationId);
+  if (reference === undefined) fail("flat-start-clean-backup-required");
+  const bytes = backupFile(join(dirname(reference.backupPath), "source.json")).bytes;
+  const source = SourceRecordSchema.parse(JSON.parse(bytes.toString("utf8")));
+  const pepper = randomBytes(32);
+  const intent = FlatStartCleanIntentSchema.parse({ schemaVersion: 2, kind: "flat-start-clean", installationId: locator.installationId,
+    operationId: source.operationId, sourceDigest: backupHash(bytes), backup: reference, credentialLayout: "flat-plaintext",
+    pepperDigest: backupHash(pepper), timing, phase: "erasing", cursor: 0, pending: false });
+  readFlatStartCleanSource(workspace, locator.installationId, intent);
+  assertFlatStartCleanFiles(source, intent);
+  assertFlatStartCleanCredentials(source);
+  const stage = join(control, `.flat-start-clean-${intent.operationId}.pepper`);
+  if (lstatMaybe(stage)) fail("flat-start-clean-pepper-stage-exists");
+  assertClosed();
+  atomicJson(join(control, "flat-start-clean.json"), intent);
+  writePrivateStage(stage, pepper);
+  fsyncPath(control);
 }
 
 type FlatStartCleanProof = Readonly<{ restore: OfflineMaintenanceOperation; backup: RuntimeAdmission; closure: StoppedBackupClosure }>;
 
-async function runFlatStartClean(ports: FlatStartCleanPorts, owner: FlatLease, { restore, backup, closure }: FlatStartCleanProof,
+function assertFlatOwner({ assertStoppedMachineMaintenance, resolvedLocator: locator }: FlatStartCleanPorts,
+  owner: FlatLease, { restore, backup }: FlatStartCleanProof): void {
+  assertStoppedMachineMaintenance(owner, restore);
+  if (!backup.checks.isFlatBackup() || backup.stateRoot !== locator.stateRoot || backup.artifactRoot !== locator.artifactRoot) fail("flat-start-clean-source-refused");
+}
+
+async function runFlatStartClean(ports: FlatStartCleanPorts, owner: FlatLease, proof: FlatStartCleanProof,
   phase: "prepare" | "execute"): Promise<void> {
   const { assertStoppedBackupClosure, flatBackupBrowserCensus } = await import("../../maintenance/profile-inventory.js");
   const { control, workspace, resolvedLocator: locator, assertStoppedMachineMaintenance, mutate, readRegistry, convertLogin } = ports;
+  const { restore, backup, closure } = proof;
   const assertClosed = () => {
-    assertStoppedMachineMaintenance(owner, restore);
-    if (!backup.checks.isFlatBackup() || backup.stateRoot !== locator.stateRoot || backup.artifactRoot !== locator.artifactRoot) fail("flat-start-clean-source-refused");
+    assertFlatOwner(ports, owner, proof);
     assertStoppedBackupClosure(closure, backup, restore);
   };
-  if (phase === "prepare") {
-    const { timing } = flatBackupBrowserCensus(backup.stateRoot, restore, systemClock);
-    assertClosed();
-    return prepareFlatStartClean(ports, owner, restore, timing);
-  }
   return mutate(() => {
+    if (phase === "prepare") {
+      assertFlatOwner(ports, owner, proof);
+      if (!owner.requiresFlatStoreMigration() || owner.flatStoreMigrationPending()) fail("flat-start-clean-source-required");
+      const { timing } = flatBackupBrowserCensus(backup.stateRoot, restore, systemClock);
+      assertClosed();
+      return publishFlatStartCleanIntent(ports, timing, assertClosed);
+    }
     assertClosed();
     const intentPath = join(control, "flat-start-clean.json");
     const pending = owner.readFlatStartCleanIntent();
