@@ -198,36 +198,57 @@ it("signOut forgets the connected account, and a refused disconnect leaves it co
   } finally { f.port.dispose(); }
 });
 
-it.each(["signed-out", "refused"] as const)("keeps the %s Disconnect reply when connected expiry falls during the request", async outcome => {
+it.each(["signed-out", "refused", "uncertain", "rejected", "replacement"] as const)("keeps the %s Disconnect reply when connected expiry falls during the request", async outcome => {
   vi.useFakeTimers();
   const reply = Promise.withResolvers<Awaited<ReturnType<ChatGptAccountQueries["signOutChatGpt"]>>>();
+  const replacement = ChatGptAccountStateSchema.parse({ ...account, name: "Replacement", expiresAt: "2026-10-12T14:00:00.000Z" });
   let reads = 0, disconnects = 0;
   const f = setup({
-    chatGptAccount: async () => chatGptStatusFixture(++reads === 1 ? account : { state: "expired" }),
+    chatGptAccount: async () => {
+      if (++reads === 1) return chatGptStatusFixture(account);
+      if (reads === 2 && (outcome === "uncertain" || outcome === "rejected")) throw new Error("Status unavailable");
+      return chatGptStatusFixture(outcome === "replacement" ? replacement : { state: "expired" });
+    },
     signOutChatGpt: () => { disconnects++; return reply.promise; },
   });
   try {
     await f.port.refresh();
     await vi.advanceTimersByTimeAsync(3_599_999);
+    const observed: ReturnType<typeof f.port.getResource>[] = [];
+    f.port.subscribe(() => { observed.push(f.port.getResource()); });
     const disconnect = f.port.signOut();
     await vi.advanceTimersByTimeAsync(1);
     assert.equal(reads, 1);
     assert.deepEqual(f.calls, ["check"]);
     assert.equal(f.port.getResource().state, "loading");
     assert.deepEqual(f.port.getSnapshot(), account);
-    reply.resolve(outcome === "signed-out" ? { state: "signed-out", remoteRevocation: "confirmed" }
-      : { state: "refused", code: "CHATGPT_CREDENTIAL_CONFLICT", message: ERROR_CATALOG.CHATGPT_CREDENTIAL_CONFLICT.text });
-    assert.equal(await disconnect, outcome === "signed-out" ? undefined : "CHATGPT_CREDENTIAL_CONFLICT");
+    if (outcome === "rejected") reply.reject(new Error("Disconnect response lost"));
+    else if (outcome === "signed-out") reply.resolve({ state: "signed-out", remoteRevocation: "confirmed" });
+    else reply.resolve({ state: outcome === "refused" ? "refused" : "uncertain",
+      code: "CHATGPT_CREDENTIAL_CONFLICT", message: ERROR_CATALOG.CHATGPT_CREDENTIAL_CONFLICT.text });
+    const expected = outcome === "rejected" ? "CHATGPT_AUTH_UNAVAILABLE" : "CHATGPT_CREDENTIAL_CONFLICT";
+    assert.equal(await disconnect, outcome === "signed-out" ? undefined : expected);
     await vi.advanceTimersByTimeAsync(0);
     assert.equal(disconnects, 1);
+    const loading = { state: "loading" };
     if (outcome === "signed-out") {
       assert.equal(reads, 1);
       assert.deepEqual(f.port.getSnapshot(), { state: "signed-out" });
       assert.deepEqual(f.port.getResource(), { state: "empty", account: { state: "signed-out" } });
-    } else {
+      assert.deepEqual(f.calls, ["check"]);
+      assert.deepEqual(observed, [loading, f.port.getResource(), f.port.getResource()]);
+    } else if (outcome === "replacement") {
       assert.equal(reads, 2);
+      assert.deepEqual(f.calls, ["check"]);
+      assert.deepEqual(f.port.getSnapshot(), replacement);
+      assert.deepEqual(f.port.getResource(), { state: "loaded", account: replacement });
+      assert.deepEqual(observed, [loading, loading, f.port.getResource()]);
+    } else {
+      assert.equal(reads, outcome === "refused" ? 2 : 3);
       assert.deepEqual(f.calls, ["check", "check"]);
       assert.deepEqual(f.port.getResource(), { state: "failed", code: "CHATGPT_ACCOUNT_EXPIRED", account: { state: "expired" } });
+      const failed = f.port.getResource();
+      assert.deepEqual(observed, [loading, loading, failed, failed, failed, failed]);
     }
   } finally { f.port.dispose(); vi.useRealTimers(); }
 });
