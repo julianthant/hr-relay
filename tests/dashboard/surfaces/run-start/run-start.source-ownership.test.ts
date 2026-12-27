@@ -15,7 +15,7 @@ import * as pdfs from "../../../../src/dashboard/surfaces/run-start/run-start-pd
 import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { OcrSourceUploadSchema } from "../../../../src/models/ocr/review.js";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
-import { RUN_DIALOG_PDF_CATALOG, RUN_DIALOG_RERUN_SOURCE } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
+import { RUN_DIALOG_ONBOARDING_CATALOG, RUN_DIALOG_PDF_CATALOG, RUN_DIALOG_RERUN_SOURCE } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../../src/models/dashboard/rerun-warning.js";
 import { h, planFor, servedIn, settleAll, settleLong, snapshot } from "./run-start.dialog-plan.js";
 
@@ -172,8 +172,8 @@ function scopedPdf(oneClick: boolean, overrides: Partial<DashboardClient> = {}) 
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   const blocked = Promise.withResolvers<void>();
   const suspended = vi.fn((): never => { throw blocked.promise; });
-  function render(requestKey: number, { abandon = false, rollover = false, refresh = false } = {}) {
-    const catalog = refresh ? [...RUN_DIALOG_PDF_CATALOG] : RUN_DIALOG_PDF_CATALOG;
+  function render(requestKey: number, { abandon = false, hide = false, rollover = false, refresh = false } = {}) {
+    const catalog = abandon ? RUN_DIALOG_ONBOARDING_CATALOG : refresh ? [...RUN_DIALOG_PDF_CATALOG] : RUN_DIALOG_PDF_CATALOG;
     const clock = rollover ? { nowIso: "2026-08-04T17:05:00.000Z" } : {};
     const dialog = createElement(RunStartDialog, {
       open: true, actorId: h.ACTOR_ID, panelWorkflowId: pdf.workflowId, catalog, onOpenChange: close,
@@ -181,7 +181,7 @@ function scopedPdf(oneClick: boolean, overrides: Partial<DashboardClient> = {}) 
     });
     root.render(createElement(ToastProvider, null, createElement(DashboardClientProvider, { client,
       children: createElement(FixtureCommandBinding, { actorId: h.ACTOR_ID, requestKey, ...clock,
-        children: createElement(Suspense, { fallback: null }, dialog, abandon ? createElement(suspended) : null) }) })));
+        children: createElement(Suspense, { fallback: "Launch hidden" }, dialog, abandon || hide ? createElement(suspended) : null) }) })));
   }
   function expectIdle() {
     assert.equal(close.mock.calls.length, 0);
@@ -196,6 +196,25 @@ const delayed = [
   { reply: "success", aba: true }, { reply: "sample", aba: true },
 ];
 
+async function retryExpired(view: ReturnType<typeof scopedPdf>) {
+  assert.equal(view.restore.mock.calls.length, 0);
+  assert.equal(view.preview.mock.calls.at(-1)?.[0].snapshot, null);
+  assert.equal(view.preview.mock.calls.at(-1)?.[0].pdfInput.draft, null);
+  assert.deepEqual(view.preview.mock.calls.at(-1)?.[0].pdfInput.picks, {});
+  assert.match(document.body.textContent ?? "", /The dashboard changed before the result could be confirmed/u);
+  assert.equal(view.read.mock.calls.length, 1);
+  view.expectIdle();
+  const retry = h.buttons().find(button => h.buttonName(button) === "Retry");
+  assert.ok(retry);
+  await act(async () => retry.click());
+  await settleAll();
+  assert.equal(view.read.mock.calls.length, 2);
+  assert.equal(view.restore.mock.calls.length, 1);
+  assert.deepEqual(view.preview.mock.calls.at(-1)?.[0].snapshot, previous);
+  assert.ok(document.querySelector(".launch-dialog"));
+  view.expectIdle();
+}
+
 async function expireRead({ reply, aba }: typeof delayed[number], rollover: boolean) {
   const view = scopedPdf(true);
   try {
@@ -209,22 +228,7 @@ async function expireRead({ reply, aba }: typeof delayed[number], rollover: bool
     view.expectIdle();
     await act(async () => view.pending.resolve(reply === "sample" ? { state: "refused", code: "sample-run" } : { state: "available", snapshot: previous }));
     await settleAll();
-    assert.equal(view.restore.mock.calls.length, 0);
-    assert.equal(view.preview.mock.calls.at(-1)?.[0].snapshot, null);
-    assert.equal(view.preview.mock.calls.at(-1)?.[0].pdfInput.draft, null);
-    assert.deepEqual(view.preview.mock.calls.at(-1)?.[0].pdfInput.picks, {});
-    assert.match(document.body.textContent ?? "", /The dashboard changed before the result could be confirmed/u);
-    assert.equal(view.read.mock.calls.length, 1);
-    view.expectIdle();
-    const retry = h.buttons().find(button => h.buttonName(button) === "Retry");
-    assert.ok(retry);
-    await act(async () => retry.click());
-    await settleAll();
-    assert.equal(view.read.mock.calls.length, 2);
-    assert.equal(view.restore.mock.calls.length, 1);
-    assert.deepEqual(view.preview.mock.calls.at(-1)?.[0].snapshot, previous);
-    assert.ok(document.querySelector(".launch-dialog"));
-    view.expectIdle();
+    await retryExpired(view);
   } finally { act(view.unmount); }
 }
 
@@ -232,12 +236,38 @@ it.each(delayed)("requires explicit retry after day replacement with delayed $re
 
 it.each(delayed)("keeps Retry through Today rollover and catalog refresh with delayed $reply and ABA $aba", row => expireRead(row, true));
 
+it.each([
+  { oneClick: false, reply: "success" }, { oneClick: false, reply: "sample" },
+  { oneClick: true, reply: "success" }, { oneClick: true, reply: "sample" },
+])("requires attended Retry after hidden $reply with oneClick $oneClick", async ({ oneClick, reply }) => {
+  const view = scopedPdf(oneClick);
+  try {
+    await act(async () => view.render(0));
+    assert.equal(view.read.mock.calls.length, 1);
+    await act(async () => view.render(0, { hide: true }));
+    assert.match(document.body.textContent ?? "", /Launch hidden/u);
+    await act(async () => view.pending.resolve(reply === "sample" ? { state: "refused", code: "sample-run" } : { state: "available", snapshot: previous }));
+    await settleAll();
+    assert.match(document.body.textContent ?? "", /Launch hidden/u);
+    assert.equal(view.restore.mock.calls.length, 0);
+    assert.equal(view.read.mock.calls.length, 1);
+    view.expectIdle();
+    await act(async () => view.render(0));
+    await settleAll();
+    assert.doesNotMatch(document.body.textContent ?? "", /Launch hidden|previous\.pdf/u);
+    assert.ok(document.querySelector(".launch-dialog"));
+    await retryExpired(view);
+  } finally { act(view.unmount); }
+});
+
 it("restores the committed request while a replacement render is suspended", async () => {
   const view = scopedPdf(false);
   try {
     await act(async () => view.render(0));
     await act(async () => startTransition(() => view.render(1, { abandon: true })));
     assert.ok(view.suspended.mock.calls.length > 0);
+    assert.doesNotMatch(document.body.textContent ?? "", /Launch hidden/u);
+    assert.equal(RUN_DIALOG_ONBOARDING_CATALOG.some(entry => entry.id === pdf.workflowId), false);
     await act(async () => view.pending.resolve({ state: "available", snapshot: previous }));
     await settleAll();
     assert.equal(view.restore.mock.calls.length, 1);
