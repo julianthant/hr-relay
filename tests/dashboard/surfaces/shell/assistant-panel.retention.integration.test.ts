@@ -58,13 +58,15 @@ it.each([
   'held unidentified', 'late unidentified', 'unidentified replacement', 'unidentified aborted history', 'direct unidentified',
   'crossed usage', 'text usage Send', 'file usage before Retry', 'text usage before Retry', 'disabled before Retry',
   'pushed unidentified text', 'pushed unidentified removed', 'pushed unidentified edited', 'pushed unidentified replacement',
-  'initial owner missing', 'late initial owner missing', 'late unidentified text',
+  'initial owner missing', 'late initial owner missing', 'late unidentified text', 'late unidentified edited text',
+  'pushed unidentified before proof', 'refreshed initial owner missing',
   'direct refusal', 'direct uncertain', 'disabled during staging',
 ] as const)('retains the stored attachment once after %s', async mode => {
   const { relay, client, profileId, lifetime, history, chatId, change, conversation } = await openChat();
   const { retry, direct, restricted, replaced, rejected, spreadsheet: withWorkbook } = scenario(mode);
   const initialMissing = mode.includes('initial owner missing');
   const pushedFinal = mode.startsWith('pushed unidentified');
+  const editedBack = mode === 'pushed unidentified edited' || mode === 'late unidentified edited text';
   const textOnly = mode.startsWith('text usage') || initialMissing || mode.endsWith('text') || pushedFinal && !mode.endsWith('removed');
   const spreadsheet = !textOnly && withWorkbook;
   const crossed = mode === 'crossed usage';
@@ -211,13 +213,14 @@ it.each([
       key = { ...key };
       await show();
     }
+    if (mode === 'pushed unidentified before proof') await unread();
     if (pushedFinal) {
       const revision = controller.state.turnQueue?.revision;
       await pushConversation();
       assert.ok(revision !== undefined && controller.state.turnQueue && controller.state.turnQueue.revision > revision);
     }
     if (initialMissing) await refresh();
-    if (unidentified && !unavailable) await unread();
+    if (unidentified && !unavailable && mode !== 'pushed unidentified before proof') await unread();
     if (mode === 'refresh') await refresh();
     if (mode === 'held quota') await refresh('limit-reached');
     if (mode === 'held disabled') await refresh('disabled');
@@ -286,6 +289,10 @@ it.each([
       if (mode === 'late usage' || unidentified) await unread();
       if (mode === 'late disabled') await refresh('disabled');
       if (mode === 'late quota') await refresh('limit-reached');
+      if (editedBack) {
+        await editPrompt('Another question');
+        await editPrompt('Read this note');
+      }
       unavailable = false;
       observed.mockClear();
       await show(session, 1, true);
@@ -357,7 +364,8 @@ it.each([
     assert.equal(retained.mock.calls.length, 0);
     assert.equal(host.querySelector('textarea')?.value, 'Read this note');
     assert.deepEqual(session.draft.read().files.map(file => file.name), names);
-    await assertBlockedSend();
+    if (mode === 'late unidentified edited text') assertSendEnabled();
+    else await assertBlockedSend();
     if (mode === 'pushed unidentified removed') {
       await relay.press(() => host, /^Remove attachment note\.txt$/u);
       await relay.press(() => host, /^Remove attachment sample\.csv$/u);
@@ -384,10 +392,10 @@ it.each([
       snapshot.mockReturnValue(replacement);
       await show();
       if (pushedFinal) {
-      await assertBlockedSend();
-      assert.equal(sends.mock.calls.length, 1);
-      assert.equal(controller.queue?.unresolved(), undefined);
-    }
+        await assertBlockedSend();
+        assert.equal(sends.mock.calls.length, 1);
+        assert.equal(controller.queue?.unresolved(), undefined);
+      }
     }
     await refresh();
     await refresh();
@@ -409,7 +417,7 @@ it.each([
       await assertBlockedSend();
       await editPrompt('A different question');
       assertSendEnabled();
-    } else if (mode === 'pushed unidentified edited') {
+    } else if (editedBack) {
       assert.equal(host.querySelector('textarea')?.value, 'Read this note');
       assertSendEnabled();
     } else if (!replaced && !rejected && mode !== 'unidentified edited draft') {
@@ -461,7 +469,7 @@ it.each([
     assert.deepEqual(relay.stored.writeAttempts(), []);
   }
   async function verifyDraft() {
-    if (replaced || rejected || initialMissing || mode === 'pushed unidentified edited') {
+    if (replaced || rejected || initialMissing || editedBack) {
       assert.equal(session.conversationPort.initial().files.length, 0);
       assert.equal(retained.mock.calls.length, 0);
       assert.equal(session.draft.read().files.length, names.length);
@@ -482,7 +490,10 @@ it.each([
     if (other) assert.deepEqual(other.conversationPort.initial().files, []);
   }
   async function prepareDraft() {
-    if (initialMissing) await unread();
+    if (initialMissing) {
+      if (mode === 'refreshed initial owner missing') await show();
+      await unread();
+    }
     else {
       await show();
       await refresh();
