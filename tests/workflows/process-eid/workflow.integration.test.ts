@@ -250,6 +250,16 @@ it("resumes delegation in a fresh executor and reruns from a new capture without
   assert.ok(next.workbook?.state === "saved");
   assert.notEqual(next.workbook.libraryId, original.libraryId);
   assert.deepEqual(f.library.read(original.libraryId), original);
+  const children = f.database.authority.runs.listChildren(rerun.envelope.runId);
+  const publisher = children.find(member => member.envelope.workflow === results.id);
+  assert.ok(publisher);
+  assert.equal(publisher.envelope.recovery, "restart-from-start");
+  assert.equal(children.find(member => member.envelope.workflow === child.id)?.envelope.recovery, undefined);
+  assert.equal(f.database.authority.workbooks.list().length, 3);
+  assert.deepEqual(f.library.read(next.workbook.libraryId).workbook.sheets[0].rows.map(row => row.cells),
+    original.workbook.sheets[0].rows.map(row => row.cells));
+  await f.freshExecutor().execute(rerun, new AbortController().signal);
+  assert.equal(f.database.authority.workbooks.list().length, 3);
   assert.deepEqual(next.roster, result.roster);
   assert.equal(f.reads(), 2);
 });
