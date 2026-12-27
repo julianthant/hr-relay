@@ -346,6 +346,7 @@ function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, read
     hasReviewPanel: descriptor?.capabilities?.review ?? false,
     batchMemberRetryAvailable: !retryBlocked && deps.authority.batchMemberRetryAvailable?.(run) === true,
     aggregateMemberRetryAvailable: aggregateRetry(input, retryBlocked),
+    individualRetryOnly: run.envelope.workflow === "process-eid-row",
     cancelledReadingRetryAvailable: !retryBlocked && status === "cancelled" && reading?.retry === true,
   });
 }

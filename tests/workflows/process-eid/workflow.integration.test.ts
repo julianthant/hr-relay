@@ -1,3 +1,6 @@
+import { createOperatorProjection } from "../../../src/backend/app/composition/dashboard/queue.js";
+import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
+import { aggregateMemberRetryAvailable } from "../../../src/backend/runs/queries/run-retry.js";
 import { delegationRefreshEligible } from "../../../src/backend/storage/sqlite/delegation-refresh.js";
 import { authorizeWorkflowDelegationRefresh } from "../../../src/workflow-kit/workflow.js";
 import { WriteIntentRecordSchema, deriveWriteBindingProofDigest } from "../../../src/rules/write-safety/write-safety.js";
@@ -203,6 +206,7 @@ it("refuses roster refresh for preview, publication retries and outstanding or u
   assert.ok(authorization);
   f.database.withAuthorityTransaction(repositories => {
     assert.equal(delegationRefreshEligible(repositories, run, authorization, "members"), true);
+    assert.equal(aggregateMemberRetryAvailable(repositories, f.lifecycle, member, resolve), true);
     assert.equal(delegationRefreshEligible(repositories, run, authorization, "read-results"), false);
     const publisher = repositories.runs.listChildren(run.envelope.runId).find(row => row.envelope.workflow === results.id);
     assert.ok(publisher);
@@ -218,6 +222,7 @@ it("refuses roster refresh for preview, publication retries and outstanding or u
         const observed = { ...repositories, writeIntents: { ...repositories.writeIntents,
           listByRun: (id: string) => id === runId ? [intent] : repositories.writeIntents.listByRun(id) } };
         assert.equal(delegationRefreshEligible(observed, run, authorization, "members"), false);
+        assert.equal(aggregateMemberRetryAvailable(observed, f.lifecycle, member, resolve), false);
       }
     }
   });
@@ -242,17 +247,29 @@ it("refuses a second failed row while the first roster refresh waits or is queue
   assert.deepEqual(before.members.map(member => member.state), ["failed", "failed"]);
   const [first, sibling] = before.members.map(member => runs.get(member.runId));
   assert.ok(first && sibling);
+  const projection = createOperatorProjection({ database: f.database, reader: f.lifecycle, stateRoot: f.stateRoot,
+    clock: f.clock, appVersion: "0.1.0", descriptors: { resolve }, descriptorSetHash: parent.contractFingerprint,
+    ledger: createTransactionHistory(f.database.authority) });
+  const retryOf = (id: string) => projection.queueSurface(id)?.actions.find(action => action.key === "retry-member");
+  const retry = retryOf(first.envelope.runId);
+  assert.ok(retry?.kind === "command");
+  assert.equal(retry.command, "retry");
+  assert.equal(retry.expectedVersion, first.version);
+  assert.deepEqual(retry.placement, ["footer", "menu"]);
+  assert.deepEqual(retryOf(sibling.envelope.runId)?.placement, ["footer", "menu"]);
   const published = workbooks.list();
   f.clock.advanceWall(1);
   const command = { commandId: randomUUID(), family: "run", type: "retry", source: "queue-row",
     requestedAt: f.clock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
-    target: { runId: first.envelope.runId, expectedVersion: first.version } };
+    target: { runId: first.envelope.runId, expectedVersion: retry.expectedVersion } };
   const accepted = f.kernel.execute(command);
   assert.equal(accepted.state, "applied");
   for (const phase of ["waiting", "settled"]) {
     const current = f.current(run);
     assert.equal(current.lifecycle.state, "queued");
     assert.equal(current.delegationRefresh?.phase, phase);
+    assert.equal(retryOf(first.envelope.runId), undefined);
+    assert.equal(retryOf(sibling.envelope.runId), undefined);
     const journal = lifecycleJournal.listDelegationRefreshes(runId);
     const children = runs.listChildren(runId);
     assert.equal(f.kernel.execute(command).state, "already-applied");
@@ -275,6 +292,12 @@ it("refuses a second failed row while the first roster refresh waits or is queue
   assert.deepEqual(after.members.map(member => member.state), ["done", "failed"]);
   assert.ok(appliedRunIds(accepted).includes(after.members[0].runId));
   assert.equal(after.members[1].runId, sibling.envelope.runId);
+  assert.equal(retryOf(first.envelope.runId), undefined);
+  assert.equal(retryOf(after.members[0].runId), undefined);
+  const remaining = retryOf(sibling.envelope.runId);
+  assert.ok(remaining?.kind === "command");
+  assert.equal(remaining.expectedVersion, sibling.version);
+  assert.deepEqual(remaining.placement, ["footer", "menu"]);
   assert.equal(workbooks.list().length, published.length + 1);
   assert.deepEqual(runResults.getSettlement(runId, completed.version), original);
 });

@@ -39,7 +39,8 @@ export function QueueRowActions({ row, derived }: { row: QueueRowProps; derived:
   const { onAction } = handlers;
   if (batch !== undefined) return null;
   const retryFailed: Retries = surface.surfaceKind !== "operation" ? [] : derived.members.flatMap(member => derived.actionsOf(member)
-    .filter(action => action.kind === "command" && action.key === "retry-member")
+    .filter(action => action.kind === "command" && action.key === "retry-member"
+      && (action.placement.includes("group") || derived.solo?.kind === "run" && derived.solo.item.representative.runId === member.runId))
     .map(action => async () => { await onAction?.(action, { runId: member.runId, expectedVersion: member.rowRevision }); }));
   return <QueueButtons name={derived.title} surface={surface} actions={derived.actions} onAction={onAction}>
     {itemGroup !== undefined && itemGroup.attempts.length > 1 && <QueueAttemptSelector title={derived.title} surface={surface} item={itemGroup}

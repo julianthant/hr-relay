@@ -4,7 +4,7 @@ import { ParkedWriteCheckTargetSchema, WorkbookRowChoiceTargetSchema, WorkbookRe
 import { OperatorGateResolutionSchema } from "../workflow/gates.js";
 import { BasicRunCommandKindSchema } from "../run/lifecycle-command.js";
 
-export const ActionPlacementSchema = z.enum(["footer", "banner", "outcome", "menu", "data", "review"]);
+export const ActionPlacementSchema = z.enum(["footer", "group", "banner", "outcome", "menu", "data", "review"]);
 export const ActionIntentSchema = z.enum(["primary", "neutral", "destructive", "violet", "success", "info", "warning"]);
 export const ActionIconKeySchema = z.enum(["retry", "cancel", "bump", "archive", "delete", "review", "resolve", "rename", "external", "drill", "pause", "resume"]);
 export const ActionCommandKeySchema = z.enum([

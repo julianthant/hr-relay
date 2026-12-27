@@ -138,10 +138,9 @@ type RetryRequest = Readonly<{
   replacementRunId?: string;
 }>;
 
-function assertRosterRetry(run: RunRecord, operation: string) {
-  if (operation !== "retry" || run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "failed"
-    || run.envelope.workflow !== "process-eid-row" || run.envelope.dryRun)
-    throw new RunContinuationRefusedError("delegation-refresh-owner-ineligible");
+export function rosterRetrySource(run: RunRecord, operation: string): boolean {
+  return operation === "retry" && run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed"
+    && run.envelope.workflow === "process-eid-row" && !run.envelope.dryRun;
 }
 
 export function prepareDelegationRetry(repositories: AuthorityRepositories, run: RunRecord, request: RetryRequest) {
@@ -182,7 +181,8 @@ export function prepareDelegationRetry(repositories: AuthorityRepositories, run:
     && (!accountingMember || parent.lifecycle.state === "terminal" || parent.lifecycle.state === "parked-gate"
       || parent.lifecycle.state === "queued" && parent.delegationRefresh !== undefined);
   if (refresh) {
-    if (parent.envelope.workflow === "process-eid") assertRosterRetry(run, source.type);
+    if (parent.envelope.workflow === "process-eid" && !rosterRetrySource(run, source.type))
+      throw new RunContinuationRefusedError("delegation-refresh-owner-ineligible");
     assertDelegationRefreshEligible(repositories, parent, request.refreshAuthorization, selectedChild.group.invocation.nodeId);
   }
   if (scope === undefined && continued === undefined && !refresh) assertDirectRetryParent(repositories, parent, selectedChild.group);

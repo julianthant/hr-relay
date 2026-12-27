@@ -4,7 +4,7 @@ import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
 import { authenticateOcrOperator } from "../lifecycle/ocr-review-authority.js";
-import { delegationRetryWriteRefusal } from "../../storage/sqlite/delegation-retry-authority.js";
+import { delegationRetryWriteRefusal, rosterRetrySource } from "../../storage/sqlite/delegation-retry-authority.js";
 import { captureDelegationResume, childTerminalSettlement } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { authorizeFinishedEmergencyContactFilingRetry, finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { delegationRefreshEligible } from "../../storage/sqlite/delegation-refresh.js";
@@ -60,22 +60,27 @@ function delegatedRetry({ repositories, reader, run, parent, descriptor, owner }
 }) {
   const authorization = authorizeWorkflowDelegationRefresh(owner, parent);
   const plan = authorization === undefined ? undefined : workflowDelegationAccounting(authorization, parent);
-  if (plan === undefined) return heldParentChildRetryAvailable(repositories, run, parent, descriptor);
-  authenticateOcrOperator(repositories, reader, parent);
-  const members = repositories.dependencies.groups(parent.envelope.runId).filter(({ group }) => group.invocation.nodeId === plan.joinNodeId)
-    .flatMap(({ group }) => group.children).filter(member => member.child.envelope.runId === run.envelope.runId);
-  if (members.length !== 1 || members[0]?.dependency.state !== "failed" || childTerminalSettlement(run, repositories)?.state !== "failed") return false;
-  return delegationRetryWriteRefusal(repositories, run, descriptor) === undefined
-    && (parent.lifecycle.state !== "terminal" || delegationRefreshEligible(repositories, parent, authorization));
+  const roster = parent.envelope.workflow === "process-eid";
+  if (roster) {
+    if (authorization === undefined || !rosterRetrySource(run, "retry")
+      || descriptor.enqueue === "reject-active" && activeRunsForItem(repositories, descriptor.id, run.envelope.itemId).length > 0) return false;
+  } else if (plan !== undefined) authenticateOcrOperator(repositories, reader, parent);
+  else if (parent.lifecycle.state === "terminal") return false;
+  const nodeId = failedMemberNode(repositories, parent, run, plan?.joinNodeId);
+  if (nodeId === undefined || delegationRetryWriteRefusal(repositories, run, descriptor) !== undefined) return false;
+  return parent.lifecycle.state !== "terminal" || delegationRefreshEligible(repositories, parent, authorization, nodeId);
 }
 
-function heldParentChildRetryAvailable(repositories: AuthorityRepositories, run: RunRecord, parent: RunRecord, descriptor: AnyWorkflowDescriptor): boolean {
-  if (parent.lifecycle.state === "terminal") return false;
+function failedMemberNode(repositories: AuthorityRepositories, parent: RunRecord, run: RunRecord, joinNodeId?: string) {
   const members = repositories.dependencies.groups(parent.envelope.runId)
-    .filter(({ manifest }) => manifest.join !== "none" && manifest.policy.onChildFailed === "block-parent")
-    .flatMap(({ group }) => group.children).filter(member => member.child.envelope.runId === run.envelope.runId);
-  return members.length === 1 && members[0]?.dependency.state === "failed" && childTerminalSettlement(run, repositories)?.state === "failed"
-    && delegationRetryWriteRefusal(repositories, run, descriptor) === undefined;
+    .filter(({ manifest, group }) => {
+      if (joinNodeId !== undefined) return group.invocation.nodeId === joinNodeId;
+      return manifest.join !== "none" && (parent.lifecycle.state === "terminal" || manifest.policy.onChildFailed === "block-parent");
+    })
+    .flatMap(({ group }) => group.children.filter(member => member.child.envelope.runId === run.envelope.runId)
+      .map(member => ({ nodeId: group.invocation.nodeId, dependency: member.dependency })));
+  if (members.length !== 1 || members[0]?.dependency.state !== "failed" || childTerminalSettlement(run, repositories)?.state !== "failed") return;
+  return members[0].nodeId;
 }
 
 export function batchMemberRetryAvailable(repositories: AuthorityRepositories, run: RunRecord,
