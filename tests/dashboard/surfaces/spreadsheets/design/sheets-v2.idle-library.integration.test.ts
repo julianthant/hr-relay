@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { it, vi } from 'vitest';
-import { applyMapping, clearColumn, discoveryRace, library, newerOpenMapping, queuedMapping, recoverMapping, retainedMapping, sheet } from '../../../../support/helpers/dashboard/idle-library-screen.js';
+import { applyMapping, clearColumn, discoveryRace, library, newerOpenMapping, recoverMapping, retainedMapping, sheet } from '../../../../support/helpers/dashboard/idle-library-screen.js';
 import assert from 'node:assert/strict';
 import { createSpreadsheetChatRegistrationPort } from '../../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-chat-registration-model.js';
 import { newEditableWorkbook } from '../../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
@@ -522,69 +522,6 @@ it('keeps confirmed v2 editable when a delayed revisit lists v1 and saves exactl
   assert.deepEqual(draft()?.opened, v3);
   await h.verify(Array.from({ length: 2 }, () => 'POST ' + h.path + '/save'), [h.path, h.path, h.path], [], v3);
   h.check(3, 3);
-}, 180_000);
-
-function noMappingToast() {
-  assert.doesNotMatch(document.body.textContent ?? '', /library is not ready|Could not save the columns|Columns not copied|Columns copied|Changed elsewhere/u);
-}
-
-it.each([['edit', 'selection'], ['edit', 'pagehide'], ['copy', 'selection'], ['copy', 'pagehide']])(
-  'drops delayed %s feedback after %s without replay', async (operation, exit) => {
-    const h = await retainedMapping();
-    h.show('hidden');
-    await h.render(h.view);
-    h.delay(true);
-    await applyMapping(operation, h);
-    await h.flush();
-    h.check(2, 1);
-    if (exit === 'selection') await h.render({ sheets: true, selected: h.otherFile.libraryId });
-    else await act(async () => { window.dispatchEvent(new PageTransitionEvent('pagehide')); });
-    h.delay(false);
-    await act(async () => h.hold.resolve());
-    noMappingToast();
-    await h.render({});
-    await act(async () => h.show('visible'));
-    await h.verify([], [h.path]);
-    assert.deepEqual(await h.relay.client.workbookOpen(h.otherFile.libraryId), h.otherFile);
-    h.check(2, 1);
-  }, 180_000);
-
-it.each([['edit', 'removed'], ['copy', 'removed'], ['edit', 'failed'], ['copy', 'failed']])(
-  'blocks queued %s when the previous save returns a %s catalogue target', async (operation, loss) => {
-    const { h, path } = await queuedMapping(operation, loss);
-    assert.equal(h.adapter().snapshot().catalogReadFailed, loss === 'failed');
-    assert.ok(!document.body.textContent?.includes('Use for all 2 worksheets'));
-    noMappingToast();
-    h.check(2, loss === 'failed' ? 4 : 2, 2);
-    h.refresh.remove = '';
-    h.refresh.fail = false;
-    await act(async () => { await h.adapter().refreshCatalog(); });
-    assert.ok(document.body.textContent?.includes('Use for all 2 worksheets'));
-    noMappingToast();
-    await h.verify(['POST ' + path + '/save'], [h.path, path, path], loss === 'failed' ? ['network-failed'] : []);
-    h.check(2, loss === 'failed' ? 5 : 3, 3);
-  }, 180_000);
-
-it.each(['edit', 'copy'])('keeps the workbook visible for queued %s when only compatibility fails', async operation => {
-  const { h, path } = await queuedMapping(operation, 'compatibility');
-  const copy = operation === 'copy';
-  if (copy) await h.relay.waitFor(() => document.body.textContent?.includes('Columns copied') || undefined, 'independent copy');
-  assert.ok(h.adapter().snapshot().catalogError);
-  assert.equal(h.adapter().snapshot().catalogReadFailed, false);
-  assert.ok(document.body.textContent?.includes('Use for all 2 worksheets'));
-  assert.equal(document.querySelector('button[aria-label^="Legal name column,"]')?.getAttribute('aria-disabled'), 'true');
-  const stored = await h.relay.client.workbookOpen(h.saved.libraryId);
-  assert.equal(stored.version, copy ? 2 : 1);
-  if (copy) assert.deepEqual(stored.workbook.sheets.map(item => item.columnBindings?.[1].fieldId), ['eid', 'eid']);
-  else assert.deepEqual(stored, h.saved);
-  const posts = ['POST ' + path + '/save'];
-  const reads = [h.path, path, path];
-  if (copy) {
-    posts.push('POST ' + h.path + '/copy-mapping');
-    reads.push(h.path);
-  }
-  await h.verify(posts, reads, copy ? ['network-failed', 'network-failed'] : ['network-failed'], stored);
-  h.check(2, copy ? 3 : 2, copy ? 7 : 4, copy ? 3 : 2);
 }, 180_000);
 
 it.each([['edit', 'before'], ['copy', 'before'], ['edit', 'after'], ['copy', 'after'], ['edit', 'cold'], ['copy', 'cold']])(

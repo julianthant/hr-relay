@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { WorkbookLibraryCatalogSchema, WorkbookLibraryActionResultSchema } from '../../../../src/models/dashboard/workbook-library.js';
 import { DashboardErrorReportSchema } from '../../../../src/models/events/debug-report.js';
 import { createDashboardClient } from '../../../../src/dashboard/client/index.js';
-import { WorkbookListWireSchema } from '../../../../src/models/dashboard/workbooks.js';
+import { WorkbookCopyMappingRequestSchema, WorkbookListWireSchema } from '../../../../src/models/dashboard/workbooks.js';
 
 const paths = ['list', 'catalog', 'compatibility', 'types'] as const;
 export type Path = typeof paths[number];
@@ -19,6 +19,7 @@ async function changedList(response: Response, mapping: { list: string; target: 
   const records = WorkbookListWireSchema.parse(await response.json());
   const changed = records.flatMap(record => {
     if (record.libraryId !== mapping.target) return [record];
+    if (mapping.list === 'savedAt') return [{ ...record, savedAt: '2099-01-01T00:00:00Z' }];
     return mapping.list === 'missing' ? [] : [{ ...record, createdAt: '2000-01-01T00:00:00Z' }];
   });
   return Response.json(changed);
@@ -88,7 +89,7 @@ function replies(origin: string) {
   function queueMapping(target: string, change: string) {
     mapping.target = target;
     mapping.reply = change;
-    mapping.list = change === 'missing' || change === 'replacement' ? change : 'current';
+    mapping.list = change === 'missing' || change === 'replacement' || change === 'savedAt' ? change : 'current';
     held = true;
   }
   return { respond, save, list, refresh, queueMapping, action, pending, hold, delay(value: boolean) { held = value; } };
@@ -100,12 +101,14 @@ export function libraryTraffic(origin: string) {
   const busy = new Set<Path>();
   const signals: AbortSignal[] = [];
   const writes: string[] = [];
+  const copies: ReturnType<typeof WorkbookCopyMappingRequestSchema.parse>[] = [];
   const other: string[] = [];
   const diagnostics: ReturnType<typeof DashboardErrorReportSchema.parse>[] = [];
   const client = createDashboardClient({ baseUrl: origin, surface: () => 'settings', fetchImpl: async (url, init) => {
     const { pathname, search } = new URL(url);
     const method = init?.method ?? 'GET';
     const name = paths.find(key => pathname + search === '/api/v1/workbooks/' + key);
+    if (method === 'POST' && pathname.endsWith('/copy-mapping')) copies.push(WorkbookCopyMappingRequestSchema.parse(JSON.parse(String(init?.body))));
     if (pathname === '/api/v1/debug/errors') diagnostics.push(DashboardErrorReportSchema.parse(JSON.parse(String(init?.body))));
     else if (method !== 'GET') writes.push(method + ' ' + pathname + search);
     else if (name) {
@@ -119,7 +122,7 @@ export function libraryTraffic(origin: string) {
   function check(list: number, catalog: number, compatibility = catalog, types = compatibility) {
     assert.deepEqual(counts, { list, catalog, compatibility, types });
   }
-  return { client, ...controls, check, busy, signals, writes, other, diagnostics };
+  return { client, ...controls, check, busy, signals, writes, copies, other, diagnostics };
 }
 
 export function mappingOutcome(change: string) {
