@@ -440,7 +440,7 @@ function layoutEvidence(workspace: string, target: string) {
   return [workspace, target].map(root => fixedLayoutEntries(join(root, ".tracker")));
 }
 
-it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "sync fault", "omitted plan", "late journal", "changed backup", "changed last image", "substituted stage"] as const)(
+it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "stale v2", "old enrollment", "sync fault", "omitted plan", "late journal", "changed backup", "changed last image", "substituted stage"] as const)(
   "proves every layout member before resuming mixed witnesses (%s)", async point => {
     const f = await predecessor(true, CURRENT_AUTHORITY_SCHEMA_VERSION, true), workspace = f.profile.workspace;
     const other = await createBoundProfileFixture({ workspace, email: `second-${BOUND_FIXTURE_SIGN_IN.email}` });
@@ -511,14 +511,22 @@ it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "s
             assert.equal(current.version, 2);
             assert.equal(current.generation, plan.preAuthorityGeneration + 1);
           }
+          const final = legacyLayoutFiles(target, first.profileId, DatabaseSync);
+          if (point === "old enrollment") writeFileSync(final.enrolled, first.profileId);
+          if (point === "stale v2") {
+            const binding = { installationId: moving.installationId, profileId: first.profileId };
+            const current = requireStoreWitness({ ...final, binding }, final.path);
+            writeFileSync(final.witness, final.signed("witness", { ...current, publication: randomUUID() }));
+          }
           const settled = layoutEvidence(workspace, target);
           await renew();
-          await start();
+          if (point === "stale v2" || point === "old enrollment") await assert.rejects(start());
+          else await start();
           assert.deepEqual(layoutEvidence(workspace, target), settled);
         }
         assert.equal(publish.mock.calls.length, 2);
       };
-      if (["two legacy", "mixed complete", "wrong snapshot", "sync fault"].includes(point)) return await complete();
+      if (["two legacy", "mixed complete", "wrong snapshot", "stale v2", "old enrollment", "sync fault"].includes(point)) return await complete();
       publish.mockImplementationOnce(admission => {
         if (point === "committed first") activate(admission);
         throw new Error("interrupted mixed activation");
