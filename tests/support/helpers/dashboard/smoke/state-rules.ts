@@ -22,6 +22,8 @@ type StateRuleCheck = (context: StateRuleContext) => Promise<readonly string[]>;
 
 const escapePattern = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
 
+const bannedTerms = BANNED_TERMS.map(term => ({ term, pattern: new RegExp(String.raw`\b${escapePattern(term)}s?\b`, "iu") }));
+
 async function declaredDiagnostics({ page, story, diagnostics }: StateRuleContext): Promise<readonly string[]> {
   if (story.settled !== undefined) await expect(page.locator(story.settled).first(), "the story's settled point").toBeVisible();
   await diagnostics.settle();
@@ -41,7 +43,7 @@ export async function noBannedText({ page }: StateRuleContext): Promise<readonly
   const found: string[] = [];
   for (const text of texts) {
     for (const phrase of BANNED_PHRASES) if (text.toLowerCase().includes(phrase.toLowerCase())) found.push(`"${phrase}" in "${text}"`);
-    for (const term of BANNED_TERMS) if (new RegExp(String.raw`\b${escapePattern(term)}s?\b`, "iu").test(text)) found.push(`the internal term "${term}" in "${text}"`);
+    for (const { term, pattern } of bannedTerms) if (pattern.test(text)) found.push(`the internal term "${term}" in "${text}"`);
     for (const { name, pattern } of BANNED_PATTERNS) if (pattern.test(text)) found.push(`a ${name} in "${text}"`);
   }
   return found;
