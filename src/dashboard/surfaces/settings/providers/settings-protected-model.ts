@@ -20,11 +20,11 @@ function useProtectedDrafts(input: ProtectedInput, busy: RefObject<boolean>, pen
   const mark = (name: ProtectedSettingsName, error?: string): void => {
     setFailedNames(previous => previous.filter(candidate => candidate !== name));
     setErrors(previous => ({ ...previous, [name]: error }));
+    idle();
   };
   const change = (name: ProtectedSettingsName, operation: ProtectedDraftOperation, error?: string): void => {
     mark(name, error);
     setDraft(previous => ({ ...previous, [name]: operation }));
-    idle();
   };
   const update = (name: ProtectedSettingsName, raw: string, explicit = false): void => {
     if (deferredField || !input.editable || blocked() || available?.state !== "available" || !available.rows.some(row => row.name === name)) return;
@@ -55,7 +55,7 @@ function useProtectedDrafts(input: ProtectedInput, busy: RefObject<boolean>, pen
     if (document.visibilityState === "hidden") return clearDraft(names);
     setFailedNames(previous => [...new Set([...previous, ...names])]);
   };
-  return [{ draft, errors, failedNames, dirtyCount: Object.keys(draft).length, update, clear, reset, discard }, clearDraft, markFailed, deferredField, defer] as const;
+  return [{ draft, errors, failedNames, dirtyCount: Object.keys(draft).length, update, clear, reset, discard }, clearDraft, markFailed, deferredField, defer, mark] as const;
 }
 
 function omitFields<T extends object>(record: T, names: readonly string[]): T {
@@ -152,7 +152,7 @@ export function useProtectedSettings(input: ProtectedInput, { pending: discardPe
   pending.current ??= retained?.request.commandId;
   attemptScope.current ??= retained?.scope;
   const available = input.document?.protectedSettings;
-  const [drafts, clearDraft, markFailed, deferredField, defer] = useProtectedDrafts(input, busy, pending, setSave);
+  const [drafts, clearDraft, markFailed, deferredField, defer, mark] = useProtectedDrafts(input, busy, pending, setSave);
   const { draft, errors, failedNames } = drafts;
   const [explicitSave, setExplicitSave, pencilUnavailable] = usePencilSave(input, scope, draft, clearDraft);
   const live = useProtectedVisit(scope, failedNames, clearDraft);
@@ -162,7 +162,10 @@ export function useProtectedSettings(input: ProtectedInput, { pending: discardPe
     const selected = selectedDraft(draft, name);
     if (discardRef?.current || !validDraft(selected, errors) || busy.current || pending.current !== undefined || available?.state !== "available") return;
     if (name !== undefined) defer(input.readReady ? undefined : name);
-    if (!input.readReady) return;
+    if (!input.readReady) {
+      if (name !== undefined) mark(name);
+      return;
+    }
     if (binding === undefined) { setSave(commandSaveState(undefined)); return; }
     try {
       const command = protectedCommand(binding, available, selected);
