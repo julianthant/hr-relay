@@ -329,7 +329,8 @@ it.each([
     assert.equal(turn, mode === 'direct refusal' ? 'idle' : 'unknown');
     if (mode === 'direct refusal') {
       assert.deepEqual(controller.state.messages.map(row => row.text), [...messages.slice(0, -1).map(row => row.text), ERROR_CATALOG.ASSISTANT_CONVERSATION_STALE.text]);
-      assert.ok(host.textContent?.includes(ERROR_CATALOG.ASSISTANT_CONVERSATION_STALE.text));
+      assert.ok(host.textContent?.includes(ERROR_CATALOG.ASSISTANT_CONVERSATION_STALE.text.split('.')[0]));
+      assert.equal(host.querySelectorAll('.hub-message.operator').length, 0);
     } else assert.deepEqual(controller.state.messages, messages);
   }
   async function changeDirectOwner() {

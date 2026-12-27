@@ -61,6 +61,7 @@ export function historyGates(mode: string, { reads, conversation }: Awaited<Retu
         readFailed.resolve();
         throw new Error('History unavailable');
       }
+      if (mode === 'direct failed list lost response' && stored.length) await listFailed.promise;
       const view = await conversation(id, signal);
       if (repeated && stored.length) {
         heldView.resolve(view);
