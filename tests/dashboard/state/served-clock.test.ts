@@ -297,6 +297,7 @@ it("keeps a hidden wake failure until one visible retry despite repeated live si
   const seen: string[] = [];
   const unsubscribe = laptop.clock.subscribe(() => seen.push(laptop.clock.checking()));
   try {
+    assert.equal(laptop.clock.checking(), "idle");
     laptop.sleep(10_000);
     await laptop.focus();
     visibility.mockReturnValue("hidden");
