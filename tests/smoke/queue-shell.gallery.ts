@@ -4,7 +4,6 @@ import { SHELL_STORIES } from "../support/helpers/dashboard/smoke/stories/shell-
 import { RULE_PROBE_ENTRIES } from "../support/helpers/dashboard/smoke/stories/rule-probe-stories.js";
 import type { Page } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
-
 async function mount(page: Page, story: string, width?: number) {
   if (width !== undefined) await page.setViewportSize({ width, height: 720 });
   await page.goto("/");
@@ -14,7 +13,6 @@ async function mount(page: Page, story: string, width?: number) {
     Reflect.apply(mount, window, [{ story: id }]);
   }, story);
 }
-
 for (const width of [1024, 1440]) {
   test(`Tab reveals all refused names without moving the card at ${width}`, async ({ page }) => {
     await mount(page, "queue/interaction/refused", width);
@@ -74,11 +72,9 @@ for (const width of [1024, 1440]) {
   });
   test(`hidden decisions use the existing header space at ${width}`, async ({ page }) => {
     await mount(page, "shell/header/decisions", width);
-    const options = page.getByRole("button", { name: /^Options/ });
-    const title = page.locator(".queue-header-title");
-    const heading = await title.boundingBox();
+    const options = page.getByRole("button", { name: /^Options/ }), title = page.locator(".queue-header-title");
+    const [heading, before] = [await title.boundingBox(), await options.boundingBox()];
     expect(heading).not.toBeNull();
-    const before = await options.boundingBox();
     expect(before).not.toBeNull();
     const decisions = page.getByRole("button", { name: "2 need you" });
     await decisions.press("Enter");
@@ -92,9 +88,16 @@ for (const width of [1024, 1440]) {
     const menu = page.getByRole("menu", { name: "Filter by status" });
     await expect(menu.locator(".ds-menu-separator")).toHaveCount(1);
     await expect(menu.locator(".ds-menu-label")).toHaveCount(0);
-    const choices = menu.getByRole("menuitemcheckbox");
-    const edges = await choices.evaluateAll(items => items.map(item => item.querySelector(".queue-options-count")?.getBoundingClientRect().right));
-    expect(new Set(edges).size).toBe(1);
+    const rows = await menu.getByRole("menuitemcheckbox").evaluateAll(items => items.map(item => {
+      const counts = item.querySelectorAll(".queue-options-count"), count = counts.item(0);
+      if (counts.length !== 1) throw new Error(`Expected one count for ${item.textContent}`);
+      const { textAlign, fontVariantNumeric } = getComputedStyle(count);
+      if (!["right", "end"].includes(textAlign) || !fontVariantNumeric.includes("tabular-nums")) throw new Error(`Invalid count style for ${item.textContent}`);
+      return { text: item.textContent, count: count.textContent, right: count.getBoundingClientRect().right };
+    }));
+    expect(rows.map(row => row.text)).toEqual(["All3", "Needs you or failed2", "Waiting on you1", "Write parked2", "Running0", "Queued0", "Failed0", "Interrupted0", "Done1", "Cancelled0"]);
+    expect(rows.map(row => row.count)).toEqual(["3", "2", "1", "2", "0", "0", "0", "0", "1", "0"]);
+    expect(new Set(rows.map(row => row.right)).size).toBe(1);
     await expect(menu.getByRole("menuitemcheckbox", { name: /^Needs you or failed/ })).toHaveText("Needs you or failed2");
     await expect(menu.getByRole("menuitemcheckbox", { name: /^Waiting on you/ })).toHaveText("Waiting on you1");
     await expect(menu.getByRole("menuitemcheckbox", { name: /^Write parked/ })).toHaveText("Write parked2");
@@ -115,7 +118,6 @@ for (const width of [1024, 1440]) {
     expect(await card.boundingBox()).toEqual(before);
   });
 }
-
 test("a failed copy sits in front of two result toasts", async ({ page }) => {
   await mount(page, "sessions/toast/error-stack");
   const stack = page.locator("[data-ds-toast-state]");
@@ -126,7 +128,6 @@ test("a failed copy sits in front of two result toasts", async ({ page }) => {
   await expect(stack.nth(1)).toHaveText("Worker removed");
   await expect(stack.nth(2)).toHaveText("Workers added");
 });
-
 test("a combobox popup inside another dialog still owes focus to its trigger", async ({ page, diagnostics }) => {
   const storyId = "shell/search/results";
   const story = storyOf(SHELL_STORIES, storyId);
@@ -145,7 +146,6 @@ test("a combobox popup inside another dialog still owes focus to its trigger", a
   await expect(page.getByRole("listbox")).toHaveCount(0);
   expect(found).toContain("Escape did not return focus to the popup trigger");
 });
-
 test("Search activates a filter and clears and closes from the field by keyboard", async ({ page }) => {
   await mount(page, "shell/search/results");
   const search = page.getByRole("button", { name: "Search", exact: true });
@@ -181,7 +181,6 @@ test("Search activates a filter and clears and closes from the field by keyboard
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(search).toBeFocused();
 });
-
 async function openFromShortcut(page: Page) {
   await mount(page, "shell/search/results");
   await page.evaluate(() => {
@@ -197,7 +196,6 @@ async function openFromShortcut(page: Page) {
   await expect(page.getByRole("combobox")).toBeFocused();
   return previous;
 }
-
 for (const state of ["removed", "disabled", "hidden"]) {
   test(`Search restores focus when the shortcut opener is ${state}`, async ({ page }) => {
     await openFromShortcut(page);
@@ -220,7 +218,6 @@ test("a new Search shortcut from the background forgets the previous opener", as
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Search", exact: true })).toBeFocused();
 });
-
 test("a narrowed spread cannot hide a React click on a submenu", async ({ page, diagnostics }) => {
   const storyId = "probe/popup/click";
   const story = storyOf(RULE_PROBE_ENTRIES, storyId);
@@ -235,7 +232,6 @@ test("a narrowed spread cannot hide a React click on a submenu", async ({ page, 
   const found = await STATE_RULES["named-and-focusable"].check({ page, storyId, story, diagnostics, dialogShapes: new Map() });
   expect(found).toContain('"Pick a date" cannot be reached with the keyboard');
 });
-
 async function plantListFault(page: Page, fault: string) {
   const field = page.getByRole("combobox");
   if (fault === "entry") await field.evaluate(input => input.removeAttribute("aria-activedescendant"));
@@ -265,7 +261,6 @@ async function plantListFault(page: Page, fault: string) {
     list.after(other, second);
   });
 }
-
 for (const [fault, expected] of [
   ["selected", /active descendant is not an available option/u],
   ["controls", /Search requires one field and one results list/u],
