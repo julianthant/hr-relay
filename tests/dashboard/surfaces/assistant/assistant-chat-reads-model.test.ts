@@ -283,7 +283,11 @@ it('keeps following a deferred change through a failed read while a model comman
   chat.publish({ turn: { state: 'waiting', requestId: 1, prompt: ASSISTANT_MODEL_COMMAND } });
   chat.read.mockResolvedValueOnce('deferred').mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce('deferred');
   chat.open(true);
-  await pass(4000);
+  await pass(0);
+  expect(chat.read).toHaveBeenCalledTimes(1);
+  stop?.();
+  chat.open(false);
+  await pass(2000);
   expect(chat.read).toHaveBeenCalledTimes(3);
   chat.publish({ turn: { state: 'unknown', requestId: 1, prompt: ASSISTANT_MODEL_COMMAND } });
   await pass(6000);
