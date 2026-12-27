@@ -1,5 +1,12 @@
+import { delegationRefreshEligible } from "../../../src/backend/storage/sqlite/delegation-refresh.js";
+import { authorizeWorkflowDelegationRefresh } from "../../../src/workflow-kit/workflow.js";
+import { WriteIntentRecordSchema, deriveWriteBindingProofDigest } from "../../../src/rules/write-safety/write-safety.js";
+import { deriveWriteAuthorityReason } from "../../../src/rules/write-safety/write-authority-reason.js";
+import { ATOMIC_WRITE_COMMIT, WRITE_INTENT_ATTEMPTING } from "../../support/fixtures/phase1c-contract-fixtures.js";
+import { createRunTerminalEvidenceResult, terminalEvidenceResult } from "../../../src/models/run/result.js";
 import { randomUUID } from "node:crypto";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
+import { lifecycleCommandId } from "../../../src/rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
@@ -173,18 +180,115 @@ it("cancels a queued roster through the kernel before any browser acquisition", 
   assert.equal(f.sessions.opens(), 0);
 });
 
-it("publishes a new immutable results workbook after a member retry", async () => {
+async function failedRoster() {
   const f = await fixture();
   f.failNextRead();
   const run = f.start({ source: "roster" }, [f.sheet]);
   await f.execute(run);
   await f.execute(run);
   const before = ProcessEidResult.parse(f.database.authority.runResults.get(run.envelope.runId)?.result.value);
-  const member = f.database.authority.runs.listChildren(run.envelope.runId)[0];
+  assert.equal(before.members.length, 1);
+  assert.equal(before.members[0].state, "failed");
+  const member = f.database.authority.runs.get(before.members[0].runId);
   assert.ok(member);
+  assert.equal(member.envelope.parent?.runId, run.envelope.runId);
+  assert.equal(member.envelope.workflow, child.id);
+  return { f, run: f.current(run), member, before };
+}
+
+it("refuses roster refresh for preview, publication retries and outstanding or unknown writes", async () => {
+  const { f, run, member } = await failedRoster();
+  assert.equal(authorizeWorkflowDelegationRefresh(parent, { ...run, envelope: { ...run.envelope, dryRun: true } }), undefined);
+  const authorization = authorizeWorkflowDelegationRefresh(parent, run);
+  assert.ok(authorization);
+  f.database.withAuthorityTransaction(repositories => {
+    assert.equal(delegationRefreshEligible(repositories, run, authorization, "members"), true);
+    assert.equal(delegationRefreshEligible(repositories, run, authorization, "read-results"), false);
+    const publisher = repositories.runs.listChildren(run.envelope.runId).find(row => row.envelope.workflow === results.id);
+    assert.ok(publisher);
+    for (const owner of [run, member, publisher]) {
+      const { runId, itemId, workflow } = owner.envelope;
+      const bindingProof = { ...WRITE_INTENT_ATTEMPTING.bindingProof, runId };
+      for (const state of [{ status: "attempting" },
+        { status: "committed", completionProof: ATOMIC_WRITE_COMMIT.completionProof, confirmedAt: ATOMIC_WRITE_COMMIT.confirmedAt },
+        { status: "parked", parkedCode: "unknown", message: "Synthetic UNKNOWN",
+          authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "probe", "synthetic") }]) {
+        const intent = WriteIntentRecordSchema.parse({ ...WRITE_INTENT_ATTEMPTING, workflowId: workflow, itemId, runId,
+          bindingProof, bindingProofDigest: deriveWriteBindingProofDigest(bindingProof), ...state });
+        const observed = { ...repositories, writeIntents: { ...repositories.writeIntents,
+          listByRun: (id: string) => id === runId ? [intent] : repositories.writeIntents.listByRun(id) } };
+        assert.equal(delegationRefreshEligible(observed, run, authorization, "members"), false);
+      }
+    }
+  });
+});
+
+it("refuses a second failed row while the first roster refresh waits or is queued for publication", async () => {
+  const f = await fixture();
+  const sheet = f.spreadsheet("Two hires", "Roster", ["livedName", "transactionNumber", "eid"],
+    processEidPeople.slice(0, 2).map(person => [person.ucpathName, person.transactionNumber, ""]));
+  const run = f.start({ source: "roster" }, [{ ...sheet, typeId: PROCESS_EID_ROSTER_TYPE }]);
+  for (const expectedReads of [1, 2]) {
+    f.failNextRead();
+    await f.execute(run);
+    assert.equal(f.reads(), expectedReads);
+  }
+  const completed = await f.execute(run);
+  const { runs, runResults, lifecycleJournal, workbooks } = f.database.authority;
+  const { runId } = run.envelope;
+  const original = runResults.getSettlement(runId, completed.version);
+  assert.ok(original);
+  const before = ProcessEidResult.parse(runResults.get(runId)?.result.value);
+  assert.deepEqual(before.members.map(member => member.state), ["failed", "failed"]);
+  const [first, sibling] = before.members.map(member => runs.get(member.runId));
+  assert.ok(first && sibling);
+  const published = workbooks.list();
+  f.clock.advanceWall(1);
+  const command = { commandId: randomUUID(), family: "run", type: "retry", source: "queue-row",
+    requestedAt: f.clock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
+    target: { runId: first.envelope.runId, expectedVersion: first.version } };
+  const accepted = f.kernel.execute(command);
+  assert.equal(accepted.state, "applied");
+  for (const phase of ["waiting", "settled"]) {
+    const current = f.current(run);
+    assert.equal(current.lifecycle.state, "queued");
+    assert.equal(current.delegationRefresh?.phase, phase);
+    const journal = lifecycleJournal.listDelegationRefreshes(runId);
+    const children = runs.listChildren(runId);
+    assert.equal(f.kernel.execute(command).state, "already-applied");
+    const commandId = randomUUID();
+    const refused = f.kernel.execute({ ...command, commandId, target: { runId: sibling.envelope.runId, expectedVersion: sibling.version } });
+    assert.equal(refused.state, "rejected");
+    assert.equal(refused.code, "RUN_CONTINUATION_REFUSED");
+    const retryId = lifecycleCommandId("operator-retry", commandId);
+    assert.equal(lifecycleJournal.getCommand(retryId), undefined);
+    assert.equal(lifecycleJournal.findAuditByCommand(retryId), undefined);
+    assert.deepEqual(f.current(run), current);
+    assert.deepEqual(runs.listChildren(runId), children);
+    assert.deepEqual(lifecycleJournal.listDelegationRefreshes(runId), journal);
+    assert.deepEqual(workbooks.list(), published);
+    assert.deepEqual(runResults.getSettlement(runId, completed.version), original);
+    if (phase === "waiting") await f.step(run, new AbortController().signal);
+  }
+  await f.execute(run);
+  const after = ProcessEidResult.parse(runResults.get(runId)?.result.value);
+  assert.deepEqual(after.members.map(member => member.state), ["done", "failed"]);
+  assert.ok(appliedRunIds(accepted).includes(after.members[0].runId));
+  assert.equal(after.members[1].runId, sibling.envelope.runId);
+  assert.equal(workbooks.list().length, published.length + 1);
+  assert.deepEqual(runResults.getSettlement(runId, completed.version), original);
+});
+
+it("publishes a new immutable results workbook after a member retry", async () => {
+  const { f, run, member, before } = await failedRoster();
+  const original = f.database.authority.runResults.getSettlement(run.envelope.runId, run.version);
+  assert.ok(original);
+  assert.ok(before.workbook?.state === "saved");
+  const workbook = f.library.read(before.workbook.libraryId);
   f.clock.advanceWall(1);
   const retried = f.retry(member);
   assert.equal(retried.state, "applied");
+  assert.equal(f.current(run).delegationRefresh?.phase, "waiting");
   await f.step(run, new AbortController().signal);
   await f.execute(run);
   assert.deepEqual(f.database.authority.failures.listByRun(run.envelope.runId).map(failure => failure.summary), []);
@@ -205,6 +309,12 @@ it("publishes a new immutable results workbook after a member retry", async () =
   const corrected = ProcessEidRowResult.parse(f.database.authority.runResults.get(replacement.envelope.runId)?.result.value);
   assert.equal(corrected.state, "found");
   assert.equal(corrected.emplId, "10000001");
+  assert.equal(f.current(run).delegationRefresh?.phase, "settled");
+  assert.deepEqual(f.database.authority.runResults.getSettlement(run.envelope.runId, run.version), original);
+  assert.deepEqual(f.library.read(workbook.libraryId), workbook);
+  const children = f.database.authority.runs.listChildren(run.envelope.runId);
+  assert.equal(children.filter(row => row.envelope.workflow === results.id).length, 2);
+  for (const row of [run, ...children]) assert.deepEqual(f.database.authority.writeIntents.listByRun(row.envelope.runId), []);
 });
 
 it("publishes the independent row while refusing repeated transactions before lookup", async () => {
@@ -245,6 +355,16 @@ it("resumes delegation in a fresh executor and reruns from a new capture without
   assert.ok(next.workbook?.state === "saved");
   assert.notEqual(next.workbook.libraryId, original.libraryId);
   assert.deepEqual(f.library.read(original.libraryId), original);
+  const children = f.database.authority.runs.listChildren(rerun.envelope.runId);
+  const publisher = children.find(member => member.envelope.workflow === results.id);
+  assert.ok(publisher);
+  assert.equal(publisher.envelope.recovery, "restart-from-start");
+  assert.equal(children.find(member => member.envelope.workflow === child.id)?.envelope.recovery, undefined);
+  assert.equal(f.database.authority.workbooks.list().length, 3);
+  assert.deepEqual(f.library.read(next.workbook.libraryId).workbook.sheets[0].rows.map(row => row.cells),
+    original.workbook.sheets[0].rows.map(row => row.cells));
+  await f.freshExecutor().execute(rerun, new AbortController().signal);
+  assert.equal(f.database.authority.workbooks.list().length, 3);
   assert.deepEqual(next.roster, result.roster);
   assert.equal(f.reads(), 2);
 });
@@ -329,5 +449,13 @@ it("cancels pending siblings after one recorded result without publishing", asyn
   assert.deepEqual(f.database.authority.runResults.get(f.completed.envelope.runId)?.result.value, f.first);
   assert.deepEqual(f.reads, [f.first.row.transactionNumber]);
   assert.equal(f.database.authority.workbooks.list().length, 1);
-  assert.equal(f.database.authority.runResults.get(f.run.envelope.runId), undefined);
+  const stored = f.database.authority.runResults.get(stopped.envelope.runId);
+  assert.ok(stored);
+  const evidence = terminalEvidenceResult(stored);
+  assert.ok(evidence?.kind === "lifecycle-evidence");
+  assert.equal(evidence.outcome, "cancelled");
+  assert.equal(evidence.appliedVersion, stopped.version);
+  assert.deepEqual(stored, createRunTerminalEvidenceResult(stopped, evidence));
+  assert.equal(ProcessEidResult.safeParse(stored.result.value).success, false);
+  assert.ok(children.every(member => member.envelope.workflow === child.id));
 });

@@ -138,6 +138,12 @@ type RetryRequest = Readonly<{
   replacementRunId?: string;
 }>;
 
+function assertRosterRetry(run: RunRecord, operation: string) {
+  if (operation !== "retry" || run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "failed"
+    || run.envelope.workflow !== "process-eid-row" || run.envelope.dryRun)
+    throw new RunContinuationRefusedError("delegation-refresh-owner-ineligible");
+}
+
 export function prepareDelegationRetry(repositories: AuthorityRepositories, run: RunRecord, request: RetryRequest) {
   const parent = run.envelope.parent === undefined ? undefined : repositories.runs.get(run.envelope.parent.runId);
   const source = request.sourceCommandId === undefined ? undefined : repositories.commands.get(request.sourceCommandId);
@@ -175,7 +181,10 @@ export function prepareDelegationRetry(repositories: AuthorityRepositories, run:
   const refresh = scope === undefined && request.refreshAuthorization !== undefined && continued === undefined && selectedChild.group.manifest.join !== "none"
     && (!accountingMember || parent.lifecycle.state === "terminal" || parent.lifecycle.state === "parked-gate"
       || parent.lifecycle.state === "queued" && parent.delegationRefresh !== undefined);
-  if (refresh) assertDelegationRefreshEligible(repositories, parent, request.refreshAuthorization, selectedChild.group.invocation.nodeId);
+  if (refresh) {
+    if (parent.envelope.workflow === "process-eid") assertRosterRetry(run, source.type);
+    assertDelegationRefreshEligible(repositories, parent, request.refreshAuthorization, selectedChild.group.invocation.nodeId);
+  }
   if (scope === undefined && continued === undefined && !refresh) assertDirectRetryParent(repositories, parent, selectedChild.group);
   const terminal = childTerminalSettlement(run, repositories);
   if (terminal === undefined || !canTransitionMemberDependency(selectedChild.child.dependency.state, "active") || selectedChild.child.dependency.state !== terminal.state
@@ -189,7 +198,11 @@ function assertDirectRetryParent(repositories: AuthorityRepositories, parent: Ru
   { manifest, invocation }: Pick<ReturnType<typeof authenticateDelegationGroup>, "invocation"> & {
     manifest: Parameters<typeof authenticateDelegationGroup>[1];
   }): void {
-  if (parent.lifecycle.state !== "terminal") return;
+  if (parent.lifecycle.state !== "terminal") {
+    if (parent.envelope.workflow === "process-eid" && parent.delegationRefresh !== undefined)
+      throw new RunContinuationRefusedError("delegation-refresh-execution-in-progress");
+    return;
+  }
   const independentCancellation = parent.lifecycle.outcome === "cancelled" && manifest.policy.cascadeCancel === "independent"
     && delegationCancellationAvailability(repositories, parent.envelope.runId).state === "available";
   const result = repositories.runResults.get(parent.envelope.runId);

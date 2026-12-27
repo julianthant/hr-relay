@@ -13,7 +13,7 @@ import { RunLifecycleCommandRecordSchema } from "../../../rules/commands/command
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
-import { assertWorkflowDelegationRefreshAuthorization, workflowDelegationAccounting, type DelegationAccountingPlan } from "../../../workflow-kit/workflow.js";
+import { workflowDelegatedDescriptor, type AnyWorkflowDescriptor, assertWorkflowDelegationRefreshAuthorization, workflowDelegationAccounting, type DelegationAccountingPlan } from "../../../workflow-kit/workflow.js";
 
 type RefreshEvidenceRepositories = Readonly<{
   lifecycleJournal: Pick<AuthorityRepositories["lifecycleJournal"], "getCommand" | "findAuditByCommand" | "listDelegationRefreshes">;
@@ -145,8 +145,24 @@ function filingRetryInFlight(repositories: AuthorityRepositories, parent: RunRec
       && filing.envelope.retryOf !== undefined && filing.lifecycle.state !== "terminal"));
 }
 
+function rosterRefreshEligible(repositories: AuthorityRepositories, parent: RunRecord, descriptor: AnyWorkflowDescriptor, nodeId?: string) {
+  if (nodeId !== "members" || parent.envelope.dryRun || parent.lifecycle.state !== "terminal"
+    || parent.lifecycle.outcome !== "done" || parent.envelope.continuation !== undefined) return false;
+  const children = repositories.runs.listChildren(parent.envelope.runId);
+  for (const child of children) {
+    const { workflow, contractFingerprint, descriptorVersion, dryRun } = child.envelope;
+    const target = workflowDelegatedDescriptor(descriptor, workflow);
+    if (dryRun || contractFingerprint !== target.contractFingerprint || descriptorVersion !== target.version
+      || repositories.writeIntents.listByRun(child.envelope.runId).length !== 0) return false;
+  }
+  return children.some(child => child.envelope.workflow === "process-eid-row" && child.lifecycle.state === "terminal"
+    && child.lifecycle.outcome === "failed") && children.some(child => child.envelope.workflow === "process-eid-results"
+    && child.lifecycle.state === "terminal" && child.lifecycle.outcome === "done");
+}
+
 export function delegationRefreshEligible(repositories: AuthorityRepositories, parent: RunRecord, authorization: object | undefined, retryNodeId?: string): boolean {
-  assertWorkflowDelegationRefreshAuthorization(authorization, parent);
+  const descriptor = assertWorkflowDelegationRefreshAuthorization(authorization, parent);
+  if (descriptor.id === "process-eid" && !rosterRefreshEligible(repositories, parent, descriptor, retryNodeId)) return false;
   const accounting = authorization === undefined ? undefined : workflowDelegationAccounting(authorization, parent);
   const retryAccounting = retryNodeId === undefined || retryNodeId === accounting?.joinNodeId ? accounting : undefined;
   authenticateDelegationRefresh(repositories, parent);
