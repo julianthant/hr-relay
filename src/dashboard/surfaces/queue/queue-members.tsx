@@ -150,8 +150,7 @@ function memberSelected(line: QueueMemberLine, state: QueueViewState): boolean {
 }
 
 function LoadedNote({ loaded, total }: Readonly<{ loaded: number; total: number }>) {
-  if (loaded === 0 || loaded >= total) return null;
-  return <span className={cn(dsText.meta, "pl-9 pr-[var(--ds-space-cozy)] text-[color:var(--ds-fg-muted)]")}>{loaded} of {plural(total, "member")} loaded</span>;
+  return <span className={cn(dsText.meta, "pl-9 pr-[var(--ds-space-cozy)] text-[color:var(--ds-fg-muted)]")}>{loaded} of {plural(total, "attempt")} loaded</span>;
 }
 
 export function GroupMemberList({
@@ -187,7 +186,7 @@ export function GroupMemberList({
   const rows = { runs, actionsOf, factColumn: factLabel !== undefined, groupWaits: waits, workflowLabel: batch ? title : workflowLabelOf(surface.workflowId), state, handlers };
   const canOpenRoster = !batch && canViewAllMembers(rollup.total) && handlers.onOpenRoster !== undefined;
   return <div data-queue-members={group.fold} className="-mx-[var(--ds-space-cozy)] -mb-1.5 flex min-w-0 flex-col">
-    {group.fold !== "folded" && <LoadedNote loaded={ordered.length} total={rollup.total} />}
+    {group.fold !== "folded" && rollup.missing !== undefined && <LoadedNote loaded={rollup.missing.loaded} total={rollup.missing.total} />}
     <div className={cn("overflow-y-auto", group.fold === "all" && "max-h-[var(--ds-h-member-well-open)]")}>
       <table aria-label={`Members of ${title}`} className="w-full border-collapse text-left">
         <thead className="sr-only"><tr><th scope="col">Name</th>{factLabel !== undefined && <th scope="col">{factLabel}</th>}<th scope="col">Status</th></tr></thead>

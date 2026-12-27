@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
+import { act, createElement } from "react";
+import { QueuePanel } from "../../../../src/dashboard/surfaces/queue/queue.js";
 import { it } from "vitest";
 import { QueueSurfaceWireSchema } from "../../../../src/models/dashboard/projection.js";
 import { filterQueueSurfaces, queueCards, QUEUE_STATUS_FILTER_GROUPS } from "../../../../src/dashboard/surfaces/queue/queue-filter-model.js";
 import { queueItemKey } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { group, NOW, run, uuid, queueSectionsHost } from "../../../support/helpers/dashboard/queue-sections-fixtures.js";
 
-const { host, render } = queueSectionsHost();
+const { host, render, show } = queueSectionsHost();
 
 const SENTENCE = "UCPath has no employee with this ID.";
 
@@ -79,6 +81,110 @@ it("counts a current retry alongside a nested inline group only after its child 
   assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "2 of 2 done");
   assert.doesNotMatch(host.textContent ?? "", /failed|members loaded/iu);
   assert.ok(host.querySelector(`[data-demo-row-id="${child.runId}"]`));
+});
+
+it("keeps a missing nested failure visible even when retry attempts fill the apparent total", async () => {
+  const [parent, latest, failed, document] = group(10, "August", "done", [["Ann", "done"], ["Ann", "failed"], ["Document", "done"]]);
+  const [nested, page, missing] = group(13, "Document", "done", [["Page", "done"], ["Other", "failed"]]);
+  const rows = [parent, failed, QueueSurfaceWireSchema.parse({ ...latest, itemId: failed.itemId, attempt: 2 }),
+    QueueSurfaceWireSchema.parse({ ...nested, parent: document.parent }), page];
+  const wells = [queueItemKey(parent)];
+  await render(rows, { wells });
+  assert.match(host.textContent ?? "", /1 of 2 attempts loaded/u);
+  assert.match(host.textContent ?? "", /1 failed/u);
+  assert.equal(queueCards(rows).byRun.get(parent.runId)?.status, "failed");
+  await render([...rows, missing], { wells });
+  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "3 of 3 ended");
+  assert.match(host.textContent ?? "", /1 failed/u);
+  assert.doesNotMatch(host.textContent ?? "", /attempts loaded/u);
+});
+
+it("counts shared records separately from retries and keeps an uncovered sibling visible", async () => {
+  const [parent, latest, previous, first, document] = group(10, "August", "done",
+    [["Ann", "done"], ["Ann", "failed"], ["Ann", "failed"], ["Document", "done"]]);
+  const [nested, page, sibling] = group(14, "Document", "done", [["Page", "done"], ["Other", "failed"]]);
+  const members = ["Ben", "Cal"].map((title, index) => ({ kind: "record", title, status: "done", statusLabel: "Done",
+    record: { runId: nested.runId, recordId: `${"a".repeat(64)}#emergency-contact#${index + 1}` }, childRunIds: [page.runId],
+    target: { runId: page.runId, partitionDay: "2026-08-03", panelKind: "member", section: "logs", workflowId: page.workflowId, label: "Page", status: "done" } }));
+  const recordMembers = { runIds: [page.runId], members };
+  const rows = [QueueSurfaceWireSchema.parse({ ...parent, warnings: { state: "present", count: 2, first: "Check the dates" } }), first,
+    QueueSurfaceWireSchema.parse({ ...previous, itemId: first.itemId, attempt: 2 }), QueueSurfaceWireSchema.parse({ ...latest, itemId: first.itemId, attempt: 3 })];
+  const wells = [queueItemKey(parent)];
+  const covered = QueueSurfaceWireSchema.parse({ ...nested, parent: document.parent, recordMembers, memberRunIds: [page.runId],
+    memberRollup: { total: 1, terminal: 1, failed: 0 } });
+  await render([...rows, covered], { wells });
+  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "3 of 3 done");
+  assert.match(host.textContent ?? "", /Check the dates/u);
+  assert.doesNotMatch(host.textContent ?? "", /failed|loaded/iu);
+  const mixed = QueueSurfaceWireSchema.parse({ ...nested, parent: document.parent, recordMembers });
+  await render([...rows, mixed], { wells });
+  assert.match(host.textContent ?? "", /0 of 1 attempt loaded/u);
+  assert.match(host.textContent ?? "", /failed/u);
+  await render([...rows, mixed, sibling], { wells });
+  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "4 of 4 ended");
+  assert.match(host.textContent ?? "", /1 failed/u);
+  assert.doesNotMatch(host.textContent ?? "", /loaded/u);
+});
+
+it("retains a failed operation that ended before it produced any people", async () => {
+  const [parent, latest, first, document] = group(10, "August", "done", [["Ann", "done"], ["Ann", "failed"], ["Document", "failed"]]);
+  const [empty] = group(13, "Document", "failed", []);
+  await render([parent, first, QueueSurfaceWireSchema.parse({ ...latest, itemId: first.itemId, attempt: 2 }),
+    QueueSurfaceWireSchema.parse({ ...empty, parent: document.parent })], { wells: [queueItemKey(parent)] });
+  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "2 of 2 ended");
+  assert.match(host.textContent ?? "", /1 failed/u);
+  assert.ok(host.querySelector(`tr[data-demo-row-id="${empty.runId}"]`));
+});
+
+it("keeps equal item keys under different operations on their own lines", async () => {
+  const [parent, ann, document] = group(10, "August", "done", [["Ann", "failed"], ["Document", "done"]]);
+  const [nested, child] = group(12, "Document", "done", [["Ben", "done"]]);
+  await render([parent, ann, QueueSurfaceWireSchema.parse({ ...nested, parent: document.parent }),
+    QueueSurfaceWireSchema.parse({ ...child, itemId: ann.itemId })], { wells: [queueItemKey(parent)] });
+  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "2 of 2 ended");
+  assert.match(host.textContent ?? "", /1 failed/u);
+  assert.ok(host.querySelector(`tr[data-demo-row-id="${ann.runId}"]`));
+  assert.ok(host.querySelector(`tr[data-demo-row-id="${child.runId}"]`));
+});
+
+it("keeps a lone current failure under Failed while its group is running", async () => {
+  const [parent, latest, first] = group(10, "August", "running", [["Ann", "failed"], ["Ann", "failed"]]);
+  const rows = [parent, first, QueueSurfaceWireSchema.parse({ ...latest, itemId: first.itemId, attempt: 2 })];
+  await render(rows, { wells: [queueItemKey(parent)] });
+  assert.equal(queueCards(rows).byRun.get(parent.runId)?.status, "failed");
+  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "1 of 1 ended");
+  assert.match(host.textContent ?? "", /1 failed/u);
+});
+
+it("opens a lone retried person's history and sends each action to the displayed attempt", async () => {
+  const [parent, latest, first] = group(10, "August", "done", [["Ann", "done"], ["Ann", "failed"]]);
+  const actions = [{ key: "rerun", label: "Rerun", icon: "retry", intent: "primary", kind: "navigation",
+    navigate: { kind: "rerun", expectedVersion: 1 }, placement: ["footer"] }];
+  const surfaces = [parent, QueueSurfaceWireSchema.parse({ ...first, actions }),
+    QueueSurfaceWireSchema.parse({ ...latest, itemId: first.itemId, attempt: 2, actions })];
+  const targets: string[] = [];
+  let selectedRunId: string | undefined;
+  const draw = () => show(createElement(QueuePanel, {
+    surfaces, panel: { panelLabel: "Sections fixture" }, state: { selectedRunId, nowIso: NOW, openWells: new Set([queueItemKey(parent)]) },
+    actionsOf: surface => surface.actions, workflowLabelOf: () => "Sections fixture",
+    handlers: { onSelect: id => { selectedRunId = id; }, onToggleWell: () => undefined, onAction: (_, target) => { targets.push(target.runId); } },
+  }));
+  const press = async (label: string) => {
+    const button = host.querySelector<HTMLButtonElement>(`tr button[aria-label="${label}"]`);
+    assert.ok(button);
+    await act(async () => button.click());
+  };
+  await draw();
+  await press("Rerun");
+  await press("Attempts for Ann");
+  const earlier = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(item => item.textContent?.includes("#1"));
+  assert.ok(earlier);
+  await act(async () => earlier.click());
+  assert.equal(selectedRunId, first.runId);
+  await draw();
+  await press("Rerun");
+  assert.deepEqual(targets, [latest.runId, first.runId]);
+  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "1 of 1 done");
 });
 
 it("counts a partial result as ended without claiming both people succeeded", async () => {

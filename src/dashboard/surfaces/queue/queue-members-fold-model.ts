@@ -2,7 +2,8 @@ import { isTerminalQueueStatus, type QueueRecordMember } from "../../../models/d
 import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.js";
 import type { MemberNeed } from "./queue-bands-model.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
-import { memberLineStatus, queueMemberLines, queueMemberPresentation, queueMemberRollup, queueMemberStatus, type QueueMemberLine, type RecordMember } from "./queue-members-model.js";
+import { missingAttempts } from "./queue-items-model.js";
+import { memberLineStatus, queueMemberLines, queueMemberPresentation, queueMemberStatus, type QueueMemberLine, type RecordMember } from "./queue-members-model.js";
 import { rowFacts } from "./queue-row-model.js";
 import { queueRowTitle, type OperationSurfaceWire, type QueueSurfaceWire } from "./queue-model.js";
 
@@ -41,11 +42,16 @@ export function memberFactLabel(lines: readonly QueueMemberLine[], runs: Readonl
   return lines.map(line => rowFacts(memberRun(line, runs, selectedRunId))[0]?.label).find(label => label !== undefined);
 }
 
-export function soloMember(surface: OperationSurfaceWire, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): QueueMemberLine | undefined {
-  if (surface.keepGroup) return undefined;
-  const [line, ...others] = queueMemberLines(surface, members, membersOf);
-  if (line === undefined || others.length > 0 || queueMemberRollup(surface, members, membersOf).total !== 1) return undefined;
+function onlyPerson(surface: OperationSurfaceWire, lines: readonly QueueMemberLine[], incomplete: boolean): QueueMemberLine | undefined {
+  if (surface.keepGroup || incomplete || lines.length !== 1) return undefined;
+  const [line] = lines;
   return line.kind === "run" || line.member.kind === "record" ? line : undefined;
+}
+
+export function soloMember(surface: OperationSurfaceWire, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): QueueMemberLine | undefined {
+  const lines = queueMemberLines(surface, members, membersOf);
+  if (lines.length !== 1 || (lines[0].kind === "run" && lines[0].item.attempts.length > 1)) return undefined;
+  return onlyPerson(surface, lines, missingAttempts(surface, members, membersOf) !== undefined);
 }
 
 export function cardTitle(surface: QueueSurfaceWire, solo: QueueMemberLine | undefined, selectedRunId?: string): string {
@@ -132,9 +138,11 @@ function shownPerson(surface: OperationSurfaceWire, phase: PersonPhase, solo: Qu
 export function memberNeed(surface: QueueSurfaceWire, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): MemberNeed | undefined {
   if (surface.surfaceKind !== "operation") return undefined;
   const lines = queueMemberLines(surface, members, membersOf);
-  const phases = lines.length === 0 && surface.memberRollup.failed > 0 ? ["failed" as const] : lines.map(line => personPhase(surface, line));
+  const phases = lines.map(line => personPhase(surface, line));
+  const missing = missingAttempts(surface, members, membersOf);
+  if (missing !== undefined && (missing.failed > 0 || surface.memberRollup.failed > 0)) phases.push("failed");
   const phase = PEOPLE_ORDER.find(state => phases.includes(state));
-  const solo = soloMember(surface, members, membersOf);
+  const solo = onlyPerson(surface, lines, missing !== undefined);
   if (phase === undefined || !followsPeople(dsStatusOf(surface.status), phase, solo !== undefined && surface.pauseControl?.state !== "paused")) return undefined;
   const person = shownPerson(surface, phase, solo);
   return { count: phases.filter(state => state === "parked" || state === "waiting").length, status: phase, ...(person === undefined ? {} : { person }) };

@@ -6,7 +6,7 @@ import { cn } from "../../lib/class-names.js";
 import { dsStatusOf, PROPOSED_STATUS, statusAccessibleName, statusText, type ProposedStatus } from "../shared/status/status-model.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
 import type { QueueBatch } from "./queue-batches-model.js";
-import { groupQueueAttempts } from "./queue-items-model.js";
+import { expandsMembers, groupQueueAttempts, missingAttempts } from "./queue-items-model.js";
 import { queueWarningTitle } from "./queue-row-model.js";
 import { queuePauseLabel, queueRowTitle, type OperationSurfaceWire, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
 
@@ -128,8 +128,8 @@ function byTier(a: QueueMemberLine, b: QueueMemberLine): number {
 export function queueMemberLines(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): readonly QueueMemberLine[] {
   if ("kind" in surface) return surface.items.map(item => ({ kind: "run" as const, key: item.key, item })).sort(byTier);
   const open = members.filter(member => !surface.recordMembers?.runIds.includes(member.runId));
-  const runs: QueueMemberLine[] = groupQueueAttempts(open.filter(member => member.surfaceKind !== "operation")).map(item => ({ kind: "run", key: item.key, item }));
-  const nested = open.flatMap(member => member.surfaceKind === "operation" ? queueMemberLines(member, membersOf?.get(member.runId) ?? [], membersOf) : []);
+  const runs: QueueMemberLine[] = groupQueueAttempts(open.filter(member => !expandsMembers(member))).map(item => ({ kind: "run", key: JSON.stringify([surface.runId, item.key]), item }));
+  const nested = open.flatMap(member => expandsMembers(member) ? queueMemberLines(member, membersOf?.get(member.runId) ?? [], membersOf) : []);
   const records: QueueMemberLine[] = (surface.recordMembers?.members ?? []).map(member => ({ kind: "record", key: queueMemberKey(queueMemberSelection(member)), member }));
   return [...new Map([...runs, ...nested, ...records].map(line => [line.key, line])).values()].sort(byTier);
 }
@@ -183,16 +183,16 @@ export function queueMemberPresentation(line: QueueMemberLine, selectedRunId?: s
   return line.kind === "record" ? recordPresentation(line, workflowLabel, run) : runPresentation(line, selectedRunId, workflowLabel);
 }
 export function queueMemberRollup(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf):
-  OperationSurfaceWire["memberRollup"] & { cancelled?: number; interrupted?: number; partial?: boolean; skipped?: number; unavailable?: number } {
-  const lines = queueMemberLines(surface, members, membersOf);
-  if (!("kind" in surface) && surface.recordMembers === undefined && lines.length !== surface.memberRollup.total) {
-    const loaded = lines.reduce((sum, line) => sum + (line.kind === "run" ? line.item.attempts.length : 1), 0);
-    if (members.length !== surface.memberRollup.total || loaded !== members.length) return surface.memberRollup;
+  OperationSurfaceWire["memberRollup"] & { cancelled?: number; interrupted?: number; partial?: boolean; skipped?: number; unavailable?: number; missing?: ReturnType<typeof missingAttempts> } {
+  const missing = "kind" in surface ? undefined : missingAttempts(surface, members, membersOf);
+  if (!("kind" in surface) && missing !== undefined) {
+    const recordsOnly = surface.recordMembers !== undefined && membersOf === undefined && members.length === 0;
+    if (!recordsOnly) return { ...surface.memberRollup, missing };
   }
-  const statuses = lines.map(memberLineStatus);
+  const lines = queueMemberLines(surface, members, membersOf), statuses = lines.map(memberLineStatus);
   const count = (state: "skipped" | "unavailable") => lines.filter(line =>
     line.kind === "record" && line.member.kind === "record" && line.member.previewState === state).length;
-  return { total: statuses.length, terminal: statuses.filter(status => isTerminalQueueStatus(status)).length,
+  return { missing, total: statuses.length, terminal: statuses.filter(status => isTerminalQueueStatus(status)).length,
     partial: statuses.includes("partial"), skipped: count("skipped"), unavailable: count("unavailable"),
     failed: statuses.filter(status => status === "failed").length,
     interrupted: statuses.filter(status => status === "interrupted").length,

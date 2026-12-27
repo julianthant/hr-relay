@@ -1,5 +1,5 @@
 import { isQueueMember, isQueueTopLevel } from "../../../models/dashboard/queue-parent.js";
-import type { QueueItemGroup, QueueSurfaceWire } from "./queue-model.js";
+import type { OperationSurfaceWire, QueueItemGroup, QueueSurfaceWire } from "./queue-model.js";
 
 export function queueItemKey(surface: QueueSurfaceWire): string {
   const sessionId = surface.session.state === "present" ? surface.session.sessionId : undefined;
@@ -37,6 +37,38 @@ export function groupQueueAttempts(surfaces: readonly QueueSurfaceWire[]): reado
     else attempts.push(surface);
   }
   return [...groups].map(([key, unsorted]) => buildGroup(key, unsorted));
+}
+
+export function expandsMembers(member: QueueSurfaceWire): member is OperationSurfaceWire {
+  return member.surfaceKind === "operation" && (member.memberRunIds.length > 0 || (member.recordMembers?.members.length ?? 0) > 0);
+}
+
+type MissingAttempts = { loaded: number; total: number; failed: number };
+
+export function missingAttempts(surface: OperationSurfaceWire, members: readonly QueueSurfaceWire[],
+  membersOf?: ReadonlyMap<string, readonly QueueSurfaceWire[]>): MissingAttempts | undefined {
+  const covered = new Set(surface.recordMembers?.runIds);
+  const expected = surface.memberRunIds.filter(id => !covered.has(id));
+  const byId = new Map(members.map(member => [member.runId, member]));
+  let loaded = 0;
+  const gaps = { loaded: 0, total: 0, failed: 0 };
+  for (const id of expected) {
+    const child = byId.get(id);
+    if (child?.parent?.runId !== surface.runId) continue;
+    loaded++;
+    if (!expandsMembers(child)) continue;
+    const nested = missingAttempts(child, membersOf?.get(id) ?? [], membersOf);
+    if (nested === undefined) continue;
+    gaps.loaded += nested.loaded;
+    gaps.total += nested.total;
+    gaps.failed += nested.failed;
+  }
+  if (loaded < expected.length) {
+    gaps.loaded += loaded;
+    gaps.total += expected.length;
+    gaps.failed = Math.max(gaps.failed, surface.memberRollup.failed);
+  }
+  return gaps.total === 0 ? undefined : gaps;
 }
 
 export function toggleCheckedByYou(previous: ReadonlySet<string>, runId: string): ReadonlySet<string> {
