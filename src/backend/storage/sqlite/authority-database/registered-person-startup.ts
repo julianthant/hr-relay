@@ -98,10 +98,10 @@ export function repairMissingRunSearchProjection(admission: RuntimeAdmission, op
   requireDatabaseSourcePath(path);
   const database = new DatabaseSync(path, { enableForeignKeyConstraints: true, enableDoubleQuotedStringLiterals: false, allowExtension: false,
     timeout: 250, readBigInts: false, returnArrays: false, allowBareNamedParameters: false, allowUnknownNamedParameters: false, defensive: true });
-  let open = false;
+  let primary: { error: unknown } | undefined;
+  const cleanup: unknown[] = [];
   try {
     database.exec("PRAGMA synchronous=FULL; PRAGMA secure_delete=ON; BEGIN IMMEDIATE");
-    open = true;
     const version = readIntPragma(database, "user_version");
     if (!OPENABLE_AUTHORITY_SCHEMA_VERSIONS.includes(version) || normalizedNativeSchema(database) !== expectedNativeSchema(version, true)) throw new Error("run-search-projection-repair-shape-changed");
     withProjectionWitness(admission, database, recheck => {
@@ -114,12 +114,16 @@ export function repairMissingRunSearchProjection(admission: RuntimeAdmission, op
       admission.stopped.assertStoppedProfile(operation);
       recheck();
       database.exec("COMMIT");
-      open = false;
     });
   } catch (error) {
-    if (open) database.exec("ROLLBACK");
-    throw error;
-  } finally { database.close(); }
+    primary = { error };
+    try { if (database.isTransaction) database.exec("ROLLBACK"); }
+    catch (rollbackError) { cleanup.push(rollbackError); }
+  }
+  try { database.close(); }
+  catch (error) { cleanup.push(error); }
+  if (cleanup.length !== 0) throw retainAuthoritySourceClosure(primary === undefined ? cleanup : [primary.error, ...cleanup], { database });
+  if (primary !== undefined) throw primary.error;
 }
 
 function inspectStartupEvidence(database: DatabaseSync, version: number, digest: string | undefined, cached: StartupInspectionCheckpoint | undefined) {
