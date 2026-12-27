@@ -126,7 +126,7 @@ async function checkFinalMove(f: Profile, id: string, directory: string, previou
     assert.equal(readPendingShutdownBackup(f.workspace), undefined);
     assert.equal(manifests().length, 3);
     trace.phase("explicit-backup");
-    await backupRegisteredPeopleAtCleanShutdown(f.workspace, first, clock).catch(trace.failed);
+    await backupRegisteredPeopleAtCleanShutdown(f.workspace, first, clock).catch((error: unknown) => trace.failed(error));
     assert.equal(manifests().length, 4);
     check();
   } finally { await first.close(); }

@@ -49,9 +49,9 @@ export function traceBackup(initial: "wal-shutdown" | "move-child" | "runtime-st
   const record = (stage: unknown) => { phases[phases.length - 1].stage = maskedStage(stage); };
   const original = profileProcessQuery.spawnSync;
   const proxy = new Proxy(original, {
-    apply(target, receiver, args) {
+    apply(target, receiver: unknown, args: Parameters<typeof original>) {
       phases[phases.length - 1].calls++;
-      return Reflect.apply(target, receiver, args);
+      return Reflect.apply<unknown, typeof args, ReturnType<typeof original>>(target, receiver, args);
     },
   });
   let disposed = false;
