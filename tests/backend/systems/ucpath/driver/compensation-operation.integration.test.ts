@@ -1,16 +1,13 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { it } from "vitest";
 import { createCompensationOperations } from "../../../../../src/backend/systems/ucpath/driver/compensation-operation.js";
-import { UCPATH_PAYPATH_UI } from "../../../../../src/backend/systems/ucpath/driver/paypath-ui-registry.js";
 import { compensationTargetExample } from "../../../../../src/models/systems/ucpath/match-compensation.js";
 import { FingerprintSchema, PositiveIntSchema } from "../../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { mintMutationCapability } from "../../../../../src/workflow-kit/mutation-capability.js";
-import { installCompensationRecord } from "../../../../support/fixtures/comp-update/paypath-record.js";
+import { installCompensationRecord, routePayPathRecord } from "../../../../support/fixtures/comp-update/paypath-record.js";
 
-const searchPage = readFileSync(new URL("../../../../support/fixtures/ui/ucpath/paypath-actions-search.html", import.meta.url), "utf8");
 const initial = { rate: "18.00", transaction: "NEW", record: "0", position: "40012345", readonlyDate: true };
 
 it.each([
@@ -21,11 +18,7 @@ it.each([
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
-    await page.route("**/*", route => {
-      if (new URL(route.request().url()).origin !== new URL(UCPATH_PAYPATH_UI.hrTasksUrl).origin) return route.abort();
-      const body = searchPage.replace("__FIXTURE__", "{}").replace("</body>", `<script>(${installCompensationRecord.toString()})(${JSON.stringify({ ...initial, ...change })})</script></body>`);
-      return route.fulfill({ contentType: "text/html", body });
-    });
+    await routePayPathRecord(page, installCompensationRecord, () => ({ ...initial, ...change }));
     const driver = createCompensationOperations(() => undefined, page, manualClock(new Date("2026-08-03T18:00:00.000Z")));
     if (refused) {
       await assert.rejects(driver.stageCompensation(compensationTargetExample, async () => undefined));
