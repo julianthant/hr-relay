@@ -513,7 +513,7 @@ it.each(['suppress', 'refuse', 'accept', 'refresh accept', 'refresh refuse', 're
   expect(panel.chat.draft.read().files).toHaveLength(accepted ? 0 : 1);
   if (mode.startsWith('refresh') && accepted) expect(panel.host.textContent).toContain('Done');
   if (mode === 'refresh text accept') expect(panel.button('Send message').disabled).toBe(false);
-  if (mode === 'refresh refuse') expect(panel.host.querySelectorAll('.hub-message.operator')).toHaveLength(0);
+  if (mode.endsWith('refuse')) expect(panel.host.querySelectorAll('.hub-message.operator')).toHaveLength(0);
 });
 
 it.each(['replace', 'retire', 'remount'])('isolates a pending enqueue across a same-key change (%s)', async mode => {

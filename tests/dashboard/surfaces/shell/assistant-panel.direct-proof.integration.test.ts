@@ -39,18 +39,35 @@ it.each(['rebound success', 'accepted pending', 'cancel before storage', 'observ
   const toast = vi.fn(), navigation = vi.fn();
   let current!: ReturnType<typeof useAssistantController>;
   const refreshed = vi.fn();
-  function Harness({ rebound }: { rebound: boolean }) {
+  function Harness({ rebound, open }: { rebound: boolean; open: boolean }) {
     const notice = useSyncExternalStore(history.subscribe, history.notice);
-    current = useAssistantController(queries, profileId, { chatId, history, toast: rebound ? refreshed : toast, onNavigation: navigation });
+    current = useAssistantController(queries, profileId, { chatId, history, panelOpen: open, toast: rebound ? refreshed : toast, onNavigation: navigation });
     return createElement(AssistantPanel, { served: current, draft: chat.draft, conversationPort: chat.conversationPort,
       history: { notice, onRetry: () => { void history.poll(); } } });
   }
   vi.useFakeTimers();
   vi.stubGlobal('ResizeObserver', MeasurementFreeResizeObserver);
   const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
-  const show = (rebound: boolean) => act(async () => root.render(createElement(ChatGptAccountContext.Provider, { value: account },
-    createElement(TooltipProvider, null, createElement(Harness, { rebound })))));
+  const show = (rebound: boolean, open = true) => act(async () => root.render(createElement(ChatGptAccountContext.Provider, { value: account },
+    createElement(TooltipProvider, null, createElement(Harness, { rebound, open })))));
   const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+  async function checkForeground() {
+    await show(false, false);
+    const closed = conversation.mock.calls.length;
+    await tick();
+    assert.equal(conversation.mock.calls.length, closed);
+    await show(false);
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    try {
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+      const hidden = conversation.mock.calls.length;
+      await tick();
+      assert.equal(conversation.mock.calls.length, hidden);
+    } finally {
+      visibility.mockRestore();
+    }
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  }
   async function failReadAndRetryList() {
     reads.assistantHistory = async () => { throw Error('List unavailable'); };
     await act(async () => { await assert.rejects(history.poll(), /List unavailable/u); });
@@ -73,6 +90,7 @@ it.each(['rebound success', 'accepted pending', 'cancel before storage', 'observ
     assert.equal(respond.mock.calls.length, 1);
     const [input, signal] = respond.mock.calls[0];
     assert.deepEqual([input.conversationId, input.message], [chatId, prompt]);
+    if (mode === 'accepted pending') await checkForeground();
     const cancelled = mode === 'cancel before storage', observed = mode === 'observed before failed read';
     if (cancelled) {
       await act(async () => current.onAction({ type: 'cancel' }));
