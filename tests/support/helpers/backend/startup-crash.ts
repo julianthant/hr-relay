@@ -1,8 +1,7 @@
-import { editStoredProof } from "./stored-proof-edit.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
@@ -84,30 +83,36 @@ export async function stoppedCrash(f: Interrupted, damaged = false) {
         return;
       }
       inspect();
-      const admission = machine.profiles.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation());
-      try {
-        assert.equal(admission.stateRoot, f.root);
-        const database = AuthorityDatabase.stopped.openStoppedStartupRecovery(admission, f.clock);
-        try {
-          const lifecycle = testRunService(database, f.clock);
-          reconcileStoppedStartupCrash({ machine, admission, database, lifecycle, clock: f.clock, lock });
-          const { runs, writeIntents, writeAttempts, notifications } = database.authority;
-          return { run: runs.get(f.recoveryRequest.runId), intents: writeIntents.listByRun(f.recoveryRequest.runId),
-            attempts: writeIntents.listByRun(f.recoveryRequest.runId).flatMap(intent => writeAttempts.listByIntent(intent.writeIntentId)),
-            warnings: notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID).filter(note => note.title === "RUN_STOPPED_WRITE_RECOVERY_UNPROVED") };
-        } finally { database.close(); }
-      } finally { admission.release(); }
+      return recoverStopped(f, machine, profileId, lock);
     } finally { machine.release(); }
   } finally { await lock.close(); }
 }
 
-export async function earlierCrash(f: Interrupted, pending?: Awaited<ReturnType<typeof attemptingOwnedWrite>>) {
-  const intent = pending ?? await attemptingOwnedWrite({ database: f.database, fence: async input => f.database.authority.writeIntents.fenceAttempt(input) }, f.run);
+function recoverStopped(f: Interrupted, machine: RuntimeAdmission, profileId: string, lock: RuntimeLifetimeLock) {
+  const admission = machine.profiles.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation());
+  try {
+    assert.equal(admission.stateRoot, f.root);
+    const database = AuthorityDatabase.stopped.openStoppedStartupRecovery(admission, f.clock);
+    try {
+      const lifecycle = testRunService(database, f.clock);
+      reconcileStoppedStartupCrash({ machine, admission, database, lifecycle, clock: f.clock, lock });
+      const { runs, writeIntents, writeAttempts, notifications } = database.authority;
+      const intents = writeIntents.listByRun(f.recoveryRequest.runId);
+      return { run: runs.get(f.recoveryRequest.runId), intents,
+        attempts: intents.flatMap(intent => writeAttempts.listByIntent(intent.writeIntentId)),
+        warnings: notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID).filter(note => note.title === "RUN_STOPPED_WRITE_RECOVERY_UNPROVED") };
+    } finally { database.close(); }
+  } finally { admission.release(); }
+}
+
+export async function stageEarlierCrash(Database: typeof DatabaseSync, f: Interrupted, pause?: "pending" | "withdrawn") {
+  const intent = await attemptingOwnedWrite({ database: f.database, fence: async input => f.database.authority.writeIntents.fenceAttempt(input) }, f.run);
   const attempt = f.database.authority.writeAttempts.get(intent.currentAttemptId);
   assert.ok(attempt);
-  const parked = requireLifecycleApplied(f.service.recoverCrash(f.recoveryRequest, f.lock));
+  const expectedVersion = pause === undefined ? f.recoveryRequest.expectedVersion : pauseHistory(f, pause === "withdrawn");
+  const parked = requireLifecycleApplied(f.service.recoverCrash({ ...f.recoveryRequest, expectedVersion }, f.lock));
   assert.equal(parked.lifecycle.state, "parked-write");
-  using raw = new DatabaseSync(join(f.root, "state.db"));
+  using raw = new Database(join(f.root, "state.db"));
   const guards = raw.prepare("SELECT sql FROM sqlite_schema WHERE name IN ('write_attempts_immutable','write_intents_no_retry')").all();
   assert.equal(guards.length, 2);
   raw.exec("BEGIN; DROP TRIGGER write_attempts_immutable; DROP TRIGGER write_intents_no_retry");
@@ -123,13 +128,13 @@ export async function earlierCrash(f: Interrupted, pending?: Awaited<ReturnType<
   return { parked, intent, attempt };
 }
 
-export function assertUnprovedPark(f: Fixture, evidence: Awaited<ReturnType<typeof earlierCrash>>,
+export function assertUnprovedPark(f: Fixture, evidence: Awaited<ReturnType<typeof stageEarlierCrash>>,
   workerId: string, other: Interrupted["run"]) {
   assertUnprovedStartup(f, evidence, workerId, other);
   assert.deepEqual(f.database.authority.writeAttempts.get(evidence.intent.currentAttemptId), evidence.attempt);
 }
 
-export function assertUnprovedStartup(f: Fixture, { parked, intent }: Awaited<ReturnType<typeof earlierCrash>>,
+export function assertUnprovedStartup(f: Fixture, { parked, intent }: Awaited<ReturnType<typeof stageEarlierCrash>>,
   workerId: string, other: Interrupted["run"]) {
   const { authority } = f.database;
   const { runId } = parked.envelope;
@@ -151,11 +156,6 @@ export function assertUnprovedStartup(f: Fixture, { parked, intent }: Awaited<Re
   assert.deepEqual(authority.timelineEvents.page({ runId }), events);
 }
 
-export function removeAudit(f: Fixture, commandId: string) {
-  using raw = new DatabaseSync(join(f.root, "state.db"));
-  editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [commandId]);
-}
-
 export function insertHistory(f: Interrupted, appliedVersion: number, command: { commandId: string }) {
   const { runId, now } = f.recoveryRequest;
   f.database.withAuthorityTransaction(({ lifecycleJournal }) => {
@@ -164,8 +164,7 @@ export function insertHistory(f: Interrupted, appliedVersion: number, command: {
   });
 }
 
-export async function pauseHistory(f: Interrupted, withdraw: boolean) {
-  const pending = await attemptingOwnedWrite({ database: f.database, fence: async input => f.database.authority.writeIntents.fenceAttempt(input) }, f.run);
+function pauseHistory(f: Interrupted, withdraw: boolean) {
   const { runId } = f.recoveryRequest;
   const pause = (expectedVersion: number) => requireLifecycleApplied(f.service.pause({ commandId: randomUUID(), runId, expectedVersion }));
   const requested = pause(f.run.version);
@@ -175,5 +174,5 @@ export async function pauseHistory(f: Interrupted, withdraw: boolean) {
   const run = withdraw ? requireLifecycleApplied(f.service.resumePaused({ commandId: randomUUID(), runId, expectedVersion: requested.version })) : requested;
   assert.equal(run.version, requested.version + Number(withdraw));
   assert.equal(run.pause?.state, withdraw ? undefined : "requested");
-  return earlierCrash({ ...f, run, recoveryRequest: { ...f.recoveryRequest, expectedVersion: run.version } }, pending);
+  return run.version;
 }

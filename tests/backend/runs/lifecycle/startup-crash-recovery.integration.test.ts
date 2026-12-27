@@ -1,5 +1,5 @@
-import { earlierCrash, assertUnprovedPark, assertUnprovedStartup, executorHistory, insertHistory, interruptedAttempt, interruptedIntent,
-  pauseHistory, removeAudit, stoppedCrash } from "../../../support/helpers/backend/startup-crash.js";
+import { stageEarlierCrash, assertUnprovedPark, assertUnprovedStartup, executorHistory, insertHistory, interruptedAttempt, interruptedIntent,
+  stoppedCrash } from "../../../support/helpers/backend/startup-crash.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
 import assert from "node:assert/strict";
@@ -285,6 +285,10 @@ it("parks only the exited worker's submission and keeps its generation", async (
   assert.deepEqual(f.database.authority.writeAttempts.get(intent.currentAttemptId), interruptedAttempt(attempt, f.recoveryRequest.now));
 });
 
+function earlierCrash(f: Interrupted, pause?: "pending" | "withdrawn") {
+  return stageEarlierCrash(DatabaseSync, f, pause);
+}
+
 it.each(["direct", "twice renewed"])("repairs a %s previous crash park once without changing the run or recording a second park", async history => {
   const f = await world.interruptedFixture();
   if (history === "twice renewed") {
@@ -349,6 +353,11 @@ it("refuses a substituted crash audit ID even when the stored outcome agrees", a
   editStoredProof(raw, undefined, "UPDATE commands SET outcome_json=json_set(outcome_json,'$.auditId',?) WHERE id=?", [auditId, commandId]);
   assertUnprovedPark(f, evidence, claim.workerId, claimOtherRun(f));
 });
+
+function removeAudit(f: Fixture, commandId: string) {
+  using raw = new DatabaseSync(join(f.root, "state.db"));
+  editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [commandId]);
+}
 
 it.each(["missing rename audit", "duplicate crash owner"] as const)("keeps interrupted evidence with a %s and continues cleanup", async damage => {
   const f = await world.interruptedFixture();
@@ -422,7 +431,7 @@ it.each(["acquisition", "validation", "running", "gap", "competing", "later", "f
 
 it.each(["pending", "withdrawn", "gap"] as const)("reopens the stopped save with a %s history", async history => {
   const f = await executorHistory(world, history === "gap");
-  const { parked, intent, attempt } = history === "gap" ? await earlierCrash(f) : await pauseHistory(f, history === "withdrawn");
+  const { parked, intent, attempt } = await earlierCrash(f, history === "gap" ? undefined : history);
   const result = await stoppedCrash(f);
   assert.ok(result);
   assert.deepEqual(result.run, parked);
