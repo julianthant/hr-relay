@@ -59,7 +59,23 @@ export function markShell() {
 
 type Popup = NonNullable<ReturnType<typeof markPopup>>;
 
-export async function popupStop({ look }: { look: (element: Element) => string[] }, sample: boolean) {
+interface GridPosition {
+  index: string | null;
+  grid: boolean;
+}
+
+interface Stop extends GridPosition {
+  appearances: { index: string; look: string[] }[];
+  resting: string[] | undefined;
+  lost: boolean;
+  field: boolean;
+}
+
+type PopupTools = { look: (element: Element) => string[] };
+
+export function popupStop(): Promise<GridPosition>;
+export function popupStop(tools: PopupTools, sample: boolean): Promise<Stop>;
+export async function popupStop(tools?: PopupTools, sample?: boolean) {
   const scope = document.querySelector("[data-state-rule-popup]");
   const active = document.activeElement;
   const focused = () => {
@@ -73,10 +89,12 @@ export async function popupStop({ look }: { look: (element: Element) => string[]
     return active.contains(target) || controlled?.contains(target) ? target : null;
   };
   const target = focused();
+  const index = target?.getAttribute("data-state-rule-control") ?? null;
+  if (!tools) return { index, grid: Boolean(target?.closest('[role="grid"]')) };
+  const { look } = tools;
   const inside = () => scope?.contains(active) || active?.matches('[data-state-rule-trigger][role="combobox"]');
   const visible = (element: Element) => element.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !element.closest("[data-closed], [inert], [aria-hidden=true]");
   const controls = [...document.querySelectorAll("[data-state-rule-control]")].filter(visible);
-  const index = target?.getAttribute("data-state-rule-control") ?? null;
   const sampleRest = async () => {
     if (index === null || !(target instanceof HTMLElement) || target !== active || !scope?.contains(target) || !visible(target)) return;
     target.blur();
@@ -97,7 +115,7 @@ export async function popupStop({ look }: { look: (element: Element) => string[]
   };
 }
 
-type Stop = Awaited<ReturnType<typeof popupStop>>;
+const gridPosition: () => Promise<GridPosition> = popupStop;
 type Read = (sample?: boolean) => Promise<Stop>;
 
 interface Walk {
@@ -159,7 +177,7 @@ async function walkGrid(walk: KeyboardWalk) {
   }
   for (const [key, end] of [["ArrowLeft", sizes.first], ["ArrowRight", sizes.last]]) {
     for (let step = 0; step < sizes.cells; step += 1) {
-      const stop = await walk.read();
+      const stop = await walk.page.evaluate(gridPosition);
       if (!stop.grid || stop.index === end) break;
       if ((await press(walk, key)).lost) return;
     }
