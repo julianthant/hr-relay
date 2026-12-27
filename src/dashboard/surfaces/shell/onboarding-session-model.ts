@@ -1,29 +1,19 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import type { ProfileOnboardingState, PublicProfileState } from "../../../models/profiles/public-profile.js";
-import { DashboardClientError } from "../../client/errors.js";
 import type { DashboardClient } from "../../client/index.js";
-import { readDeadlineExpired, readWithDeadline } from "../../client/read-deadline.js";
+import { readWithDeadline } from "../../client/read-deadline.js";
 import { isFinalSignedOut } from "../../client/profile-wire.js";
 import { STARTUP_READ_DEADLINE_MS } from "../../state/use-bootstrap.js";
 import { createServedOnboardingPort, scopeReplaced, type ServedOnboardingPort } from "./onboarding-model.js";
 import { closureUncertain, failedState, sameDraft } from "./onboarding-profile-state.js";
-import { nextSettlement, sessionView, settlesWait, staleRead, type SessionSettlement } from "./onboarding-settlement.js";
-import { DASHBOARD_READ_FAILED, runExclusive, useProfileAccountActions } from "./onboarding-account-model.js";
+import { nextSettlement, readSession, readWaitingSession, sessionView, staleRead, type SessionSettlement } from "./onboarding-settlement.js";
+import { runExclusive, useProfileAccountActions } from "./onboarding-account-model.js";
 
 export type SessionCore = Readonly<{
   client: DashboardClient; enabled: boolean; live: RefObject<boolean>; busy: RefObject<boolean>; generation: RefObject<number>;
   read: () => Promise<PublicProfileState>; watch: (request: number) => () => boolean; settle: (value: PublicProfileState) => void;
   settleRead: (value: PublicProfileState, expected: ProfileOnboardingState) => void; fail: (startupFailure?: boolean) => void; restart: (failure: boolean) => void;
 }>;
-
-function readSession(core: SessionCore, current: () => boolean, settle = core.settle, startup = false): Promise<void> {
-  return core.read().then(value => { if (current()) settle(value); }, (error: unknown) => {
-    if (!current()) return;
-    if (readDeadlineExpired(error)) settle({ state: "error", code: DASHBOARD_READ_FAILED });
-    else if (error instanceof DashboardClientError && error.kind === "schema") settle({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" });
-    else core.fail(startup);
-  });
-}
 
 function useSessionCore(client: DashboardClient, enabled: boolean, setSettlement: Dispatch<SetStateAction<SessionSettlement | undefined>>, setReadRevision: Dispatch<SetStateAction<number>>) {
   const generation = useRef(0), live = useRef(false), busy = useRef(false), initialRead = useRef(true), lifetime = useRef<AbortController>(undefined);
@@ -88,52 +78,58 @@ function useStaleSessionReads(core: SessionCore, profileId: RefObject<string | u
   }, [core, profileId]);
 }
 
-export function everySecond(blocked: () => boolean, read: () => Promise<void>, idle = false): () => void {
+type RetryGate = { idle: boolean; resume?: () => void };
+
+export function everySecond(blocked: () => boolean, read: () => Promise<void>, gate?: RetryGate): () => void {
   let reading = false;
   function tick() {
-    if (idle && document.visibilityState === "hidden") {
+    if (gate?.idle && document.visibilityState === "hidden") {
+      gate.resume = resume;
       window.clearInterval(timer);
       document.addEventListener("visibilitychange", resume, { once: true });
       return;
     }
     if (reading || blocked()) return;
     reading = true;
-    void read().finally(() => { reading = false; });
+    void read().finally(() => {
+      reading = false;
+      if (gate?.resume === resume && !gate.idle) resume();
+    });
   }
   const start = () => window.setInterval(tick, 1000);
   let timer = start();
   function resume() {
+    if (reading && !gate?.idle) return;
+    stop();
     timer = start();
     tick();
   }
-  return () => {
+  function stop() {
+    if (gate) delete gate.resume;
     window.clearInterval(timer);
     document.removeEventListener("visibilitychange", resume);
-  };
+  }
+  return stop;
 }
 
-function useOnboardingPoll(core: SessionCore, onboarding: ProfileOnboardingState | undefined) {
+function useSessionPoll(core: SessionCore, { onboarding, wait }: ReturnType<typeof sessionView>) {
+  const { idle, awaitingSession, loggingOut, pendingLogout, recovering } = wait;
+  const gate = useRef<RetryGate>({ idle });
   useEffect(() => {
-    if (!core.enabled || !onboarding) return;
-    return everySecond(() => core.busy.current, () => readSession(core, core.watch(++core.generation.current), value => {
+    gate.current.idle = idle;
+    if (!idle) gate.current.resume?.();
+  }, [idle]);
+  useEffect(() => {
+    if (!core.enabled) return;
+    const blocked = () => core.busy.current;
+    if (onboarding) return everySecond(blocked, () => readSession(core, core.watch(++core.generation.current), value => {
       if (value.state === "active" && value.profileId === onboarding.profileId) core.settle(value);
       else core.settleRead(value, onboarding);
     }));
-  }, [core, onboarding]);
-}
-
-function useAwaitingSessionPoll(core: SessionCore, { idle, awaitingSession, loggingOut, pendingLogout, recovering }: ReturnType<typeof sessionView>["wait"]) {
-  useEffect(() => {
-    if (!core.enabled || !awaitingSession) return;
-    return everySecond(() => core.busy.current, () => {
-      const current = core.watch(core.generation.current);
-      return core.read().then(value => {
-        if (current() && settlesWait(value, { idle, awaitingSession, loggingOut, pendingLogout, recovering })) core.settle(value);
-      }, (error: unknown) => {
-        if (current() && error instanceof DashboardClientError && error.kind === "schema") core.settle({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" });
-      });
-    }, idle);
-  }, [core, idle, awaitingSession, loggingOut, pendingLogout, recovering]);
+    if (!awaitingSession) return;
+    const retry = gate.current;
+    return everySecond(blocked, () => readWaitingSession(core, { idle: retry.idle, awaitingSession, loggingOut, pendingLogout, recovering }), retry);
+  }, [core, onboarding, awaitingSession, loggingOut, pendingLogout, recovering]);
 }
 
 function useSessionPort(core: SessionCore, { state, onboarding, failure }: ReturnType<typeof sessionView>, readRevision: number) {
@@ -192,8 +188,7 @@ export function usePublicProfileSession(client: DashboardClient, enabled: boolea
   const profileId = useRef(active?.profileId);
   profileId.current = active?.profileId;
   useStaleSessionReads(core, profileId);
-  useOnboardingPoll(core, view.onboarding);
-  useAwaitingSessionPoll(core, view.wait);
+  useSessionPoll(core, view);
   const port = useSessionPort(core, view, readRevision);
   const servedPort = useMemo<ServedOnboardingPort>(() => refusal === undefined ? port : Object.freeze({ ...port, refusal }), [port, refusal]);
   return { ...account, settleProfile: core.settle, state, failure, refusal, port: servedPort, signInRefusal };

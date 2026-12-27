@@ -1,8 +1,11 @@
 import { ProfileOnboardingBrowserFailureCodeSchema, PROFILE_ONBOARDING_STATE, profilePendingStep } from "../../../models/profiles/public-profile.js";
 import type { PublicProfileState } from "../../../models/profiles/public-profile.js";
+import { DashboardClientError } from "../../client/errors.js";
 import type { DashboardClient } from "../../client/index.js";
+import { readDeadlineExpired } from "../../client/read-deadline.js";
+import { DASHBOARD_READ_FAILED } from "./onboarding-account-model.js";
+import type { SessionCore } from "./onboarding-session-model.js";
 import { closureUncertain, failedState, heldLogout, type PendingLogout } from "./onboarding-profile-state.js";
-
 
 export type SessionSettlement = { client: DashboardClient; state?: PublicProfileState; failure: boolean; startupFailure?: boolean; gate?: boolean;
   signInRefusal?: Extract<PublicProfileState, { state: "refused" }> };
@@ -60,8 +63,26 @@ function waitFlags(state: PublicProfileState | undefined, failure: boolean, star
 
 export const staleRead = (value: PublicProfileState): boolean => value.state === "refused" && value.code === "PROFILE_SESSION_STALE";
 
-export function settlesWait(value: PublicProfileState, { idle, recovering, loggingOut, pendingLogout }: ReturnType<typeof waitFlags>): boolean {
+function settlesWait(value: PublicProfileState, { idle, recovering, loggingOut, pendingLogout }: ReturnType<typeof waitFlags>): boolean {
   if (value.state === "active") return true;
   if (recovering && !staleRead(value) && (idle || !closureUncertain(value))) return true;
   return loggingOut && !staleRead(value) && (value.state !== "cancelling" || pendingLogout === undefined || value.operationId === pendingLogout);
+}
+
+export function readSession(core: SessionCore, current: () => boolean, settle = core.settle, startup = false): Promise<void> {
+  return core.read().then(value => { if (current()) settle(value); }, (error: unknown) => {
+    if (!current()) return;
+    if (readDeadlineExpired(error)) settle({ state: "error", code: DASHBOARD_READ_FAILED });
+    else if (error instanceof DashboardClientError && error.kind === "schema") settle({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" });
+    else core.fail(startup);
+  });
+}
+
+export function readWaitingSession(core: SessionCore, wait: ReturnType<typeof waitFlags>): Promise<void> {
+  const current = core.watch(core.generation.current);
+  return core.read().then(value => {
+    if (current() && settlesWait(value, wait)) core.settle(value);
+  }, (error: unknown) => {
+    if (current() && error instanceof DashboardClientError && error.kind === "schema") core.settle({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" });
+  });
 }
