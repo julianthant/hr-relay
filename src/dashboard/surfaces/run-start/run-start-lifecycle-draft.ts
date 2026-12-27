@@ -79,13 +79,14 @@ function useSelectedWorkflowRef(workflowId: string) {
   return { selectedWorkflowRef, lastOpenedWorkflow };
 }
 
-function useDraftState(fresh: () => LaunchDraft, open: boolean, isRerun: boolean, routed: boolean) {
+function useDraftState(fresh: () => LaunchDraft, { open, actorId, rerunSource }: RunStartLifecycleOptions, routed: boolean) {
   const [stored, setDraft] = useState(fresh);
   const [customized, setCustomizeSteps] = useViewState("launchCustomize", false);
-  const [wasRerun, setWasRerun] = useState(isRerun);
-  const returning = open && wasRerun && !isRerun;
+  const isRerun = rerunSource !== undefined;
+  const [owner, setOwner] = useState({ actorId, isRerun });
+  const returning = open && owner.isRerun && (!isRerun || owner.actorId !== actorId);
   const draft = returning ? fresh() : stored;
-  if (open && wasRerun !== isRerun) setWasRerun(isRerun);
+  if (open && (owner.isRerun !== isRerun || owner.actorId !== actorId)) setOwner({ actorId, isRerun });
   if (returning) {
     setDraft(draft);
     if (!routed) setCustomizeSteps(false);
@@ -145,7 +146,8 @@ function inputFacts(workflow: RunStartWorkflow | undefined, draft: LaunchDraft) 
   return { inputRun, pdfSurface, typedDeclaration, declaredInput: typedDeclaration !== undefined, supportsDryRun };
 }
 
-export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, rerunSource }: RunStartLifecycleOptions) {
+export function useRunStartDraft(options: RunStartLifecycleOptions) {
+  const { open, catalog, panelWorkflowId, actorId, rerunSource } = options;
   const workflows = useMemo(() => servedLaunchWorkflows(catalog), [catalog]);
   const routed = useViewNavigation() !== undefined;
   const [pickerQuery, setPickerQuery] = useState("");
@@ -159,7 +161,7 @@ export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, reru
   const [workflowId, setWorkflowId] = useViewState("launchServed", () => defaultWorkflowId(workflows, panelWorkflowId));
   const selection = useSelectedWorkflowRef(workflowId);
   const [requestedStage, setCurrentStage] = useViewState("launchStage", "Input");
-  const draftState = useDraftState(() => launchDraft.freshLaunchDraft(workflowById(workflows, workflowId), today), open, isRerun, routed);
+  const draftState = useDraftState(() => launchDraft.freshLaunchDraft(workflowById(workflows, workflowId), today), options, routed);
   const { draft, customizeSteps } = draftState;
   const spreadsheets = useRunStartSpreadsheets(open, workflows, workflowId, draft);
   const workflow = spreadsheets.selectedWorkflow;

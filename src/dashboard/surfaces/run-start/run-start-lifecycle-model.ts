@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import { commandAttemptView } from "../../app/commands/command-outcome.js";
 import { sampleRunRefusalToast } from "../../app/commands/command-result.js";
@@ -10,7 +10,7 @@ import * as launchRestore from "./run-launch-draft-restore.js";
 import { lookUpStart, startedEarlier, type StartLookup } from "./run-launch-lookup.js";
 import { useRunStartDraft, type RunStartLifecycleOptions } from "./run-start-lifecycle-draft.js";
 import { workflowById } from "./run-start-model.js";
-import { openRunStartDialog, useOpenRefs, type OpenContext } from "./run-start-open-model.js";
+import { openRunStartDialog, useOpenRefs } from "./run-start-open-model.js";
 import { restorePdfRun } from "./run-start-pdfs.js";
 
 export const RERUN_INPUT_GONE = formatErrorCatalogFailure(createErrorCatalogFailure("RERUN_SOURCE_INPUT_PROTECTED", {})).text;
@@ -141,8 +141,8 @@ function useLifecycleMachine(form: Draft, options: RunStartLifecycleOptions, ref
   const [requestProblem, setRequestProblem] = useState<string | null>(null);
   const { open, rerunSource, rerunInputText } = options;
   const scope = form.commandBinding?.scope;
-  const sourceOwner = useMemo(() => open && rerunSource !== undefined ? { rerunSource, rerunInputText, scope, service: form.launchService } : undefined,
-    [open, rerunSource, rerunInputText, scope, form.launchService]);
+  const sourceOwner = useMemo(() => open && !refs.retired && rerunSource !== undefined ? { rerunSource, rerunInputText, scope, service: form.launchService } : undefined,
+    [open, refs.retired, rerunSource, rerunInputText, scope, form.launchService]);
   const { state: machine, send } = useRunDialogMachine({
     sourceOwner,
     stage: form.currentStage,
@@ -172,7 +172,7 @@ type LifecycleMachine = ReturnType<typeof useLifecycleMachine>;
 
 export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRef: RefObject<(() => void) | null>) {
   const { open, hidden, catalog, rerunSource, rerunInOneClick } = options;
-  const refs = useOpenRefs(open);
+  const refs = useOpenRefs(options);
   const form = useRunStartDraft(options);
   const machine = useLifecycleMachine(form, options, refs, submitRef);
   const { view, send, sending } = machine;
@@ -181,14 +181,12 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
     return binding !== undefined && binding.scope.readOnlyReason === undefined && binding.scope.client === form.client && binding.scope.actorId === options.actorId ? { state: "ok" } : { state: "replaced" };
   };
   const { selectWorkflow, pickWorkflow } = useWorkflowSelection(form, machine, refs, catalog);
-  const { live } = refs;
-  live.unattended = view.unattended;
-  live.sending = sending;
-  const drawn = open && !hidden && view.unattended === undefined && !(rerunInOneClick && refs.opened !== rerunSource);
-  const openContext = useRef<OpenContext | null>(null);
-  openContext.current = { form, options, send, selectWorkflow, refs, source: view.source };
+  const drawn = open && !refs.retired && !hidden && view.unattended === undefined && !(rerunInOneClick && refs.opened?.source !== rerunSource);
+  const syncOpen = useEffectEvent(() => openRunStartDialog({
+    form, options, send, selectWorkflow, refs, sending, unattended: view.unattended, source: view.source,
+  }));
   useEffect(() => {
-    if (open && openContext.current !== null) openRunStartDialog(openContext.current);
+    syncOpen();
   }, [open, form.workflows, options.panelWorkflowId, selectWorkflow, rerunSource, options.rerunInputText, rerunInOneClick, options.actorId,
     form.launchService, form.routed, form.pdfInput.reset, form.update, send, form.setPickerQuery]);
   const closeAndReset = useCloseAndReset(form, options, send, refs);
