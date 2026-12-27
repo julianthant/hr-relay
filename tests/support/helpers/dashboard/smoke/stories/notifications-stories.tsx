@@ -171,6 +171,6 @@ const MAC = {
 
 export const NOTIFICATIONS_STORIES = defineSurface("notifications", { popover: POPOVER_STATE, tone: TONE, kind: KIND, combination: COMBINATION, bell: BELL,
   "bell-collapsed": BELL_COLLAPSED, toast: TOAST, mac: MAC, result: {
-    upload: toast({ ...NOTICE_BY_TONE.positive, subject: "", workflow: "OCR" }, 'text="Done: OCR"'),
+    upload: toast({ ...NOTICE_BY_TONE.positive, subject: "", workflow: "OCR" }, '[data-slot="toast-title"][aria-label="Done: OCR"]:text-matches("^Done: OCR$")'),
     long: toast({ ...NOTICE_BY_TONE.positive, subject: "Morgan Rivera Anderson Campbell Montgomery Ellis Cooper Walker Taylor" }, 'text=/^Done:/'),
   } });

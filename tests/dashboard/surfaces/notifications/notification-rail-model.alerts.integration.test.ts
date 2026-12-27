@@ -86,6 +86,9 @@ describe("served notification alerts", () => {
     const { publish } = await mount(ready());
     await publish({ ...published("verified-done", "private"), subject: "", workflow: "OCR" });
     assert.match(document.body.textContent ?? "", /Done: OCR/u);
+    const title = document.querySelector('[data-slot="toast-title"]');
+    assert.equal(title?.textContent, "Done: OCR");
+    assert.equal(title?.getAttribute("aria-label"), "Done: OCR");
   });
 
   it("keeps parked writes in the list without an alert and distinguishes operator confirmation", async () => {
