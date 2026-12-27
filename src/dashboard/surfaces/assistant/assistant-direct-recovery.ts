@@ -25,13 +25,15 @@ export function displayDirect(ctx: ControllerContext, request: Outstanding, mess
   publish(ctx, { ...state, messages: progressMessages(state.messages, [...prior, reply]), turn: { state: 'idle' } });
 }
 
-export function recoverDirect(ctx: ControllerContext): void {
+export function recoverDirect(ctx: ControllerContext, lost?: Outstanding): void {
   const { recovery, history } = ctx;
-  if (!recovery || live(ctx, recovery) || ctx.binding.deferred || !ownsDirectTurn(ctx, recovery)) return;
+  if (!recovery || ctx.binding.deferred || !ownsDirectTurn(ctx, recovery)) return;
+  if (recovery !== lost && live(ctx, recovery)) return;
   const stored = history?.observedOutcome?.(recovery.messageId);
-  if (!stored) return;
+  if (!stored && !history?.sending?.(recovery.messageId)) return;
   recovery.onReceived?.();
-  displayDirect(ctx, recovery, stored);
+  if (stored) displayDirect(ctx, recovery, stored);
+  else if (ctx.state.turn.state === 'waiting') publishSettled(ctx, { type: 'uncertain', requestId: recovery.requestId });
 }
 
 export const pending = (ctx: ControllerContext, request: Outstanding) =>
@@ -45,7 +47,7 @@ export function notifyEdit(binding: Binding, message: AssistantMessage): void {
 }
 
 async function settleStored(ctx: ControllerContext, request: Outstanding): Promise<boolean> {
-  const { requestId, messageId, binding } = request;
+  const { requestId, messageId } = request;
   if (!live(ctx, request) && !ownsDirectTurn(ctx, request)) return false;
   const owner = ctx.binding;
   if (!live(ctx, request) && owner.deferred) {
@@ -62,14 +64,14 @@ async function settleStored(ctx: ControllerContext, request: Outstanding): Promi
   }
   publishSettled(ctx, { type: 'settle', requestId, message: { ...stored, id: `assistant-${requestId}` } });
   request.onReceived?.();
-  notifyEdit(binding, stored);
   if (hasSession(stored)) await refreshSessions(ctx);
   return true;
 }
 
 export async function readBack(ctx: ControllerContext, request: Outstanding, fallback: AssistantAction): Promise<void> {
   const showFallback = () => {
-    if (!pending(ctx, request)) return;
+    if (ctx.recovery === request) recoverDirect(ctx, request);
+    if (!pending(ctx, request) || ctx.state.turn.state !== 'waiting') return;
     if (ctx.binding !== request.binding) return publishSettled(ctx, { type: 'uncertain', requestId: request.requestId });
     if (fallback.type === 'fail') ctx.failed = { messageId: request.messageId, onReceived: request.onReceived };
     publishSettled(ctx, fallback);

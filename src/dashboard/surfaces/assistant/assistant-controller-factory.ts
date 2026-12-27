@@ -26,7 +26,7 @@ export function buildAssistantController(
   }
   return Object.freeze({
     snapshot: () => ctx.state,
-    recovering: () => ctx.recovery !== undefined,
+    recovering: () => ctx.recovery !== undefined && ownsDirectTurn(ctx, ctx.recovery),
     reconcile: () => recoverDirect(ctx),
     subscribe: (listener: () => void) => subscribe(ctx, listener),
     abort: () => abortTurn(ctx),

@@ -29,6 +29,7 @@ export interface AssistantControllerHistory {
   available?(): boolean;
   local(text: string): Promise<void>;
   refresh(): Promise<void>;
+  sending?(messageId: string): boolean;
   observedOutcome?(messageId: string): AssistantMessage | undefined;
   outcome(messageId: string): Promise<AssistantMessage | undefined>;
   observe?(view: AssistantM1ConversationWire): boolean;
@@ -39,6 +40,7 @@ export function historyFor(history: AssistantHistory, chatId: string): Assistant
   return {
     conversationId: chatId, available: () => history.has(chatId), read: () => history.read(chatId), retain: state => history.retain(chatId, state),
     revision: () => history.revision(chatId), receipt: history.receipt, local: text => history.local(chatId, text),
+    sending: messageId => history.sending(chatId, messageId),
     observedOutcome: messageId => history.observedOutcome(chatId, messageId),
     outcome: messageId => history.outcome(chatId, messageId), refresh: () => history.refresh(chatId),
     observe: view => history.has(chatId) && history.observe(view), unsaved: history.unsaved,

@@ -121,6 +121,7 @@ export function historyApi(store: HistoryStore) {
     observe: (conversation: AssistantM1ConversationWire) => observe(store, conversation),
     refresh: (id: string) => refresh(store, id),
     receipt: (served: AssistantReceipt, refreshNow?: boolean) => receipt(store, served, refreshNow),
+    sending: (id: string, messageId: string) => conversations.get(id)?.messages.some(row => row.kind === 'turn' && row.id === messageId && row.delivery === 'sending') === true,
     observedOutcome: (id: string, messageId: string) => observedOutcome(store, id, messageId),
     outcome: (id: string, messageId: string) => outcome(store, id, messageId),
     local: (id: string, text: string) => local(store, id, text),

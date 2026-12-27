@@ -123,7 +123,12 @@ async function respond(ctx: ControllerContext, turn: SentTurn, action: Assistant
   const { requestId, prompt, messageId = crypto.randomUUID() } = turn;
   const retry = ctx.failed;
   ctx.failed = undefined;
-  const onReceived = action.type === 'send' ? action.onDispatch?.() : retry?.messageId === messageId ? retry.onReceived : undefined;
+  let receive = action.type === 'send' ? action.onDispatch?.() : retry?.messageId === messageId ? retry.onReceived : undefined;
+  const onReceived = () => {
+    const settle = receive;
+    receive = undefined;
+    settle?.();
+  };
   const request = { requestId, messageId, onReceived, abort: new AbortController(), binding: ctx.binding };
   ctx.outstanding = request;
   const setup = assistantSetupCommand(prompt);
