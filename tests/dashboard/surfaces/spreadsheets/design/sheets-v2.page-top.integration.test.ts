@@ -251,10 +251,7 @@ it('counts the rows without a usable employee ID in the line under the import na
   await openLibrary();
   await pickFile();
   await vi.waitFor(() => assert.equal(titleLine('status'), '1 row without a usable employee ID'));
-  const addTag = host.querySelector<HTMLButtonElement>('header p button[aria-label="Add a tag to New hires"]');
-  assert.ok(addTag);
-  assert.equal(addTag.tabIndex, 0);
-  assert.equal(addTag.closest('[role="group"][tabindex="0"]'), null);
+  assert.ok(host.querySelector('header p button[aria-label="Add a tag to New hires"]'));
   assert.ok(gridUnderTitle());
   assert.deepEqual(toasts(), []);
 });
@@ -265,7 +262,7 @@ async function checkLockedImport(adding: boolean) {
   assert.equal(draftName()?.value, 'New hires');
   assert.ok(host.querySelector('header p')?.textContent?.includes('HR'));
   assert.ok(!host.querySelector('button[aria-label="Remove tag"]'));
-  const addTag = host.querySelector('button[aria-label="Add a tag to New hires"]:disabled');
+  const addTag = host.querySelector('header p button[aria-label="Add a tag to New hires"]:disabled');
   assert.ok(addTag);
   const reason = adding ? 'Tags are locked while the spreadsheet is being added' : 'Choose Add to library to check the save';
   const explanation = addTag.closest<HTMLElement>('[role="group"]');
@@ -299,6 +296,10 @@ it.each(['delayed', 'lost'])('keeps the submitted name, tags and columns read-on
   await vi.waitFor(() => assert.ok(host.querySelector('[aria-label="Employee ID column, Employee ID"]')));
   await click(host.querySelector('button[aria-label="Add a tag to New hires"]'));
   await click([...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(item => item.textContent === 'HR'));
+  const addTag = host.querySelector<HTMLButtonElement>('header p button[aria-label="Add a tag to New hires"]');
+  assert.ok(addTag);
+  assert.equal(addTag.tabIndex, 0);
+  assert.equal(addTag.closest('[role="group"][tabindex="0"]'), null);
   await click(button('Add to library', host));
   await checkLockedImport(true);
   await act(async () => release.resolve());
