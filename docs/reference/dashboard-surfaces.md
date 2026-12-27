@@ -373,7 +373,7 @@ append a result note and may continue a preview timeline; those transitions are 
 
 `LogTimelineStage` has stable ID, label, state, optional time/duration/step target, and substeps.
 States are `completed`, `active`, `waiting`, `failed`, `pending`, `skipped`, and `cancelled`.
-The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A claimed run shows it with the first step's heading before any step logs; a Duo wait shows "Duo" and the wait time under the step's time. A paused run marks the step it stopped in, or the last finished step, "Paused".
+The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A claimed run shows it with the first step's heading before any step logs. During a Duo wait, the current step shows only the elapsed wait below its hatched bar. The step title stays above the bar and the log timestamp stays on one line. A paused run marks the step it stopped in, or the last finished step, "Paused".
 
 The screenshot workspace follows the selected source when captures move. If that source disappears,
 the viewer shows the first remaining capture. Comparison needs two captures. Closing the viewer

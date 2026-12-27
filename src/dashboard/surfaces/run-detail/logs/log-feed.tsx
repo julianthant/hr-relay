@@ -49,18 +49,17 @@ type FeedContext = readonly [
   starts: readonly number[],
   near: Near | undefined,
   search: ReturnType<typeof useLogSearch>,
-  timeNote: ((id: string) => ReactNode) | undefined,
   afterStep: ((id: string) => ReactNode) | undefined,
   canSkip: (step: LogStep) => boolean,
 ];
 
-function feedStep(index: number, step: LogStep, [feed, starts, near, search, timeNote, afterStep, canSkip]: FeedContext) {
+function feedStep(index: number, step: LogStep, [feed, starts, near, search, afterStep, canSkip]: FeedContext) {
   const start = starts[index], blocks = starts[index + 1] - start;
   const [from, to, ...kept] = (near ?? EVERY_BLOCK).map(block => Math.max(-1, Math.min(block - start, blocks)));
   const pinned = kept.filter(block => block >= 0 && block < blocks);
   if ((to <= 0 || from >= blocks) && !pinned.length && index < starts.length - 2 && canSkip(step)) return <StepGap key={step.id} step={step} feed={feed} />;
   const dimmed = search.dimming && !search.stepIds.has(step.id);
-  return <FeedStep key={step.id} step={step} feed={feed} from={from} to={to} kept={pinned.join()} note={timeNote?.(step.id)} after={afterStep?.(step.id)}
+  return <FeedStep key={step.id} step={step} feed={feed} from={from} to={to} kept={pinned.join()} after={afterStep?.(step.id)}
     className={cn(index < starts.length - 2 && "border-b", near === undefined && index > 0 && "first:pt-5", dimmed && "opacity-45")} />;
 }
 
@@ -82,7 +81,7 @@ function feedEnd(area: FeedArea | undefined, empty: boolean) {
   return area?.trailingContent ?? (empty && <EmptyState icon={<ClipboardList aria-hidden />} className="h-full" title="No actions yet" />);
 }
 
-export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigation, onDecision, initialStepId, openingReady = true, searchNotes }: {
+export function LogFeed({ onCancelRun, steps, afterStep, area, navigation, onDecision, initialStepId, openingReady = true, searchNotes }: {
   steps: readonly LogStep[];
   onDecision?: LogDecisionHandler;
   onCancelRun?: (entryId: string) => void;
@@ -90,7 +89,6 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
   initialStepId?: string;
   openingReady?: boolean;
   afterStep?: (id: string) => ReactNode;
-  timeNote?: (id: string) => ReactNode;
   area?: FeedArea;
   navigation?: (jump: (stepId: string, entryId?: string) => void, tools: LogTools) => ReactNode;
 }) {
@@ -120,7 +118,7 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
   const { headings, entryTargets, heights, near } = scroll;
   const feed = useMemo(() => ({ id, headings, entryTargets, heights, onDecision, onCancelRun }), [id, headings, entryTargets, heights, onDecision, onCancelRun]);
   const canSkip = (step: LogStep) => sparse && step.id !== browsing && step.id !== (initialStepId ?? opening) && !alwaysDrawn(step.entries);
-  const ctx: FeedContext = [feed, starts, windowed ? undefined : near, search, timeNote, afterStep, canSkip];
+  const ctx: FeedContext = [feed, starts, windowed ? undefined : near, search, afterStep, canSkip];
   const covered = area?.covered;
   return <ServedDraftsContext.Provider value={drafts}><div className={cn("min-h-0 min-w-0 flex-1 bg-ui-panel font-ui text-body text-ui-primary",
     covered ? "grid grid-cols-1 grid-rows-[auto_auto_auto_minmax(0,1fr)]" : "flex flex-col")}>

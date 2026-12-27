@@ -29,18 +29,17 @@ interface PanelProps {
   content?: ReactNode;
   trailingContent?: ReactNode;
   afterStep?: (id: string) => ReactNode;
-  timeNote?: (id: string) => ReactNode;
   initialStepId?: string;
   rerun?: { label: string; run: () => void };
 }
 
 function PanelStory({
   steps, timeline, name = "Alex Morgan", operator, status, subtitle, toolbar, notices, logNotices, cover,
-  refreshing, headerActions, linkedRuns, rerun, content, trailingContent, afterStep, timeNote, initialStepId,
+  refreshing, headerActions, linkedRuns, rerun, content, trailingContent, afterStep, initialStepId,
 }: PanelProps) {
   const logPanel = <LogPanel title={name} steps={withInlineCaptures(steps)} timeline={timeline} onDecision={noop} onCancelRun={saveWaits(steps) ? undefined : noop}
     header={{ status, subtitle, notices, refreshing, toolbar: <>{toolbar}{headerActions}</>, linkedRuns, rerun }}
-    body={{ notices: logNotices, cover, content, trailingContent, afterStep, timeNote, initialStepId }} />;
+    body={{ notices: logNotices, cover, content, trailingContent, afterStep, initialStepId }} />;
   return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column" />
     <div className="dashboard-log-column">

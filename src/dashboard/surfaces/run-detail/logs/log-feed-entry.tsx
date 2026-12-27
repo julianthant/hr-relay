@@ -121,18 +121,17 @@ export const StepGap = memo(function StepGap({ step, feed }: { step: LogStep; fe
   </div>;
 });
 
-export const FeedStep = memo(function FeedStep({ step, feed, className, note, after, from, to, kept }: {
+export const FeedStep = memo(function FeedStep({ step, feed, className, after, from, to, kept }: {
   step: LogStep;
   feed: StepFeed;
   className: string;
-  note?: ReactNode;
   after?: ReactNode;
   from: number;
   to: number;
   kept: string;
 }) {
   const others = kept.split(",");
-  return <StepFrame leading={<>{step.time}{note}</>} title={step.title} system={step.system}
+  return <StepFrame leading={step.time} title={step.title} system={step.system}
     titleId={`${feed.id}-${step.id}`} headerHidden={step.header === false} titleRef={node => track(feed.headings, step.id, node)}
     className={className} after={after}>
     {Array.from({ length: blockCount(step) }, (_, block) =>

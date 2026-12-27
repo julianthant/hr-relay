@@ -12,7 +12,13 @@ afterEach(world.cleanup, 60_000);
 const logs = () => document.querySelector<HTMLElement>('[aria-label="Selected run logs"]');
 const step = (state: string) => logs()?.querySelector(`nav[aria-label="Run timeline"] [aria-label^="${SEARCH} · ${state}"]`);
 const queueRow = (runId: string) => document.querySelector<HTMLElement>(`[data-demo-row-id="${runId}"]`);
-const duoWait = () => /Duo · (?:\d+m )?\d+s/u.exec(logs()?.textContent ?? "")?.[0];
+function duoWait() {
+  const stage = step("Duo");
+  const elapsed = stage?.querySelector('.log-word + [aria-hidden="true"] + .log-meta')?.textContent ?? "";
+  const match = /^(?:(\d+)m )?(\d+)s$/u.exec(elapsed);
+  if (!match || !stage?.getAttribute("aria-label")?.includes(elapsed)) return undefined;
+  return Number(match[1] ?? 0) * 60 + Number(match[2]);
+}
 
 describe("a run that has not finished", () => {
   it("pauses during a step from the Queue row and finishes after Resume", async () => {
@@ -53,12 +59,21 @@ describe("a run that has not finished", () => {
     assert.match(text, /Approve the Duo push on your phone to sign in to UCPath\./u);
     assert.doesNotMatch(text, /· Running/u);
     const first = await relay.waitFor(duoWait, "the time spent waiting");
-    await relay.waitFor(() => duoWait() !== first ? true : undefined, "the wait to count up");
+    assert.equal(step("Duo")?.getAttribute("aria-current"), "step");
+    assert.equal(logs()?.querySelectorAll("nav [data-duo-wait]").length, 1);
+    assert.equal(step("Duo")?.querySelector(".log-word")?.textContent, SEARCH);
+    assert.doesNotMatch(text, /Duo ·/u);
+    const times = logs()?.querySelectorAll('[aria-label="Run logs"] time');
+    assert.ok(times?.length);
+    for (const time of times) assert.match(time.textContent ?? "", /^\d{1,2}:\d{2}:\d{2}(?: [AP]M)?$/u);
+    await relay.waitFor(() => (duoWait() ?? -1) > first ? true : undefined, "the wait to count up");
     assert.deepEqual(relay.stored.runs().map(run => run.outcome), [null]);
 
     relay.worker.approveDuo();
     await relay.ends(runId, "done");
     await relay.waitFor(() => step("Done"), "the search to show as done");
+    assert.ok(!step("Duo"));
+    assert.equal(logs()?.querySelectorAll("[data-duo-wait]").length, 0);
     assert.doesNotMatch(logs()?.textContent ?? "", /Approve the Duo push|Duo ·/u);
     assert.equal(relay.stored.writeIntents(), 0);
   }, 180_000);

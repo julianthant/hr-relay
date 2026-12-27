@@ -48,7 +48,8 @@ function shownRun({ snapshot, projection: logs }: Pick<RunResource, "snapshot" |
 }
 
 function claimedView(projection: ClaimedLogView, row: Pick<Row, "updatedAt" | "status">, duoWait: Extract<Row["operatorWait"], { state: "present" }> | undefined): ClaimedLogView {
-  const view = claimedLogView(projection, { time: formatTimeWithSeconds(row.updatedAt), ...(duoWait === undefined ? {} : { duoSystem: SYSTEM_NAME[duoWait.system] }) });
+  const duo = duoWait && { system: SYSTEM_NAME[duoWait.system], since: duoWait.since, nowIso: row.updatedAt };
+  const view = claimedLogView(projection, { time: formatTimeWithSeconds(row.updatedAt), duo });
   return { ...view, timeline: runStatusTimeline(view.timeline, row.status, undefined) };
 }
 
@@ -74,7 +75,7 @@ export function useRunLogData(selection: LogSelection, confirm: RunWiringConfirm
     [snapshot, claimed, duoWait, projection, row.updatedAt, row.status]);
   const failureMissing = resource.missing === true
     || resource.state === "loaded" && initialStepId !== undefined && !projection.steps.some(step => step.id === initialStepId);
-  return { binding, resource, searchNotes, projection, shown, setupProblem, duoWait, failureMissing };
+  return { binding, resource, searchNotes, projection, shown, setupProblem, failureMissing };
 }
 
 const retryActionOf = (row: Row, resource: RunResource) => row.parent === null || resource.snapshot?.detail.childRetry !== undefined ? undefined

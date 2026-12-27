@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Check, Circle, Clock, LoaderCircle, Minus, Unplug, X } from "lucide-react";
 import { Tooltip } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
+import { useDuoElapsed } from "./duo-wait-model.js";
 import { LOG_TIMELINE_STYLES, type LogTimelineStage, type LogTimelineState } from "./log-timeline-model.js";
 import "./log-presentation.css";
 
@@ -55,9 +56,10 @@ function TimelineCell({ stage, current, align, panel, onJump }: {
   const target = stage.stepId;
   const short = STRIP_LABELS.get(stage.label) ?? stage.label;
   const name = stage.label.toLowerCase().includes(short.toLowerCase()) ? stage.label : `${short} · ${stage.label}`;
-  const aria = [name, label, stage.time, stage.durationLabel].filter(Boolean).join(" · ");
+  const elapsed = useDuoElapsed(stage);
+  const aria = [name, label, elapsed, stage.time, stage.durationLabel].filter(Boolean).join(" · ");
   const trigger = { "aria-label": aria, "aria-current": current ? "step" as const : undefined };
-  const meta = stage.state === "completed" ? stage.durationLabel : stage.state === "pending" ? undefined : label;
+  const meta = stage.state === "completed" ? stage.durationLabel : stage.state === "pending" ? undefined : elapsed ?? label;
   const body = <>
     <span className={cn("log-word text-caption", style.color)}>
       <span ref={fitWord} data-one-line>{short}</span>
@@ -67,7 +69,7 @@ function TimelineCell({ stage, current, align, panel, onJump }: {
       <span ref={fitWord} data-step={short}>{meta}</span>
     </span>}
   </>;
-  return <li className="log-cell" data-stage={stage.state}>
+  return <li className="log-cell" data-stage={stage.state} data-duo-wait={elapsed}>
     <Tooltip side="bottom" align={align} collisionBoundary={panel} variant="card" content={<StepCard stage={stage} label={label} />}>{target !== undefined
       ? <button type="button" {...trigger} onClick={() => onJump(target)} className="group cursor-pointer border-0">{body}</button>
       : <div {...trigger} role="group" tabIndex={0} className="group">{body}</div>}</Tooltip>

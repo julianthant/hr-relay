@@ -10,7 +10,7 @@ import { RunReview } from "../review/review.js";
 import { ReviewDialog } from "../review/review-dialog.js";
 import { DryRunPreviewRegion } from "./full-dry-run-preview.js";
 import { dryRunPreviewShown, reviewSectionAvailable, useFailedRefresh, useRunCommands, useRunLinks, useRunLogData, type DryRunPreview, type RunCommands, type RunDetail, type RunResource } from "./log-sample-model.js";
-import { DuoWaitTime, LogNotices, LogsNotLoaded, RunActionControls, RunNotices, RunStatus, RunToolbar } from "./log-sample-parts.js";
+import { LogNotices, LogsNotLoaded, RunActionControls, RunNotices, RunStatus, RunToolbar } from "./log-sample-parts.js";
 import type { LogSelection } from "./log-selection-model.js";
 
 type ServedNavigation = Readonly<{ reviewOpen?: boolean; reviewFocus?: DelegatedRecordRef; onReview?: () => void; onLogs?: () => void; onAction?: DashboardActionHandler; onOpenLinked?: (target: LinkedRunWire) => void }>;
@@ -24,10 +24,6 @@ function placeholderFor({ failureMissing, snapshot, state, retryable, error }: {
   if (state === "loading") return <><LogTimelineSkeleton /><LogFeedPadding><LogSkeleton /></LogFeedPadding></>;
   if (state === "failed") return <LogsNotLoaded sentence={retryable === false ? error : undefined} />;
   return undefined;
-}
-
-function timeNoteFor(duoWait: LogData["duoWait"], waitStepId: string | undefined, nowIso: string) {
-  return (id: string): ReactNode => duoWait !== undefined && id === waitStepId ? <DuoWaitTime since={duoWait.since} nowIso={nowIso} /> : undefined;
 }
 
 type HeaderInput = Readonly<{
@@ -55,7 +51,7 @@ function headerOf({ selection, onAction, onOpenLinked, filingAttempts, links, re
 type BodyInput = Readonly<{
   unconfirmed: RunCommands["unconfirmed"]; refreshFailed: boolean;
   content: ReactNode; searchNotes: LogData["searchNotes"]; initialStepId: string | undefined; openingReady: boolean;
-  lastStepId: string | undefined; preview: DryRunPreview | undefined; duoWait: LogData["duoWait"]; waitStepId: string | undefined; updatedAt: string;
+  lastStepId: string | undefined; preview: DryRunPreview | undefined;
 }>;
 
 function bodyOf(input: BodyInput): LogPanelBody {
@@ -64,7 +60,6 @@ function bodyOf(input: BodyInput): LogPanelBody {
     notices: <LogNotices unconfirmed={input.unconfirmed} />,
     content, searchNotes, initialStepId, openingReady: input.openingReady, cover: input.refreshFailed ? <LogsNotLoaded /> : undefined,
     afterStep: id => id === lastStepId && dryRunPreviewShown(preview) ? <div className="col-start-2 mt-4 min-w-0"><DryRunPreviewRegion preview={preview} /></div> : undefined,
-    timeNote: timeNoteFor(input.duoWait, input.waitStepId, input.updatedAt),
     trailingContent: lastStepId === undefined && dryRunPreviewShown(preview) ? <div className="mt-4 min-w-0"><DryRunPreviewRegion preview={preview} /></div> : undefined,
   };
 }
@@ -72,13 +67,13 @@ function bodyOf(input: BodyInput): LogPanelBody {
 export function LogSample({ selection, initialStepId, confirm, reviewOpen, reviewFocus, onReview, onLogs, onAction, onOpenLinked }: {
   selection: LogSelection; initialStepId?: string; confirm?: RunWiringConfirm } & ServedNavigation) {
   const data = useRunLogData(selection, confirm, initialStepId);
-  const { resource, projection, shown, duoWait, failureMissing, setupProblem, searchNotes } = data;
+  const { resource, projection, shown, failureMissing, setupProblem, searchNotes } = data;
   const { snapshot, state, retryable, error, onChildRetry, onBatchMemberRetry } = resource;
   const commands = useRunCommands({ selection, resource, binding: data.binding, onAction, steps: shown.steps });
   const { retry, batchRetry, retryEnabled, retryRun, looseCommand, unconfirmed } = commands;
   const { linkedRuns, rerun, records } = useRunLinks(selection, onAction, onReview, snapshot);
   const filingAttempts = snapshot?.detail.filingAttempts;
-  const { runId, updatedAt } = selection.row;
+  const { runId } = selection.row;
   const lastStepId = projection.steps.at(-1)?.id;
   const preview = snapshot?.logs.dryRunPreview;
   const refreshFailed = useFailedRefresh(runId, resource);
@@ -92,9 +87,9 @@ export function LogSample({ selection, initialStepId, confirm, reviewOpen, revie
   const content = useMemo(() => placeholderFor({ failureMissing, snapshot, state, retryable, error }), [failureMissing, snapshot, state, retryable, error]);
   const body = useMemo(() => bodyOf({
     unconfirmed, refreshFailed, content, searchNotes, initialStepId: shownStepId, openingReady: state === "loaded",
-    lastStepId, preview, duoWait, waitStepId: shown.waitStepId, updatedAt,
+    lastStepId, preview,
   }),
-    [unconfirmed, refreshFailed, content, searchNotes, shownStepId, state, lastStepId, preview, duoWait, shown.waitStepId, updatedAt]);
+    [unconfirmed, refreshFailed, content, searchNotes, shownStepId, state, lastStepId, preview]);
   const title = selection.row.logTitle ?? snapshot?.detail.header.title ?? queueRowTitle(selection.row);
   return <><LogPanel title={title} steps={commands.steps} timeline={shown.timeline}
     onDecision={resource.onDecision === undefined && !commands.navigationDecision ? undefined : commands.decide} onCancelRun={commands.cancelRun} header={header} body={body} />

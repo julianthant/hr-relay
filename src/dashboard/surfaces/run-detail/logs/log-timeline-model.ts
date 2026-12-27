@@ -20,6 +20,7 @@ export type LogTimelineStage = Readonly<{
   stepId?: string;
   statusLabel?: string;
   system?: string;
+  duoWait?: Readonly<{ since: string; nowIso: string }>;
   substeps: readonly LogTimelineSubstep[];
 }>;
 

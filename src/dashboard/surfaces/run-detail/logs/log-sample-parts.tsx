@@ -4,10 +4,7 @@ import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/project
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { Banner, EmptyState, IconButton, Notice, Spinner, Tooltip } from "../../../ds/ui.js";
 import { dsIcon } from "../../../ds/theme/tokens.js";
-import { formatDuration } from "../../../lib/date-format.js";
-import { useServedView } from "../../../state/served-clock.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
-import { elapsedSecondsBetween } from "../../shared/status/format.js";
 import type { LinkedRunWire } from "../../queue/queue-model.js";
 import { RunStateChips } from "../run-state-chips.js";
 import { LogActionButton } from "./log-action-button.js";
@@ -27,11 +24,6 @@ type RetryControls = Readonly<{
   onChild: RunResource["onChildRetry"];
   onBatchMember: RunResource["onBatchMemberRetry"];
 }>;
-
-export function DuoWaitTime({ since, nowIso }: { since: string; nowIso: string }) {
-  const elapsed = useServedView(nowIso, now => formatDuration(Math.max(0, elapsedSecondsBetween(since, now))));
-  return <span className="mt-0.5 block text-ui-warning">Duo · {elapsed}</span>;
-}
 
 export function RunStatus({ row }: { row: Row }) {
   return <>{row.workflowUnavailable === true
