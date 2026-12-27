@@ -13,12 +13,14 @@ const username = "synthetic-deferred";
 const visible = () => document.body.textContent?.includes(username) === true;
 const advance = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
-async function heldAccount() {
+async function heldAccount(conflict = false) {
   const authority = await syntheticSettingsAuthority();
   authorities.push(authority);
   const initial = authority.credentials.read();
   const writes: string[][] = [];
   let reads = 0;
+  let attempts = 0;
+  const ids: string[] = [];
   const held = Promise.withResolvers<void>();
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     if (url.endsWith("/settings/editable")) {
@@ -26,10 +28,13 @@ async function heldAccount() {
       if (reads === 2) await held.promise;
       return Response.json(authority.read());
     }
+    attempts += 1;
     if (!url.endsWith("/commands") || typeof init?.body !== "string") throw new Error("Unexpected Account request");
     const request = ProtectedSettingsCommandRequestSchema.parse(JSON.parse(init.body));
+    ids.push(request.commandId);
     writes.push(Object.keys(request.payload.entries));
-    return Response.json(authority.execute(request));
+    const result = authority.execute(request);
+    return Response.json(result, { status: result.state === "conflict" ? 409 : 200 });
   } });
   let access: "installed" | "sample" | "unavailable" = "installed";
   let section = "account";
@@ -40,16 +45,32 @@ async function heldAccount() {
         accountPage: { values: {}, details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" }) } },
     })));
   await render(true);
-  await render(false);
-  await render(true);
-  assert.equal(reads, 2);
+  if (conflict) {
+    assert.equal(authority.protectedApply({ sharepointOnboardingRosterUrl: { set: "https://example.test/competing" } }).state, "applied");
+  } else {
+    await render(false);
+    await render(true);
+    assert.equal(reads, 2);
+  }
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const change = async (next: "installed" | "unavailable" | "sample", page = "account") => {
     section = page;
     access = next;
     await render(true);
   };
-  return { authority, initial, writes, release: held.resolve, render, change };
+  const journal = (index: number) => {
+    const id = ids[index];
+    assert.ok(id);
+    const { commands, commandAudits } = authority.database.authority;
+    const request = commands.getSettingsHistory(id);
+    const audit = commandAudits.findSettingsHistory(id);
+    if (!request && !audit) return undefined;
+    assert.ok(request?.type === "apply-protected-settings");
+    assert.ok(audit && audit.request.commandId === id && audit.result.commandId === id);
+    assert.deepEqual(audit.request, request);
+    return audit.result.state;
+  };
+  return { authority, initial, writes, journal, attempts: () => attempts, reads: () => reads, release: held.resolve, render, change };
 }
 
 async function editUsername() {
@@ -67,6 +88,7 @@ async function deferredSave() {
   await editUsername();
   await act(async () => overlayButton("Save").click());
   assert.ok(visible());
+  assert.equal(h.attempts(), 0);
   assert.equal(h.writes.length, 0);
   assert.ok(button("Edit UCSD username").disabled);
   return h;
@@ -82,9 +104,12 @@ it("keeps both Account pencils locked until one deferred username Save settles",
   assert.ok(visible());
   await act(async () => h.release());
   await advance(1199);
+  assert.equal(h.attempts(), 0);
   assert.equal(h.writes.length, 0);
   await advance(1);
+  assert.equal(h.attempts(), 1);
   assert.deepEqual(h.writes, [["ucpathUserId"]]);
+  assert.equal(h.journal(0), "applied");
   const stored = h.authority.credentials.read();
   assert.equal(stored.revision, h.initial.revision + 1);
   assert.ok(stored.entries.ucpathUserId?.value === username);
@@ -94,6 +119,7 @@ it("keeps both Account pencils locked until one deferred username Save settles",
   assert.ok(document.querySelector('[role="dialog"] input[name="ucpathPassword"]'));
   await act(async () => overlayButton("Cancel").click());
   await advance(2400);
+  assert.equal(h.attempts(), 1);
   assert.deepEqual(h.writes, [["ucpathUserId"]]);
 });
 
@@ -118,6 +144,7 @@ it.each(["discard", "epoch", "sample", "unavailable"] as const)("drops the defer
   const field = document.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathUserId"]');
   assert.ok(field && field.value !== username);
   await act(async () => overlayButton("Cancel").click());
+  assert.equal(h.attempts(), 0);
   assert.equal(h.writes.length, 0);
   assert.equal(h.authority.credentials.read().revision, h.initial.revision);
 });
@@ -134,6 +161,40 @@ it("disposes an open Account pencil when its row leaves the editor", async () =>
   await act(async () => overlayButton("Cancel").click());
   await act(async () => h.release());
   await advance(2400);
+  assert.equal(h.attempts(), 0);
   assert.equal(h.writes.length, 0);
   assert.equal(h.authority.credentials.read().revision, h.initial.revision);
+});
+
+it("settles one deliberate Account re-save during a held conflict refresh and unlocks both pencils", async () => {
+  const h = await heldAccount(true);
+  await editUsername();
+  await act(async () => overlayButton("Save").click());
+  assert.equal(h.journal(0), undefined);
+  assert.ok(document.body.textContent?.includes("Credentials changed, your draft is kept"));
+  assert.equal(h.reads(), 2);
+  await advance(2400);
+  assert.equal(h.attempts(), 1);
+  await act(async () => button("Edit UCSD username").click());
+  const field = document.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathUserId"]');
+  assert.ok(field && field.value === username);
+  await act(async () => overlayButton("Save").click());
+  assert.ok(button("Edit UCSD username").disabled);
+  assert.ok(button("Edit UCSD password").disabled);
+  await act(async () => h.release());
+  await advance(1199);
+  assert.equal(h.attempts(), 1);
+  await advance(1);
+  assert.equal(h.attempts(), 2);
+  assert.deepEqual(h.writes, [["ucpathUserId"], ["ucpathUserId"]]);
+  assert.equal(h.journal(1), "applied");
+  const stored = h.authority.credentials.read();
+  assert.equal(stored.revision, h.initial.revision + 2);
+  assert.ok(stored.entries.ucpathUserId?.value === username);
+  assert.ok(stored.entries.ucpathPassword?.value === h.initial.entries.ucpathPassword?.value);
+  assert.ok(visible());
+  assert.ok(!button("Edit UCSD username").disabled);
+  assert.ok(!button("Edit UCSD password").disabled);
+  await advance(2400);
+  assert.equal(h.attempts(), 2);
 });
