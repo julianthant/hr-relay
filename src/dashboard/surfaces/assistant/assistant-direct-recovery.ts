@@ -12,8 +12,8 @@ export function ownsDirectTurn(ctx: ControllerContext, request: Outstanding): bo
 
 export function displayDirect(ctx: ControllerContext, request: Outstanding, message: AssistantMessage, refused = false): void {
   if (!live(ctx, request) && !ownsDirectTurn(ctx, request)) return;
-  if (ctx.binding.deferred) {
-    ctx.binding.deferred.add(() => displayDirect(ctx, request, message, refused));
+  if (ctx.binding.deferred && !refused) {
+    ctx.binding.deferred.add(() => displayDirect(ctx, request, message));
     return;
   }
   const { state } = ctx;
@@ -22,7 +22,9 @@ export function displayDirect(ctx: ControllerContext, request: Outstanding, mess
   ctx.recovery = undefined;
   const origin = state.turn.state === 'idle' ? undefined : state.turn.origin;
   const reply = origin && !message.origin ? { ...message, origin } : message;
-  publish(ctx, { ...state, messages: progressMessages(state.messages, [...prior, reply]), turn: { state: 'idle' } });
+  if (ctx.binding.deferred && !request.abort.signal.aborted) ctx.refusal = reply;
+  const messages = ctx.binding.deferred ? prior : [...prior, reply];
+  publish(ctx, { ...state, messages: progressMessages(state.messages, messages), turn: { state: 'idle' } });
 }
 
 export function recoverDirect(ctx: ControllerContext, lost?: Outstanding): void {
@@ -50,7 +52,7 @@ async function settleStored(ctx: ControllerContext, request: Outstanding): Promi
   const { requestId, messageId } = request;
   if (!live(ctx, request) && !ownsDirectTurn(ctx, request)) return false;
   const owner = ctx.binding;
-  if (!live(ctx, request) && owner.deferred) {
+  if (owner.deferred) {
     owner.deferred.add(() => { void readBack(ctx, request, { type: 'uncertain', requestId }); });
     return false;
   }
@@ -72,7 +74,7 @@ export async function readBack(ctx: ControllerContext, request: Outstanding, fal
   const showFallback = () => {
     if (ctx.recovery === request) recoverDirect(ctx, request);
     if (!pending(ctx, request) || ctx.state.turn.state !== 'waiting') return;
-    if (ctx.binding !== request.binding) return publishSettled(ctx, { type: 'uncertain', requestId: request.requestId });
+    if (ctx.binding !== request.binding || ctx.binding.deferred) return publishSettled(ctx, { type: 'uncertain', requestId: request.requestId });
     if (fallback.type === 'fail') ctx.failed = { messageId: request.messageId, onReceived: request.onReceived };
     publishSettled(ctx, fallback);
   };

@@ -89,7 +89,7 @@ function lateResult(ctx: ControllerContext, request: Outstanding, envelope: Assi
   const { requestId } = request;
   if (envelope.kind === 'result' && (accepted || refusedBeforeAcceptance(envelope))) {
     displayDirect(ctx, request, presentResult(envelope.result, requestId), !accepted);
-    if (pending(ctx, request) && ctx.binding.deferred) publishSettled(ctx, { type: 'uncertain', requestId });
+    if (accepted && pending(ctx, request) && ctx.binding.deferred) publishSettled(ctx, { type: 'uncertain', requestId });
     return;
   }
   return readBack(ctx, request, { type: 'uncertain', requestId });
@@ -102,6 +102,12 @@ function acceptReceipt(ctx: ControllerContext, request: Outstanding, { receipt }
   return true;
 }
 
+function readDelivery(ctx: ControllerContext, request: Outstanding, sending: boolean) {
+  const { requestId } = request;
+  if (sending && ctx.history) return readBack(ctx, request, { type: 'uncertain', requestId });
+  return readBack(ctx, request, { type: 'settle', requestId, message: replyLine(requestId, ASSISTANT_UNSAVED_REPLY) });
+}
+
 async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: SentTurn): Promise<void> {
   const { prompt: message, approvalMode = 'ask' } = turn;
   const { client, history, conversationId } = ctx;
@@ -112,8 +118,8 @@ async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: Sent
   const { receipt } = envelope;
   if (!live(ctx, request) && !ownsDirectTurn(ctx, request)) return;
   const accepted = acceptReceipt(ctx, request, envelope);
-  if (!live(ctx, request)) return lateResult(ctx, request, envelope, accepted);
-  if (envelope.kind === 'delivery') return readBack(ctx, request, { type: 'settle', requestId, message: replyLine(requestId, ASSISTANT_UNSAVED_REPLY) });
+  if (!live(ctx, request) || ctx.binding.deferred) return lateResult(ctx, request, envelope, accepted);
+  if (envelope.kind === 'delivery') return readDelivery(ctx, request, accepted && envelope.receipt.delivery === 'sending');
   const { result } = envelope;
   const reply = presentResult(result, requestId);
   if (refusedBeforeAcceptance(envelope)) return displayDirect(ctx, request, reply, true);
@@ -167,6 +173,7 @@ export function controllerAction(ctx: ControllerContext, action: AssistantAction
     editDraft(ctx, action);
     return;
   }
+  ctx.refusal = undefined;
   if (type === 'new-chat') {
     ctx.recovery = undefined;
     ctx.conversationId = crypto.randomUUID();

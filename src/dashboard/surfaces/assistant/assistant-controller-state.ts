@@ -53,6 +53,7 @@ export interface ControllerContext {
   readonly client: AssistantQueries; readonly history?: AssistantControllerHistory; readonly listeners: Set<() => void>;
   state: AssistantState; binding: Binding; commands: Binding['commands']; screen?: AssistantScreen; subjectRef?: string; origin: AssistantOrigin;
   failed?: Pick<Outstanding, 'messageId' | 'onReceived'>;
+  refusal?: AssistantMessage;
   recovery?: Outstanding; outstanding?: Outstanding; retired: boolean; conversationId: string;
 }
 
@@ -162,6 +163,13 @@ function sameBinding(next: Binding, binding: Binding): boolean {
     && next.preferenceChanged === binding.preferenceChanged && next.onNavigation === binding.onNavigation;
 }
 
+function reboundState(ctx: ControllerContext): AssistantState {
+  const { refusal, state } = ctx;
+  if (!refusal || ctx.binding.deferred) return assistantReducer(state, { type: 'cancel' });
+  ctx.refusal = undefined;
+  return ctx.history?.available?.() === false ? state : { ...state, messages: [...state.messages, refusal] };
+}
+
 export function bindController(ctx: ControllerContext, next: Binding): void {
   if (ctx.retired) return;
   ctx.commands = next.commands;
@@ -173,9 +181,12 @@ export function bindController(ctx: ControllerContext, next: Binding): void {
   const { turn } = ctx.state;
   const waitingForReply = turn.state === 'waiting' && ctx.outstanding !== undefined && ctx.outstanding === ctx.recovery;
   ctx.binding = next;
-  if (!sameSession) ctx.recovery = undefined;
+  if (!sameSession) {
+    ctx.recovery = undefined;
+    ctx.refusal = undefined;
+  }
   if (sameSession && (turn.state === 'failed' || waitingForReply)) return;
   ctx.failed = undefined;
   abortTurn(ctx);
-  publish(ctx, assistantReducer(ctx.state, { type: 'cancel' }));
+  publish(ctx, reboundState(ctx));
 }
