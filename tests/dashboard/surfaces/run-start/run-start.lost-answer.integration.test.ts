@@ -39,7 +39,6 @@ const typed = () => {
   return box;
 };
 const drawn = () => document.querySelector('[role="dialog"]') !== null;
-
 async function enter(eid: string) {
   await fill(typed(), eid);
   await press("Next");
@@ -75,12 +74,14 @@ function heldResult(h: Harness) {
   });
   return { ...result, proof };
 }
-
-function fallbackScreen(h: Harness, client: DashboardClient, source: Awaited<ReturnType<Harness["completeSource"]>> | undefined) {
+function fallbackScreen(h: Harness, backend: DashboardClient, source: Awaited<ReturnType<Harness["completeSource"]>> | undefined) {
+  const answer = Promise.withResolvers<never>();
+  const client: DashboardClient = { ...backend, executeCommand: async input => {
+    await h.client.executeCommand(input);
+    return answer.promise;
+  } };
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  const feedback = vi.fn();
-  const applied = vi.fn();
-  const close = vi.fn();
+  const feedback = vi.fn(), applied = vi.fn(), close = vi.fn();
   const actorId = "local-operator";
   const catalog = buildWorkflowCatalog([h.workflow], servedFixtureSources([h.workflow]));
   const blocked = Promise.withResolvers<void>();
@@ -104,20 +105,15 @@ function fallbackScreen(h: Harness, client: DashboardClient, source: Awaited<Ret
       children: createElement(DashboardAccessContext, { value: "installed" }, createElement(ToastProvider, { children: binding })) }));
     await act(async () => replacement ? startTransition(draw) : draw());
   }
-  return { render, Suspend, feedback, applied, close, dispose: async () => act(async () => root.unmount()) };
+  return { render, client, answer, Suspend, feedback, applied, close, dispose: async () => act(async () => root.unmount()) };
 }
-
 async function loseAcrossFallback(h: Harness, oneClick: boolean) {
   const source = oneClick ? await h.completeSource(true) : undefined;
   const before = h.queueRoots.length;
   const stored = () => h.database.authority.runs.listByWorkflow(h.descriptor.id);
   const original = stored().length;
-  const answer = Promise.withResolvers<never>();
   const { client, seen, proof } = heldResult(h);
-  const screen = fallbackScreen(h, { ...client, executeCommand: async input => {
-    await h.client.executeCommand(input);
-    return answer.promise;
-  } }, source);
+  const screen = fallbackScreen(h, client, source);
   try {
     await screen.render(false);
     await press(oneClick ? "Rerun source" : "Run workflow");
@@ -129,7 +125,7 @@ async function loseAcrossFallback(h: Harness, oneClick: boolean) {
     assert.equal(h.finalCommands.length, 1);
     await screen.render(true);
     assert.match(text(), /Launch hidden/u);
-    await act(async () => answer.reject(new Error("connection lost")));
+    await act(async () => screen.answer.reject(new Error("connection lost")));
     await vi.waitFor(() => assert.ok(seen.reads > 0), WAIT);
     assert.match(text(), /Launch hidden/u);
     await screen.render(false);
@@ -146,7 +142,6 @@ async function loseAcrossFallback(h: Harness, oneClick: boolean) {
     throw error;
   }
 }
-
 async function stillLocked(seen: Readonly<{ reads: number }>, start = START, first = "1 Input") {
   const past = seen.reads + READBACK_WAITS_MS.length + 1;
   await vi.waitFor(() => assert.ok(seen.reads >= past), WAIT);
@@ -187,26 +182,30 @@ describe("a Start whose answer is lost", () => {
   it("reads an unanswered rerun through the committed backend during a suspended client change", async () => {
     const h = await setup();
     const source = await h.completeSource(true);
-    const answer = Promise.withResolvers<never>();
     const { client, seen } = counted(h);
-    const replacement = counted(h);
-    const screen = fallbackScreen(h, { ...client, executeCommand: async input => {
-      await h.client.executeCommand(input);
-      return answer.promise;
-    } }, source);
+    const screen = fallbackScreen(h, client, source);
+    const original = lookup.lookUpStart;
+    let committed = false;
+    const recovery = vi.spyOn(lookup, "lookUpStart").mockImplementation((command, owner) => {
+      committed = owner.binding()?.scope.client === screen.client;
+      return original(command, owner);
+    });
     try {
       await screen.render(false);
       await press("Rerun source");
       await vi.waitFor(() => assert.equal(h.finalCommands.length, 1), WAIT);
-      await screen.render(true, replacement.client);
+      await screen.render(true, h.client);
       assert.ok(screen.Suspend.mock.calls.length > 0);
       assert.doesNotMatch(text(), /Launch hidden/u);
-      await act(async () => answer.reject(new Error("connection lost")));
+      await act(async () => screen.answer.reject(new Error("connection lost")));
       await vi.waitFor(() => assert.equal(screen.applied.mock.calls.length, 1), WAIT);
       assert.ok(seen.reads > 0);
-      assert.equal(replacement.seen.reads, 0);
+      assert.equal(committed, true);
       assert.equal(h.finalCommands.length, 1);
-    } finally { await screen.dispose(); }
+    } finally {
+      recovery.mockRestore();
+      await screen.dispose();
+    }
   });
 
   it.each(["Start", "one-click Rerun"])("keeps %s locked across a committed fallback until the lost answer is recorded", async mode => {

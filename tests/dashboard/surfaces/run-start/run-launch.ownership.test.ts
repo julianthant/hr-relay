@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement, useState } from "react";
+import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { ViewNavigationProvider } from "../../../../src/dashboard/app/navigation/view-navigation.js";
-import type { AppRouteState } from "../../../../src/dashboard/app/navigation/url-state.js";
+import { useDashboardRouting } from "../../../../src/dashboard/app/dashboard-session-model.js";
 import { useWorkspaceLaunch } from "../../../../src/dashboard/app/workspace-navigation-model.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
@@ -20,15 +20,17 @@ import { FixtureCommandBinding } from "../../../support/helpers/dashboard/comman
 import { servedFixtureSources } from "../../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { h, settleAll } from "./run-start.dialog-plan.js";
 
-const workflow = { ...workStudy, workbookCheck: { id: "check", keyFieldId: "eid" },
+const workflow = { ...workStudy, requiredWorkbookFields: ["eid"], workbookCheck: { id: "check", keyFieldId: "eid" },
   workbookReference: { id: "roster", keyFieldId: "eid", mode: "keys" as const, writableFields: [] } };
 const catalog = buildWorkflowCatalog([workflow], servedFixtureSources([workflow]));
 const source = { runId: snapshot.source.runId, expectedVersion: snapshot.source.version, label: "Earlier run" };
-const restored = RerunValuesSnapshotSchema.parse({ ...snapshot, source: { ...snapshot.source, workflow: workflow.workflowId },
+const restored = RerunValuesSnapshotSchema.parse({ ...snapshot, source: { ...snapshot.source, workflow: workflow.workflowId, outcome: "done" },
+  steps: snapshot.steps.filter(step => step.state === "completed"),
   sourceInput: { state: "partial", value: { emplId: "10000001", effectiveDate: "2026-08-03" }, identityCopied: true },
   spreadsheets: [{ typeId: "roster", libraryId: "people", sheetId: "a" }, { typeId: "check", libraryId: "extra", sheetId: "b" }] });
-const nativeHistory = { accept: vi.fn(), restore: vi.fn(), replay: vi.fn(), showWorkflow: vi.fn() };
-type Routing = Pick<Parameters<typeof useWorkspaceLaunch>[0], "route" | "setRoute">;
+const originalUrl = window.location.href;
+const originalState: unknown = window.history.state;
+type Routing = ReturnType<typeof useDashboardRouting>;
 let controller: ReturnType<typeof useWorkspaceLaunch>["controller"];
 let routing: Routing;
 const root = () => createRoot(document.body.appendChild(document.createElement("div")));
@@ -37,14 +39,13 @@ let mounted: ReturnType<typeof root>;
 function Host(props: Routing) {
   const binding = useDashboardCommandBinding();
   assert.ok(binding);
-  controller = useWorkspaceLaunch({ ...props, nativeHistory, onPopstateRef: { current: undefined } }, binding.authority.epoch, workflow.workflowId, vi.fn()).controller;
+  controller = useWorkspaceLaunch(props, binding.authority.epoch, workflow.workflowId, vi.fn()).controller;
   return createElement(RunLaunchHost, { controller, catalog, actorId: binding.scope.actorId, panelWorkflowId: workflow.workflowId });
 }
 
 function Workspace() {
-  const [route, setRoute] = useState<AppRouteState>({ start: false });
-  routing = { route, setRoute };
-  return createElement(ViewNavigationProvider, { route, setRoute, children: createElement(Host, routing) });
+  routing = useDashboardRouting({ profile: undefined });
+  return createElement(ViewNavigationProvider, { route: routing.route, setRoute: routing.setRoute, children: createElement(Host, routing) });
 }
 
 function launchFixture() {
@@ -72,6 +73,7 @@ function launchFixture() {
 
 afterEach(async () => {
   await act(async () => mounted.unmount());
+  window.history.replaceState(originalState, "", originalUrl);
   vi.restoreAllMocks();
   await h.cleanup();
 });
@@ -99,7 +101,7 @@ it.each([false, true])("retires a routed one-click launch and accepts the identi
   assert.equal(view.read.mock.calls.length, 1);
   assert.ok(!document.querySelector(".launch-dialog"));
   assert.equal(view.preview.mock.calls.some(([input]) => input.snapshot !== null), false);
-  await view.launch();
+  await view.launch(undefined, true);
   assert.equal(view.read.mock.calls.length, 2);
   assert.deepEqual(view.preview.mock.calls.at(-1)?.[0].snapshot, restored);
   assert.ok(document.querySelector(".launch-dialog"));
@@ -139,11 +141,12 @@ it("clears restored identity, date facts and workbook picks before the first exp
   for (const [{ draft, typedValues, snapshot: current }] of view.preview.mock.calls) {
     assert.equal(current, null);
     assert.equal(draft.text, "");
-    assert.notEqual(typedValues.effectiveDate, "08/03/2026");
+    assert.equal(typedValues.effectiveDate, "");
     assert.deepEqual(draft.referenceSelections, {});
     assert.deepEqual(draft.referenceDrafts, {});
     assert.deepEqual(draft.checkPicks, {});
   }
+  assert.ok(view.preview.mock.results.every(result => result.type === "return" && result.value.submissions.length === 0));
   assert.equal(view.read.mock.calls.length, 1);
   assert.equal(view.unexpected.mock.calls.length, 0);
 });
