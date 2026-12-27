@@ -1,17 +1,30 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act } from "react";
+import { act, createElement, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { StartPlanRequestSchema, type StartPlanRequest } from "../../../../src/models/dashboard/start-plan.js";
+import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
+import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
+import { SettingsPage } from "../../../../src/dashboard/surfaces/settings/settings.js";
+import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
+import { RUN_DIALOG_READY } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
+import { FixtureCommandBinding } from "../../../support/helpers/dashboard/command-binding.js";
+import { servedFixtureSources } from "../../../support/helpers/dashboard/mock-world/workflow-composition.js";
+import { dialogControls } from "../../../support/helpers/dashboard/run-start-dialog-controls.js";
 import { afterEach, it, vi } from "vitest";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { projectStartSteps } from "../../../../src/backend/runs/start/step-selection.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
-import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
+import { RunStartDialog, type RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
 import { createRunJourneyWorld } from "../../../support/helpers/dashboard/run-journey-world.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 
 const world = createRunJourneyWorld();
 const h = createRunStartDialogHarness();
+let mounted: Root | undefined;
 afterEach(async () => {
+  await act(async () => mounted?.unmount());
+  mounted = undefined;
   vi.useRealTimers();
   await h.cleanup();
   vi.restoreAllMocks();
@@ -31,7 +44,9 @@ function roster(name: string, fields: readonly string[]) {
   }] };
 }
 
-function traffic(origin: string, ids: string[]) {
+function traffic(origin: string, ids: string[], settings: boolean) {
+  const plans: StartPlanRequest[] = [];
+  const plan = Promise.withResolvers<Response>();
   const reads: { id: string; signal: AbortSignal; served: Promise<Response>; reply: PromiseWithResolvers<Response> }[] = [];
   const writes: string[] = [];
   const client = createDashboardClient({ baseUrl: origin, surface: () => "run-start", fetchImpl: async (url, init) => {
@@ -40,6 +55,13 @@ function traffic(origin: string, ids: string[]) {
     const { pathname, search } = new URL(url);
     const method = init?.method ?? "GET";
     if (method !== "GET") writes.push(method + " " + pathname);
+    if (settings && method === "GET" && pathname === "/api/v1/preflight") return Response.json(RUN_DIALOG_READY);
+    if (settings && method !== "GET") {
+      assert.equal(method + " " + pathname, "POST /api/v1/start-plans");
+      assert.equal(typeof init?.body, "string");
+      plans.push(StartPlanRequestSchema.parse(JSON.parse(String(init?.body))));
+      return plan.promise;
+    }
     const id = ids.find(key => pathname + search === "/api/v1/workbooks/" + encodeURIComponent(key));
     if (!id || method !== "GET") return fetch(url, { ...init, headers });
     assert.ok(init?.signal);
@@ -47,10 +69,31 @@ function traffic(origin: string, ids: string[]) {
     reads.push({ id, signal: init.signal, served: fetch(url, { ...init, headers, signal: null }), reply });
     return reply.promise;
   } });
-  return { client, reads, writes };
+  return { client, reads, writes, plans, plan };
 }
 
-async function launch() {
+async function withSettings(client: ReturnType<typeof createDashboardClient>, workflow: RunStartWorkflow) {
+  const catalog = buildWorkflowCatalog([workflow], servedFixtureSources([workflow]));
+  function Workspace() {
+    const [hidden, setHidden] = useState(false);
+    return createElement("main", null,
+      createElement("button", { onClick: () => setHidden(true) }, "Settings"),
+      createElement(RunStartDialog, { open: true, hidden, catalog, panelWorkflowId: workflow.workflowId,
+        actorId: h.ACTOR_ID, onOpenChange: next => h.closed.push(next) }),
+      hidden && createElement(SettingsPage, {
+        navigation: { section: "keyboard", backToRun: true, onClose: () => setHidden(false), onSection: () => undefined },
+        profile: { actorId: h.ACTOR_ID, profileName: "Synthetic Operator", descriptorFingerprint: h.HASH },
+      }));
+  }
+  h.closed.length = 0;
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  mounted = root;
+  await act(async () => root.render(createElement(ToastProvider, null, createElement(DashboardClientProvider, { client,
+    children: createElement(FixtureCommandBinding, { actorId: h.ACTOR_ID, children: createElement(Workspace) }) }))));
+  return dialogControls(async () => { throw new Error("Use Settings to cover the dialog"); });
+}
+
+async function launch(settings = false) {
   const descriptor = DESCRIPTORS.find(flow => flow.id === "onboarding");
   assert.ok(descriptor?.surfaces.inputRun);
   const workflow: RunStartWorkflow = {
@@ -64,24 +107,26 @@ async function launch() {
   const second = await relay.client.workbookCreate(roster("second", workflow.requiredWorkbookFields));
   const a = first.libraryId;
   const b = second.libraryId;
-  const { client, reads, writes } = traffic(relay.origin, [a, b]);
+  const { client, reads, writes, plans, plan } = traffic(relay.origin, [a, b], settings);
   await client.readProfileSession();
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const show = (state: DocumentVisibilityState) => {
     visibility.mockReturnValue(state);
     document.dispatchEvent(new Event("visibilitychange"));
   };
-  const dialog = await h.openDialog(client, { workflows: [workflow], panelWorkflowId: workflow.workflowId });
+  const dialog = settings ? await withSettings(client, workflow) : await h.openDialog(client, { workflows: [workflow], panelWorkflowId: workflow.workflowId });
   await relay.waitFor(() => h.buttons().find(button => button.textContent?.trim() === "Add spreadsheet" && !button.disabled), "ready spreadsheet picker");
-  async function unchanged() {
-    assert.deepEqual(writes, []);
+  async function unchanged(expected: string[] = []) {
+    assert.deepEqual(writes, expected);
     assert.deepEqual(relay.stored.runs(), []);
     assert.deepEqual(relay.stored.startOutcomes(), []);
     assert.deepEqual(relay.stored.parkedWrites(), []);
+    assert.deepEqual(relay.stored.writes(), []);
+    assert.deepEqual(relay.stored.writeAttempts(), []);
     assert.deepEqual(await relay.client.workbookOpen(a), first);
     assert.deepEqual(await relay.client.workbookOpen(b), second);
   }
-  return { a, b, reads, dialog, show, unchanged };
+  return { a, b, reads, dialog, show, unchanged, plans, plan };
 }
 
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -157,5 +202,119 @@ it.each(["close", "unmount"])("parks a busy Run Start retry and retires backoff 
   await advance(10_000);
   assert.equal(reads.length, 2);
   vi.useRealTimers();
+  await unchanged();
+});
+
+type Dialog = Awaited<ReturnType<typeof launch>>["dialog"];
+
+async function openSettings(dialog: Dialog) {
+  await dialog.press("Settings");
+  assert.ok(!document.querySelector(".launch-dialog"));
+  assert.match(dialog.text(), /Keyboard/u);
+  assert.equal(dialog.disabled("Close settings"), false);
+}
+
+async function resumeRead() {
+  const session = await launch(true);
+  const { dialog, reads, a } = session;
+  await h.chooseReference("first");
+  await openSettings(dialog);
+  assert.equal(reads[0].signal.aborted, true);
+  await dialog.press("Close settings");
+  assert.deepEqual(reads.map(read => read.id), [a, a]);
+  await act(async () => reads[0].reply.resolve(await reads[0].served));
+  assert.equal(dialog.disabled("Next"), true);
+  return session;
+}
+
+async function resumedRows() {
+  const session = await resumeRead();
+  const { reads, dialog } = session;
+  await act(async () => reads[1].reply.resolve(await reads[1].served));
+  assert.equal(dialog.disabled("Next"), false);
+  return session;
+}
+
+it("keeps ready rows, Next and unsaved choices through Settings on Input and customized Steps", async () => {
+  const { a, reads, dialog, unchanged } = await resumedRows();
+  const mode = document.querySelector<HTMLInputElement>('input[type="radio"][value="rehire"]');
+  assert.ok(mode);
+  await act(async () => mode.click());
+  await openSettings(dialog);
+  await dialog.press("Close settings");
+  assert.equal(dialog.disabled("Next"), false);
+  assert.ok(document.querySelector('input[value="rehire"]:checked'));
+  await dialog.press("Next");
+  await dialog.choosePriority("bulk");
+  await dialog.press("Customize steps");
+  await dialog.press("Next");
+  assert.equal(dialog.stage(), "Steps");
+  await openSettings(dialog);
+  await dialog.press("Close settings");
+  assert.equal(dialog.stage(), "Steps");
+  assert.equal(dialog.disabled("Start live run"), false);
+  await dialog.press("2 Start");
+  const priority = [...document.querySelectorAll<HTMLInputElement>('input[role="switch"], input[role="checkbox"]')]
+    .find(input => input.closest("label")?.querySelector(".ds-switch-copy > span")?.textContent === "Priority");
+  assert.equal(priority?.checked, false);
+  assert.equal(dialog.disabled("Next"), false);
+  await dialog.press("1 Input");
+  assert.ok(document.querySelector('input[value="rehire"]:checked'));
+  assert.match(dialog.text(), /first@example\.test/u);
+  assert.deepEqual(reads.map(read => read.id), [a, a]);
+  await unchanged();
+});
+
+it("keeps the held Start plan and its visible row refusal across consecutive Settings visits", async () => {
+  const { a, reads, dialog, plans, plan, unchanged } = await resumedRows();
+  await dialog.press("Next");
+  await dialog.choosePriority("bulk");
+  await dialog.press("Start live run");
+  assert.equal(plans.length, 1);
+  assert.equal(plans[0].priority, "bulk");
+  assert.deepEqual(plans[0].submissions, [{ email: "first@example.test", mode: "new-hire" }]);
+  assert.equal(plans[0].workbookReferences?.[0].libraryId, a);
+  await openSettings(dialog);
+  await act(async () => plan.resolve(Response.json({
+    ...h.planResponse("5a000000-0000-4000-8000-000000000001"), workflowId: "onboarding", priority: "bulk",
+    planned: [], refused: [{ entry: 1, code: "active-run-exists", message: "Duplicate email refused" }],
+  })));
+  const refusal = /People · Row 2: first@example\.test already has a run in progress/u;
+  await dialog.press("Close settings");
+  assert.equal(dialog.stage(), "Start");
+  assert.match(dialog.text(), refusal);
+  await openSettings(dialog);
+  await dialog.press("Close settings");
+  assert.match(dialog.text(), refusal);
+  assert.equal(dialog.disabled("Start live run"), true);
+  assert.deepEqual(reads.map(read => read.id), [a, a]);
+  assert.equal(plans.length, 1);
+  assert.deepEqual(h.closed, []);
+  await unchanged(["POST /api/v1/start-plans"]);
+});
+
+it("preserves a settled row failure through Settings and replaces it only for the new source", async () => {
+  const { a, b, reads, dialog, unchanged } = await resumeRead();
+  await reads[1].served;
+  await act(async () => reads[1].reply.resolve(Response.json({})));
+  const failed = /Could not read first\. The data sent was not in the expected form/u;
+  assert.match(dialog.text(), failed);
+  await openSettings(dialog);
+  await dialog.press("Close settings");
+  assert.match(dialog.text(), failed);
+  assert.equal(dialog.disabled("Retry"), false);
+  assert.equal(dialog.disabled("Next"), true);
+  await h.chooseReference("second");
+  assert.doesNotMatch(dialog.text(), failed);
+  await openSettings(dialog);
+  assert.equal(reads[2].signal.aborted, true);
+  await act(async () => reads[2].reply.resolve(await reads[2].served));
+  await dialog.press("Close settings");
+  assert.equal(dialog.disabled("Next"), true);
+  assert.doesNotMatch(dialog.text(), /second@example\.test/u);
+  await act(async () => reads[3].reply.resolve(await reads[3].served));
+  assert.match(dialog.text(), /second@example\.test/u);
+  assert.equal(dialog.disabled("Next"), false);
+  assert.deepEqual(reads.map(read => read.id), [a, a, b, b]);
   await unchanged();
 });
