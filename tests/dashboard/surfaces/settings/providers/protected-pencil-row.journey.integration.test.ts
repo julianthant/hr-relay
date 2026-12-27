@@ -93,6 +93,37 @@ async function press(label: string) {
   await act(async () => button.click());
 }
 
+function assertPencilsLocked() {
+  assert.ok(pencil("username")?.disabled && pencil("password")?.disabled);
+}
+
+async function saveUsername() {
+  await press("Edit UCSD username");
+  const field = input();
+  assert.ok(field);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, username);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("Save");
+}
+
+async function assertReplacementProfile(screen: ReturnType<typeof accountMount>, next: Awaited<ReturnType<typeof owner>>) {
+  await screen.render(next, "installed");
+  assert.ok(!visible());
+  await ready();
+  assert.ok(!visible());
+  await press("Edit UCSD username");
+  const replacement = input();
+  assert.ok(replacement && replacement.value === (next.before.entries.ucpathUserId?.value ?? "") && replacement.value !== username);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await press("Cancel");
+  await act(async () => { await vi.advanceTimersByTimeAsync(2400); });
+  vi.useRealTimers();
+  const unchanged = (await next.client.editableSettings()).protectedSettings;
+  assert.ok(unchanged.state === "available" && unchanged.readback.revision === next.before.readback.revision);
+}
+
 it("settles one served Account Save across restored access and isolates the replacement profile", async () => {
   const first = await owner();
   const next = await owner();
@@ -105,15 +136,9 @@ it("settles one served Account Save across restored access and isolates the repl
     await screen.render(first, "installed", false);
     await screen.render(first, "installed");
     assert.equal(held.reads(), 2);
-    await press("Edit UCSD username");
-    const field = input();
-    assert.ok(field);
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, username);
-      field.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await press("Save");
-    assert.ok(visible() && pencil("username")?.disabled && pencil("password")?.disabled);
+    await saveUsername();
+    assert.ok(visible());
+    assertPencilsLocked();
     assert.equal(held.attempts(), 0);
     await act(async () => held.refresh.resolve());
     await vi.waitFor(() => assert.ok(held.receipt()), { timeout: 30_000 });
@@ -124,7 +149,8 @@ it("settles one served Account Save across restored access and isolates the repl
     await screen.render(first, "unavailable");
     assert.ok(!visible() && !input());
     await screen.render(first, "installed");
-    assert.ok(!visible() && pencil("username")?.disabled && pencil("password")?.disabled);
+    assert.ok(!visible());
+    assertPencilsLocked();
     await act(async () => held.reply.resolve());
     await ready();
     assert.ok(visible());
@@ -133,19 +159,7 @@ it("settles one served Account Save across restored access and isolates the repl
     assert.ok(saved.protectedSettings.state === "available" && saved.protectedSettings.entries.ucpathUserId?.value === username);
     assert.equal(saved.protectedSettings.readback.revision, first.before.readback.revision + 1);
     assert.ok(saved.protectedSettings.entries.ucpathPassword?.valueId === first.before.entries.ucpathPassword?.valueId);
-    await screen.render(next, "installed");
-    assert.ok(!visible());
-    await ready();
-    assert.ok(!visible());
-    await press("Edit UCSD username");
-    const replacement = input();
-    assert.ok(replacement && replacement.value === (next.before.entries.ucpathUserId?.value ?? "") && replacement.value !== username);
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    await press("Cancel");
-    await act(async () => { await vi.advanceTimersByTimeAsync(2400); });
-    vi.useRealTimers();
-    const unchanged = (await next.client.editableSettings()).protectedSettings;
-    assert.ok(unchanged.state === "available" && unchanged.readback.revision === next.before.readback.revision);
+    await assertReplacementProfile(screen, next);
     assert.equal(held.attempts(), 1);
   } finally {
     vi.useRealTimers();

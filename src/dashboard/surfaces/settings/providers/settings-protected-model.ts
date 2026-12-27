@@ -157,15 +157,16 @@ export function useProtectedSettings(input: ProtectedInput, { pending: discardPe
   const [explicitSave, setExplicitSave, pencilUnavailable] = usePencilSave(input, scope, draft, clearDraft);
   const live = useProtectedVisit(scope, failedNames, clearDraft);
   const [publish, settleUnknown, release] = createProtectedSaver(binding, input, [live, pending], [setSave, clearDraft, markFailed]);
+  const prepareNamedSave = (name: ProtectedSettingsName): void => {
+    defer(input.readReady ? undefined : name);
+    if (!input.readReady) mark(name);
+  };
   const dispatch = (name?: ProtectedSettingsName): void => {
     if (name !== undefined && pencilUnavailable) return;
     const selected = selectedDraft(draft, name);
     if (discardRef?.current || !validDraft(selected, errors) || busy.current || pending.current !== undefined || available?.state !== "available") return;
-    if (name !== undefined) defer(input.readReady ? undefined : name);
-    if (!input.readReady) {
-      if (name !== undefined) mark(name);
-      return;
-    }
+    if (name !== undefined) prepareNamedSave(name);
+    if (!input.readReady) return;
     if (binding === undefined) { setSave(commandSaveState(undefined)); return; }
     try {
       const command = protectedCommand(binding, available, selected);
