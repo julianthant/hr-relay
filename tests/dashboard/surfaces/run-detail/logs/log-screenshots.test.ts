@@ -153,6 +153,26 @@ describe("classified log screenshot viewer", () => {
     await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(LogScreenshots, { screenshots: [{ ...captures[0], src: "/artifacts/v1/capture" }] }) })));
     assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Could not load screenshot/);
   });
+  it("restores preview controls when a new client loads the same refused screenshot", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    const screenshots = [{ ...captures[0], src: "/artifacts/v1/capture" }];
+    const render = (client: DashboardClient) => act(async () => root?.render(createElement(DashboardClientProvider, {
+      client, children: createElement(LogScreenshots, { screenshots }),
+    })));
+    await render({ fetchAuthenticatedResource: vi.fn().mockRejectedValue(new Error("refused")) } as unknown as DashboardClient);
+    assert.ok(document.querySelector('[role="alert"]'));
+    assert.ok(button("Retry"));
+    assert.equal(document.querySelector(".log-capture-expand, .log-form-hint"), null);
+    const fetchAuthenticatedResource = vi.fn().mockResolvedValue({ url: "blob:recovered", release: vi.fn() });
+    await render({ fetchAuthenticatedResource } as unknown as DashboardClient);
+    assert.equal(fetchAuthenticatedResource.mock.calls.length, 1);
+    assert.equal(document.querySelector("img")?.getAttribute("src"), "blob:recovered");
+    assert.equal(document.querySelector('[role="alert"], figcaption button'), null);
+    assert.ok(document.querySelector(".log-capture-expand"));
+    assert.ok(document.querySelector(".log-form-hint"));
+  });
   it("refetches when Retry follows a refused authenticated fetch", async () => {
     const fetchAuthenticatedResource = vi.fn().mockRejectedValueOnce(new Error("refused")).mockResolvedValueOnce({ url: "blob:retried", release: vi.fn() });
     const client = { fetchAuthenticatedResource } as unknown as DashboardClient;
