@@ -1,11 +1,11 @@
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { z } from "zod";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import type { ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { noSymlinkAncestry, readPrivateFile, withPrivateFileLock } from "../configuration/credential-safe-file.js";
-import { fsyncPath, writePrivateStage } from "../private-path.js";
+import { PrivateFileLockUnavailableError, readPrivateFile, withPrivateFileLock } from "../configuration/credential-safe-file.js";
+import { fsyncPath } from "../private-path.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
 import { readMetaRow } from "../sqlite/authority-connection.js";
 import { authoritySourceDatabaseIdentity } from "../sqlite/database-identity.js";
@@ -14,7 +14,8 @@ import { prepareFenceCommit, witnessDigest } from "../sqlite/restore-fence-diges
 import type { RuntimeAdmission } from "./admission.js";
 import { hasAutomaticRestoreCustody } from "./profile-restore-custody.js";
 import { lstatMaybe } from "./process-root.js";
-import { mac, matchesCapture, matchesGeneration, publish, replaceWitnessFile, witnessVolumes, type Role } from "./store-witness-publication.js";
+import { checkEnrollment, witnessFiles } from "./store-witness-files.js";
+import { mac, matchesCapture, matchesGeneration, publish, witnessVolumes, type Role } from "./store-witness-publication.js";
 import { digest, Pin, StoreWitnessSchema, type Head, type StoreWitness, type UpgradeSource } from "./store-witness-schema.js";
 export { LostStoreSchema } from "./store-witness-schema.js";
 type Store = Readonly<{ control: string; stateRoot: string; binding: ProfileDatabaseBinding; assertRestoreHeld?(): void }>;
@@ -33,26 +34,8 @@ export function storeOwner(machine: RuntimeAdmission, profileId: string): Store 
   return { control: join(context.workspace, ".tracker", "control"), stateRoot: context.locator.stateRoot,
     binding: { installationId: context.locator.installationId, profileId: z.uuid().parse(profileId) }, ...(captured ? { assertRestoreHeld: () => machine.assertLive() } : {}) };
 }
-function readStoreKey(store: Store, machine: string) {
-  let keyName = "authority-seal-key";
-  if (store.assertRestoreHeld) {
-    store.assertRestoreHeld();
-    const file = readPrivateFile(join(machine, "profile-registry-version.json"), { label: "lock", maxBytes: 1_048_576 });
-    if (!file) throw new StoreWitnessRefused("restore-control");
-    const marker = z.strictObject({ schemaVersion: z.union([z.literal(10), z.literal(11)]) }).parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
-    if (marker.schemaVersion === 10) keyName = "profile-pepper";
-  }
-  const key = readPrivateFile(join(machine, keyName), { label: "lock", maxBytes: 32 });
-  if (key?.bytes.length !== 32) throw new StoreWitnessRefused("key");
-  return key.bytes;
-}
-function files(store: Store, capturedKey?: Buffer) {
-  const { control, stateRoot, binding } = store;
-  const machine = join(stateRoot, "machine"), name = `stopped-store-${binding.profileId}`;
-  if (!noSymlinkAncestry(control, new Map()) || !noSymlinkAncestry(machine, new Map())) throw new StoreWitnessRefused("root");
-  return { enrolled: join(control, name + ".enrolled"), pin: join(control, name + ".pin"), witness: join(machine, name + ".json"),
-    lock: name + ".lock", key: capturedKey ?? readStoreKey(store, machine) };
-}
+const files = witnessFiles.bind(null, StoreWitnessRefused);
+const assertEnrollment = checkEnrollment.bind(null, StoreWitnessRefused);
 type Files = ReturnType<typeof files>;
 function read<T>(paths: Files, role: Role, schema: z.ZodType<T>): T | undefined {
   try {
@@ -134,27 +117,42 @@ function imageOf(store: Store, database: Source, epoch: string, { version = 2, f
 function assertUnenrolled(paths: Files) {
   if (readPrivateFile(paths.enrolled, { label: "lock", maxBytes: 64 }) || read(paths, "witness", StoreWitnessSchema)) throw new StoreWitnessRefused("pin-missing");
 }
-export function assertReadableStore(store: Store, source?: { database: Source; fences: string }) {
-  const paths = files(store);
-  if (!read(paths, "pin", Pin)) return assertUnenrolled(paths);
-  const prior = current(store, paths);
-  if (source && !matches(prior, imageOf(store, source.database, prior.epoch, { version: prior.version, fences: prior.version === 1 ? source.fences : undefined }))) throw new StoreWitnessRefused("generation");
+function readablePin(store: Store, paths: Files, source?: { database: Source; fences?: string }) {
+  const pin = read(paths, "pin", Pin);
+  if (!pin) {
+    assertUnenrolled(paths);
+    return null;
+  }
+  const prior = current(store, paths, false, pin);
+  if (source) {
+    const fences = prior.version === 1 ? source.fences : undefined;
+    if (!matches(prior, imageOf(store, source.database, prior.epoch, { version: prior.version, fences }))) throw new StoreWitnessRefused("generation");
+  }
+  return pin;
 }
-function assertEnrollment(paths: Files, image: StoreWitness, mode: "require" | "create" | "allow-missing" | "upgrade" = "require") {
-  const identity = Buffer.from(image.version === 1 ? image.profileId : "2:" + image.profileId);
+export function assertReadableStore(store: Store, source?: { database: Source; fences: string }) {
+  readablePin(store, files(store), source);
+}
+export function withProjectionWitness(admission: RuntimeAdmission, database: Source, repair: (recheck: () => void) => void) {
+  const store = storeOwner(admission, admission.profileBinding.profileId), paths = files(store);
   try {
-    const marker = readPrivateFile(paths.enrolled, { label: "lock", maxBytes: 64 });
-    if (marker?.bytes.equals(identity)) return;
-    if (mode === "upgrade" && marker?.bytes.equals(Buffer.from(image.profileId))) {
-      return replaceWitnessFile(paths.enrolled, identity);
-    }
-    if (marker || mode === "require" || mode === "upgrade") throw new StoreWitnessRefused("enrollment");
-    if (mode === "allow-missing") return;
-    writePrivateStage(paths.enrolled, identity);
-    fsyncPath(dirname(paths.enrolled));
+    withPrivateFileLock(store.control, paths.lock, held => {
+      const pin = readablePin(store, paths, { database });
+      if (!pin) {
+        const meta = readMetaRow(database);
+        if (meta.schema_version >= CURRENT_AUTHORITY_SCHEMA_VERSION) throw new StoreWitnessRefused("pin-missing");
+        if (meta.installation_id !== store.binding.installationId || meta.profile_id !== store.binding.profileId) throw new StoreWitnessRefused("binding");
+      }
+      if (pin?.upgrade) throw new StoreWitnessRefused("transition");
+      held.assertHeld();
+      repair(() => {
+        if (!same(pin, readablePin(store, files(store)))) throw new StoreWitnessRefused("replay");
+        held.assertHeld();
+      });
+    }, "witness");
   } catch (error) {
-    if (hasUnprovedSourceClosure(error) || error instanceof StoreWitnessRefused) throw error;
-    throw new StoreWitnessRefused("enrollment", error);
+    if (error instanceof PrivateFileLockUnavailableError) throw new StoreWitnessRefused("unproved", error);
+    throw error;
   }
 }
 function settle(paths: Files, image: StoreWitness, prior?: StoreWitness | null, sync?: "full" | "barrier") {

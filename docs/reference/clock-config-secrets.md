@@ -1096,9 +1096,15 @@ flushes the WAL after commit and the machine directory after witness publication
 is on a separate volume from control. Intermediate writes use barriers. A failed barrier requires
 a full flush. If macOS cannot confirm a required full flush, the write reports failure.
 
-An exactly missing `run_search` projection is recreated from the current DDL and
-rebuilt in one stopped transaction that must leave every other row and the authority generation
-unchanged; a failed rebuild is `STORAGE_PROFILE_PROJECTION_REPAIR_FAILED`. A record that fails its strict
+When only `run_search` is missing, startup checks the protected rows inside the stopped
+repair transaction before changing the database. It uses the enrolled witness version and
+holds the person's witness lock through the publication recheck and commit. Only an older
+schema with no enrollment evidence can proceed without a witness. Missing, conflicting or
+pending evidence on an enrolled store holds the person without restore or witness conversion.
+
+Startup rebuilds the projection from the schema's definitions and preserves every other row
+and the authority generation. A failed rebuild is `STORAGE_PROFILE_PROJECTION_REPAIR_FAILED`.
+A record that fails its strict
 parse, or a layout, invariant or foreign-key mismatch over intact SQLite, is version skew
 (`STORAGE_PROFILE_FORMAT_UNSUPPORTED`, or `STORAGE_PROFILE_NEWER_VERSION` for a newer schema) and
 never restores. A refused inspection, repair, upgrade or crash recovery holds only that person:
