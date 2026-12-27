@@ -75,7 +75,7 @@ it("keeps unread priority counts local to each mounted workspace and its replace
     assert.ok(host.querySelector('[data-assistant-launcher] [data-state="needs-you"]'));
     await act(async () => render("replacement", 0));
     assert.deepEqual(labels(), ["Assistant", "Assistant, 1 needs you"]);
-    assert.equal(host.querySelector("[data-assistant-launcher]")?.querySelector("[data-state]"), null);
+    assert.equal(host.querySelector("[data-assistant-launcher]")?.querySelector("[data-state]") === null, true);
   } finally { await act(async () => root.unmount()); }
 });
 
@@ -118,7 +118,7 @@ it("combines inbox and served attention only for the current history session, ev
     assert.equal(label(), "Assistant, 2 needs you");
     await render(second, 0);
     assert.equal(label(), "Assistant");
-    assert.equal(host.querySelector("[data-assistant-launcher] [data-state]"), null);
+    assert.equal(host.querySelector("[data-assistant-launcher] [data-state]") === null, true);
   } finally { await act(async () => root.unmount()); }
 });
 
