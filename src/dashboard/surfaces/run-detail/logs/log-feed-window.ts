@@ -4,6 +4,12 @@ export type Near = readonly [from: number, to: number, ...kept: number[]];
 export const EVERY_BLOCK: Near = [0, Infinity];
 export const NO_BLOCK: Near = [0, 0];
 const NEAR_VIEW = 600;
+const AT_END_SLACK = 48;
+
+export function atLogEnd(root: HTMLElement, wasAtEnd: boolean): boolean {
+  if (root.scrollHeight - root.scrollTop - root.clientHeight > AT_END_SLACK) return false;
+  return wasAtEnd || !root.querySelector("[data-decision-state] :focus-visible");
+}
 
 export const blockCells = (root: Element): HTMLElement[] => [...root.querySelectorAll<HTMLElement>("[data-log-block]")];
 

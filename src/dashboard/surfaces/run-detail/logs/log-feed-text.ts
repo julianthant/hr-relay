@@ -4,6 +4,7 @@ import type { LogEntry, LogScreenshot, LogStep } from "./log-feed-model.js";
 import { captureKindLabel, FULL_FORM_HINT, submitPresentation } from "./log-screenshots-model.js";
 
 export const BLOCK_ENTRIES = 20;
+export const blockCount = (step: LogStep): number => Math.max(1, Math.ceil(step.entries.length / BLOCK_ENTRIES));
 const LINE_HEIGHT = 41;
 const LINE_GAP = 12;
 const CAPTURE_ROW_HEIGHT = 232;
@@ -18,8 +19,8 @@ const screenshotsOf = (entry: LogEntry) => entry.kind === "decision" ? entry.dec
 const opensScreenshot = (entry: LogEntry): boolean => Boolean(screenshotsOf(entry)?.length) && (entry.kind !== "decision" || onlyScreenshots(entry.decision));
 
 export function screenshotBlocks(steps: readonly LogStep[]): readonly number[] {
-  const opens = steps.flatMap(({ entries }) => Array.from({ length: Math.ceil(entries.length / BLOCK_ENTRIES) }, (_, block) =>
-    entries.slice(block * BLOCK_ENTRIES, (block + 1) * BLOCK_ENTRIES).some(opensScreenshot)));
+  const opens = steps.flatMap(step => Array.from({ length: blockCount(step) }, (_, block) =>
+    step.entries.slice(block * BLOCK_ENTRIES, (block + 1) * BLOCK_ENTRIES).some(opensScreenshot)));
   return opens.flatMap((holds, block) => holds ? [block] : []);
 }
 

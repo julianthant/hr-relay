@@ -1,13 +1,13 @@
 import { useCallback, useMemo, useState, type ContextType } from "react";
 import type { ServedDraftsContext } from "./log-decision-model.js";
 import { keepUnchanged, openingStep, visualLogSteps, type KeptLog, type LogStep } from "./log-feed-model.js";
-import { BLOCK_ENTRIES, screenshotBlocks } from "./log-feed-text.js";
+import { blockCount, screenshotBlocks } from "./log-feed-text.js";
 
 const LOG_WINDOW_FROM = 200;
 
 function blockStarts(steps: readonly LogStep[]): readonly number[] {
   const starts = [0];
-  for (const step of steps) starts.push(starts[starts.length - 1] + Math.ceil(step.entries.length / BLOCK_ENTRIES));
+  for (const step of steps) starts.push(starts[starts.length - 1] + blockCount(step));
   return starts;
 }
 
@@ -24,7 +24,7 @@ export function useFeedSteps(steps: readonly LogStep[]) {
 }
 
 export function useFeedBrowsing() {
-  const [browsing, setBrowsing] = useState(false);
+  const [browsing, setBrowsing] = useState<boolean | string>(false);
   const watchReverseTab = useCallback((end: HTMLDivElement | null) => {
     if (!end) return undefined;
     const enter = (event: KeyboardEvent) => {
@@ -37,7 +37,8 @@ export function useFeedBrowsing() {
   return [browsing, setBrowsing, watchReverseTab] as const;
 }
 
-export function feedReach(many: boolean, long: boolean, needle: string, browsing: boolean) {
-  if (many && !needle && !browsing) return "listed";
-  return long ? "near" : "every";
+export function feedReach({ many, long, stops }: ReturnType<typeof useFeedSteps>, needle: string, browsing: boolean | string) {
+  const entering = many && !needle && browsing === false;
+  const reach = entering && stops.length === 0 ? "listed" : long ? "near" : "every";
+  return { reach, entering, sparse: many && !needle && reach === "near", stops: entering ? [] : stops } as const;
 }

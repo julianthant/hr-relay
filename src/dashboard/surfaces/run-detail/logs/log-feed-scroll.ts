@@ -3,10 +3,9 @@ import { flushSync } from "react-dom";
 import type { VirtuosoHandle } from "react-virtuoso";
 import type { LogStep } from "./log-feed-model.js";
 import { BLOCK_ENTRIES } from "./log-feed-text.js";
-import { blockCells, blocksInReach, centreViewport, EVERY_BLOCK, goToEdgeOnKey, holdPlace, keepHeights, NO_BLOCK, placeViewport, tabStart, type LogEdge, type Near } from "./log-feed-window.js";
+import { atLogEnd, blockCells, blocksInReach, centreViewport, EVERY_BLOCK, goToEdgeOnKey, holdPlace, keepHeights, NO_BLOCK, placeViewport, tabStart, type LogEdge, type Near } from "./log-feed-window.js";
 
 const JUMP_FRAMES = 10;
-const AT_END_SLACK = 48;
 
 type ScrollRefs = readonly [
   scroller: RefObject<HTMLDivElement | null>,
@@ -156,7 +155,7 @@ export function useLogScroll(visual: readonly LogStep[], reach: LogReach, stops:
   const headings = useRef(new Map<string, HTMLHeadingElement>());
   const entryTargets = useRef(new Map<string, HTMLDivElement>());
   const jumpFrame = useRef<number | undefined>(undefined);
-  const measureEnd = () => { const node = scroller.current; if (node) setAtEnd(node.scrollHeight - node.scrollTop - node.clientHeight <= AT_END_SLACK); };
+  const measureEnd = () => { const node = scroller.current; if (node) setAtEnd(atLogEnd(node, atEnd)); };
   const { near, heights, look, lookAgain, onFocus } = useNearBlocks(scroller, reach, stops, measureEnd);
   const place = (put: () => void) => {
     put();
@@ -195,5 +194,5 @@ export function useLogScroll(visual: readonly LogStep[], reach: LogReach, stops:
   };
   const onKeyDown = reach === "every" ? undefined : (event: KeyboardEvent<HTMLElement>) => goToEdgeOnKey(event, goTo);
   return { scroller, list, headings, entryTargets, near, heights, viewport, atEnd, attachScroller, onScroll, onKeyDown, onFocus, listHeightChanged,
-    skipOpening: opening.skip, reveal, goLatest: () => goTo("end"), jump };
+    skipOpening: opening.skip, reveal, goLatest: () => { scroller.current?.focus({ preventScroll: true }); goTo("end"); measureEnd(); }, jump };
 }
