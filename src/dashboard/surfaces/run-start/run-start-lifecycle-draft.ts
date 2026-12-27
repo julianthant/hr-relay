@@ -79,8 +79,17 @@ function useSelectedWorkflowRef(workflowId: string) {
   return { selectedWorkflowRef, lastOpenedWorkflow };
 }
 
-function useDraftState(initial: () => LaunchDraft) {
-  const [draft, setDraft] = useState(initial);
+function useDraftState(fresh: () => LaunchDraft, open: boolean, isRerun: boolean, routed: boolean) {
+  const [stored, setDraft] = useState(fresh);
+  const [customized, setCustomizeSteps] = useViewState("launchCustomize", false);
+  const [wasRerun, setWasRerun] = useState(isRerun);
+  const returning = open && wasRerun && !isRerun;
+  const draft = returning ? fresh() : stored;
+  if (open && wasRerun !== isRerun) setWasRerun(isRerun);
+  if (returning) {
+    setDraft(draft);
+    if (!routed) setCustomizeSteps(false);
+  }
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const update = useCallback((change: (current: LaunchDraft) => LaunchDraft) => {
@@ -88,7 +97,7 @@ function useDraftState(initial: () => LaunchDraft) {
     draftRef.current = next;
     setDraft(next);
   }, []);
-  return { draft, setDraft, draftRef, update };
+  return { draft, setDraft, draftRef, update, customizeSteps: isRerun || customized && (routed || !returning), setCustomizeSteps };
 }
 
 function typedValuesOf(typedDeclaration: TypedInputSurface | undefined, typedDraft: TypedInputDraft, steps: RunStartWorkflow["steps"], chosenKeys: readonly string[] | undefined): TypedInputDraft {
@@ -136,7 +145,7 @@ function inputFacts(workflow: RunStartWorkflow | undefined, draft: LaunchDraft) 
   return { inputRun, pdfSurface, typedDeclaration, declaredInput: typedDeclaration !== undefined, supportsDryRun };
 }
 
-export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, rerunSource }: RunStartLifecycleOptions, fromRerun: boolean) {
+export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, rerunSource }: RunStartLifecycleOptions) {
   const workflows = useMemo(() => servedLaunchWorkflows(catalog), [catalog]);
   const routed = useViewNavigation() !== undefined;
   const [pickerQuery, setPickerQuery] = useState("");
@@ -150,29 +159,27 @@ export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, reru
   const [workflowId, setWorkflowId] = useViewState("launchServed", () => defaultWorkflowId(workflows, panelWorkflowId));
   const selection = useSelectedWorkflowRef(workflowId);
   const [requestedStage, setCurrentStage] = useViewState("launchStage", "Input");
-  const draftState = useDraftState(() => launchDraft.freshLaunchDraft(workflowById(workflows, defaultWorkflowId(workflows, panelWorkflowId)), today));
-  const { draft } = draftState;
+  const draftState = useDraftState(() => launchDraft.freshLaunchDraft(workflowById(workflows, workflowId), today), open, isRerun, routed);
+  const { draft, customizeSteps } = draftState;
   const spreadsheets = useRunStartSpreadsheets(open, workflows, workflowId, draft);
   const workflow = spreadsheets.selectedWorkflow;
   const typedDraft = launchDraft.typedDraftOf(draft, workflowId, workflow, today);
-  const [customizeSteps, setCustomizeSteps] = useViewState("launchCustomize", false);
   const customizedStepKeys = useMemo(() => [...launchDraft.selectedStepKeys(draft, workflow)], [draft, workflow]);
   const input = inputFacts(workflow, draft);
   const { typedDeclaration, declaredInput } = input;
-  const chosenStepKeys = customizeSteps || isRerun ? customizedStepKeys : undefined;
+  const chosenStepKeys = customizeSteps ? customizedStepKeys : undefined;
   const typedValues = useMemo(() => typedValuesOf(typedDeclaration, typedDraft, draft.interruptedRerun ? EMPTY_STEPS : workflow?.steps ?? EMPTY_STEPS, chosenStepKeys),
     [typedDeclaration, typedDraft, workflow, chosenStepKeys, draft.interruptedRerun]);
   const defaultStepKeys = useMemo(() => defaultStepKeysOf(workflow, declaredInput, typedValues), [workflow, declaredInput, typedValues]);
-  const base = { client, commandBinding, isRerun, workflowId, workflow, spreadsheets, customizeSteps, ...draftState, ...input };
-  const customizedPath = customizeSteps && !fromRerun;
-  const launchStages = useMemo(() => runStartStages(isRerun, customizedPath), [isRerun, customizedPath]);
+  const base = { client, commandBinding, isRerun, workflowId, workflow, spreadsheets, ...draftState, ...input };
+  const launchStages = useMemo(() => runStartStages(isRerun, customizeSteps), [isRerun, customizeSteps]);
   const currentStage = reconcileRunStartStage(launchStages, requestedStage);
   if (!routed && currentStage !== requestedStage) setCurrentStage(currentStage);
   const form = {
     ...base, ...service, ...selection, ...useLaunchSteps(base, typedValues, chosenStepKeys ?? defaultStepKeys),
     savedRows: useRunStartWorkbookRows(base, open, actorId), dryRun: workflow?.liveHold !== undefined || input.supportsDryRun && draft.dryRunRequested,
     captureBrowserScreenshots: true,
-    workflows, routed, pickerQuery, setPickerQuery, pdfInput, toast, setWorkflowId, currentStage, setCurrentStage, setCustomizeSteps,
+    workflows, routed, pickerQuery, setPickerQuery, pdfInput, toast, setWorkflowId, currentStage, setCurrentStage,
     typedValues, defaultStepKeys, launchStages,
   };
   return { ...form, requestFingerprint: runStartRequestFingerprint(form, rerunSource) };

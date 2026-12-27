@@ -47,16 +47,9 @@ function landOnWorkflow({ form, options, selectWorkflow, refs }: OpenContext): v
   lastOpenedWorkflow.current = selectedWorkflowRef.current;
 }
 
-function resetOpenDraft({ form, options: { rerunSource }, refs }: OpenContext): void {
-  const { update, setCustomizeSteps, workflows, selectedWorkflowRef, commandBindingRef } = form;
-  update(current => ({ ...current, valueDrafts: {}, copiedOmissions: {}, sourceInputUnchanged: false,
+function resetOpenDraft({ form, options: { rerunSource } }: OpenContext): void {
+  form.update(current => ({ ...current, valueDrafts: {}, copiedOmissions: {}, sourceInputUnchanged: false,
     ...(rerunSource === undefined ? {} : { typed: { workflowId: "", draft: {} }, text: "" }) }));
-  if (rerunSource !== undefined) setCustomizeSteps(true);
-  else if (refs.live.fromRerun) {
-    setCustomizeSteps(false);
-    update(() => launchDraft.freshLaunchDraft(workflowById(workflows, selectedWorkflowRef.current), commandBindingRef.current?.authority.today));
-  }
-  refs.live.fromRerun = rerunSource !== undefined;
 }
 
 export function openRunStartDialog(context: OpenContext): void {
@@ -85,7 +78,6 @@ type LiveOpen = {
   suppressStage?: boolean;
   sending?: boolean;
   failed?: boolean;
-  fromRerun?: boolean;
   keptPending?: boolean;
 };
 

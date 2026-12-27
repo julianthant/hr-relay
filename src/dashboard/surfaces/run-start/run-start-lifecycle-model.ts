@@ -169,7 +169,7 @@ type LifecycleMachine = ReturnType<typeof useLifecycleMachine>;
 export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRef: RefObject<(() => void) | null>) {
   const { open, hidden, catalog, rerunSource, rerunInOneClick } = options;
   const refs = useOpenRefs(open);
-  const form = useRunStartDraft(options, refs.live.fromRerun === true);
+  const form = useRunStartDraft(options);
   const machine = useLifecycleMachine(form, options, refs, submitRef);
   const { view, send, sending, sourceError } = machine;
   const authority = (): AuthorityCheck => {
@@ -187,7 +187,7 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
   useEffect(() => {
     if (open && openContext.current !== null) openRunStartDialog(openContext.current);
   }, [open, form.workflows, options.panelWorkflowId, selectWorkflow, rerunSource, options.rerunInputText, rerunInOneClick, options.actorId,
-    form.launchService, form.routed, form.setCustomizeSteps, form.pdfInput.reset, form.update, send, form.setPickerQuery]);
+    form.launchService, form.routed, form.pdfInput.reset, form.update, send, form.setPickerQuery]);
   const closeAndReset = useCloseAndReset(form, options, send, refs);
   useDraftKeptNotice(open, refs);
   return { ...form, ...machine, authority, drawn, draftKept: refs.draftKept, closeAndReset, pickWorkflow };
