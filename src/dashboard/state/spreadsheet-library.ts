@@ -151,6 +151,10 @@ function mappingDiscovery() {
         if (!prior || prior !== summaries) revisions.set(opened, 'opened');
       };
     },
+    needsRefresh(opened: SavedWorkbook) {
+      const record = summaries?.get(opened.libraryId);
+      return revisions.get(opened) === 'opened' && record?.createdAt === opened.createdAt && record.version < opened.version;
+    },
     matches(opened: SavedWorkbook) {
       const source = revisions.get(opened);
       if (!source) return true;

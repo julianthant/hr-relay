@@ -49,7 +49,7 @@ export function prepareMapping(library: SpreadsheetLibrary, id: string) {
     if (!current() || !draft?.opened || library.libraryIntents.has(draft.opened.libraryId)) return;
     const { opened } = draft;
     if (draftHoldsSave(draft)) return () => current() && library.drafts.get(key) === draft;
-    const pending = library.pendingList && listFiles(library, 'command');
+    const pending = (library.pendingList || library.discovery.needsRefresh(opened)) && listFiles(library, 'command');
     const revision = library.listing;
     if (pending && !await pending) return;
     return () => current() && library.listing === revision && library.drafts.get(key) === draft
