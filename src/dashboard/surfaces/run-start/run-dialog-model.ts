@@ -32,7 +32,7 @@ export type LaunchSource =
   | { readonly kind: "rerun"; readonly request: RerunLaunchSource; readonly load: RerunLoad };
 export type RerunLoad =
   | { readonly state: "loading"; readonly request: number }
-  | { readonly state: "failed"; readonly message: string; readonly retryable: boolean }
+  | { readonly state: "failed"; readonly message: string; readonly retryable: boolean; readonly expired?: true }
   | { readonly state: "ready"; readonly snapshot: RerunValuesSnapshot;
       readonly warning?: RerunWarningWire;
       readonly warningFor?: string; readonly acknowledgment?: string };

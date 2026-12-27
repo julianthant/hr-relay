@@ -175,7 +175,7 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
   const refs = useOpenRefs(open);
   const form = useRunStartDraft(options);
   const machine = useLifecycleMachine(form, options, refs, submitRef);
-  const { view, send, sending, sourceError } = machine;
+  const { view, send, sending } = machine;
   const authority = (): AuthorityCheck => {
     const binding = form.commandBindingRef.current;
     return binding !== undefined && binding.scope.readOnlyReason === undefined && binding.scope.client === form.client && binding.scope.actorId === options.actorId ? { state: "ok" } : { state: "replaced" };
@@ -184,10 +184,9 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
   const { live } = refs;
   live.unattended = view.unattended;
   live.sending = sending;
-  live.failed = sourceError !== null;
   const drawn = open && !hidden && view.unattended === undefined && !(rerunInOneClick && refs.opened !== rerunSource);
   const openContext = useRef<OpenContext | null>(null);
-  openContext.current = { form, options, send, selectWorkflow, refs };
+  openContext.current = { form, options, send, selectWorkflow, refs, source: view.source };
   useEffect(() => {
     if (open && openContext.current !== null) openRunStartDialog(openContext.current);
   }, [open, form.workflows, options.panelWorkflowId, selectWorkflow, rerunSource, options.rerunInputText, rerunInOneClick, options.actorId,

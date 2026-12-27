@@ -20,15 +20,18 @@ export type OpenContext = Readonly<{
   form: Draft;
   options: RunStartLifecycleOptions;
   send: Machine["send"];
+  source: Machine["state"]["source"];
   selectWorkflow: (next: string, preserveStage?: boolean) => void;
   refs: ReturnType<typeof useOpenRefs>;
 }>;
 
-function keepsOpenRerun({ form, options, refs: { live } }: OpenContext): boolean {
+function keepsOpenRerun({ form, options, source, refs: { live } }: OpenContext): boolean {
   const { openedFor: previous, restoredFor: restored } = live;
   const reopened = previous !== undefined && previous.source === options.rerunSource && previous.text === options.rerunInputText && previous.service === form.launchService;
-  const changed = restored !== undefined && !sameDefinition(restored, workflowById(form.workflows, restored.workflowId));
-  return reopened && (live.sending || !live.failed && !changed);
+  if (!reopened) return false;
+  if (live.sending || source.kind === "start" || source.load.state === "loading") return true;
+  if (source.load.state === "failed") return source.load.expired === true;
+  return restored === undefined || sameDefinition(restored, workflowById(form.workflows, restored.workflowId));
 }
 
 function keepsSending({ form, options: { actorId, rerunSource, rerunInputText }, refs: { live } }: OpenContext): boolean {
@@ -77,7 +80,6 @@ type LiveOpen = {
   unattended?: ReturnType<typeof visibleRunDialog>["unattended"];
   suppressStage?: boolean;
   sending?: boolean;
-  failed?: boolean;
   keptPending?: boolean;
 };
 

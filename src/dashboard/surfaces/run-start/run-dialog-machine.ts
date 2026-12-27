@@ -109,7 +109,7 @@ function presentedState(machine: Machine, input: MachineInput): RunDialogState {
   }, ["unattended", "shown", "problem", "warningsFor"]);
   if (input.sourceOwner?.rerunSource !== state.source.request) return { ...next, source: { kind: "start" } };
   return { ...next, source: { ...state.source, load: {
-    state: "failed", message: catalogText("DASHBOARD_AUTHORITY_REPLACED"), retryable: true,
+    state: "failed", message: catalogText("DASHBOARD_AUTHORITY_REPLACED"), retryable: true, expired: true,
   } } };
 }
 
