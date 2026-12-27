@@ -16,7 +16,6 @@ import { authenticateDocument, buildNext, exactLastReplay, type CredentialStoreI
 import { assertCredentialStoreOwner, registerCredentialStoreOwner } from "./credential-store-identity.js";
 
 export { CredentialHistoryEntrySchema, CredentialDocumentSchema, type CredentialDocument, initialDocument } from "../../../models/config/credential-document.js";
-export { credentialHistoryValueIds } from "./current-credential-document.js";
 export { authenticateDocument, assertCredentialStoreOwner, type CredentialStoreIds };
 
 class CredentialRecordInvalidError extends Error {
