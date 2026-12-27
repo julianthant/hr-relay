@@ -18,9 +18,6 @@
       "backend/storage/admission/installation-runtime.ts": 1
     },
     "backend/storage/admission/admission/ready-upgrade.ts": {
-      "backend/storage/sqlite/authority-database.ts": 2
-    },
-    "backend/storage/admission/admission/settings-upgrade.ts": {
       "backend/storage/sqlite/authority-database.ts": 1
     },
     "backend/storage/admission/installation/control-upgrade-browser-plan.ts": {

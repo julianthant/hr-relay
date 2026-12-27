@@ -1803,6 +1803,19 @@
     {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/stopped-upgrade-inspection.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/admission/ready-upgrade.ts",
+        "src/backend/storage/admission/admission/settings-upgrade.ts",
+        "src/backend/storage/sqlite/authority-database/stopped-facet.ts",
+        "tests/backend/storage/admission/admission/ready-upgrade.integration.test.ts",
+        "tests/support/processes/startup-upgrade-faults.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
       "private": ["src/backend/storage/sqlite/authority-database/stopped-upgrades.ts"],
       "privateImporters": [
         "src/backend/storage/sqlite/authority-database/native-closure.ts",
