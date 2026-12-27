@@ -66,11 +66,11 @@ export function createProtectedSaver(binding: DashboardCommandBinding | undefine
     if (!live() || pending.current !== attempt.commandId || !binding.executor.isCurrentAuthority(binding.scope)) return;
     const retained = retainedProtectedAttempt(binding);
     if (!retained || retained.request !== recovery.request || retained.request.family !== "settings" || retained.request.type !== "apply-protected-settings") return;
-    if (!retained.outcome?.reply) clearDraft(Object.keys(retained.request.payload.entries));
+    const names = Object.keys(retained.request.payload.entries);
     if (document?.protectedSettings.state !== "available") input.onUnconfirmed?.();
     if (document !== undefined) input.acceptReadback(document);
-    if (!document || !protectedOwnerProof(retained, document)) return;
-    if (binding.executor.resolve(attempt.commandId, true, binding.scope, document)) release(true, Object.keys(retained.request.payload.entries));
+    if (document && protectedOwnerProof(retained, document) && binding.executor.resolve(attempt.commandId, true, binding.scope, document)) release(true, names);
+    else clearDraft(names);
   };
   const announce = (names: readonly string[], next: SettingsSaveState, document: EditableSettingsWire | undefined): void => {
     if (document?.protectedSettings.state !== "available") return;
