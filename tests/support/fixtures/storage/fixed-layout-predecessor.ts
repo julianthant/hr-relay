@@ -135,14 +135,44 @@ export function damageCompletedLayout(point: string, target: string, files: Retu
   const journal = readFixedLayoutIntent(target);
   const first = journal?.profiles[0];
   assert.ok(journal && first);
+  if (point === "old enrollment") writeFileSync(files.enrolled, first.profileId);
+  if (point === "altered enrollment") {
+    const control = journal.control.map(row => row.path === "stopped-store-" + first.profileId + ".enrolled" ? { ...row, digest: "0".repeat(64) } : row);
+    writeFileSync(join(target, ".tracker", "fixed-layout.json"), JSON.stringify({ ...journal, control }) + "\n");
+  }
   if (point === "missing enrollment") {
     const control = journal.control.filter(row => row.path !== "stopped-store-" + first.profileId + ".enrolled");
     writeFileSync(join(target, ".tracker", "fixed-layout.json"), JSON.stringify({ ...journal, control }) + "\n");
+  }
+  if (point === "stale v2") {
+    const binding = { installationId: journal.installationId, profileId: first.profileId };
+    const current = requireStoreWitness({ ...files, binding }, files.path);
+    writeFileSync(files.witness, files.signed("witness", { ...current, publication: randomUUID() }));
   }
   if (point === "normal pending") {
     const binding = { installationId: journal.installationId, profileId: first.profileId };
     const current = requireStoreWitness({ ...files, binding }, files.path);
     const pending = { ...current, generation: current.generation + 1, publication: randomUUID() };
     writeFileSync(files.pin, files.signed("pin", { current, pending }));
+    return current;
   }
+  return undefined;
+}
+
+export function collideActivation(point: string, target: string, before: {
+  binding: { profileId: string }; commandId: string; protectedCommandId: string; auditId: string;
+}) {
+  if (!point.endsWith("collision")) return;
+  const journal = readFixedLayoutIntent(target);
+  assert.ok(journal && journal.phase === "configuring");
+  const plans = structuredClone(journal.profiles);
+  const plan = plans.find(row => row.profileId === before.binding.profileId);
+  assert.ok(plan?.priorActive && plan.settingsUpdate);
+  const update = plan.settingsUpdate;
+  if (point === "snapshot collision") plan.snapshot.configSnapshotId = plan.priorActive.configSnapshotId;
+  if (point === "command collision") update.commandId = before.commandId;
+  if (point === "protected collision") update.commandId = before.protectedCommandId;
+  if (point === "audit collision") update.auditId = before.auditId;
+  const profiles = [...plans.filter(row => row !== plan), plan];
+  writeFileSync(join(target, ".tracker", "fixed-layout.json"), JSON.stringify({ ...journal, profiles }) + "\n");
 }

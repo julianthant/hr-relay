@@ -19,7 +19,7 @@ function requireSame(before: unknown, after: unknown) {
   if (canonicalJsonStringify(before) !== canonicalJsonStringify(after)) throw new Error("fixed-layout-entry-changed");
 }
 
-export function retainLayoutFiles(machine: RuntimeAdmission, intent: FixedLayoutIntent) {
+export function retainLayoutFiles(machine: RuntimeAdmission, intent: FixedLayoutIntent, members = intent.profiles.map(plan => plan.profileId)) {
   const root = join(intent.targetWorkspace, ".tracker"), source = join(intent.sourceWorkspace, ".tracker", "data");
   const operation = machine.machine.maintenanceOperation();
   const fence = fixedLayoutEntries(source);
@@ -29,7 +29,7 @@ export function retainLayoutFiles(machine: RuntimeAdmission, intent: FixedLayout
     machine.machine.assertOfflineMaintenance(operation);
     assertMaintenanceCustodyAvailable("layout-migration");
     if (machine.stateRoot !== join(root, "data") || machine.locator.installationId !== intent.installationId) throw new Error("fixed-layout-claim-changed");
-    requireSame(intent.profiles.map(plan => plan.profileId).sort(), [...machine.machine.readStartupProfileIds()].sort());
+    requireSame([...members].sort(), [...machine.machine.readStartupProfileIds()].sort());
     if (lstatSync(join(intent.sourceWorkspace, ".tracker", "control"), { throwIfNoEntry: false })) throw new Error("fixed-layout-control-duplicated");
     requireSame(fence, fixedLayoutEntries(source));
     operation.assertHeld();

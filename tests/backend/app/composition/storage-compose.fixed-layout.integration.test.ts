@@ -1,7 +1,8 @@
 import * as privatePath from "../../../../src/backend/storage/private-path.js";
 import { once } from "node:events";
 import { startOwnedChild } from "../../../support/helpers/owned-child.js";
-import { damageCompletedLayout, damageActivatedLayout, damageLayoutPeer, assertInterruptedLayout, legacyLayoutFiles, seedLayoutPredecessor, corruptPrestate, seedInterruptedPin, seedCompletePrefix } from "../../../support/fixtures/storage/fixed-layout-predecessor.js";
+import { collideActivation, damageCompletedLayout, damageActivatedLayout, damageLayoutPeer, assertInterruptedLayout,
+  legacyLayoutFiles, seedLayoutPredecessor, corruptPrestate, seedInterruptedPin, seedCompletePrefix } from "../../../support/fixtures/storage/fixed-layout-predecessor.js";
 import { testProcessImport } from "../../../support/compiled-process.js";
 import { credentialKeychainTestEnvironment } from "../../../support/helpers/credential-keychain-fake.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
@@ -364,8 +365,8 @@ it.each(["moving", "configuring", "settled", "complete stage", "durable complete
           const prior = layoutEvidence(workspace, target);
           await interruptLayout(point, workspace, target, files);
           const interrupted = layoutEvidence(workspace, target);
-          if (point.endsWith("disposal")) assert.deepEqual(interrupted, prior);
-          else if (point !== "close") {
+          if (point.endsWith("disposal") || point === "close") assert.deepEqual(interrupted, prior);
+          else {
             await assert.rejects(restart());
             assert.deepEqual(layoutEvidence(workspace, target), interrupted);
           }
@@ -379,6 +380,7 @@ it.each(["moving", "configuring", "settled", "complete stage", "durable complete
           const pin = readFileSync(files.pin);
           await assert.rejects(restart());
           assert.deepEqual(layoutEvidence(workspace, target), prior);
+          await assertRuntimeLifetimeHeld(lifetime);
           assert.deepEqual(readFileSync(files.pin), pin);
           assert.deepEqual(readFileSync(files.witness), original);
           assert.equal(publish.mock.calls.length, 1);
@@ -399,6 +401,7 @@ it.each(["moving", "configuring", "settled", "complete stage", "durable complete
             const prior = layoutEvidence(workspace, target);
             await assert.rejects(restart());
             assert.deepEqual(layoutEvidence(workspace, target), prior);
+            await assertRuntimeLifetimeHeld(lifetime);
             assert.equal(readFixedLayoutIntent(target)?.phase, "configuring");
             return false;
           }
@@ -429,7 +432,7 @@ function layoutEvidence(workspace: string, target: string) {
   return [workspace, target].map(root => fixedLayoutEntries(join(root, ".tracker")));
 }
 
-it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "normal pending", "missing enrollment", "stale v2", "old enrollment", "sync fault", "omitted plan", "late journal", "snapshot collision", "command collision", "protected collision", "audit collision", "changed backup", "changed last image", "substituted stage"] as const)(
+it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "normal pending", "altered enrollment", "missing enrollment", "stale v2", "old enrollment", "sync fault", "omitted plan", "late journal", "snapshot collision", "command collision", "protected collision", "audit collision", "changed backup", "changed last image", "substituted stage"] as const)(
   "proves every layout member before resuming mixed witnesses (%s)", async point => {
     const f = await predecessor(true, CURRENT_AUTHORITY_SCHEMA_VERSION, true), workspace = f.profile.workspace;
     const other = await createBoundProfileFixture({ workspace, email: `second-${BOUND_FIXTURE_SIGN_IN.email}` });
@@ -501,22 +504,21 @@ it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "n
             assert.equal(current.generation, plan.preAuthorityGeneration + 1);
           }
           const final = legacyLayoutFiles(target, first.profileId, DatabaseSync);
-          damageCompletedLayout(point, target, final);
-          if (point === "old enrollment") writeFileSync(final.enrolled, first.profileId);
-          if (point === "stale v2") {
-            const binding = { installationId: moving.installationId, profileId: first.profileId };
-            const current = requireStoreWitness({ ...final, binding }, final.path);
-            writeFileSync(final.witness, final.signed("witness", { ...current, publication: randomUUID() }));
-          }
+          const originalImage = damageCompletedLayout(point, target, final);
           const settled = layoutEvidence(workspace, target);
           await renew();
-          if (point === "stale v2" || point === "old enrollment" || point === "missing enrollment") await assert.rejects(start());
+          if (["stale v2", "old enrollment", "missing enrollment", "altered enrollment"].includes(point)) await assert.rejects(start());
           else await start();
           assert.deepEqual(layoutEvidence(workspace, target), settled);
+          if (point === "normal pending") {
+            const binding = { installationId: moving.installationId, profileId: first.profileId };
+            await upgradeRegisteredPersonStores(target, lifetime, hostFacts);
+            assert.deepEqual(requireStoreWitness({ ...final, binding }, final.path), originalImage);
+          }
         }
         assert.equal(publish.mock.calls.length, 2);
       };
-      if (["two legacy", "mixed complete", "wrong snapshot", "normal pending", "missing enrollment", "stale v2", "old enrollment", "sync fault"].includes(point)) return await complete();
+      if (["two legacy", "mixed complete", "wrong snapshot", "normal pending", "altered enrollment", "missing enrollment", "stale v2", "old enrollment", "sync fault"].includes(point)) return await complete();
       publish.mockImplementationOnce(admission => {
         if (point === "committed first") activate(admission);
         throw new Error("interrupted mixed activation");
@@ -525,16 +527,7 @@ it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "n
       const saved = legacyLayoutFiles(target, first.profileId, DatabaseSync), peer = legacyLayoutFiles(target, last.profileId, DatabaseSync);
       const prior = readFileSync(saved.pin), bystander = readFileSync(peer.pin);
       damageLayoutPeer(point, target, peer);
-      if (point.endsWith("collision")) {
-        const plans = structuredClone(moving.profiles);
-        const plan = plans.find(row => row.profileId === f.before.binding.profileId);
-        assert.ok(plan?.priorActive && plan.settingsUpdate);
-        const update = plan.settingsUpdate;
-        if (point === "snapshot collision") plan.snapshot.configSnapshotId = plan.priorActive.configSnapshotId;
-        if (point === "command collision" || point === "protected collision") update.commandId = point === "protected collision" ? f.before.protectedCommandId : f.before.commandId;
-        if (point === "audit collision") update.auditId = f.before.auditId;
-        writeFileSync(path, JSON.stringify({ ...moving, phase: "configuring", profiles: [...plans.filter(row => row !== plan), plan] }));
-      }
+      collideActivation(point, target, f.before);
       await renew();
       const checkResume = async () => {
         if (point === "committed first") {

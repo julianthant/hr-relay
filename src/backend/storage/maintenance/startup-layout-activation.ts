@@ -112,17 +112,19 @@ export async function convertLayoutProfiles(machine: RuntimeAdmission, intent: F
   if (intent.phase !== "complete" || machine.locator.installationId !== intent.installationId
     || machine.readInstallationContext()?.workspace !== intent.targetWorkspace) throw new Error("fixed-layout-claim-changed");
   proveProfileRootsUnused([machine.stateRoot]);
-  const files = retained ?? retainLayoutFiles(machine, intent);
+  const members = [...machine.machine.readStartupProfileIds()];
+  const files = retained ?? retainLayoutFiles(machine, intent, members);
   files.check();
   if (!retained) {
     if (canonicalJsonStringify(readFixedLayoutIntent(intent.targetWorkspace)) !== canonicalJsonStringify(intent)) throw new Error("fixed-layout-claim-changed");
     fsyncPath(join(intent.targetWorkspace, ".tracker"));
     files.check();
-    if (!needsLayoutConversion(intent)) {
+    if (!needsLayoutConversion(intent, members)) {
       files.check();
       return;
     }
   }
+  if (members.length !== intent.profiles.length || intent.profiles.some(plan => !members.includes(plan.profileId))) throw new Error("fixed-layout-profile-membership-mismatch");
   assertFixedLayoutConfiguring(intent);
   files.check();
   assertDistinctActivations(intent);

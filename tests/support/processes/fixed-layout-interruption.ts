@@ -26,7 +26,7 @@ if (point === "reader disposal" || point === "dual disposal") {
   let attempts = 0, reading = false;
   const prior = readFileSync(pin);
   DatabaseSync.prototype.exec = function (sql) {
-    if (sql === "PRAGMA query_only=ON; BEGIN") {
+    if (sql === "PRAGMA query_only=ON; BEGIN" && !fs.existsSync(pin.replace(/\.pin$/u, ".lock"))) {
       reading = true;
       if (point === "dual disposal") throw primary;
     }

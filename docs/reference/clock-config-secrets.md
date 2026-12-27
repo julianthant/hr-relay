@@ -1142,7 +1142,9 @@ atomic publication prefixes and conflicting installations refuse.
 records source/target/install identities, file and directory identities, four binding rewrites, and
 verified per-person backup/configuration plans. The private `fixed-layout-publication.ts` moves
 the data directory, publishes the permanent source fence, moves control, then replaces only the
-recorded bindings. The lifetime owner consumes its issued publication proof and transfers the same held
+recorded bindings in order. A private stage must match the next unfinished destination, including when
+installation and locator share a stage name. Publication checks the original file identity and exact bytes before and after replacement.
+The lifetime owner consumes its issued publication proof and transfers the same held
 listener after source admissions and operations close. It never releases and reacquires the port.
 
 Configuring startup issues only exact-person layout admissions. One SQLite transaction publishes the
@@ -1152,7 +1154,9 @@ browser-root/default-output changes through ordinary command, audit, and setting
 The signed store witness and control pin may advance together by one generation for the planned person.
 Both must authenticate and match the live database. All other frozen files outside the planned rewrites retain their original identities and bytes.
 Before the first settings write, startup checks each backup, classifies every database against its plan,
-and authenticates the protected rows for each witness version. A committed activation skips the settings transaction.
+and authenticates the protected rows for each witness version. It rejects reused snapshot, command and audit
+identities against the verified backups. Layout readers dispose their copies before publication.
+A committed activation skips the settings transaction.
 Only an issued stopped layout claim can advance a settled version 1 witness. It checks the original signed pin,
 witness and file identities again under lock and hashes the sorted protected rows on both sides of the transaction.
 An interrupted activation with a pending pin stays held. The journal cannot reconstruct the old pin inode or its optional replaced image.
@@ -1163,6 +1167,10 @@ person’s committed settings, command history and unchanged authority rows with
 It checks the same journal, stage, registry, backups, protected rows and file identities through both passes.
 Each replacement must match its private stage under the held lock. A settled version 2 pin still requires
 the matching signed witness, live protected rows and version 2 enrollment marker.
+Until every original person has authenticated version 2 evidence, the registry must match the original plan.
+After conversion, startup accepts new people and checks a removed person’s retained pin, witness and enrollment
+against the original plan without opening a deleted database. A later signed version 2 pending publication
+stays with ordinary stopped recovery. Missing original enrollment evidence refuses startup.
 Command identity checks authenticate protected history through the exact stopped layout admission.
 Retained run snapshots remain immutable. Named output publication binds their former person root to
 the completed same-person layout plan before resolving the moved physical destination; external

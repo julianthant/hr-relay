@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { authorityContentFingerprint } from "../sqlite/authority-inspection.js";
 import { publish, replaceWitnessFile, type PublicationGuard } from "../admission/store-witness-publication.js";
@@ -24,28 +24,66 @@ function layoutStore(intent: FixedLayoutIntent, profileId: string) {
   return { store, paths, pin, current: pin.current };
 }
 
-export function legacyLayout(intent: FixedLayoutIntent) {
-  return intent.control.some(entry => {
-    const id = /^stopped-store-([0-9a-f-]+)\.enrolled$/iu.exec(entry.path)?.[1];
-    return id !== undefined && entry.kind === "file" && entry.digest === hash(Buffer.from(id));
-  });
+function originalVersion(intent: FixedLayoutIntent, profileId: string) {
+  const name = "stopped-store-" + profileId;
+  const markers = intent.control.filter(entry => entry.path === name + ".enrolled");
+  const marker = markers[0];
+  if (markers.length !== 1 || marker?.kind !== "file" || (marker.mode & 0o7777) !== 0o600
+    || !intent.control.some(entry => entry.kind === "file" && entry.path === name + ".pin")
+    || !intent.data.some(entry => entry.kind === "file" && entry.path === "machine/" + name + ".json")) throw new StoreWitnessRefused("enrollment");
+  if (marker.size === profileId.length && marker.digest === hash(Buffer.from(profileId))) return 1;
+  if (marker.size === profileId.length + 2 && marker.digest === hash(Buffer.from("2:" + profileId))) return 2;
+  throw new StoreWitnessRefused("enrollment");
 }
 
-export function needsLayoutConversion(intent: FixedLayoutIntent) {
+export function legacyLayout(intent: FixedLayoutIntent) {
+  const ids = new Set(intent.profiles.map(plan => plan.profileId));
+  for (const entry of intent.data) {
+    const id = /^profiles\/([^/]+)\/state\.db$/u.exec(entry.path)?.[1];
+    if (id && !ids.has(id)) throw new StoreWitnessRefused("missing");
+  }
+  const versions = intent.profiles.map(plan => originalVersion(intent, plan.profileId));
+  return versions.includes(1);
+}
+
+function assertPendingSuccessor(source: ReturnType<typeof layoutStore>, plan: FixedLayoutActivation) {
+  const { store, paths, current, pin } = source;
+  const next = pin.pending;
+  if (next?.version !== 2) throw new StoreWitnessRefused("transition");
+  assertOwner(StoreWitnessRefused, store, next);
+  const published = readSignedWitness(StoreWitnessRefused, paths, "witness", StoreWitnessSchema);
+  if (!published || !same(published, current) && !same(published, next)) throw new StoreWitnessRefused("transition");
+  withReadonlyAuthoritySnapshot(plan.authorityPath, database => {
+    const meta = readMetaRow(database), fences = witnessDigest(database, 2);
+    const matches = (image: typeof current) => image.installationId === meta.installation_id && image.profileId === meta.profile_id
+      && image.schemaVersion === meta.schema_version && image.generation === meta.authority_generation && image.fences === fences;
+    if (!matches(next) && !(same(published, current) && matches(current))) throw new StoreWitnessRefused("generation");
+  }, 250, "reader");
+}
+
+function assertLaterPublication(source: ReturnType<typeof layoutStore>, plan: FixedLayoutActivation, members?: readonly string[]) {
+  const { store, paths, current, pin } = source;
+  if (current.generation < plan.preAuthorityGeneration + 1) throw new StoreWitnessRefused("stale");
+  checkEnrollment(StoreWitnessRefused, paths, current);
+  if (pin.pending && members?.includes(plan.profileId)) return assertPendingSuccessor(source, plan);
+  if (pin.pending || pin.upgrade || fileStatus(join(store.control, paths.lock), true)) throw new StoreWitnessRefused("stale");
+  const removed = members && !members.includes(plan.profileId);
+  if (removed && fileStatus(dirname(plan.authorityPath), true)) throw new StoreWitnessRefused("unproved");
+  const verified = requireStoreWitness(store, removed ? undefined : plan.authorityPath, path => withReadonlyAuthoritySnapshot(path, database => {
+    assertReadableStore(store, { database });
+    return readMetaRow(database);
+  }, 250, "reader"));
+  if (!same(current, verified)) throw new StoreWitnessRefused("replay");
+}
+
+export function needsLayoutConversion(intent: FixedLayoutIntent, members?: readonly string[]) {
   let pending = false;
   for (const plan of intent.profiles) {
     const source = layoutStore(intent, plan.profileId);
-    if (source.current.version === 1) pending = true;
-    else {
-      const { store, paths, current, pin } = source;
-      if (pin.pending || pin.upgrade || current.generation < plan.preAuthorityGeneration + 1
-        || fileStatus(join(store.control, paths.lock), true)) throw new StoreWitnessRefused("stale");
-      const verified = requireStoreWitness(store, plan.authorityPath, path => withReadonlyAuthoritySnapshot(path, database => {
-        assertReadableStore(store, { database });
-        return readMetaRow(database);
-      }, 250, "reader"));
-      if (!same(current, verified)) throw new StoreWitnessRefused("replay");
-    }
+    if (source.current.version === 1) {
+      if (originalVersion(intent, plan.profileId) !== 1) throw new StoreWitnessRefused("replay");
+      pending = true;
+    } else assertLaterPublication(source, plan, members);
   }
   return pending;
 }
