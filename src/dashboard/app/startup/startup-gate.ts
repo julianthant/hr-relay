@@ -28,7 +28,7 @@ export function startupProblem(code: string, message?: string): string {
     case "PROFILE_RUNTIME_START_FAILED":
       return `The workspace could not start. ${REOPEN_RELAY}`;
     case "PROFILE_ACCOUNT_DELETION_REFUSED":
-      return `Relay could not finish or confirm the account deletion. ${REOPEN_RELAY}`;
+      return `Relay could not finish or confirm data erasure. ${REOPEN_RELAY}`;
     default:
       return operatorFailureSentence(code);
   }

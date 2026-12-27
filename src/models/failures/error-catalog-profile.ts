@@ -63,8 +63,8 @@ export const PROFILE_ERRORS = Object.freeze({
     EmptyParametersSchema,
   ),
   PROFILE_ALREADY_SET_UP: catalogEntry("Relay is already set up.", EmptyParametersSchema),
-  PROFILE_ACCOUNT_DELETION_REFUSED: catalogEntry("Relay could not finish or confirm the account deletion. Quit Relay completely, then reopen it.", EmptyParametersSchema),
-  PROFILE_DELETION_SAVE_UNRESOLVED: catalogEntry("Your account cannot be deleted while a save is unresolved.", EmptyParametersSchema),
+  PROFILE_ACCOUNT_DELETION_REFUSED: catalogEntry("Relay could not finish or confirm data erasure. Quit Relay completely, then reopen it.", EmptyParametersSchema),
+  PROFILE_DELETION_SAVE_UNRESOLVED: catalogEntry("Relay data cannot be erased while a save is unresolved.", EmptyParametersSchema),
   PROFILE_LOGOUT_BLOCKED: catalogEntry(
     "Relay is waiting for work to stop.",
     EmptyParametersSchema,

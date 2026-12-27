@@ -132,7 +132,7 @@ for (const outcome of ["refused", "error", "busy", "cancelling", "lost"] as cons
   const message = outcome === "lost" ? "Relay could not confirm data erasure. Reload Relay to check the workspace."
     : outcome === "cancelling" ? "Data erasure is still pending. Reload Relay to check the workspace."
       : outcome === "busy" ? "Wait for Relay to finish the current operation. Reload Relay to check the workspace."
-        : "Account not deleted. Quit Relay completely, then reopen it.";
+        : "Relay data was not erased. Quit Relay completely, then reopen it.";
   await vi.waitFor(() => assert.equal(document.activeElement?.textContent, message));
   assert.equal(button("Reload").disabled, false);
   assert.equal(document.querySelector('[aria-label="Duo security keys"] button[aria-label="Retry"]') === null, true);
@@ -159,7 +159,7 @@ it("names the unresolved save when it refuses a deletion", async () => {
   assert.ok(dialog);
   await act(async () => button("Erase", dialog).click());
   await vi.waitFor(() => assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent,
-    "Your account cannot be deleted while a save is unresolved."));
+    "Relay data cannot be erased while a save is unresolved."));
   assert.equal(button("Reload").disabled, false);
   assert.equal(requests.length, 1);
 });
@@ -172,7 +172,7 @@ it.each(["PROFILE_DELETION_SAVE_UNRESOLVED", "PROFILE_LOGOUT_BLOCKED"])("names t
   assert.ok(dialog);
   await act(async () => button("Erase", dialog).click());
   await vi.waitFor(() => assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent,
-    `Could not delete your account: the Mark as failed record for run ${runId} is damaged.`));
+    `Could not erase Relay data: the Mark as failed record for run ${runId} is damaged.`));
   assert.equal(requests.length, 1);
 });
 
@@ -188,7 +188,7 @@ it.each([
   assert.ok(dialog);
   await act(async () => button("Erase", dialog).click());
   await vi.waitFor(() => assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent,
-    "Relay tries to finish the deletion at the next start. Quit Relay completely, then reopen it."));
+    "Relay will try to finish erasing data when it next starts. Quit Relay completely, then reopen it."));
   assert.equal(button("Erase").disabled, true);
   assert.equal(requests.length, 1);
 });
@@ -200,7 +200,7 @@ it.each(["PROFILE_ACCOUNT_DELETION_REFUSED", "RUNTIME_CUSTODY_UNCERTAIN"])("does
   assert.ok(dialog);
   await act(async () => button("Erase", dialog).click());
   await vi.waitFor(() => assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent,
-    "Relay could not finish or confirm the account deletion. Quit Relay completely, then reopen it."));
+    "Relay could not finish or confirm data erasure. Quit Relay completely, then reopen it."));
 });
 
 it.each(["stay", "move"])("preserves keyboard focus on %s when an erase reply arrives later", async movement => {

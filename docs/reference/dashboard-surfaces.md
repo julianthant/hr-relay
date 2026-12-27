@@ -826,10 +826,10 @@ the session and triggers one fresh workspace read. Refused, nonfinal and lost re
 without automatic retry or an erasure claim. While held, the same client cannot reopen workspace authority
 or read protected Duo keys. Incomplete closure or an erasure refusal requiring restart tells the
 operator to quit Relay completely and reopen it. When a refused, failed or pending reply carries
-`deletionRecorded: true`, the message says that Relay tries to finish the deletion at the next start.
-An erasure refusal without it says that the account is not deleted, or names the run whose Mark as failed
-record is damaged. With `"unknown"`, the message says
-that Relay could not finish or confirm the deletion.
+`deletionRecorded: true`, the message says Relay will try to finish erasing data when it next starts.
+With `"unknown"`, Relay says it could not finish or confirm data erasure. Without a recorded request,
+a refusal says Relay data was not erased, identifies an unresolved save, or names the run whose
+Mark as failed record is damaged.
 Reload checks the workspace through the ordinary startup read.
 The confirmation returns focus to the status or refusal when the erase button is disabled.
 When startup withdraws an unfinished erasure, the workspace shows a notice above every page until the
