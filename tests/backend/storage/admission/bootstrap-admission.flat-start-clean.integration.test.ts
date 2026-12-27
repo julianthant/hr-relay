@@ -447,3 +447,55 @@ it("probes the pending flat source again after database deletion without copying
     await f.close();
   }
 });
+
+it("refuses an identical browser directory replacement during installation lock acquisition before flat erasure", async () => {
+  const f = await createHistoricalFlatProfileFixture();
+  const control = join(f.workspace, ".tracker", "control");
+  const archives = join(control, "storage-backups");
+  const lock = join(control, ".installation-mutation.lock");
+  const browsers = join(f.stateRoot, "browsers");
+  const original = join(f.workspace, "original-browsers");
+  nativeFs.mkdirSync(browsers, { mode: 0o700 });
+  const files = [f.databasePath, f.artifact, f.protectedPath];
+  const before = files.map(path => readFileSync(path));
+  const { openSync, opendirSync } = nativeFs;
+  let acquisitions = 0;
+  let lockedScans = 0;
+  const open = vi.spyOn(nativeFs, "openSync").mockImplementation((...args) => {
+    const [path, flags] = args;
+    if (path !== lock || typeof flags !== "number" || !(flags & nativeFs.constants.O_EXCL)
+      || !existsSync(archives) || !readdirSync(archives).some(id => existsSync(join(archives, id, "backup.json")))) return openSync(...args);
+    if (acquisitions === 0) {
+      nativeFs.renameSync(browsers, original);
+      nativeFs.mkdirSync(browsers, { mode: 0o700 });
+    }
+    const descriptor = openSync(...args);
+    acquisitions++;
+    return descriptor;
+  });
+  const scan = vi.spyOn(nativeFs, "opendirSync").mockImplementation((...args) => {
+    if (args[0] === browsers && acquisitions === 1 && existsSync(lock)) lockedScans++;
+    return opendirSync(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(acquireDashboardEntrypointAdmission(profileBrowserClosure, f.workspace, "shared", f.lifetime),
+      error => error instanceof Error && "code" in error && error.code === "PROFILE_FLAT_STORE_MIGRATION_FAILED"
+        && error.cause instanceof Error && "code" in error.cause && error.cause.code === "STORAGE_BACKUP_CLOSURE_UNPROVED");
+    assert.equal(acquisitions, 1);
+    assert.ok(lockedScans >= 2);
+    assert.equal(existsSync(lock), false);
+    assert.notEqual(nativeFs.statSync(original).ino, nativeFs.statSync(browsers).ino);
+    assert.equal(nativeFs.statSync(original).mode, nativeFs.statSync(browsers).mode);
+    assert.deepEqual(readdirSync(browsers), []);
+    assert.equal(existsSync(join(control, "flat-start-clean.json")), false);
+    assert.equal(existsSync(join(control, "flat-start-clean-complete.json")), false);
+    assert.equal(existsSync(join(f.stateRoot, "machine")), false);
+    assert.deepEqual(files.map(path => readFileSync(path)), before);
+  } finally {
+    scan.mockRestore();
+    open.mockRestore();
+    syncBuiltinESMExports();
+    await f.close();
+  }
+});
