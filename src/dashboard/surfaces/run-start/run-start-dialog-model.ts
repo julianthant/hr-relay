@@ -1,5 +1,5 @@
 import type { DuoKeysPort } from "../settings/account/duo-key-change-model.js";
-import { useEffect, useMemo, useRef, type RefObject } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, type RefObject } from "react";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import { useRunCheckNavigation } from "./run-check-navigation-model.js";
 import { useRunChecks } from "./run-checks-model.js";
@@ -16,7 +16,7 @@ const offersOcrReadings = ({ form }: Pick<StepRow, "form">): boolean => form?.fi
 
 export type Lifecycle = ReturnType<typeof useRunStartLifecycle>;
 export type Checks = ReturnType<typeof useRunChecks>;
-type SubmitRef = RefObject<(() => void) | null>;
+type Submit = (() => void) | null;
 type RunStartRerun = Readonly<{ source: RerunLaunchSource; inputText?: string | undefined; oneClick?: boolean | undefined; retire?: () => void }>;
 
 const ENTER_SKIPS = 'a, button, select, input[type="radio"], input[type="checkbox"], [role="checkbox"], [role="switch"], [role="combobox"], [role="listbox"], [role="menu"], [role="option"], [data-run-check], [data-check-result]';
@@ -33,30 +33,30 @@ function enterSubmits(event: KeyboardEvent, launches: boolean): boolean {
   return target.closest(ENTER_SKIPS) === null;
 }
 
-function useEnterToSubmit(drawn: boolean, onLastStage: boolean, submitRef: SubmitRef): void {
-  const launchesRef = useRef(false);
-  launchesRef.current = onLastStage;
+function useEnterToSubmit(drawn: boolean, onLastStage: boolean, submit: Submit): void {
+  const handleEnter = useEffectEvent((event: KeyboardEvent) => {
+    if (!drawn || submit === null || !enterSubmits(event, onLastStage)) return;
+    event.preventDefault();
+    submit();
+  });
   useEffect(() => {
     if (!drawn) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!enterSubmits(event, launchesRef.current) || submitRef.current === null) return;
-      event.preventDefault();
-      submitRef.current();
-    };
+    const onKeyDown = (event: KeyboardEvent) => handleEnter(event);
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [drawn, submitRef]);
+  }, [drawn]);
 }
 
-function useOneClickStart(allowed: boolean, oneClickReady: boolean, submitRef: SubmitRef, { send, view }: Lifecycle) {
+function useOneClickStart(allowed: boolean, oneClickReady: boolean, submit: Submit, { send, view }: Lifecycle) {
   const continuing = useRef(false);
   const waiting = view.unattended === "waiting";
+  const start = useEffectEvent(() => submit?.());
   useEffect(() => {
     if (!allowed) continuing.current = false;
     if (!waiting || (allowed && !oneClickReady)) return;
-    if (allowed) submitRef.current?.();
+    if (allowed) start();
     send({ type: "attend" });
-  }, [allowed, waiting, oneClickReady, send, submitRef]);
+  }, [allowed, waiting, oneClickReady, send]);
   return continuing;
 }
 
@@ -102,9 +102,7 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const { rerun } = props;
   const options = lifecycleOptionsOf(props);
   const { hidden } = options;
-  const submitRef = useRef<(() => void) | null>(null);
-  const autoStart = useRef<(() => void) | null>(null);
-  const lifecycle = useRunStartLifecycle(options, autoStart);
+  const lifecycle = useRunStartLifecycle(options, () => autoStart?.());
   const { open, isRerun, currentStage, workflow, openRowDrafts, send } = lifecycle;
   const active = open && !hidden;
   const typedOcr = openRowDrafts.some(offersOcrReadings);
@@ -123,9 +121,8 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const allowed = active && checks.eligible;
   const oneClickReady = !derived.spreadsheetsReading && oneClickReadyOf(lifecycle, checks);
   useKeepFocusInDialog(lifecycle.drawn, releaseReviewFocus);
-  const continuing = useOneClickStart(allowed, oneClickReady, submitRef, lifecycle);
   const explicit = useRef(false);
-  const submit = !active || !derived.dialogView.primary.enabled ? null : () => {
+  const submit: Submit = !active || !derived.dialogView.primary.enabled ? null : () => {
     try {
       const event = derived.dialogView.primary.event(derived.primaryInput);
       if (event.type === "start") continuing.current = allowed;
@@ -133,9 +130,9 @@ export function useRunStartDialog(props: RunStartDialogProps) {
       send(event);
     } catch (caught) { lifecycle.setRequestProblem(caught instanceof Error ? caught.message : String(caught)); }
   };
-  submitRef.current = submit;
+  const continuing = useOneClickStart(allowed, oneClickReady, submit, lifecycle);
   const refusable = canRefuseStart(options, explicit, checks, derived);
-  autoStart.current = allowed && continuing.current ? submit : refusedStart(refusable && submit !== null, derived, send);
-  useEnterToSubmit(lifecycle.drawn, derived.dialogView.onLastStage, submitRef);
+  const autoStart: Submit = allowed && continuing.current ? submit : refusedStart(refusable && submit !== null, derived, send);
+  useEnterToSubmit(lifecycle.drawn, derived.dialogView.onLastStage, submit);
   return { lifecycle, fixCheck, recheck, submit, ...derived };
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import { commandAttemptView } from "../../app/commands/command-outcome.js";
 import { sampleRunRefusalToast } from "../../app/commands/command-result.js";
@@ -137,18 +137,21 @@ function useCloseAndReset(form: Draft, options: RunStartLifecycleOptions, send: 
   }, [onOpenChange, send, rerunSource, workflows, workflowId, today, draftRef, live]);
 }
 
-function useLifecycleMachine(form: Draft, options: RunStartLifecycleOptions, refs: Refs, submitRef: RefObject<(() => void) | null>) {
+function useLifecycleMachine(form: Draft, options: RunStartLifecycleOptions, refs: Refs, autoStart: () => void) {
   const [requestProblem, setRequestProblem] = useState<string | null>(null);
   const scope = form.commandBinding?.scope;
   const { state: machine, send } = useRunDialogMachine({
     sourceOwner: form.sourceOwner,
-    commitBinding: form.commitBinding,
+    commitBinding: () => {
+      form.commandBindingRef.current = form.installed ? form.commandBinding : undefined;
+      form.draftRef.current = form.draft;
+    },
     stage: form.currentStage,
     setStage: next => { if (!refs.live.suppressStage) form.setCurrentStage(next); },
     fingerprint: form.requestFingerprint,
     effects: { ...runDialogEffects(form, options, refs, () => ({ ...form, snapshot: derived.snapshot })),
       autoStart: () => {
-        submitRef.current?.();
+        autoStart();
         send({ type: "attend" });
       } },
   });
@@ -168,11 +171,11 @@ function useLifecycleMachine(form: Draft, options: RunStartLifecycleOptions, ref
 
 type LifecycleMachine = ReturnType<typeof useLifecycleMachine>;
 
-export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRef: RefObject<(() => void) | null>) {
+export function useRunStartLifecycle(options: RunStartLifecycleOptions, autoStart: () => void) {
   const { open, hidden, catalog, rerunSource, rerunInOneClick } = options;
   const refs = useOpenRefs(options);
   const form = useRunStartDraft(options, open && !refs.retired);
-  const machine = useLifecycleMachine(form, options, refs, submitRef);
+  const machine = useLifecycleMachine(form, options, refs, autoStart);
   const { view, send, sending } = machine;
   const authority = (): AuthorityCheck => {
     const binding = form.installed ? form.commandBinding : undefined;

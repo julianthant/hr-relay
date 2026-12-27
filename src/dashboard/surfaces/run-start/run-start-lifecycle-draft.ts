@@ -64,9 +64,8 @@ function boundNow(bindingRef: RefObject<DashboardCommandBinding | undefined>, cl
 function useLaunchService(client: DashboardClient, actorId: string, commandBinding: DashboardCommandBinding | undefined) {
   const commandBindingRef = useRef(commandBinding);
   const installed = useContext(DashboardAccessContext) === "installed";
-  const commitBinding = () => { commandBindingRef.current = installed ? commandBinding : undefined; };
   const launchService = useMemo(() => createRunLaunchService(client, actorId, { uuid: () => crypto.randomUUID(), now: () => boundNow(commandBindingRef, client, actorId) }), [client, actorId]);
-  return { commandBindingRef, commitBinding, launchService, installed };
+  return { commandBindingRef, launchService, installed };
 }
 
 function useSelectedWorkflowRef(workflowId: string) {
@@ -92,7 +91,6 @@ function useDraftState(fresh: () => LaunchDraft, sourceOwner: object | undefined
     if (!routed) setCustomizeSteps(false);
   }
   const draftRef = useRef(draft);
-  draftRef.current = draft;
   const update = useCallback((change: (current: LaunchDraft) => LaunchDraft) => {
     const next = change(draftRef.current);
     draftRef.current = next;
