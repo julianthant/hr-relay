@@ -558,7 +558,7 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     }), error => {
       assert.ok(error instanceof Error);
       assert.match(error.message, /windows-root-(changed|unproved)/u);
-      assert.equal(entered, true, custodyFailureStage(error));
+      assert.equal(entered, true, custodyFailureStage(error) ?? "Custody failed before the step ran");
       return true;
     });
     lifetime.assertRuntimeAvailable();
