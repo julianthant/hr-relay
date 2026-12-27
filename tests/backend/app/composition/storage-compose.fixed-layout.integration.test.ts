@@ -1,9 +1,10 @@
-import { spawnSync } from "node:child_process";
+import * as privatePath from "../../../../src/backend/storage/private-path.js";
+import { once } from "node:events";
+import { startOwnedChild } from "../../../support/helpers/owned-child.js";
+import { damageLayoutPeer, assertInterruptedLayout, legacyLayoutFiles, seedLayoutPredecessor, corruptPrestate, seedInterruptedPin, seedCompletePrefix } from "../../../support/fixtures/storage/fixed-layout-predecessor.js";
 import { testProcessImport } from "../../../support/compiled-process.js";
 import { credentialKeychainTestEnvironment } from "../../../support/helpers/credential-keychain-fake.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
-import { captureRestoreWriteFenceProof } from "../../../../src/backend/storage/sqlite/restore-write-fences.js";
-import { readFenceTree } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
 import { requireStoreWitness } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { stoppedProfileOwnsCredentialCommand } from "../../../../src/backend/storage/configuration/protected-settings-upgrade.js";
@@ -354,52 +355,6 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
   } finally { layout.mockRestore(); await runtime?.logout.close(); machine?.release(); await profile.close(); await lifetime.close(); rmSync(target, { recursive: true, force: true }); }
 });
 
-function legacyLayoutFiles(workspace: string, profileId: string) {
-  const tracker = join(workspace, ".tracker"), control = join(tracker, "control"), stateRoot = join(tracker, "data");
-  const machine = join(stateRoot, "machine"), name = "stopped-store-" + profileId;
-  const key = readFileSync(join(machine, "authority-seal-key"));
-  const witness = join(machine, name + ".json"), pin = join(control, name + ".pin");
-  const signed = (role: string, value: unknown) => canonicalJsonStringify({ value,
-    mac: createHmac("sha256", key).update(`relay:stopped-store:${role}:v1\0`).update(canonicalJsonStringify(value)).digest("hex") });
-  return { control, stateRoot, witness, pin, signed, enrolled: join(control, name + ".enrolled"), lock: join(control, name + ".lock"),
-    path: join(stateRoot, "profiles", profileId, "state.db") };
-}
-
-function seedLayoutPredecessor(target: string, profileId: string) {
-  const intent = readFixedLayoutIntent(target);
-  assert.ok(intent);
-  assert.equal(intent.phase, "moving");
-  const files = legacyLayoutFiles(intent.sourceWorkspace, profileId);
-  const binding = { installationId: intent.installationId, profileId };
-  const current = requireStoreWitness({ ...files, binding }, files.path);
-  const sorted = () => {
-    using database = new DatabaseSync(files.path, { readOnly: true });
-    using proof = captureRestoreWriteFenceProof(read => read(database));
-    return proof.digest;
-  };
-  const image = { ...current, version: 1 as const, fences: sorted() };
-  writeFileSync(files.enrolled, profileId);
-  writeFileSync(files.witness, files.signed("witness", image));
-  writeFileSync(files.pin, files.signed("pin", { current: image }));
-  const journal = { ...intent, data: fixedLayoutEntries(files.stateRoot), control: fixedLayoutEntries(files.control) };
-  writeFileSync(join(target, ".tracker", "fixed-layout.json"), JSON.stringify(journal) + "\n");
-  return image;
-}
-
-function corruptPrestate(point: string, target: string, files: ReturnType<typeof legacyLayoutFiles>, before: ReturnType<typeof seedLayoutPredecessor>) {
-  if (point === "pin inode") {
-    renameSync(files.pin, join(target, "saved-pin"));
-    writeFileSync(files.pin, readFileSync(join(target, "saved-pin")), { mode: 0o600 });
-  }
-  if (point === "stale lock") writeFileSync(files.lock, "stale", { mode: 0o600 });
-  if (point === "extra stage") writeFileSync(join(target, ".tracker", ".fixed-layout-other.stage"), "{}", { mode: 0o600 });
-  if (point === "bad fences") {
-    using db = new DatabaseSync(files.path);
-    db.exec("INSERT INTO artifacts(id,kind,sink_id,version,payload_json,created_at) VALUES('extra','generated','retained',1,'{}','2026-11-02T12:00:00.000Z')");
-  }
-  if (point === "rollback pending") writeFileSync(files.pin, files.signed("pin", { current: before, pending: { ...before, generation: before.generation + 1, publication: randomUUID() } }));
-}
-
 it.each(["moving", "configuring", "settled", "complete stage", "durable complete", "pin inode", "stale lock", "extra stage", "bad fences",
   "before commit", "after commit", "close", "rollback pending", "committed pending", "published pending", "old marker", "new marker", "new witness"] as const)(
   "resumes only proved stopped predecessor layout prefixes across lifetimes (%s)", async point => {
@@ -427,7 +382,7 @@ it.each(["moving", "configuring", "settled", "complete stage", "durable complete
         const original = readFileSync(files.witness);
         if (point === "close" || point === "before commit" || point === "after commit") {
           await lifetime.close();
-          interruptLayout(point, workspace, target, files);
+          await interruptLayout(point, workspace, target, files);
           if (point !== "close") await assert.rejects(restart());
           assert.equal(readFixedLayoutIntent(target)?.phase, "configuring");
           assert.deepEqual(readFileSync(files.witness), original);
@@ -481,31 +436,11 @@ it.each(["moving", "configuring", "settled", "complete stage", "durable complete
     }
   });
 
-function seedInterruptedPin(point: string, files: ReturnType<typeof legacyLayoutFiles>, evidence: {
-  before: ReturnType<typeof seedLayoutPredecessor>; after: ReturnType<typeof requireStoreWitness>; original: Buffer;
-}) {
-  if (point !== "committed pending" && point !== "published pending") return false;
-  if (point === "committed pending") writeFileSync(files.witness, evidence.original);
-  writeFileSync(files.pin, files.signed("pin", { current: evidence.before, pending: evidence.after }));
-  return true;
+function layoutEvidence(workspace: string, target: string) {
+  return [workspace, target].map(root => fixedLayoutEntries(join(root, ".tracker")));
 }
 
-function seedCompletePrefix(target: string, point: string, files: ReturnType<typeof legacyLayoutFiles>, current: ReturnType<typeof requireStoreWitness>) {
-  if (point === "settled") return;
-  const journal = readFixedLayoutIntent(target);
-  assert.ok(journal);
-  const stage = `.fixed-layout-${journal.operationId}-complete.stage`;
-  const path = join(target, ".tracker", point === "complete stage" ? stage : "fixed-layout.json");
-  writeFileSync(path, JSON.stringify({ ...journal, phase: "complete" }) + "\n", { mode: 0o600 });
-  if (point === "complete stage" || point === "durable complete") return;
-  using db = new DatabaseSync(files.path, { readOnly: true });
-  const pending = { ...current, version: 2, publication: randomUUID(), fences: readFenceTree(db).digest };
-  writeFileSync(files.pin, files.signed("pin", { current, pending }));
-  if (point !== "old marker") writeFileSync(files.enrolled, "2:" + current.profileId);
-  if (point === "new witness") writeFileSync(files.witness, files.signed("witness", pending));
-}
-
-it.each(["committed first", "changed backup", "changed last image", "substituted stage"] as const)(
+it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "sync fault", "omitted plan", "late journal", "changed backup", "changed last image", "substituted stage"] as const)(
   "proves every layout member before resuming mixed witnesses (%s)", async point => {
     const f = await predecessor(true, CURRENT_AUTHORITY_SCHEMA_VERSION, true), workspace = f.profile.workspace;
     const other = await createBoundProfileFixture({ workspace, email: `second-${BOUND_FIXTURE_SIGN_IN.email}` });
@@ -525,8 +460,65 @@ it.each(["committed first", "changed backup", "changed last image", "substituted
       const [first, last] = journal.profiles;
       assert.ok(first && last);
       seedLayoutPredecessor(target, first.profileId);
+      if (point === "two legacy" || point === "wrong snapshot") seedLayoutPredecessor(target, last.profileId);
+      const path = join(target, ".tracker", "fixed-layout.json");
+      const moving = readFixedLayoutIntent(target);
+      assert.ok(moving);
+      if (point === "omitted plan") writeFileSync(path, JSON.stringify({ ...moving, profiles: [first] }));
       await lifetime.close();
       lifetime = await RuntimeLifetimeLock.acquire(0);
+      if (point === "omitted plan") {
+        const before = layoutEvidence(workspace, target);
+        await assert.rejects(start());
+        assert.deepEqual(layoutEvidence(workspace, target), before);
+        assert.equal(publish.mock.calls.length, 0);
+        return;
+      }
+      const renew = async () => {
+        await lifetime.close();
+        lifetime = await RuntimeLifetimeLock.acquire(0);
+      };
+      const complete = async () => {
+        publish.mockImplementationOnce(activate);
+        publish.mockImplementationOnce(admission => {
+          activate(admission);
+          throw new Error("both committed");
+        });
+        await assert.rejects(start(), /both committed/u);
+        const profiles = point === "wrong snapshot" ? [first, { ...last, snapshot: { ...last.snapshot, configSnapshotId: randomUUID() } }] : moving.profiles;
+        writeFileSync(path, JSON.stringify({ ...moving, profiles, phase: "complete" }) + "\n");
+        await renew();
+        const before = layoutEvidence(workspace, target);
+        if (point === "sync fault") {
+          const sync = privatePath.fsyncPath;
+          const fault = vi.spyOn(privatePath, "fsyncPath").mockImplementation((directory, mode) => {
+            if (directory === join(target, ".tracker")) throw new Error("complete sync failed");
+            sync(directory, mode);
+          });
+          try { await assert.rejects(start(), /complete sync failed/u); } finally { fault.mockRestore(); }
+          assert.deepEqual(layoutEvidence(workspace, target), before);
+          await renew();
+        }
+        if (point === "wrong snapshot") {
+          await assert.rejects(start());
+          assert.deepEqual(layoutEvidence(workspace, target), before);
+        } else {
+          await start();
+          for (const plan of profiles) {
+            const files = legacyLayoutFiles(target, plan.profileId);
+            const binding = { profileId: plan.profileId, installationId: moving.installationId };
+            const current = requireStoreWitness({ ...files, binding }, files.path);
+            assert.equal(current.version, 2);
+            assert.equal(current.generation, plan.preAuthorityGeneration + 1);
+          }
+          const settled = layoutEvidence(workspace, target);
+          await renew();
+          await start();
+          assert.deepEqual(layoutEvidence(workspace, target), settled);
+        }
+        assert.equal(publish.mock.calls.length, 2);
+      };
+      if (["two legacy", "mixed complete", "wrong snapshot", "sync fault"].includes(point)) return await complete();
       publish.mockImplementationOnce(admission => {
         if (point === "committed first") activate(admission);
         throw new Error("interrupted mixed activation");
@@ -534,42 +526,45 @@ it.each(["committed first", "changed backup", "changed last image", "substituted
       await assert.rejects(start(), /interrupted mixed activation/u);
       const saved = legacyLayoutFiles(target, first.profileId), peer = legacyLayoutFiles(target, last.profileId);
       const prior = readFileSync(saved.pin), bystander = readFileSync(peer.pin);
-      if (point === "changed backup") {
-        const backup = join(peer.stateRoot, "profiles", last.profileId, "backups", "authority", last.backupFileName);
-        renameSync(backup, join(target, "original-backup"));
-        writeFileSync(backup, readFileSync(join(target, "original-backup")), { mode: 0o600 });
-      }
-      if (point === "changed last image") {
-        using database = new DatabaseSync(peer.path);
-        database.exec("INSERT INTO artifacts(id,kind,sink_id,version,payload_json,created_at) VALUES('extra','generated','retained',1,'{}','2026-11-02T12:00:00.000Z')");
-      }
-      if (point === "substituted stage") {
-        const path = join(target, ".tracker", `.fixed-layout-${journal.operationId}-complete.stage`);
-        writeFileSync(path, JSON.stringify({ ...journal, phase: "complete" }), { mode: 0o600 });
-      }
-      await lifetime.close();
-      lifetime = await RuntimeLifetimeLock.acquire(0);
-      if (point === "committed first") {
-        const results: string[] = [];
-        publish.mockImplementation(admission => {
-          const result = activate(admission);
-          results.push(result.state);
-          return result;
-        });
-        await start();
-        assert.deepEqual(results, ["already-activated", "activated"]);
-        for (const plan of journal.profiles) {
-          const files = legacyLayoutFiles(target, plan.profileId);
-          const image = requireStoreWitness({ ...files, binding: { installationId: journal.installationId, profileId: plan.profileId } }, files.path);
-          assert.equal(image.version, 2);
-          assert.equal(image.generation, plan.preAuthorityGeneration + 1);
+      damageLayoutPeer(point, target, peer);
+      await renew();
+      const checkResume = async () => {
+        if (point === "committed first") {
+          const results: string[] = [];
+          publish.mockImplementation(admission => {
+            const result = activate(admission);
+            results.push(result.state);
+            return result;
+          });
+          await start();
+          assert.deepEqual(results, ["already-activated", "activated"]);
+          for (const plan of journal.profiles) {
+            const files = legacyLayoutFiles(target, plan.profileId);
+            const image = requireStoreWitness({ ...files, binding: { installationId: journal.installationId, profileId: plan.profileId } }, files.path);
+            assert.equal(image.version, 2);
+            assert.equal(image.generation, plan.preAuthorityGeneration + 1);
+          }
+        } else {
+          const before = layoutEvidence(workspace, target);
+          if (point === "late journal") {
+            publish.mockImplementationOnce(admission => {
+              renameSync(path, join(target, "original-journal"));
+              writeFileSync(path, readFileSync(join(target, "original-journal")), { mode: 0o600 });
+              return activate(admission);
+            });
+          }
+          await assert.rejects(start());
+          assert.equal(publish.mock.calls.length, point === "late journal" ? 2 : 1);
+          if (point === "late journal") {
+            rmSync(path);
+            renameSync(join(target, "original-journal"), path);
+          }
+          assert.deepEqual(layoutEvidence(workspace, target), before);
+          assert.deepEqual(readFileSync(saved.pin), prior);
+          assert.deepEqual(readFileSync(peer.pin), bystander);
         }
-      } else {
-        await assert.rejects(start());
-        assert.equal(publish.mock.calls.length, 1);
-        assert.deepEqual(readFileSync(saved.pin), prior);
-        assert.deepEqual(readFileSync(peer.pin), bystander);
-      }
+      };
+      await checkResume();
       assert.ok(existsSync(join(workspace, ".tracker", "data", ".runtime-source-fence.json")));
     } finally {
       publish.mockRestore();
@@ -580,19 +575,18 @@ it.each(["committed first", "changed backup", "changed last image", "substituted
     }
   });
 
-function interruptLayout(point: string, workspace: string, target: string, files: ReturnType<typeof legacyLayoutFiles>) {
-  const child = spawnSync(process.execPath, ["--import", testProcessImport(), "tests/support/processes/fixed-layout-interruption.ts",
-    point, workspace, target, files.pin], { encoding: "utf8", timeout: 20_000, env: credentialKeychainTestEnvironment(process.env) });
-  assert.equal(child.error, undefined);
-  if (point === "close") {
-    assert.equal(child.status, 0, child.stderr);
-    return;
-  }
-  assert.equal(child.signal, "SIGKILL", child.stderr);
-  assert.equal(existsSync(files.lock), true);
-  const pending = z.looseObject({ value: z.looseObject({ current: z.looseObject({ generation: z.number() }),
-    pending: z.looseObject({ version: z.literal(1), generation: z.number() }) }) }).parse(JSON.parse(readFileSync(files.pin, "utf8"))).value;
-  using database = new DatabaseSync(files.path, { readOnly: true });
-  const expected = point === "after commit" ? pending.pending.generation : pending.current.generation;
-  assert.equal(database.prepare("SELECT authority_generation FROM database_states WHERE id=1").get()?.authority_generation, expected);
+async function interruptLayout(point: string, workspace: string, target: string, files: ReturnType<typeof legacyLayoutFiles>) {
+  const expectedExit = point === "close" ? 0 : "SIGKILL";
+  const deadline = AbortSignal.timeout(20_000);
+  const owned = await startOwnedChild({
+    command: process.execPath, env: credentialKeychainTestEnvironment(process.env), expectedExit,
+    args: ["--import", testProcessImport(), join(process.cwd(), "tests/support/processes/fixed-layout-interruption.ts"), point, workspace, target, files.pin],
+    readyMs: 20_000, stopMs: 2_000, signal: deadline, ready: async () => {},
+  });
+  try {
+    const [code, signal] = await once(owned.child, "exit", { signal: deadline });
+    assert.equal(signal ?? code, expectedExit);
+  } finally { await owned.stop(); }
+  if (point === "close") return;
+  assertInterruptedLayout(point, files);
 }
