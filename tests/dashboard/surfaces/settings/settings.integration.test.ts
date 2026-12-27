@@ -336,7 +336,7 @@ it.each(["pending", "failed"])("explains the credential hold across visits when 
   const replacement = "2026-08-28T18:01:00.000Z";
   const held = (readsAfterWrite: number) => {
     assert.equal(notice(), "The dashboard changed before the result could be confirmed.");
-    assert.equal(host?.querySelector(".settings-save-problem button"), null);
+    assert.equal(host?.querySelector(".settings-save-problem button") === null, true);
     assert.equal(field().disabled, true);
     assert.deepEqual(counts, { writes: 1, readsAfterWrite });
     assert.equal(authority.credentials.read().revision, revision + 1);
@@ -381,7 +381,7 @@ it.each(["pending", "lost"] as const)("explains a %s credential reply across rep
   const replacement = "2026-08-28T18:01:00.000Z";
   const held = () => {
     assert.equal(notice(), "The dashboard changed before the result could be confirmed.");
-    assert.equal(host?.querySelector(".settings-save-problem button"), null);
+    assert.equal(host?.querySelector(".settings-save-problem button") === null, true);
     assert.equal(field().disabled, true);
     assert.equal(counts.writes, 1);
   };
@@ -402,7 +402,7 @@ it.each(["pending", "lost"] as const)("follows a %s credential reply after a day
   const { authority, revision, counts, field, notice, render, finish } = await reopenCredentialSave(() => read.promise, mode, []);
   await render(true, undefined, 1);
   assert.equal(field().disabled, true);
-  assert.equal(host?.querySelector(".settings-save-problem button"), null);
+  assert.equal(host?.querySelector(".settings-save-problem button") === null, true);
   if (mode === "pending") await finish();
   assert.deepEqual(counts, { writes: 1, readsAfterWrite: 2 });
   assert.equal(field().disabled, true);
