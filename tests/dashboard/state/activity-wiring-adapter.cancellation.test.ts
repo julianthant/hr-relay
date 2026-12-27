@@ -244,7 +244,7 @@ it("stops a pending run browse before it can start a day read while hidden", asy
   }
 });
 
-it.each(["changed", "rejected"])("keeps the original Analytics pair when a closed refresh is %s", async reason => {
+it.each(["changed", "rejected", "changed after success"])("keeps the original Analytics pair when a closed refresh is %s", async reason => {
   const a = selection(), b = selection([{ status: "done", title: "Obsolete" }]), fresh = selection([]);
   b.snapshot.token = "ap1.fixture.obsolete";
   const client = clientOf(a);
@@ -273,6 +273,10 @@ it.each(["changed", "rejected"])("keeps the original Analytics pair when a close
       changeRunData(client, a.report.to);
       assert.equal(signal?.aborted, true);
       await act(async () => held.resolve({ selection: b, browse: browseResult(b, browse) }));
+    } else if (reason === "changed after success") {
+      await act(async () => held.resolve({ selection: b, browse: browseResult(b, browse) }));
+      changeRunData(client, a.report.to);
+      assert.equal(signal?.aborted, false);
     } else {
       await act(async () => held.reject(new Error("closed refresh failed")));
     }
@@ -284,7 +288,10 @@ it.each(["changed", "rejected"])("keeps the original Analytics pair when a close
     for (const frame of frames) {
       assert.deepEqual(frame.data, original.data);
       assert.deepEqual(frame.browse, original.browse);
+      assert.equal(frame.exportReady, false);
+      await assert.rejects(frame.exportCsv());
     }
+    assert.equal(vi.mocked(client.exportActivityPopulationCsv).mock.calls.length, 0);
     assert.equal(frames.at(-1)?.reading, true);
     assert.equal(frames.at(-1)?.exportReady, false);
     assert.equal(population.mock.calls.length, 2);
@@ -295,6 +302,54 @@ it.each(["changed", "rejected"])("keeps the original Analytics pair when a close
     assert.deepEqual(reads.mock.calls.map(([value]) => value), [a, b, fresh]);
     await frames.at(-1)!.exportCsv();
     assert.deepEqual(vi.mocked(client.exportActivityPopulationCsv).mock.calls.map(([value]) => value), [fresh]);
+  } finally {
+    visibility.mockRestore();
+    await act(async () => root.unmount());
+  }
+});
+
+it("rejoins the pending list refresh while hidden and accepts its original result", async () => {
+  const a = selection(), b = selection([{ status: "done", title: "Replacement" }]);
+  b.snapshot.token = "ap1.fixture.replacement";
+  const client = clientOf(a);
+  const population = vi.mocked(client.activityPopulation).mockResolvedValueOnce(a).mockResolvedValue(b);
+  const reads = vi.mocked(client.readActivityPopulation);
+  const held = Promise.withResolvers<Awaited<ReturnType<ActivityClient["readActivityPopulation"]>>>();
+  const browse = { metric: "completed" as const, page: 0 };
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const root = createRoot(document.createElement("div"));
+  let state: ReturnType<typeof useActivityWiring>;
+  function Probe({ query }: { query?: string }) {
+    state = useActivityWiring(client, a.report, { ...browse, query }, { sources, enabled: true });
+    return null;
+  }
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    const original = state!;
+    reads.mockReturnValueOnce(held.promise);
+    await act(async () => changeRunData(client, a.report.from));
+    const signal = reads.mock.calls[1]?.[2];
+    await act(async () => root.render(null));
+    visibility.mockReturnValue("hidden");
+    await act(async () => root.render(createElement(Probe)));
+    assert.equal(signal?.aborted, false);
+    assert.deepEqual(state!.data, original.data);
+    assert.deepEqual(state!.browse, original.browse);
+    assert.equal(state!.pending, true);
+    await assert.rejects(state!.exportCsv());
+    await act(async () => held.resolve({ selection: b, browse: browseResult(b, browse) }));
+    assert.equal(signal?.aborted, false);
+    assert.equal(population.mock.calls.length, 2);
+    assert.deepEqual(reads.mock.calls.map(([value]) => value), [a, b]);
+    assert.equal(state!.pending, false);
+    assert.equal(state!.exportReady, true);
+    assert.ok(state!.browse?.state === "loaded");
+    assert.deepEqual(state!.browse.rows.map(row => row.subject), ["Replacement"]);
+    await state!.exportCsv();
+    assert.deepEqual(vi.mocked(client.exportActivityPopulationCsv).mock.calls.map(([value]) => value), [b]);
+    await act(async () => root.render(createElement(Probe, { query: "Replacement" })));
+    assert.equal(reads.mock.calls.length, 2);
+    assert.equal(state!.exportReady, false);
   } finally {
     visibility.mockRestore();
     await act(async () => root.unmount());
