@@ -194,6 +194,11 @@ export async function stageEarlierCrash(Database: typeof DatabaseSync, f: Interr
   const parked = requireLifecycleApplied(f.service.recoverCrash({ ...f.recoveryRequest, expectedVersion }, f.lock));
   assert.equal(parked.lifecycle.state, "parked-write");
   using raw = new Database(join(f.root, "state.db"));
+  restoreEarlierFence(raw, intent, attempt);
+  return { parked, intent, attempt };
+}
+
+export function restoreEarlierFence(raw: DatabaseSync, intent: Extract<WriteIntentRecord, { status: "attempting" }>, attempt: WriteAttemptRecord) {
   const guards = raw.prepare("SELECT sql FROM sqlite_schema WHERE name IN ('write_attempts_immutable','write_intents_no_retry')").all();
   assert.equal(guards.length, 2);
   raw.exec("BEGIN; DROP TRIGGER write_attempts_immutable; DROP TRIGGER write_intents_no_retry");
@@ -206,7 +211,6 @@ export async function stageEarlierCrash(Database: typeof DatabaseSync, f: Interr
     raw.exec(guard.sql);
   }
   raw.exec("COMMIT");
-  return { parked, intent, attempt };
 }
 
 export function assertUnprovedPark(f: Fixture, evidence: Awaited<ReturnType<typeof stageEarlierCrash>>,

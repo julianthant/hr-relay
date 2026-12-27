@@ -37,8 +37,8 @@ const fixtureRoots = {
   "nested-preview": childPreviewNestedRoot,
 };
 
-export async function childWriteRecoveryFixture(
-  world: ReturnType<typeof createRunExecutorTestWorld<BoundProfileStorageFixture>>,
+export async function childWriteRecoveryFixture<Profile extends BoundProfileStorageFixture>(
+  world: ReturnType<typeof createRunExecutorTestWorld<Profile>>,
   mode: keyof typeof fixtureRoots = "single",
   dryRun = false,
 ) {
@@ -75,7 +75,7 @@ export async function childWriteRecoveryFixture(
       : (parallel || delegatedPrerequisite) && workflow === childCrashWrite.descriptor.id ? childCrashWrite.descriptor
       : graph.modules.find(module => module.descriptor.id === workflow)?.descriptor);
   const run = execution.start(selectedRoot.descriptor, startInput(mode, withReads), { dryRun });
-  return { ...h.authority, driver, execution, run };
+  return { ...h.authority, sessions: h.manager, driver, execution, run };
 }
 
 function standaloneDescriptor(workflow: string, receipt: boolean) {
