@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs, { existsSync, readdirSync, readFileSync } from "node:fs";
 import * as windowsPaths from "../../../../src/backend/storage/windows-private-path.js";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { vi } from "vitest";
 import { initializeDashboard } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import { backupNotedPeopleAtCleanShutdown, backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
@@ -19,24 +19,22 @@ import { credentialKeychainTestEnvironment } from "../../../support/helpers/cred
 import { captureNode } from "../../../support/helpers/owned-child.js";
 
 type Profile = {
-  workspace: string;
-  stateRoot: string;
+  workspace: string; stateRoot: string;
   lifetime: RuntimeLifetimeLock;
-  admission: { release(): void };
-  machine: { release(): void };
+  admission: { release(): void }; machine: { release(): void };
   closeController(): Promise<void>;
 };
 const clock = manualClock(new Date("2026-11-04T02:00:00.000Z"));
 
 export async function crashBackup(workspace: string, directory: string, point: "copy" | "move") {
-  const child = captureNode(["--import", testProcessImport(), "--input-type=module", "-e", `
+  const args = ["--import", testProcessImport(), "--input-type=module", "-e", `
     import fs from "node:fs";
     import { registerHooks, syncBuiltinESMExports } from "node:module";
     import { resolve } from "node:path";
     import { publishWindowsPrivateFile } from "./src/backend/storage/windows-private-path.ts";
     globalThis.move = (stage, target) => {
       if (process.argv[3] !== "move" || !target.endsWith(".manifest.json")) return publishWindowsPrivateFile(stage, target);
-      fs.writeFileSync(resolve(process.argv[2], "../../dashboard.db-wal"), "", { flag: "wx" });
+      fs.writeFileSync(resolve(process.argv[1], process.argv[2], "../../dashboard.db-wal"), "", { flag: "wx" });
       publishWindowsPrivateFile(stage, target);
       process.exit(73);
     };
@@ -57,8 +55,10 @@ export async function crashBackup(workspace: string, directory: string, point: "
     const lock = await RuntimeLifetimeLock.acquire(0);
     try { await backupRegisteredPeopleAtCleanShutdown(process.argv[1], lock); }
     finally { await lock.close(); }
-  `, workspace, directory, point], { env: credentialKeychainTestEnvironment(process.env), timeoutMs: 60_000 });
-  await assert.rejects(child, { code: 73 });
+  `, workspace, relative(workspace, directory), point];
+  const root = dirname(dirname(directory)).toLowerCase();
+  assert.ok(!args.join(" ").replaceAll("/", "\\").toLowerCase().includes(root), "windows-root-command");
+  await assert.rejects(captureNode(args, { env: credentialKeychainTestEnvironment(process.env), timeoutMs: 60_000 }), { code: 73 });
 }
 
 function checkSetAside(stage: string) {
