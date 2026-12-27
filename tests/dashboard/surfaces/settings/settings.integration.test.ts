@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act } from "react";
+import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach,describe,it,vi } from "vitest";
 import { ProtectedSettingsNameSchema } from "../../../../src/models/config/protected-settings.js";
 import { ProtectedSettingsCommandRequestSchema,SettingsCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { mountSettingsHarness,settingsAction,syntheticSettingsAuthority } from "../../../support/helpers/dashboard/settings-harness.js";
+import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
+import { button, host, mountReopenable } from "./settings.editor-harness.js";
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 async function setup() { const authority = await syntheticSettingsAuthority(); cleanups.push(authority.close); const mounted = await mountSettingsHarness(authority, "protected-store"); cleanups.push(mounted.close); return { ...mounted, authority }; }
@@ -185,7 +187,6 @@ describe("independent protected Settings surface", () => {
   });
 });
 
-import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { SettingsSaveState } from "../../../../src/dashboard/surfaces/settings/editor/settings-attempt-model.js";
 import { SettingsSaveFeedback } from "../../../../src/dashboard/surfaces/settings/editor/settings-feedback.js";
@@ -222,7 +223,6 @@ it("retains applied feedback until the next draft changes its state", async () =
   }
 });
 
-import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { SettingsPage } from "../../../../src/dashboard/surfaces/settings/settings.js";
 
@@ -256,4 +256,59 @@ describe("closing Settings", () => {
       host.remove();
     }
   });
+});
+
+it("keeps reopened credentials locked through failed and mismatched verification until Retry reads the saved revision", async () => {
+  const authority = await syntheticSettingsAuthority();
+  cleanups.push(authority.close);
+  const before = authority.read();
+  const revision = authority.credentials.read().revision;
+  const resume = Promise.withResolvers<void>();
+  let writes = 0;
+  let readsAfterWrite = 0;
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
+    if (url.endsWith("/commands") && typeof init?.body === "string") {
+      writes++;
+      await resume.promise;
+      return Response.json(authority.execute(ProtectedSettingsCommandRequestSchema.parse(JSON.parse(init.body))));
+    }
+    if (!url.endsWith("/settings/editable")) throw new Error("unexpected request");
+    if (authority.credentials.read().revision === revision) return Response.json(before);
+    readsAfterWrite++;
+    if (readsAfterWrite === 2) throw new Error("offline");
+    return Response.json(readsAfterWrite === 3 ? before : authority.read());
+  } });
+  const render = mountReopenable(client, () => createElement(SettingsPage, {
+    navigation: { section: "credentials", onClose: () => undefined, onSection: () => undefined },
+    profile: { actorId: "local-operator", profileName: "Synthetic Operator", descriptorFingerprint: "d".repeat(64) },
+  }));
+  const field = () => host?.querySelector<HTMLInputElement>('input[name="ucpathUserId"]') ?? assert.fail("missing username");
+  const notice = () => host?.querySelector(".settings-save-problem")?.textContent;
+  await render(true);
+  const input = field();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "synthetic-reopened");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => input.form?.requestSubmit());
+  assert.equal(writes, 1);
+  await render(false);
+  await render(true);
+  assert.equal(field().disabled, true);
+  await act(async () => resume.resolve());
+  assert.equal(readsAfterWrite, 2);
+  assert.equal(notice(), "Could not confirm the save");
+  assert.equal(field().disabled, true);
+  await act(async () => button("Retry").click());
+  assert.equal(readsAfterWrite, 3);
+  assert.equal(notice(), "Could not confirm the save");
+  assert.equal(field().disabled, true);
+  await act(async () => button("Retry").click());
+  assert.equal(readsAfterWrite, 4);
+  assert.equal(notice(), undefined);
+  assert.equal(field().disabled, false);
+  assert.equal(field().value, "synthetic-reopened");
+  assert.equal(authority.credentials.read().revision, revision + 1);
+  assert.equal(authority.credentials.read().entries.ucpathUserId?.value, "synthetic-reopened");
+  assert.equal(writes, 1);
 });

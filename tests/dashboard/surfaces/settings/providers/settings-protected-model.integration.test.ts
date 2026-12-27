@@ -336,6 +336,7 @@ it.each(["current", "replaced"])("verifies recovery settled between render and a
   const { executor, scope } = h.binding();
   const retained = executor.retainedAttempts().find(attemptUnresolved);
   assert.ok(retained);
+  const resolve = vi.spyOn(executor, "resolve");
   const fresh = Promise.withResolvers<EditableSettingsWire>();
   h.current.mockReturnValueOnce(fresh.promise);
   await h.remount(() => {
@@ -351,6 +352,7 @@ it.each(["current", "replaced"])("verifies recovery settled between render and a
   await act(async () => { fresh.resolve(h.authority.read()); });
   assert.deepEqual(h.accepted, authority === "current" ? [1] : []);
   assert.equal(h.controller().locked, authority === "replaced");
+  assert.equal(resolve.mock.calls.length, 1);
   assert.equal(h.sent.length, 1);
 });
 
@@ -389,5 +391,25 @@ it("stops recovery reads when the first read rejects after authority replacement
   assert.deepEqual(h.accepted, []);
   assert.deepEqual(h.problems, []);
   assert.equal(h.controller().locked, true);
+  assert.equal(h.sent.length, 1);
+});
+
+it("keeps a negative recovery settlement uncertain when the adoption read fails", async () => {
+  const h = await holdRecovery();
+  const { executor, scope } = h.binding();
+  const retained = executor.retainedAttempts().find(attemptUnresolved);
+  assert.ok(retained);
+  const resolve = vi.spyOn(executor, "resolve");
+  h.current.mockImplementationOnce(async () => { throw new Error("offline"); });
+  await h.remount(() => {
+    assert.equal(executor.resolve(retained.request.commandId, false, scope)?.kind, "refused");
+  });
+  await h.flush();
+  assert.deepEqual(h.problems, ["Could not confirm the save"]);
+  assert.deepEqual(h.accepted, []);
+  await act(async () => h.reject(new Error("offline")));
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  assert.equal(h.current.mock.calls.length, 2);
+  assert.equal(resolve.mock.calls.length, 1);
   assert.equal(h.sent.length, 1);
 });
