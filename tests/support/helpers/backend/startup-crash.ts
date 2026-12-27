@@ -162,28 +162,35 @@ function beforeCrash(f: Interrupted, history: History) {
   const { runId, claim, now, expectedVersion } = f.recoveryRequest;
   if (history === "pending" || history === "withdrawn") return pauseHistory(f, history === "withdrawn");
   const stop = history === "early stop" || history === "stop";
-  if (!stop && !interruptedBeforeNode(history)) return expectedVersion;
+  if (!stop && !interruptedBeforeNode(history)) return f.run;
   if (stop) {
     const cancel = (version: number) => requireLifecycleApplied(f.service.transition({ commandId: randomUUID(), runId, expectedVersion: version,
       lifecycle: { state: "terminal", outcome: "cancelled", endedAt: now } }));
     const stopped = cancel(expectedVersion);
     assert.equal(stopped.cancelRequested, true);
     assert.deepEqual(cancel(stopped.version), stopped);
-    if (history === "stop") return stopped.version;
+    if (history === "stop") return stopped;
   } else pauseHistory(f, false);
   const atNode = requireLifecycleApplied(f.service.workerTransition({ commandId: randomUUID(), runId, claim, expectedVersion: expectedVersion + 1,
     lifecycle: { state: "running", workerId: claim.workerId, claimedAt: now, heartbeatAt: now, currentNodeId: "crm-dates" } }));
-  if (history !== "resume at node") return atNode.version;
+  if (history !== "resume at node") return atNode;
   const resumed = requireLifecycleApplied(f.service.resumePaused({ commandId: randomUUID(), runId, expectedVersion: atNode.version }));
   assert.equal(resumed.pause, undefined);
-  return resumed.version;
+  return resumed;
 }
 
 export async function stageEarlierCrash(Database: typeof DatabaseSync, f: Interrupted, history: History = "direct") {
-  const intent = await attemptingOwnedWrite({ database: f.database, fence: async input => f.database.authority.writeIntents.fenceAttempt(input) }, f.run);
+  const withdrawn = history === "resume at node" || history === "withdrawn";
+  const run = withdrawn ? beforeCrash(f, history) : f.run;
+  if (withdrawn) {
+    assert.ok(run.lifecycle.state === "running" && run.lifecycle.currentNodeId === "crm-dates");
+    assert.equal(run.pause, undefined);
+    assert.deepEqual(f.database.authority.writeIntents.listByRun(run.envelope.runId), []);
+  }
+  const intent = await attemptingOwnedWrite({ database: f.database, fence: async input => f.database.authority.writeIntents.fenceAttempt(input) }, run);
   const attempt = f.database.authority.writeAttempts.get(intent.currentAttemptId);
   assert.ok(attempt);
-  const expectedVersion = beforeCrash(f, history);
+  const expectedVersion = withdrawn ? run.version : beforeCrash(f, history).version;
   const parked = requireLifecycleApplied(f.service.recoverCrash({ ...f.recoveryRequest, expectedVersion }, f.lock));
   assert.equal(parked.lifecycle.state, "parked-write");
   using raw = new Database(join(f.root, "state.db"));
@@ -249,5 +256,5 @@ function pauseHistory(f: Interrupted, withdraw: boolean) {
   const run = withdraw ? requireLifecycleApplied(f.service.resumePaused({ commandId: randomUUID(), runId, expectedVersion: requested.version })) : requested;
   assert.equal(run.version, requested.version + Number(withdraw));
   assert.equal(run.pause?.state, withdraw ? undefined : "requested");
-  return run.version;
+  return run;
 }
