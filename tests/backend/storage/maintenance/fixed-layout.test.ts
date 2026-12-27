@@ -98,6 +98,13 @@ it("classifies every data/fence/control/binding publication prefix without accep
   assertFixedLayoutMove(f.intent);
   renameSync(join(f.sourceTracker, "control"), join(f.targetTracker, "control"));
   assertFixedLayoutMove(f.intent);
+  const locator = fixedLayoutBindingEntries(f.intent).find(binding => binding.role === "locator");
+  assert.ok(locator);
+  const locatorPath = join(f.targetTracker, "control", locator.path);
+  const prior = readFileSync(locatorPath);
+  writeFileSync(locatorPath, locator.content);
+  assert.throws(() => assertFixedLayoutMove(f.intent), /binding-prefix-invalid/u);
+  writeFileSync(locatorPath, prior);
   for (const [index, binding] of fixedLayoutBindingEntries(f.intent).entries()) {
     assert.throws(() => assertFixedLayoutMove(f.intent, true), /entry-changed/u);
     const path = join(f.targetTracker, binding.tree, binding.path);

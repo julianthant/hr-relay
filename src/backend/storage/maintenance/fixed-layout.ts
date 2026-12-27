@@ -115,7 +115,8 @@ function assertBindingPrefix(bindings: ReturnType<typeof fixedLayoutBindingEntri
 
 export function assertFixedLayoutMove(intent: FixedLayoutIntent, completed = false): void {
   const { sourceData, targetData, sourceControl, targetControl, movedData, movedControl } = checkMovePrefix(intent, completed);
-  const trees = { data: fixedLayoutEntries(movedData ? targetData : sourceData), control: fixedLayoutEntries(movedControl ? targetControl : sourceControl) };
+  const data = movedData ? targetData : sourceData, control = movedControl ? targetControl : sourceControl;
+  const trees = { data: fixedLayoutEntries(data), control: fixedLayoutEntries(control) };
   const bindings = fixedLayoutBindingEntries(intent);
   const published = bindings.map(binding => {
     const row = trees[binding.tree].find(entry => entry.path === binding.path);
@@ -128,16 +129,18 @@ export function assertFixedLayoutMove(intent: FixedLayoutIntent, completed = fal
   assertBindingPrefix(bindings, published, movedControl);
   for (const tree of ["data", "control"] as const) {
     const entries = trees[tree].filter(entry => {
-      if (entry.path.split("/").at(-1) !== `.fixed-layout-${intent.operationId}.stage`) return true;
+      if (!/(?:^|\/)\.fixed-layout-[^/]*\.stage$/u.test(entry.path)) return true;
       if (!movedControl || completed || next?.tree !== tree || entry.path !== join(dirname(next.path), `.fixed-layout-${intent.operationId}.stage`).replaceAll("\\", "/")
         || entry.kind !== "file" || entry.digest !== next.after || (entry.mode & 0o7777) !== 0o600) throw new Error("fixed-layout-binding-stage-changed");
       return false;
     });
-    assertFixedLayoutEntries(intent[tree], entries, movedControl ? bindings.filter(row => row.tree === tree) : [], completed);
+    assertFixedLayoutEntries(intent[tree], entries, movedControl ? bindings.filter(row => row.tree === tree && row.before !== row.after) : [], completed);
   }
   if (canonicalJsonStringify(readFixedLayoutIntent(intent.targetWorkspace)) !== canonicalJsonStringify(intent)) throw new Error("fixed-layout-journal-changed");
-  assertMovingWitnesses(intent, movedData ? targetData : sourceData, movedControl ? targetControl : sourceControl);
-  const allowed = new Set(["fixed-layout.json", `.fixed-layout-${intent.operationId}-moving.stage`, `.fixed-layout-${intent.operationId}-configuring.stage`, ...(movedData ? ["data"] : []), ...(movedControl ? ["control"] : [])]);
+  assertMovingWitnesses(intent, data, control);
+  const allowed = new Set(["fixed-layout.json", `.fixed-layout-${intent.operationId}-moving.stage`, `.fixed-layout-${intent.operationId}-configuring.stage`]);
+  if (movedData) allowed.add("data");
+  if (movedControl) allowed.add("control");
   if (readdirSync(join(intent.targetWorkspace, ".tracker")).some(name => !allowed.has(name))) throw new Error("fixed-layout-target-membership-unknown");
 }
 
@@ -152,7 +155,7 @@ export function assertFixedLayoutConfiguring(intent: FixedLayoutIntent): void {
     const path = `profiles/${profile.profileId}/state.db`, before = intent.data.find(row => row.path === path), after = data.find(row => row.path === path);
     if (before?.kind !== "file" || after?.kind !== "file" || after.device !== before.device || after.inode !== before.inode || after.mode !== before.mode) throw new Error("fixed-layout-person-file-changed");
   }
-  const bindings = [...fixedLayoutBindingEntries(intent), ...intent.profiles.flatMap(plan => layoutWitnessRewrites(intent, plan))];
+  const bindings = [...fixedLayoutBindingEntries(intent).filter(row => row.before !== row.after), ...intent.profiles.flatMap(plan => layoutWitnessRewrites(intent, plan))];
   assertFixedLayoutEntries(intent.data.filter(row => !mutable.has(row.path)), data.filter(row => !mutable.has(row.path)), bindings.filter(row => row.tree === "data"), true);
   assertFixedLayoutEntries(intent.control, fixedLayoutEntries(join(target, "control")), bindings.filter(row => row.tree === "control"), true);
   if (canonicalJsonStringify(readFixedLayoutIntent(intent.targetWorkspace)) !== canonicalJsonStringify(intent)) throw new Error("fixed-layout-journal-changed");

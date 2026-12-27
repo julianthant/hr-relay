@@ -30,8 +30,8 @@ export function readFixedLayoutIntent(workspace: string): FixedLayoutIntent | un
   const stageName = stages[0], stage = stageName === undefined ? undefined : readPrivateFile(join(dirname(path), stageName), { label: "lock", maxBytes: 16 * 1024 * 1024 });
   if (document === undefined && stage === undefined) return undefined;
   const staged = stage === undefined ? undefined : parse(stage.bytes);
-  if (staged && !stage?.bytes.equals(Buffer.from(JSON.stringify(staged) + "\n"))) throw new Error("fixed-layout-journal-stage-changed");
   const intent = validateStage(document === undefined ? staged : parse(document.bytes), staged, stageName, document !== undefined);
+  if (stage && !stage.bytes.equals(Buffer.from(JSON.stringify({ ...intent, phase: staged?.phase }) + "\n"))) throw new Error("fixed-layout-journal-stage-changed");
   if (intent.targetWorkspace !== workspace || intent.targetWorkspace === intent.sourceWorkspace) throw new Error("fixed-layout-workspace-mismatch");
   if (!noSymlinkAncestry(dirname(path), ancestry)) throw new Error("fixed-layout-journal-ancestry-changed");
   return deepFreeze(intent);

@@ -208,8 +208,8 @@ function publishBindings(intent: FixedLayoutIntent, target: string, held: () => 
     if (backupHash(backupFile(path, "managed data").bytes) === binding.after) continue;
     const stage = join(dirname(path), `.fixed-layout-${intent.operationId}.stage`);
     if (first) checkStage();
+    publishLayoutStage(stage, path, Buffer.from(binding.content), { resume: first, before: held });
     first = false;
-    publishLayoutStage(stage, path, Buffer.from(binding.content), { resume: true, before: held });
     fsyncPath(dirname(path));
   }
 }
