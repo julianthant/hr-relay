@@ -1,17 +1,20 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement } from "react";
+import { act, createElement, useMemo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { ToastProvider } from "../../../../../src/dashboard/ds/ui.js";
-import { DashboardClientProvider } from "../../../../../src/dashboard/state/client-context.js";
-import { DashboardAccessContext } from "../../../../../src/dashboard/state/client-context-model.js";
+import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../../../src/dashboard/state/client-context.js";
+import { DashboardAccessContext, useDashboardClient } from "../../../../../src/dashboard/state/client-context-model.js";
 import { protectedReadbackConfirms } from "../../../../../src/dashboard/surfaces/settings/editor/settings-attempt-model.js";
 import { SettingsPage } from "../../../../../src/dashboard/surfaces/settings/settings.js";
 import { CommandResultSchema, ProtectedSettingsCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
 import { FixtureCommandBinding } from "../../../../support/helpers/dashboard/command-binding.js";
 import { createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
-import { SettingsWorkspace } from "../../../../support/helpers/dashboard/settings-workspace.js";
+import { useWorkspaceCatalog } from "../../../../../src/dashboard/app/workspace-catalog-model.js";
+import { useWorkspaceScope } from "../../../../../src/dashboard/app/workspace-command-scope-model.js";
+import { useWorkspaceDay } from "../../../../../src/dashboard/app/workspace-day-model.js";
+import { MOCK_WORKFLOW_COMPOSITION } from "../../../../support/helpers/dashboard/mock-world/workflow-composition.js";
 
 const world = createRunJourneyWorld();
 afterEach(world.cleanup, 60_000);
@@ -57,6 +60,19 @@ function holdSave(origin: string) {
     return send(url, init);
   });
   return { refresh, reply, attempts: () => attempts, reads: () => reads, receipt: () => receipt };
+}
+
+function SettingsWorkspace({ boot, profileTarget, children }: {
+  boot: Awaited<ReturnType<typeof owner>>["boot"]; profileTarget: { profileId: string; epoch: number }; children: ReactNode;
+}) {
+  const client = useDashboardClient();
+  const epoch = useMemo(() => Object.freeze({ client, bootstrap: boot, profileTarget }), [client, boot, profileTarget]);
+  const route = { start: false };
+  const catalog = useWorkspaceCatalog(boot, () => ({ ...MOCK_WORKFLOW_COMPOSITION([]), servedDay: false }));
+  const dayView = useWorkspaceDay(epoch, route, catalog);
+  const { binding } = useWorkspaceScope({ actorId: boot.actor.id, dayView, toast: () => "",
+    authority: { epoch, catalog: catalog.workflowCatalog, profileTarget, route, workflowId: "" } });
+  return createElement(DashboardCommandBindingProvider, { binding, children });
 }
 
 function accountMount(workspace = false) {

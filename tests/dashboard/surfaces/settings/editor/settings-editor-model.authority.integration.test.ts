@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { act,createElement,StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import type { DashboardClient } from "../../../../../src/dashboard/client/index.js";
-import { DashboardClientProvider } from "../../../../../src/dashboard/state/client-context.js";
+import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../../../src/dashboard/state/client-context.js";
 import { useEditableSettings } from "../../../../../src/dashboard/surfaces/settings/editor/settings-editor-model.js";
 import { EditableSettingsWireSchema,type EditableSettingsWire } from "../../../../../src/models/dashboard/settings-editor.js";
 import { createErrorCatalogFailure,formatErrorCatalogFailure } from "../../../../../src/models/failures/error-catalog.js";
@@ -14,7 +14,10 @@ import { dropKeptResults } from "../../../../../src/dashboard/state/async-resour
 import { createDashboardClient, createRowStore, type RowStoreWriter } from "../../../../../src/dashboard/client/index.js";
 import { StreamRowSchema } from "../../../../../src/models/dashboard/subscription.js";
 import { syntheticSettingsAuthority } from "../../../../support/helpers/dashboard/settings-harness.js";
-import { SettingsWorkspace } from "../../../../support/helpers/dashboard/settings-workspace.js";
+import { useWorkspaceCatalog } from "../../../../../src/dashboard/app/workspace-catalog-model.js";
+import { useWorkspaceScope } from "../../../../../src/dashboard/app/workspace-command-scope-model.js";
+import { useWorkspaceDay } from "../../../../../src/dashboard/app/workspace-day-model.js";
+import { MOCK_WORKFLOW_COMPOSITION } from "../../../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { FIXTURE_BOOTSTRAP } from "../../../../support/fixtures/dashboard/fixture-bootstrap.js";
 
 function deliverSettingsRow(rows: RowStoreWriter, document: EditableSettingsWire): void {
@@ -50,11 +53,20 @@ async function setup() {
       children: createElement(FixtureCommandBinding, { actorId, requestKey, rows,
         children: createElement(Harness, { actorId, descriptorFingerprint }) }) })));
   };
-  const workspace = async (currentClient: DashboardClient, profileId: string, epoch: number) => {
-    const boot = structuredClone(FIXTURE_BOOTSTRAP);
-    const children = createElement(Harness, { actorId: boot.actor.id, descriptorFingerprint: boot.descriptorHash });
-    await act(async () => root.render(createElement(DashboardClientProvider, { client: currentClient,
-      children: createElement(SettingsWorkspace, { boot, profileTarget: { profileId, epoch }, children }) })));
+  function Workspace({ epoch }: { epoch: { client: DashboardClient; bootstrap: typeof FIXTURE_BOOTSTRAP; profileTarget: { profileId: string; epoch: number } } }) {
+    const { bootstrap, profileTarget } = epoch;
+    const catalog = useWorkspaceCatalog(bootstrap, () => ({ ...MOCK_WORKFLOW_COMPOSITION([]), servedDay: false }));
+    const route = { start: false };
+    const actorId = bootstrap.actor.id;
+    const authority = { epoch, profileTarget, route, catalog: catalog.workflowCatalog, workflowId: "" };
+    const dayView = useWorkspaceDay(epoch, route, catalog);
+    const { binding } = useWorkspaceScope({ authority, actorId, dayView, toast: () => "" });
+    const children = createElement(Harness, { actorId, descriptorFingerprint: bootstrap.descriptorHash });
+    return createElement(DashboardCommandBindingProvider, { binding, children });
+  }
+  const workspace = async (currentClient: DashboardClient, profileId: string, revision: number) => {
+    const epoch = Object.freeze({ client: currentClient, bootstrap: structuredClone(FIXTURE_BOOTSTRAP), profileTarget: { profileId, epoch: revision } });
+    await act(async () => root.render(createElement(DashboardClientProvider, { client: currentClient, children: createElement(Workspace, { epoch }) })));
   };
   await render();
   return { workspace, problems, authority, initial, newer, client, writes, render, deliver: () => deliverSettingsRow(rows, authority.read()),
