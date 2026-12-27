@@ -17,6 +17,7 @@ type Entry = Readonly<{ command: Command; version: number }>;
 type Execution = {
   state: "claimed" | "validating" | "running";
   node: string | undefined;
+  eligibleNode: string | undefined;
   pauseId: string | undefined;
   stopped: boolean;
 };
@@ -25,6 +26,7 @@ function workerStep(entry: Entry, crash: RecoveryRequest, execution: Execution) 
   const request = CanonicalWorkerTransitionRequestSchema.parse(entry.command.request);
   const { lifecycle, expectedVersion } = request;
   if (!sameClaim(request, crash) || (expectedVersion !== undefined && expectedVersion !== entry.version - 1)) return false;
+  if (lifecycle.state === "claimed") return execution.state === "claimed" && lifecycle.workerId === crash.claim.workerId;
   if (lifecycle.state !== "validating" && lifecycle.state !== "running") return false;
   if (lifecycle.workerId !== crash.claim.workerId) return false;
   if (lifecycle.state === "validating" ? execution.state === "running" : execution.state === "claimed") return false;
@@ -60,11 +62,13 @@ function preservesClaim(entries: readonly Entry[], crash: RecoveryRequest, run: 
   if (first?.command.operation !== "claim-next" || first.version < 2) return false;
   const claim = CanonicalClaimNextRequestSchema.parse(first.command.request);
   if (claim.workflow !== run.envelope.workflow || claim.workerId !== crash.claim.workerId) return false;
-  const execution: Execution = { state: "claimed", node: undefined, pauseId: undefined, stopped: false };
+  const execution: Execution = { state: "claimed", node: undefined, eligibleNode: undefined, pauseId: undefined, stopped: false };
   let version = first.version;
   for (const entry of entries.slice(1)) {
     if (entry.version === version && repeatPause(entry, crash, execution)) continue;
     if (entry.version !== version + 1 || !mutate(entry, crash, execution)) return false;
+    if (execution.pauseId === undefined && !execution.stopped) execution.eligibleNode = execution.node;
+    else if (execution.node !== execution.eligibleNode) execution.eligibleNode = undefined;
     version = entry.version;
   }
   return version === crash.expectedVersion && matchesPark(execution, run, preparePath);
@@ -72,7 +76,7 @@ function preservesClaim(entries: readonly Entry[], crash: RecoveryRequest, run: 
 
 function matchesPark(execution: Execution, run: RunRecord, preparePath: string) {
   if (execution.stopped !== (run.cancelRequested === true)) return false;
-  if (execution.node === undefined || preparePath !== `${run.envelope.traceId}/${execution.node}/prepare`) return false;
+  if (execution.node === undefined || execution.eligibleNode !== execution.node || preparePath !== `${run.envelope.traceId}/${execution.node}/prepare`) return false;
   return run.pause === undefined ? execution.pauseId === undefined : run.pause.state === "requested" && run.pause.commandId === execution.pauseId;
 }
 

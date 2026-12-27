@@ -173,10 +173,13 @@ controller custody. When a worker exits during a submission, Relay parks the run
 attempt together with `RUN_CRASH_WRITE_UNRESOLVED`. Logs asks what happened to the save.
 Even when startup accepts the inspection receipt for an identical database, a parked run with an
 `attempting` intent requires recovery. Relay checks the audited claim, validation and running
-transitions, including any initial step without a node. The worker and claim generation must match,
-and the last running node must match the save attempt’s prepare path. Each version through the latest
-result needs one audited change. A repeated Pause while a request is pending keeps the same version.
-Withdrawing the request advances it. Relay checks the crash command and park time and permits only
+transitions, including any initial step without a node. The same worker can repeat the claimed
+state before validation. The worker and claim generation must match the latest acquisition.
+The last running node must match the save attempt’s prepare path. During that visit to the node,
+the worker must have had a chance to save with neither Pause nor Stop pending. A later interrupt
+does not erase that evidence. Each version through the latest result needs one audited change.
+A repeated Pause while a request is pending keeps the same version. Withdrawing the request
+advances it. Relay checks the crash command and park time and permits only
 renames after the park.
 
 If the database passes admission but this proof fails, Relay leaves the records unchanged, warns
