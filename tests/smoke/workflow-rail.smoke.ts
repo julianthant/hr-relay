@@ -14,9 +14,48 @@ async function checkSelection(dashboard: DashboardPage) {
   const { page } = dashboard;
   const current = dashboard.workflows.locator('button[aria-current="page"]');
   await expect(current).toHaveAccessibleName("Person Lookup");
-  await expect(current).toHaveCSS("content", '""', { pseudo: "before" });
-  await dashboard.workflows.getByRole("button", { name: "Search Smart HR Transactions", exact: true }).click();
+  await expect(current).toHaveCSS("content", "none", { pseudo: "before" });
+  const search = dashboard.workflows.getByRole("button", { name: "Search Smart HR Transactions", exact: true });
+  const action = dashboard.workflows.getByRole("button", { name: "Start run: Search Smart HR Transactions", exact: true });
+  const label = search.locator(".truncate");
+  const geometry = () => label.evaluate(span => {
+    const button = span.closest("button");
+    const plus = button?.nextElementSibling;
+    if (!button || !plus) throw new Error("Missing workflow action");
+    const text = span.getBoundingClientRect();
+    const target = plus.getBoundingClientRect();
+    return {
+      width: text.width,
+      clipped: span.scrollWidth > span.clientWidth,
+      gap: target.left - text.right,
+      overlap: button.getBoundingClientRect().right > target.left,
+      target: [target.width, target.height],
+    };
+  });
+  await expect(action).toHaveCSS("opacity", "0");
+  await expect(label).toHaveCSS("text-overflow", "ellipsis");
+  await expect(label).toHaveCSS("white-space", "nowrap");
+  const idle = await geometry();
+  expect(idle.width).toBeGreaterThan(0);
+  expect(idle).toMatchObject({ clipped: true, gap: 8, overlap: false, target: [24, 24] });
+  for (const control of [label, action]) {
+    await control.hover();
+    await expect(action).toHaveCSS("opacity", "1");
+    expect(await geometry()).toEqual(idle);
+  }
+  await search.click();
+  await expect(search).toHaveAttribute("aria-current", "page");
   const lookup = dashboard.workflows.getByRole("button", { name: "Person Lookup", exact: true });
+  await lookup.hover();
+  await page.keyboard.press("Tab");
+  await expect(action).toBeFocused();
+  await expect(action).toHaveCSS("outline-style", "solid");
+  await expect(action).toHaveCSS("opacity", "1");
+  expect(await geometry()).toEqual(idle);
+  await page.keyboard.press("Shift+Tab");
+  await expect(search).toBeFocused();
+  await expect(search).toHaveCSS("outline-style", "solid");
+  await expect(action).toHaveCSS("opacity", "1");
   await page.keyboard.press("Shift+Tab");
   const start = dashboard.workflows.getByRole("button", { name: "Start run: Person Lookup" });
   if (await start.count()) {
@@ -24,8 +63,9 @@ async function checkSelection(dashboard: DashboardPage) {
     await page.keyboard.press("Shift+Tab");
   }
   await expect(lookup).toHaveCSS("content", "none", { pseudo: "before" });
-  await expect(current).toHaveCSS("content", '""', { pseudo: "before" });
-  await expect(current).toHaveCSS("height", "14px", { pseudo: "before" });
+  await expect(current).toHaveCSS("content", "none", { pseudo: "before" });
+  await expect(current).toHaveCSS("border-radius", "10px");
+  await expect(current).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(lookup).toBeFocused();
   await expect(current).toHaveAccessibleName("Search Smart HR Transactions");
   await expect(current).toHaveText("Search Smart HR Transactions");
