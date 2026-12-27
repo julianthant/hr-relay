@@ -31,7 +31,7 @@ import { testAdmittedWorker, testWorkerLifetime, testRunContinuation } from "../
 
 interface ChildOptions {
   resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined,
-  checkpointPublication?: (reader: Pick<RunRecordService, "read">, run: RunRecord, resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined) => NonNullable<RunExecutorDependencies["publishCheckpoint"]>,
+  checkpointPublication?: (reader: Pick<RunRecordService, "read">, run: RunRecord, resolve: ChildOptions["resolve"]) => NonNullable<RunExecutorDependencies["publishCheckpoint"]>,
   options?: Readonly<{ poolIndex?: number; workbooks?: StartPlannerDeps["workbooks"]; protectedSecrets?: ProtectedSecretSource;
     ocrProviderAvailable?: () => boolean;
     verifyOcrRerunPdf?: Parameters<typeof createStartPlanService>[0]["verifyOcrRerunPdf"];
@@ -40,6 +40,13 @@ interface ChildOptions {
     resolutionDescriptor?: AnyWorkflowDescriptor;
     workerRuntime?: (lifecycle: RunRecordService) => WorkerPoolRuntimeAdoption;
     resources?(reader: Pick<RunRecordService, "read">, run: RunRecord): Pick<RunExecutorDependencies, "providers" | "artifactProjector" | "taskNotes"> }>;
+}
+
+function ocrOptions(options: ChildOptions["options"]) {
+  return {
+    ...(options?.verifyOcrRerunPdf === undefined ? {} : { verifyOcrRerunPdf: options.verifyOcrRerunPdf }),
+    ...(options?.ocrProviderAvailable === undefined ? {} : { ocrProviderAvailable: options.ocrProviderAvailable }),
+  };
 }
 
 function childServices(deps: RunExecutorDependencies, database: AuthorityDatabase, { resolve, options }: ChildOptions) {
@@ -56,8 +63,7 @@ function childServices(deps: RunExecutorDependencies, database: AuthorityDatabas
   const kernel = createCommandKernel({ ...(deps.inquiryReceipt === undefined ? {} : { inquiryReceipt: deps.inquiryReceipt }),
     authority: database, lifecycle, clock, ids: { uuid: randomUUID }, appVersion: "0.1.0",
     workbookRows,
-    ...(options?.verifyOcrRerunPdf === undefined ? {} : { verifyOcrRerunPdf: options.verifyOcrRerunPdf }),
-    ...(options?.ocrProviderAvailable === undefined ? {} : { ocrProviderAvailable: options.ocrProviderAvailable }),
+    ...ocrOptions(options),
     ensureReceipt: runId => {
       const run = database.authority.runs.get(runId); assert.ok(run);
       const descriptor = resolve(run.envelope.workflow); assert.ok(descriptor);
@@ -89,7 +95,8 @@ function workerBinding(deps: RunExecutorDependencies, database: AuthorityDatabas
     const descriptor = resolve(root.envelope.workflow);
     assert.ok(descriptor);
     if (home === undefined) {
-      const admitted = testAdmittedWorker(database, clock, { path, workflow: descriptor.id, poolIndex, browserSystems: deps.stores.stores.flatMap(store => store.kind === "browser" ? [store.namespace] : []) });
+      const admitted = testAdmittedWorker(database, clock, { path, workflow: descriptor.id, poolIndex,
+        browserSystems: deps.stores.stores.flatMap(store => store.kind === "browser" ? [store.namespace] : []) });
       home = { workerId: admitted.workerId, workflow: admitted.member.workflow, ordinal: admitted.member.ordinal,
         createdAt: admitted.member.createdAt, path: realpathSync(path) };
     }
@@ -171,8 +178,7 @@ function childPlans(database: AuthorityDatabase, { clock, inquiryReceipt }: RunE
       const planner = createStartPlanService({ ...receipt, authority: database, authorityRead: database, descriptors: { resolve },
         ...(options?.workbooks === undefined ? {} : { workbooks: options.workbooks }),
         ...(options?.protectedSecrets === undefined ? {} : { protectedSecrets: options.protectedSecrets }),
-        ...(options?.verifyOcrRerunPdf === undefined ? {} : { verifyOcrRerunPdf: options.verifyOcrRerunPdf }),
-        ...(options?.ocrProviderAvailable === undefined ? {} : { ocrProviderAvailable: options.ocrProviderAvailable }),
+        ...ocrOptions(options),
         clock, ids: { uuid: randomUUID }, planTtlMs: 600_000, plannedBy: LOCAL_OPERATOR_ACTOR_ID,
         configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId,
         ...(startOptions.protectedSubmissionBindings === undefined ? {} : { protectedSubmissionBindings: startOptions.protectedSubmissionBindings }) });

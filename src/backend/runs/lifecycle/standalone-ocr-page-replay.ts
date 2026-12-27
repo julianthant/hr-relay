@@ -326,15 +326,20 @@ function retryRefusal(message: string): RunRecordRefusal {
   return { reason: "illegal-transition", from: "terminal", to: "queued", message };
 }
 
+function assertPageRetryEvidence(repositories: AuthorityRepositories, run: RunRecord, root: RunRecord,
+  resolveDescriptor: ((workflowId: string) => AnyWorkflowDescriptor | undefined) | undefined) {
+  if (!authenticateDescendantHome(repositories, run, "standalone-ocr")) throw refuse();
+  assertPageReplayAuthority(run, root, resolveDescriptor?.("ocr-page"));
+  assertReplacementSources(repositories, run, run.envelope.runId);
+  const input = OcrPageWorkflowInputSchema.parse(run.input.parsed.value);
+  if (repositories.ocrExtractions.get(ocrExtractionId(input.page)) !== undefined) throw refuse();
+}
+
 function retryEvidenceRefusal(repositories: AuthorityRepositories, run: RunRecord, root: RunRecord,
   resolveDescriptor: ((workflowId: string) => AnyWorkflowDescriptor | undefined) | undefined): RunRecordRefusal | undefined {
   try {
     if (run !== root) {
-      if (!authenticateDescendantHome(repositories, run, "standalone-ocr")) throw refuse();
-      assertPageReplayAuthority(run, root, resolveDescriptor?.("ocr-page"));
-      assertReplacementSources(repositories, run, run.envelope.runId);
-      const input = OcrPageWorkflowInputSchema.parse(run.input.parsed.value);
-      if (repositories.ocrExtractions.get(ocrExtractionId(input.page)) !== undefined) throw refuse();
+      assertPageRetryEvidence(repositories, run, root, resolveDescriptor);
       return;
     }
     const failed = run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed";

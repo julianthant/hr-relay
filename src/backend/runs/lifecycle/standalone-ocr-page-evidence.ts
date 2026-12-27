@@ -37,17 +37,23 @@ export function claimFacts(repositories: AuthorityRepositories, run: RunRecord, 
   return { claim: claim.fact, steps: facts.filter(row => row.cursor > claim.cursor && (next === undefined || row.cursor < next.cursor)) };
 }
 
-export function failedExtractStep(run: RunRecord, proof: ReturnType<typeof claimFacts> & { failure: { occurredAt: string }; endedAt: string },
+type FailureProof = ReturnType<typeof claimFacts> & { failure: { occurredAt: string }; endedAt: string };
+
+function failureWithinStep(proof: FailureProof, startedAt: string, finishedAt: string) {
+  const failedAt = Date.parse(proof.failure.occurredAt);
+  return Date.parse(proof.claim.at) <= Date.parse(startedAt) && Date.parse(startedAt) <= failedAt
+    && failedAt <= Date.parse(finishedAt) && Date.parse(finishedAt) <= Date.parse(proof.endedAt);
+}
+
+export function failedExtractStep(run: RunRecord, proof: FailureProof,
   [first, last]: ReturnType<typeof claimFacts>["steps"]) {
   if (!first || !last || first.cursor >= last.cursor) return false;
   const start = proof.steps.find(row => row.cursor === first.cursor)?.fact;
   const end = proof.steps.find(row => row.cursor === last.cursor)?.fact;
-  const failedAt = Date.parse(proof.failure.occurredAt);
   return start?.kind === "step-started" && end?.kind === "step-finished"
     && start.execution === `${run.envelope.traceId}/extract#${run.claimGeneration}.1`
     && end.execution === start.execution && end.outcome === "failed" && end.notRunReason === null
-    && Date.parse(proof.claim.at) <= Date.parse(start.at) && Date.parse(start.at) <= failedAt
-    && failedAt <= Date.parse(end.at) && Date.parse(end.at) <= Date.parse(proof.endedAt);
+    && failureWithinStep(proof, start.at, end.at);
 }
 
 function successfulStep(repositories: AuthorityRepositories, run: RunRecord, checkpoint: RunCheckpointRecord) {
@@ -67,10 +73,14 @@ function successfulStep(repositories: AuthorityRepositories, run: RunRecord, che
   return { execution: started.fact.execution, startedAt: started.fact.at, started: started.cursor, finished: finished.cursor, finishedAt: finished.fact.at };
 }
 
+function pageContract(checkpoint: RunCheckpointRecord) {
+  return checkpoint.nodeId === "extract" ? ExtractFormPage : ReadOcrPageReading;
+}
+
 export function checkpointPublication(repositories: AuthorityRepositories, child: RunRecord, checkpoint: RunCheckpointRecord, extract?: RunCheckpointRecord) {
   const event = repositories.timelineEvents.get(deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(checkpoint)), child.envelope.runId);
   verifyPublication(child, checkpoint, event, undefined);
-  const contract = checkpoint.nodeId === "extract" ? ExtractFormPage : ReadOcrPageReading;
+  const contract = pageContract(checkpoint);
   if (event?.source.kind !== "native" || checkpoint.assertion !== undefined
     || checkpoint.output.schemaHash !== deriveSchemaHash(contract.output, "output")
     || checkpoint.implFingerprint !== taskImplFingerprint(contract)) throw refuse();
@@ -102,7 +112,7 @@ function matchesOrigins(checkpoint: RunCheckpointRecord, event: Observation, out
   const identity = { runId: checkpoint.runId, attempt: checkpoint.attempt, nodeId: checkpoint.nodeId, taskId: event.taskId, spanPath: event.spanPath };
   const expected = [];
   const recorded = [];
-  const taskId = checkpoint.nodeId === "extract" ? ExtractFormPage.id : ReadOcrPageReading.id;
+  const taskId = pageContract(checkpoint).id;
   const execution = { runId: checkpoint.runId, attempt: checkpoint.attempt, traceId: event.traceId,
     workflowId: checkpoint.workflowId, nodeId: checkpoint.nodeId, taskId };
   for (const point of event.points) {
@@ -118,16 +128,20 @@ function matchesOrigins(checkpoint: RunCheckpointRecord, event: Observation, out
 }
 
 function matchesEvidence(checkpoint: RunCheckpointRecord, event: Observation, extract: RunCheckpointRecord | undefined) {
-  const live = checkpoint.nodeId === "extract";
-  const contract = live ? ExtractFormPage : ReadOcrPageReading;
+  const contract = pageContract(checkpoint);
   if (event.nodeId !== checkpoint.nodeId || event.taskId !== contract.id || Date.parse(event.ts) > Date.parse(checkpoint.writtenAt)
     || checkpoint.operationSources !== undefined || checkpoint.output.reusedWrite !== undefined) return false;
   const parsed = contract.output.safeParse(checkpoint.output.value);
   if (!parsed.success || canonicalJsonStringify(parsed.data) !== canonicalJsonStringify(checkpoint.output.value)) return false;
   const source = "extraction" in parsed.data ? parsed.data.extraction.source : parsed.data.source;
   if (source.kind !== "provider" || source.providerId !== "chatgpt-subscription" || source.modelId !== CHATGPT_OCR_MODEL) return false;
-  const output = JsonValueSchema.parse(parsed.data);
-  const originalObservedAt = live ? event.observedAt : extract?.provenance[0]?.originalObservedAt;
+  return matchesProvenance(checkpoint, event, JsonValueSchema.parse(parsed.data), extract);
+}
+
+function matchesProvenance(checkpoint: RunCheckpointRecord, event: Observation, output: ReturnType<typeof JsonValueSchema.parse>,
+  extract: RunCheckpointRecord | undefined) {
+  const contract = pageContract(checkpoint);
+  const originalObservedAt = checkpoint.nodeId === "extract" ? event.observedAt : extract?.provenance[0]?.originalObservedAt;
   if (originalObservedAt === undefined) return false;
   const provenance = jsonLeafPaths(output).map(path => ({ path, source: contract.provenance.default, observedAt: event.observedAt, originalObservedAt }));
   return canonicalJsonStringify(provenance) === canonicalJsonStringify(checkpoint.provenance) && matchesOrigins(checkpoint, event, output);
