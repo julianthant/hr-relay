@@ -103,7 +103,11 @@ async function retirementMembers(backupPath: string, manifest: AuthorityBackupMa
 
 function assertRetirementCopies(keepers: readonly CheckedShutdownBackup[], backupPath?: string) {
   if (process.platform !== "win32") return;
-  for (const keeper of keepers) assertWindowsBackupSelfContained(keeper.backupPath);
+  for (const keeper of keepers) {
+    requireCompletedBackup(keeper.manifestPath);
+    assertFilesUnchanged(keeper.files);
+    for (const file of keeper.files.slice(1)) assertWindowsBackupSelfContained(file.path);
+  }
   if (backupPath !== undefined) assertWindowsBackupSelfContained(backupPath);
 }
 
@@ -156,28 +160,26 @@ export async function retainCleanShutdownBackups(input: RuntimeAdmission, clock:
   if (verified === undefined || canonicalJsonStringify(verified.manifest) !== canonicalJsonStringify(fresh.manifest)
     || checked.some(value => value.manifest.authorityGeneration > fresh.manifest.authorityGeneration
       && isProvenNewer(value.manifest, fresh.manifest))) throw new Error("shutdown-backup-retention-unproved");
+  let remaining = checked;
   for (const previous of checked) {
-    if (!isProvenNewer(verified.manifest, previous.manifest) || !hasThreeNewerBackups(checked, previous.manifest)) continue;
+    if (!isProvenNewer(verified.manifest, previous.manifest) || !hasThreeNewerBackups(remaining, previous.manifest)) continue;
     const target = `${previous.manifestPath}${Retiring}`;
     if (existsSync(target)) throw new Error("shutdown-backup-retirement-busy");
     verifyWindowsBackup();
-    for (const keeper of checked) requireCompletedBackup(keeper.manifestPath);
-    assertFilesUnchanged(previous.files);
+    if (process.platform !== "win32") assertFilesUnchanged(previous.files);
     admission.upgrade.assertAuthorityBackupWrite(directory);
-    assertRetirementCopies(checked);
+    assertRetirementCopies(remaining);
     if (process.platform === "win32") publishWindowsPrivateFile(previous.manifestPath, target);
     else renameSync(previous.manifestPath, target);
     fsyncPath(directory);
     await resumeShutdownBackupRetirement(admission, clock, checked);
+    if (process.platform === "win32") remaining = remaining.filter(value => value !== previous);
   }
 }
 
 function checkRetirementFile(path: string, file: ReturnType<typeof retirementManifest>["file"], current: CheckedShutdownBackup[]) {
   requireCompletedBackup(path);
-  for (const keeper of current) {
-    requireCompletedBackup(keeper.manifestPath);
-    assertFilesUnchanged(keeper.files);
-  }
+  if (process.platform !== "win32") for (const keeper of current) assertFilesUnchanged(keeper.files);
   const observed = readPrivateFile(path, { label: "lock", maxBytes: 64_000 });
   if (observed === undefined || !observed.bytes.equals(file.bytes)
     || observed.identity.device !== file.identity.device || observed.identity.inode !== file.identity.inode) throw new Error("shutdown-backup-retirement-changed");

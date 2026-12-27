@@ -1673,10 +1673,15 @@ All Windows dashboards await the backup in the backend because its Windows job
 ends with the backend. The existing stop deadline applies. Where storage custody is available, a
 deadline that interrupts the backup leaves the pending record for startup. The next start retries the recorded people under the lifetime lock.
 Windows holds the state, timeline and dashboard files and their present WALs and journals together
-during the manifest move. Relay checks absent companions before and after the move. A Windows
+during the manifest move. Relay checks the identities of all three copies and rules out SQLite
+companions before publishing the manifest and again before clearing the attempt note. A Windows
 backup counts only when its final manifest exists and its attempt note is gone. Relay checks the
 source files, stopped-store witness, startup receipt step and final manifest identity before removing
 the note. Discovery, retention and retirement replay all exclude attempts that still have a note.
+The Windows session scheduler rechecks file identities and companion absence even when it reuses
+a previous hash check. If a copy changes or gains a companion, the scheduler stops that check
+without retiring an older backup. Shutdown retention rechecks every remaining backup before
+renaming a manifest for retirement.
 
 After a crash, startup moves a matching unfinished manifest back to its temporary name without
 replacing any file. It confirms the identity there before removing the note. If the move fails,
