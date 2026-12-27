@@ -129,7 +129,8 @@ function usePanelWork(conversationPort: AssistantConversationPort, draft?: Compo
   const shown = (identity: number) => identity === generation.current && currentPort.current.conversationPort === conversationPort && currentPort.current.draft === draft;
   function retain(sent: readonly AssistantFile[], identity: number) {
     const latest = conversationPort.retain ? conversationPort.initial() : local.current;
-    const next = { ...latest, files: [...latest.files, ...sent] };
+    const files = new Map([...latest.files, ...sent].map(file => [file.id, file]));
+    const next = { ...latest, files: [...files.values()] };
     conversationPort.retain?.(next);
     if (!conversationPort.subscribe && shown(identity)) {
       local.current = next;
