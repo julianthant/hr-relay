@@ -10,7 +10,7 @@ import { constants, DatabaseSync } from "node:sqlite";
 import { CHANGE_LOG_PAGE_ENTRIES } from "../../../src/backend/storage/sqlite/authority-change-admission.js";
 import { seedStorageReadFixture } from "../../perf/storage-read-fixture.js";
 import { traceSqliteStatements } from "../../perf/sqlite-statement-counter.js";
-import { auditPlans, auditStoreQueryPlans, literalStatements, normalizeSql, tracedStatements, WHOLE_TABLE_READS, type PlanAudit } from "./helpers/query-plan-audit.js";
+import { auditPlans, auditStoreQueryPlans, boundedRecoveryPlan, literalStatements, normalizeSql, tracedStatements, WHOLE_TABLE_READS, type PlanAudit } from "./helpers/query-plan-audit.js";
 
 const validations = await vi.hoisted(async () => {
   vi.resetModules();
@@ -36,7 +36,20 @@ describe("store query plans", () => {
     expect([...traced].some(source => source.startsWith("traced: dashboard"))).toBe(true);
     expect([...traced].some(source => source.startsWith("traced: worker"))).toBe(true);
   });
-
+  it.each(["auditPayloadsWithOutcome", "claimThroughLatest", "hasAttemptingPark"] as const)("bounds crash recovery %s by its indexed keys", name => {
+    const matches = audit.planned.filter(statement => statement.sources.includes(`crashRecoveryReads.${name}`));
+    assert.equal(matches.length, 1);
+    const [read] = matches;
+    assert.ok(read);
+    assert.ok(boundedRecoveryPlan(name, read.plan), read.plan.join("\n"));
+    for (const [index, line] of read.plan.entries()) {
+      for (const term of line.match(/\w+=\?/gu) ?? []) {
+        assert.equal(boundedRecoveryPlan(name, read.plan.with(index, line.replace(term, "family=?"))), false, line);
+      }
+    }
+    assert.equal(boundedRecoveryPlan(name, [...read.plan, "SCAN c"]), false);
+    assert.equal(boundedRecoveryPlan(name, [...read.plan, "USE TEMP B-TREE FOR ORDER BY"]), false);
+  });
   it("plans every collected statement that names a listed table", () => {
     expect(audit.unexplained.map(entry => `${entry.sources.join(", ")}: ${entry.error}`)).toEqual([]);
   });

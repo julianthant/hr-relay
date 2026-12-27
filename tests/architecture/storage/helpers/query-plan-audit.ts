@@ -3,6 +3,7 @@ import { readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import ts from "typescript";
 import { z } from "zod";
 import { manualClock } from "../../../../src/rules/time/clock.js";
@@ -205,6 +206,24 @@ export function auditPlans(database: DatabaseSync, collected: ReadonlyMap<string
     }
   }
   return { explained, planned, scans, unexplained };
+}
+
+export function boundedRecoveryPlan(name: string, plan: readonly string[]): boolean {
+  const command = "SEARCH c USING INDEX sqlite_autoindex_commands_1 (id=?)";
+  if (name === "auditPayloadsWithOutcome") {
+    const audit = "SEARCH a USING INDEX command_audits_command_idx (command_id=?)";
+    return isDeepStrictEqual(plan, [command, audit]) || isDeepStrictEqual(plan, [audit, command]);
+  }
+  if (name === "hasAttemptingPark") {
+    return plan.length === 2 && /^SEARCH intent USING INDEX write_intents_\w+ \(status=\?\)$/u.test(plan[0] ?? "")
+      && plan[1] === "SEARCH runs USING INDEX sqlite_autoindex_runs_1 (id=?)";
+  }
+  if (name !== "claimThroughLatest") return false;
+  const references = "SEARCH r USING COVERING INDEX sqlite_autoindex_run_references_1 (run_id=? AND table_name=?)";
+  const acquisition = "CO-ROUTINE acquisition";
+  const order = "USE TEMP B-TREE FOR ORDER BY";
+  return isDeepStrictEqual(plan, [acquisition, references, command, "SCAN acquisition", references, command, command, order])
+    || isDeepStrictEqual(plan, [acquisition, "MATERIALIZE history", references, command, "SCAN history", "SCAN acquisition", "SCAN h", command, order]);
 }
 
 export async function auditStoreQueryPlans(): Promise<PlanAudit> {
