@@ -18,15 +18,13 @@ function readControl(path: string): unknown {
 }
 
 async function copyStoppedProfile(): Promise<string> {
-  const { currentApplicationDataHostFacts, installedApplicationDataWorkspace } = await import("../../src/backend/app/config/launch-workspace.js");
-  const { assertDisposableDirectory } = await import("../../src/backend/app/config/runtime-isolation.js");
+  const { currentApplicationDataHostFacts } = await import("../../src/backend/app/config/launch-workspace.js");
+  const { assertDisposableDirectory, developmentCopySource } = await import("../../src/backend/app/config/runtime-isolation.js");
   const { readPendingShutdownBackup } = await import("../../src/backend/storage/maintenance/shutdown-backup-launch.js");
   const { copyDisposableProfile, rebindControlWorkspace, rehearsalControlFiles } = await import("../verify/prelogin-rehearsal.js");
   const host = currentApplicationDataHostFacts();
-  const source = installedApplicationDataWorkspace(host, profile);
-  const installed = lstatSync(source, { bigint: true });
-  if (!installed.isDirectory() || realpathSync(source) !== source
-    || lstatSync(join(source, DISPOSABLE_PROFILE_CLONE_MARKER), { throwIfNoEntry: false }) !== undefined) {
+  const source = developmentCopySource(host);
+  if (lstatSync(join(source, DISPOSABLE_PROFILE_CLONE_MARKER), { throwIfNoEntry: false }) !== undefined) {
     throw new Error("disposable-upgrade-source-refused");
   }
   const temporary = realpathSync(tmpdir());

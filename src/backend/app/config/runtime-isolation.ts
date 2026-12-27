@@ -1,9 +1,10 @@
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { readDisposableProfileWorkspace, readRuntimeProfile } from "../../../models/config/secrets.js";
-import { defineRuntimeIsolation, type RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
+import { defineRuntimeIsolation, RuntimeProfileSchema, type RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
 import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../storage/configuration/duo-signing.js";
 
+import { readRegistry } from "./branch-registry.js";
 import { runtimeBranch, branchProfilesRoot, currentApplicationDataHostFacts, installedApplicationDataWorkspace, within, type ApplicationDataHostFacts } from "./launch-workspace.js";
 
 export const runtimeProfile = readRuntimeProfile();
@@ -48,13 +49,35 @@ function assertSeparateWorkspace(workspace: string, installedRoots: readonly str
   }
 }
 
+function assertCopyDirectory(workspace: string, host: ApplicationDataHostFacts, role: "source" | "destination"): void {
+  const overlaps = (path: string) => within(path, workspace) || within(workspace, path);
+  const branches = branchProfilesRoot(host);
+  const roots = RuntimeProfileSchema.options
+    .filter(profile => role === "destination" || profile !== "development")
+    .map(profile => installedApplicationDataWorkspace(host, profile));
+  roots.push(branches);
+  if (roots.some(overlaps)) throw new Error("disposable-profile-overlaps-installed-profile");
+  if (role === "destination" && (realpathSync(workspace) !== workspace || !lstatSync(workspace).isDirectory())) {
+    throw new Error("disposable-profile-directory-refused");
+  }
+  assertSeparateWorkspace(workspace, roots, overlaps);
+  if (role === "source") {
+    const registered = readRegistry(branches).map(row => join(branches, row.binding.folder));
+    assertSeparateWorkspace(workspace, registered, overlaps);
+  }
+}
+
+export function developmentCopySource(host: ApplicationDataHostFacts): string {
+  const source = installedApplicationDataWorkspace(host, "development");
+  if (!lstatSync(source, { bigint: true }).isDirectory() || realpathSync(source) !== source) {
+    throw new Error("disposable-upgrade-source-refused");
+  }
+  assertCopyDirectory(source, host, "source");
+  return source;
+}
+
 export function assertDisposableDirectory(workspace: string, host: ApplicationDataHostFacts): void {
-  const overlapsWorkspace = (path: string) => within(path, workspace) || within(workspace, path);
-  const installedRoots = (["production", "staging", "development"] as const).map(profile => installedApplicationDataWorkspace(host, profile));
-  installedRoots.push(branchProfilesRoot(host));
-  if (installedRoots.some(overlapsWorkspace)) throw new Error("disposable-profile-overlaps-installed-profile");
-  if (realpathSync(workspace) !== workspace || !lstatSync(workspace).isDirectory()) throw new Error("disposable-profile-directory-refused");
-  assertSeparateWorkspace(workspace, installedRoots, overlapsWorkspace);
+  assertCopyDirectory(workspace, host, "destination");
 }
 
 function validateDisposableProfileWorkspace(workspace: string): string {
