@@ -130,7 +130,7 @@ it('reports one refused sync after navigation and shows the stored failure to a 
   const entry = (await client.workbookCatalog()).find(item => item.libraryId === libraryId);
   assert.ok(entry);
   await client.workbookLibraryAction(libraryId, { operationId: 'link', expectedVersion, expectedRevision: entry.state.revision,
-    change: { kind: 'link', url: 'https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/Local.xlsx?view=1' } });
+    change: { kind: 'link', url: 'https://sharepoint.com/Local.xlsx?view=1' } });
   const release = Promise.withResolvers<void>();
   const send = vi.fn<DashboardClient['workbookLibraryAction']>(async (...args) => {
     await release.promise;
