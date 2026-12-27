@@ -62,7 +62,7 @@ export function unconfirmedBulkWorkerToast(request: StartupRequest, reply: Start
 
 export function stoppedWorkerToasts(day: DashboardDayWire, workflowLabel: (workflowId: string) => string): WorkerStartupToast[] {
   const waiting = day.queueSurfaces.filter(row => row.status === "queued" && row.pause === undefined && row.parent === null);
-  return [...new Set(waiting.map(row => row.workflowId))].flatMap(workflowId => {
+  const warnings = [...new Set(waiting.map(row => row.workflowId))].flatMap(workflowId => {
     const workers = day.workerCards.filter(card => card.workflowId === workflowId);
     const stopped = workers.some(card => card.state !== "failed") ? undefined : workers[0]?.stopReason;
     const none = workers.length === 0 && day.workerAuthority.state === "present" && !day.workerAuthority.members.some(member => member.workflow === workflowId);
@@ -76,4 +76,5 @@ export function stoppedWorkerToasts(day: DashboardDayWire, workflowLabel: (workf
     return [{ tone: "warning" as const, name, title: stopped === undefined ? `${name} has no worker, open Sessions`
       : `${name} worker ${WORKER_STOP_REASON_LABEL[stopped]}, open Sessions` }];
   });
+  return [...new Map(warnings.map(warning => [warning.title, warning])).values()];
 }

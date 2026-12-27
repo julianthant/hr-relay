@@ -1,7 +1,7 @@
 import { CalendarDays, PanelLeft, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
-import { DelayedSpinner, EmptyState, FailureNotice, Notice, Panel, PanelBody, Switch } from "../../../../../../src/dashboard/ds/ui.js";
+import { Banner, DelayedSpinner, EmptyState, FailureNotice, Notice, Panel, PanelBody, Switch } from "../../../../../../src/dashboard/ds/ui.js";
 import { deletionNoticeText } from "../../../../../../src/dashboard/app/deletion-notice-model.js";
 import "../../../../../../src/dashboard/surfaces/shared/codex-text.css";
 import { QueueSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
@@ -53,10 +53,12 @@ const STARTUP = {
     ready: 'text="Taking longer than usual"', clock: true, play: page => page.clock.runFor(SLOW_STARTUP_MS) },
 } satisfies Record<StartupState, Story>;
 
-type Banner = "check" | "checks-unavailable" | "unknown" | "reconnected" | "lifecycle" | "unreachable" | "quitting" | "no-worker" | "combined";
+type BannerState = "check" | "checks-unavailable" | "unknown" | "reconnected" | "lifecycle" | "unreachable" | "quitting" | "no-worker" | "combined";
 const problemRow = (title: string, dismiss = false): Story => ({ title, render: () => <StoryFrame>
   <div className="workspace-notices"><FailureNotice form="row" sentence={title} {...(dismiss ? { onDismiss: noop } : {})} /></div>
 </StoryFrame> });
+const noWorkerTitle = "Person Lookup has no worker, open Sessions";
+const noWorkerRow = <Banner form="row" tone="warning" title={noWorkerTitle} />;
 const BANNER = {
   check: problemRow("Check failed · Network ports", true),
   "checks-unavailable": problemRow("Could not load checks", true),
@@ -66,17 +68,19 @@ const BANNER = {
   lifecycle: problemRow("Reopen the app to pause or quit Relay"),
   unreachable: problemRow("Could not reach Relay, reconnecting"),
   quitting: problemRow("Relay quits after runs pause"),
-  "no-worker": problemRow("Person Lookup has no worker, open Sessions"),
-  combined: { title: "Mac Settings with a refused save, two unresolved commands and a result", ready: ".settings-save-problem",
+  "no-worker": { title: noWorkerTitle, render: () => <StoryFrame>
+    <div className="workspace-notices">{noWorkerRow}</div>
+  </StoryFrame> },
+  combined: { title: "Mac Settings with a refused save, an unresolved command, a missing worker and a result", ready: ".settings-save-problem",
     play: page => page.locator('[data-settings-path="preferences.notifications.failures"] [role="switch"]').click(),
     render: () => <SettingsHost section="general" server={settingsStoryServer({ save: "rejected" })} windowNotices={<>
       <div className="workspace-notices">
         <FailureNotice form="row" sentence="Delete not confirmed for 1 run" />
-        <FailureNotice form="row" sentence="Person Lookup has no worker, open Sessions" />
+        {noWorkerRow}
       </div>
       <LateNotice tone="success" title="Reconnected" />
     </>} /> },
-} satisfies Record<Banner, Story>;
+} satisfies Record<BannerState, Story>;
 
 type QueueSlot = "dismiss-failed" | "failed" | "deletion-withdrawn" | "loading" | "invalid-date" | "no-workflows" | "workflow-unavailable";
 const slot = (title: string, body: () => React.ReactNode, extra: Partial<Story> = {}): Story => ({ title,
