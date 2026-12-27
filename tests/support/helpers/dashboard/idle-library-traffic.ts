@@ -62,22 +62,28 @@ function replies(origin: string) {
     if (name === 'catalog' && refresh.fail) throw new TypeError('catalogue interrupted');
     if (name === 'compatibility' && refresh.failFull) throw new TypeError('compatibility interrupted');
   }
-  async function respond(url: string, init: RequestInit | undefined, name?: Path) {
-    const { pathname } = new URL(url);
-    if (pathname.endsWith('/save')) return saveReply(mapping.reply, refresh.pauseSave ? save.promise : undefined, () => fetchReply(url, init, false));
-    if (name === 'list' && refresh.pauseList) await list.promise;
-    const failed = name && discovery(name);
-    if (failed) return failed;
-    const wait = held && name !== undefined || pathname === refresh.pausePath;
-    const served = fetchReply(url, init, wait);
-    if (init?.method === 'POST' && pathname.endsWith('/library-actions')) await actionReply(served, action);
-    if (wait) await hold.promise;
+  async function overlay(served: Promise<Response>, name?: Path) {
     if (name === 'catalog' && refresh.remove) {
       const catalog = WorkbookLibraryCatalogSchema.parse(await (await served).json());
       return Response.json(catalog.filter(entry => entry.libraryId !== refresh.remove));
     }
     if (name === 'list' && mapping.list !== 'current') return changedList(await served, mapping);
     return served;
+  }
+  function shouldHold(pathname: string, name?: Path) {
+    return held && name !== undefined || pathname === refresh.pausePath;
+  }
+  async function respond(url: string, init: RequestInit | undefined, name?: Path) {
+    const { pathname } = new URL(url);
+    if (pathname.endsWith('/save')) return saveReply(mapping.reply, refresh.pauseSave ? save.promise : undefined, () => fetchReply(url, init, false));
+    if (name === 'list' && refresh.pauseList) await list.promise;
+    const failed = name && discovery(name);
+    if (failed) return failed;
+    const wait = shouldHold(pathname, name);
+    const served = fetchReply(url, init, wait);
+    if (init?.method === 'POST' && pathname.endsWith('/library-actions')) await actionReply(served, action);
+    if (wait) await hold.promise;
+    return overlay(served, name);
   }
   function queueMapping(target: string, change: string) {
     mapping.target = target;
