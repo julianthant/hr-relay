@@ -24,8 +24,7 @@
     },
     "backend/storage/admission/admission/settings-upgrade.ts": {
       "backend/storage/maintenance/profile-inventory.ts": 1,
-      "backend/storage/sqlite/authority-database.ts": 1,
-      "backend/storage/sqlite/backup-service.ts": 1
+      "backend/storage/sqlite/authority-database.ts": 1
     },
     "backend/storage/admission/installation/control-upgrade-browser-plan.ts": {
       "backend/storage/admission/admission.ts": 1,
@@ -51,9 +50,6 @@
     },
     "backend/storage/sqlite/authority-database/pending-logout-custody.ts": {
       "backend/storage/maintenance/profile-inventory.ts": 1
-    },
-    "backend/storage/sqlite/authority-database/stopped-upgrades.ts": {
-      "backend/storage/sqlite/backup-service.ts": 1
     }
   },
   "dashboard": {},
