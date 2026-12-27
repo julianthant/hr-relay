@@ -41,6 +41,10 @@ async function openShell(mode: string) {
       }
       return write(operation, signal);
     },
+    async assistantConversation(id, signal) {
+      if (mode === 'lost' && requests.length) await release.promise;
+      return read(id, signal);
+    },
     async assistantRespond(request) {
       requests.push(request);
       const result = await client.assistantRespond(request);
@@ -113,6 +117,10 @@ it.each(['direct', 'lost', 'queue', 'stale', 'refresh', 'replacement'])('names o
     await screen.send(ASSISTANT_MODEL_COMMAND);
     await relay.waitFor(() => panel()?.textContent?.includes('Assistant model:') ? true : undefined, 'setup reply');
     assert.deepEqual(renames, []);
+    if (mode === 'queue') {
+      await relay.press(() => panel()?.querySelector('.hub-header-actions') ?? null, /^New chat$/u);
+      await relay.waitFor(() => panel()?.textContent?.includes('How can I help?') ? true : undefined, 'fresh chat after setup');
+    }
     await screen.send(prompt);
     await screen.received;
     const [{ conversationId, messageId }] = requests;
@@ -131,7 +139,7 @@ it.each(['direct', 'lost', 'queue', 'stale', 'refresh', 'replacement'])('names o
       assert.equal(panel()?.querySelector('textarea')?.value, 'Keep my next draft');
       await screen.press(/^History$/u);
       assert.equal(screen.host.querySelector('.hub-chat-open strong')?.textContent, expected);
-      assert.deepEqual(renames, [{ operation: 'rename', conversationId, expectedRevision: 4, title }]);
+      assert.deepEqual(renames, [{ operation: 'rename', conversationId, expectedRevision: mode === 'queue' ? 3 : 4, title }]);
       assert.equal((await screen.read(conversationId)).title, expected);
     }
     assert.equal(requests.length, 1);
@@ -141,7 +149,7 @@ it.each(['direct', 'lost', 'queue', 'stale', 'refresh', 'replacement'])('names o
   } finally { await screen.close(); }
 });
 
-it('preserves an identical manual title before a delayed answer and after reopening and sending again', async () => {
+it.each(['header', 'history'])('preserves an identical manual title from the %s before a delayed answer and after reopening and sending again', async source => {
   const screen = await openShell('manual');
   const { relay, requests, renames } = screen;
   try {
@@ -149,8 +157,14 @@ it('preserves an identical manual title before a delayed answer and after reopen
     await screen.send(prompt);
     await screen.received;
     const [{ conversationId }] = requests;
-    await screen.press(/^History$/u);
-    await relay.press(() => screen.host.querySelector('.hub-history'), /^Rename chat New chat$/u);
+    if (source === 'history') {
+      await screen.press(/^History$/u);
+      await relay.press(() => screen.host.querySelector('.hub-history'), /^Rename chat New chat$/u);
+    } else {
+      const header = screen.panel()?.querySelector<HTMLButtonElement>('.hub-chat-title');
+      assert.ok(header);
+      await act(async () => header.click());
+    }
     await screen.settle();
     await screen.waitAnswer();
     assert.deepEqual(renames, []);
@@ -163,7 +177,9 @@ it('preserves an identical manual title before a delayed answer and after reopen
     await relay.waitFor(() => screen.panel()?.querySelector('textarea')?.value === '' ? true : undefined, 'second receipt');
     assert.equal(screen.header(), 'New chat');
     assert.deepEqual(renames, [{ operation: 'rename', conversationId, expectedRevision: 3, title: 'New chat' }]);
-    assert.equal((await screen.read(conversationId)).title, 'New chat');
+    const reopened = await screen.read(conversationId);
+    assert.equal(reopened.title, 'New chat');
+    assert.deepEqual(reopened.messages.filter(row => row.kind === 'turn').map(row => row.id), requests.map(request => request.messageId));
     assert.equal(requests.length, 2);
   } finally { await screen.close(); }
 });
@@ -210,5 +226,26 @@ it('leaves a failed reply unnamed even after another turn answers', async () => 
     assert.equal(screen.header(), 'New chat');
     assert.deepEqual(screen.renames, []);
     assert.equal(screen.requests.length, 2);
+  } finally { await screen.close(); }
+});
+
+it('discards a hidden candidate when another window saves the same title before readback', async () => {
+  const screen = await openShell('lost');
+  try {
+    await screen.mount('initial');
+    await screen.send(prompt);
+    await screen.received;
+    const [{ conversationId }] = screen.requests;
+    await screen.press(/^History$/u);
+    const changed = await screen.write({ operation: 'rename', conversationId, expectedRevision: 3, title: 'New chat' });
+    assert.deepEqual(changed, { state: 'saved', conversationId, revision: 4 });
+    await screen.settle();
+    await screen.waitAnswer();
+    assert.deepEqual(screen.renames, []);
+    await screen.relay.press(() => screen.host.querySelector('.hub-slot-header'), /^History$/u);
+    assert.equal(screen.header(), 'New chat');
+    assert.deepEqual(screen.renames, []);
+    assert.equal((await screen.read(conversationId)).revision, 4);
+    assert.equal(screen.requests.length, 1);
   } finally { await screen.close(); }
 });
