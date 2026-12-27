@@ -14,11 +14,17 @@ function removeCopy(workspace: string) {
   assert.equal(lstatSync(workspace, { throwIfNoEntry: false }), undefined);
 }
 
+type Seed = Awaited<ReturnType<typeof createBoundProfileFixture>>;
+
 export function useWindowsProfileTemplate(clock: Clock) {
-  let seed: Awaited<ReturnType<typeof createBoundProfileFixture>>;
+  let seed: Seed;
   let profileId: string;
   let template: string;
-  let released = Promise.resolve();
+  let released: Promise<void> | undefined;
+  let failed = false;
+  function assertReusable() {
+    if (failed) throw new Error("windows-profile-cleanup-failed");
+  }
   beforeAll(async () => {
     seed = await createBoundProfileFixture({ pending: "onboarding" });
   });
@@ -37,34 +43,52 @@ export function useWindowsProfileTemplate(clock: Clock) {
     renameSync(seed.workspace, destination);
     template = destination;
   });
-  afterEach(() => released);
+  afterEach(async () => {
+    while (released) await released;
+    assertReusable();
+  });
   afterAll(async () => {
-    await released;
+    while (released) await released;
     if (template) removeCopy(template);
     else await seed?.close();
   });
   return {
     get profileId() { return profileId; },
     async openProfile(held?: RuntimeLifetimeLock) {
-      await released;
+      while (released) await released;
+      assertReusable();
       const done = Promise.withResolvers<void>();
       released = done.promise;
-      await using files = new AsyncDisposableStack();
-      files.defer(() => done.resolve());
-      createPrivateDirectory(seed.workspace, { mode: 0o700 });
-      files.defer(() => removeCopy(seed.workspace));
-      cpSync(template, seed.workspace, { recursive: true });
-      return await admitCopy(seed, profileId, files, held);
+      return openCopy({ seed, profileId, template, held }, reusable => {
+        failed = !reusable;
+        released = undefined;
+        done.resolve();
+      });
     },
   };
 }
 
-export type WindowsProfileCopy = Awaited<ReturnType<typeof admitCopy>>;
+export type WindowsProfileCopy = Awaited<ReturnType<typeof openCopy>>;
 
-async function admitCopy(seed: Awaited<ReturnType<typeof createBoundProfileFixture>>, profileId: string,
-  files: AsyncDisposableStack, held?: RuntimeLifetimeLock) {
+async function openCopy({ seed, profileId, template, held }: {
+  seed: Seed; profileId: string; template: string; held: RuntimeLifetimeLock | undefined;
+}, release: (reusable: boolean) => void) {
   const { workspace, stateRoot, path } = seed;
-  await using setup = new AsyncDisposableStack();
+  let removed = false, closed = false;
+  await using files = new AsyncDisposableStack();
+  files.defer(() => release(removed && closed));
+  createPrivateDirectory(workspace, { mode: 0o700 });
+  files.defer(() => {
+    removeCopy(workspace);
+    removed = true;
+  });
+  const setup = new AsyncDisposableStack();
+  let closing: Promise<void> | undefined;
+  function closeController() {
+    return closing ??= setup.disposeAsync().then(() => { closed = true; });
+  }
+  files.defer(closeController);
+  cpSync(template, workspace, { recursive: true });
   const lifetime = held ?? await RuntimeLifetimeLock.acquire(0);
   if (!held) setup.defer(() => lifetime.close());
   const machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
@@ -74,10 +98,9 @@ async function admitCopy(seed: Awaited<ReturnType<typeof createBoundProfileFixtu
   assert.equal(admission.stateRoot, stateRoot);
   registerBoundProfile(admission, machine);
   setup.defer(() => unregisterBoundProfile(admission));
-  const controller = files.use(setup.move());
   const cleanup = files.move();
   return { workspace, stateRoot, path, lifetime, machine, admission,
-    closeController: () => controller.disposeAsync(),
+    closeController,
     [Symbol.asyncDispose]: () => cleanup.disposeAsync(),
   };
 }
