@@ -320,7 +320,10 @@ it.each([
       await refresh();
       releaseRead.resolve();
     }
-    if (mode === 'direct failed list lost response') await listFailed.promise;
+    if (mode === 'direct failed list lost response') {
+      await assert.rejects(history.refresh(chatId), /List unavailable/u);
+      await listFailed.promise;
+    }
     if (!replaced && !rejected && !unidentified) return visibleOutcome();
     await relay.waitFor(() => turn !== 'waiting' ? true : undefined, 'the direct receipt');
     assert.equal(turn, mode === 'direct refusal' ? 'idle' : 'unknown');
