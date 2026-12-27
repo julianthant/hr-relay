@@ -94,7 +94,7 @@ export async function library(workbook = newEditableWorkbook()) {
   return { ...net, render, show, adapter, verify, relay, saved, flush };
 }
 
-export async function retainedMapping() {
+async function mappingLibrary() {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const workbook = newEditableWorkbook();
   const first = workbook.sheets[0];
@@ -103,12 +103,17 @@ export async function retainedMapping() {
   const h = await library({ ...workbook, sheets: [first, second] });
   const otherFile = await h.relay.client.workbookCreate({ ...workbook, name: 'Other.xlsx' });
   const view = { sheets: true, selected: h.saved.libraryId };
-  await h.render(view);
+  return { ...h, view, otherFile, path: '/api/v1/workbooks/' + h.saved.libraryId };
+}
+
+export async function retainedMapping() {
+  const h = await mappingLibrary();
+  await h.render(h.view);
   await h.flush();
   h.check(1, 1);
   assert.ok(document.querySelector('button[aria-label="Employee ID column, Employee ID"]'));
   await h.render({});
-  return { ...h, view, otherFile, path: '/api/v1/workbooks/' + h.saved.libraryId };
+  return h;
 }
 
 export async function clearColumn(label = 'Employee ID column, Employee ID') {
@@ -118,4 +123,93 @@ export async function clearColumn(label = 'Employee ID column, Employee ID') {
   const none = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(item => item.textContent === 'None');
   assert.ok(none);
   await act(async () => none.click());
+}
+
+export async function applyMapping(operation: string, h: Awaited<ReturnType<typeof retainedMapping>>) {
+  if (operation === 'edit') await clearColumn();
+  else await h.relay.press(() => document, /^Use for all 2 worksheets$/u);
+}
+
+export async function queuedMapping(operation: string, loss: string) {
+  const h = await retainedMapping();
+  const a = h.otherFile.libraryId;
+  const path = '/api/v1/workbooks/' + a;
+  await h.render({ sheets: true, selected: a });
+  await h.flush();
+  h.refresh.pauseSave = true;
+  await clearColumn();
+  await h.relay.waitFor(() => h.writes.length || undefined, 'other mapping dispatched');
+  const expected = h.adapter().draft(a)?.document;
+  assert.deepEqual(h.writes, ['POST ' + path + '/save']);
+  await h.render(h.view);
+  await applyMapping(operation, h);
+  assert.equal(h.adapter().draft(h.saved.libraryId)?.phase, operation === 'edit' ? 'edited' : 'saved');
+  if (loss === 'removed') h.refresh.remove = h.saved.libraryId;
+  else if (loss === 'compatibility') h.refresh.failFull = true;
+  else h.refresh.fail = true;
+  await act(async () => h.save.resolve());
+  await h.relay.waitFor(() => h.adapter().draft(a)?.phase === 'saved' || undefined, 'first save settled');
+  const stored = await h.relay.client.workbookOpen(a);
+  assert.equal(stored.version, 2);
+  assert.deepEqual(stored.workbook, expected);
+  assert.deepEqual(h.adapter().draft(a)?.opened, stored);
+  return { h, path };
+}
+
+export async function discoveryRace(order: string) {
+  const cold = order === 'cold';
+  const h = cold ? await mappingLibrary() : await retainedMapping();
+  const other = h.otherFile.libraryId;
+  const path = '/api/v1/workbooks/' + other;
+  h.refresh.pauseList = order !== 'after';
+  h.refresh.failList = !cold;
+  h.refresh.pausePath = cold ? h.path : order === 'after' ? path : '';
+  await h.render(cold ? h.view : { sheets: true, selected: other });
+  await h.flush();
+  const id = cold ? h.saved.libraryId : other;
+  assert.equal(Boolean(h.adapter().draft(id)), order === 'before');
+  assert.equal(Boolean(h.adapter().snapshot().error), order === 'after');
+  const stored = cold ? await h.relay.client.workbookSave(id, 1, h.saved.workbook) : h.saved;
+  await act(async () => h.list.resolve());
+  await h.flush();
+  await h.relay.waitFor(() => !h.adapter().snapshot().refreshing || undefined, 'discovery settled');
+  assert.equal(Boolean(h.adapter().snapshot().error), !cold);
+  if (cold) {
+    assert.equal(stored.version, 2);
+    assert.equal(h.adapter().snapshot().files.find(file => file.id === id)?.version, 2);
+  }
+  await act(async () => h.hold.resolve());
+  await h.flush();
+  assert.deepEqual(h.adapter().draft(id)?.opened, cold ? h.saved : h.otherFile);
+  if (!cold) await h.render(h.view);
+  assert.deepEqual(h.adapter().draft(h.saved.libraryId)?.opened, h.saved);
+  h.refresh.failList = false;
+  h.refresh.pauseList = false;
+  h.refresh.pausePath = '';
+  return { h, stored, reads: cold ? [h.path] : [h.path, path], errors: cold ? [] : ['operation-failed'] };
+}
+
+export async function recoverMapping(race: Awaited<ReturnType<typeof discoveryRace>>, operation: string, order: string) {
+  const { h, stored, reads, errors } = race;
+  const id = h.saved.libraryId;
+  const cold = order === 'cold';
+  h.check(cold ? 1 : 2, 1);
+  await h.render({});
+  if (cold) {
+    assert.ok(h.adapter().close(id));
+    reads.push(h.path);
+  }
+  await h.render(h.view);
+  await h.flush();
+  assert.deepEqual(h.adapter().draft(id)?.opened, stored);
+  await h.verify([], reads, errors, stored);
+  if (operation === 'edit' && !cold) await clearColumn('Legal name column, Name');
+  else await applyMapping(operation, h);
+  await h.relay.waitFor(() => h.adapter().draft(id)?.phase === 'saved' && h.adapter().draft(id)?.opened?.version === stored.version + 1 || undefined, 'fresh mapping');
+  const latest = await h.relay.client.workbookOpen(id);
+  assert.equal(latest.version, stored.version + 1);
+  assert.deepEqual(h.adapter().draft(id)?.opened, latest);
+  await h.verify(['POST ' + h.path + (operation === 'edit' ? '/save' : '/copy-mapping')], [...reads, h.path], errors, latest);
+  h.check(cold ? 2 : 3, 2);
+  assert.deepEqual(await h.relay.client.workbookOpen(h.otherFile.libraryId), h.otherFile);
 }

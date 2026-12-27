@@ -24,37 +24,54 @@ async function changedList(response: Response, mapping: { list: string; target: 
   return Response.json(changed);
 }
 
+async function saveReply(reply: string, pause: Promise<void> | undefined, send: () => Promise<Response>) {
+  if (pause) await pause;
+  if (reply === 'ambiguous') throw new TypeError('save interrupted');
+  if (reply === 'refused') {
+    return Response.json({ state: 'error', code: 'WORKBOOK_VERSION_CONFLICT', message: 'Conflict', retryable: false }, { status: 409 });
+  }
+  const served = await send();
+  if (reply === 'lost') throw new TypeError('lost save reply');
+  return served;
+}
+
+async function actionReply(served: Promise<Response>, action: { lose: boolean; id: string }) {
+  const record = WorkbookLibraryActionResultSchema.parse(await (await served).clone().json());
+  action.id = record.action.operationId;
+  if (action.lose) throw new TypeError('lost action reply');
+}
+
 function replies(origin: string) {
   const pending: Promise<Response>[] = [];
   const hold = Promise.withResolvers<void>();
+  const list = Promise.withResolvers<void>();
   let held = false;
   const mapping = { list: 'current', reply: 'known', target: '' };
   const save = Promise.withResolvers<void>();
-  const refresh = { pauseSave: false, remove: '', fail: false };
+  const refresh = { pauseSave: false, remove: '', fail: false, failFull: false, failList: false, pauseList: false, pausePath: '' };
   const action = { lose: false, id: '' };
-  async function respond(url: string, init: RequestInit | undefined, name?: Path) {
-    const { pathname } = new URL(url);
-    const method = init?.method ?? 'GET';
-    const reply = pathname.endsWith('/save') ? mapping.reply : undefined;
-    if (reply && refresh.pauseSave) await save.promise;
-    if (name === 'catalog' && refresh.fail) throw new TypeError('catalogue interrupted');
-    if (reply === 'ambiguous') throw new TypeError('save interrupted');
-    if (reply === 'refused') {
-      return Response.json({ state: 'error', code: 'WORKBOOK_VERSION_CONFLICT', message: 'Conflict', retryable: false }, { status: 409 });
-    }
-    const wait = held && name !== undefined;
+  function fetchReply(url: string, init: RequestInit | undefined, wait: boolean) {
     const served = serve(origin, url, init, wait);
     pending.push(served);
-    if (method === 'POST' && pathname.endsWith('/library-actions')) {
-      const record = WorkbookLibraryActionResultSchema.parse(await (await served).clone().json());
-      action.id = record.action.operationId;
-      if (action.lose) throw new TypeError('lost action reply');
+    return served;
+  }
+  function discovery(name: Path) {
+    if (name === 'list' && refresh.failList) {
+      return Response.json({ state: 'error', code: 'DASHBOARD_READ_FAILED', message: 'List failed', retryable: false }, { status: 503 });
     }
+    if (name === 'catalog' && refresh.fail) throw new TypeError('catalogue interrupted');
+    if (name === 'compatibility' && refresh.failFull) throw new TypeError('compatibility interrupted');
+  }
+  async function respond(url: string, init: RequestInit | undefined, name?: Path) {
+    const { pathname } = new URL(url);
+    if (pathname.endsWith('/save')) return saveReply(mapping.reply, refresh.pauseSave ? save.promise : undefined, () => fetchReply(url, init, false));
+    if (name === 'list' && refresh.pauseList) await list.promise;
+    const failed = name && discovery(name);
+    if (failed) return failed;
+    const wait = held && name !== undefined || pathname === refresh.pausePath;
+    const served = fetchReply(url, init, wait);
+    if (init?.method === 'POST' && pathname.endsWith('/library-actions')) await actionReply(served, action);
     if (wait) await hold.promise;
-    if (reply === 'lost') {
-      await served;
-      throw new TypeError('lost save reply');
-    }
     if (name === 'catalog' && refresh.remove) {
       const catalog = WorkbookLibraryCatalogSchema.parse(await (await served).json());
       return Response.json(catalog.filter(entry => entry.libraryId !== refresh.remove));
@@ -68,7 +85,7 @@ function replies(origin: string) {
     mapping.list = change === 'missing' || change === 'replacement' ? change : 'current';
     held = true;
   }
-  return { respond, save, refresh, queueMapping, action, pending, hold, delay(value: boolean) { held = value; } };
+  return { respond, save, list, refresh, queueMapping, action, pending, hold, delay(value: boolean) { held = value; } };
 }
 
 export function libraryTraffic(origin: string) {
