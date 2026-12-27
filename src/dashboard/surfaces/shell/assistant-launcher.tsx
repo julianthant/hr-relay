@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { Tooltip } from "../../ds/ui.js";
 import { AssistantMark } from "./assistant-mark.js";
-import { assistantOpen, useAssistantNeedsYou, useAssistantMarkState, useAssistantOpen } from "./assistant-launcher-model.js";
+import { assistantOpen, useAssistantProposals, useAssistantMarkState, useAssistantOpen } from "./assistant-launcher-model.js";
 import { createLauncherPlace } from "./assistant-launcher-place.js";
 import { shortcutLabel, useShortcutPreferences } from "../settings/navigation/keyboard-preferences-model.js";
 import "./assistant-launcher.css";
 
-export function AssistantLauncher({ profileId }: { profileId?: string }) {
-  const open = useAssistantOpen(), needs = useAssistantNeedsYou(), state = useAssistantMarkState();
+export function AssistantLauncher({ profileId, priorityNotifications = 0 }: { profileId?: string; priorityNotifications?: number }) {
+  const open = useAssistantOpen(), needs = priorityNotifications + useAssistantProposals(), state = useAssistantMarkState(needs);
   const chord = useShortcutPreferences().bindings.assistant[0];
   const [held, setHeld] = useState(false);
   const [{ endsDrag, ...place }] = useState(() => createLauncherPlace(profileId, setHeld));

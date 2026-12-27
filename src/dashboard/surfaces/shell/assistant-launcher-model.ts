@@ -7,14 +7,13 @@ const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 const emit = () => { for (const listener of listeners) listener(); };
 
-let servedNeeds = 0, openProposals = 0;
+let openProposals = 0;
 export const assistantNeeds = {
-  report(count: number) { if (count !== servedNeeds) { servedNeeds = count; emit(); } },
   reportProposals(count: number) { if (count !== openProposals) { openProposals = count; emit(); } },
-  get: () => servedNeeds + openProposals,
+  get: () => openProposals,
 };
-export function useAssistantNeedsYou(): number {
-  return useSyncExternalStore(subscribe, () => assistantNeeds.get(), () => 0);
+export function useAssistantProposals(): number {
+  return useSyncExternalStore(subscribe, assistantNeeds.get, () => 0);
 }
 
 export const assistantOpen = {
@@ -97,8 +96,7 @@ export const assistantActivity = {
   get: () => activity,
 };
 
-export function useAssistantMarkState(): MarkState {
+export function useAssistantMarkState(needs: number): MarkState {
   const live = useSyncExternalStore(subscribe, assistantActivity.get, () => undefined);
-  const needs = useAssistantNeedsYou();
   return live ?? (needs > 0 ? "needs-you" : "idle");
 }

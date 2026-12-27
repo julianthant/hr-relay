@@ -4,7 +4,6 @@ import type { DashboardClient } from "../client/index.js";
 import { readWithDeadline } from "../client/read-deadline.js";
 import { observeResource } from "../state/async-resource.js";
 import { buildSettingsNav, resolveSettingsSection } from "../surfaces/settings/settings-model.js";
-import { assistantNeeds } from "../surfaces/shell/assistant-launcher-model.js";
 import { preflightAttention } from "./commands/preflight-attention.js";
 import type { ActiveTakeover, AppRouteState } from "./navigation/url-state.js";
 import { STARTUP_READ_DEADLINE_MS } from "./startup/first-screen.js";
@@ -65,7 +64,6 @@ export function usePreflightAttention(client: DashboardClient) {
   return notice?.client === client ? { sentence: notice.sentence, onDismiss: () => setNotice(undefined) } : undefined;
 }
 
-export function useWindowSignals(page: string, priorityNotifications: number): void {
+export function useWindowSignals(page: string): void {
   useEffect(() => { document.title = `${page} — Relay`; }, [page]);
-  useEffect(() => { assistantNeeds.report(priorityNotifications); }, [priorityNotifications]);
 }

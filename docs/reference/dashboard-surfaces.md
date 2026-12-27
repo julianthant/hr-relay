@@ -703,7 +703,8 @@ Declared requirements stay visible when the open-session list is empty.
 The assistant starts closed and opens through its launcher or keyboard shortcut. Opening focuses
 the available composer, the account action or a panel control. Escape, Close and the shortcut return
 focus from the panel to the launcher. The floating panel leaves the dashboard available. The launcher
-counts unread priority notifications and open Assistant proposals.
+adds unread priority notifications from the current workspace inbox to the open Assistant proposal count.
+Its accessible name and attention mark use the same total.
 
 The launcher floats over the queue, Logs and Spreadsheets in the same place. Drag it, or move it with
 the arrow keys while it has focus; press Home or drop it near its corner to return it.
