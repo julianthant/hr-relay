@@ -21,6 +21,7 @@ for (const width of [1024, 1440]) {
     const title = page.locator("[data-demo-row-title]");
     const names = "Alexandria Montgomery-Rivera, Morgan Bailey, Casey Taylor";
     await expect(title).toHaveText(names);
+    await expect(title).toHaveAccessibleName(names);
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     const before = await title.boundingBox();
     expect(before).not.toBeNull();
