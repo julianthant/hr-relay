@@ -3,15 +3,15 @@ import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { profileBrowserClosure } from "../../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
-import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
+import { stoppedUpgradeInspection } from "../../../../../src/backend/storage/sqlite/authority-database/stopped-upgrade-inspection.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { hostFacts, readyBoundEight } from "../../../../support/helpers/storage/ready-bound-upgrade.js";
 
 it("keeps a ready upgrade owner revoked when a mismatched source check lands right after the final inspection", async () => {
   const fixture = await readyBoundEight(), operation = fixture.acquireRestore();
-  const inspect = AuthorityDatabase.stopped.inspectStoppedUpgrade.bind(AuthorityDatabase.stopped);
+  const inspect = stoppedUpgradeInspection.inspectStoppedUpgrade.bind(stoppedUpgradeInspection);
   let fingerprint: string | undefined;
-  const final = vi.spyOn(AuthorityDatabase.stopped, "inspectStoppedUpgrade").mockImplementation(options => {
+  const final = vi.spyOn(stoppedUpgradeInspection, "inspectStoppedUpgrade").mockImplementation(options => {
     const result = inspect(options);
     const { admission, path, snapshotLifetime } = options;
     if (snapshotLifetime === undefined) {
