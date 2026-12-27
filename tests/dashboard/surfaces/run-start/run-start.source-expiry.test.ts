@@ -30,6 +30,7 @@ it.each(["ready", "expired"])("retires the %s rerun when both actor and binding 
       await act(async () => view.pending.resolve({ state: "available", snapshot: previous }));
       await settleAll();
       assert.deepEqual(view.preview.mock.calls.at(-1)?.[0].snapshot, previous);
+      assert.equal(view.preview.mock.calls.at(-1)?.[0].draft.browserMode, "headless");
     } else {
       await act(async () => view.render(1));
       assert.ok(retryButton());
@@ -42,6 +43,7 @@ it.each(["ready", "expired"])("retires the %s rerun when both actor and binding 
     assert.equal(document.body.textContent?.includes(source.label), false);
     assert.equal(view.preview.mock.calls.at(-1)?.[0].snapshot, null);
     assert.equal(view.preview.mock.calls.at(-1)?.[0].pdfInput.draft, null);
+    assert.equal(view.preview.mock.calls.at(-1)?.[0].draft.browserMode, "headed");
     await act(async () => view.render(0));
     assert.equal(retryButton() === undefined, true);
     assert.deepEqual([view.read.mock.calls.length, view.currentRead.mock.calls.length], [1, 0]);

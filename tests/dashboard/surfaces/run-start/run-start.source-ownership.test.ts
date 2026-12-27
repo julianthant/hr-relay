@@ -282,6 +282,9 @@ it("keeps one outstanding one-click submission through Today rollover until its 
     await settleLong();
     assert.equal(execute.mock.calls.length, 1);
     await act(async () => view.render(1, { rollover: true }));
+    await act(async () => startTransition(() => view.render(1, { rollover: true, open: false, hide: true })));
+    assert.ok(view.suspended.mock.calls.length > 0);
+    assert.doesNotMatch(document.body.textContent ?? "", /Launch hidden/u);
     await act(async () => view.render(1, { rollover: true, refresh: true }));
     await settleAll();
     assert.match(document.body.textContent ?? "", /The dashboard changed before the result could be confirmed/u);
