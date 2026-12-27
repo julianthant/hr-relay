@@ -6,7 +6,7 @@ import * as witness from "../../../../src/backend/storage/admission/stopped-stor
 import { withOperationProof } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
 import * as snapshot from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { closeFenceWriter, prepareFenceCommit, readFenceTree, releaseFenceRows } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
-import { changeLogHighWater } from "../../../../src/backend/storage/sqlite/authority-change-admission.js";
+import * as changes from "../../../../src/backend/storage/sqlite/authority-change-admission.js";
 import { Tables } from "../../../../src/backend/storage/sqlite/restore-write-fences.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
@@ -95,6 +95,52 @@ function insert(start: number, end: number) {
     SELECT CAST(i AS TEXT),'generated',CAST(i AS TEXT),1,'{}','2026-11-02T12:00:00.000Z' FROM n`;
 }
 
+function artifactWriter(database: ReturnType<typeof AuthorityDatabase.open>, at: string, calls: Parameters<typeof witness.beginStoreWitness>[]) {
+  return (occurrence: number, edit?: (raw: DatabaseSync) => void) => database.withAuthorityTransaction(repositories => {
+    const call = calls.at(-1);
+    assert.ok(call);
+    const raw = call[0].database;
+    edit?.(raw);
+    repositories.notificationHealth.put({ concern: "disk-space", active: true, occurrence, samples: [], observedAt: at, createdAt: at });
+    return raw;
+  });
+}
+
+it.each([32, 2049])("reads one protected row across change pages and on the next save with %i artifacts", async count => {
+  const profile = await createBoundProfileFixture({ sharedMachine: true });
+  const { admission, path } = profile;
+  const at = "2026-11-02T12:00:00.000Z";
+  try {
+    using database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock: manualClock(new Date(at)) });
+    const store = witness.storeOwner(admission, admission.profileBinding.profileId);
+    const begin = vi.spyOn(witness, "beginStoreWitness");
+    try {
+      const save = artifactWriter(database, at, begin.mock.calls);
+      const raw = save(1, db => db.exec(insert(1, count)));
+      save(2);
+      let prior = witness.requireStoreWitness(store, path).fences;
+      for (const [occurrence, edits] of [[3, 257], [4, 1]] as const) {
+        const cursor = changes.changeLogHighWater(raw);
+        const update = raw.prepare("UPDATE artifacts SET version=version+1 WHERE id='1'");
+        const edit = () => {
+          for (let index = 0; index < edits; index++) assert.equal(update.run().changes, 1);
+          assert.equal(changes.changeLogHighWater(raw), cursor + edits);
+        };
+        const pages = vi.spyOn(changes, "readAuthorityChanges");
+        try {
+          assert.deepEqual(observedSave(() => save(occurrence, edit)), ['SELECT * FROM artifacts WHERE "id"=?']);
+          const reads = pages.mock.calls.map(([, after, limit]) => [after - cursor, limit]);
+          assert.deepEqual(reads, edits === 257 ? [[0, 256], [256, 256]] : [[0, 256]]);
+        } finally { pages.mockRestore(); }
+        const next = witness.requireStoreWitness(store, path).fences;
+        assert.notEqual(next, prior);
+        assert.equal(next, readFenceTree(raw).digest);
+        prior = next;
+      }
+    } finally { begin.mockRestore(); }
+  } finally { await profile.close(); }
+});
+
 it.each(["peer", "cursor", "gap"])("refuses admission release after writer index disposal fails on %s", async loss => {
   const profile = await createBoundProfileFixture({ sharedMachine: true });
   const recovery = createBrowserSourceRecovery();
@@ -117,28 +163,25 @@ it.each(["peer", "cursor", "gap"])("refuses admission release after writer index
         }
       };
     });
-    const save = (occurrence: number, sql?: string) => database.withAuthorityTransaction(repositories => {
-      const call = begin.mock.calls.at(-1);
-      assert.ok(call);
-      if (sql) call[0].database.exec(sql);
-      repositories.notificationHealth.put({ concern: "disk-space", active: true, occurrence, samples: [], observedAt: at, createdAt: at });
-    });
+    const save = artifactWriter(database, at, begin.mock.calls);
     try {
-      save(1, insert(1, 2049));
-      save(2);
-      const call = begin.mock.calls.at(-1);
-      assert.ok(call);
-      const raw = call[0].database;
-      const high = changeLogHighWater(raw);
+      save(1, raw => raw.exec(insert(1, 2049)));
+      const raw = save(2);
+      const high = changes.changeLogHighWater(raw);
       if (loss !== "gap") begin.mockImplementationOnce((input, cursor, version) =>
         original(input, cursor + Number(loss === "cursor"), version + Number(loss === "peer")));
       armed = true;
-      assert.throws(() => save(3, loss === "gap" ? insert(2050, 2306) : undefined), error => {
+      const removeChange = () => {
+        raw.exec(insert(2050, 2307));
+        assert.equal(changes.changeLogHighWater(raw), high + 258);
+        assert.equal(raw.prepare("DELETE FROM authority_changes WHERE seq=?").run(high + 257).changes, 1);
+      };
+      assert.throws(() => save(3, loss === "gap" ? removeChange : undefined), error => {
         assert.ok(error instanceof AuthoritySourceClosureUnprovedError);
         recovery.retain(error);
         recovery.retain(closure);
         assert.equal(raw.isTransaction, false);
-        assert.equal(changeLogHighWater(raw), high);
+        assert.equal(changes.changeLogHighWater(raw), high);
         assert.throws(() => profile.admission.release(), held => held === error);
         assert.equal(error.cause, closure);
         assert.deepEqual(error.errors, [closure]);
@@ -162,12 +205,12 @@ it.each([32, 2048, 8191, 8192, 8193])("updates only changed paths on an enrolled
     const store = witness.storeOwner(admission, admission.profileBinding.profileId);
     const save = (sql: string, gap = false) => {
       database.exec("BEGIN IMMEDIATE");
-      const capture = witness.beginStoreWitness(input, changeLogHighWater(database), Number(database.prepare("PRAGMA data_version").get()?.data_version));
+      const capture = witness.beginStoreWitness(input, changes.changeLogHighWater(database), Number(database.prepare("PRAGMA data_version").get()?.data_version));
       assert.ok(capture);
       try {
         database.exec(`${sql};
           UPDATE database_states SET authority_generation=authority_generation+1,search_state='invalid',search_generation=NULL WHERE id=1`);
-        witness.commitWithStoreWitness({ ...input, capture, high: gap ? undefined : changeLogHighWater(database) }, () => database.exec("COMMIT"));
+        witness.commitWithStoreWitness({ ...input, capture, high: gap ? undefined : changes.changeLogHighWater(database) }, () => database.exec("COMMIT"));
       } finally {
         if (database.isTransaction) database.exec("ROLLBACK");
         releaseFenceRows(database);
