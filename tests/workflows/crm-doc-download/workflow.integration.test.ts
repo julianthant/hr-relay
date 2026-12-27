@@ -56,7 +56,7 @@ import { sequentialIdFactory } from "../../support/fixtures/phase1f-run-fixtures
 import { duoCeremonyGatesOver } from "../../support/helpers/duo-ceremony-fixtures.js";
 import { assertMismatchedRunRefusesRowChoices } from "../../support/helpers/backend/mismatched-row-choice.js";
 import { unexpectedWorkbookSync } from "../../support/helpers/backend/workbook-sync.js";
-import { assertCrmArchive, assertCrmFailure, crmStepOmissions, crmRerunText, CRM_DOCUMENT_RECORDS_FIXTURE, prepareCrmWorkbooks } from "../../support/fixtures/crm-doc-download.js";
+import { assertCrmArchive, assertCrmFailure, crmStepOmissions, crmRerunInput, CRM_DOCUMENT_RECORDS_FIXTURE, prepareCrmWorkbooks } from "../../support/fixtures/crm-doc-download.js";
 async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing" | "download-failed" | "partial" | "empty" | "search-miss"
   | "all-failed" | "shared-row" | "manual-partial" | "retry-download" | "cancelled" | "split" | "split-blank" | "manual-search" | "manual-package" | "manual-reference",
   descriptor: AnyWorkflowDescriptor = crmDocDownloadModule.descriptor,
@@ -77,12 +77,13 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
     h.clock.setWall(f.clock.now());
     const library = createWorkbookLibraryService({ repository: h.database.authority.workbooks, clock: f.clock, sync: unexpectedWorkbookSync });
     const { libraryId, workbookReferences } = await prepareCrmWorkbooks(library, mode, ambiguous);
-    const startRun = (rerun?: { people: string; runId: string; expectedVersion: number }) => {
+    const startRun = (rerun?: ReturnType<typeof crmRerunInput> & { runId: string; expectedVersion: number }) => {
       const planner = createStartPlanService({ authority: h.database, authorityRead: h.database, clock: f.clock, ids: h.plannerIds,
         descriptors: { resolve: id => id === descriptor.id ? descriptor : undefined }, planTtlMs: 600000, workbooks: library, plannedBy: "local-operator",
         configFingerprint: f.snapshot.fingerprint, configSnapshotId: f.snapshot.configSnapshotId });
       const startRequest = { workflowId: descriptor.id, submissions: [{ people: rerun?.people ?? "10000001;Two@example.test" }], dryRun: false, workbookReferences,
-        ...(rerun && { rerunSource: { runId: rerun.runId, expectedVersion: rerun.expectedVersion, intent: "rerun" as const, selectedStepKeys: descriptor.timeline.map(step => step.key) } }) };
+        ...(rerun && { selectedStepKeys: rerun.selectedStepKeys, rerunSource: { runId: rerun.runId, expectedVersion: rerun.expectedVersion,
+          intent: "rerun" as const, selectedStepKeys: rerun.selectedStepKeys } }) };
       const stepOmissions = crmStepOmissions(mode, rerun !== undefined);
       if (mode === "manual-search") {
         const selectedStepKeys = ["reference", "read-idocs", "package-worksheets"];
@@ -470,8 +471,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       runId = successor.envelope.runId;
       await resumeRun(true);
       assert.equal(result.state, "done");
-      const terminal = f.db.authority.runResults.get(runId);
-      assert.ok(terminal);
+      const terminal = f.db.authority.runResults.get(runId); assert.ok(terminal);
       await assertCrmArchive(terminal.result.value, f.snapshot.config.paths.onboardingDocsDir, runId, false);
       for (const nodeId of ["workbook-reference", "document-rows"]) assert.equal(f.db.authority.runCheckpoints.latest(descriptor.id, entry.itemId, nodeId)?.runId, runId);
       assert.equal(f.db.authority.artifactOutbox.listPending().length, 0);
@@ -518,10 +518,10 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
         assert.deepEqual(await zip.file("Fixture, Legal EID/Signed Offer Letter.pdf")?.async("nodebuffer"), crmPdf("worksheet person 1"));
         assert.equal(draft.snapshot.typed, undefined);
         assert.equal(draft.snapshot.failedDownloads, 1);
-        const people = crmRerunText(descriptor, draft.snapshot, libraryId);
-        assert.equal(people, "two@example.test");
+        const input = crmRerunInput(descriptor, draft.snapshot, libraryId);
+        assert.equal(input.people, "two@example.test");
         assert.deepEqual(f.db.authority.writeIntents.countDryRunEvidenceByRun(runId), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
-        runId = startRun({ people, runId, expectedVersion: run.version }).runId;
+        runId = startRun({ ...input, runId, expectedVersion: run.version }).runId;
         assert.notEqual(runId, initialRunId);
         await resumeRun(true);
         assert.equal(result.state, "done");

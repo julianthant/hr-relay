@@ -151,7 +151,7 @@ export function assertCrmFailure(state: string, terminal: RunResultRecord | unde
   assert.equal(evidence.failureDigest, deriveTerminalFailureDigest(failure));
 }
 
-export function crmRerunText(descriptor: AnyWorkflowDescriptor, snapshot: RerunValuesSnapshot, libraryId: string) {
+export function crmRerunInput(descriptor: AnyWorkflowDescriptor, snapshot: RerunValuesSnapshot, libraryId: string) {
   const surface = descriptor.surfaces.inputRun;
   assert.ok(surface && descriptor.workbookReference);
   const workflow: RunStartWorkflow = {
@@ -164,8 +164,9 @@ export function crmRerunText(descriptor: AnyWorkflowDescriptor, snapshot: RerunV
   assert.deepEqual(draft.referenceSelections, { [ONBOARDING_ROSTER_TYPE_ID]: { libraryId, sheetIds: ["july"] } });
   assert.deepEqual(draft.manualRows, []);
   assert.deepEqual(draft.copiedOmissions, {});
-  assert.deepEqual(selectedStepKeys(draft, workflow), descriptor.timeline.map(step => step.key));
-  return draft.text;
+  const keys = selectedStepKeys(draft, workflow);
+  assert.deepEqual(keys, descriptor.timeline.map(step => step.key));
+  return { people: draft.text, selectedStepKeys: [...keys] };
 }
 
 export function crmStepOmissions(mode: string, rerun: boolean) {
