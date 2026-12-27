@@ -186,9 +186,9 @@ async function freshStartupWarnings(workspace: string) {
   `, workspace, clock.now().toISOString()], { env: credentialKeychainTestEnvironment(process.env), timeoutMs: 60_000 });
   return stderr.split("An unfinished backup file could not be identified.").length - 1;
 }
-
 export async function checkInterruptedBackup(f: Profile, id: string, scenario: "move" | "torn" | "missing" | "linked" | "linked move") {
-  f.admission.release(); f.machine.release();
+  f.admission.release();
+  f.machine.release();
   await f.closeController();
   const directory = join(f.stateRoot, "backups", "authority");
   const manifests = () => readdirSync(directory).filter(name => name.endsWith(".manifest.json")), previous = manifests();
@@ -267,9 +267,9 @@ async function checkCloseFailure(f: Profile) {
   `, f.workspace], { env: credentialKeychainTestEnvironment(process.env), timeoutMs: 60_000 });
   assert.doesNotMatch(stderr, /Backup not made|Backup made/u);
 }
-
 export async function checkBackupFailure(f: Profile, id: string, scenario: "close" | "retention" | "retry" | "identity") {
-  f.admission.release(); f.machine.release();
+  f.admission.release();
+  f.machine.release();
   writePendingShutdownBackup(f.workspace, [id]);
   const warnings = vi.spyOn(process.stderr, "write");
   const retain = vi.spyOn(retention, "retainCleanShutdownBackups");

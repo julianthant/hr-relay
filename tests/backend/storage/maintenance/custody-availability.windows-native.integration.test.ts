@@ -132,13 +132,10 @@ async function writeInspectedTestBackup(f: WindowsProfileCopy, createdAt: string
   const manifest = AuthorityBackupManifestSchema.parse({ kind: "hrauto-authority-backup", manifestVersion: 4,
     logFiles: { timeline: copyBackupLog(f.stateRoot, path, "timeline"), dashboard: copyBackupLog(f.stateRoot, path, "dashboard") },
     backupFileName, sourceDatabaseIdentity: authoritySourceDatabaseIdentity({ kind: "profile", binding }),
-    applicationId: observed.applicationId, schemaVersion: observed.schemaVersion, ...binding,
-    pageCount: observed.pageCount, authorityGeneration: observed.authorityGeneration,
-    authorityContentFingerprint: observed.authorityContentFingerprint, createdAt, byteSize: bytes.length,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
+    applicationId: observed.applicationId, schemaVersion: observed.schemaVersion, ...binding, pageCount: observed.pageCount, authorityGeneration: observed.authorityGeneration,
+    authorityContentFingerprint: observed.authorityContentFingerprint, createdAt, byteSize: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"),
     verification: { state: "verified", observedFrom: "backup-copy", observedAt: createdAt,
-      applicationId: observed.applicationId, schemaVersion: observed.schemaVersion, ...binding,
-      pageCount: observed.pageCount, authorityGeneration: observed.authorityGeneration,
+      applicationId: observed.applicationId, schemaVersion: observed.schemaVersion, ...binding, pageCount: observed.pageCount, authorityGeneration: observed.authorityGeneration,
       authorityContentFingerprint: observed.authorityContentFingerprint, quickCheck: observed.quickCheck,
       foreignKeyViolations: observed.foreignKeyViolations, invariantViolations: observed.invariantViolations, exactTableRegistry: observed.exactTableRegistry } });
   const manifestPath = `${path}.manifest.json`;
@@ -182,7 +179,8 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     const directory = join(f.stateRoot, "backups", "authority");
     const donor = join(f.workspace, "donor.db");
     const timestamp = "2026-11-04T02:00:01.000Z";
-    f.admission.release(); f.machine.release();
+    f.admission.release();
+    f.machine.release();
     copyFileSync(f.path, donor);
     {
       using database = new DatabaseSync(donor);
@@ -255,11 +253,11 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   });
   it.each(["killed writer", "torn frame", "checkpoint", "log only"])("reads the last Windows commit after %s", async scenario => {
     await using f = await openProfile();
-    f.admission.release(); f.machine.release();
+    f.admission.release();
+    f.machine.release();
     const log = scenario === "log only";
     const source = log ? join(f.stateRoot, "timeline.db") : f.path;
-    const sql = log ? "UPDATE activity_timing_revision SET revision=revision+1 WHERE id=1"
-      : "UPDATE database_states SET updated_at='2026-11-04T02:00:01.000Z' WHERE id=1";
+    const sql = log ? "UPDATE activity_timing_revision SET revision=revision+1 WHERE id=1" : "UPDATE database_states SET updated_at='2026-11-04T02:00:01.000Z' WHERE id=1";
     const query = log ? "SELECT revision AS value FROM activity_timing_revision" : "SELECT updated_at AS value FROM database_states";
     const child = captureNode(["--input-type=module", "-e", `
       import { DatabaseSync } from "node:sqlite";
@@ -296,7 +294,8 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   });
   async function captureBackup(at: typeof clock) {
     await using f = await openProfile();
-    f.admission.release(); f.machine.release();
+    f.admission.release();
+    f.machine.release();
     const settled = await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, at).catch((error: unknown) =>
       assert.fail(`Windows backup setup failed. ${backupRefusalMessage(error)} ${backupFailure(error).stage ?? "unknown"}`));
     assert.deepEqual(settled, new Set([profiles.profileId]));
@@ -322,7 +321,8 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   beforeAll(async () => { priorBackup = await captureBackup(clock); });
   it.each(["commit", "new WAL", "WAL at manifest move"])("discards the Windows attempt after a late %s", async scenario => {
     await using f = await openProfile();
-    f.admission.release(); f.machine.release();
+    f.admission.release();
+    f.machine.release();
     const directory = installBackup(f, priorBackup), previous = workspaceSnapshot(directory);
     assert.equal(Object.keys(previous).filter(name => name.endsWith(".manifest.json")).length, 1);
     assert.equal(existsSync(join(f.stateRoot, "dashboard.db-wal")), false);
@@ -352,7 +352,8 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     try {
       await assert.rejects(backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock), error => refused(error, "authority-readonly-source-changed", injected));
     } finally {
-      move.mockRestore(); spy.mockRestore();
+      move.mockRestore();
+      spy.mockRestore();
       syncBuiltinESMExports();
     }
     assert.ok(after, "the late change must run before the backup is refused");
@@ -596,5 +597,4 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       operation.assertHeld(); assert.throws(() => operation.assertAvailable()); f.machine.assertLive(); f.lifetime.assertHeld();
     } finally { reads?.close(); operation.release(); }
   });
-
 });
