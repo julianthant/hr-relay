@@ -82,7 +82,8 @@ export function SheetsV2({ onOpenRun, leaveSheet }: { onOpenRun?: (runId: string
   const { sheets, fields, workbookFields, catalogSettled } = useSheetCatalog(wiring);
   const toasts = useSheetToasts();
   const { importDraft, importFile, importMenu: menuProps, sharePoint } = useSheetImport(adapter, toasts, access);
-  const { back, resetBack, discardOnBack, mapping, repair } = useOpenSheetActions(adapter, openId, { setOpenId, access }, toasts);
+  const mappingAccess = { ...access, canEdit: () => access.canEdit() && wiring.currentPanel() };
+  const { back, resetBack, discardOnBack, mapping, repair } = useOpenSheetActions(adapter, openId, { setOpenId, access: mappingAccess }, toasts);
   const recovery = useMappingReload(adapter, openId, access.canEdit, toasts);
   const { discard } = recovery;
   const { menu, tags, dialog, unconfirmed, recheck } = useLibraryActions(adapter, sheets, { setOpenId, access, pending: wiring.pendingLibraries }, toasts);

@@ -36,6 +36,7 @@ function libraryReads(library: SpreadsheetLibrary) {
     watchCatalogOnly: () => watchLibrary(library, 'raw', () => void readCatalog(library)),
     watchCatalog: () => watchLibrary(library, 'full', () => void loadCatalog(library, true)),
     watchList: () => watchLibrary(library, 'list', () => void listFiles(library, 'passive')),
+    ownsPanel: (owner: object) => library.panelOpen?.owner === owner,
     prepareMapping: (id: string) => prepareMapping(library, id),
     list: () => listFiles(library, 'command'),
     readVersion: (libraryId: string, version: number) => readFileVersion(library, libraryId, version),
@@ -100,25 +101,25 @@ export function useSpreadsheetWiringAdapter(enabled: boolean, selectedId: string
   const snapshot = useSyncExternalStore(adapter.subscribe, adapter.snapshot, adapter.snapshot);
   useEffect(() => enabled && loadList ? adapter.watchList() : undefined, [adapter, enabled, loadList, authority]);
   useEffect(() => enabled && showCatalog ? adapter.watchCatalog() : undefined, [adapter, enabled, showCatalog, authority]);
-  const panel = useRef<object>(undefined);
+  const owner = useMemo(() => ({ adapter, enabled, selectedId, authority }), [adapter, enabled, selectedId, authority]);
+  const panel = useRef(owner);
+  panel.current = owner;
+  const currentPanel = () => panel.current === owner && adapter.ownsPanel(owner);
   useEffect(() => {
     if (!enabled) return;
     if (selectedId === null) {
       void adapter.open(null);
       return;
     }
-    const owner = {};
-    panel.current = owner;
     void adapter.openPanel(selectedId, owner);
     return () => {
-      panel.current = undefined;
       adapter.releasePanel(owner);
     };
-  }, [adapter, enabled, selectedId, authority]);
+  }, [adapter, enabled, selectedId, authority, owner]);
   const retryOpen = () => {
-    if (panel.current && selectedId !== null && snapshot.openFailure?.id === selectedId && adapter.snapshot().openFailure === snapshot.openFailure) {
-      void adapter.openPanel(selectedId, panel.current);
+    if (currentPanel() && selectedId !== null && snapshot.openFailure?.id === selectedId && adapter.snapshot().openFailure === snapshot.openFailure) {
+      void adapter.openPanel(selectedId, owner);
     }
   };
-  return { ...snapshot, adapter, retryOpen, key: selectedId === null ? null : adapter.key(selectedId), draft: adapter.draft(selectedId) };
+  return { ...snapshot, adapter, currentPanel, retryOpen, key: selectedId === null ? null : adapter.key(selectedId), draft: adapter.draft(selectedId) };
 }

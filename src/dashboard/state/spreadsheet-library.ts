@@ -1,7 +1,7 @@
 import type { DashboardClient } from '../client/index.js';
 import { DashboardClientError } from '../client/errors.js';
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from '../../models/failures/error-catalog.js';
-import type { WorkbookSummary, WorkbookType } from '../../models/dashboard/workbooks.js';
+import type { SavedWorkbook, WorkbookSummary, WorkbookType } from '../../models/dashboard/workbooks.js';
 import type { WorkbookCompatibility, WorkbookLibraryAction, WorkbookLibraryEntry } from '../../models/dashboard/workbook-library.js';
 import { cellText } from '../../rules/spreadsheets/cell-text.js';
 import type { EditableWorkbook } from '../../rules/spreadsheets/workbook-io.js';
@@ -35,6 +35,7 @@ export interface SpreadsheetLibrary {
   readonly consumers: Map<AbortController, LibraryDemand>;
   readonly passive: Partial<Record<LibraryDemand, Set<AbortController>>>;
   readAuthority: object;
+  readonly staleMappings: WeakSet<SavedWorkbook>;
   readReady: boolean;
   listing: number;
   listed: boolean;
@@ -51,7 +52,7 @@ const UNREAD: LibrarySnapshot = { files: [], loading: true, refreshing: false, o
 
 export function createSpreadsheetLibrary(client: WorkbookLibraryQueries): SpreadsheetLibrary {
   return { client, listeners: new Set(), drafts: new Map(), aliases: new Map(), origins: new Map(), libraryIntents: new Map(), typeIntents: new Map(),
-    consumers: new Map(), passive: {}, snapshot: UNREAD, readAuthority: client, readReady: true, listing: 0, listed: false, catalogRequest: 0 };
+    staleMappings: new WeakSet(), consumers: new Map(), passive: {}, snapshot: UNREAD, readAuthority: client, readReady: true, listing: 0, listed: false, catalogRequest: 0 };
 }
 
 function operatorReason(error: unknown): string | undefined {

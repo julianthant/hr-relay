@@ -23,7 +23,7 @@ vi.mock('../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js', asyn
   const actual = await importOriginal<typeof import('../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js')>();
   return { useSpreadsheetWiringAdapter: (...args: Parameters<typeof actual.useSpreadsheetWiringAdapter>) => wiring.live
     ? actual.useSpreadsheetWiringAdapter(...args)
-    : ({ adapter: wiring.adapter, catalog: wiring.catalog, compatibility: wiring.compatibility, catalogLoading: wiring.loading,
+    : ({ adapter: wiring.adapter, currentPanel: () => true, catalog: wiring.catalog, compatibility: wiring.compatibility, catalogLoading: wiring.loading,
     catalogError: wiring.error, openError: undefined, draft: wiring.draft, pendingLibraries: wiring.pending }),
   };
 });
@@ -36,6 +36,7 @@ beforeEach(() => {
   wiring.live = false;
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   wiring.adapter = { changeLibrary: vi.fn(async () => ({ state: 'refused', message: 'No.' })), refreshCatalog: vi.fn(async () => undefined), snapshot: vi.fn(() => ({ catalog: wiring.catalog, pendingLibraries: wiring.pending })) };
+  wiring.adapter.prepareMapping = vi.fn(() => async () => () => true);
   wiring.catalog = [make('roster', 'Roster.xlsx', { pinned: true, linked: true })];
   wiring.loading = false; wiring.error = undefined; wiring.pending = []; wiring.draft = undefined;
   wiring.compatibility = undefined; wiring.read = () => new Promise<never>(() => {});

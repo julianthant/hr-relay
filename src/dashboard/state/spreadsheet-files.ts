@@ -13,6 +13,13 @@ async function requestList(library: SpreadsheetLibrary, passive: boolean) {
   try {
     const records = await libraryRead(group, signal => client.workbookList(signal));
     if (request !== library.listing) return;
+    const summaries = new Map(records.map(record => [record.libraryId, record]));
+    for (const { opened } of drafts.values()) {
+      if (!opened) continue;
+      const record = summaries.get(opened.libraryId);
+      if (record?.createdAt === opened.createdAt && record.version === opened.version && record.savedAt === opened.savedAt) library.staleMappings.delete(opened);
+      else library.staleMappings.add(opened);
+    }
     const files = records.map(record => {
       const key = draftKey(library, record.libraryId), draft = drafts.get(key);
       return draft ? draftRow(library, key, draft) : withOrigin(library, summaryRow(key, record), record.libraryId);
@@ -38,18 +45,21 @@ export function listFiles(library: SpreadsheetLibrary, mode: 'passive' | 'comman
 }
 
 export function prepareMapping(library: SpreadsheetLibrary, id: string) {
-  const key = draftKey(library, id), draft = library.drafts.get(key);
-  if (!library.passive.list || !draft?.opened || draftHoldsSave(draft) || library.libraryIntents.has(draft.opened.libraryId)) return;
-  const { opened } = draft;
-  const authority = library.readAuthority;
-  const pending = listFiles(library, 'command');
-  const revision = library.listing;
-  return pending.then(records => {
-    const record = records?.find(item => item.libraryId === opened.libraryId);
-    return () => library.readAuthority === authority && library.listing === revision && library.readReady
-      && draftKey(library, id) === key && library.drafts.get(key) === draft && !library.libraryIntents.has(opened.libraryId)
-      && record?.createdAt === opened.createdAt && record.version === opened.version && record.savedAt === opened.savedAt;
-  });
+  const key = draftKey(library, id), panel = library.panelOpen, authority = library.readAuthority;
+  const document = library.drafts.get(key)?.document;
+  const current = () => library.readAuthority === authority && draftKey(library, id) === key && library.panelOpen === panel
+    && (!panel || (panel.id === id && !panel.controller.signal.aborted && library.drafts.get(key)?.document === document));
+  return async () => {
+    const draft = library.drafts.get(key);
+    if (!current() || !draft?.opened || library.libraryIntents.has(draft.opened.libraryId)) return;
+    const { opened } = draft;
+    if (draftHoldsSave(draft)) return () => current() && library.drafts.get(key) === draft;
+    const pending = library.pendingList && listFiles(library, 'command');
+    const revision = library.listing;
+    if (pending && !await pending) return;
+    return () => current() && library.listing === revision && library.readReady && library.drafts.get(key) === draft
+      && !library.staleMappings.has(opened) && !library.libraryIntents.has(opened.libraryId);
+  };
 }
 
 const cleared = { opening: undefined, openError: '', openFailure: undefined };

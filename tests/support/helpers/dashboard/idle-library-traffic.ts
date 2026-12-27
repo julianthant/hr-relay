@@ -54,7 +54,13 @@ function replies(origin: string) {
     if (name === 'list' && mapping.list !== 'current') return changedList(await served, mapping);
     return served;
   }
-  return { respond, mapping, action, pending, hold, delay(value: boolean) { held = value; } };
+  function queueMapping(target: string, change: string) {
+    mapping.target = target;
+    mapping.reply = change;
+    mapping.list = change === 'missing' || change === 'replacement' ? change : 'current';
+    held = true;
+  }
+  return { respond, queueMapping, action, pending, hold, delay(value: boolean) { held = value; } };
 }
 
 export function libraryTraffic(origin: string) {

@@ -516,17 +516,17 @@ it.each(['selection', 'revisit', 'pagehide', 'missing', 'replacement', 'refused'
     h.show('hidden');
     await h.render(h.view);
     h.check(1, 1);
-    h.delay(true);
-    if (change === 'missing' || change === 'replacement') h.mapping.list = change;
-    h.mapping.target = id;
-    h.mapping.reply = change;
+    h.queueMapping(id, change);
     await clearColumn();
     await h.flush();
     h.check(2, 1);
     await clearColumn('Legal name column, Name');
     const draft = () => h.adapter().draft(id);
     const documentBeforeSave = draft()?.document;
-    assert.deepEqual(documentBeforeSave?.sheets[0].columnBindings?.map(binding => binding.fieldId), [null, null, 'roster.notes']);
+    assert.ok(documentBeforeSave);
+    const bindings = documentBeforeSave.sheets[0].columnBindings;
+    assert.ok(bindings);
+    assert.deepEqual(bindings.map(binding => binding.fieldId), [null, null, 'roster.notes']);
     if (change === 'selection' || change === 'revisit') {
       await h.render({ sheets: true, selected: h.otherFile.libraryId });
       if (change === 'revisit') await h.render(h.view);

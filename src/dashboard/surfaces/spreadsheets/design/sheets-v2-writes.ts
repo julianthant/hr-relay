@@ -92,15 +92,15 @@ export function editMapping(
     }
   }
   adapter.change(id, patch === null ? initializeMissingColumnBindings(current, worksheet) : withSheetMapping(current, worksheet, patch), true);
-  const mine = ++writes.edits;
+  const mine = ++writes.edits, prepare = adapter.prepareMapping(id);
   const turn = writes.queue.then(async () => {
     await settleEarlier(adapter, id);
     let result: SpreadsheetSaveResult | undefined;
     for (let attempt = 0; attempt < 5; attempt++) {
       const latest = adapter.draft(id);
       if (!canEdit() || !latest || !draftHasUnsavedWork(latest)) break;
-      const pending = adapter.snapshot().refreshing && adapter.prepareMapping(id);
-      if (pending && (!(await pending)() || !canEdit())) {
+      const ready = await prepare();
+      if (!ready?.() || !canEdit()) {
         result = { state: 'refused', reason: changesUnavailable.message };
         break;
       }
@@ -137,11 +137,11 @@ export function reloadSavedMapping(adapter: Adapter, id: string, canEdit: () => 
 }
 
 export function copyMapping(adapter: Adapter, id: string, worksheet: string, canEdit: () => boolean): Promise<LibraryChangeResult> {
-  const writes = writesOf(adapter), draft = adapter.draft(id);
+  const writes = writesOf(adapter), draft = adapter.draft(id), prepare = adapter.prepareMapping(id);
   const turn = writes.queue.then(async () => {
     if (!canEdit() || draft?.phase !== 'saved' || adapter.draft(id) !== draft) return changesUnavailable;
-    const pending = adapter.snapshot().refreshing && adapter.prepareMapping(id);
-    if (pending && (!(await pending)() || !canEdit())) return changesUnavailable;
+    const ready = await prepare();
+    if (!ready?.() || !canEdit() || adapter.draft(id) !== draft) return changesUnavailable;
     return adapter.copyMapping(id, worksheet);
   });
   writes.queue = turn;
