@@ -73,7 +73,6 @@ process.on("message", message => {
 })
 process.send("ready")
 `;
-
 async function hold(path: string, mode: string) {
   return startOwnedChild({
     command: process.execPath,
@@ -87,7 +86,6 @@ async function hold(path: string, mode: string) {
     },
   });
 }
-
 async function setup(resources: AsyncDisposableStack) {
   const fixture = createWindowsPrivateFixture();
   resources.defer(fixture.close);
@@ -108,7 +106,6 @@ async function setup(resources: AsyncDisposableStack) {
   const run = (step: Parameters<typeof withWindowsRootCustody>[2]) => withWindowsRootCustody(admission, root, step);
   return { root, nested, file, lifetime, admission, workspace: fixture.root, run };
 }
-
 function failFinalQuery(fault: string, work: Error) {
   const native = windowsPath.loadNative();
   let active = false;
@@ -149,7 +146,6 @@ function failFinalQuery(fault: string, work: Error) {
     closed: () => closed,
   };
 }
-
 describe.skipIf(process.platform !== "win32")("Windows stopped root custody", () => {
   it("proves the fixture command census with the real Windows query", async () => {
     await using resources = new AsyncDisposableStack();
@@ -183,13 +179,18 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     assert.deepEqual(observations, [2]);
     assert.equal(calls.mock.calls.length, 4);
   });
-  it.each(["busy", "lost", "changed", "unknown", "none", "failed", "stable", "timeout"])("checks protected process evidence for %s", async mode => {
+  it.each(["busy", "alternating mappings", "lost", "changed", "unknown", "none", "failed", "stable", "timeout"])("checks protected process evidence for %s", async mode => {
     await using resources = new AsyncDisposableStack();
     const { file, run } = await setup(resources);
     if (mode === "busy") resources.defer((await hold(file, "writer")).stop);
     const calls = watchQueries(resources);
     const answer = (stdout: string, status = 0) => ({ pid: 1, output: [], status, signal: null, stdout, stderr: "" });
     calls.mockReturnValue(answer("clear|42:123:3"));
+    if (mode === "alternating mappings") {
+      assumeClearAvailability(resources);
+      const clear = answer("clear"), mapped = answer("", 45);
+      calls.mockReturnValueOnce(clear).mockReturnValueOnce(mapped).mockReturnValueOnce(clear).mockReturnValueOnce(mapped).mockReturnValueOnce(clear);
+    }
     if (mode === "lost" || mode === "changed") calls.mockReturnValueOnce(answer("clear|42:123:3")).mockReturnValueOnce(answer(mode === "lost" ? "clear" : "clear|42:123:2"));
     if (mode === "unknown" || mode === "none") calls.mockReturnValueOnce(answer("clear|42:123:" + (mode === "none" ? "4294967294" : "99")));
     if (mode === "failed") calls.mockReturnValueOnce(answer("", 50));
@@ -198,12 +199,13 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     if (mode === "stable") run(step);
     else assert.throws(() => run(step), error => {
       assert.ok(error instanceof Error);
-      assert.equal(error.message, mode === "busy" ? "windows-root-busy" : "windows-root-unproved");
+      assert.equal(error.message, mode === "busy" || mode === "alternating mappings" ? "windows-root-busy" : "windows-root-unproved");
       if (mode === "timeout") assert.equal(custodyFailureStage(error), "process-query timeout");
       return true;
     });
     assert.equal(step.mock.calls.length, mode === "stable" ? 1 : 0);
     if (mode === "timeout") assert.equal(calls.mock.calls.length, 1);
+    if (mode === "alternating mappings") assert.equal(calls.mock.calls.length, 5);
   });
   it.each(["same", "changed", "mapped same", "mapped changed", "mapped final same"])("checks an exited process with a %s creation time", async identity => {
     const mapped = identity.startsWith("mapped");
