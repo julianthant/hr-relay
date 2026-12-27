@@ -102,14 +102,10 @@ it.each(["late catalog", "sidebar workflow", "restored route"])("shows and previ
     await act(async () => button.click());
   };
   await press("Next"); for (let wait = 0; wait < 6; wait += 1) await h.settle();
-  if (path === "restored route") {
-    const live = h.buttons().find(button => h.buttonName(button) === "Start live run");
-    assert.ok(live?.disabled);
-    assert.match(document.body.textContent ?? "", /Cannot verify remote I-9 creation/u);
-    const preview = [...document.querySelectorAll<HTMLInputElement>('[role="switch"]')].find(node => node.closest("label")?.textContent === "Dry run");
-    assert.ok(preview && !preview.checked && !preview.disabled);
-    await act(async () => preview.click());
-  }
+  const preview = [...document.querySelectorAll<HTMLInputElement>('[role="switch"]')].find(node => node.closest("label")?.textContent === "Dry run");
+  assert.ok(preview?.checked && preview.disabled, `Dry run is selected and locked on the ${path}`);
+  assert.match(document.body.textContent ?? "", /Stops before saving a new I-9 profile or submitting an existing person’s hire/u);
+  assert.equal(h.buttons().some(button => h.buttonName(button) === "Start live run"), false);
   await press("Start dry run");
   assert.ok(planned, document.body.textContent ?? "Planner was not called");
   assert.equal(planned.dryRun, true);
