@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, it, vi } from 'vitest';
 import { DashboardErrorReportSchema } from '../../../../../src/models/events/debug-report.js';
 import { WorkbookLibraryActionResultSchema } from '../../../../../src/models/dashboard/workbook-library.js';
+import { decodeSavedWorkbook } from '../../../../../src/models/dashboard/workbooks.js';
 import { ViewNavigationContext } from '../../../../../src/dashboard/app/navigation/view-route-model.js';
 import { createDashboardClient } from '../../../../../src/dashboard/client/index.js';
 import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
@@ -108,14 +109,15 @@ async function library(strict = true) {
     await relay.waitFor(() => !adapter().snapshot().catalogRefreshing && !adapter().snapshot().refreshing || undefined, 'catalog and list');
     assert.equal(adapter().snapshot().catalog.length, 2);
   }
-  async function unchanged(expectedWrites: string[] = []) {
+  async function unchanged(expectedWrites: string[] = [], expectedFirst = first) {
     await Promise.all(reads.map(read => read.served));
     assert.deepEqual(writes, expectedWrites);
     assert.deepEqual(statuses, []);
     assert.deepEqual(queries, []);
     assert.deepEqual(relay.stored.runs(), []);
     assert.equal(relay.stored.writeIntents(), 0);
-    assert.deepEqual(await relay.client.workbookOpen(first.libraryId), first);
+    assert.deepEqual(relay.stored.writeAttempts(), []);
+    assert.deepEqual(await relay.client.workbookOpen(first.libraryId), expectedFirst);
     assert.deepEqual(await relay.client.workbookOpen(second.libraryId), second);
   }
   return { ...traffic, relay, adapter, select, replaceClient, settled, unchanged, show, a: first.libraryId, b: second.libraryId };
@@ -264,8 +266,9 @@ it('retires the held workbook on same-ID client replacement before accepting the
   await unchanged();
 }, 180_000);
 
-it.each(['held', 'refused'])('retains a %s selection while the previous workbook confirms its pin', async state => {
-  const { select, settled, reads, adapter, a, b, relay, action, release, unchanged, diagnostics } = await library(false);
+async function pinAndLeave() {
+  const panel = await library(false);
+  const { select, settled, reads, a, b, relay, action } = panel;
   await select(a);
   await settled();
   await act(async () => reads[0].reply.resolve(await reads[0].served));
@@ -277,6 +280,11 @@ it.each(['held', 'refused'])('retains a %s selection while the previous workbook
   assert.deepEqual(record.action.change, { kind: 'pin' });
   assert.equal(record.action.expectedVersion, 1);
   await select(b);
+  return { ...panel, record };
+}
+
+it.each(['held', 'refused'])('retains a %s selection while the previous workbook confirms its pin', async state => {
+  const { settled, reads, adapter, a, b, relay, record, release, unchanged, diagnostics } = await pinAndLeave();
   if (state === 'refused') {
     await act(async () => reads[1].reply.resolve(Response.json({
       state: 'error', code: 'DASHBOARD_READ_FAILED', message: 'unavailable', retryable: false,
@@ -311,4 +319,76 @@ it.each(['held', 'refused'])('retains a %s selection while the previous workbook
     state === 'held' ? [] : [['/api/v1/workbooks', 'DASHBOARD_READ_FAILED', 503, 'operation-failed']]);
   assert.deepEqual(await relay.client.workbookLibraryActionStatus(a, record.action.operationId), { state: 'recorded', record });
   await unchanged(['POST ' + detail(a) + '/library-actions']);
+}, 180_000);
+
+it.each([
+  ['ordinary first', 'refused'],
+  ['panel first', 'refused'],
+  ['ordinary first', 'opened'],
+  ['panel first', 'opened'],
+])('keeps the current A panel after a pin readback arrives %s with the panel %s', async (order, outcome) => {
+  const { select, settled, reads, adapter, a, b, relay, record, release, unchanged, diagnostics, show } = await pinAndLeave();
+  release.resolve();
+  await relay.waitFor(() => reads[2], 'readback of pinned workbook');
+  assert.deepEqual(reads.map(read => read.id), [a, b, a]);
+  const older = await reads[2].served;
+  const original = decodeSavedWorkbook(await older.clone().json());
+  assert.equal(original.libraryId, a);
+  assert.equal(original.version, 1);
+  const latest = await relay.client.workbookSave(a, 1, original.workbook);
+  assert.equal(latest.version, 2);
+  await select(a);
+  assert.deepEqual(reads.map(read => read.id), [a, b, a, a]);
+  assert.equal(adapter().snapshot().opening, a);
+  assert.equal(adapter().draft(a), undefined);
+  const refused = outcome === 'refused';
+  const current = refused ? Response.json({
+    state: 'error', code: 'DASHBOARD_READ_FAILED', message: 'unavailable', retryable: false,
+  }, { status: 503 }) : await reads[3].served;
+  if (order === 'ordinary first') {
+    await act(async () => reads[2].reply.resolve(older));
+    await settled();
+    assert.equal(adapter().draft(a), undefined);
+    assert.equal(adapter().snapshot().opening, a);
+    assert.equal(adapter().snapshot().openFailure, undefined);
+    assert.ok(!document.querySelector('section[aria-label="Preview"]'));
+  }
+  await act(async () => reads[3].reply.resolve(current));
+  const failure = adapter().snapshot().openFailure;
+  assert.equal(failure?.id, refused ? a : undefined);
+  assert.equal(adapter().draft(a)?.opened?.version, refused ? undefined : 2);
+  if (order === 'panel first') await act(async () => reads[2].reply.resolve(older));
+  await settled();
+  await act(async () => reads[1].reply.resolve(await reads[1].served));
+  await act(async () => show('hidden'));
+  await act(async () => show('visible'));
+  assert.deepEqual(reads.map(read => read.id), [a, b, a, a]);
+  assert.equal(reads[1].signal.aborted, true);
+  assert.equal(reads[2].signal.aborted, false);
+  assert.equal(adapter().draft(b), undefined);
+  assert.equal(adapter().snapshot().opening, undefined);
+  assert.equal(adapter().snapshot().openFailure === failure, true);
+  if (refused) {
+    assert.equal(adapter().draft(a), undefined);
+    assert.ok(!document.querySelector('section[aria-label="Preview"]'));
+    assert.match(document.body.textContent ?? '', /Could not open this spreadsheet/u);
+    await relay.press(() => document.body, /^Retry$/u);
+    assert.deepEqual(reads.map(read => read.id), [a, b, a, a, a]);
+    assert.equal(adapter().snapshot().opening, a);
+    assert.equal(adapter().snapshot().openFailure, undefined);
+    await act(async () => reads[4].reply.resolve(await reads[4].served));
+  }
+  assert.ok(document.querySelector('section[aria-label="Preview"]'));
+  assert.ok(!document.querySelector('[data-open-failure]'));
+  assert.deepEqual(adapter().draft(a)?.opened, latest);
+  assert.equal(adapter().snapshot().openFailure, undefined);
+  assert.equal(adapter().snapshot().opening, undefined);
+  assert.deepEqual(adapter().snapshot().pendingLibraries, []);
+  assert.equal(adapter().snapshot().catalog.find(entry => entry.libraryId === a)?.state.pinned, true);
+  assert.deepEqual(reads.map(read => read.id), refused ? [a, b, a, a, a] : [a, b, a, a]);
+  assert.deepEqual(diagnostics.map(({ route, code, status, reason }) => [route, code, status, reason]),
+    refused ? [['/api/v1/workbooks', 'DASHBOARD_READ_FAILED', 503, 'operation-failed']] : []);
+  assert.deepEqual(await relay.client.workbookLibraryActionStatus(a, record.action.operationId), { state: 'recorded', record });
+  assert.deepEqual(await relay.client.workbookSaveState(a), { libraryId: a, version: 2, createdAt: latest.createdAt, hasQueuedOperation: false });
+  await unchanged(['POST ' + detail(a) + '/library-actions'], latest);
 }, 180_000);
