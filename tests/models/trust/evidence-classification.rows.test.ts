@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { it } from "vitest";
 import {
   EVIDENCE_FIELD_CLASSIFICATIONS, classifyEvidenceLeaf, evidenceLeaves, redactEvidenceLeaf,
-  evidenceScopeKey,
+  evidenceScopeKey, protectWorkflowObservation, redactObservedEvidenceLeaf,
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
@@ -233,6 +233,62 @@ it("keeps compensation rates and exact employee-record receipts private", () => 
       assert.deepEqual(classification(scope, path), ["sensitive-hr", "drop"]);
     }
     assert.deepEqual(classification(scope, "receipt.expectedName"), identifier);
+  }
+});
+
+it.each([
+  ["task-output:new-kronos/read-pay-rule-history", "existing"],
+  ["task-output:new-kronos/save-pay-rule", "receipt"],
+  ["write-proof:new-kronos/save-pay-rule", ""],
+  ["task-output:new-kronos/match-pay-rule", "proof"],
+  ["task-output:new-kronos/verify-pay-rule", "proof"],
+  ["workflow-result:kronos-pay-rule", "receipt"],
+  ["workflow-result:kronos-pay-rule-update", "receipt"],
+])("drops pay and review status from the diagnostic projection of %s", (key, prefix) => {
+  const row = EVIDENCE_FIELD_CLASSIFICATIONS.find(entry => evidenceScopeKey(entry.scope) === key);
+  assert.ok(row);
+  for (const presentAtReview of [true, false]) {
+    const leaves = evidenceLeaves({ ...payRuleProofExample, presentAtReview }, prefix);
+    assert.deepEqual(leaves.map(leaf => leaf.field), ["effectiveDate", "emplId", "kind", "payRule", "presentAtReview", "source"]);
+    const projected = leaves.map(leaf => {
+      const { classification, transform } = classifyEvidenceLeaf(row.scope, leaf.path);
+      const retained = redactEvidenceLeaf(row.scope, leaf);
+      assert.deepEqual(retained, { key: leaf.path, state: "allowed", classification, transform: "allow", value: leaf.value });
+      const field = redactValue(classification, transform, leaf.value);
+      if (leaf.field === "payRule" || leaf.field === "presentAtReview") {
+        assert.deepEqual(field, { state: "redacted", classification: "sensitive-hr", transform: "drop" });
+      }
+      if (leaf.field === "emplId") {
+        assert.deepEqual(field, { state: "transformed", classification: "direct-identifier", transform: "last4", value: "0001" });
+      }
+      return field;
+    });
+    assert.doesNotMatch(JSON.stringify(projected), /10000001|SX-8-OT-30/u);
+  }
+});
+
+it("rederives retained Kronos history evidence from the recorded existing field without exposing observations", () => {
+  const history = NewKronosReadPayRuleHistory;
+  const scope = { kind: "task-output", taskId: history.id } as const;
+  const absent = history.output.parse(history.example);
+  assert.deepEqual(evidenceLeaves(absent.existing, "existing"), [{ path: "existing", field: "existing", value: null }]);
+  assert.deepEqual(evidenceLeaves(absent.existing, "existing").map(leaf => redactEvidenceLeaf(scope, leaf)), [
+    { key: "existing", state: "allowed", classification: "sensitive-hr", transform: "allow", value: null },
+  ]);
+  const { classification, transform } = classifyEvidenceLeaf(scope, "existing");
+  assert.deepEqual(redactValue(classification, transform, absent.existing), { state: "redacted", classification: "sensitive-hr", transform: "drop" });
+  for (const existing of [null, payRuleProofExample]) {
+    const output = history.output.parse({ ...history.example, existing });
+    const recorded = evidenceLeaves(existing, "existing");
+    const rederived = evidenceLeaves(output).filter(leaf => leaf.field !== "historyDigest");
+    assert.deepEqual(recorded.map(leaf => redactEvidenceLeaf(scope, leaf)), rederived.map(leaf => redactEvidenceLeaf(scope, leaf)));
+    for (const workflow of ["kronos-pay-rule", "kronos-pay-rule-update"]) {
+      for (const leaf of recorded) {
+        const observed = redactObservedEvidenceLeaf(scope, leaf);
+        assert.deepEqual(protectWorkflowObservation(workflow, history.id, observed),
+          { key: leaf.path, state: "redacted", classification: "direct-identifier", transform: "drop" });
+      }
+    }
   }
 });
 
