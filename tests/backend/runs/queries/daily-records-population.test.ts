@@ -9,9 +9,6 @@ it.each([
   ["emergency-contact", "emergency-contact-member", "approved-records", true],
   ["emergency-contact-member", "onbase", "onbase-filing", true],
   ["i9-check-start", "i9-check", "i9-people", true],
-  ["onbase-import", "onbase", "approved-records", true],
-  ["onbase-import", "onbase", "onbase-filing", false],
-  ["onbase-import", "ocr", "document-ocr", false],
   ["emergency-contact", "ocr", "document-ocr", false],
   ["ocr", "person-lookup", "ocr-identities", false],
   ["onboarding", "i9-lookup", "i9-lookup", false],
@@ -23,6 +20,22 @@ it.each([
     runId: parent.envelope.runId, tracePrefix: parent.envelope.traceId, edgeId,
   } } });
   expect(isDailyRecordsBatchMember(member, parent, WORKFLOW_RECORDS.edges)).toBe(included);
+});
+
+it("includes only approved OnBase filings in OnBase Import records", () => {
+  const root = runRecordOf({ seed: 84, shape: "operation" });
+  const parent = RunRecordSchema.parse({ ...root, envelope: { ...root.envelope, workflow: "onbase-import" } });
+  const child = runRecordOf({ seed: 85, parentSeed: 84, shape: "operation-member" });
+  function includesMember(workflow: string, edgeId: string) {
+    const member = RunRecordSchema.parse({ ...child, envelope: { ...child.envelope, workflow, parent: {
+      runId: parent.envelope.runId, tracePrefix: parent.envelope.traceId, edgeId,
+    } } });
+    return isDailyRecordsBatchMember(member, parent, WORKFLOW_RECORDS.edges);
+  }
+
+  expect(includesMember("onbase", "approved-records")).toBe(true);
+  expect(includesMember("onbase", "onbase-filing")).toBe(false);
+  expect(includesMember("ocr", "document-ocr")).toBe(false);
 });
 
 it("collects batch edges from workflow declarations and defaults the group to the owner", () => {
