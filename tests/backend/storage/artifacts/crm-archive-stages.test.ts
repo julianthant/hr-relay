@@ -83,10 +83,11 @@ it.each(["lock", "stage"] as const)("preserves both occupants when a CRM %s gain
     });
     assert.throws(f.reclaim, error => {
       assert.ok(error instanceof AggregateError);
-      const failure = target === "stage" ? error.errors[0] : error;
+      const failure: unknown = target === "stage" ? error.errors[0] : error;
       assert.ok(failure instanceof AggregateError);
       assert.match(String(failure.cause), /owner-changed/u);
-      assert.equal(failure.errors[1].code, "EEXIST");
+      const restore: unknown = failure.errors[1];
+      assert.ok(restore instanceof Error && "code" in restore && restore.code === "EEXIST");
       return true;
     });
     assert.equal(readFileSync(path, "utf8"), "new occupant");
@@ -133,7 +134,7 @@ it("blocks another CRM claimant while the public lock name is vacant", async () 
   } finally { f.close(); }
 });
 
-function failingProjector(f: Awaited<ReturnType<typeof fixture>>, assertAvailable: () => never, writerLockPath = f.sink.writerLockPath) {
+function failingProjector(f: Awaited<ReturnType<typeof fixture>>, assertAvailable: () => never, writerLockPath = f.sink.writerLockPath.bind(f.sink)) {
   const unexpected = (): never => { throw new Error("unexpected authority mutation"); };
   return createArtifactSinkProjector({
     authority: {
@@ -152,10 +153,7 @@ it("refuses a CRM writer that selected its path before a live claim appeared", a
   const f = await fixture();
   try {
     let admitted = false;
-    const projector = failingProjector(f, () => {
-      admitted = true;
-      throw new Error("writer admitted");
-    }, async row => {
+    const projector = failingProjector(f, () => { admitted = true; throw new Error("writer admitted"); }, async row => {
       const path = await f.sink.writerLockPath(row);
       mkdtempSync(`${path}.claim-${String(process.pid)}-`);
       return path;
@@ -207,6 +205,7 @@ it.each(["rename", "verification"] as const)("retains the named stage %s error w
     await assert.rejects(f.sink.project({ row, lockPath: await f.sink.writerLockPath(row), head: undefined, previousArtifact: undefined,
       assertCurrent: async () => {}, prepare() {}, assertPrepared() {} }), error => {
       assert.ok(error instanceof AggregateError);
+      assert.equal(error.message, "named-file-output-claim-cleanup-failed");
       if (point === "rename") assert.equal(error.cause, primary);
       else assert.match(String(error.cause), /destination-collision/u);
       assert.deepEqual(error.errors, [error.cause, cleanup]);
@@ -245,10 +244,7 @@ it("retains a rewritten CRM owner record at normal release", async () => {
   const f = await fixture();
   try {
     const primary = new Error("projection interrupted");
-    const projector = failingProjector(f, () => {
-      writeFileSync(f.lock, "next writer");
-      throw primary;
-    });
+    const projector = failingProjector(f, () => { writeFileSync(f.lock, "next writer"); throw primary; });
     await assert.rejects(projector.projectOutbox([f.row.outboxId]), error => {
       assert.ok(error instanceof AggregateError && hasUnprovedSourceClosure(error));
       assert.equal(error.errors[0], primary);
@@ -385,7 +381,12 @@ it("restarts after a dead reclaimer moved a ZIP but never unlinked it", async ()
       claimed = String(target);
       throw new Error("interrupted after rename");
     });
-    assert.throws(f.reclaim, /interrupted after rename/u);
+    assert.throws(f.reclaim, error => {
+      assert.ok(error instanceof AggregateError && error.cause instanceof AggregateError);
+      assert.equal(error.cause.message, "named-file-output-claim-cleanup-failed");
+      assert.match(String(error.cause.cause), /interrupted after rename/u);
+      return true;
+    });
     assert.equal(existsSync(f.stage), false);
     assert.equal(readFileSync(claimed, "utf8"), "owned");
     assert.equal(readFileSync(f.lock, "utf8"), record);

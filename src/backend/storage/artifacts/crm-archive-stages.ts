@@ -1,3 +1,4 @@
+import { primaryFirstAggregate } from "./verified-artifact-io.js";
 import { assertNoSymlinkComponents } from "../admission/process-root.js";
 import { linkSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -46,7 +47,7 @@ function withClaim(path: string, body: (directory: string) => void) {
   catch (error) {
     if (error instanceof ClaimRestoreError) throw error;
     try { rmdirSync(directory); }
-    catch (cleanup) { throw new AggregateError([error, cleanup], String(error), { cause: error }); }
+    catch (cleanup) { throw primaryFirstAggregate(error, cleanup, "named-file-output-claim-cleanup-failed"); }
     throw error;
   }
   rmdirSync(directory);
