@@ -139,13 +139,13 @@ function overlayButton(name: string): HTMLButtonElement {
   return found;
 }
 
-function mountReopenable(client: DashboardClient, page?: () => ReturnType<typeof createElement>): (open: boolean) => Promise<void> {
+function mountReopenable(client: DashboardClient, page?: () => ReturnType<typeof createElement>) {
   host = document.createElement("div"); document.body.append(host);
   const element = host;
-  return async open => { await act(async () => {
+  return async (open: boolean, nowIso = "2026-08-28T18:00:00.000Z", requestKey = 0) => { await act(async () => {
     root ??= createRoot(element);
     root.render(createElement(ToastProvider, { children: createElement(DashboardClientProvider, { client,
-      children: createElement(FixtureCommandBinding, { actorId: "local-operator", nowIso: "2026-08-28T18:00:00.000Z",
+      children: createElement(FixtureCommandBinding, { actorId: "local-operator", nowIso, requestKey,
         children: open ? page?.() ?? settingsPage("general") : null }) }) }));
   });
   await act(async () => undefined); };

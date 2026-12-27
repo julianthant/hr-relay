@@ -1,3 +1,4 @@
+import { sameAuthority } from "../../../app/commands/command-attempt.js";
 import type { CommandExecutionScope } from "../../../app/commands/command-executor.js";
 import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
@@ -40,8 +41,7 @@ function useProtectedDrafts(input: ProtectedInput, busy: RefObject<boolean>, pen
     if (Object.keys(draft).every(key => key === name)) idle();
   };
   const discard = (): void => {
-    if (busy.current) return;
-    pending.current = undefined;
+    if (blocked()) return;
     setDraft({});
     setErrors({});
     setFailedNames([]);
@@ -87,8 +87,10 @@ function usePencilSave() {
   return [open, open ? undefined : pencilSave, setPencilSave, setExplicitSave] as const;
 }
 
-function useProtectedVisit(failed: readonly ProtectedSettingsName[], clear: (names: readonly string[]) => void) {
+function useProtectedVisit(scope: CommandExecutionScope | undefined, failed: readonly ProtectedSettingsName[], clear: (names: readonly string[]) => void) {
   const live = useRef(true);
+  const current = useRef(scope);
+  current.current = scope;
   const onVisibility = useEffectEvent(() => {
     if (document.visibilityState === "hidden" && failed.length) clear(failed);
   });
@@ -100,7 +102,25 @@ function useProtectedVisit(failed: readonly ProtectedSettingsName[], clear: (nam
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
-  return live;
+  return () => live.current && current.current === scope;
+}
+
+function useAdoption(scope: CommandExecutionScope | undefined, retained: ReturnType<typeof retainedProtectedAttempt>,
+  save: SettingsSaveState, adopt: () => Promise<void>) {
+  const request = retained?.request;
+  const checking = useRef({ scope, request, busy: false });
+  if (checking.current.scope !== scope || checking.current.request !== request) checking.current = { scope, request, busy: false };
+  const active = checking.current;
+  const verify = () => {
+    if (!request || !scope || active !== checking.current || active.busy) return;
+    active.busy = true;
+    void adopt().finally(() => { active.busy = false; });
+  };
+  const adopted = useEffectEvent(verify);
+  useEffect(() => { adopted(); }, [scope, request]);
+  if (save.state !== "unconfirmed" || !retained) return;
+  if (!sameAuthority(scope, retained.scope)) return { title: save.message, retry: undefined };
+  if (retained.outcome?.kind === "confirmed") return { title: "Could not confirm the save", retry: verify };
 }
 
 export function useProtectedSettings(input: ProtectedInput, { pending: discardPending, ref: discardRef }: Readonly<{ pending?: boolean; ref?: RefObject<boolean> }> = {}) {
@@ -112,15 +132,15 @@ export function useProtectedSettings(input: ProtectedInput, { pending: discardPe
   const pending = useRef<string | undefined>(undefined);
   const busy = useRef(false);
   const attemptScope = useRef<CommandExecutionScope | undefined>(undefined);
-  const readingBack = useRef<string | undefined>(undefined);
+  const [failures, setFailures] = useState(0);
   const retained = retainedProtectedAttempt(binding);
   pending.current ??= retained?.request.commandId;
   attemptScope.current ??= retained?.scope;
   const available = input.document?.protectedSettings;
   const [drafts, clearDraft, markFailed] = useProtectedDrafts(input, busy, pending, setSave);
   const { draft, errors, failedNames } = drafts;
-  const live = useProtectedVisit(failedNames, clearDraft);
-  const [publish, settleUnknown, release] = createProtectedSaver(binding, input, [live, pending, readingBack], [setSave, clearDraft, markFailed]);
+  const live = useProtectedVisit(scope, failedNames, clearDraft);
+  const [publish, settleUnknown, release] = createProtectedSaver(binding, input, [live, pending], [setSave, clearDraft, markFailed]);
   const submit = (name?: ProtectedSettingsName): void => {
     const selected = selectedDraft(draft, name);
     if (discardRef?.current || !validDraft(selected, errors) || busy.current || pending.current !== undefined || available?.state !== "available") return;
@@ -141,14 +161,15 @@ export function useProtectedSettings(input: ProtectedInput, { pending: discardPe
     const timer = window.setTimeout(() => autosave(), 1200);
     return () => window.clearTimeout(timer);
   }, [available, deferredField, discardPending, draft, errors, explicitSave, failedNames, input.readReady, save.state]);
-  const adopted = useEffectEvent(() => {
-    if (!busy.current || attemptScope.current !== scope) adoptRetained(binding, retained, settleUnknown, (commandId, confirmed, names) => {
-      if (!live.current || pending.current !== commandId) return;
-      void input.readCurrent().then(input.acceptReadback, () => undefined);
-      release(confirmed, names);
+  const visibleSave = pending.current !== undefined && attemptScope.current && !sameAuthority(scope, attemptScope.current) ? settingsScopeRecoveryState() : save;
+  const verification = useAdoption(scope, retained, visibleSave, async () => {
+    if (!binding || !retained || !live() || pending.current !== retained.request.commandId || (busy.current && attemptScope.current === scope)) return;
+    await adoptRetained(binding, retained, settleUnknown, {
+      current: () => live() && pending.current === retained.request.commandId,
+      read: input.readCurrent, accept: input.acceptReadback, release,
+      unconfirmed: () => { setFailures(count => count + 1); setSave(codedState("unconfirmed", "COMMAND_OUTCOME_UNCERTAIN")); },
     });
   });
-  useEffect(() => { adopted(); }, [scope, retained?.request.commandId, retained?.state]);
-  return { ...drafts, save: pending.current !== undefined && attemptScope.current !== scope ? settingsScopeRecoveryState() : save, savingNames,
+  return { ...drafts, verification: verification && { ...verification, failures }, save: visibleSave, savingNames,
     locked: !input.editable || save.state === "saving" || pending.current !== undefined, deferredField, explicitSave, setExplicitSave, submit };
 }

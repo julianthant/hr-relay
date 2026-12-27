@@ -68,7 +68,7 @@ function openedCheck(backToRun: boolean, requestedTarget: string | undefined) {
 }
 
 function SettingsNotices({ checkName, missingTarget, stale, saveProblem }: {
-  checkName: string | undefined; missingTarget: boolean; stale: boolean; saveProblem: Readonly<{ attempt: number; title?: string | undefined; retry?: () => void }>;
+  checkName: string | undefined; missingTarget: boolean; stale: boolean; saveProblem: Readonly<{ attempt: number | string; title?: string | undefined; retry?: () => void }>;
 }) {
   const failure = saveProblem.title !== undefined && <FailureNotice className="settings-save-problem" key={saveProblem.attempt} form="row" sentence={saveProblem.title}
     {...(saveProblem.retry && { action: { label: "Retry", onClick: saveProblem.retry } })} />;
@@ -105,6 +105,8 @@ function showMissingTarget(searchTarget: string | undefined, document: EditableS
 
 function settingsProblem(editor: ReturnType<typeof useEditableSettings>, problem: ReturnType<typeof useSettingsSaveProblem>, account: boolean) {
   const { attempt } = problem;
+  const verification = editor.protectedEditor.verification;
+  if (verification) return { attempt: `credentials-${verification.failures}`, title: verification.title, ...(verification.retry && { retry: verification.retry }) };
   if (editor.credentialsUncertain) return { attempt, title: "Could not confirm the save", retry: editor.reload };
   if (editor.save.state === "conflict") return { attempt, title: editor.save.message };
   if (editor.uncertain) return { attempt, title: "Could not confirm the save" };
