@@ -85,21 +85,25 @@ export function everySecond(blocked: () => boolean, read: () => Promise<void>, g
   function tick() {
     if (gate?.idle && document.visibilityState === "hidden") {
       gate.resume = resume;
+      if (reading) return;
       window.clearInterval(timer);
       document.addEventListener("visibilitychange", resume, { once: true });
       return;
     }
     if (reading || blocked()) return;
+    if (gate) delete gate.resume;
     reading = true;
     void read().finally(() => {
       reading = false;
-      if (gate?.resume === resume && !gate.idle) resume();
+      if (gate?.resume !== resume) return;
+      if (!gate.idle) resume();
+      else if (document.visibilityState === "hidden") tick();
     });
   }
   const start = () => window.setInterval(tick, 1000);
   let timer = start();
   function resume() {
-    if (reading && !gate?.idle) return;
+    if (reading) return;
     stop();
     timer = start();
     tick();
