@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
 import {
@@ -111,13 +111,19 @@ export function BulkCommandFeedback({ bulkOutcome, reviewing: open, onReviewed, 
 export function QuitDialog({ requested, canQuit, onDismiss, onQuit, problem, effect }: {
   requested: boolean; canQuit: boolean; onDismiss: () => void; onQuit: () => void; problem?: string | undefined; effect?: string | undefined;
 }) {
+  const warningId = useId();
   return <Dialog open={requested} onOpenChange={open => { if (!open) onDismiss(); }}><DialogContent size="sm" title="Quit Relay?" description={problem === undefined ? QUIT_EFFECT : undefined}
     onCloseAutoFocus={event => {
       event.preventDefault();
       document.getElementById("dashboard-main-region")?.focus();
     }}>
-    {problem !== undefined && <DialogBody><FailureNotice form="row" sentence={problem} {...(effect !== undefined && { detail: effect })} /></DialogBody>}
-    <DialogFooter><Button variant="secondary" autoFocus onClick={onDismiss}>Keep working</Button><Button disabled={!canQuit} onClick={() => {
+    {problem !== undefined && <DialogBody>
+      <div id={warningId}>
+        <FailureNotice form="row" sentence={problem} />
+        {effect !== undefined && <>{" "}<p className={cn(dsText.body, "mt-[var(--ds-space-snug)] text-ui-secondary")}>{effect}</p></>}
+      </div>
+    </DialogBody>}
+    <DialogFooter><Button variant="secondary" autoFocus onClick={onDismiss}>Keep working</Button><Button disabled={!canQuit} aria-describedby={problem === undefined ? undefined : warningId} onClick={() => {
       onDismiss();
       onQuit();
     }}>{effect === undefined ? "Quit" : "Quit anyway"}</Button></DialogFooter>
