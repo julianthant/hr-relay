@@ -270,7 +270,7 @@ it.each(['open', 'parked'])('preserves the %s edit until a second save against t
   assert.equal(panel.box()?.readOnly, false);
 });
 
-it.each(['unchanged', 'edited back'])('holds an accepted edit that left the queue until identity recovers (%s)', async mode => {
+it.each(['unchanged', 'edited back', 'quota lost', 'plan disabled'])('holds an accepted edit that left the queue until identity recovers (%s)', async mode => {
   const server = assistantHistoryServer();
   const { repository, now, profileId } = server;
   const gate = Promise.withResolvers<void>();
@@ -330,6 +330,23 @@ it.each(['unchanged', 'edited back'])('holds an accepted edit that left the queu
     await edit('Check totals');
     await act(async () => { await controller.queue?.removeQueued(FIRST.messageId); });
     assert.match(host.textContent ?? '', /Original already left the queue/u);
+    if (mode === 'quota lost' || mode === 'plan disabled') {
+      snapshot = { ...connected, planUsage: mode === 'quota lost' ? 'limit-reached' : 'disabled' };
+      await show();
+      assert.equal(controller.canCompose, false);
+      const send = host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
+      assert.ok(send?.form && send.disabled);
+      await act(async () => send.form?.requestSubmit());
+      const cancel = [...host.querySelectorAll('button')].find(button => button.textContent === 'Cancel');
+      assert.ok(cancel && !cancel.disabled);
+      await act(async () => cancel.click());
+      assert.equal(host.querySelector('textarea')?.value, 'Separate draft');
+      assert.equal(sends.mock.calls.length, 0);
+      assert.deepEqual(operations.map(operation => operation.operation), ['remove']);
+      assert.deepEqual(repository.queueView(chatId, now())?.items, []);
+      assert.deepEqual(repository.conversation(chatId, now())?.messages, []);
+      return;
+    }
     await press('Send message');
     const sent = operations[1];
     assert.ok(sent?.operation === 'enqueue');

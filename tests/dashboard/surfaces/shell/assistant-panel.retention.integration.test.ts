@@ -49,10 +49,9 @@ function textScenario(mode: string) {
 }
 function scenario(mode: string) {
   const retry = mode.endsWith('Retry'), direct = retry || mode.startsWith('direct');
-  const restricted = mode.includes('quota') || mode.endsWith('disabled');
-  const replaced = mode.endsWith('replacement') || mode.endsWith('aborted history');
+  const restricted = mode.includes('quota') || mode.endsWith('disabled'), replaced = mode.endsWith('replacement') || mode.endsWith('aborted history');
   const rejected = mode === 'direct refusal' || mode === 'direct uncertain';
-  const spreadsheet = mode === 'late verified files' || mode.includes('unidentified') || mode.endsWith('usage') || mode.includes('disabled') || mode === 'wrapped replacement';
+  const spreadsheet = mode.startsWith('late verified') || mode.includes('unidentified') || mode.endsWith('usage') || mode.includes('disabled') || mode === 'wrapped replacement';
   return { retry, direct, restricted, replaced, rejected, spreadsheet };
 }
 
@@ -66,21 +65,23 @@ it.each([
   'pushed unidentified text', 'pushed unidentified removed', 'pushed unidentified edited', 'pushed unidentified replacement',
   'initial owner missing', 'late initial owner missing', 'late unidentified text', 'late unidentified edited text',
   'pushed unidentified before proof', 'refreshed initial owner missing',
-  'late verified text', 'late verified files', 'pushed unidentified partial', 'pushed unidentified added',
+  'late verified text', 'late verified files', 'late verified removed', 'late verified partial', 'late verified added',
+  'direct switch', 'direct cancel', 'direct cancel lost response', 'direct pushed lost response',
+  'direct answer text', 'direct pushed answer text', 'direct lost answer text', 'direct switch answer text', 'pushed unidentified partial', 'pushed unidentified added',
   'mode replacement', 'direct mode replacement', 'direct pushed', 'direct pushed unidentified', 'direct refusal', 'direct uncertain', 'disabled during staging',
 ] as const)('retains the stored attachment once after %s', async mode => {
   const { relay, client, profileId, lifetime, history, chatId, change, conversation } = await openChat();
   const { retry, direct, restricted, replaced, rejected, spreadsheet: withWorkbook } = scenario(mode);
-  const initialMissing = mode.includes('initial owner missing'), pushedFinal = mode.startsWith('pushed unidentified');
-  const editedBack = mode === 'pushed unidentified edited' || mode === 'late unidentified edited text';
-  const textOnly = textScenario(mode), spreadsheet = !textOnly && withWorkbook;
-  const crossed = mode === 'crossed usage', unidentified = mode.includes('unidentified');
+  const initialMissing = mode.includes('initial owner missing'), pushedFinal = mode.startsWith('pushed unidentified'), editedBack = mode === 'pushed unidentified edited' || mode === 'late unidentified edited text';
+  const textOnly = textScenario(mode), spreadsheet = !textOnly && withWorkbook, crossed = mode === 'crossed usage', unidentified = mode.includes('unidentified');
+  const answer = mode.endsWith('answer text'), prompt = answer ? 'include them anyway' : 'Read this note';
+  const switching = mode === 'switch' || mode.startsWith('direct switch'), cancelled = switching || mode.startsWith('direct cancel');
   const names = textOnly ? [] : spreadsheet ? ['note.txt', 'sample.csv'] : ['note.txt'];
   const create = vi.fn(client.workbookCreate.bind(client)), save = vi.fn(client.workbookSave.bind(client));
   const adapter = createSpreadsheetWiringAdapter({ ...client, workbookCreate: create, workbookSave: save });
   const registration = vi.spyOn(spreadsheetChatRegistrationPort(adapter), 'register');
   const session = createHubAssistantSession(chatId, adapter, { retainedDraft: history.draft(chatId) });
-  const other = mode === 'switch' ? createHubAssistantSession((await history.chats.create()).id, adapter) : undefined;
+  const other = switching ? createHubAssistantSession((await history.chats.create()).id, adapter) : undefined;
   if (other) await history.chats.select?.(chatId);
   assert.ok(FIXTURE_CHATGPT_OCR_AVAILABLE.account.state === 'connected');
   const connected = FIXTURE_CHATGPT_OCR_AVAILABLE.account;
@@ -88,19 +89,17 @@ it.each([
   let key: AssistantAccessView | undefined = mode === 'key replacement' || mode.endsWith('mode replacement') ? { mode: 'api-key' as const, apiKeyAvailable: true } : undefined;
   const account = { ...assistantAccountPort(connected), getResource: () => resource, getAssistantAccess: () => key };
   let port: ReturnType<typeof assistantAccountPort> = account;
-  const snapshot = vi.spyOn(account, 'getSnapshot');
-  const { binding } = commandBindingFixture(), rows = createRowStore();
+  const snapshot = vi.spyOn(account, 'getSnapshot'), { binding } = commandBindingFixture(), rows = createRowStore();
   let commands = { ...binding, authority: { ...binding.authority, dayState: { ...binding.authority.dayState, rows } } };
   assert.ok(client.assistantStageAttachment);
   const staged = vi.fn(client.assistantStageAttachment.bind(client)), registered = vi.spyOn(session, 'register');
-  const operations: string[] = [], stored: string[] = [];
-  const gate = Promise.withResolvers<void>(), attempts: AssistantM1Request[] = [], order: string[] = [];
+  const operations: string[] = [], stored: string[] = [], gate = Promise.withResolvers<void>(), attempts: AssistantM1Request[] = [], order: string[] = [];
   function attempt(request: AssistantM1Request) {
     order.push('request');
     attempts.push(request);
   }
   const observed = vi.spyOn(history, 'observe'), sends = vi.spyOn(session.draft, 'runSend');
-  const retained = vi.spyOn(session.conversationPort, 'retain');
+  const retained = vi.spyOn(session.conversationPort, 'retain'), navigation = vi.fn(), toast = vi.fn();
   let subscriptions = 0;
   const subscribe = session.conversationPort.subscribe;
   if (subscribe !== undefined) vi.spyOn(session.conversationPort, 'subscribe').mockImplementation(listener => {
@@ -111,8 +110,7 @@ it.each([
       stop();
     };
   });
-  let unavailable = mode.startsWith('late');
-  let refusal: string | undefined, directSignal: AbortSignal | undefined;
+  let unavailable = mode.startsWith('late'), refusal: string | undefined, directSignal: AbortSignal | undefined;
   const releaseRead = Promise.withResolvers<void>(), heldView = Promise.withResolvers<Awaited<ReturnType<typeof conversation>>>();
   let failedReads = 0, pushed = false;
   const queries: AssistantQueries = {
@@ -133,7 +131,7 @@ it.each([
       if (result.receipt) stored.push(result.receipt.messageId);
       if (!retry) await gate.promise;
       if (mode === 'direct uncertain') throw new Error('Delivery unknown');
-      if (mode === 'direct lost response') throw new Error('Response lost after acceptance');
+      if (mode.includes('lost response') || mode === 'direct lost answer text') throw new Error('Response lost after acceptance');
       return result;
     },
     async assistantConversation(id, signal) {
@@ -165,7 +163,7 @@ it.each([
   function Harness({ current, version, open }: { current: typeof session; version: number; open: boolean }) {
     const id = current.conversationPort.initial().id;
     const withCommands = mode.startsWith('direct pushed') || mode === 'actor replacement' || crossed || pushedFinal || mode === 'pushed usage';
-    const served = useAssistantController(queries, profileId, { history, chatId: id, readModels: open, commands: withCommands ? commands : undefined });
+    const served = useAssistantController(queries, profileId, { history, chatId: id, readModels: open, onNavigation: navigation, toast, commands: withCommands ? commands : undefined });
     controller = served;
     turn = served.state.turn.state;
     return createElement(AssistantPanel, { key: id + version, served, draft: current.draft,
@@ -178,10 +176,10 @@ it.each([
   const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
   const show = (current = session, version = 1, open = false) => act(async () => root.render(createElement(ChatGptAccountContext.Provider, { value: port },
     createElement(TooltipProvider, null, createElement(Harness, { current, version, open })))));
-  async function refresh(planUsage: 'enabled' | 'limit-reached' | 'disabled' = 'enabled') {
-    const before = account.getSnapshot();
-    resource = { state: 'loaded', account: { ...connected, planUsage } };
-    snapshot.mockReturnValue({ ...connected, planUsage });
+  async function refresh(planUsage: 'enabled' | 'limit-reached' | 'disabled' = 'enabled', email = connected.email) {
+    const before = account.getSnapshot(), next = { ...connected, planUsage, email };
+    resource = { state: 'loaded', account: next };
+    snapshot.mockReturnValue(next);
     await show();
     assert.notEqual(account.getSnapshot(), before);
     assert.equal(account.getSnapshot().state, 'connected');
@@ -234,10 +232,7 @@ it.each([
     if (mode === 'wrapped replacement') await unread('replacement@example.test');
   }
   async function replaceOwner() {
-    if (mode === 'email replacement') {
-      snapshot.mockReturnValue({ ...connected, email: 'replacement@example.test' });
-      await show();
-    }
+    if (mode === 'email replacement') await refresh('enabled', 'replacement@example.test');
     if (mode === 'port replacement') {
       port = assistantAccountPort(connected);
       await show();
@@ -257,8 +252,7 @@ it.each([
     });
     const view = crossed ? await heldView.promise : await relay.waitFor(() => observed.mock.calls[0]?.[0], 'the pushed conversation');
     assert.ok(view.messages.some(row => row.id === stored[0]));
-    assert.equal(view.turnQueue?.activeId, null);
-    assert.equal(view.turnQueue?.items.length, 0);
+    assert.deepEqual([view.turnQueue?.activeId, view.turnQueue?.items.length], [null, 0]);
     pushed = true;
     if (crossed) {
       const messages = controller.state.messages;
@@ -282,7 +276,7 @@ it.each([
     await switchChats();
     if (mode === 'remount' || mode === 'held quota') await show(session, 2);
     assert.equal(session.conversationPort.initial().files.length, 0);
-    assert.equal(host.querySelector('textarea')?.value, 'Read this note');
+    assert.equal(host.querySelector('textarea')?.value, prompt);
     if (mode === 'aborted history') lifetime.abort();
     await releaseSend();
     if (pushedFinal || crossed) assert.ok(failedReads > 0);
@@ -296,31 +290,35 @@ it.each([
     if (mode === 'late usage' || unidentified) await unread();
     if (mode === 'late disabled') await refresh('disabled');
     if (mode === 'late quota') await refresh('limit-reached');
-    if (editedBack) {
-      await editPrompt('Another question');
-      await editPrompt('Read this note');
-    }
+    if (editedBack) await revertEdit();
+    await probeReadback();
+  }
+  async function probeReadback() {
+    const retryOnProof = mode === 'late unidentified text' || mode.startsWith('late verified') && !mode.endsWith(' added');
+    if (mode === 'late verified removed' || mode === 'late verified partial') await relay.press(() => host, /^Remove attachment note\.txt$/u);
+    if (mode === 'late verified removed') await relay.press(() => host, /^Remove attachment sample\.csv$/u);
+    if (mode === 'late verified added') await attach('next.txt', 'Next question');
     unavailable = false;
     observed.mockClear();
-    const retryOnProof = mode === 'late unidentified text' || mode.startsWith('late verified');
-    let resubmitted = false;
-    const stop = session.draft.subscribe(() => {
-      if (!retryOnProof || resubmitted) return;
+    const resubmitted = new Set<string>();
+    const resubmit = (channel: string) => {
+      if (!retryOnProof || resubmitted.has(channel)) return;
       const form = host.querySelector<HTMLFormElement>('form[aria-label="Message composer"]');
       assert.ok(form);
-      resubmitted = true;
+      resubmitted.add(channel);
       form.requestSubmit();
-    });
+    };
+    const stop = session.draft.subscribe(() => resubmit('draft')), detach = subscribe?.(() => resubmit('conversation'));
     try {
       if (retryOnProof) assertSendEnabled();
       await show(session, 1, true);
       await relay.waitFor(() => observed.mock.calls[0], 'the follow-up conversation read');
       if (retryOnProof) {
-        assert.equal(resubmitted, true);
-        assert.equal(sends.mock.calls.length, 1);
-        assert.equal(attempts.length, 1);
+        assert.deepEqual([...resubmitted], textOnly ? ['draft'] : ['draft', 'conversation']);
+        assert.deepEqual([sends.mock.calls.length, attempts.length], [1, 1]);
       }
     } finally {
+      detach?.();
       stop();
     }
   }
@@ -331,16 +329,31 @@ it.each([
     assert.equal(turn, 'waiting');
     assert.equal(session.conversationPort.initial().files.length, 0);
     const messages = controller.state.messages;
-    if (mode === 'direct pushed') await pushConversation();
+    await changeDirectOwner();
+    assert.equal(directSignal?.aborted, cancelled || answer || mode === 'direct mode replacement');
+    await act(async () => { gate.resolve(); });
+    if (!replaced && !rejected && !unidentified) return visibleOutcome();
+    await relay.waitFor(() => turn !== 'waiting' ? true : undefined, 'the direct receipt');
+    assert.equal(turn, mode === 'direct refusal' ? 'idle' : 'unknown');
+    assert.deepEqual(controller.state.messages, messages);
+  }
+  async function changeDirectOwner() {
+    if (mode.startsWith('direct pushed') && !unidentified) await pushConversation();
+    if (switching) await switchChats();
+    if (mode.startsWith('direct cancel')) await act(async () => controller.onAction({ type: 'cancel' }));
     if (mode === 'direct mode replacement') await changeHeldAccount();
     else if (unidentified) await unread();
     else await refresh(restricted ? 'limit-reached' : 'enabled');
     if (mode === 'direct pushed unidentified') await pushConversation();
-    assert.equal(directSignal?.aborted, mode === 'direct mode replacement');
-    await act(async () => { gate.resolve(); });
-    await relay.waitFor(() => turn !== 'waiting' ? true : undefined, 'the direct receipt');
-    assert.equal(turn, mode === 'direct uncertain' || mode === 'direct mode replacement' ? 'unknown' : 'idle');
-    assert.deepEqual(controller.state.messages, messages);
+  }
+  async function visibleOutcome() {
+    await relay.waitFor(() => turn === 'idle' ? true : undefined, 'the recovered direct reply');
+    const storedReply = await history.outcome(chatId, attempts[0].messageId);
+    assert.ok(storedReply?.text);
+    assert.deepEqual(controller.state.messages.map(row => row.text), [prompt, storedReply.text]);
+    if (answer) assert.match(storedReply.text, /Ask for the rows again before including duplicates\.$/u);
+    if (!restricted) assert.ok(host.textContent?.includes(storedReply.text.split('.')[0]));
+    assert.deepEqual([navigation.mock.calls.length, toast.mock.calls.length], [0, 0]);
   }
   async function retryFailedTurn() {
     await relay.waitFor(() => turn === 'failed' ? true : undefined, 'the failed direct turn');
@@ -370,7 +383,7 @@ it.each([
     assert.equal(turn, 'idle');
     assert.deepEqual(attempts[1], attempts[0]);
     if (textOnly) {
-      assert.equal(host.querySelector('textarea')?.value, 'Read this note');
+      assert.equal(host.querySelector('textarea')?.value, prompt);
       await assertBlockedSend();
       await refresh();
     }
@@ -380,15 +393,13 @@ it.each([
     assert.ok(button?.form);
     assert.equal(button.disabled, true);
     const count = sends.mock.calls.length;
-    await act(async () => {
-      button.click();
-      button.form?.requestSubmit();
-    });
+    await act(async () => button.click());
+    await act(async () => button.form?.requestSubmit());
     assert.equal(sends.mock.calls.length, count);
   }
   async function recoverIdentity() {
     assert.equal(retained.mock.calls.length, 0);
-    assert.equal(host.querySelector('textarea')?.value, 'Read this note');
+    assert.equal(host.querySelector('textarea')?.value, prompt);
     assert.deepEqual(session.draft.read().files.map(file => file.name), names);
     if (mode === 'late unidentified edited text') assertSendEnabled();
     else await assertBlockedSend();
@@ -396,14 +407,14 @@ it.each([
     if (pushedFinal) await checkHold();
     assert.equal(attempts.length, 1);
     await recoverOwner();
-    if (mode === 'pushed unidentified partial' || mode === 'pushed unidentified added') await show(session, 2);
+    if (mode === 'pushed unidentified partial' || mode.endsWith(' added')) await show(session, 2);
   }
   async function changeHeldFiles() {
     if (!pushedFinal || textOnly) return;
     await relay.press(() => host, /^Remove attachment note\.txt$/u);
     if (mode !== 'pushed unidentified removed') {
       assert.deepEqual(session.draft.read().files.map(file => file.name), ['sample.csv']);
-      if (mode === 'pushed unidentified added') await attach('next.txt', 'Next question');
+      if (mode.endsWith(' added')) await attach('next.txt', 'Next question');
     } else {
       await relay.press(() => host, /^Remove attachment sample\.csv$/u);
       assert.deepEqual(session.draft.read().files, []);
@@ -419,20 +430,18 @@ it.each([
     if (mode === 'unidentified aborted history') lifetime.abort();
     if (mode === 'unidentified session replacement') controller.forgetSession(chatId);
     if (mode === 'unidentified edited draft') await editPrompt('A different question');
-    if (mode === 'pushed unidentified edited') {
-      await editPrompt('A different question');
-      await editPrompt('Read this note');
-      assertSendEnabled();
-    }
+    if (mode === 'pushed unidentified edited') await revertEdit();
     if (mode === 'unidentified replacement' || mode === 'pushed unidentified replacement') {
-      const replacement = { ...connected, email: 'replacement@example.test' };
-      resource = { state: 'loaded', account: replacement };
-      snapshot.mockReturnValue(replacement);
-      await show();
+      await refresh('enabled', 'replacement@example.test');
       if (pushedFinal) await checkHold();
     }
     await refresh();
     await refresh();
+  }
+  async function revertEdit() {
+    await editPrompt('A different question');
+    await editPrompt(prompt);
+    assertSendEnabled();
   }
   async function editPrompt(text: string) {
     const box = host.querySelector('textarea');
@@ -447,21 +456,17 @@ it.each([
   }
   async function checkResubmit() {
     if (initialMissing || mode === 'pushed unidentified replacement') {
-      assert.equal(host.querySelector('textarea')?.value, 'Read this note');
+      assert.equal(host.querySelector('textarea')?.value, prompt);
       await assertBlockedSend();
       await editPrompt('A different question');
       assertSendEnabled();
-    } else if (editedBack || mode === 'pushed unidentified added') {
-      assert.equal(host.querySelector('textarea')?.value, 'Read this note');
+    } else if (editedBack || mode.endsWith(' added')) {
+      assert.equal(host.querySelector('textarea')?.value, prompt);
       assertSendEnabled();
     } else if (!replaced && !rejected && mode !== 'unidentified edited draft') {
-      const send = host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
-      const form = host.querySelector<HTMLFormElement>('form[aria-label="Message composer"]');
+      const send = host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]'), form = host.querySelector<HTMLFormElement>('form[aria-label="Message composer"]');
       assert.ok(form);
-      await act(async () => {
-        if (send) send.click();
-        else form.requestSubmit();
-      });
+      await act(async () => send ? send.click() : form.requestSubmit());
     }
   }
   async function verifyStoredSend() {
@@ -484,47 +489,42 @@ it.each([
     assert.equal(attempts.length, retry ? 2 : 1);
     assert.deepEqual(order, [...(textOnly ? [] : ['staged']), ...(spreadsheet ? ['registered'] : []), ...attempts.map(() => 'request')]);
     await verifyConversation();
-    assert.equal(relay.stored.writeIntents(), 0);
-    assert.deepEqual(relay.stored.writeAttempts(), []);
+    assert.deepEqual([relay.stored.writeIntents(), relay.stored.writeAttempts()], [0, []]);
   }
   async function verifyConversation() {
     const [request] = attempts;
     assert.ok(request);
     if (textOnly) assert.equal(request.attachments, undefined);
     else assert.ok(request.attachments?.length === 1);
-    assert.deepEqual([request.conversationId, request.message], [chatId, 'Read this note']);
+    assert.deepEqual([request.conversationId, request.message], [chatId, prompt]);
     const view = await conversation(chatId), queued = view.turnQueue?.items ?? [];
     const matching = [...view.messages.filter(row => row.id === request.messageId), ...queued.filter(row => row.messageId === request.messageId)];
     const associations = [...view.messages, ...queued].flatMap(row => row.attachments);
     if (rejected) {
       assert.equal(view.messages.filter(row => row.kind === 'turn').length + queued.length, 0);
       assert.equal(refusal, 'ASSISTANT_CONVERSATION_STALE');
-      assert.deepEqual(stored, []);
-      assert.deepEqual(matching, []);
-      assert.deepEqual(associations, []);
+      assert.deepEqual([stored, matching, associations], [[], [], []]);
       return;
     }
     assert.deepEqual(stored, [request.messageId]);
     const expected = textOnly ? [] : [{ id: request.attachments?.[0], name: 'note.txt' }];
     const turns = view.messages.filter(row => row.kind === 'turn').map(row => [row.id, replyText(row.payload.parts)]);
-    assert.deepEqual([...turns, ...queued.map(row => [row.messageId, row.message])], [[request.messageId, 'Read this note']]);
+    assert.deepEqual([...turns, ...queued.map(row => [row.messageId, row.message])], [[request.messageId, prompt]]);
     assert.deepEqual(view.messages.flatMap(row => row.attachments), queued.length ? [] : expected);
     assert.deepEqual(associations, expected);
     assert.deepEqual(matching.map(row => row.attachments), [expected]);
   }
   async function verifyDraft() {
     if (replaced || rejected || initialMissing || editedBack) {
-      assert.equal(session.conversationPort.initial().files.length, 0);
-      assert.equal(retained.mock.calls.length, 0);
-      assert.equal(session.draft.read().files.length, names.length);
-      assert.equal(host.querySelector('textarea')?.value, 'Read this note');
+      assert.deepEqual([session.conversationPort.initial().files.length, retained.mock.calls.length], [0, 0]);
+      assert.deepEqual([session.draft.read().files.length, host.querySelector('textarea')?.value], [names.length, prompt]);
       assert.equal(attempts.length, 1);
       return;
     }
     assert.deepEqual(session.conversationPort.initial().files.map(file => file.name), names);
-    const added = mode === 'pushed unidentified added';
+    const added = mode.endsWith(' added');
     assert.deepEqual(session.draft.read().files.map(file => file.name), added ? ['next.txt'] : []);
-    assert.equal(host.querySelector('textarea')?.value, added ? 'Read this note' : mode === 'unidentified edited draft' ? 'A different question' : '');
+    assert.equal(host.querySelector('textarea')?.value, added ? prompt : mode === 'unidentified edited draft' ? 'A different question' : '');
     if (added) assertSendEnabled();
     if (spreadsheet) assert.equal(session.conversationPort.initial().files[1]?.id, registered.mock.calls[0][0].id);
     assert.equal(retained.mock.calls.length, textOnly ? 0 : 1);
@@ -552,7 +552,7 @@ it.each([
       await refresh();
       assert.equal(account.getSnapshot().state, 'connected');
     }
-    await editPrompt('Read this note');
+    await editPrompt(prompt);
     if (!textOnly) await attach('note.txt', 'Synthetic note');
     if (spreadsheet) await attach('sample.csv', 'Column\nSynthetic');
     assert.deepEqual(session.draft.read().files.map(file => file.name), names);
@@ -568,16 +568,14 @@ it.each([
   }
   try {
     await prepareDraft();
-    assert.equal(attempts.length, 0);
-    assert.deepEqual(operations, []);
+    assert.deepEqual([attempts, operations], [[], []]);
     await relay.press(() => host, /^Send message$/u);
     if (mode === 'disabled during staging') {
       await relay.waitFor(() => order[0], 'the staged file');
       await refresh('disabled');
       await releaseSend();
       assert.equal(staged.mock.calls.length, 1);
-      assert.deepEqual(attempts, []);
-      assert.deepEqual(operations, []);
+      assert.deepEqual([attempts, operations], [[], []]);
       assert.deepEqual([registered.mock.calls.length, create.mock.calls.length, save.mock.calls.length], [0, 0, 0]);
       assert.deepEqual(session.draft.read().files.map(file => file.name), names);
       assert.equal(retained.mock.calls.length, 0);
@@ -586,6 +584,7 @@ it.each([
     if (direct) await settleDirect();
     else await settleQueue();
     if (unidentified) await recoverIdentity();
+    if (direct && unidentified) await visibleOutcome();
     await verifyDraft();
     await verifyStoredSend();
   } finally {
