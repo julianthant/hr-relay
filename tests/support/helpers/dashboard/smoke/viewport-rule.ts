@@ -35,28 +35,34 @@ function frameMeasurements() {
   const clips = (value: string) => value === "hidden" || value === "clip";
   const scrolls = (value: string) => value === "auto" || value === "scroll";
   const keepChecking = (check: boolean, cut: boolean, overflow: string) => check && !cut && !scrolls(overflow);
-  return (frame: HTMLElement, bounds: { left: number; top: number; bottom: number; right: number }, checkX: boolean, checkY: boolean) => {
-    const style = getComputedStyle(frame);
-    const box = frame.getBoundingClientRect();
+  const measure = (frame: HTMLElement) => {
+    const { overflowX, overflowY, textOverflow } = getComputedStyle(frame);
+    const { width, height, left, top, right } = frame.getBoundingClientRect();
+    const { clientLeft, clientTop, clientWidth, clientHeight, tabIndex } = frame;
+    return { overflowX, overflowY, textOverflow, width, height, left, top, right, clientLeft, clientTop, clientWidth, clientHeight, tabIndex } as const;
+  };
+  const check = (box: ReturnType<typeof measure>, bounds: { left: number; top: number; bottom: number; right: number }, checkX: boolean, checkY: boolean) => {
     if (box.width <= 1 || box.height <= 1) return undefined;
-    const left = box.left + frame.clientLeft;
-    const top = box.top + frame.clientTop;
-    const below = bounds.bottom > top + frame.clientHeight + 1;
-    const cutX = checkX && clips(style.overflowX) && (bounds.right > left + frame.clientWidth + 1 || bounds.left < left - 1);
-    const cutY = checkY && clips(style.overflowY) && (below || bounds.top < top - 1);
+    const left = box.left + box.clientLeft;
+    const top = box.top + box.clientTop;
+    const below = bounds.bottom > top + box.clientHeight + 1;
+    const cutX = checkX && clips(box.overflowX) && (bounds.right > left + box.clientWidth + 1 || bounds.left < left - 1);
+    const cutY = checkY && clips(box.overflowY) && (below || bounds.top < top - 1);
     return {
       cutX, cutY,
       edge: below ? "bottom" : "top",
-      ellipsis: style.textOverflow === "ellipsis",
-      row: scrolls(style.overflowX) && frame.tabIndex >= 0 && box.right <= window.innerWidth + 1,
-      checkX: keepChecking(checkX, cutX, style.overflowX),
-      checkY: keepChecking(checkY, cutY, style.overflowY),
+      ellipsis: box.textOverflow === "ellipsis",
+      row: scrolls(box.overflowX) && box.tabIndex >= 0 && box.right <= window.innerWidth + 1,
+      checkX: keepChecking(checkX, cutX, box.overflowX),
+      checkY: keepChecking(checkY, cutY, box.overflowY),
     };
   };
+  return { measure, check };
 }
 
 function inspectViewport({ textTools, frameTools }: { textTools: ReturnType<typeof textMeasurements>; frameTools: ReturnType<typeof frameMeasurements> }) {
   const found: string[] = [];
+  const frames = new Map<HTMLElement, ReturnType<typeof frameTools.measure>>();
   const scroller = document.scrollingElement ?? document.documentElement;
   const sideways = scroller.scrollWidth - scroller.clientWidth;
   if (sideways > 0) found.push(`the page scrolls sideways by ${String(sideways)}px`);
@@ -77,7 +83,12 @@ function inspectViewport({ textTools, frameTools }: { textTools: ReturnType<type
     let inRow = false;
     for (let frame: HTMLElement | null = element; frame !== null && frame !== document.body; frame = frame.parentElement) {
       if (!checkX && !checkY) break;
-      const view = frameTools(frame, bounds, checkX, checkY);
+      let box = frames.get(frame);
+      if (box === undefined) {
+        box = frameTools.measure(frame);
+        frames.set(frame, box);
+      }
+      const view = frameTools.check(box, bounds, checkX, checkY);
       if (view === undefined) return;
       const by = frame === element ? "" : " by its container";
       if (view.cutX) {
