@@ -4,6 +4,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
+import { groupChoices } from "../../../../src/dashboard/surfaces/queue/queue-grouping-model.js";
+import { run } from "../../../support/helpers/dashboard/queue-sections-fixtures.js";
 import { QueueHeader, type QueueHeaderDays, type QueueHeaderOptions } from "../../../../src/dashboard/surfaces/queue/queue-header.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -17,7 +19,7 @@ afterEach(async () => {
 
 const TODAY = "2026-10-30";
 
-const GROUPS = [{ key: "none", label: "None" }, { key: "status", label: "Status" }, { key: "started-by", label: "Started by" }] as const;
+const GROUPS = groupChoices([]);
 
 function setup({ days: dayInput = {}, options: optionInput = {} }: { days?: Partial<QueueHeaderDays>; options?: Partial<QueueHeaderOptions> } = {}) {
   const days: QueueHeaderDays = { day: TODAY, today: TODAY, onDay: vi.fn(), ...dayInput };
@@ -103,6 +105,50 @@ it("shows no day beside the title on today", async () => {
   assert.equal(menuItem("menuitem", "Date").querySelector(".queue-options-value")?.textContent, "Today");
 });
 
+async function pressFocused(text: string, key: string) {
+  await vi.waitFor(() => assert.equal(document.activeElement?.textContent, text));
+  const focused = document.activeElement;
+  assert(focused);
+  await act(async () => {
+    focused.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key }));
+  });
+}
+
+it.each(["keyboard", "pointer"])("separates filters from arrangement and selects a grouping fact by %s", async input => {
+  const facts = [
+    { label: "Department", value: "Library", groupable: true },
+    { label: "Appointment location", value: "Campus", groupable: true },
+  ];
+  const groups = groupChoices([run(1, "Example", "done", { facts: { state: "present", value: facts } })]);
+  const { element, options } = setup({ options: { groups, group: "fact:Appointment location" } });
+  await render(element);
+  await openOptions();
+  const menu = document.querySelector('[role="menu"][aria-label="Queue options"]');
+  assert(menu);
+  const sections = menu.querySelectorAll('[role="group"]');
+  assert.deepEqual(Array.from(sections, section => section.querySelector(".ds-menu-label")?.textContent), ["Filters", "Arrangement"]);
+  assert.deepEqual(Array.from(sections, section => Array.from(section.querySelectorAll('[role^="menuitem"]'), row => row.textContent)), [
+    ["DateToday", "StatusAll"], ["Group byAppointment location", "Sort byNewest first", "Attention first"],
+  ]);
+  assert.equal(menu.querySelectorAll('[role="menuitem"] > svg:first-child').length, 0);
+  assert.equal(menu.querySelectorAll('[role="menuitemcheckbox"] .queue-options-switch').length, 1);
+  await pressFocused("DateToday", "ArrowDown");
+  await pressFocused("StatusAll", "ArrowDown");
+  await pressFocused("Group byAppointment location", "ArrowRight");
+  const choices = document.querySelectorAll('[role="menu"][aria-label="Group by"] [role="menuitemradio"]');
+  assert.deepEqual(Array.from(choices, row => row.textContent), [
+    "None", "Status", "Run type", "Started by", "Appointment location", "Department",
+  ]);
+  assert.equal(menuItem("menuitemradio", "Appointment location").getAttribute("aria-checked"), "true");
+  if (input === "keyboard") {
+    await pressFocused("None", "End");
+    await pressFocused("Department", "Enter");
+  } else {
+    await act(async () => menuItem("menuitemradio", "Department").click());
+  }
+  assert.deepEqual(vi.mocked(options.onGroup).mock.calls, [["fact:Department"]]);
+});
+
 it("shows one Status checklist with a single divider after the summaries and keeps a selected zero", async () => {
   const { element, options } = setup({ options: {
     active: ["blocked", "running"],
@@ -110,11 +156,8 @@ it("shows one Status checklist with a single divider after the summaries and kee
   } });
   await render(element);
   await openOptions();
-  const trigger = menuItem("menuitem", "Status2 selected");
-  await act(async () => {
-    trigger.focus();
-    trigger.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowRight" }));
-  });
+  await pressFocused("DateToday", "ArrowDown");
+  await pressFocused("Status2 selected", "ArrowRight");
   const menu = document.querySelector('[role="menu"][aria-label="Filter by status"]');
   assert(menu);
   assert.equal(menu.querySelectorAll(".ds-menu-label, [role=heading]").length, 0);

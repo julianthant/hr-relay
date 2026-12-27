@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
 import { parseDate } from "@internationalized/date";
-import { ArrowDownUp, CalendarDays, ListFilter, Plus, Rows3 } from "lucide-react";
+import { ListFilter, Plus } from "lucide-react";
 import { BareButton, Calendar, IconButton, Tooltip } from "../../ds/ui.js";
 import { dsFocus } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuItemCopy,
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel,
   DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger, QueueCalendarContent,
 } from "../../ds/primitives/dropdown-menu.js";
 import { DropdownMenuCheckboxItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "../../ds/primitives/dropdown-menu-selection.js";
@@ -34,7 +34,7 @@ function OptionsTrigger({ changed }: Readonly<{ changed: number }>) {
 
 function DateMenu({ today, day, onDay, held }: QueueHeaderDays) {
   return <DropdownMenuSub>
-    <DropdownMenuSubTrigger><CalendarDays aria-hidden />Date<span className="queue-options-value">
+    <DropdownMenuSubTrigger>Date<span className="queue-options-value">
       {day === today && !held ? "Today" : <><span aria-hidden className="queue-options-dot" />{dayLabel(day)}</>}
     </span>
     </DropdownMenuSubTrigger>
@@ -49,7 +49,7 @@ function DateMenu({ today, day, onDay, held }: QueueHeaderDays) {
 
 function GroupMenu({ group, groups, onGroup }: Readonly<{ group: QueueGrouping; groups: readonly GroupChoice[]; onGroup: (next: QueueGrouping) => void }>) {
   return <DropdownMenuSub>
-    <DropdownMenuSubTrigger><Rows3 aria-hidden />Group by<span className="queue-options-value">{groups.find(entry => entry.key === group)?.label}</span></DropdownMenuSubTrigger>
+    <DropdownMenuSubTrigger>Group by<span className="queue-options-value">{groups.find(entry => entry.key === group)?.label}</span></DropdownMenuSubTrigger>
     <DropdownMenuSubContent aria-label="Group by" className="queue-options-sub">
       <DropdownMenuRadioGroup value={group} onValueChange={value => onGroup(value as QueueGrouping)}>
         {groups.map(({ key, label }) => <DropdownMenuRadioItem key={key} value={key}>{label}</DropdownMenuRadioItem>)}
@@ -62,7 +62,7 @@ type SortProps = Readonly<{ sort: QueueSortKey; order: QueueOrder; onSort: (next
 
 function SortMenu({ sort, order, onSort }: SortProps) {
   return <DropdownMenuSub>
-    <DropdownMenuSubTrigger><ArrowDownUp aria-hidden />Sort by<span className="queue-options-value">{ORDERS.find(entry => entry.key === order)?.label}</span></DropdownMenuSubTrigger>
+    <DropdownMenuSubTrigger>Sort by<span className="queue-options-value">{ORDERS.find(entry => entry.key === order)?.label}</span></DropdownMenuSubTrigger>
     <DropdownMenuSubContent aria-label="Sort by" className="queue-options-sub">
       <DropdownMenuRadioGroup value={order} onValueChange={value => {
         const next = value as QueueOrder;
@@ -87,7 +87,7 @@ function StatusMenu({ active, counts, onFilter }: Pick<QueueHeaderOptions, "acti
     </DropdownMenuCheckboxItem>
   );
   return <DropdownMenuSub>
-    <DropdownMenuSubTrigger><ListFilter aria-hidden />Status<span className="queue-options-value">{statusFilterValue(active, queueStatusFilterLabel)}</span></DropdownMenuSubTrigger>
+    <DropdownMenuSubTrigger>Status<span className="queue-options-value">{statusFilterValue(active, queueStatusFilterLabel)}</span></DropdownMenuSubTrigger>
     <DropdownMenuSubContent aria-label="Filter by status" className="queue-options-sub queue-status-menu">
       {actions.map(choice)}
       {actions.length > 0 && statuses.length > 0 && <DropdownMenuSeparator />}
@@ -99,8 +99,12 @@ function StatusMenu({ active, counts, onFilter }: Pick<QueueHeaderOptions, "acti
 function AttentionToggle({ sort, order, onSort }: SortProps) {
   const on = sort === "attention";
   return <DropdownMenuCheckboxItem closeOnClick={false} className="queue-options-toggle" checked={on} onCheckedChange={checked => onSort(checked ? "attention" : order, order)}>
-    <DropdownMenuItemCopy title="Attention first" />
-    <span aria-hidden className="ds-switch-row queue-options-switch"><span className={cn("ds-switch-control inline-flex items-center rounded-full", on && "ds-switch-control-checked")}><span className={cn("ds-switch-thumb rounded-full", on && "ds-switch-thumb-checked")} /></span></span>
+    Attention first
+    <span aria-hidden className="ds-switch-row queue-options-switch">
+      <span className={cn("ds-switch-control inline-flex items-center rounded-full", on && "ds-switch-control-checked")}>
+        <span className={cn("ds-switch-thumb rounded-full", on && "ds-switch-thumb-checked")} />
+      </span>
+    </span>
   </DropdownMenuCheckboxItem>;
 }
 
@@ -139,12 +143,18 @@ export function QueueHeader({ title, startId, onStartRun, dayMark, days,
       <DropdownMenu>
         <OptionsTrigger changed={changed} />
         <DropdownMenuContent aria-label="Queue options" align="end" className="queue-options-menu">
-          <DateMenu {...days} />
-          <GroupMenu group={group} groups={groups} onGroup={onGroup} />
-          <SortMenu sort={sort} order={order} onSort={onSort} />
-          <StatusMenu active={active} counts={counts} onFilter={onFilter} />
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>Filters</DropdownMenuLabel>
+            <DateMenu {...days} />
+            <StatusMenu active={active} counts={counts} onFilter={onFilter} />
+          </DropdownMenuGroup>
           <DropdownMenuSeparator />
-          <AttentionToggle sort={sort} order={order} onSort={onSort} />
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>Arrangement</DropdownMenuLabel>
+            <GroupMenu group={group} groups={groups} onGroup={onGroup} />
+            <SortMenu sort={sort} order={order} onSort={onSort} />
+            <AttentionToggle sort={sort} order={order} onSort={onSort} />
+          </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuItem className="queue-options-reset" onSelect={reset}>Reset to defaults</DropdownMenuItem>
         </DropdownMenuContent>

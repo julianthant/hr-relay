@@ -236,9 +236,14 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   inline padding, an 8px gap and an 8px corner, 14px text and 14px row icons. A row's current value is
   13px secondary at the right, a count 12px muted with tabular figures. A choice list puts a 14px check
   at the left 8px and starts its text at 30px; a group label is 11px medium muted at the same inset;
-  separators are the inset 1px hairline. A row is one line with no description. The Queue options menu
-  is 240px wide and its Group by, Sort by and Status lists fit their rows (`surfaces/shell/permanent-shell.css`).
-  Status uses one checklist without group headings. Leave 16px between the labels and the right-aligned
+  separators are the inset 1px hairline. A row is one line with no description. Queue options uses the 300px popover
+  with full-width hairlines between Filters, Arrangement and the quiet reset action. Names start at the
+  left inset. Values sit beside slim chevrons at the right. Attention first ends in one compact switch.
+  Status, Group by and Sort by fit their widest row, from 96px up to the smaller of 300px and the
+  available width. Long fact names wrap at that limit. Short menus keep ordinary choices on one line.
+  Group by and Sort by mark the current choice with a dot in the same leading gutter as the Status
+  checks. Labels start 36px inside each row (`surfaces/shell/permanent-shell.css`).
+  Status uses one checklist without group headings. Leave at least 16px between the labels and the right-aligned
   count column, with room for at least three digits. Checked rows keep the same right inset as other rows.
 - The search field is a full pill; a body-page row group uses `--ds-row-radius`.
 
