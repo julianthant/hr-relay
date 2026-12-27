@@ -87,8 +87,10 @@ async function review(relay: Relay, incomplete: boolean) {
   const roster = await relay.importSpreadsheet({ name: "Action History", sheet: "History", fields: I9_CHECK_REFERENCE.fields,
     rows: ["10000001", "10000002"].map(id => [id, "000012345", "2024-01-01", "TER"]) });
   const count = incomplete ? 4 : 5;
+  relay.phase("prepare packets");
+  const documents = [await packet(relay, count)];
   relay.phase("start");
-  const id = await relay.start("i9-check-start", { documents: [await packet(relay, count)], asOf: "2026-11-01", reviewerName: "Example Reviewer" },
+  const id = await relay.start("i9-check-start", { documents, asOf: "2026-11-01", reviewerName: "Example Reviewer" },
     { workbookReferences: [roster], dryRun: incomplete });
   const owner = await relay.waitFor(() => relay.stored.reviews()[0], "the PDF review");
   return { id, owner, roster, records: await approve(relay, owner, count) };
@@ -173,6 +175,7 @@ it("opens both PDFs and each failed signer from Queue without showing conflictin
   relay.conflictWithFailedSigners();
   const roster = await relay.importSpreadsheet({ name: "Action History", sheet: "History", fields: I9_CHECK_REFERENCE.fields,
     rows: [["10000002", "000012345", "2024-01-01", "TER"]] });
+  relay.phase("prepare packets");
   const documents = [await packet(relay, 2), await packet(relay, 2, true)];
   assert.notEqual(documents[0].document.sha256, documents[1].document.sha256);
   relay.phase("start");
