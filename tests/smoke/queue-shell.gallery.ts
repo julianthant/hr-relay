@@ -90,6 +90,11 @@ for (const width of [1024, 1440]) {
     await page.keyboard.press("End");
     await page.getByRole("menuitem", { name: /^Status/ }).press("ArrowRight");
     const menu = page.getByRole("menu", { name: "Filter by status" });
+    await expect(menu.locator(".ds-menu-separator")).toHaveCount(1);
+    await expect(menu.locator(".ds-menu-label")).toHaveCount(0);
+    const choices = menu.getByRole("menuitemcheckbox");
+    const edges = await choices.evaluateAll(items => items.map(item => item.querySelector(".queue-options-count")?.getBoundingClientRect().right));
+    expect(new Set(edges).size).toBe(1);
     await expect(menu.getByRole("menuitemcheckbox", { name: /^Needs you or failed/ })).toHaveText("Needs you or failed2");
     await expect(menu.getByRole("menuitemcheckbox", { name: /^Waiting on you/ })).toHaveText("Waiting on you1");
     await expect(menu.getByRole("menuitemcheckbox", { name: /^Write parked/ })).toHaveText("Write parked2");

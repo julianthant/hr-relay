@@ -103,6 +103,34 @@ it("shows no day beside the title on today", async () => {
   assert.equal(menuItem("menuitem", "Date").querySelector(".queue-options-value")?.textContent, "Today");
 });
 
+it("shows one Status checklist with a single divider after the summaries and keeps a selected zero", async () => {
+  const { element, options } = setup({ options: {
+    active: ["blocked", "running"],
+    counts: new Map([["all", 123], ["needsYou", 101], ["running", 22], ["failed", 101]]),
+  } });
+  await render(element);
+  await openOptions();
+  const trigger = menuItem("menuitem", "Status2 selected");
+  await act(async () => {
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowRight" }));
+  });
+  const menu = document.querySelector('[role="menu"][aria-label="Filter by status"]');
+  assert(menu);
+  assert.equal(menu.querySelectorAll(".ds-menu-label, [role=heading]").length, 0);
+  assert.equal(menu.querySelectorAll(".ds-menu-separator").length, 1);
+  const rows = menu.querySelectorAll('[role="menuitemcheckbox"], .ds-menu-separator');
+  assert.deepEqual(Array.from(rows, row => row.textContent), [
+    "All123", "Needs you or failed101", "", "Waiting on you0", "Write parked0", "Running22",
+    "Queued0", "Failed101", "Interrupted0", "Done0", "Cancelled0",
+  ]);
+  const parked = menuItem("menuitemcheckbox", "Write parked");
+  assert.equal(parked.getAttribute("aria-checked"), "true");
+  await act(async () => parked.click());
+  assert.deepEqual(vi.mocked(options.onFilter).mock.calls, [[["running"]]]);
+  assert(menu.isConnected);
+});
+
 it("routes Reset to defaults through the grouped day, sort and filter callbacks", async () => {
   const { element, days, options } = setup({ days: { day: "2026-10-29" }, options: { sort: "oldest", order: "oldest", group: "started-by", active: ["failed"] } });
   await render(element);
