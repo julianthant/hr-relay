@@ -69,7 +69,9 @@ it.each(['palette', 'run'])('keeps Assistant idle and waits for visibility in th
   await loadLazyPages();
   const panel = () => document.querySelector('#hub-shell-assistant:not([hidden])');
   await relay.press(() => document, /^Assistant$/u);
-  await relay.waitFor(() => panel()?.querySelector('#hub-model-trigger:enabled'), 'Assistant model control');
+  await relay.waitFor(() => panel()?.querySelector('.hub-chat-notice-action')?.textContent === 'Sign in' || undefined, 'signed-out Assistant');
+  assert.match(panel()?.textContent ?? '', /Connect ChatGPT to use the assistant/u);
+  assert.ok(!panel()?.querySelector('#hub-model-trigger'));
   await relay.press(panel, /^Close assistant$/u);
   net.check([]);
   const dialog = () => document.querySelector('[role="dialog"]');
@@ -116,14 +118,27 @@ async function seeded(directory: string) {
   const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: 'development', [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
     ...(process.platform === 'win32' ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) };
   const flags = ['--conditions=development', '--import', 'tsx'];
-  await captureNode([...flags, 'scripts/seeds/scenarios.ts', 'everyday', directory], { env, timeoutMs: 30_000 });
-  const before = fingerprint(directory);
-  const release = reserveSeededFolders({ storeDirectory: directory, backendPort: 0, frontendPort: 0, lockPort: 0 }, randomUUID());
+  const remove = () => rmSync(directory, { recursive: true, force: true });
+  let before: string;
+  let release: () => void;
+  try {
+    await captureNode([...flags, 'scripts/seeds/scenarios.ts', 'everyday', directory], { env, timeoutMs: 30_000 });
+    before = fingerprint(directory);
+    release = reserveSeededFolders({ storeDirectory: directory, backendPort: 0, frontendPort: 0, lockPort: 0 }, randomUUID());
+  } catch (error) {
+    remove();
+    throw error;
+  }
   const entry = 'import { runEphemeralSeeded } from "./src/backend/app/bootstrap/seeded-dashboard.ts"; await runEphemeralSeeded(process.argv[1]);';
   let origin = '';
   const server = await startOwnedChild({
     command: process.execPath, args: [...flags, '--input-type=module', '-e', entry, directory],
-    env, stdio: 'ipc', readyMs: 30_000, stopMs: 5_000, skipTerm: true, reportForcedStop: true, release,
+    env, stdio: 'ipc', readyMs: 30_000, stopMs: 5_000, skipTerm: true, reportForcedStop: true,
+    release() {
+      release();
+      try { assert.equal(fingerprint(directory), before); }
+      finally { remove(); }
+    },
     async ready(child, signal) {
       child.stderr.pipe(process.stderr, { end: false });
       const message = z.strictObject({ type: z.literal('hrauto-dashboard-ready'), backendPort: z.number().int().positive(), lockPort: z.number().int().positive() });
@@ -131,7 +146,7 @@ async function seeded(directory: string) {
       origin = 'http://127.0.0.1:' + ports.backendPort;
     },
   });
-  return { origin, before, stop: server.stop };
+  return { origin, stop: server.stop };
 }
 
 it('loads only the four visible Sheets reads on the read-only everyday server and leaves its store unchanged', async () => {
@@ -155,7 +170,5 @@ it('loads only the four visible Sheets reads on the read-only everyday server an
     net.check(['list', ...full]);
   } finally {
     await server.stop();
-    try { assert.equal(fingerprint(directory), server.before); }
-    finally { rmSync(directory, { recursive: true, force: true }); }
   }
 }, 180_000);

@@ -3,10 +3,7 @@ import assert from 'node:assert/strict';
 import { act, createElement, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, it, vi } from 'vitest';
-import { WorkbookLibraryActionResultSchema } from '../../../../../src/models/dashboard/workbook-library.js';
-import { DashboardErrorReportSchema } from '../../../../../src/models/events/debug-report.js';
 import { ViewNavigationContext } from '../../../../../src/dashboard/app/navigation/view-route-model.js';
-import { createDashboardClient } from '../../../../../src/dashboard/client/index.js';
 import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
 import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
 import { DashboardAccessContext, useDashboardClient, useDashboardCommandBinding } from '../../../../../src/dashboard/state/client-context-model.js';
@@ -21,6 +18,7 @@ import { createSpreadsheetChatRegistrationPort } from '../../../../../src/dashbo
 import { newEditableWorkbook } from '../../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
 import { FixtureCommandBinding } from '../../../../support/helpers/dashboard/command-binding.js';
 import { createRunJourneyWorld } from '../../../../support/helpers/dashboard/run-journey-world.js';
+import { libraryTraffic, type Path } from '../../../../support/helpers/dashboard/idle-library-traffic.js';
 import { dialogFixtures } from '../../../../support/helpers/dashboard/run-start-dialog-fixtures.js';
 
 const world = createRunJourneyWorld();
@@ -28,6 +26,7 @@ let root: Root | undefined;
 afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   await act(async () => root?.unmount());
   root = undefined;
   document.body.replaceChildren();
@@ -35,8 +34,6 @@ afterEach(async () => {
   await world.cleanup();
 }, 60_000);
 
-const paths = ['list', 'catalog', 'compatibility', 'types'] as const;
-type Path = typeof paths[number];
 type View = { selected?: string; sheets?: boolean; search?: boolean; start?: boolean; sample?: boolean; nowIso?: string };
 const workflow = { ...dialogFixtures().WORKFLOWS[0], workbookCheck: { id: 'reference-check', keyFieldId: 'eid' } } as const;
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -44,58 +41,11 @@ const starting = () => Boolean(document.querySelector('[data-startup-loading]'))
 const row = () => document.querySelector('[data-sheet]')?.getAttribute('aria-label');
 const sheet = 'Library.xlsx';
 
-function traffic(origin: string) {
-  const counts = { list: 0, catalog: 0, compatibility: 0, types: 0 };
-  const busy = new Set<Path>();
-  const signals: AbortSignal[] = [];
-  const writes: string[] = [];
-  const other: string[] = [];
-  const diagnostics: ReturnType<typeof DashboardErrorReportSchema.parse>[] = [];
-  const pending: Promise<Response>[] = [];
-  const hold = Promise.withResolvers<void>();
-  let held = false;
-  const action = { lose: false, id: '' };
-  async function serve(url: string, init: RequestInit | undefined, wait: boolean) {
-    const headers = new Headers(init?.headers);
-    headers.set('origin', origin);
-    const response = await fetch(url, { ...init, headers, signal: wait ? null : init?.signal });
-    await response.clone().arrayBuffer();
-    return response;
-  }
-  const client = createDashboardClient({ baseUrl: origin, surface: () => 'settings', fetchImpl: async (url, init) => {
-    const { pathname, search } = new URL(url);
-    const method = init?.method ?? 'GET';
-    const name = paths.find(key => pathname + search === '/api/v1/workbooks/' + key);
-    if (pathname === '/api/v1/debug/errors') diagnostics.push(DashboardErrorReportSchema.parse(JSON.parse(String(init?.body))));
-    else if (method !== 'GET') writes.push(method + ' ' + pathname + search);
-    else if (name) {
-      counts[name]++;
-      assert.ok(init?.signal);
-      signals.push(init.signal);
-      if (busy.has(name)) return Response.json({ state: 'error', code: 'DASHBOARD_READ_FAILED', message: 'busy', retryable: true }, { status: 503 });
-    } else if (pathname.startsWith('/api/v1/workbooks/')) other.push(pathname + search);
-    const wait = held && name !== undefined;
-    const served = serve(url, init, wait);
-    pending.push(served);
-    if (method === 'POST' && pathname.endsWith('/library-actions')) {
-      const record = WorkbookLibraryActionResultSchema.parse(await (await served).clone().json());
-      action.id = record.action.operationId;
-      if (action.lose) throw new TypeError('lost action reply');
-    }
-    if (wait) await hold.promise;
-    return served;
-  } });
-  function check(list: number, catalog: number, compatibility = catalog, types = compatibility) {
-    assert.deepEqual(counts, { list, catalog, compatibility, types });
-  }
-  return { client, action, check, busy, signals, writes, other, diagnostics, pending, hold, delay(value: boolean) { held = value; } };
-}
-
 async function library(workbook = newEditableWorkbook()) {
   const relay = await world.open();
   await relay.client.readProfileSession();
   const saved = await relay.client.workbookCreate({ ...workbook, name: sheet });
-  const net = traffic(relay.origin);
+  const net = libraryTraffic(relay.origin);
   await net.client.readProfileSession();
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   const show = (state: DocumentVisibilityState) => {
@@ -465,17 +415,18 @@ async function retainedMapping() {
   const second = { ...first, id: 'second', name: 'Second', rows: first.rows.map(row => ({ ...row, id: 'second-' + row.id })),
     columnBindings: first.columnBindings?.map(binding => ({ ...binding, id: 'second-' + binding.id, fieldId: null, basis: 'unmapped' as const })) };
   const h = await library({ ...workbook, sheets: [first, second] });
+  const otherFile = await h.relay.client.workbookCreate({ ...workbook, name: 'Other.xlsx' });
   const view = { sheets: true, selected: h.saved.libraryId };
   await h.render(view);
   await h.flush();
   h.check(1, 1);
   assert.ok(document.querySelector('button[aria-label="Employee ID column, Employee ID"]'));
   await h.render({});
-  return { ...h, view, path: '/api/v1/workbooks/' + h.saved.libraryId };
+  return { ...h, view, otherFile, path: '/api/v1/workbooks/' + h.saved.libraryId };
 }
 
-async function clearEmployee() {
-  const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Employee ID column, Employee ID"]');
+async function clearColumn(label = 'Employee ID column, Employee ID') {
+  const trigger = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
   assert.ok(trigger);
   await act(async () => trigger.click());
   const none = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(item => item.textContent === 'None');
@@ -501,7 +452,7 @@ it.each(['edit', 'copy'])('takes over a retained list for a hidden mapping %s an
   }
   h.check(copy ? 2 : 1, 1);
   if (copy) await h.relay.press(() => document, /^Use for all 2 worksheets$/u);
-  else await clearEmployee();
+  else await clearColumn();
   const id = h.saved.libraryId;
   await h.relay.waitFor(() => h.adapter().draft(id)?.opened?.version === 2 && h.adapter().draft(id)?.phase === 'saved' || undefined, 'saved mapping receipt');
   const stored = await h.relay.client.workbookOpen(id);
@@ -523,7 +474,7 @@ it.each(['permission', 'epoch', 'draft', 'version'])('refuses a retained mapping
   h.check(1, 1);
   const stored = change === 'version' ? await h.relay.client.workbookSave(id, 1, h.saved.workbook) : h.saved;
   h.delay(true);
-  await clearEmployee();
+  await clearColumn();
   await h.flush();
   h.check(2, 1);
   if (change === 'permission') await h.render({ ...h.view, sample: true });
@@ -556,4 +507,94 @@ it('shares a pending raw Search request when the full Sheets screen joins and Se
   assert.equal(row(), sheet);
   await h.verify();
   h.check(1, 1);
+}, 180_000);
+
+it.each(['selection', 'revisit', 'pagehide', 'missing', 'replacement', 'refused', 'ambiguous', 'lost', 'known'])(
+  'binds both queued controls to their retained mapping through %s', async change => {
+    const h = await retainedMapping();
+    const id = h.saved.libraryId;
+    h.show('hidden');
+    await h.render(h.view);
+    h.check(1, 1);
+    h.delay(true);
+    if (change === 'missing' || change === 'replacement') h.mapping.list = change;
+    h.mapping.reply = change;
+    await clearColumn();
+    await h.flush();
+    h.check(2, 1);
+    await clearColumn('Legal name column, Name');
+    const draft = () => h.adapter().draft(id);
+    const documentBeforeSave = draft()?.document;
+    assert.deepEqual(documentBeforeSave?.sheets[0].columnBindings?.map(binding => binding.fieldId), [null, null, 'roster.notes']);
+    if (change === 'selection' || change === 'revisit') {
+      await h.render({ sheets: true, selected: h.otherFile.libraryId });
+      if (change === 'revisit') await h.render(h.view);
+    }
+    if (change === 'pagehide') await act(async () => { window.dispatchEvent(new PageTransitionEvent('pagehide')); });
+    h.delay(false);
+    await act(async () => h.hold.resolve());
+    const confirmed = change === 'known' || change === 'lost';
+    const refused = change === 'refused';
+    const ambiguous = change === 'ambiguous';
+    const sent = confirmed || refused || ambiguous;
+    if (sent) await h.relay.waitFor(() => draft()?.phase === (confirmed ? 'saved' : ambiguous ? 'unconfirmed' : 'edited')
+      && (draft()?.phase !== 'edited' || document.body.textContent?.includes('Columns not saved')) || undefined, 'mapping outcome');
+    if (ambiguous) {
+      await h.relay.press(() => document, /^Reload columns$/u);
+      await h.relay.waitFor(() => document.body.textContent?.includes('Save not confirmed, your edits are kept') || undefined, 'held mapping');
+    }
+    await h.render({});
+    await act(async () => h.show('visible'));
+    const stored = await h.relay.client.workbookOpen(id);
+    if (confirmed) {
+      assert.equal(stored.version, 2);
+      assert.deepEqual(stored.workbook, documentBeforeSave);
+      assert.deepEqual(draft()?.opened, stored);
+    } else assert.deepEqual(stored, h.saved);
+    assert.equal(draft()?.phase, confirmed ? 'saved' : ambiguous ? 'unconfirmed' : 'edited');
+    const reads = Array.from({ length: ambiguous ? 3 : confirmed ? 2 : 1 }, () => h.path);
+    const errors = refused ? ['operation-failed'] : ambiguous || change === 'lost' ? ['network-failed'] : [];
+    await h.verify(sent ? ['POST ' + h.path + '/save'] : [], reads, errors, stored);
+    assert.deepEqual(await h.relay.client.workbookOpen(h.otherFile.libraryId), h.otherFile);
+    h.check(2, confirmed ? 2 : 1);
+  }, 180_000);
+
+it.each(['raw failure', 'raw close', 'full failure', 'full close'])('keeps the original retry budget for %s alone', async mode => {
+  const h = await library();
+  const search = mode.startsWith('raw');
+  const close = mode.endsWith('close');
+  h.busy.add(search ? 'catalog' : 'compatibility');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  h.show('hidden');
+  await h.render({ search, start: !search });
+  h.check(0, 0);
+  await act(async () => h.show('visible'));
+  await h.flush();
+  await advance(249);
+  h.show('hidden');
+  await advance(500);
+  h.check(0, 1, Number(!search));
+  if (close) await h.render({});
+  await act(async () => h.show('visible'));
+  await advance(500);
+  const attempts = close ? 1 : 3;
+  h.check(0, search ? attempts : 1, search ? 0 : attempts, Number(!search));
+  const state = h.adapter().snapshot();
+  assert.equal(state.catalogReadFailed, search && !close);
+  assert.equal(Boolean(state.catalogError), !search && !close);
+  assert.equal(state.catalogRefreshing, false);
+  if (search && !close) assert.ok(document.querySelector('#search')?.textContent);
+  vi.useRealTimers();
+  await h.verify([], [], close ? [] : ['operation-failed']);
+}, 180_000);
+
+it('ignores the mounted Retry after pagehide retires the failed catalogue', async () => {
+  const h = await parked('catalog');
+  await advance(19_750);
+  vi.useRealTimers();
+  await act(async () => { window.dispatchEvent(new PageTransitionEvent('pagehide')); });
+  await h.relay.press(() => document.body, /^Retry$/u);
+  await act(async () => h.show('visible'));
+  h.check(1, 1);
+  await h.verify();
 }, 180_000);
