@@ -4,6 +4,8 @@ import { dirname, join } from "node:path";
 import { vi } from "vitest";
 import { backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
+import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import * as privateFiles from "../../../../src/backend/storage/configuration/credential-safe-file.js";
 import * as custody from "../../../../src/backend/storage/maintenance/windows-backup-custody.js";
 import { writePrivateStage } from "../../../../src/backend/storage/private-path.js";
 import { shutdownManifestToken } from "../../../../src/backend/storage/sqlite/backup-manifests.js";
@@ -32,9 +34,27 @@ function checkFiles(directory: string, expected: Evidence) {
   for (const [path, proof] of expected) assert.deepEqual(snapshot(path), proof);
 }
 
-async function restart(f: WindowsProfileCopy, clock: Clock, warn: boolean) {
+async function restart(f: WindowsProfileCopy, clock: Clock, warn: boolean, replay?: { path: string; proof?: ReturnType<typeof snapshot> }) {
+  await f.closeController();
+  using reads = vi.spyOn(privateFiles, "readPrivateFile");
   using warnings = vi.spyOn(process.stderr, "write");
-  await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  try { await initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock); }
+  finally { await lifetime.close(); }
+  assert.ok(!warnings.mock.calls.some(([message]) => String(message).includes("Backup clean-up is not finished")));
+  if (replay) {
+    const index = reads.mock.calls.findIndex(([path, options]) => path === replay.path && options.maxBytes === (replay.proof ? 64_000 : 4096));
+    assert.ok(index >= 0);
+    const result = reads.mock.results[index];
+    assert.ok(result.type === "return");
+    const file = result.value;
+    if (replay.proof) {
+      assert.ok(file);
+      assert.deepEqual(file.bytes, replay.proof.bytes);
+      assert.equal(BigInt(file.identity.device), replay.proof.dev);
+      assert.equal(BigInt(file.identity.inode), replay.proof.ino);
+    } else assert.equal(file, undefined);
+  }
   const diagnostic = "[dashboard] An unfinished backup file could not be identified. Relay left it in place.\n";
   const messages = warnings.mock.calls.map(([message]) => String(message)).filter(message => message.includes("An unfinished backup file"));
   assert.deepEqual(messages, warn ? [diagnostic] : []);
@@ -184,7 +204,7 @@ async function replayPublication(f: WindowsProfileCopy, clock: Clock, manifest: 
   if (change.restore) expected.set(held, snapshot(held));
   assert.equal(lstatSync(stage, { throwIfNoEntry: false }), undefined);
   checkFiles(directory, expected);
-  await restart(f, clock, !change.journal);
+  await restart(f, clock, !change.journal, { path: manifest, proof: publication });
   expected.delete(manifest);
   expected.set(stage, publication);
   if (change.journal) expected.delete(note);
@@ -199,10 +219,10 @@ async function replayPublication(f: WindowsProfileCopy, clock: Clock, manifest: 
     checkFiles(directory, expected);
   }
   if (change.journal) {
-    await restart(f, clock, true);
+    await restart(f, clock, true, { path: note });
     recordMarker(expected, prefix);
   } else {
-    await restart(f, clock, false);
+    await restart(f, clock, false, { path: stage, proof: publication });
     if (change.restore) expected.delete(note);
   }
   checkFiles(directory, expected);
