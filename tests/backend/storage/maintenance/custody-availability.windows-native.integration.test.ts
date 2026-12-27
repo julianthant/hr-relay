@@ -385,6 +385,8 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   });
   it.each([false, true])("reconciles a crashed Windows attempt with replacement %s", async replaced => {
     await using f = await openProfile();
+    AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-crash-recovery" },
+      { clock, credentials: boundProfileCredentials(f.admission) }).close();
     await f.closeController();
     const directory = join(f.stateRoot, "backups", "authority");
     createPrivateDirectory(directory, { recursive: true, mode: 0o700 });
