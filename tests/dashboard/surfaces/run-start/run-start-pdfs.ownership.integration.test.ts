@@ -137,6 +137,9 @@ it.each(["client", "scope", "reset", "unmount"])("stops a pending PDF byte read 
       else view.render(change);
     });
     await act(async () => { pending.resolve(new ArrayBuffer(4)); await done; });
+    if (change === "client" || change === "scope") expect(view.renders[0]).toEqual(initial);
+    await act(async () => operation(surface, [first.file]));
+    expect(first.read).toHaveBeenCalledTimes(1);
     expect(upload).not.toHaveBeenCalled();
     expect(second.read).not.toHaveBeenCalled();
     if (change !== "unmount") expect(snapshot(view.input())).toEqual(initial);
