@@ -113,6 +113,7 @@ async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: Sent
   if (envelope.kind === 'delivery') return readBack(ctx, request, { type: 'settle', requestId, message: replyLine(requestId, ASSISTANT_UNSAVED_REPLY) });
   const { result } = envelope;
   const reply = presentResult(result, requestId);
+  if (refusedBeforeAcceptance(envelope)) return displayDirect(ctx, request, reply, true);
   if (result.state === 'no-reply' && result.reason === 'ASSISTANT_USAGE_LIMIT' && receipt !== undefined) {
     return readBack(ctx, request, { type: 'settle', requestId, message: reply });
   }

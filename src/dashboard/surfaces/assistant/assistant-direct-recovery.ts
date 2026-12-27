@@ -11,7 +11,7 @@ export function ownsDirectTurn(ctx: ControllerContext, request: Outstanding): bo
 }
 
 export function displayDirect(ctx: ControllerContext, request: Outstanding, message: AssistantMessage, refused = false): void {
-  if (!ownsDirectTurn(ctx, request)) return;
+  if (!live(ctx, request) && !ownsDirectTurn(ctx, request)) return;
   if (ctx.binding.deferred) {
     ctx.binding.deferred.add(() => displayDirect(ctx, request, message, refused));
     return;
