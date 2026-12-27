@@ -7,25 +7,64 @@ import { WorkbookListWireSchema } from '../../../../src/models/dashboard/workboo
 const paths = ['list', 'catalog', 'compatibility', 'types'] as const;
 export type Path = typeof paths[number];
 
+async function serve(origin: string, url: string, init: RequestInit | undefined, wait: boolean) {
+  const headers = new Headers(init?.headers);
+  headers.set('origin', origin);
+  const response = await fetch(url, { ...init, headers, signal: wait ? null : init?.signal });
+  await response.clone().arrayBuffer();
+  return response;
+}
+
+async function changedList(response: Response, mapping: { list: string; target: string }) {
+  const records = WorkbookListWireSchema.parse(await response.json());
+  const changed = records.flatMap(record => {
+    if (record.libraryId !== mapping.target) return [record];
+    return mapping.list === 'missing' ? [] : [{ ...record, createdAt: '2000-01-01T00:00:00Z' }];
+  });
+  return Response.json(changed);
+}
+
+function replies(origin: string) {
+  const pending: Promise<Response>[] = [];
+  const hold = Promise.withResolvers<void>();
+  let held = false;
+  const mapping = { list: 'current', reply: 'known', target: '' };
+  const action = { lose: false, id: '' };
+  async function respond(url: string, init: RequestInit | undefined, name?: Path) {
+    const { pathname } = new URL(url);
+    const method = init?.method ?? 'GET';
+    const reply = pathname.endsWith('/save') ? mapping.reply : undefined;
+    if (reply === 'ambiguous') throw new TypeError('save interrupted');
+    if (reply === 'refused') {
+      return Response.json({ state: 'error', code: 'WORKBOOK_VERSION_CONFLICT', message: 'Conflict', retryable: false }, { status: 409 });
+    }
+    const wait = held && name !== undefined;
+    const served = serve(origin, url, init, wait);
+    pending.push(served);
+    if (method === 'POST' && pathname.endsWith('/library-actions')) {
+      const record = WorkbookLibraryActionResultSchema.parse(await (await served).clone().json());
+      action.id = record.action.operationId;
+      if (action.lose) throw new TypeError('lost action reply');
+    }
+    if (wait) await hold.promise;
+    if (reply === 'lost') {
+      await served;
+      throw new TypeError('lost save reply');
+    }
+    if (name === 'list' && mapping.list !== 'current') return changedList(await served, mapping);
+    return served;
+  }
+  return { respond, mapping, action, pending, hold, delay(value: boolean) { held = value; } };
+}
+
 export function libraryTraffic(origin: string) {
+  const { respond, ...controls } = replies(origin);
   const counts = { list: 0, catalog: 0, compatibility: 0, types: 0 };
   const busy = new Set<Path>();
   const signals: AbortSignal[] = [];
   const writes: string[] = [];
   const other: string[] = [];
   const diagnostics: ReturnType<typeof DashboardErrorReportSchema.parse>[] = [];
-  const pending: Promise<Response>[] = [];
-  const hold = Promise.withResolvers<void>();
-  let held = false;
-  const mapping = { list: 'current', reply: 'known' };
-  const action = { lose: false, id: '' };
-  async function serve(url: string, init: RequestInit | undefined, wait: boolean) {
-    const headers = new Headers(init?.headers);
-    headers.set('origin', origin);
-    const response = await fetch(url, { ...init, headers, signal: wait ? null : init?.signal });
-    await response.clone().arrayBuffer();
-    return response;
-  }
   const client = createDashboardClient({ baseUrl: origin, surface: () => 'settings', fetchImpl: async (url, init) => {
     const { pathname, search } = new URL(url);
     const method = init?.method ?? 'GET';
@@ -38,32 +77,21 @@ export function libraryTraffic(origin: string) {
       signals.push(init.signal);
       if (busy.has(name)) return Response.json({ state: 'error', code: 'DASHBOARD_READ_FAILED', message: 'busy', retryable: true }, { status: 503 });
     } else if (pathname.startsWith('/api/v1/workbooks/')) other.push(pathname + search);
-    const saving = method === 'POST' && pathname.endsWith('/save');
-    if (saving && mapping.reply === 'ambiguous') throw new TypeError('save interrupted');
-    if (saving && mapping.reply === 'refused') {
-      return Response.json({ state: 'error', code: 'WORKBOOK_VERSION_CONFLICT', message: 'Conflict', retryable: false }, { status: 409 });
-    }
-    const wait = held && name !== undefined;
-    const served = serve(url, init, wait);
-    pending.push(served);
-    if (method === 'POST' && pathname.endsWith('/library-actions')) {
-      const record = WorkbookLibraryActionResultSchema.parse(await (await served).clone().json());
-      action.id = record.action.operationId;
-      if (action.lose) throw new TypeError('lost action reply');
-    }
-    if (wait) await hold.promise;
-    if (saving && mapping.reply === 'lost') {
-      await served;
-      throw new TypeError('lost save reply');
-    }
-    if (name === 'list' && mapping.list !== 'current') {
-      const records = WorkbookListWireSchema.parse(await (await served).json());
-      return Response.json(mapping.list === 'missing' ? [] : records.map(record => ({ ...record, createdAt: '2000-01-01T00:00:00Z' })));
-    }
-    return served;
+    return respond(url, init, name);
   } });
   function check(list: number, catalog: number, compatibility = catalog, types = compatibility) {
     assert.deepEqual(counts, { list, catalog, compatibility, types });
   }
-  return { client, mapping, action, check, busy, signals, writes, other, diagnostics, pending, hold, delay(value: boolean) { held = value; } };
+  return { client, ...controls, check, busy, signals, writes, other, diagnostics };
+}
+
+export function mappingOutcome(change: string) {
+  const confirmed = change === 'known' || change === 'lost';
+  const refused = change === 'refused';
+  const ambiguous = change === 'ambiguous';
+  const sent = confirmed || refused || ambiguous;
+  const phase = confirmed ? 'saved' : ambiguous ? 'unconfirmed' : 'edited';
+  const opens = ambiguous ? 3 : confirmed ? 2 : 1;
+  const errors = refused ? ['operation-failed'] : ambiguous || change === 'lost' ? ['network-failed'] : [];
+  return { confirmed, sent, phase, opens, errors };
 }

@@ -18,7 +18,7 @@ import { createSpreadsheetChatRegistrationPort } from '../../../../../src/dashbo
 import { newEditableWorkbook } from '../../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
 import { FixtureCommandBinding } from '../../../../support/helpers/dashboard/command-binding.js';
 import { createRunJourneyWorld } from '../../../../support/helpers/dashboard/run-journey-world.js';
-import { libraryTraffic, type Path } from '../../../../support/helpers/dashboard/idle-library-traffic.js';
+import { libraryTraffic, mappingOutcome, type Path } from '../../../../support/helpers/dashboard/idle-library-traffic.js';
 import { dialogFixtures } from '../../../../support/helpers/dashboard/run-start-dialog-fixtures.js';
 
 const world = createRunJourneyWorld();
@@ -518,6 +518,7 @@ it.each(['selection', 'revisit', 'pagehide', 'missing', 'replacement', 'refused'
     h.check(1, 1);
     h.delay(true);
     if (change === 'missing' || change === 'replacement') h.mapping.list = change;
+    h.mapping.target = id;
     h.mapping.reply = change;
     await clearColumn();
     await h.flush();
@@ -533,13 +534,10 @@ it.each(['selection', 'revisit', 'pagehide', 'missing', 'replacement', 'refused'
     if (change === 'pagehide') await act(async () => { window.dispatchEvent(new PageTransitionEvent('pagehide')); });
     h.delay(false);
     await act(async () => h.hold.resolve());
-    const confirmed = change === 'known' || change === 'lost';
-    const refused = change === 'refused';
-    const ambiguous = change === 'ambiguous';
-    const sent = confirmed || refused || ambiguous;
-    if (sent) await h.relay.waitFor(() => draft()?.phase === (confirmed ? 'saved' : ambiguous ? 'unconfirmed' : 'edited')
-      && (draft()?.phase !== 'edited' || document.body.textContent?.includes('Columns not saved')) || undefined, 'mapping outcome');
-    if (ambiguous) {
+    const { confirmed, sent, phase, opens, errors } = mappingOutcome(change);
+    if (change === 'refused') await h.relay.waitFor(() => document.body.textContent?.includes('Columns not saved') || undefined, 'refused mapping');
+    else if (sent) await h.relay.waitFor(() => draft()?.phase === phase || undefined, 'mapping outcome');
+    if (change === 'ambiguous') {
       await h.relay.press(() => document, /^Reload columns$/u);
       await h.relay.waitFor(() => document.body.textContent?.includes('Save not confirmed, your edits are kept') || undefined, 'held mapping');
     }
@@ -551,9 +549,8 @@ it.each(['selection', 'revisit', 'pagehide', 'missing', 'replacement', 'refused'
       assert.deepEqual(stored.workbook, documentBeforeSave);
       assert.deepEqual(draft()?.opened, stored);
     } else assert.deepEqual(stored, h.saved);
-    assert.equal(draft()?.phase, confirmed ? 'saved' : ambiguous ? 'unconfirmed' : 'edited');
-    const reads = Array.from({ length: ambiguous ? 3 : confirmed ? 2 : 1 }, () => h.path);
-    const errors = refused ? ['operation-failed'] : ambiguous || change === 'lost' ? ['network-failed'] : [];
+    assert.equal(draft()?.phase, phase);
+    const reads = Array.from({ length: opens }, () => h.path);
     await h.verify(sent ? ['POST ' + h.path + '/save'] : [], reads, errors, stored);
     assert.deepEqual(await h.relay.client.workbookOpen(h.otherFile.libraryId), h.otherFile);
     h.check(2, confirmed ? 2 : 1);
