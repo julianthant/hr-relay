@@ -306,3 +306,45 @@ it("keeps one outstanding one-click submission through Today rollover until its 
     assert.deepEqual([view.read.mock.calls.length, plan.mock.calls.length, execute.mock.calls.length], [1, 1, 1]);
   } finally { act(view.unmount); }
 });
+
+it.each([
+  { phase: "warnings", replaced: false }, { phase: "plan", replaced: false },
+  { phase: "warnings", replaced: true }, { phase: "plan", replaced: true },
+])("rechecks one-click ownership after hidden $phase with replaced authority $replaced", async ({ phase, replaced }) => {
+  const held = Promise.withResolvers<void>();
+  const warnings = vi.fn<DashboardClient["previewRerunWarnings"]>(async request => {
+    if (phase === "warnings") await held.promise;
+    return RerunWarningWireSchema.parse({ workflowId: pdf.workflowId,
+      rerun: { source: RerunWarningRequestSchema.parse(request).source, warnings: [], warningDigest: h.HASH } });
+  });
+  const plan = vi.fn(async (request: unknown) => {
+    if (phase === "plan") await held.promise;
+    return planFor(request);
+  });
+  const execute = vi.fn(async () => h.APPLIED);
+  const view = scopedPdf(true, { previewRerunWarnings: warnings, submitStartPlan: plan, executeCommand: execute });
+  try {
+    await act(async () => view.render(0));
+    await act(async () => view.pending.resolve({ state: "available", snapshot: previous }));
+    await settleLong();
+    const plans = phase === "plan" ? 1 : 0;
+    assert.deepEqual([warnings.mock.calls.length, plan.mock.calls.length], [1, plans]);
+    await act(async () => view.render(0, { hide: true }));
+    assert.match(document.body.textContent ?? "", /Launch hidden/u);
+    await act(async () => held.resolve());
+    await settleAll();
+    assert.deepEqual([plan.mock.calls.length, execute.mock.calls.length], [plans, 0]);
+    await act(async () => view.render(replaced ? 1 : 0));
+    await settleLong();
+    assert.deepEqual([view.read.mock.calls.length, warnings.mock.calls.length], [1, 1]);
+    if (replaced) {
+      assert.match(document.body.textContent ?? "", /The dashboard changed before the result could be confirmed/u);
+      assert.equal(plan.mock.calls.length, plans);
+      assert.equal(execute.mock.calls.length, 0);
+      view.expectIdle();
+    } else {
+      assert.deepEqual([plan.mock.calls.length, execute.mock.calls.length], [1, 1]);
+      assert.deepEqual(view.close.mock.calls, [[false]]);
+    }
+  } finally { act(view.unmount); }
+});

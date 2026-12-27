@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { act } from "react";
 import { afterAll, afterEach, describe, it, vi } from "vitest";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
+import * as lookup from "../../../../src/dashboard/surfaces/run-start/run-launch-lookup.js";
 import { READBACK_WAITS_MS } from "../../../../src/dashboard/app/commands/command-readback.js";
 import { StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
@@ -57,6 +58,15 @@ function counted(h: Harness, read: DashboardClient["startCommandResult"] = (id, 
   };
   return { seen, client: { ...h.client, startCommandResult } };
 }
+function heldResult(h: Harness) {
+  const proof = Promise.withResolvers<void>();
+  const result = counted(h, async (id, signal) => {
+    await proof.promise;
+    return h.client.startCommandResult(id, signal);
+  });
+  return { ...result, proof };
+}
+
 async function stillLocked(seen: Readonly<{ reads: number }>, start = START, first = "1 Input") {
   const past = seen.reads + READBACK_WAITS_MS.length + 1;
   await vi.waitFor(() => assert.ok(seen.reads >= past), WAIT);
@@ -92,6 +102,64 @@ describe("a Start whose answer is lost", () => {
     assert.equal(h.finalCommands.length, 1);
     assert.equal(h.queueRoots.length, 1);
     assert.equal(window.sessionStorage.length, 0);
+  });
+
+  it("keeps Start locked across a committed fallback until the lost answer is recorded", async () => {
+    const h = await setup();
+    const answer = Promise.withResolvers<never>();
+    const { client, seen, proof } = heldResult(h);
+    const bound: DashboardClient = { ...client, executeCommand: async input => {
+      await h.client.executeCommand(input);
+      return answer.promise;
+    } };
+    const render = await openWith(h, bound);
+    await press(START);
+    await vi.waitFor(() => assert.equal(h.queueRoots.length, 1), WAIT);
+    await render(bound, { suspend: Promise.withResolvers<void>().promise });
+    assert.match(text(), /Launch hidden/u);
+    await act(async () => answer.reject(new Error("connection lost")));
+    await vi.waitFor(() => assert.ok(seen.reads > 0), WAIT);
+    assert.match(text(), /Launch hidden/u);
+    await render(bound);
+    assert.doesNotMatch(text(), /Launch hidden/u);
+    assert.equal(says(), true);
+    assert.equal(button(START).disabled, true);
+    assert.equal(button("1 Input").disabled, true);
+    assert.equal(h.finalCommands.length, 1);
+    await act(async () => proof.resolve());
+    await closed();
+    assert.equal(h.finalCommands.length, 1);
+    assert.equal(h.submissions.length, 1);
+    assert.equal(h.queueRoots.length, 1);
+    runOf(h);
+  });
+
+  it.each(["Close", "unmount"])("retires the pending Start lookup on %s", async action => {
+    const h = await setup();
+    const { client, seen, proof } = heldResult(h);
+    const recovery = vi.spyOn(lookup, "lookUpStart");
+    try {
+      await openWith(h, client);
+      h.loseResponse();
+      await press(START);
+      await vi.waitFor(() => assert.ok(seen.reads > 0), WAIT);
+      const [, owner] = recovery.mock.calls[0];
+      assert.equal(owner.wanted(), true);
+      if (action === "Close") await press("Close");
+      else await unmount();
+      assert.equal(owner.wanted(), false);
+      await act(async () => {
+        proof.resolve();
+        const result = recovery.mock.results[0];
+        assert.ok(result.type === "return");
+        await result.value;
+      });
+      assert.equal(drawn(), false);
+      assert.equal(h.finalCommands.length, 1);
+      assert.equal(h.queueRoots.length, 1);
+    } finally {
+      recovery.mockRestore();
+    }
   });
 
   it("stays open with its input when the request was lost, and Start again sends the same command", async () => {

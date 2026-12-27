@@ -1,7 +1,7 @@
 import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
 import { FixtureCommandBinding } from "./command-binding.js";
 import assert from "node:assert/strict";
-import { act,createElement } from "react";
+import { act, createElement, Suspense } from "react";
 import { createRoot,type Root } from "react-dom/client";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
@@ -92,12 +92,16 @@ export function createMountedRerunWorld(profileFixture?: NonNullable<Parameters<
           panelWorkflowId: h.descriptor.id, actorId }));
     }
     const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-    async function replaceBinding(nextClient: DashboardClient, { actorId = "local-operator", requestKey = 0, nowIso = h.clock.now().toISOString(), bound = true, access = "installed" }: {
-      actorId?: string; requestKey?: number; nowIso?: string; bound?: boolean; access?: "installed" | "sample" | "unavailable";
+    function Suspend({ until }: { until: Promise<void> }): never {
+      throw until;
+    }
+    async function replaceBinding(nextClient: DashboardClient, { actorId = "local-operator", requestKey = 0, nowIso = h.clock.now().toISOString(), bound = true, access = "installed", suspend }: {
+      suspend?: Promise<void>; actorId?: string; requestKey?: number; nowIso?: string; bound?: boolean; access?: "installed" | "sample" | "unavailable";
     } = {}) {
       const launcher = createElement(Launcher, { actorId, requestKey, nowIso, bound });
+      const content = createElement(Suspense, { fallback: "Launch hidden" }, launcher, suspend && createElement(Suspend, { until: suspend }));
       await act(async () => root?.render(createElement(DashboardClientProvider, { client: nextClient,
-        children: createElement(DashboardAccessContext, { value: access }, createElement(ToastProvider, { children: launcher })) })));
+        children: createElement(DashboardAccessContext, { value: access }, createElement(ToastProvider, { children: content })) })));
     }
     await replaceBinding(client);
     button(source === undefined ? "Run workflow" : "Rerun source").focus(); await press(source === undefined ? "Run workflow" : "Rerun source");
