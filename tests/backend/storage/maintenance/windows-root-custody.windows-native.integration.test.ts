@@ -1,4 +1,3 @@
-import { channel } from "node:diagnostics_channel";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { linkSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -9,11 +8,10 @@ import { z } from "zod";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { isOfflineMaintenanceOperationActive, type OfflineMaintenanceOperation, RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { profileProcessQuery } from "../../../../src/backend/storage/maintenance/process-closure.js";
-import { backupRefusalMessage } from "../../../../src/backend/storage/maintenance/windows-backup-custody.js";
 import { custodyFailureStage, withWindowsRootCustody } from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
 import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import * as windowsPath from "../../../../src/backend/storage/windows-native-path.js";
-import { assumeClearAvailability, watchQueries } from "./windows-root-custody.availability.js";
+import { assertQueryRefusal, assumeClearAvailability, watchQueries } from "./windows-root-custody.availability.js";
 import { startOwnedChild } from "../../../support/helpers/owned-child.js";
 import { createWindowsPrivateFixture, holdMappedView } from "../../../support/helpers/windows-private-path-fixture.js";
 
@@ -170,14 +168,29 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
   });
   it("requires two clear queries before the callback and two more after it without contention", async () => {
     await using resources = new AsyncDisposableStack();
-    const { run } = await setup(resources);
+    const { run, lifetime } = await setup(resources);
     const calls = watchQueries(resources);
-    calls.mockReturnValue({ pid: 1, output: [], status: 0, signal: null, stdout: "clear|42:123:3", stderr: "" });
+    const clear = { pid: 1, output: [], status: 0, signal: null, stdout: "clear|42:123:3", stderr: "" };
+    calls.mockReturnValue(clear);
     assumeClearAvailability(resources);
     const observations: number[] = [];
     run(() => { observations.push(calls.mock.calls.length); });
     assert.deepEqual(observations, [2]);
     assert.equal(calls.mock.calls.length, 4);
+    const missing = { ...clear, status: 60, stdout: "" };
+    const timeout = { ...missing, status: null, error: Object.assign(new Error("query"), { code: "ETIMEDOUT" }) };
+    for (const [answers, stage] of [
+      [[missing], "process-query 60"],
+      [[{ ...missing, status: 61 }], "process-query 61"],
+      [[clear, timeout], "process-query timeout"],
+      [[clear, missing], "process-query 60"],
+      [[clear, clear, { ...clear, stdout: "clear|42:124:3" }], "protected-set-drift"],
+    ] as const) {
+      calls.mockClear();
+      for (const answer of answers) calls.mockReturnValueOnce(answer);
+      assertQueryRefusal(run, calls, stage, answers.length);
+      lifetime.assertRuntimeAvailable();
+    }
   });
   it.each(["busy", "alternating mappings", "lost", "changed", "unknown", "none", "failed", "stable", "timeout"])("checks protected process evidence for %s", async mode => {
     await using resources = new AsyncDisposableStack();
@@ -528,21 +541,8 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     await using resources = new AsyncDisposableStack();
     const { file, run, lifetime } = await setup(resources);
     const calls = watchQueries(resources);
-    calls.mockReturnValueOnce({ pid: 1, output: [], status, signal: null, stdout: status === 0 ? file : "", stderr: "" });
-    const events: unknown[] = [];
-    const diagnostics = channel("relay.windows.backup-refusal");
-    const record = (stage: unknown) => { events.push(stage); };
-    diagnostics.subscribe(record);
-    resources.defer(() => { diagnostics.unsubscribe(record); });
-    assert.throws(() => run(() => assert.fail()), error => {
-      assert.ok(error instanceof Error && error.message === "windows-root-unproved");
-      const expected = status === 0 ? "process-query malformed" : "process-query " + status;
-      assert.equal(custodyFailureStage(error), expected);
-      const pending = new Error("windows-backup-pending", { cause: error });
-      assert.equal(backupRefusalMessage(pending), "Backup could not be confirmed. Relay will try again.");
-      assert.deepEqual(events, [expected]);
-      return true;
-    });
+    calls.mockReturnValue({ pid: 1, output: [], status, signal: null, stdout: status === 0 ? file : "", stderr: "" });
+    assertQueryRefusal(run, calls, status === 0 ? "process-query malformed" : "process-query " + status, 1);
     lifetime.assertRuntimeAvailable();
   });
   it.each(["sidecar", "replacement", "junction", "hardlink"])("refuses a %s across the step", async change => {

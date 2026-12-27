@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { channel } from "node:diagnostics_channel";
 import { vi } from "vitest";
 import { profileProcessQuery } from "../../../../src/backend/storage/maintenance/process-closure.js";
+import { backupRefusalMessage } from "../../../../src/backend/storage/maintenance/windows-backup-custody.js";
+import { custodyFailureStage } from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
 import * as handles from "../../../../src/backend/storage/windows-backup-handles.js";
 
 export function watchQueries(resources: AsyncDisposableStack) {
@@ -29,4 +32,37 @@ export function assumeClearAvailability(resources: AsyncDisposableStack) {
       return { ...library, func };
     } },
   });
+}
+
+export function assertQueryRefusal(
+  run: (step: () => undefined) => void,
+  calls: ReturnType<typeof watchQueries>,
+  expected: string,
+  count: number,
+) {
+  const entries: number[] = [];
+  const events: unknown[] = [];
+  const diagnostics = channel("relay.windows.backup-refusal");
+  const record = (stage: unknown) => { events.push(stage); };
+  diagnostics.subscribe(record);
+  try {
+    assert.throws(() => run(() => {
+      entries.push(calls.mock.calls.length);
+      return undefined;
+    }), error => {
+      assert.ok(error instanceof Error && error.message === "windows-root-unproved");
+      assert.equal(custodyFailureStage(error), expected);
+      const pending = new Error("windows-backup-pending", { cause: error });
+      assert.equal(backupRefusalMessage(pending), "Backup could not be confirmed. Relay will try again.");
+      assert.deepEqual(events, expected === "protected-set-drift" ? [] : [expected]);
+      events.length = 0;
+      assert.equal(backupRefusalMessage(error), "Backup not made. Windows could not confirm that the files were closed.");
+      assert.deepEqual(events, [expected]);
+      return true;
+    });
+    assert.deepEqual(entries, expected === "protected-set-drift" ? [2] : []);
+    assert.equal(calls.mock.calls.length, count);
+  } finally {
+    diagnostics.unsubscribe(record);
+  }
 }
