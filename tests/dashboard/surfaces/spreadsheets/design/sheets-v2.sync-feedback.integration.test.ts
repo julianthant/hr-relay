@@ -28,7 +28,7 @@ function mount(client: DashboardClient, spreadsheet?: string, access: 'installed
     } }, createElement(SheetsV2), createElement('button', { onClick: () => void adapter.refreshCatalog() }, 'Refresh catalog'));
   }
   return screen.mountSurface(client, createElement(DashboardAccessContext.Provider, { value: access },
-    createElement(ToastProvider, { hold: true }, createElement(TooltipProvider, null, createElement(Library)))));
+    createElement(ToastProvider, { hold: true, children: createElement(TooltipProvider, null, createElement(Library)) })));
 }
 
 const status = () => document.querySelector<HTMLElement>('[data-sheet][role="group"] header [data-sync]');
@@ -136,11 +136,15 @@ it('reports one refused sync after navigation and shows the stored failure to a 
     await release.promise;
     return client.workbookLibraryAction(...args);
   });
-  await mount({ ...client, workbookLibraryAction: send }, libraryId);
+  await mount({ ...client, workbookLibraryAction: send });
+  const row = () => document.querySelector<HTMLElement>(`li[data-sheet="${libraryId}"]`);
+  await click(await relay.waitFor(row, 'the linked library row'));
   await relay.waitFor(() => document.querySelector('[aria-label="Preview"]'), 'the linked workbook');
   assert.equal(status()?.dataset.sync, 'never');
   await sync('Local.xlsx', 'Sync now');
   await click(named('Spreadsheets'));
+  assert.ok(row());
+  assert.equal(send.mock.calls.length, 1);
   release.resolve();
   await relay.waitFor(() => notifications()[0], 'the sync refusal');
   assert.deepEqual(notifications(), ['Choose a direct workbook link']);
@@ -154,10 +158,22 @@ it('reports one refused sync after navigation and shows the stored failure to a 
   assert.equal(stored?.sync?.lastFailureCode, 'SHAREPOINT_LINK_UNSUPPORTED');
   assert.deepEqual(await relay.spreadsheetRows(id), [['10000001']]);
   assert.equal(relay.stored.writeIntents(), 0);
-  await click(document.querySelector<HTMLElement>(`li[data-sheet="${id}"]`));
+  await click(row());
   await relay.waitFor(() => document.querySelector('[aria-label="Preview"]'), 'the reopened workbook');
   failed();
   assert.deepEqual(notifications(), ['Choose a direct workbook link']);
+  const alert = () => document.querySelector('[data-slot="toast"][role="alert"]:not([data-ending-style])');
+  const first = alert();
+  assert.ok(first);
+  await sync('Local.xlsx');
+  await relay.waitFor(() => {
+    const next = alert();
+    return next && next !== first ? next : undefined;
+  }, 'the repeat refusal while the workbook stays open');
+  assert.equal(send.mock.calls.length, 2);
+  assert.notEqual(send.mock.calls[1][1].operationId, action.operationId);
+  assert.deepEqual(notifications(), ['Choose a direct workbook link']);
+  failed();
   await screen.dispose();
   await mount(client, id, 'sample');
   await relay.waitFor(() => document.querySelector('[aria-label="Preview"]'), 'the read-only workbook');
