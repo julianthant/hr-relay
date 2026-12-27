@@ -288,10 +288,15 @@ it("reports a rejected queued Resume once without resending it", async () => {
   await m.draw("a", "resume", 8);
   await m.settle(true);
   const error = new Error("Queued Resume failed");
-  await act(async () => m.replies[1].reject(error));
+  await act(async () => {
+    const rejection = assert.rejects(m.replies[1].promise, (cause: unknown) => cause === error);
+    m.replies[1].reject(error);
+    await rejection;
+  });
   await m.draw("a", "resume", 8);
   await m.draw("a", "resume", 9);
   assert.deepEqual(reported.mock.calls, [[error]]);
+  assert.strictEqual(reported.mock.calls[0][0], error);
   assert.deepEqual(m.sent, ["pause@7", "resume@8"]);
   const runId = FIXTURE_DAY_WIRE.queueSurfaces[0].runId;
   assert.deepEqual(m.targets, [7, 8].map(expectedVersion => ({ runId, expectedVersion })));
