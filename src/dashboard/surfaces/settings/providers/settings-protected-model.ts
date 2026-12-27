@@ -5,7 +5,7 @@ import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "rea
 import type { ProtectedSettingsName } from "../../../../models/config/protected-settings.js";
 import { commandSaveState, settingsScopeRecoveryState, type SettingsSaveState } from "../editor/settings-attempt-model.js";
 import { adoptRetained, codedState, createProtectedSaver, executeProtected, protectedCommand, retainedProtectedAttempt, type ProtectedInput } from "./settings-protected-save.js";
-import { sameProtectedOwner } from "../../../app/commands/protected-settings-owner.js";
+import { protectedReceipt, sameProtectedOwner } from "../../../app/commands/protected-settings-owner.js";
 import { selectedDraft, usePencilSave, useProtectedDrafts, validDraft } from "./settings-protected-drafts.js";
 
 function concealCredentials(scope: CommandExecutionScope | undefined, retained: ReturnType<typeof retainedProtectedAttempt>) {
@@ -15,7 +15,7 @@ function concealCredentials(scope: CommandExecutionScope | undefined, retained: 
 function ownerRead(scope: CommandExecutionScope | undefined, retained: ReturnType<typeof retainedProtectedAttempt>, input: ProtectedInput) {
   if (!scope || !retained || sameAuthority(scope, retained.scope) || !sameProtectedOwner(retained.scope, scope)) return;
   if (input.actorId !== scope.actorId || input.descriptorFingerprint !== scope.settingsOwner?.descriptorHash || !input.editable || !input.readReady) return;
-  return input.document?.protectedSettings.state === "available" ? input.document : undefined;
+  return input.document?.protectedSettings.state === "available";
 }
 
 function useProtectedVisit(scope: CommandExecutionScope | undefined, failed: readonly ProtectedSettingsName[], clear: (names: readonly string[]) => void) {
@@ -61,9 +61,11 @@ function useAdoption(scope: CommandExecutionScope | undefined, retained: ReturnT
     };
   }, [active]);
   if (save.state !== "unconfirmed" || !retained) return;
-  if (ready) return { title: "Could not confirm the save", retry: verify };
-  if (!sameAuthority(scope, retained.scope)) return { title: save.message, retry: undefined };
-  if (retained.outcome?.kind === "confirmed") return { title: "Could not confirm the save", retry: verify };
+  if (!ready && !sameAuthority(scope, retained.scope)) return { title: save.message, retry: undefined };
+  const receipt = retained.state === "settled" && protectedReceipt(retained);
+  const served = input.document?.protectedSettings;
+  const retry = receipt && receipt.revision !== undefined && served?.state === "available" && served.readback.revision <= receipt.revision ? verify : undefined;
+  return { title: "Could not confirm the save", retry };
 }
 
 function useProtectedAutosave({ draft, errors, failedNames }: ReturnType<typeof useProtectedDrafts>[0],

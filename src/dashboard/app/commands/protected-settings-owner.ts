@@ -1,4 +1,6 @@
-import { PROTECTED_SETTINGS_SET_MARKER, ProtectedSettingsNameSchema, ProtectedSettingsPatchSchema } from "../../../models/config/protected-settings.js";
+import { ProtectedSettingsNameSchema, ProtectedSettingsReadbackSchema, PROTECTED_SETTINGS_SET_MARKER } from "../../../models/config/protected-settings.js";
+import { ProtectedSettingsCommandRequestSchema } from "../../../rules/commands/commands.js";
+import { protectedReadbackConfirms } from "../../surfaces/settings/editor/settings-attempt-model.js";
 import type { EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
 import { sameAuthority, sameScope, type Attempt } from "./command-attempt.js";
 import type { CommandExecutionScope, RetainedCommandAttempt } from "./command-executor.js";
@@ -10,17 +12,28 @@ export function sameProtectedOwner(original: CommandExecutionScope, current: Com
     && original.client === current.client && original.actorId === current.actorId && current.readOnlyReason === undefined;
 }
 
-export function protectedOwnerProof({ request, outcome }: Pick<RetainedCommandAttempt, "request" | "outcome">,
-  document: EditableSettingsWire): boolean | undefined {
-  if (request.family !== "settings" || request.type !== "apply-protected-settings" || outcome?.kind !== "uncertain" || outcome.reply !== undefined) return;
+type ProofAttempt = Pick<RetainedCommandAttempt, "request" | "outcome">;
+
+export function protectedReceipt({ request, outcome }: ProofAttempt) {
+  const result = outcome?.reply;
+  if (!result || !("state" in result) || (result.state !== "applied" && result.state !== "already-applied")) return;
+  const command = ProtectedSettingsCommandRequestSchema.safeParse(request);
+  if (!command.success || result.commandId !== request.commandId || outcome?.commandId !== request.commandId) return;
+  const target = result.affectedTargets[0];
+  if (target?.family !== "protected-settings" || target.revision !== command.data.target.expectedRevision + 1) return;
+  if (!ProtectedSettingsReadbackSchema.safeParse({ revision: result.revision, entries: result.entries }).success) return;
+  const entries = Object.values(command.data.payload.entries);
+  if (!entries.length || entries.some(operation => !operation || "set" in operation && operation.set === PROTECTED_SETTINGS_SET_MARKER)) return;
+  return result;
+}
+
+export function protectedOwnerProof(attempt: ProofAttempt, document: EditableSettingsWire): boolean {
+  const result = protectedReceipt(attempt);
   const served = document.protectedSettings;
-  if (served.state !== "available" || served.protectedSchemaHash !== request.payload.protectedSchemaHash
-    || served.readback.revision !== request.target.expectedRevision + 1) return;
-  const patch = ProtectedSettingsPatchSchema.safeParse(request.payload.entries);
-  if (!patch.success) return;
-  const entries = Object.entries(patch.data);
-  if (!entries.length || entries.some(([, operation]) => !operation || "set" in operation && operation.set === PROTECTED_SETTINGS_SET_MARKER)) return;
-  return entries.every(([name, operation]) => {
+  if (!result || served.state !== "available") return false;
+  const command = ProtectedSettingsCommandRequestSchema.parse(attempt.request);
+  if (served.protectedSchemaHash !== command.payload.protectedSchemaHash || !protectedReadbackConfirms(command, result, document)) return false;
+  return Object.entries(command.payload.entries).every(([name, operation]) => {
     const entry = served.entries[ProtectedSettingsNameSchema.parse(name)];
     return operation !== undefined && ("clear" in operation ? entry === undefined : entry?.value === operation.set);
   });
@@ -28,7 +41,7 @@ export function protectedOwnerProof({ request, outcome }: Pick<RetainedCommandAt
 
 export function protectedResolution(attempt: Attempt, current: CommandExecutionScope | undefined, scope: CommandExecutionScope,
   { landed, proof }: { landed: boolean; proof: EditableSettingsWire | undefined }): boolean {
-  if (!current || !sameScope(current, scope)) return false;
-  if (sameAuthority(attempt.scope, current)) return true;
-  return proof !== undefined && sameProtectedOwner(attempt.scope, current) && protectedOwnerProof(attempt, proof) === landed;
+  if (!current || !sameScope(current, scope) || current.readOnlyReason !== undefined || !landed || !proof) return false;
+  const owner = attempt.scope.settingsOwner ? sameProtectedOwner(attempt.scope, current) : sameAuthority(attempt.scope, current);
+  return owner && attempt.outcome?.kind === "uncertain" && protectedOwnerProof(attempt, proof);
 }
