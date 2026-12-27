@@ -9,6 +9,7 @@ import { RuntimeAdmission } from "../../../src/backend/storage/admission/admissi
 import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../src/backend/storage/source-closure.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
+import { stoppedUpgradeInspection } from "../../../src/backend/storage/sqlite/authority-database/stopped-upgrade-inspection.js";
 
 export function chain(error: unknown): Set<unknown> {
   const seen = new Set<unknown>(), pending = [error];
@@ -57,7 +58,8 @@ function observeAdmission(state: Observations, lifetime: RuntimeLifetimeLock, in
     }
     retain.call(this, error);
   };
-  const inspect = AuthorityDatabase.stopped.inspectStoppedUpgrade; assert.ok(inspect);
+  const inspect = stoppedUpgradeInspection.inspectStoppedUpgrade;
+  assert.ok(inspect);
   const observeInspection: typeof inspect = (...args) => {
     state.phase = "service-inspection";
     try { return inspect(...args); }
@@ -71,7 +73,8 @@ function observeAdmission(state: Observations, lifetime: RuntimeLifetimeLock, in
     state.phase = "binding-inspection";
     try { return inspectBinding(...args); } finally { state.phase = undefined; }
   };
-  Object.assign(AuthorityDatabase.stopped, { inspectStoppedUpgrade: observeInspection, inspectRegisteredPersonAtStartup: observeBinding });
+  Object.assign(stoppedUpgradeInspection, { inspectStoppedUpgrade: observeInspection });
+  Object.assign(AuthorityDatabase.stopped, { inspectRegisteredPersonAtStartup: observeBinding });
   const begin = Object.getOwnPropertyDescriptors(RuntimeLifetimeLock.prototype).beginOfflineMaintenance.value; assert.ok(begin);
   RuntimeLifetimeLock.prototype.beginOfflineMaintenance = function (this: RuntimeLifetimeLock, path) {
     const result = begin.call(this, path); if (this === lifetime) state.operation = result; return result;
