@@ -410,10 +410,12 @@ it.each(["pending", "lost"] as const)("follows a %s credential reply after a day
   if (mode === "lost") {
     assert.equal(field().disabled, true);
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    assert.equal(notice(), "Could not confirm the save");
+    assert.equal(host?.querySelector(".settings-save-problem button") === null, true);
   }
-  assert.equal(field().disabled, false);
+  assert.equal(field().disabled, mode === "lost");
   assert.equal(field().value, "synthetic-reopened");
-  assert.equal(notice(), undefined);
+  if (mode === "pending") assert.equal(notice(), undefined);
   assert.equal(authority.credentials.read().revision, revision + 1);
   assert.deepEqual(counts, { writes: 1, readsAfterWrite: mode === "pending" ? 2 : 3 });
 });

@@ -139,7 +139,7 @@ for (const problem of ["rollback", "divergent-fingerprint", "divergent-values", 
   });
 }
 
-it("drops both pencil and autosave drafts on direct same-profile client replacement", async () => {
+it.each(["client", "epoch"])("drops both pencil and autosave drafts on direct same-profile %s replacement", async replacement => {
   const h = await setup();
   const owner = crypto.randomUUID();
   await h.workspace(h.client, owner, 1);
@@ -149,7 +149,7 @@ it("drops both pencil and autosave drafts on direct same-profile client replacem
     control().update("ucpathPassword", "synthetic-password", true);
   });
   assert.equal(control().dirtyCount, 2);
-  await h.workspace({ ...h.client }, owner, 2);
+  await h.workspace(replacement === "client" ? { ...h.client } : h.client, owner, replacement === "client" ? 1 : 2);
   assert.deepEqual(control().draft, {});
   assert.equal(control().dirtyCount, 0);
   assert.deepEqual(h.writes, []);
@@ -203,7 +203,7 @@ it("reads back an unknown protected save across actor replacement without resend
   const fresh = Promise.withResolvers<EditableSettingsWire>();
   let reads = 0;
   h.setRead(async () => ++reads === 1 ? h.newer : fresh.promise);
-  await h.workspace(client, owner, 4);
+  await h.workspace(client, owner, 1);
   await vi.waitFor(() => assert.equal(reads, 2));
   assert.equal(control().locked, true);
   await act(async () => fresh.resolve(h.authority.read()));
@@ -441,7 +441,7 @@ it.each([
   }, { timeout: 5000, interval: 50 });
 });
 
-it.each(["failed", "unchanged", "missing", "mismatch", "identical", "skipped", "lost", "applied"] as const)(
+it.each(["failed", "unchanged", "missing", "mismatch", "identical", "skipped", "lost", "applied", "epoch", "refused", "away"] as const)(
   "checks a late protected reply against fresh owner evidence when the read is %s", async problem => {
   const h = await setup();
   const owner = crypto.randomUUID();
@@ -449,12 +449,17 @@ it.each(["failed", "unchanged", "missing", "mismatch", "identical", "skipped", "
   const control = () => h.controller().protectedEditor;
   const client = { ...h.client, executeCommand: async (request: unknown) => {
     h.writes.push(request);
+    if (problem === "refused" || problem === "away") {
+      await reply.promise;
+      const { commandId } = ProtectedSettingsCommandRequestSchema.parse(request);
+      return { state: "rejected" as const, commandId, code: "not-editable" as const, message: "Cannot save" };
+    }
     const result = problem === "identical" || problem === "mismatch"
       ? h.authority.protectedApply({ ucpathUserId: { set: problem === "identical" ? "synthetic-original" : "synthetic-competitor" } })
       : h.authority.execute(request);
     assert.equal(result.state, "applied");
     await reply.promise;
-    if (problem === "applied") return result;
+    if (problem === "applied" || problem === "epoch") return result;
     throw new Error("lost after replacement");
   } };
   await h.workspace(client, owner, 1);
@@ -467,12 +472,27 @@ it.each(["failed", "unchanged", "missing", "mismatch", "identical", "skipped", "
   assert.equal(h.writes.length, 1);
   if (problem === "skipped") h.authority.protectedApply({ ucpathUserId: { set: "synthetic-original" } });
   const saved = h.authority.read();
-  await h.workspace(client, crypto.randomUUID(), 2);
+  await h.workspace(client, problem === "epoch" ? owner : crypto.randomUUID(), 2);
   assert.equal(control().locked, true);
   assert.deepEqual(control().draft, {});
   const replacement = h.controller().editor;
   assert.ok(replacement.state === "loaded" && replacement.document.protectedSettings.state === "unknown");
-  await h.workspace(client, owner, 3);
+  if (problem === "away") await act(async () => reply.resolve());
+  if (problem !== "epoch") await h.workspace(client, owner, 1);
+  assert.ok(h.binding().scope.authority !== original.scope.authority);
+  if (problem === "refused" || problem === "away" || problem === "epoch") {
+    await act(async () => reply.resolve());
+    const after = executor.retainedAttempts().find(item => item.request === original.request);
+    assert.equal(after?.outcome?.commandId, id);
+    assert.equal(after?.outcome?.kind, problem === "epoch" ? "uncertain" : "refused");
+    assert.equal(control().locked, problem === "epoch");
+    assert.equal(control().save.state, problem === "epoch" ? "unconfirmed" : "idle");
+    assert.deepEqual(control().draft, {});
+    assert.equal(control().verification?.retry, undefined);
+    assert.equal(executor.resolve(id, true, h.binding().scope, saved), undefined);
+    assert.equal(h.writes.length, 1);
+    return;
+  }
   const before = h.controller().editor;
   assert.ok(before.state === "loaded");
   assert.deepEqual(before.document, h.newer);
