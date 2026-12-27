@@ -145,6 +145,8 @@ nav:has(> .log-strip) + [data-log-notices] + div > [aria-label="Run logs"] { pad
   left: 0;
   pointer-events: none;
 }
+.log-cell[data-duo-wait] { position: relative; }
+.log-strip .log-cell[data-duo-wait="end"] [aria-current] :is(.log-word, .log-meta) > span[data-wide] { left: auto; right: 0; }
 .log-strip:has([data-duo-wait] .log-word [data-wide]) .log-cell:not([data-duo-wait]) .log-word > span { visibility: hidden; }
 .log-strip [data-duo-wait] .log-word > [data-wide] { visibility: inherit; position: absolute; left: 0; pointer-events: none; }
 .log-cell:not([data-duo-wait]) [aria-current] .log-word:has([data-wide]) ~ .log-meta > span::before { content: attr(data-step) " · "; }

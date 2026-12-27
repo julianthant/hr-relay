@@ -1,17 +1,12 @@
-import { useContext } from "react";
-import { formatDuration } from "../../../lib/date-format.js";
-import { ServedClockContext, useClockView } from "../../../state/served-clock.js";
+import { useServedView } from "../../../state/served-clock.js";
 import { elapsedSecondsBetween } from "../../shared/status/format.js";
 import type { LogEntry, LogStep } from "./log-feed-model.js";
 import type { LogTimelineStage } from "./log-timeline-model.js";
 
 export type ClaimedLogView = Readonly<{ steps: readonly LogStep[]; timeline: readonly LogTimelineStage[] }>;
 
-export function useDuoElapsed(stage: LogTimelineStage) {
-  const wait = stage.state === "waiting" ? stage.duoWait : undefined;
-  const clock = useContext(ServedClockContext);
-  return useClockView(wait && clock, wait?.nowIso ?? "", now =>
-    wait && formatDuration(Math.max(0, elapsedSecondsBetween(wait.since, now))));
+export function useDuoElapsed(wait: NonNullable<LogTimelineStage["duoWait"]>) {
+  return useServedView(wait.nowIso, now => Math.max(0, elapsedSecondsBetween(wait.since, now)));
 }
 
 const isRunningNote = (entry: LogEntry): boolean => entry.kind === "note" && entry.state === "active";

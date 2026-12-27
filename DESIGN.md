@@ -581,7 +581,7 @@ Shared by every workflow's served Logs (`projectRunLogs`); display only, so evid
 - Hide browser gestures whose label comes only from the UI registry; a gesture appears only through a declared operator label or field.
 - Hide task diagnostics: an info note with structured fields repeats the labelled rows. Warnings and errors still show.
 - One row between the timeline strip and the log lines holds an unconfirmed answer and stays while the lines scroll: "Answer not confirmed yet" in plain words at the left and, at the far right, a repeat icon named "Send the same answer again". While a replay is being sent the row stays and says "Pending" without a button. It also stays, under the header, while the logs cannot be read. Any other notice about the run ("Decision details unavailable", why the run cannot start) is words on one line under the title, at every width. The Refreshing spinner takes no width, so no notice moves or shrinks a header control. A screenshot Relay cannot read is said where it would stand: "Screenshot unavailable." on its log line, and in the card of a review that offers no answers because of it.
-- The timeline strip sits under the header: one equal-width bar per planned step, labelled below. It shows the moment a worker claims the run, with the first step's heading, before any step logs; a queued run keeps Queued.
+- The timeline strip sits under the header: one equal-width bar per planned step, with the step name above and its status or duration below. It shows the moment a worker claims the run, with the first step's heading, before any step logs; a queued run keeps Queued.
 - Keep recorded actions and their status together on one line, such as “Check pending terminations · Done”. Leave stage state to the timeline strip.
   Skipped keeps one line, "Skipped · Not needed for this run". A wait or cancel keeps its line.
 - Never write a "<step> completed" line for a step with no rows.
@@ -647,11 +647,11 @@ Review records opens in a dialog over the dashboard. The queue card, notificatio
 
 #### Status signals
 
-Each state keeps its own badge in the queue row and the run header, its own word in the step's time column, and its own timeline bar. Waiting uses one colour everywhere: the warning colour of the queue's Needs you band, the hatched timeline bar and the time column. Waiting and parked runs sit under Needs you, failed runs under Failed.
+Each state keeps its own badge in the queue row and the run header and its own timeline bar. Waiting uses the warning colour of the queue's Needs you band for the hatched bar and wait label. Waiting and parked runs sit under Needs you, failed runs under Failed.
 
-| State | Header and queue | Time column under the step time |
+| State | Header and queue | Step details |
 | --- | --- | --- |
-| Waiting on Duo | Needs Duo (`awaiting-approval`, warning colour), hatched warning timeline bar | "Duo" and the wait time, warning colour; one muted line under the step title, "Approve the Duo push on your phone to sign in to <system>." |
+| Waiting on Duo | Needs Duo (`awaiting-approval`, warning colour), hatched warning timeline bar | Keep the step name above the bar and one amber line below it showing Duo and the live wait, such as “Duo · 11m 39s”. Keep only the timestamp in the time column. Under the step title show "Approve the Duo push on your phone to sign in to <system>." |
 | Waiting for you | Review (`waiting`), hatched warning timeline bar | "Waiting" and the wait time, warning colour |
 | Write parked or uncertain submit | Write parked (`parked`), dashed warning outline timeline bar | "Parked" and the wait time, warning colour |
 | Failed | Failed (`failed`) | "Failed", danger colour |

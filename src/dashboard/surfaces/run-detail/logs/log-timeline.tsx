@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Check, Circle, Clock, LoaderCircle, Minus, Unplug, X } from "lucide-react";
 import { Tooltip } from "../../../ds/ui.js";
+import { formatDuration } from "../../../lib/date-format.js";
 import { cn } from "../../../lib/class-names.js";
 import { useDuoElapsed } from "./duo-wait-model.js";
 import { LOG_TIMELINE_STYLES, type LogTimelineStage, type LogTimelineState } from "./log-timeline-model.js";
@@ -44,7 +45,22 @@ function fitWord(word: HTMLSpanElement | null) {
   return () => observer.disconnect();
 }
 
-function TimelineCell({ stage, current, align, panel, onJump }: {
+function DuoTimer({ wait, id }: { wait: NonNullable<LogTimelineStage["duoWait"]>; id: string }) {
+  const seconds = useDuoElapsed(wait);
+  return <span ref={fitWord}>Duo <span id={id}>· <time dateTime={`PT${seconds}S`}>{formatDuration(seconds)}</time></span></span>;
+}
+
+function stepTrigger(stage: LogTimelineStage, name: string, label: string, timerId: string | undefined) {
+  const details = [stage.time, stage.durationLabel].filter(Boolean).join(" · ");
+  const aria = [name, label, timerId ? undefined : details].filter(Boolean).join(" · ");
+  if (!timerId) return { trigger: { "aria-label": aria }, details };
+  const id = `${timerId}-step`;
+  const labelledBy = [id, timerId, details && `${timerId}-details`].filter(Boolean).join(" ");
+  return { trigger: { id, "aria-label": aria, "aria-labelledby": labelledBy }, details };
+}
+
+function TimelineCell({ stage, current, align, panel, onJump, timerId }: {
+  timerId: string;
   stage: LogTimelineStage;
   current: boolean;
   align: "start" | "end";
@@ -56,34 +72,36 @@ function TimelineCell({ stage, current, align, panel, onJump }: {
   const target = stage.stepId;
   const short = STRIP_LABELS.get(stage.label) ?? stage.label;
   const name = stage.label.toLowerCase().includes(short.toLowerCase()) ? stage.label : `${short} · ${stage.label}`;
-  const elapsed = useDuoElapsed(stage);
-  const aria = [name, label, elapsed, stage.time, stage.durationLabel].filter(Boolean).join(" · ");
-  const trigger = { "aria-label": aria, "aria-current": current ? "step" as const : undefined };
-  const meta = stage.state === "completed" ? stage.durationLabel : stage.state === "pending" ? undefined : elapsed ?? label;
+  const wait = current && stage.state === "waiting" ? stage.duoWait : undefined;
+  const { trigger, details } = stepTrigger(stage, name, label, wait && timerId);
+  const active = current ? "step" as const : undefined;
+  const meta = stage.state === "completed" ? stage.durationLabel : stage.state === "pending" ? undefined : label;
   const body = <>
     <span className={cn("log-word text-caption", style.color)}>
       <span ref={fitWord} data-one-line>{short}</span>
     </span>
     <span aria-hidden className={style.bar} />
     {meta && <span className={cn("log-meta text-caption tabular-nums", stage.state === "completed" ? "text-ui-muted" : style.color)}>
-      <span ref={fitWord} data-step={short}>{meta}</span>
+      {wait ? <DuoTimer wait={wait} id={timerId} /> : <span ref={fitWord} data-step={short}>{meta}</span>}
     </span>}
+    {wait && details && <span hidden id={`${timerId}-details`}>· {details}</span>}
   </>;
-  return <li className="log-cell" data-stage={stage.state} data-duo-wait={elapsed}>
+  return <li className="log-cell" data-stage={stage.state} data-duo-wait={wait && align}>
     <Tooltip side="bottom" align={align} collisionBoundary={panel} variant="card" content={<StepCard stage={stage} label={label} />}>{target !== undefined
-      ? <button type="button" {...trigger} onClick={() => onJump(target)} className="group cursor-pointer border-0">{body}</button>
-      : <div {...trigger} role="group" tabIndex={0} className="group">{body}</div>}</Tooltip>
+      ? <button type="button" {...trigger} aria-current={active} onClick={() => onJump(target)} className="group cursor-pointer border-0">{body}</button>
+      : <div {...trigger} aria-current={active} role="group" tabIndex={0} className="group">{body}</div>}</Tooltip>
   </li>;
 }
 
 export function LogTimeline({ stages, covered, onJump }: { stages: readonly LogTimelineStage[]; covered?: boolean; onJump: (stepId: string) => void }) {
+  const timerId = useId();
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   if (stages.length === 0) return null;
   const current = stages.find(stage => stage.state === "active")
     ?? stages.find(stage => ["waiting", "parked", "cancelling", "interrupted", "failed"].includes(stage.state));
   return <nav ref={setPanel} aria-label="Run timeline" className={cn("shrink-0 border-b border-ui-stroke bg-ui-panel px-4 py-2", covered && "invisible col-start-1 row-start-3")}>
     <ol className="log-strip">
-      {stages.map((stage, index) => <TimelineCell key={stage.id} stage={stage} current={stage === current}
+      {stages.map((stage, index) => <TimelineCell key={stage.id} timerId={timerId} stage={stage} current={stage === current}
         align={index >= stages.length - 2 ? "end" : "start"} panel={panel} onJump={onJump} />)}
     </ol>
   </nav>;

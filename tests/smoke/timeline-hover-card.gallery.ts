@@ -4,7 +4,6 @@ import { expect, saveStateFrame, test } from "../support/helpers/dashboard/smoke
 const STORY = "run-panel/timeline/hover-card";
 
 async function mount(page: Page, story: string) {
-  await page.goto("/");
   await page.evaluate(id => {
     const render: unknown = Reflect.get(window, "mount");
     if (typeof render !== "function") throw new Error("Missing gallery mount");
@@ -13,6 +12,22 @@ async function mount(page: Page, story: string) {
 }
 
 test.use({ viewport: { width: 1280, height: 720 } });
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("/");
+});
+
+test("the current step keeps focus when Duo begins and clears", async ({ page }) => {
+  await mount(page, "run-panel/logs/claimed");
+  const running = page.getByRole("group", { name: "Read request · In progress", exact: true });
+  await running.focus();
+  await mount(page, "run-panel/logs/needs-duo");
+  await expect(page.getByRole("group", { name: "Read request · Duo · 11m 39s", exact: true })).toBeFocused();
+  await mount(page, "run-panel/logs/claimed");
+  await expect(running).toBeFocused();
+  await expect(page.locator("[data-duo-wait]")).toHaveCount(0);
+  await expect(page.getByText(/Approve the Duo push|Needs Duo/u)).toHaveCount(0);
+});
 
 test("the running step's card lists its substeps and a step without substeps shows its name and state", async ({ page }) => {
   await mount(page, STORY);
@@ -64,6 +79,8 @@ for (const { width, story, name, wait } of [
     await expect(logs.locator("time").first()).toHaveText("09:31:00");
     await expect(logs).not.toContainText("Duo ·");
     const timer = await elapsed.boundingBox();
+    expect(timer!.x).toBeLessThan(bounds!.x + bounds!.width);
+    expect(timer!.x + timer!.width).toBeGreaterThan(bounds!.x);
     expect(timer!.y + timer!.height).toBeLessThanOrEqual((await logs.boundingBox())!.y);
     for (const other of await page.locator(".log-cell:not([data-duo-wait]) .log-meta > span:visible").all()) {
       const box = await other.boundingBox();
