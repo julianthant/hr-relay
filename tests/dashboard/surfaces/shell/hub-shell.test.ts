@@ -6,6 +6,8 @@ import { it, vi } from "vitest";
 import { AssistantLauncher } from "../../../../src/dashboard/surfaces/shell/assistant-launcher.js";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { HubShell } from "../../../../src/dashboard/surfaces/shell/hub-shell.js";
+import { AssistantPanel } from "../../../../src/dashboard/surfaces/shell/assistant-panel.js";
+import { useAssistantController } from "../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js";
 import { assistantActivity, AssistantAttentionContext, assistantOpen, type AssistantAttention } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import type { HubChat, HubChatsPort } from "../../../../src/dashboard/surfaces/shell/hub-shell-model.js";
 import { MeasurementFreeResizeObserver } from "../../../support/helpers/settings-storage-doctor-fixtures.js";
@@ -297,19 +299,82 @@ it("announces rename and delete only after the chat port acknowledges them and k
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
 });
 
+const session = () => ({ initial: () => ({ id: "chat", title: "New chat", files: [] }) });
+const panelClient = { async assistantRespond(): Promise<never> { throw new Error("unexpected send"); } };
+
+function Panel({ port, state }: { port: ReturnType<typeof session>; state: "waiting" | "idle" | "failed" }) {
+  const served = useAssistantController(panelClient, "profile", { shellMounted: false, readModels: false });
+  return createElement(AssistantPanel, { conversationPort: port, served: {
+    ...served, state: { ...served.state, turn: { state, requestId: 1, prompt: "Question" } },
+  } });
+}
+
+it("clears the launcher on panel removal and never settles a previous workspace's turn", async () => {
+  vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
+  vi.useFakeTimers();
+  const host = document.createElement("div"), root = createRoot(host);
+  const first = session(), next = session();
+  const show = (panel: React.ReactElement | null, priorityNotifications = 1) => act(async () => {
+    root.render(createElement(TooltipProvider, null, panel, createElement(AssistantLauncher, { priorityNotifications })));
+  });
+  const mark = () => host.querySelector("[data-assistant-launcher] [data-state]")?.getAttribute("data-state");
+  try {
+    await show(createElement(Panel, { port: first, state: "waiting" }));
+    assert.equal(mark(), "thinking");
+    await show(null);
+    assert.equal(mark(), "needs-you");
+    await show(createElement(Panel, { port: first, state: "waiting" }));
+    await show(createElement(Panel, { port: next, state: "idle" }), 0);
+    assert.equal(mark(), undefined);
+    await show(createElement(Panel, { port: next, state: "waiting" }));
+    await show(createElement(Panel, { port: next, state: "failed" }));
+    assert.equal(mark(), "error");
+    await act(async () => { vi.advanceTimersByTime(2399); });
+    assert.equal(mark(), "error");
+    await act(async () => { vi.advanceTimersByTime(1); });
+    assert.equal(mark(), "needs-you");
+    await show(createElement(Panel, { port: next, state: "waiting" }));
+    await show(createElement(Panel, { port: next, state: "idle" }));
+    assert.equal(mark(), "done");
+    await show(null, 2);
+    assert.equal(mark(), "needs-you");
+    assert.equal(host.querySelector("[data-assistant-launcher]")?.getAttribute("aria-label"), "Assistant, 2 needs you");
+  } finally { await act(async () => root.unmount()); vi.useRealTimers(); vi.unstubAllGlobals(); }
+});
+
 it("shows launcher activity during a turn and briefly after settlement", () => {
   vi.useFakeTimers();
+  const report = assistantActivity.createReporter(), port = session();
+  let release = report(port, "waiting");
   try {
-    assistantActivity.report("waiting");
     assert.equal(assistantActivity.get(), "thinking");
-    assistantActivity.report("confirming");
+    release();
+    release = report(port, "confirming");
     assert.equal(assistantActivity.get(), "working");
-    assistantActivity.report("settled");
+    release();
+    release = report(port, "settled");
     assert.equal(assistantActivity.get(), "done");
-    vi.advanceTimersByTime(2400);
+    vi.advanceTimersByTime(2399);
+    assert.equal(assistantActivity.get(), "done");
+    vi.advanceTimersByTime(1);
     assert.equal(assistantActivity.get(), undefined);
   } finally {
-    assistantActivity.report("settled");
+    release();
     vi.useRealTimers();
   }
+});
+
+it("ignores an old panel's cleanup and timeout after a replacement starts waiting", () => {
+  vi.useFakeTimers();
+  const report = assistantActivity.createReporter(), port = session();
+  report(port, "waiting")();
+  const release = report(port, "settled");
+  assert.equal(assistantActivity.get(), "done");
+  const close = assistantActivity.createReporter()(session(), "waiting");
+  try {
+    release();
+    assert.equal(assistantActivity.get(), "thinking");
+    vi.advanceTimersByTime(2400);
+    assert.equal(assistantActivity.get(), "thinking");
+  } finally { close(); vi.useRealTimers(); }
 });

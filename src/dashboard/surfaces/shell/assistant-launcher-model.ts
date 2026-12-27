@@ -1,6 +1,7 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
 import { focusOpened } from "../../lib/opened-focus.js";
 import type { AssistantHistory } from "../assistant/assistant-history-model.js";
+import type { AssistantConversationPort } from "./assistant-panel-model.js";
 import type { MarkState } from "./assistant-mark-model.js";
 
 let opened: boolean | undefined;
@@ -83,18 +84,41 @@ export function focusAssistantLauncher(): void {
   document.querySelector<HTMLElement>("[data-assistant-launcher]")?.focus();
 }
 
-export type AssistantTurnPhase = "waiting" | "confirming" | "failed" | "settled";
-let activity: MarkState | undefined, lastPhase: AssistantTurnPhase = "settled", settle: ReturnType<typeof setTimeout> | undefined;
-const setActivity = (next: MarkState | undefined) => { activity = next; emit(); };
+type AssistantTurnPhase = "waiting" | "confirming" | "failed" | "settled";
+let activity: { mark: MarkState; timer?: ReturnType<typeof setTimeout> } | undefined;
+
+function turnMark(phase: AssistantTurnPhase, previous?: AssistantTurnPhase): MarkState | undefined {
+  if (phase === "waiting") return "thinking";
+  if (phase === "confirming") return "working";
+  if (previous !== "waiting" && previous !== "confirming") return undefined;
+  return phase === "failed" ? "error" : "done";
+}
+
+function reportActivity(mark: MarkState | undefined) {
+  clearTimeout(activity?.timer);
+  const report = mark && { mark };
+  activity = report;
+  const release = () => {
+    if (activity !== report) return;
+    clearTimeout(activity?.timer);
+    activity = undefined;
+    emit();
+  };
+  if (activity && (mark === "done" || mark === "error")) activity.timer = setTimeout(release, 2400);
+  emit();
+  return release;
+}
+
 export const assistantActivity = {
-  report(phase: AssistantTurnPhase) {
-    const was = lastPhase; lastPhase = phase; clearTimeout(settle);
-    if (phase === "waiting") return setActivity("thinking");
-    if (phase === "confirming") return setActivity("working");
-    if (was !== "waiting" && was !== "confirming") return setActivity(undefined);
-    setActivity(phase === "failed" ? "error" : "done"); settle = setTimeout(() => { setActivity(undefined); }, 2400);
+  get: () => activity?.mark,
+  createReporter() {
+    let previous: { session: AssistantConversationPort; phase: AssistantTurnPhase } | undefined;
+    return (session: AssistantConversationPort, phase: AssistantTurnPhase) => {
+      const mark = turnMark(phase, previous?.session === session ? previous.phase : undefined);
+      previous = { session, phase };
+      return reportActivity(mark);
+    };
   },
-  get: () => activity,
 };
 
 export function useAssistantMarkState(needs: number): MarkState {
