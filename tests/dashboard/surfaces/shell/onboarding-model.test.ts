@@ -10,14 +10,13 @@ import { useDuoBrowser } from "../../../../src/dashboard/surfaces/shell/onboardi
 import { usePublicProfileSession } from "../../../../src/dashboard/surfaces/shell/onboarding-session-model.js";
 import { PROFILE_PENDING_WAITS } from "../../../../src/models/profiles/public-profile.js";
 import { duoDraft } from "../../../support/fixtures/dashboard/sign-in-story-fixtures.js";
-
+const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 describe("Duo summary", () => {
   it("summarises each confirmed Duo method on its own", () => {
     assert.equal(duoSummary({ key: true }), "Security key ready");
     assert.equal(duoSummary({ key: false }), "Security key not added");
   });
 });
-
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 it("reports an error rather than opening a window when there is no setup operation", async () => {
   const host = document.createElement("div"); document.body.append(host);
@@ -30,7 +29,6 @@ it("reports an error rather than opening a window when there is no setup operati
     assert.equal(open.mock.calls.length, 0); assert.equal(browser.status, "error");
   } finally { await act(async () => root.unmount()); open.mockRestore(); host.remove(); }
 });
-
 it("takes status updates of the pending log out and ignores another operation's", async () => {
   vi.useFakeTimers();
   const operationId = "00000000-0000-4000-8000-000000000001", counts = { runs: 1, writes: 0, duo: 0, artifacts: 2, children: 0, commands: 0 };
@@ -40,19 +38,17 @@ it("takes status updates of the pending log out and ignores another operation's"
   const host = document.createElement("div"), root = createRoot(host);
   let session!: ReturnType<typeof usePublicProfileSession>;
   function Probe() { session = usePublicProfileSession(client, true); return null; }
-  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
   try {
     await act(async () => root.render(createElement(Probe)));
     assert.deepEqual(session.state, { state: "cancelling", operationId });
-    await tick();
+    await advance(1000);
     assert.deepEqual(session.state, { state: "cancelling", operationId, busyCounts: counts });
-    await tick();
+    await advance(1000);
     assert.deepEqual(session.state, { state: "cancelling", operationId, busyCounts: counts });
-    await tick();
+    await advance(1000);
     assert.deepEqual(session.state, { state: "signed-out" });
   } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
 });
-
 it("keeps a counted log out refusal across a stale read and settles its pending log out", async () => {
   vi.useFakeTimers();
   const operationId = "00000000-0000-4000-8000-000000000001", counts = { runs: 1, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 0 };
@@ -62,19 +58,17 @@ it("keeps a counted log out refusal across a stale read and settles its pending 
   const host = document.createElement("div"), root = createRoot(host);
   let session!: ReturnType<typeof usePublicProfileSession>;
   function Probe() { session = usePublicProfileSession(client, true); return null; }
-  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
   try {
     await act(async () => root.render(createElement(Probe)));
     assert.deepEqual(session.state, blocked);
-    await tick();
+    await advance(1000);
     assert.deepEqual(session.state, blocked);
-    await tick();
+    await advance(1000);
     assert.deepEqual(session.state, { state: "cancelling", operationId, busyCounts: counts });
-    await tick();
+    await advance(1000);
     assert.deepEqual(session.state, { state: "signed-out" });
   } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
 });
-
 describe("a pending log out across every reply it can meet", () => {
   const operationId = "00000000-0000-4000-8000-000000000001", counts = { runs: 1, writes: 0, duo: 0, artifacts: 2, children: 0, commands: 0 };
   const pendingLogout = { state: "cancelling", operationId, busyCounts: counts };
@@ -91,24 +85,22 @@ describe("a pending log out across every reply it can meet", () => {
     const host = document.createElement("div"), root = createRoot(host);
     let session!: ReturnType<typeof usePublicProfileSession>;
     function Probe() { session = usePublicProfileSession(client, true); return null; }
-    const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     try {
       await act(async () => root.render(createElement(Probe)));
-      await tick();
+      await advance(1000);
       for (const step of [`after ${code}`, "after a stale read", "after a countless status"]) {
         assert.deepEqual(session.state, pendingLogout, step);
         const lines = signInProblems(session.state, false, session.signInRefusal);
         assert.match(lines.problem ?? "", /1 run, 2 artifacts/u, step);
         if (signInLine === undefined) assert.equal(lines.signInProblem, undefined, step); else assert.match(lines.signInProblem ?? "", signInLine, step);
-        if (step !== "after a countless status") await tick();
+        if (step !== "after a countless status") await advance(1000);
       }
-      await tick();
+      await advance(1000);
       assert.deepEqual(session.state, { state: "signed-out", signUpRequired: false });
       assert.equal(session.signInRefusal, undefined);
     } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
   });
 });
-
 it.each([...PROFILE_PENDING_WAITS.logout])("asks a held log out again through %s, keeping its counts, until it settles", async code => {
   vi.useFakeTimers();
   const blocked = { state: "refused", code: "PROFILE_LOGOUT_BLOCKED", busyCounts: { runs: 1, writes: 0, duo: 0, artifacts: 2, children: 0, commands: 0 } };
@@ -122,18 +114,16 @@ it.each([...PROFILE_PENDING_WAITS.logout])("asks a held log out again through %s
   const host = document.createElement("div"), root = createRoot(host);
   let session!: ReturnType<typeof usePublicProfileSession>;
   function Probe() { session = usePublicProfileSession(client, true); return null; }
-  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
   try {
     await act(async () => root.render(createElement(Probe)));
     assert.deepEqual(session.state, blocked);
-    await tick();
+    await advance(1000);
     assert.deepEqual(session.state, blocked);
-    await tick();
+    await advance(1000);
     assert.deepEqual(session.state, { state: "signed-out", signUpRequired: false });
     assert.deepEqual(paths, Array(3).fill("/api/v1/profile/state"));
   } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
 });
-
 it("reconnects on an active read after a held transition", async () => {
   vi.useFakeTimers();
   const active = { state: "active", profileId: "00000000-0000-4000-8000-000000000003", epoch: 2, duoState: "ready" };
@@ -145,34 +135,31 @@ it("reconnects on an active read after a held transition", async () => {
   const host = document.createElement("div"), root = createRoot(host);
   let session!: ReturnType<typeof usePublicProfileSession>;
   function Probe() { session = usePublicProfileSession(client, true); return null; }
-  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
   try {
     await act(async () => root.render(createElement(Probe)));
     assert.deepEqual(session.state, { state: "refused", code: "PROFILE_LOGOUT_BLOCKED" });
-    await tick();
+    await advance(1000);
     assert.deepEqual(session.state, active);
     assert.deepEqual(paths, Array(2).fill("/api/v1/profile/state"));
   } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
 });
-
 it.each(["the page is gone", "the session owner changes"] as const)("sends no log out for a held read that settles after %s", async superseded => {
   vi.useFakeTimers();
   const blocked = { state: "refused", code: "PROFILE_LOGOUT_BLOCKED" }, paths: string[] = [];
   const deferred = Promise.withResolvers<Response>();
-  let reads = 0;
+  let reads = 0, mounted = true;
   const client = createDashboardClient({ baseUrl: "http://127.0.0.1:5174", fetchImpl: async url => {
     const path = new URL(url).pathname; paths.push(path);
     return path.endsWith("/state") && ++reads === 2 ? deferred.promise : Response.json(blocked, { status: 409 });
   } });
   const host = document.createElement("div"), root = createRoot(host);
-  let mounted = true;
   function Probe({ enabled = true }: { enabled?: boolean }) {
     usePublicProfileSession(client, enabled);
     return null;
   }
   try {
     await act(async () => root.render(createElement(Probe, {})));
-    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await advance(1000);
     assert.equal(reads, 2);
     if (superseded === "the page is gone") { await act(async () => root.unmount()); mounted = false; }
     else await act(async () => root.render(createElement(Probe, { enabled: false })));
@@ -180,7 +167,6 @@ it.each(["the page is gone", "the session owner changes"] as const)("sends no lo
     assert.equal(paths.some(path => path.endsWith("/logout")), false);
   } finally { if (mounted) await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
 });
-
 it("never carries selected public-session authority into a replacement client", async () => {
   const response = Promise.withResolvers<Response>();
   const a = createDashboardClient({ baseUrl: "http://127.0.0.1:5174", fetchImpl: async () => Response.json({ state: "active",
@@ -199,19 +185,16 @@ it("never carries selected public-session authority into a replacement client", 
     assert.deepEqual(seen.at(-1), { state: "signed-out" });
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
-
+const closure = { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" } as const;
 it.each(["sign-in", "cancellation", "uncertain closure", "unmount", "replace", "terminal", "dispose", "idle failure"] as const)("defers a failed startup until visible and respects %s", async outcome => {
   vi.useFakeTimers();
-  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const root = createRoot(document.createElement("div")), visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const change = (state: DocumentVisibilityState) => act(async () => {
     visibility.mockReturnValue(state);
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-  const pending = Promise.withResolvers<Response>();
-  const draft = duoDraft("pending");
-  const cancelling = { state: "cancelling", operationId: draft.operationId };
-  const paths: string[] = [];
+  const pending = Promise.withResolvers<Response>(), paths: string[] = [];
+  const draft = duoDraft("pending"), cancelling = { state: "cancelling", operationId: draft.operationId };
   let signal: AbortSignal | null | undefined;
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     paths.push(new URL(url).pathname);
@@ -222,7 +205,6 @@ it.each(["sign-in", "cancellation", "uncertain closure", "unmount", "replace", "
     }
     return Response.json({ state: "signed-out" });
   } });
-  const root = createRoot(document.createElement("div"));
   let session!: ReturnType<typeof usePublicProfileSession>;
   function Probe({ owner }: { owner: typeof client }) {
     session = usePublicProfileSession(owner, true);
@@ -285,13 +267,11 @@ it.each(["sign-in", "cancellation", "uncertain closure", "unmount", "replace", "
       assert.equal(paths.length, 2);
       return;
     }
-    const closure = { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" };
     const protectedState = outcome === "sign-in" ? draft : outcome === "cancellation" ? cancelling : closure;
     await act(async () => { pending.resolve(Response.json(protectedState)); });
     assert.deepEqual(session.state, protectedState);
     if (outcome === "uncertain closure") {
-      assert.equal(startupFailureSentence(session.state, session.failure, session.refusal),
-        "The browser may not have closed. No file or credential changed.");
+      assert.equal(startupFailureSentence(session.state, session.failure, session.refusal), "The browser may not have closed. No file or credential changed.");
     }
     await advance(1000);
     assert.equal(paths.length, 3);
@@ -305,32 +285,66 @@ it.each(["sign-in", "cancellation", "uncertain closure", "unmount", "replace", "
     vi.useRealTimers();
   }
 });
-
-it.each(["visible", "hidden during read", "parked before read", "parked after failure", "restored", "hidden again", "closure repeats", "hidden again and closure repeats"] as const)("keeps the due startup retry through uncertain closure when %s", async phase => {
+it.each(["terminal active", "terminal signed-out", "terminal schema", "visible", "hidden during read", "parked before read", "parked after failure", "restored", "hidden again", "closure repeats", "hidden again and closure repeats"] as const)("keeps the due startup retry through uncertain closure when %s", async phase => {
   vi.useFakeTimers();
-  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
-  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const root = createRoot(document.createElement("div")), visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const pending = Promise.withResolvers<Response>(), recovery = Promise.withResolvers<Response>();
-  const closure = { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" } as const;
-  const parked = phase === "parked after failure", fast = parked || phase.endsWith("closure repeats"), restored = fast || phase === "restored" || phase === "hidden again";
+  const boundary = phase.startsWith("terminal"), parked = boundary || phase === "parked after failure", fast = parked || phase.endsWith("closure repeats");
+  const restored = fast || phase === "restored" || phase === "hidden again";
   const terminal = fast ? { state: "active", profileId: duoDraft("pending").profileId, epoch: 2, duoState: "ready" } : { state: "signed-out" };
   let reads = 0, available = !fast;
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => {
+  const makeClient = () => createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => {
     reads++;
-    if (reads === 1) throw new Error("startup unavailable");
+    if (reads === 1 || reads === 4 && boundary && available) throw new Error("startup unavailable");
     if (reads === 2 && phase !== "parked before read") return pending.promise;
     if (reads === 3 && restored) return recovery.promise;
     return Response.json(available ? terminal : closure);
   } });
-  const root = createRoot(document.createElement("div"));
   let session!: ReturnType<typeof usePublicProfileSession>;
-  function Probe() {
-    session = usePublicProfileSession(client, true);
+  function Probe({ owner }: { owner: ReturnType<typeof makeClient> }) {
+    session = usePublicProfileSession(owner, true);
     return null;
   }
   function change(state: DocumentVisibilityState) {
     visibility.mockReturnValue(state);
     document.dispatchEvent(new Event("visibilitychange"));
+  }
+  async function reachWake() {
+    if (phase === "hidden during read" || restored) visibility.mockReturnValue("hidden");
+    if (parked) {
+      await advance(100);
+      await act(async () => { pending.reject(new Error("still unavailable")); });
+    }
+    await advance(parked ? 1000 : phase === "visible" ? 900 : 1100);
+    assert.equal(reads, 2);
+    if (restored) {
+      await advance(700);
+      change("visible");
+      if (phase.startsWith("hidden again")) change("hidden");
+      assert.equal(reads, parked ? 3 : 2);
+      await advance(100);
+      assert.equal(reads, parked ? 3 : 2);
+    }
+  }
+  async function finishBoundary() {
+    const schema = phase === "terminal schema", reply = phase === "terminal signed-out" ? { state: "signed-out" } : terminal;
+    const expected = schema ? { state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" } : reply;
+    await advance(99);
+    await act(async () => {
+      recovery.resolve(Response.json(reply, { status: schema ? 409 : 200 }));
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    assert.equal(reads, 3);
+    assert.deepEqual(session.state, expected);
+    await advance(2000);
+    assert.equal(reads, 3);
+    assert.deepEqual(session.state, expected);
+    available = true;
+    await act(async () => root.render(createElement(Probe, { owner: makeClient() })));
+    assert.equal(session.failure, true);
+    await advance(1000);
+    assert.equal(reads, 5);
+    assert.deepEqual(session.state, terminal);
   }
   async function finishRecovery() {
     assert.deepEqual(session.state, closure);
@@ -348,7 +362,7 @@ it.each(["visible", "hidden during read", "parked before read", "parked after fa
     }
   }
   try {
-    await act(async () => root.render(createElement(Probe)));
+    await act(async () => root.render(createElement(Probe, { owner: makeClient() })));
     assert.equal(session.failure, true);
     if (phase === "parked before read") {
       visibility.mockReturnValue("hidden");
@@ -361,27 +375,13 @@ it.each(["visible", "hidden during read", "parked before read", "parked after fa
       assert.equal(reads, 1);
       await advance(1);
       assert.equal(reads, 2);
-      if (phase === "hidden during read" || restored) visibility.mockReturnValue("hidden");
-      if (parked) {
-        await advance(100);
-        await act(async () => { pending.reject(new Error("still unavailable")); });
-      }
-      await advance(parked ? 1000 : phase === "visible" ? 900 : 1100);
-      assert.equal(reads, 2);
-      if (restored) {
-        await advance(700);
-        change("visible");
-        if (phase.startsWith("hidden again")) change("hidden");
-        assert.equal(reads, parked ? 3 : 2);
-        await advance(100);
-        assert.equal(reads, parked ? 3 : 2);
-      }
+      await reachWake();
+      if (boundary) return await finishBoundary();
       await act(async () => { (parked ? recovery : pending).resolve(Response.json(closure)); });
       if (restored) await finishRecovery();
       if (phase === "visible") {
         assert.deepEqual(session.state, closure);
-        assert.equal(startupFailureSentence(session.state, session.failure, session.refusal),
-          "The browser may not have closed. No file or credential changed.");
+        assert.equal(startupFailureSentence(session.state, session.failure, session.refusal), "The browser may not have closed. No file or credential changed.");
         await advance(99);
         assert.equal(reads, 2);
         await advance(1);
