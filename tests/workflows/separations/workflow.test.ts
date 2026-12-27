@@ -48,6 +48,7 @@ describe("workflow definition compiler", () => {
 describe("workflow definition public equivalence characterization", () => {
 
   it("keeps separations' public descriptor, module stores, declared timeline, and registry value", () => {
+    expect(WORKFLOW_MODULES).toContain(separationsModule);
     expect({
       descriptor: {
         id: String(separationsDescriptor.id),
@@ -81,7 +82,7 @@ describe("workflow definition public equivalence characterization", () => {
         role: separationsModule.role,
         stores: separationsModule.stores.map((store) => ({ kind: store.kind, namespace: store.namespace })),
       },
-      registryIndex: WORKFLOW_MODULES.indexOf(separationsModule),
+      precedingWorkflows: WORKFLOW_MODULES.slice(0, WORKFLOW_MODULES.indexOf(separationsModule)).map(module => module.descriptor.id),
     }).toEqual({
       descriptor: {
         id: "separations",
@@ -251,7 +252,7 @@ describe("workflow definition public equivalence characterization", () => {
           { kind: "headless", namespace: "workflow:separations" },
         ],
       },
-      registryIndex: 2,
+      precedingWorkflows: ["person-lookup", "ucpath-transaction-lookup", "process-eid"],
     });
   });
 
