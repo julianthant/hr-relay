@@ -1,3 +1,4 @@
+import { createRunTerminalEvidenceResult, terminalEvidenceResult } from "../../../src/models/run/result.js";
 import { randomUUID } from "node:crypto";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";
@@ -333,5 +334,13 @@ it("cancels pending siblings after one recorded result without publishing", asyn
   assert.deepEqual(f.database.authority.runResults.get(f.completed.envelope.runId)?.result.value, f.first);
   assert.deepEqual(f.reads, [f.first.row.transactionNumber]);
   assert.equal(f.database.authority.workbooks.list().length, 1);
-  assert.equal(f.database.authority.runResults.get(f.run.envelope.runId), undefined);
+  const stored = f.database.authority.runResults.get(stopped.envelope.runId);
+  assert.ok(stored);
+  const evidence = terminalEvidenceResult(stored);
+  assert.ok(evidence?.kind === "lifecycle-evidence");
+  assert.equal(evidence.outcome, "cancelled");
+  assert.equal(evidence.appliedVersion, stopped.version);
+  assert.deepEqual(stored, createRunTerminalEvidenceResult(stopped, evidence));
+  assert.equal(ProcessEidResult.safeParse(stored.result.value).success, false);
+  assert.ok(children.every(member => member.envelope.workflow === child.id));
 });
