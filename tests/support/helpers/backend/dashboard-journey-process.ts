@@ -3,11 +3,13 @@ import { copyFileSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { Entry } from "@napi-rs/keyring";
+import { runtimeProfile } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { GateResultRecordSchema } from "../../../../src/models/workflow/gates.js";
 import { testProcessImport } from "../../compiled-process.js";
 import { scaledMs } from "../../time-scale.js";
 import { createBoundProfileFixture } from "../admission-fixture.js";
-import { credentialKeychainTestEnvironment } from "../credential-keychain-fake.js";
+import { credentialKeychainTestEnvironment, type FakeKeyringEntry } from "../credential-keychain-fake.js";
 import { startOwnedChild } from "../owned-child.js";
 import { journeyUcpathControls } from "../separations-journey-ucpath.js";
 import { contactControls, journeyWorkerControls } from "./journey-worker-controls.js";
@@ -71,11 +73,26 @@ function storedRows(path: string) {
   };
 }
 
-export async function startDashboardJourneyProcess(cleanups: (() => Promise<void> | void)[], fault: "journey" | "pay-rule-journey" | "hire-journey" | "fail-run-insert" = "journey", capturedAt?: string) {
+function assertJourneyKeyring(entry: unknown): asserts entry is Pick<typeof FakeKeyringEntry, "snapshot"> {
+  assert.ok(typeof entry === "function" && "snapshot" in entry && typeof entry.snapshot === "function", "journeys require the fake keychain");
+}
+
+async function journeyProfile(cleanups: (() => Promise<void> | void)[]) {
+  assertJourneyKeyring(Entry);
   const profile = await createBoundProfileFixture();
   cleanups.push(() => profile.close());
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(profile.workspace, name));
+  const { installationId, profileId } = profile.admission.profileBinding;
   await profile.closeController();
+  const account = `Relay:${runtimeProfile === "production" ? "" : runtimeProfile + ":"}${installationId}:${profileId}`;
+  const matches = Entry.snapshot().filter(([name]) => name === account);
+  assert.equal(matches.length, 1, "the closed journey fixture must retain its own synthetic key");
+  const env = { ...credentialKeychainTestEnvironment(process.env), RELAY_TEST_KEYCHAIN: JSON.stringify(matches) };
+  return { profile, env };
+}
+
+export async function startDashboardJourneyProcess(cleanups: (() => Promise<void> | void)[], fault: "journey" | "pay-rule-journey" | "hire-journey" | "fail-run-insert" = "journey", capturedAt?: string) {
+  const { profile, env } = await journeyProfile(cleanups);
   const controls = mkdtempSync(join(tmpdir(), "relay-journey-"));
   cleanups.push(() => { rmSync(controls, { recursive: true, force: true }); });
   const worker = journeyWorkerControls(controls);
@@ -87,7 +104,7 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
   const { child, stop } = await startOwnedChild({
     command: process.execPath,
     args: ["--conditions=development", "--import", testProcessImport(), ...preload, DASHBOARD_CHILD, profile.workspace, controls, fault, ...(capturedAt === undefined ? [] : [capturedAt])],
-    env: credentialKeychainTestEnvironment(process.env), readyMs: scaledMs(60_000), stopMs: 5_000, skipTerm: true, expectedExit: 0,
+    env, readyMs: scaledMs(60_000), stopMs: 5_000, skipTerm: true, expectedExit: 0,
     async ready(started) {
       started.once("close", (code, signal) => { exited.resolve({ code, signal }); });
       origin = await listeningOrigin(started, output);
