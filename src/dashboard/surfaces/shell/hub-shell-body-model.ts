@@ -79,9 +79,9 @@ export function useHistoryList([listed, keepListed]: readonly [boolean, (listed:
   return [list, setList, listHeading, back, [tab, setTab, query, setQuery] as const] as const;
 }
 
-export function useShellChats(chatsPort: HubChatsPort | undefined, history: AssistantHistory | undefined) {
+export function useShellChats(chatsPort: HubChatsPort | undefined, history: AssistantHistory | undefined, browsing: boolean) {
   const localChats = useMemo(() => history?.chats ?? createLocalHubChatsPort(), [history]);
-  const model = useHubChats(chatsPort ?? localChats);
+  const model = useHubChats(chatsPort ?? localChats, browsing);
   const assistant = useHubAssistant((id, title, revision) => {
     if (revision !== undefined && model.currentId === id) void model.nameAutomatically(id, title, revision);
   }, history);
@@ -96,6 +96,7 @@ export function useChatEditing(model: ChatModel) {
   const edit: EditChat = (kind, id) => {
     const chat = model.chats.find(chat => chat.id === id);
     if (!chat) throw new Error("HUB_CHAT_UNAVAILABLE");
+    model.cancelSelection();
     if (kind === "rename") model.manualTitle(id);
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setTitle(chat.title);

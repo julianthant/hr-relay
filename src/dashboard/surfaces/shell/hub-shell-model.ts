@@ -10,7 +10,7 @@ export interface HubChatsPort {
   remove(id: string): Promise<void>;
   create(): Promise<HubChat>;
   selectedId?(): string | undefined;
-  select?(id: string): Promise<void>;
+  select?(id: string, navigation?: AbortSignal): Promise<void>;
   subscribe?(this: void, listener: () => void): () => void;
   version?(this: void): unknown;
 }
@@ -51,7 +51,7 @@ function refusalText(result: Attempt, fallback: string): string {
   if (result.saved) return '';
   return result.cause instanceof Error ? result.cause.message : fallback;
 }
-export function useHubChats(supplied?: HubChatsPort) {
+export function useHubChats(supplied?: HubChatsPort, browsing = false) {
   const port = useMemo(() => supplied ?? createLocalHubChatsPort(), [supplied]);
   useSyncExternalStore(port.subscribe ?? noSubscribe, port.version ?? noVersion);
   const [, setSettled] = useState(0);
@@ -59,6 +59,9 @@ export function useHubChats(supplied?: HubChatsPort) {
   const [openId, setCurrentId] = useState<string | undefined>(() => port.selectedId?.() ?? chats[0]?.id);
   const currentId = chats.some(chat => chat.id === openId) ? openId : port.selectedId?.() ?? chats[0]?.id;
   const [error, setError] = useState('');
+  const selection = useRef<AbortController | undefined>(undefined);
+  const cancelSelection = useCallback(() => selection.current?.abort(), []);
+  const listRef = useCallback(() => cancelSelection, [cancelSelection]);
   const settle = async (work: () => Promise<void>, fallback: string) => {
     const result = await attempt(work);
     setError(refusalText(result, fallback));
@@ -66,7 +69,18 @@ export function useHubChats(supplied?: HubChatsPort) {
     return result.saved;
   };
   return { chats, currentId, error, source: port.source,
-    select: (id: string) => settle(async () => { await port.select?.(id); setCurrentId(id); }, 'Chat could not be opened.'),
+    listRef: browsing ? listRef : undefined, cancelSelection,
+    async select(id: string, reveal: () => void) {
+      cancelSelection();
+      const navigation = new AbortController();
+      selection.current = navigation;
+      const result = await attempt(async () => port.select?.(id, navigation.signal));
+      if (navigation.signal.aborted) return;
+      setError(refusalText(result, 'Chat could not be opened.'));
+      if (!result.saved) return;
+      setCurrentId(id);
+      reveal();
+    },
     manualTitle: (id: string) => port.manualTitle?.(id),
     rename: (id: string, title: string) => settle(() => port.rename(id, title), 'Chat could not be renamed.'),
     nameAutomatically: async (id: string, title: string, revision?: number) => {

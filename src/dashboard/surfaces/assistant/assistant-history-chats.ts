@@ -25,11 +25,42 @@ export async function createChat(store: HistoryStore, served?: ServedChanges): P
   return id;
 }
 
+function target(store: HistoryStore, id: string) {
+  const listed = store.view.chats.find(chat => chat.id === id)?.revision ?? 0;
+  return { conversationId: id, expectedRevision: Math.max(requireRevision(store, id), listed) };
+}
+
+async function saveSelection(store: HistoryStore, id: string) {
+  if (!store.view.chats.some(chat => chat.id === id)) throw Error('HUB_CHAT_UNAVAILABLE');
+  if (store.readOnlyReason !== undefined) return;
+  const operation = target(store, id);
+  const result = await write(store, { operation: 'select', ...operation });
+  if (result.state !== 'saved' || result.conversationId !== id || result.revision !== operation.expectedRevision + 1) throw Error('HUB_CHAT_UNAVAILABLE');
+}
+
+async function selectChat(store: HistoryStore, id: string, served?: ServedChanges, navigation?: AbortSignal) {
+  const title = store.titles.get(id);
+  title?.holdSelection();
+  try {
+    await saveSelection(store, id);
+    const loaded = store.conversations.has(id);
+    const changes = served?.();
+    await refresh(store, id);
+    store.signal.throwIfAborted();
+    if (navigation?.aborted) return;
+    if (!store.view.chats.some(chat => chat.id === id) || !store.conversations.has(id)) throw Error('HUB_CHAT_UNAVAILABLE');
+    if (!loaded) store.fresh.set(id, { changes });
+    store.view = { ...store.view, selectedId: id };
+    changed(store);
+  } catch (error) {
+    title?.revoke();
+    throw error;
+  } finally {
+    title?.resumeSelection();
+  }
+}
+
 export function historyChats(store: HistoryStore, served?: ServedChanges): HubChatsPort {
-  const target = (id: string) => {
-    const listed = store.view.chats.find(chat => chat.id === id)?.revision ?? 0;
-    return { conversationId: id, expectedRevision: Math.max(requireRevision(store, id), listed) };
-  };
   const selectedId = () => store.view.selectedId ?? store.view.chats[0]?.id;
   return {
     source: 'local',
@@ -43,16 +74,7 @@ export function historyChats(store: HistoryStore, served?: ServedChanges): HubCh
     },
     version: () => store.view,
     selectedId,
-    async select(id) {
-      if (store.readOnlyReason === undefined) await write(store, { operation: 'select', ...target(id) });
-      else if (!store.view.chats.some(chat => chat.id === id)) throw Error('HUB_CHAT_UNAVAILABLE');
-      const loaded = store.conversations.has(id);
-      const changes = served?.();
-      await refresh(store, id);
-      if (!loaded) store.fresh.set(id, { changes });
-      store.view = { ...store.view, selectedId: id };
-      changed(store);
-    },
+    select: (id, navigation) => selectChat(store, id, served, navigation),
     async create() {
       const id = await createChat(store, served);
       const created = store.view.chats.find(chat => chat.id === id);
@@ -64,12 +86,12 @@ export function historyChats(store: HistoryStore, served?: ServedChanges): HubCh
       store.titles.get(id)?.revoke();
       const title = name.trim();
       if (!title || title.length > 200) throw Error('HUB_CHAT_TITLE_INVALID');
-      await write(store, { operation: 'rename', conversationId: id, expectedRevision: revision ?? target(id).expectedRevision, title });
+      await write(store, { operation: 'rename', conversationId: id, expectedRevision: revision ?? target(store, id).expectedRevision, title });
       await refresh(store, id);
     },
     async remove(id) {
       store.titles.get(id)?.revoke();
-      await write(store, { operation: 'clear', ...target(id) });
+      await write(store, { operation: 'clear', ...target(store, id) });
       await reload(store);
     },
   };

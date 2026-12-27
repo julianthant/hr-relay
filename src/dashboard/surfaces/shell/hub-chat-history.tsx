@@ -40,8 +40,7 @@ function chatGroups(model: ChatModel, query: string, edit: EditChat | undefined,
   return (["Today", "Yesterday", "Earlier"] as const).map(group => {
     const rows = model.chats.filter(chat => chat.group === group && chat.title.toLowerCase().includes(query.toLowerCase()));
     return rows.length > 0 && <section className="hub-chat-group" key={group}><h3>{group}</h3>{rows.map(chat => chatRow(chat, chat.id === model.currentId, () => {
-      void model.select(chat.id);
-      onLeave();
+      void model.select(chat.id, onLeave);
     }, edit))}</section>;
   });
 }
@@ -65,7 +64,7 @@ export function ChatHistory({ heading, filter: [tab, setTab, query, setQuery], m
     {searchable && <SearchInput aria-label={placeholder} placeholder={placeholder} value={query} onChange={event => setQuery(event.target.value)} />}
     <SegmentedChoice hideLabel label="History" value={tab} options={HISTORY_TABS} onChange={setTab} /></div>
     {tab === "chats" && reads.failed ? <FailureNotice empty className="h-auto flex-1" sentence="Could not load chats" action={{ label: "Retry", onClick: reads.onRetry }} />
-      : tab === "chats" ? <div className="hub-transcript hub-chat-list" onKeyDown={moveChatFocus}>
+      : tab === "chats" ? <div ref={model.listRef} className="hub-transcript hub-chat-list" onKeyDown={moveChatFocus}>
       {model.error && <FailureNotice form="row" className="mb-3" sentence={model.error} />}
       {chatGroups(model, query, reason === undefined ? edit : undefined, onLeave)}
     </div> : <div className="hub-transcript flex flex-col">

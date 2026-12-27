@@ -53,7 +53,7 @@ function older(view: AssistantM1ConversationWire, known?: AssistantM1Conversatio
   return known && (view.revision < known.revision || (view.turnQueue?.revision ?? 0) < (known.turnQueue?.revision ?? 0));
 }
 
-function titleAttempts(id: string, store: HistoryStore | undefined, revoke: () => void) {
+function titleAttempts(id: string, store: HistoryStore | undefined) {
   let candidate: Candidate | undefined;
   const submitted = new Map<string, number>();
   let closed = false;
@@ -61,15 +61,17 @@ function titleAttempts(id: string, store: HistoryStore | undefined, revoke: () =
   function current(view: AssistantM1ConversationWire) {
     return view.id === id && !older(view, store?.conversations.get(id)) && !older(view, latest);
   }
+  function revoke() {
+    closed = true;
+    candidate = undefined;
+    latest = undefined;
+    submitted.clear();
+    store?.titles.delete(id);
+  }
   return {
-    submitted,
+    submitted, revoke,
     first: () => candidate,
-    clear() {
-      closed = true;
-      candidate = undefined;
-      latest = undefined;
-      submitted.clear();
-    },
+    latest: () => latest && (current(latest) ? latest : store?.conversations.get(id)),
     submit(messageId: string, text: string, session?: object, key?: string) {
       if (!session || closed) return;
       if (candidate?.retry) {
@@ -94,25 +96,37 @@ function titleAttempts(id: string, store: HistoryStore | undefined, revoke: () =
 }
 
 export function createChatTitle(id: string, store?: HistoryStore) {
-  let receive: TitleReceiver | undefined, base = 1;
-  const { first, submitted, clear, submit, unreceived, prompt } = titleAttempts(id, store, revoke);
-  function revoke() {
-    clear();
-    store?.titles.delete(id);
-  }
+  let receive: TitleReceiver | undefined, base = 1, selecting = 0;
+  const { first, submitted, revoke, submit, unreceived, prompt, latest } = titleAttempts(id, store);
   function release() {
     const candidate = first();
-    if (!candidate?.answered || !receive) return;
+    if (!candidate?.answered || !receive || selecting > 0) return;
     const revision = store ? provenRevision(store, id, submitted, base) : base + 2;
     const { title } = candidate;
     revoke();
     if (revision !== undefined && title) receive(title, revision);
   }
+  function read(view = store?.conversations.get(id)) {
+    const candidate = first();
+    if (!candidate || !store || !view) return;
+    const title = prompt(view);
+    if (title === undefined || selecting > 0) return;
+    candidate.title = title;
+    if (view.title !== 'New chat' || !countTurns(view, submitted, store.profileId) || view.revision !== expectedRevision(base, submitted)) return revoke();
+    candidate.answered = true;
+    release();
+  }
   return {
-    revoke,
+    revoke, submit, unreceived, read,
+    holdSelection() { selecting++; },
+    resumeSelection() {
+      selecting--;
+      const view = latest();
+      if (!selecting && view) read(view);
+      release();
+    },
     advance() { base++; },
     replace() { if (first()) revoke(); },
-    submit, unreceived,
     show(session: object, next?: TitleReceiver) {
       const candidate = first();
       if (candidate && candidate.session !== session) revoke();
@@ -125,16 +139,6 @@ export function createChatTitle(id: string, store?: HistoryStore) {
       if (candidate?.messageId !== messageId || conversationId !== id || store && profileId !== store.profileId) return;
       if (revision > base + 2 || revision <= acceptedRevision) return revoke();
       submitted.set(messageId, 2);
-      candidate.answered = true;
-      release();
-    },
-    read(view = store?.conversations.get(id)) {
-      const candidate = first();
-      if (!candidate || !store || !view) return;
-      const title = prompt(view);
-      if (title === undefined) return;
-      candidate.title = title;
-      if (view.title !== 'New chat' || !countTurns(view, submitted, store.profileId) || view.revision !== expectedRevision(base, submitted)) return revoke();
       candidate.answered = true;
       release();
     },

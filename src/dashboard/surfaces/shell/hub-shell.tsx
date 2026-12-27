@@ -65,9 +65,9 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
   const { onOpenSettings, onOpenTarget, runAside, settingsOpen } = shell;
   const [opened, panel, resetPosition] = useShellPanel(settingsOpen, runAside);
   const [list, setList, listHeading, back, filter] = useHistoryList(listed);
-  const [model, assistant] = useShellChats(shell.chatsPort, history.store);
-  const [editor, edit, announcement, setAnnouncement] = useChatEditing(model);
   const hidden = assistantHidden(settingsOpen, opened, runAside);
+  const [model, assistant] = useShellChats(shell.chatsPort, history.store, !hidden);
+  const [editor, edit, announcement, setAnnouncement] = useChatEditing(model);
   const writable = history.readOnlyReason === undefined;
   const historyPending = !writable || history.pending || history.blocked || history.store === undefined;
   const current = currentChatOf(model);
