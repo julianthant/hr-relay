@@ -310,14 +310,12 @@ it.each(["visible", "hidden during read", "parked before read", "restored", "hid
   vi.useFakeTimers();
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-  const pending = Promise.withResolvers<Response>();
+  const pending = Promise.withResolvers<Response>(), recovery = Promise.withResolvers<Response>();
   const closure = { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" } as const;
   const fast = phase === "closure repeats";
   const terminal = fast ? { state: "active", profileId: duoDraft("pending").profileId, epoch: 2, duoState: "ready" } : { state: "signed-out" };
-  let available = !fast;
-  const restored = fast || phase === "restored" || phase === "hidden again";
-  const recovery = Promise.withResolvers<Response>();
-  let reads = 0;
+  const restored = ["restored", "hidden again", "closure repeats"].includes(phase);
+  let reads = 0, available = !fast;
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => {
     reads++;
     if (reads === 1) throw new Error("startup unavailable");
@@ -330,6 +328,21 @@ it.each(["visible", "hidden during read", "parked before read", "restored", "hid
   function Probe() {
     session = usePublicProfileSession(client, true);
     return null;
+  }
+  async function finishRecovery() {
+    assert.deepEqual(session.state, closure);
+    assert.equal(reads, 3);
+    await advance(fast ? 50 : 100);
+    assert.equal(reads, 3);
+    await act(async () => { recovery.resolve(Response.json(fast ? closure : terminal)); });
+    if (fast) {
+      await advance(25);
+      available = true;
+      await advance(24);
+      assert.deepEqual(session.state, closure);
+      assert.equal(reads, 3);
+      await advance(1);
+    }
   }
   try {
     await act(async () => root.render(createElement(Probe)));
@@ -362,21 +375,7 @@ it.each(["visible", "hidden during read", "parked before read", "restored", "hid
         assert.equal(reads, 2);
       }
       await act(async () => { pending.resolve(Response.json(closure)); });
-      if (restored) {
-        assert.deepEqual(session.state, closure);
-        assert.equal(reads, 3);
-        await advance(fast ? 50 : 100);
-        assert.equal(reads, 3);
-        await act(async () => { recovery.resolve(Response.json(fast ? closure : terminal)); });
-        if (fast) {
-          await advance(25);
-          available = true;
-          await advance(24);
-          assert.deepEqual(session.state, closure);
-          assert.equal(reads, 3);
-          await advance(1);
-        }
-      }
+      if (restored) await finishRecovery();
       if (phase === "visible") {
         assert.deepEqual(session.state, closure);
         assert.equal(startupFailureSentence(session.state, session.failure, session.refusal),

@@ -87,6 +87,7 @@ export function everySecond(blocked: () => boolean, read: () => Promise<void>, g
       gate.resume = resume;
       if (reading) return;
       window.clearInterval(timer);
+      timer = undefined;
       document.addEventListener("visibilitychange", resume, { once: true });
       return;
     }
@@ -101,11 +102,13 @@ export function everySecond(blocked: () => boolean, read: () => Promise<void>, g
     });
   }
   const start = () => window.setInterval(tick, 1000);
-  let timer = start();
+  let timer: number | undefined = start();
   function resume() {
     if (reading) return;
-    stop();
-    timer = start();
+    if (timer === undefined) {
+      stop();
+      timer = start();
+    }
     tick();
   }
   function stop() {
