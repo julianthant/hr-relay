@@ -180,7 +180,7 @@ export function useRunStartDraft(options: RunStartLifecycleOptions, open: boolea
   if (!routed && currentStage !== requestedStage) setCurrentStage(currentStage);
   const form = {
     ...base, ...service, ...selection, ...useLaunchSteps(base, typedValues, chosenStepKeys ?? defaultStepKeys),
-    savedRows: useRunStartWorkbookRows(base, open && !options.hidden, actorId),
+    savedRows: useRunStartWorkbookRows(base, open, actorId, options.hidden),
     dryRun: workflow?.liveHold !== undefined || input.supportsDryRun && draft.dryRunRequested,
     captureBrowserScreenshots: true,
     workflows, routed, pickerQuery, setPickerQuery, pdfInput, toast, setWorkflowId, currentStage, setCurrentStage,

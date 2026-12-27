@@ -137,14 +137,14 @@ function useRowSource(options: RunStartWorkbookRowsOptions) {
   return { optional, rowCapability, rowReference };
 }
 
-export function useRunStartWorkbookRows(options: RunStartWorkbookRowsOptions, open: boolean, actorId: string) {
+export function useRunStartWorkbookRows(options: RunStartWorkbookRowsOptions, open: boolean, actorId: string, hidden: boolean) {
   const { spreadsheets: { library, workbookReference, worksheetSources, workbookCheck, checkSelections }, client, commandBinding } = options;
   const { optional, rowCapability, rowReference } = useRowSource(options);
   const rowLibrary = localLibraries(library.catalog).find(entry => entry.libraryId === rowReference?.libraryId);
   const rowIdentity = rowIdentityOf(options, actorId, rowReference, rowLibrary);
   const rowSources = optional ? checkSelections : worksheetSources;
   const loadedRows = useWorkbookRows({ client, identity: rowIdentity, authority: commandBinding?.authority.epoch ?? client, enabled: open && rowCapability !== undefined,
-    ready: rowReadReady(library, rowLibrary, rowReference, rowSources),
+    suspended: hidden, ready: rowReadReady(library, rowLibrary, rowReference, rowSources),
     libraryId: rowReference?.libraryId ?? "", version: rowLibrary?.version,
     keyFieldId: optional ? workbookCheck?.keyFieldId : workbookReference?.keyFieldId, selectedSheetIds: rowReference?.sheetIds });
   const workbookRows = { ...loadedRows, choices: optional ? uniqueWorkbookRowChoices(loadedRows.choices) : loadedRows.choices };

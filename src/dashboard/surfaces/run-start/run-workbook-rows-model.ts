@@ -131,6 +131,7 @@ type WorkbookRowsRead = Readonly<{
   identity: string;
   authority: object;
   enabled: boolean;
+  suspended?: boolean;
   ready: boolean;
   libraryId: string;
   version: number | undefined;
@@ -157,11 +158,13 @@ function workbookRowsState(enabled: boolean, ready: boolean, loaded: WorkbookRow
 }
 
 export function useWorkbookRows(read: WorkbookRowsRead) {
-  const { client, identity, authority, enabled, ready, libraryId, version, keyFieldId, selectedSheetIds } = read;
-  const token = useMemo(() => ({ client, identity, authority, enabled, ready, libraryId, version, keyFieldId, selectedSheetIds }), [client, identity, authority, enabled, ready, libraryId, version, keyFieldId, selectedSheetIds]);
+  const { client, identity, authority, enabled, suspended, ready, libraryId, version, keyFieldId, selectedSheetIds } = read;
+  const token = useMemo(() => ({ client, identity, authority, enabled, ready, libraryId, version, keyFieldId, selectedSheetIds }),
+    [client, identity, authority, enabled, ready, libraryId, version, keyFieldId, selectedSheetIds]);
   const [loaded, setLoaded] = useState<WorkbookRowsLoad>();
+  const state = workbookRowsState(enabled, ready, loaded, token);
   useEffect(() => {
-    if (!enabled || !ready || version === undefined || keyFieldId === undefined || selectedSheetIds === undefined) return;
+    if (suspended || state !== "loading" || version === undefined || keyFieldId === undefined || selectedSheetIds === undefined) return;
     const panel = new AbortController();
     setLoaded(previous => ({ token, state: "loading", choices: previous?.choices ?? [], error: null }));
     void client.workbookOpen(libraryId, panel.signal).then(view => {
@@ -175,7 +178,6 @@ export function useWorkbookRows(read: WorkbookRowsRead) {
       setLoaded(previous => ({ token, state: "error", choices: previous?.choices ?? [], error: text }));
     });
     return () => panel.abort();
-  }, [client, token, enabled, ready, libraryId, version, keyFieldId, selectedSheetIds]);
-  const state = workbookRowsState(enabled, ready, loaded, token);
+  }, [client, token, suspended, state, libraryId, version, keyFieldId, selectedSheetIds]);
   return { authority: token, state, choices: loaded?.choices ?? [], error: state === "error" ? loaded?.error ?? null : null };
 }
