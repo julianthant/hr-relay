@@ -72,7 +72,7 @@ function RecordExport({ model, draft }: { model: DailyRecordsViewModel; draft: R
   const unavailable = exportUnavailable(model);
   const reason = unavailable ?? readOnly;
   const trigger = <DropdownMenuTrigger asChild><Button className="ds-menu-trigger" disabled={changed || exporting || reason !== undefined}
-      iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button></DropdownMenuTrigger>;
+      aria-busy={exporting} iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button></DropdownMenuTrigger>;
   return <DropdownMenu key={String(changed || unavailable !== undefined)}>
     <Tooltip content={reason === READ_ONLY_REASONS.sample ? undefined : reason}>
       <span role={reason ? "group" : undefined} aria-label={reason} className="inline-flex">{trigger}</span></Tooltip>
@@ -195,7 +195,6 @@ function RecordsSkeleton({ selection }: { selection: RecordsSelection }) {
 
 type RecordsProblem = NonNullable<DailyRecordsViewModel["snapshot"]["failure"]>;
 type FailureProps = { metadata: DailyRecordsViewModel["metadata"]; exporting?: boolean; retry: () => void; onOpenRun?: OpenRun };
-
 function UnreadableRecordsFailure({ failure, metadata, exporting, onOpenRun }: FailureProps & { failure: Extract<RecordsProblem, { kind: "unreadable" }> }) {
   const label = useUnreadableRun(failure, metadata);
   return <FailureNotice empty={!exporting} className={exporting ? undefined : FAILURE_HEIGHT} sentence={`Could not read a run${label ? ` in ${label}` : ""}`}
@@ -234,7 +233,12 @@ export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
   return <div className="hub-sheets-library settings-compact-page min-w-0"><PageTop><PageHeading title="Records" /></PageTop><section ref={section} tabIndex={-1}
     aria-label="Daily records" className="settings-compact-page ds-table-list !gap-2 min-w-0 scroll-mt-4">
     <RecordsToolbar model={model} dates={dates} />
-    <div data-records-line className="flex h-8 items-center gap-3 [--ds-row-control-h:32px]">
+    <div data-records-line className="flex h-8 items-center gap-3 [--ds-row-control-h:32px]" onClickCapture={({ target, detail }) => {
+      const button = target instanceof Element && target.closest('[data-slot="calendar-nav-button"]');
+      if (button && detail > 0) requestAnimationFrame(() => {
+        if (document.activeElement === button) button.closest(".ds-calendar")?.querySelector<HTMLElement>('[role="grid"] [tabindex="0"]')?.focus();
+      });
+    }}>
       <DateRangeFields dates={dates} inline />
       <DateRangeProblem dates={dates} problem={dates.problem} />
       <div className="ml-auto flex shrink-0 items-center"><RecordsStatus model={model} failureProps={failureProps} /></div>

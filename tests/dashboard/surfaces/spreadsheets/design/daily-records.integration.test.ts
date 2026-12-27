@@ -18,10 +18,11 @@ import {
 } from '../../../../support/fixtures/dashboard/daily-records-fixture.js';
 import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
 import { chooseRecordDates, chooseRecordFieldDay } from '../../../../support/helpers/dashboard/records-dates.js';
+import { typeFocusedDate } from "../../../../support/helpers/dashboard/date-keys.js";
+import { pressMouse, settleFocus } from "../../../../support/helpers/dashboard/mouse-press.js";
 import { alertText, datesStatus, stubRecordsDom, withServerDay } from '../../../../support/helpers/dashboard/records-server-day.js';
 
 const scrolled = vi.fn<(label: string | null, options?: boolean | ScrollIntoViewOptions) => void>();
-
 function setupRecordsDom() {
   scrolled.mockReset();
   stubRecordsDom(scrolled);
@@ -86,16 +87,13 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
   }));
   const onOpenRun = vi.fn();
   const downloads = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
-
   async function click(button: Element | undefined | null) {
     assert.ok(button instanceof HTMLElement);
     await act(async () => button.click());
   }
-
   function button(label: string) {
     return [...host.querySelectorAll('button')].find(element => element.textContent?.trim() === label);
   }
-
   async function choosePreset(label: string) {
     await click(host.querySelector('button[aria-label$=" Dates"]'));
     await click(document.querySelector(`[role="menuitemradio"][aria-label="${label}"]`));
@@ -220,6 +218,9 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     exportDailyRecords.mockImplementationOnce(() => pendingDownload.promise);
     await click((await exportItems(host))[0]);
     assert.match(host.textContent ?? '', /Preparing download/u);
+    assert.ok(button('Export')?.disabled);
+    assert.equal(button('Export')?.getAttribute('aria-busy'), 'true');
+    assert.equal((await exportItems(host)).length, 0);
     await render('sample');
     await act(async () => pendingDownload.resolve({
       filename: 'fixture.xlsx', mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', bytes: new ArrayBuffer(1),
@@ -227,12 +228,12 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.equal(downloads.mock.calls.length, 4);
     assert.equal((await exportItems(host)).length, 0);
     assert.ok(button('Export')?.disabled);
+    assert.equal(button('Export')?.getAttribute('aria-busy'), null);
     assert.equal(button('Export')?.closest('[data-hover-label]') === null, true);
     assert.equal(exportDailyRecords.mock.calls.length, 5);
     await render('unavailable');
     assert.ok(button('Export')?.disabled);
     assert.equal(button('Export')?.closest('[data-hover-label]')?.getAttribute('data-hover-label'), 'Dashboard environment is unavailable.');
-
     await verifyWorksheetFailureAndRetry();
   } finally {
     await act(async () => root.unmount());
@@ -578,4 +579,22 @@ it("accepts a Start before the first record and lets End change after Last 30 da
     await chooseRecordFieldDay(host, "to", "December 20");
     assert.deepEqual(reads().slice(2), ["2026-11-22..2026-12-20"]);
     assert.equal(datesStatus(host), undefined);
+  }));
+
+it("keeps keyboard navigation in the new Records month and returns Escape to Start", () =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
+    await chooseRecordDates(host, "Custom date");
+    const trigger = host.querySelector<HTMLElement>('[role="group"][aria-label="Custom dates"] button');
+    assert.ok(trigger);
+    await pressMouse(trigger);
+    const previous = document.querySelector<HTMLElement>('button[aria-label="Previous month"]');
+    assert.ok(previous);
+    await pressMouse(previous);
+    assert.ok(document.activeElement?.matches('[role="grid"] [tabindex="0"][aria-label*="November 21, 2026"]'));
+    await typeFocusedDate(["ArrowRight"]);
+    assert.ok(document.activeElement?.matches('[aria-label*="November 22, 2026"]'));
+    await typeFocusedDate(["Escape"]);
+    await settleFocus();
+    assert.ok(!document.querySelector('[role="grid"]') && document.activeElement === trigger);
+    assert.deepEqual(reads(), ["2026-12-21..2026-12-21"]);
   }));
