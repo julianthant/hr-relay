@@ -55,11 +55,16 @@ function traffic(origin: string) {
   const hold = Promise.withResolvers<void>();
   let held = false;
   const action = { lose: false, id: '' };
+  async function serve(url: string, init: RequestInit | undefined, wait: boolean) {
+    const headers = new Headers(init?.headers);
+    headers.set('origin', origin);
+    const response = await fetch(url, { ...init, headers, signal: wait ? null : init?.signal });
+    await response.clone().arrayBuffer();
+    return response;
+  }
   const client = createDashboardClient({ baseUrl: origin, surface: () => 'settings', fetchImpl: async (url, init) => {
     const { pathname, search } = new URL(url);
     const method = init?.method ?? 'GET';
-    const headers = new Headers(init?.headers);
-    headers.set('origin', origin);
     const name = paths.find(key => pathname + search === '/api/v1/workbooks/' + key);
     if (pathname === '/api/v1/debug/errors') diagnostics.push(DashboardErrorReportSchema.parse(JSON.parse(String(init?.body))));
     else if (method !== 'GET') writes.push(method + ' ' + pathname + search);
@@ -70,8 +75,7 @@ function traffic(origin: string) {
       if (busy.has(name)) return Response.json({ state: 'error', code: 'DASHBOARD_READ_FAILED', message: 'busy', retryable: true }, { status: 503 });
     } else if (pathname.startsWith('/api/v1/workbooks/')) other.push(pathname + search);
     const wait = held && name !== undefined;
-    const served = fetch(url, { ...init, headers, signal: wait ? null : init?.signal }).then(async response =>
-      new Response(response.status === 204 ? null : await response.arrayBuffer(), { status: response.status, headers: response.headers }));
+    const served = serve(url, init, wait);
     pending.push(served);
     if (method === 'POST' && pathname.endsWith('/library-actions')) {
       const record = WorkbookLibraryActionResultSchema.parse(await (await served).clone().json());
@@ -316,7 +320,9 @@ it('takes over hidden list and catalogue reads for registration and exact save r
   h.check(0, 0);
   const port = createSpreadsheetChatRegistrationPort(h.adapter());
   const request = { operationId: 'create', status: 'Generated' as const, workbook: { ...newEditableWorkbook(), name: 'Generated.xlsx' } };
-  const result = await port.register(request);
+  const registration = port.register(request);
+  h.check(1, 0);
+  const result = await registration;
   assert.equal(result.state, 'confirmed');
   assert.deepEqual(await port.register(request), result);
   const path = '/api/v1/workbooks/' + result.file.libraryId;
@@ -332,7 +338,9 @@ it('takes over hidden list and catalogue reads for registration and exact save r
   h.check(2, 2);
   assert.match(document.querySelector('#search')?.textContent ?? '', /Changed.xlsx/u);
   assert.ok(document.querySelector('[aria-label="Changed.xlsx"]'));
-  assert.deepEqual((await h.relay.client.workbookOpen(result.file.libraryId)).workbook, workbook);
+  const stored = await h.relay.client.workbookOpen(result.file.libraryId);
+  assert.equal(stored.version, 2);
+  assert.deepEqual(stored.workbook, workbook);
   await h.verify(['POST /api/v1/workbooks', 'POST ' + path + '/save'], [path, path, path]);
 }, 180_000);
 
@@ -358,4 +366,63 @@ it.each(['known', 'lost'])('settles a %s pin reply while hidden with a fresh lis
   h.check(2, 2);
   const lost = reply === 'lost';
   await h.verify(['POST ' + path], lost ? [path + '/' + h.action.id] : [], lost ? ['network-failed'] : []);
+}, 180_000);
+
+it('expires all four hidden first reads without dispatch and retries only the failed catalogue', async () => {
+  const h = await library();
+  h.show('hidden');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  await h.render({ sheets: true, search: true });
+  h.check(0, 0);
+  await advance(19_999);
+  assert.ok(starting());
+  await advance(1);
+  assert.equal(starting(), false);
+  assert.match(document.body.textContent ?? '', /Could not load spreadsheets/u);
+  const state = h.adapter().snapshot();
+  assert.ok(state.catalogReadFailed && state.error && state.catalogError && state.typesError);
+  assert.equal(state.refreshing || state.catalogRefreshing, false);
+  assert.ok(document.querySelector('#search')?.textContent);
+  await act(async () => h.show('visible'));
+  await advance(500);
+  h.check(0, 0);
+  vi.useRealTimers();
+  await h.relay.press(() => document.body, /^Retry$/u);
+  await h.flush();
+  h.check(0, 1);
+  assert.equal(row(), sheet);
+  assert.equal(document.querySelector('#search')?.textContent, sheet);
+  assert.equal(h.adapter().snapshot().error, state.error);
+  await h.verify();
+}, 180_000);
+
+it('replaces pre-write library requests and leaves active registration running after the last close', async () => {
+  const h = await library();
+  h.delay(true);
+  await h.render({ sheets: true });
+  await h.flush();
+  h.check(1, 1);
+  h.show('hidden');
+  const port = createSpreadsheetChatRegistrationPort(h.adapter());
+  const workbook = { ...newEditableWorkbook(), name: 'After.xlsx' };
+  const registration = port.register({ operationId: 'create-after', status: 'Generated', workbook });
+  h.check(2, 1);
+  assert.equal(h.signals[0].aborted, true);
+  h.delay(false);
+  await h.render({});
+  assert.equal(h.signals[4].aborted, false);
+  await act(async () => h.hold.resolve());
+  const result = await registration;
+  assert.equal(result.state, 'confirmed');
+  assert.equal(h.signals[4].aborted, false);
+  h.check(2, 2);
+  const path = '/api/v1/workbooks/' + result.file.libraryId;
+  const stored = await h.relay.client.workbookOpen(result.file.libraryId);
+  assert.equal(stored.version, 1);
+  assert.deepEqual(stored.workbook, { ...workbook, libraryId: result.file.libraryId });
+  await act(async () => h.show('visible'));
+  await h.render({ search: true });
+  assert.match(document.querySelector('#search')?.textContent ?? '', /After\.xlsx/u);
+  h.check(2, 2);
+  await h.verify(['POST /api/v1/workbooks'], [path]);
 }, 180_000);
