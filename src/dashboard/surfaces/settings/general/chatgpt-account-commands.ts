@@ -79,7 +79,10 @@ export async function signInAccount(m: ServedAccount, input: SignInInput): Promi
 export async function signOutAccount(m: ServedAccount): Promise<ErrorCatalogCode | undefined> {
   const shown = pendingAccount(m)?.state;
   if (m.disposed || m.busy || shown !== "connected" && shown !== "expired") return undefined;
+  const original = m.resource;
   const request = begin(m);
+  const disconnect = { request, expiryDue: false };
+  m.disconnecting = disconnect;
   try {
     const result = await requestSignOut(m);
     if (!isCurrent(m, request)) return undefined;
@@ -92,7 +95,11 @@ export async function signOutAccount(m: ServedAccount): Promise<ErrorCatalogCode
   } catch {
     await reread(m, request);
     return UNAVAILABLE;
-  } finally { finish(m, request); }
+  } finally {
+    if (m.disconnecting === disconnect) m.disconnecting = undefined;
+    finish(m, request);
+    if (disconnect.expiryDue && isCurrent(m, request) && m.resource === original) void m.refresh();
+  }
 }
 
 async function afterCancelled(m: ServedAccount, request: number): Promise<void> {
