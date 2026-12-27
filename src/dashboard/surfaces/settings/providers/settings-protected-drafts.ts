@@ -77,11 +77,11 @@ export function validDraft(draft: ProtectedDraft, errors: Errors): boolean {
   return names.length > 0 && !Object.entries(errors).some(([name, error]) => error !== undefined && names.includes(name));
 }
 
-function useDraftProfile(scope: CommandExecutionScope | undefined, draft: ProtectedDraft, clear: (names: readonly string[]) => void) {
-  const profile = scope?.settingsOwner?.profileId;
-  const [previous, setPrevious] = useState(profile);
-  if (previous === profile) return;
-  setPrevious(profile);
+function useDraftOwner(input: ProtectedInput, scope: CommandExecutionScope | undefined, draft: ProtectedDraft, clear: (names: readonly string[]) => void) {
+  const owner = [scope?.client, scope?.actorId, scope?.settingsOwner?.profileId, scope?.settingsOwner?.descriptorHash, input.actorId, input.descriptorFingerprint];
+  const [previous, setPrevious] = useState(owner);
+  if (owner.every((value, index) => value === previous[index])) return;
+  setPrevious(owner);
   if (Object.keys(draft).length) clear(Object.keys(draft));
 }
 
@@ -90,7 +90,7 @@ export function usePencilSave(input: ProtectedInput, scope: CommandExecutionScop
   const [editing, setEditing] = useState(false);
   const current = installed && scope?.actorId === input.actorId && scope.readOnlyReason === undefined && input.document?.protectedSettings.state === "available" ? scope : undefined;
   const [owner, setOwner] = useState(current);
-  useDraftProfile(scope, draft, clear);
+  useDraftOwner(input, scope, draft, clear);
   if (owner !== current && !(owner && sameAuthority(current, owner))) {
     setOwner(current);
     setEditing(false);
