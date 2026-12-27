@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useTranscript } from './assistant-scroll-model.js';
 import { importSpreadsheetInWorker } from '../spreadsheets/spreadsheet-import-client.js';
 import type { EditableWorkbook } from '../../../rules/spreadsheets/workbook-io.js';
-import type { ComposerDraftPort, ComposerResult, ComposerValue } from './composer-model.js';
+import type { ComposerDraftPort, ComposerReceipt, ComposerResult, ComposerValue } from './composer-model.js';
 import { filePreview, type FilePreview, type FileProblem } from './assistant-file-model.js';
 import {
   attachedSources, attachedStage, checkAttachmentType, enqueueUpload, leftOutMark, releaseUploads, uploadFiles,
@@ -165,16 +165,15 @@ export function useAssistantPanel({ conversationPort, ports, served, onOpenTarge
     const attached = await ports.onAttachFile?.(file) ?? null;
     return attached === null || file === undefined ? attached : { ...attached, stage: attachedStage(file), preview: await filePreview(file) };
   }
-  async function send(value: ComposerValue, onReceived?: () => void): Promise<ComposerResult> {
-    if (served.pendingText === value.text || refuseAttachments(value)) return 'stopped';
+  async function send(value: ComposerValue, onReceived?: ComposerReceipt): Promise<ComposerResult> {
+    if (onReceived?.blocked?.() || refuseAttachments(value)) return 'stopped';
     const identity = generation.current;
     const progress: SendProgress = { requested: false, result: 'stopped' };
     const isShown = () => shown(identity);
-    const isCurrent = () => isShown() && served.canDispatch(value.files.length === 0);
+    const isCurrent = () => isShown() && !onReceived?.blocked?.() && served.canDispatch(value.files.length === 0);
     let committed = false;
     const received = (upload: AssistantUpload, queued = false): boolean => {
-      if (committed || !served.ownsSession()) return false;
-      if (served.defer(value.text, () => received(upload))) return false;
+      if (committed || !served.acceptReceipt(() => received(upload), onReceived?.hold)) return false;
       committed = true;
       if (upload.sent.length) retain(upload.sent, identity);
       if (queued) return true;

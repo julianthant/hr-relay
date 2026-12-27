@@ -36,22 +36,22 @@ function useChatController(client: AssistantQueries, history: AssistantHistory |
 }
 
 function useControllerBinding(controller: Controller, controllers: Map<string, Controller>, binding: Binding, { session, verified }: ReturnType<typeof useSessionOwner>) {
-  const deferred = useMemo(() => new Map<() => void, { controller: Controller; text: string }>(), [controllers, session]);
+  const deferred = useMemo(() => new Set<() => void>(), [controllers, session]);
   const owner = useRef({ controller, controllers, authority: binding.authority, session, verified });
   useLayoutEffect(() => {
     owner.current = { controller, controllers, authority: binding.authority, session, verified };
     for (const current of controllers.values()) current.bind(binding);
     if (verified) {
-      for (const receive of deferred.keys()) receive();
+      for (const receive of deferred) receive();
       deferred.clear();
     }
   }, [controller, controllers, binding, session, verified, deferred]);
   return {
     owns: (id: string) => owner.current.controllers.get(id) === controller && owner.current.session === session,
-    pendingText: verified ? undefined : [...deferred.values()].find(entry => entry.controller === controller)?.text,
-    defer: (text: string, receive: () => void) => {
-      if (!verified || owner.current.verified) return false;
-      deferred.set(receive, { controller, text });
+    defer: (receive: () => void) => {
+      if (!verified) return owner.current.verified;
+      if (owner.current.verified) return false;
+      deferred.add(receive);
       return true;
     },
     selected: () => owner.current.controller === controller && owner.current.authority === binding.authority,
@@ -164,7 +164,7 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
     [authorityKey, session, subjectRef, view, runLabel, commands, preferenceChanged, toast, onNavigation]);
   const currentOrigin = useMemo(() => originFor(view, subjectRef, runLabel), [view, subjectRef, runLabel]);
   const { controller, controllers, servedClient } = useChatController(client, history, chatId);
-  const { owns, selected, defer, pendingText } = useControllerBinding(controller, controllers, binding, owner);
+  const { owns, selected, defer } = useControllerBinding(controller, controllers, binding, owner);
   const ownsSession = () => writable && owns(chatId) && (history === undefined || history.has(chatId));
   const account = accountPresentation(access);
   const writableScope = commands?.scope.readOnlyReason === undefined;
@@ -181,7 +181,12 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   return {
     state, currentOrigin, canCompose: account.accountAvailable && writableScope, models, authorityKey,
     ...controllerActions(controller, access, canDispatch, !currentAccount(access, false)),
-    ownsSession, canDispatch, defer, pendingText,
+    canDispatch,
+    acceptReceipt(receive: () => void, hold?: () => void) {
+      if (ownsSession() && !defer(receive)) return true;
+      hold?.();
+      return false;
+    },
     forgetSession: (id: string) => {
       controllers.get(id)?.retire();
       controllers.delete(id);

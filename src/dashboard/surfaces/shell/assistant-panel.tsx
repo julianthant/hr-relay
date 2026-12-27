@@ -177,7 +177,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
       choice: modelPreference === undefined || served.models === undefined ? undefined : { models: served.models, choose: served.chooseModel } }}
     draft={{ port, initialText, initialApproval: queueEdit.boxApproval, onEdit: value => served.onAction({ type: 'edit', value }) }}
     disabled={turn.state === 'unknown' || !served.canCompose} submission={{ onStop: stopReply(served, model), sending: busy, sendDisabled: turn.state === 'waiting',
-      filesBlocked: served.filesBlocked, pendingText: served.pendingText, unsentFile: model.unsentFile }}>{card}</ComposerInput>;
+      filesBlocked: served.filesBlocked, unsentFile: model.unsentFile }}>{card}</ComposerInput>;
   return <section ref={panel} id="hub-panel-assistant" className="hub-assistant-panel" role="region" aria-label="Relay assistant" data-source="served" data-turn-active={waiting || undefined}>
     {header()}
     <div className="hub-panel-content">

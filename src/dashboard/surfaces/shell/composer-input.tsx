@@ -47,7 +47,7 @@ export function CapturedRows() {
 
 type ComposerDraftControls = { port?: ComposerDraftPort; initialText?: string; initialApproval?: AssistantApprovalMode; onEdit?: (value: string) => void };
 type ComposerModelControls = { choice?: AssistantModelChoice; loading?: boolean; preference?: AssistantModelPreferenceView['preference']; accountNoticeShown?: boolean };
-type ComposerSubmitControls = { onStop?: () => void; sending?: boolean; sendDisabled?: boolean; filesBlocked?: boolean; pendingText?: string | undefined; unsentFile?: UnsentFile | undefined };
+type ComposerSubmitControls = { onStop?: () => void; sending?: boolean; sendDisabled?: boolean; filesBlocked?: boolean; unsentFile?: UnsentFile | undefined };
 const NO_DRAFT: ComposerDraftControls = {};
 const NO_MODEL: ComposerModelControls = {};
 const NO_SUBMISSION: ComposerSubmitControls = {};
@@ -148,7 +148,7 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, child
   const attachments = useAttachments(composer, onAttachFile ?? readAssistantAttachment), { attaching, attach, dropFailed } = attachments;
   const empty = !text.trim(), stop = onStop !== undefined && empty;
   const filesBlocked = composer.files.some(file => submission.filesBlocked || file.missing);
-  const blocked = disabled || submission.pendingText === text || submission.sending || sendDisabled || attaching || picked !== undefined || filesBlocked;
+  const blocked = disabled || composer.blocked || submission.sending || sendDisabled || attaching || picked !== undefined || filesBlocked;
   const send = () => {
     if (blocked || empty) return;
     void composer.send(dropFailed);
