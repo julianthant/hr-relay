@@ -1,0 +1,44 @@
+import { createHmac, randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
+import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { darwinWitness, fsyncPath, replacePrivateFile, writePrivateStage } from "../private-path.js";
+import { readIntPragma, readTextPragma } from "../sqlite/authority-connection.js";
+import type { Head, StoreWitness } from "./store-witness-schema.js";
+
+type Files = Readonly<{ pin: string; witness: string; key: Buffer }>;
+export type Role = "pin" | "witness";
+
+export function mac(paths: Files, role: Role, value: unknown) {
+  return createHmac("sha256", paths.key).update(`relay:stopped-store:${role}:v1\0`).update(canonicalJsonStringify(value)).digest();
+}
+
+export function publish(paths: Files, role: Role, value: Head | StoreWitness, sync?: "full" | "barrier") {
+  const bytes = Buffer.from(canonicalJsonStringify({ value, mac: mac(paths, role, value).toString("hex") }));
+  replaceWitnessFile(paths[role], bytes, sync);
+}
+
+export function replaceWitnessFile(path: string, bytes: Buffer, sync?: "full" | "barrier") {
+  const stage = join(dirname(path), `.stopped-store.${randomUUID()}.tmp`);
+  writePrivateStage(stage, bytes, sync && "barrier");
+  replacePrivateFile(stage, path);
+  fsyncPath(dirname(path), sync);
+}
+
+export function witnessVolumes(input: { database: Parameters<typeof readIntPragma>[0]; path: string }, paths: Files) {
+  if (process.platform !== "darwin") return { wal: undefined, machineSync: undefined };
+  const { database, path } = input, { volume } = darwinWitness;
+  if (readTextPragma(database, "journal_mode") !== "wal" || readIntPragma(database, "synchronous") !== 2) return "wal-sync" as const;
+  const control = volume(dirname(paths.pin)), machine = volume(dirname(paths.witness)), db = volume(path), wal = path + "-wal";
+  if (volume(wal) !== db) return "wal-volume" as const;
+  const machineSync: "full" | "barrier" = machine === control ? "barrier" : "full";
+  return { wal: db !== control || machine !== control ? wal : undefined, machineSync };
+}
+
+export function matchesCapture(prior: StoreWitness | null, capture: { digest: string; publication: string | undefined }) {
+  return prior?.fences === capture.digest && (!capture.publication || capture.publication === prior.publication);
+}
+
+export function matchesGeneration(prior: StoreWitness | null, next: StoreWitness, upgrade?: Pick<StoreWitness, "generation" | "schemaVersion">) {
+  const before = upgrade ?? { generation: next.generation - 1, schemaVersion: next.schemaVersion };
+  return !prior || (prior.generation === before.generation && prior.schemaVersion === before.schemaVersion);
+}

@@ -42,15 +42,16 @@ export function inspectStoppedUpgrade(input: StoppedSource & { snapshotLifetime?
   }));
 }
 
-export function upgradeStopped(input: StoppedSource & { expectedFingerprint?: string | undefined; backup?: VerifiedBackup | undefined; verifyBackup?: VerifyBackup | undefined }, inspect: InspectStopped) {
-  const { admission, path, processLockRoot, clock, expectedFingerprint, backup, verifyBackup } = input;
+export function upgradeStopped(input: StoppedSource & { expectedPin?: string | undefined; expectedFingerprint?: string | undefined;
+  backup?: VerifiedBackup | undefined; verifyBackup?: VerifyBackup | undefined }, inspect: InspectStopped) {
+  const { admission, path, processLockRoot, clock, backup, verifyBackup } = input;
   requireStoppedUpgradeSource(admission, path, processLockRoot, clock);
   const before = inspect({ admission, path, processLockRoot, clock });
   if (before.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION) return before;
   const database = new DatabaseSync(existingDatabaseLocation(path), { enableForeignKeyConstraints: true, timeout: 250 });
   let result: ReturnType<typeof migrateStoppedAuthority> | undefined;
   let primary: { error: unknown } | undefined;
-  try { result = migrateStoppedAuthority(database, clock, admission, path, expectedFingerprint, backup, verifyBackup); }
+  try { result = migrateStoppedAuthority(database, clock, admission, path, input, backup, verifyBackup); }
   catch (error) { primary = { error }; }
   const failures: unknown[] = [];
   try { database.close(); } catch (error) { failures.push(error); }

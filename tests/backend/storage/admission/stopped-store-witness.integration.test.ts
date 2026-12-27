@@ -10,12 +10,12 @@ import { systemClock } from "../../../../src/rules/time/clock.js";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { existsSync, fstatSync, lstatSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import {
-  assertConversionStoreWitness, assertReadableStore, beginStoreWitness, bindConversionStoreWitness, commitWithStoreWitness,
+  assertConversionStoreWitness, assertReadableStore, beginStoreWitness, bindConversionStoreWitness, commitStore, commitWithStoreWitness,
   inspectStartupStore, inspectStoppedStore, prepareStoreUpgrade, requireStoreWitness, StoreWitnessRefused, storeOwner,
 } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import * as privatePath from "../../../../src/backend/storage/private-path.js";
@@ -386,16 +386,17 @@ it.each(["current", "schema 56", "schema 56 with a changed artifact"])("authenti
       }
       startup();
       assert.deepEqual(requireStoreWitness(store, path), converted);
+      const expectedPin = prepareStoreUpgrade({ admission, path }, upgrade);
+      assert.ok(expectedPin);
       using database = new DatabaseSync(path);
       database.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; BEGIN EXCLUSIVE");
-      const proof = prepareStoreUpgrade({ admission, database, path }, upgrade);
-      assert.ok(proof);
-      applyAuthorityMigrationsAfter(database, upgrade.schemaVersion, {
-        now: "2026-11-02T12:00:00.000Z", captureFile: () => { throw new Error("unexpected capture"); },
-      });
-      database.prepare("UPDATE database_states SET schema_version=? WHERE id=1").run(CURRENT_AUTHORITY_SCHEMA_VERSION);
-      database.exec(`PRAGMA user_version=${CURRENT_AUTHORITY_SCHEMA_VERSION}`);
-      commitWithStoreWitness({ admission, database, path, upgrade: proof }, () => database.exec("COMMIT"));
+      commitStore({ admission, database, path, upgrade, expectedPin }, () => {
+        applyAuthorityMigrationsAfter(database, upgrade.schemaVersion, {
+          now: "2026-11-02T12:00:00.000Z", captureFile: () => { throw new Error("unexpected capture"); },
+        });
+        database.prepare("UPDATE database_states SET schema_version=? WHERE id=1").run(CURRENT_AUTHORITY_SCHEMA_VERSION);
+        database.exec(`PRAGMA user_version=${CURRENT_AUTHORITY_SCHEMA_VERSION}`);
+      }, () => database.exec("COMMIT"));
       const upgraded = requireStoreWitness(store, path);
       assert.notEqual(upgraded.publication, converted.publication);
       assert.ok(upgraded.schemaVersion > 56);
@@ -411,7 +412,7 @@ function registeredExports(database: DatabaseSync) {
   return createGeneratedArtifactRepository({ database, mutate: work => work().result }).exports;
 }
 
-async function interruptUpgrade(scenario: "rollback" | "completion",
+async function interruptUpgrade(scenario: "rollback" | "committed" | "completion",
   direct: () => Promise<unknown>, path: string, store: ReturnType<typeof storeOwner>) {
   const files = witnessFiles(store), replace = privatePath.replacePrivateFile, stop = new Error("interrupted stopped migration");
   const hook = vi.spyOn(privatePath, "replacePrivateFile").mockImplementation((stage, target) => {
@@ -419,7 +420,16 @@ async function interruptUpgrade(scenario: "rollback" | "completion",
     if (scenario === "completion" && target === files.witness) throw stop;
     if (scenario === "rollback" && target === files.pin) throw stop;
   });
-  try { await assert.rejects(direct, stop); } finally { hook.mockRestore(); }
+  const write = privatePath.writePrivateStage, prior = readFileSync(files.witness);
+  const stageHook = vi.spyOn(privatePath, "writePrivateStage").mockImplementation((stage, bytes, sync) => {
+    if (scenario === "committed" && dirname(stage) === dirname(files.witness) && stage.includes(".stopped-store.")) throw stop;
+    write(stage, bytes, sync);
+  });
+  try { await assert.rejects(direct, stop); } finally {
+    stageHook.mockRestore();
+    hook.mockRestore();
+  }
+  if (scenario === "committed") assert.deepEqual(readFileSync(files.witness), prior);
   assert.throws(() => requireStoreWitness(store, path), witnessRefusal("stale"));
   using database = new DatabaseSync(path, { readOnly: true });
   assert.equal(readMetaRow(database).schema_version, scenario === "rollback" ? 56 : CURRENT_AUTHORITY_SCHEMA_VERSION);
@@ -462,7 +472,7 @@ async function refuseBeforeCutover(scenario: "locked" | "republished", fixture: 
   }
 }
 
-it.each(["held", "direct", "manual", "locked", "republished", "healthy", "rollback", "completion"] as const)("checks the schema 56 protected export through %s startup", async scenario => {
+it.each(["held", "direct", "manual", "locked", "republished", "healthy", "rollback", "committed", "completion"] as const)("checks the schema 56 protected export through %s startup", async scenario => {
   const fixture = await createBoundProfileFixture();
   const backup = vi.spyOn(AuthorityBackupService.prototype, "request");
   const closed = vi.spyOn(profileBrowserClosure, "probeClosed").mockResolvedValue(undefined);
@@ -509,7 +519,7 @@ it.each(["held", "direct", "manual", "locked", "republished", "healthy", "rollba
       assert.deepEqual(backupEvidence(backups), membership);
       assert.notEqual(startupStandingForProfile(lifetime, profileId)?.standing, "open");
     } else {
-      if (scenario === "rollback" || scenario === "completion") {
+      if (scenario === "rollback" || scenario === "committed" || scenario === "completion") {
         await interruptUpgrade(scenario, direct, path, store);
       }
       machine.release();

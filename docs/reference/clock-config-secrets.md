@@ -846,7 +846,11 @@ Each spreadsheet stores one current content revision, an immutable creation reco
 Fresh workbook storage contains one General type seed. Incomplete-profile inventory reports that row and treats only its exact initial payload as pristine, alongside either bare authority or authenticated Settings initialization. Extra or edited types and workbook masters, creations, operations or named versions remain activity that blocks withdrawal.
 
 The supported READY bound-profile upgrade sources are schemas 8 through 64, as listed in `UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS`.
-The existing stopped READY issuer, exact source/credential binding, backup and source-closure checks govern that upgrade.
+The stopped READY issuer checks the exact source, credential binding, backup and source closure.
+Before startup or manual upgrade publishes a backup, Relay checks the enrolled witness against a
+read-only snapshot of the protected rows. Under SQLite `BEGIN EXCLUSIVE`, Relay takes the person’s
+witness lock and verifies the same publication and protected rows before migrating any log files.
+It keeps the lock through journal insertion, pending publication, commit, WAL sync and settlement.
 Preference writes require the operator-only command, request-local trusted profile/epoch/account/catalog preparation,
 exact expected revision and command/audit authentication.
 Same-command replay returns its authenticated historical result and never rewinds a newer preference. With the trusted producer absent the command is unavailable.

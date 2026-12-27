@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { HostConfigFacts } from "../../../models/config/host-display.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
+import { prepareStoreUpgrade } from "../admission/stopped-store-witness.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
 import { type OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
@@ -96,6 +97,11 @@ export async function backupStoppedAuthority(closure: StoppedBackupClosure, admi
 
 type Inspection = ReturnType<typeof AuthorityDatabase.stopped.inspectStoppedUpgrade>;
 
+function preflightUpgrade(admission: RuntimeAdmission, path: string, inspection: Inspection) {
+  return prepareStoreUpgrade({ admission, path }, { generation: inspection.authorityGeneration,
+    schemaVersion: inspection.schemaVersion, fingerprint: inspection.authorityContentFingerprint });
+}
+
 async function applyUpgrade({ browserClosure, admission, input, clock, restore, path, inspection }: {
   browserClosure: ProfileBrowserClosure; admission: RuntimeAdmission; input: StorageUpgradeInput; clock: Clock;
   restore: OfflineMaintenanceOperation; path: string; inspection: Inspection | undefined;
@@ -110,13 +116,14 @@ async function applyUpgrade({ browserClosure, admission, input, clock, restore, 
     const again=AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission, path, processLockRoot: input.processLockRoot, clock });
     if(again.authorityGeneration!==inspection.authorityGeneration||again.authorityContentFingerprint!==inspection.authorityContentFingerprint)throw new Error("source-changed: re-plan upgrade");
     if (inspection.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
+      const expectedPin = preflightUpgrade(admission, path, again);
       const closure = await prepareStoppedBackupClosure(browserClosure, admission, restore, { clock, processLockRoot: input.processLockRoot });
       const backupReport=await backupStoppedAuthority(closure, admission,{ stateRoot: input.stateRoot,clock,processLockRoot: input.processLockRoot,restore,trigger: "schema-migration" });
       const manifest=backupReport.manifests.at(-1);
       if(manifest===undefined)throw new Error("upgrade-verified-backup-required");
       const backup=verifyStoppedBackupManifestAtPath(admission,join(input.stateRoot,"backups","authority",`${manifest.backupFileName}.manifest.json`));
       AuthorityDatabase.stopped.upgradeStopped({ admission, path, processLockRoot: input.processLockRoot, clock,
-        expectedFingerprint: inspection.authorityContentFingerprint, backup, verifyBackup: verifyStoppedBackupManifestAtPath });
+        expectedPin, expectedFingerprint: inspection.authorityContentFingerprint, backup, verifyBackup: verifyStoppedBackupManifestAtPath });
       requireStopped(admission,input,clock);
       const upgraded=inspectAuthorityBackupReadOnly(admission,path);
       return report("upgraded",failedCompaction(AuthorityDatabase.stopped.compactStopped({ admission, path, processLockRoot: input.processLockRoot, clock, expected: upgraded })));
@@ -243,8 +250,9 @@ async function runReadyProfileUpgrade({ browserClosure, machine, input, clock, o
   const inspect = () => AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission: owner, path, processLockRoot, clock });
   const inspectInventory = () => readStoppedProfileUpgradeInventory({ machine, admission: owner, hostFacts: input.hostFacts, clock, browserClosure });
   const initial = inspect();
-  let closure: StoppedBackupClosure | undefined;
+  let closure: StoppedBackupClosure | undefined, expectedPin: string | undefined;
   if (!input.plan && isUpgradeableAuthoritySchemaVersion(initial.schemaVersion)) {
+    expectedPin = preflightUpgrade(owner, path, initial);
     onStage?.("backup-closure");
     closure = await prepareStoppedBackupClosure(browserClosure, owner, restore, { clock, processLockRoot });
   }
@@ -276,7 +284,7 @@ async function runReadyProfileUpgrade({ browserClosure, machine, input, clock, o
   revalidate(verified);
   onStage?.("migration");
   AuthorityDatabase.stopped.upgradeStopped({ admission: owner, path, processLockRoot, clock,
-    expectedFingerprint: initial.authorityContentFingerprint, backup: verified, verifyBackup: verifyStoppedBackupManifestAtPath });
+    expectedPin, expectedFingerprint: initial.authorityContentFingerprint, backup: verified, verifyBackup: verifyStoppedBackupManifestAtPath });
   onStage?.("readback");
   const current = inspect();
   assertReadback(current, initial, owner);

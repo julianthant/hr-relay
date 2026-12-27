@@ -212,6 +212,8 @@ exclusive lease. It requires matching predecessor registry continuity and accept
 logout operations before journaling a new restore. `storage/admission/profile-restore-custody.ts`
 checks the finite predecessor backup admission and records browser closure against the restore claim.
 `storage/maintenance/startup-store-restore.ts` binds that admission to the same-person backup restore engine.
+`storage/admission/stopped-store-witness.ts` checks protected rows and coordinates the witness lock.
+`storage/admission/store-witness-publication.ts` signs and publishes records and checks the volumes used for WAL sync.
 `storage/admission/admission/stopped-workspace-registration.ts` verifies published workspace evidence
 and settles interrupted registrations for `profile-registration.ts` under stopped installation custody.
 `storage/admission/workspace-registration-custody.ts` binds published workspace inspection and

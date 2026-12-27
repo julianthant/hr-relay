@@ -1,19 +1,20 @@
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import type { ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { noSymlinkAncestry, readPrivateFile, withPrivateFileLock } from "../configuration/credential-safe-file.js";
-import { darwinWitness, fsyncPath, replacePrivateFile, writePrivateStage } from "../private-path.js";
+import { fsyncPath, writePrivateStage } from "../private-path.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
-import { readIntPragma, readMetaRow, readTextPragma } from "../sqlite/authority-connection.js";
+import { readMetaRow } from "../sqlite/authority-connection.js";
 import { authoritySourceDatabaseIdentity } from "../sqlite/database-identity.js";
 import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
 import { prepareFenceCommit, witnessDigest } from "../sqlite/restore-fence-digest.js";
 import type { RuntimeAdmission } from "./admission.js";
 import { hasAutomaticRestoreCustody } from "./profile-restore-custody.js";
 import { lstatMaybe } from "./process-root.js";
+import { mac, matchesCapture, matchesGeneration, publish, replaceWitnessFile, witnessVolumes, type Role } from "./store-witness-publication.js";
 import { digest, Pin, StoreWitnessSchema, type Head, type StoreWitness, type UpgradeSource } from "./store-witness-schema.js";
 export { LostStoreSchema } from "./store-witness-schema.js";
 type Store = Readonly<{ control: string; stateRoot: string; binding: ProfileDatabaseBinding; assertRestoreHeld?(): void }>;
@@ -53,10 +54,6 @@ function files(store: Store, capturedKey?: Buffer) {
     lock: name + ".lock", key: capturedKey ?? readStoreKey(store, machine) };
 }
 type Files = ReturnType<typeof files>;
-type Role = "pin" | "witness";
-function mac(paths: Files, role: Role, value: unknown) {
-  return createHmac("sha256", paths.key).update(`relay:stopped-store:${role}:v1\0`).update(canonicalJsonStringify(value)).digest();
-}
 function read<T>(paths: Files, role: Role, schema: z.ZodType<T>): T | undefined {
   try {
     const file = readPrivateFile(paths[role], { label: "lock", maxBytes: 4096 });
@@ -68,13 +65,6 @@ function read<T>(paths: Files, role: Role, schema: z.ZodType<T>): T | undefined 
     if (hasUnprovedSourceClosure(error)) throw error;
     throw new StoreWitnessRefused("invalid", error);
   }
-}
-function publish(paths: Files, role: Role, value: Head | StoreWitness, sync?: "full" | "barrier") {
-  const path = paths[role], stage = join(dirname(path), `.stopped-store.${randomUUID()}.tmp`);
-  const bytes = Buffer.from(canonicalJsonStringify({ value, mac: mac(paths, role, value).toString("hex") }));
-  writePrivateStage(stage, bytes, sync && "barrier");
-  replacePrivateFile(stage, path);
-  fsyncPath(dirname(path), sync);
 }
 function same(left: unknown, right: unknown) { return canonicalJsonStringify(left) === canonicalJsonStringify(right); }
 function assertOwner(store: Store, image: StoreWitness) {
@@ -92,8 +82,8 @@ function initialEnrollmentStanding(store: Store, paths: Files, pin: Head | undef
     return "conflicting";
   }
 }
-function current(store: Store, paths: Files, allowInitial = false): StoreWitness {
-  const pin = read(paths, "pin", Pin), image = read(paths, "witness", StoreWitnessSchema);
+function current(store: Store, paths: Files, allowInitial = false, pin = read(paths, "pin", Pin)): StoreWitness {
+  const image = read(paths, "witness", StoreWitnessSchema);
   if (!pin || !image || pin.pending || !same(pin.current, image)) {
     const reason = !pin || !image ? "missing" : "stale", original = new StoreWitnessRefused(reason);
     throw allowInitial && initialEnrollmentStanding(store, paths, pin, image) === "interrupted"
@@ -156,10 +146,7 @@ function assertEnrollment(paths: Files, image: StoreWitness, mode: "require" | "
     const marker = readPrivateFile(paths.enrolled, { label: "lock", maxBytes: 64 });
     if (marker?.bytes.equals(identity)) return;
     if (mode === "upgrade" && marker?.bytes.equals(Buffer.from(image.profileId))) {
-      const stage = join(dirname(paths.enrolled), `.stopped-store.${randomUUID()}.tmp`);
-      writePrivateStage(stage, identity);
-      replacePrivateFile(stage, paths.enrolled);
-      return fsyncPath(dirname(paths.enrolled));
+      return replaceWitnessFile(paths.enrolled, identity);
     }
     if (marker || mode === "require" || mode === "upgrade") throw new StoreWitnessRefused("enrollment");
     if (mode === "allow-missing") return;
@@ -216,9 +203,9 @@ export function inspectStoppedStore(store: Store, mode: "enroll" | "stop" | "res
   publish(paths, "pin", { current: previous, pending: observed });
   settle(paths, observed, previous);
 }
-function upgradePrior(store: Store, paths: Files, source: UpgradeSource, pin = read(paths, "pin", Pin)) {
+function upgradePrior(store: Store, paths: Files, source: UpgradeSource, pin: Head | undefined) {
   if (!pin) assertUnenrolled(paths);
-  if (!pin?.pending) return pin ? current(store, paths) : null;
+  if (!pin?.pending) return pin ? current(store, paths, false, pin) : null;
   assertOwner(store, pin.pending);
   if (!pin.upgrade || !same(pin.upgrade, source)) throw new StoreWitnessRefused("upgrade-source");
   if (pin.current) {
@@ -244,49 +231,61 @@ export function inspectStartupStore(machine: RuntimeAdmission, profileId: string
   inspectStoppedStore(store, "enroll");
 }
 type Writer = Readonly<{ admission: RuntimeAdmission; database: Source; path: string }>;
-type Commit = Writer & Readonly<{ upgrade?: ReturnType<typeof prepareStoreUpgrade>; capture?: ReturnType<typeof prepareFenceCommit> | undefined; high?: number | undefined }>;
-function enrolledWriter({ admission, path }: Writer) {
+type Commit = Writer & { upgrade?: UpgradeSource; expectedPin?: string | undefined; capture?: ReturnType<typeof prepareFenceCommit> | undefined; high?: number | undefined };
+function enrolledWriter({ admission, path }: Omit<Writer, "database">) {
   return path === join(admission.stateRoot, "state.db") && !admission.checks.isProfileInitialization() && admission.readInstallationContext() !== undefined;
 }
-export function prepareStoreUpgrade(input: Writer, source: UpgradeSource) {
-  if (!enrolledWriter(input)) return undefined;
-  const store = storeOwner(input.admission, input.admission.profileBinding.profileId), prior = upgradePrior(store, files(store), source);
+function protectedPrior(store: Store, paths: Files, { upgrade: source, database, expectedPin }: Commit) {
+  const pin = read(paths, "pin", Pin), prior = source ? upgradePrior(store, paths, source, pin) : current(store, paths, false, pin);
   if (prior?.version === 1) throw new StoreWitnessRefused("schema");
-  if (prior && !matches(prior, imageOf(store, input.database, prior.epoch))) throw new StoreWitnessRefused("generation");
-  return { source, prior };
+  if (!source) return { prior, pin: undefined, recheck: undefined };
+  const publication = canonicalJsonStringify(pin ?? null);
+  if (expectedPin !== undefined && expectedPin !== publication) throw new StoreWitnessRefused("replay");
+  if (prior && !matches(prior, imageOf(store, database, prior.epoch))) throw new StoreWitnessRefused("generation");
+  return { prior, pin: publication, recheck(expected = pin) {
+    const latest = read(paths, "pin", Pin);
+    if (!same(expected ?? null, latest ?? null) || !same(prior, upgradePrior(store, paths, source, latest))) throw new StoreWitnessRefused("replay");
+  } };
+}
+export function prepareStoreUpgrade(input: Omit<Writer, "database">, source: UpgradeSource) {
+  if (!enrolledWriter(input)) return undefined;
+  const store = storeOwner(input.admission, input.admission.profileBinding.profileId);
+  return withReadonlyAuthoritySnapshot(input.path, database => protectedPrior(store, files(store), { ...input, database, upgrade: source }).pin);
 }
 export function beginStoreWitness(input: Writer, cursor: number, dataVersion: number) {
   return enrolledWriter(input) ? prepareFenceCommit(input.database, cursor, dataVersion) : undefined;
 }
-function witnessVolumes(input: Commit, paths: Files) {
-  if (process.platform !== "darwin") return { wal: undefined, machineSync: undefined };
-  const { database, path } = input, { volume } = darwinWitness;
-  if (readTextPragma(database, "journal_mode") !== "wal" || readIntPragma(database, "synchronous") !== 2) throw new StoreWitnessRefused("wal-sync");
-  const control = volume(dirname(paths.pin)), machine = volume(dirname(paths.witness)), db = volume(path), wal = path + "-wal";
-  if (volume(wal) !== db) throw new StoreWitnessRefused("wal-volume");
-  const machineSync: "full" | "barrier" = machine === control ? "barrier" : "full";
-  return { wal: db !== control || machine !== control ? wal : undefined, machineSync };
-}
 export function commitWithStoreWitness(input: Commit, commit: () => void) {
-  const { admission, database, capture } = input, upgrade = input.upgrade?.source, transition = upgrade ? { upgrade } : {};
-  if (!enrolledWriter(input)) return commit();
+  return commitStore(input, () => undefined, commit);
+}
+export function commitStore<T>(input: Commit, migrate: () => T, commit: (result: T) => void): T {
+  const { admission, database, capture, upgrade } = input;
+  if (!enrolledWriter(input)) {
+    const result = migrate();
+    commit(result);
+    return result;
+  }
   const store = storeOwner(admission, admission.profileBinding.profileId), paths = files(store);
-  withPrivateFileLock(store.control, paths.lock, held => {
-    const prior = upgrade ? upgradePrior(store, paths, upgrade) : current(store, paths);
-    if (prior?.version === 1) throw new StoreWitnessRefused("schema");
-    if (input.upgrade && !same(input.upgrade.prior, prior)) throw new StoreWitnessRefused("replay");
-    if (capture && (prior?.fences !== capture.digest || (capture.publication && capture.publication !== prior.publication))) throw new StoreWitnessRefused("replay");
+  return withPrivateFileLock(store.control, paths.lock, held => {
+    const { prior, recheck } = protectedPrior(store, paths, input);
+    if (capture && !matchesCapture(prior, capture)) throw new StoreWitnessRefused("replay");
+    if (upgrade) held.assertHeld();
+    const result = migrate();
+    recheck?.();
     const fences = capture?.finish(input.high), next = imageOf(store, database, prior?.epoch ?? randomUUID(), { fences: fences?.digest });
-    const before = upgrade ?? { generation: next.generation - 1, schemaVersion: next.schemaVersion };
-    if (prior && (prior.generation !== before.generation || prior.schemaVersion !== before.schemaVersion)) throw new StoreWitnessRefused("generation");
+    if (!matchesGeneration(prior, next, upgrade)) throw new StoreWitnessRefused("generation");
     const volumes = witnessVolumes(input, paths);
+    if (typeof volumes === "string") throw new StoreWitnessRefused(volumes);
     held.assertHeld();
-    publish(paths, "pin", { current: prior, pending: next, ...transition }, "full");
-    commit();
+    const pending = { current: prior, pending: next, ...(upgrade && { upgrade }) };
+    publish(paths, "pin", pending, "full");
+    commit(result);
     if (volumes.wal) fsyncPath(volumes.wal, "full");
     held.assertHeld();
+    recheck?.(pending);
     settle(paths, next, prior, volumes.machineSync);
     fences?.settled(next.publication);
+    return result;
   }, "witness");
 }
 export function assertReplayWitness(store: Store, expected: StoreWitness, operationId: string, settling: boolean) {
