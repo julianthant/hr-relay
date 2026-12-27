@@ -138,14 +138,14 @@ export function markFileRegistered(library: SpreadsheetLibrary, id: string, vers
   showDraft(library, key, draft);
 }
 
-export function closeFile(library: SpreadsheetLibrary, id: string): boolean {
+export function closeFile(library: SpreadsheetLibrary, id: string, mode: 'close' | 'refresh' = 'close'): boolean {
   const key = draftKey(library, id), draft = library.drafts.get(key);
   if (draft && isDraftRefusal(moveDraft(library, key, { type: 'closed' }))) return false;
   if (library.ordinaryOpen?.id === id) {
     library.ordinaryOpen = undefined;
     if (!library.panelOpen) publishLibrary(library, cleared);
   }
-  if (library.panelOpen?.id === id) releasePanel(library, library.panelOpen.owner);
+  if (mode === 'close' && library.panelOpen?.id === id) releasePanel(library, library.panelOpen.owner);
   if (!draft) return true;
   const { opened } = draft, { files } = library.snapshot;
   if (opened) {

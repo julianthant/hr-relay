@@ -53,7 +53,7 @@ function changeShows({ change }: WorkbookLibraryAction, { result }: WorkbookLibr
 async function reopenSettledDraft(library: SpreadsheetLibrary, libraryId: string, removed: boolean | undefined): Promise<void> {
   const draft = library.drafts.get(draftKey(library, libraryId));
   if (draft === undefined || draftTransition(draft, { type: 'library-settled' }) !== undefined) return;
-  closeFile(library, libraryId);
+  if (!closeFile(library, libraryId, removed ? 'close' : 'refresh')) return;
   if (!removed) await openFile(library, libraryId);
 }
 
