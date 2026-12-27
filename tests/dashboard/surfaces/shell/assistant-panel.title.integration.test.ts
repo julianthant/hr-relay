@@ -19,24 +19,40 @@ import { assistantAccountPort } from '../../../support/fixtures/dashboard/assist
 import { FIXTURE_CHATGPT_OCR_AVAILABLE } from '../../../support/fixtures/dashboard/fixture-chatgpt-account.js';
 import { createRunJourneyWorld } from '../../../support/helpers/dashboard/run-journey-world.js';
 import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings-storage-doctor-fixtures.js';
-
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 const world = createRunJourneyWorld();
 afterEach(world.cleanup, 60_000);
 const prompt = 'include them anyway' + '!'.repeat(45);
 const answer = 'Ask for the rows again before including duplicates.';
 const title = prompt.slice(0, 55);
-
-async function openShell(mode: string) {
+async function openShell(mode: string, holdSelection = false) {
+  const saved = Promise.withResolvers<void>(), response = Promise.withResolvers<void>();
+  const reading = Promise.withResolvers<void>(), readback = Promise.withResolvers<void>();
   const relay = await world.open(), { client } = relay;
   await client.readProfileSession();
   const { assistantHistoryWrite: write, assistantConversation: read, assistantChangeTurn: change } = client;
   assert.ok(write && read && change && client.assistantHistory);
   const requests: AssistantM1Request[] = [], renames: AssistantHistoryOperation[] = [];
   const release = Promise.withResolvers<void>(), received = Promise.withResolvers<void>();
+  let selecting = false;
   const queries: DashboardClient = {
     ...client,
+    async assistantHistory(signal) {
+      if (selecting) {
+        reading.resolve();
+        await readback.promise;
+        if (mode === 'read failure') throw Error('Selection read failed');
+      }
+      return client.assistantHistory!(signal);
+    },
     async assistantHistoryWrite(operation, signal) {
+      if (operation.operation === 'select' && holdSelection) {
+        const result = await write(operation, signal);
+        saved.resolve();
+        await response.promise;
+        selecting = true;
+        return result;
+      }
       if (operation.operation === 'rename') {
         renames.push(operation);
         if (mode === 'stale' && renames.length === 1) {
@@ -71,8 +87,7 @@ async function openShell(mode: string) {
   if (mode !== 'queue') delete queries.assistantChangeTurn;
   const connected = FIXTURE_CHATGPT_OCR_AVAILABLE.account;
   assert.ok(connected.state === 'connected');
-  const account = assistantAccountPort(connected);
-  const snapshot = vi.spyOn(account, 'getSnapshot');
+  const account = assistantAccountPort(connected), snapshot = vi.spyOn(account, 'getSnapshot');
   const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
   vi.stubGlobal('ResizeObserver', MeasurementFreeResizeObserver);
   const panel = () => host.querySelector<HTMLElement>('#hub-panel-assistant');
@@ -99,6 +114,8 @@ async function openShell(mode: string) {
     await press(/^Send message$/u);
   }
   async function close() {
+    response.resolve();
+    readback.resolve();
     release.resolve();
     await act(async () => root.unmount());
     assistantOpen.set(false);
@@ -112,9 +129,8 @@ async function openShell(mode: string) {
     return mount('initial');
   };
   return { relay, mount, close, send, edit, press, header, waitTitle, waitAnswer, settle, read, write, refresh,
-    panel, host, requests, renames, received: received.promise, list: client.assistantHistory };
+    saved, response, reading, readback, panel, host, requests, renames, received: received.promise, list: client.assistantHistory };
 }
-
 it.each(['direct', 'lost', 'queue', 'stale', 'refresh', 'replacement'])('names only the first answered request after setup with %s', async mode => {
   const screen = await openShell(mode);
   const { relay, requests, renames, panel } = screen;
@@ -159,7 +175,6 @@ it.each(['direct', 'lost', 'queue', 'stale', 'refresh', 'replacement'])('names o
     assert.deepEqual([relay.stored.writeIntents(), relay.stored.writeAttempts()], [0, []]);
   } finally { await screen.close(); }
 });
-
 it.each(['header', 'history'])('preserves an identical manual title from the %s before a delayed answer and after reopening and sending again', async source => {
   const screen = await openShell('manual');
   const { relay, requests, renames } = screen;
@@ -194,7 +209,44 @@ it.each(['header', 'history'])('preserves an identical manual title from the %s 
     assert.equal(requests.length, 2);
   } finally { await screen.close(); }
 });
-
+it.each(['eligible', 'manual', 'read failure'])('waits for current History row selection and readback when %s', async mode => {
+  const screen = await openShell(mode, true);
+  const { host, relay, renames, saved, response, reading, readback } = screen;
+  try {
+    await screen.mount('initial');
+    await screen.send(prompt);
+    await screen.received;
+    await screen.press(/^History$/u);
+    await screen.settle();
+    await screen.waitAnswer();
+    const [{ conversationId }] = screen.requests;
+    const row = host.querySelector<HTMLButtonElement>('.hub-chat-open[aria-current="true"]');
+    assert.ok(row);
+    await act(async () => row.click());
+    await saved.promise;
+    assert.deepEqual(renames, []);
+    assert.ok(row.isConnected);
+    assert.equal((await screen.read(conversationId)).revision, 4);
+    if (mode === 'manual') assert.deepEqual(await screen.write({ operation: 'rename', conversationId, expectedRevision: 4, title: 'New chat' }),
+      { state: 'saved', conversationId, revision: 5 });
+    response.resolve();
+    await reading.promise;
+    assert.deepEqual(renames, []);
+    assert.ok(row.isConnected);
+    readback.resolve();
+    if (mode === 'read failure') {
+      await relay.waitFor(() => host.querySelector('.hub-history')?.textContent?.includes('Selection read failed') || undefined, 'selection failure');
+      assert.ok(row.isConnected);
+    } else {
+      await relay.waitFor(() => !row.isConnected || undefined, 'selected chat');
+      await screen.waitTitle(mode === 'eligible' ? title : 'New chat');
+    }
+    assert.deepEqual(renames, mode === 'eligible' ? [{ operation: 'rename', conversationId, expectedRevision: 4, title }] : []);
+    const stored = await screen.read(conversationId);
+    assert.equal(stored.revision, mode === 'read failure' ? 4 : 5);
+    assert.equal(stored.title, mode === 'eligible' ? title : 'New chat');
+  } finally { await screen.close(); }
+});
 it('keeps a delayed answer with its original chat through a switch and reselect', async () => {
   const screen = await openShell('switch');
   const { relay, requests, renames } = screen;
@@ -221,7 +273,6 @@ it('keeps a delayed answer with its original chat through a switch and reselect'
     assert.equal(requests.length, 1);
   } finally { await screen.close(); }
 });
-
 it('leaves a failed reply unnamed even after another turn answers', async () => {
   const screen = await openShell('failed');
   try {
@@ -240,7 +291,6 @@ it('leaves a failed reply unnamed even after another turn answers', async () => 
     assert.equal(screen.requests.length, 2);
   } finally { await screen.close(); }
 });
-
 it('discards a hidden candidate when another window saves the same title before readback', async () => {
   const screen = await openShell('lost');
   try {
@@ -261,7 +311,6 @@ it('discards a hidden candidate when another window saves the same title before 
     assert.equal(screen.requests.length, 1);
   } finally { await screen.close(); }
 });
-
 it('publishes creation authority to the first listener after a held pre-create poll', async () => {
   const server = assistantHistoryServer();
   const held = Promise.withResolvers<void>(), captured = Promise.withResolvers<void>(), created = Promise.withResolvers<void>();
@@ -304,7 +353,6 @@ it('publishes creation authority to the first listener after a held pre-create p
     server.close();
   }
 });
-
 function queuedChat(mode: string) {
   const server = assistantHistoryServer();
   const { repository, now } = server;
@@ -417,8 +465,7 @@ it.each(['reverse', 'edit', 'unreceived', 'rejected', 'ambiguous', 'refused'])('
 });
 
 it.each(['New chat', 'Manual title'])('rejects a captured answer after the list reports a manual save of %s', async manual => {
-  const queue = queuedChat('held');
-  const { server, client } = queue;
+  const queue = queuedChat('held'), { server, client } = queue;
   const session = {}, { signal } = new AbortController();
   try {
     const history = await createAssistantHistory(client, sessionStorage, server.profileId, signal);
@@ -469,8 +516,7 @@ it.each(['New chat', 'Manual title'])('rejects a captured answer after the list 
 });
 
 async function revealAfterRefresh(switching: boolean, manual: string | undefined) {
-  const queue = queuedChat('held');
-  const { server, client } = queue;
+  const queue = queuedChat('held'), { server, client } = queue;
   const session = {}, { signal } = new AbortController();
   try {
     const history = await createAssistantHistory(client, sessionStorage, server.profileId, signal);
