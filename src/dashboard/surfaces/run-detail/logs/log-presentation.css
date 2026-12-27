@@ -98,9 +98,7 @@
   .log-search-row [data-slot="search-field-group"] { gap: 0; padding-inline: 6px 2px; }
   .log-search-row [data-slot="search-field-search-icon"] { display: none; }
 }
-.log-status [data-slot="badge"] { background: transparent; border: 0; padding-inline: 0; }
-.log-status [data-slot="badge"] > svg { display: none; }
-.log-status [data-slot="badge"]::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.log-status .ds-table-dot > [role="img"] { width: 6px; height: 6px; }
 nav:has(> .log-strip):has(+ [data-log-notices]) { padding-bottom: 0; }
 nav:has(> .log-strip) + [data-log-notices] + div > [aria-label="Run logs"] { padding-top: 3px; }
 .log-strip {
