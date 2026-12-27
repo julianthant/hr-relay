@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement, useState } from "react";
+import { act, createElement, useContext, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { it, vi } from "vitest";
 import { AssistantLauncher } from "../../../../src/dashboard/surfaces/shell/assistant-launcher.js";
@@ -87,9 +87,14 @@ it("combines inbox and served attention only for the current history session, ev
   const first = { ...transport, assistantHistory: async () => ({ ...await read(), needsYou: 1 }) };
   const second = { ...transport, assistantHistory: replacement };
   const host = document.createElement("div"), root = createRoot(host);
+  function AttentionKeys() {
+    const store = useContext(AssistantAttentionContext)?.[0];
+    return createElement("output", null, store && Reflect.ownKeys(store).map(String).sort().join(","));
+  }
   function Workspace({ client, priority }: { client: typeof transport; priority: number }) {
     const attention = useState<AssistantAttention>();
     return createElement(AssistantAttentionContext.Provider, { value: attention },
+      createElement(AttentionKeys),
       createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, { settingsOpen: false }), priority) }));
   }
   const render = (client: typeof transport, priority: number) => act(async () => root.render(createElement(Workspace, { client, priority })));
@@ -100,10 +105,12 @@ it("combines inbox and served attention only for the current history session, ev
     assert.equal(label(), "Assistant");
     await render(first, 2);
     await vi.waitFor(() => assert.equal(label(), "Assistant, 3 needs you"));
+    assert.equal(host.querySelector("output")?.textContent, "needsYou,subscribe");
     await render(first, 0);
     assert.equal(label(), "Assistant, 1 needs you");
     await render(second, 2);
     await vi.waitFor(() => assert.equal(replacement.mock.calls.length, 2));
+    assert.equal(host.querySelector("output")?.textContent, "");
     assert.equal(label(), "Assistant, 2 needs you");
     await act(async () => { pending.reject(new Error("History unavailable")); });
     assert.equal(label(), "Assistant, 2 needs you");

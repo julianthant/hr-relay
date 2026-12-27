@@ -244,7 +244,10 @@ it('keeps the newer attention count when an older list answer arrives last', asy
   const own = history.chats.selectedId?.();
   assert.ok(own);
   const list = await server.client.assistantHistory();
-  const before = history.needsYou();
+  let observed = history.needsYou();
+  const assistantNeeds = { get: () => observed };
+  const unsubscribe = history.subscribe(() => { observed = history.needsYou(); });
+  const before = assistantNeeds.get();
   const held = Promise.withResolvers<typeof list>();
   assistantHistory.mockReturnValueOnce(held.promise);
   assistantHistory.mockResolvedValueOnce({ ...list, needsYou: 2 });
@@ -253,6 +256,8 @@ it('keeps the newer attention count when an older list answer arrives last', asy
   held.resolve({ ...list, needsYou: 1 });
   await refreshing;
   await reading;
+  unsubscribe();
+  expect(assistantNeeds.get() - before).toBe(2);
   expect(history.needsYou() - before).toBe(2);
   const other = await openWindow();
   expect(other.needsYou()).toBe(0);
