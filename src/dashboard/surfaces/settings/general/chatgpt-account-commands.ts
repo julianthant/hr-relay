@@ -77,8 +77,8 @@ export async function signInAccount(m: ServedAccount, input: SignInInput): Promi
 }
 
 function connectedDeadlinePassed(m: ServedAccount): boolean {
-  const account = m.snapshot;
-  return account.state === "connected" && account.expiresAt !== undefined && msUntil(m, account.expiresAt) === 0;
+  const resource = m.resource;
+  return resource.state === "loaded" && resource.account.state === "connected" && msUntil(m, resource.account.expiresAt) === 0;
 }
 
 export async function signOutAccount(m: ServedAccount): Promise<ErrorCatalogCode | undefined> {
@@ -102,7 +102,8 @@ export async function signOutAccount(m: ServedAccount): Promise<ErrorCatalogCode
     return UNAVAILABLE;
   } finally {
     if (m.disconnecting === disconnect) m.disconnecting = undefined;
-    if (isCurrent(m, request) && m.resource === original && (disconnect.expiryDue || connectedDeadlinePassed(m))) {
+    const deferred = m.resource === original && disconnect.expiryDue;
+    if (isCurrent(m, request) && (deferred || connectedDeadlinePassed(m))) {
       m.expiry();
       void m.refresh();
     } else finish(m, request);
