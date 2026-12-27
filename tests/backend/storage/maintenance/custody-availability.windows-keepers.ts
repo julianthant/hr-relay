@@ -1,3 +1,4 @@
+import { checkNativeMove, displace } from "./custody-availability.windows-publication.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, copyFileSync, existsSync, linkSync, lstatSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
@@ -146,11 +147,6 @@ export async function checkKeeperSidecar(f: WindowsProfileCopy, clock: Clock, sc
   }));
 }
 
-function displace(path: string, replace: boolean) {
-  renameSync(path, path + ".held");
-  if (replace) copyFileSync(path + ".held", path, constants.COPYFILE_EXCL);
-}
-
 async function checkVictim(scheduler: ReturnType<typeof createSessionBackups>, scenario: string, older: TestBackup, newest: TestBackup) {
   const log = older.path + ".timeline.db";
   const native = handles.loadCustodyNative();
@@ -237,33 +233,13 @@ export async function checkSessionKeeper(f: WindowsProfileCopy, clock: Clock, sc
   assert.equal(existsSync(older.manifestPath), shutdown || scenario.endsWith("bak"));
 }
 
-async function checkNativeMove(f: WindowsProfileCopy, clock: Clock, directory: string, suffix: string) {
-  const native = handles.loadCustodyNative();
-  let member = "", note = "", proof: Buffer = Buffer.alloc(0);
-  const spy = vi.spyOn(handles, "loadCustodyNative").mockReturnValue({ ...native, publishBackupMember(stage, path) {
-    native.publishBackupMember(stage, path);
-    if (!path.endsWith(suffix || ".sqlite")) return;
-    member = path;
-    note = join(directory, readdirSync(directory).find(name => name.endsWith(".attempt")) ?? "");
-    proof = readFileSync(note);
-    displace(path, true);
-  } });
-  try {
-    await assert.rejects(backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock), { name: "AutomaticShutdownBackupError" });
-    assert.ok(member && proof.length);
-    assert.deepEqual(readFileSync(note), proof);
-    assert.deepEqual(readFileSync(member), readFileSync(member + ".held"));
-    assert.equal(readdirSync(directory).some(name => name.endsWith(".manifest.json")), false);
-  } finally { spy.mockRestore(); }
-}
-
 export async function checkPublishedMember(f: WindowsProfileCopy, clock: Clock, scenario: string) {
   f.admission.release();
   f.machine.release();
   const directory = join(f.stateRoot, "backups", "authority");
   const before = scenario.startsWith("before"), replace = scenario.includes("replace");
   const suffix = scenario.includes("timeline") ? ".timeline.db" : scenario.includes("dashboard") ? ".dashboard.db" : "";
-  if (scenario.startsWith("native")) return checkNativeMove(f, clock, directory, suffix);
+  if (scenario.startsWith("native")) return checkNativeMove(f, clock, suffix, !scenario.includes("remove"));
   const journal = scenario.endsWith("journal");
   const disturb = (path: string) => {
     if (journal) writePrivateStage(path + "-journal", Buffer.alloc(0));

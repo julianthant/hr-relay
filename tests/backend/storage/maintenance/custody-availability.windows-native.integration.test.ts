@@ -479,7 +479,8 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       await using f = await openProfile();
       await checkSessionKeeper(f, clock, scenario);
     });
-  it.each(["native state", "native timeline", "native dashboard", "before journal", "after journal", "before remove state", "before replace timeline", "before replace dashboard",
+  it.each(["native state", "native timeline", "native dashboard", "native remove state", "native remove timeline", "native remove dashboard",
+    "before journal", "after journal", "before remove state", "before replace timeline", "before replace dashboard",
     "after remove timeline", "after replace state", "after remove dashboard", "after remove state", "after replace dashboard"])(
     "refuses a changed Windows backup member %s", async scenario => {
       await using f = await openProfile();
