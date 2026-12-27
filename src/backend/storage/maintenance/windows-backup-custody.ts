@@ -16,18 +16,26 @@ export function removeBackupEntry(path: string, expected: { device: string | num
   else removeExactPath(path, expected, false, "shutdown-backup-retirement-changed");
 }
 
+function reportCustodyStage(error: unknown, pending = false) {
+  if (!(error instanceof Error)) return;
+  const stage = custodyFailureStage(error);
+  if (stage && (!pending || stage.startsWith("process-query "))) channel("relay.windows.backup-refusal").publish(stage);
+}
+
 export function backupRefusalMessage(error: unknown) {
   const seen = new Set<unknown>();
   while (error instanceof Error && !seen.has(error)) {
     seen.add(error);
     switch (error.message) {
-      case "windows-backup-pending": return "Backup could not be confirmed. Relay will try again.";
+      case "windows-backup-pending": {
+        reportCustodyStage(error.cause, true);
+        return "Backup could not be confirmed. Relay will try again.";
+      }
       case "windows-backup-published": return "Backup made. Clean-up is not finished.";
       case "windows-root-busy":
       case "windows-root-command": return "Backup not made. A file is busy.";
       case "windows-root-unproved": {
-        const stage = custodyFailureStage(error);
-        if (stage) channel("relay.windows.backup-refusal").publish(stage);
+        reportCustodyStage(error);
         return "Backup not made. Windows could not confirm that the files were closed.";
       }
       case "authority-readonly-source-journal-unsettled": return "Backup not made. A database journal is unfinished.";

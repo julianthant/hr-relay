@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { linkSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -8,6 +9,7 @@ import { z } from "zod";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { isOfflineMaintenanceOperationActive, type OfflineMaintenanceOperation, RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { profileProcessQuery } from "../../../../src/backend/storage/maintenance/process-closure.js";
+import { backupRefusalMessage } from "../../../../src/backend/storage/maintenance/windows-backup-custody.js";
 import { custodyFailureStage, withWindowsRootCustody } from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
 import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import * as windowsPath from "../../../../src/backend/storage/windows-native-path.js";
@@ -151,40 +153,21 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
   it("proves the fixture command census with the real Windows query", async () => {
     await using resources = new AsyncDisposableStack();
     const { run } = await setup(resources);
-    const query = profileProcessQuery.spawnSync;
     const calls = vi.spyOn(profileProcessQuery, "spawnSync");
-    calls.mockImplementation((command, args, options) => {
-      const script = args?.at(-1);
-      assert.ok(args && script && script.includes("exit 23"));
-      const diagnostic = script.replace(/exit (23|3[1-5]|37|38)\b/gu, '[Console]::Write([IO.Path]::GetFileName($p.Name) + " " + $failure); exit $1');
-      return query(command, [...args.slice(0, -1), diagnostic], options);
-    });
     resources.defer(() => calls.mockRestore());
-    const steps = new Map<number, string>([
-      [0, "clear output"], [1, "PowerShell invocation"], [10, "decode input"], [11, "empty root"],
-      [12, "query drive"], [13, "drive count"], [14, "drive type"], [15, "drive provider"],
-      [16, "list processes"], [17, "process name"], [18, "process identity"], [19, "read session"],
-      [20, "owner lookup threw"], [21, "owner result"], [22, "missing SID"], [23, "other same-user command unavailable"],
-      [24, "refresh processes"], [25, "refresh incomplete"], [26, "compare command"], [27, "command match"],
-      [28, "query process missing"], [29, "write result"], [30, "read user SID"],
-      [31, "query command unavailable"], [32, "parent command unavailable"], [33, "same-user command visible on refresh"],
-      [34, "same-user Node command unavailable"], [35, "same-user console host command unavailable"],
-      [36, "native command query"], [37, "process handle close"], [38, "process identity changed"],
-      [41, "process owners"], [42, "missing observer or Relay"], [43, "mapped regions"], [44, "missing process start"], [45, "mapped file"],
-      [46, "missing process owner"], [47, "region type"], [48, "mapped name"], [49, "address walk"],
-      [50, "process query access"], [51, "initial process identity"], [52, "final process identity"], [53, "process release"],
-    ]);
+    let stage: string | undefined;
     try {
       run(() => undefined);
+    } catch (error) {
+      if (error instanceof Error) stage = custodyFailureStage(error);
+      throw error;
     } finally {
+      for (const [, args] of calls.mock.calls) assert.ok(args?.at(-1)?.includes("exit 23"));
       for (const result of calls.mock.results) {
         assert.ok(result.type === "return");
         const { status, signal, error, stderr, stdout } = result.value;
-        const code = error && "code" in error ? error.code : null;
-        const step = error ? "spawn" : signal ? "signal" : stderr ? "stderr" : steps.get(status ?? -1) ?? "unknown exit";
-        const imageAndFailure = status && [23, 31, 32, 33, 34, 35, 37, 38, 50].includes(status) ? stdout.toString() : undefined;
         assert.ok(!error && signal === null && stderr === "" && status === 0 && /^clear(?:\|[1-9]\d*:[1-9]\d*:[0-48])*$/u.test(stdout.toString()),
-          JSON.stringify({ status, signal, code, step, imageAndFailure }));
+          stage ?? "unproved");
       }
     }
     assert.ok(calls.mock.calls.length >= 4);
@@ -309,7 +292,7 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     const probe = (phase: "held" | "released") => {
       try { run(step); }
       catch (error) {
-        if (target !== "-shm" || !(error instanceof Error) || error.message !== "windows-root-unproved") throw error;
+        if (!(error instanceof Error) || error.message !== "windows-root-unproved") throw error;
         assert.fail(`windows-root-unproved ${phase} ${custodyFailureStage(error) ?? "unknown"}`);
       }
     };
@@ -341,7 +324,6 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
         const refused = handle === -1n || handle === 0xffffffffffffffffn;
         const code: unknown = refused ? lastError() : 0;
         if (!refused) assert.equal(close(handle), 1);
-        process.stdout.write(`read-only view probe ${access} status ${String(code)}\n`);
         assert.ok(code === 0 || code === 32 || code === 1224);
       }
       assert.throws(() => run(step), { message: "windows-root-busy" });
@@ -543,7 +525,20 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
     const calls = vi.spyOn(profileProcessQuery, "spawnSync");
     resources.defer(() => calls.mockRestore());
     calls.mockReturnValueOnce({ pid: 1, output: [], status, signal: null, stdout: status === 0 ? file : "", stderr: "" });
-    assert.throws(() => run(() => assert.fail()), { message: "windows-root-unproved" });
+    const events: unknown[] = [];
+    const diagnostics = channel("relay.windows.backup-refusal");
+    const record = (stage: unknown) => { events.push(stage); };
+    diagnostics.subscribe(record);
+    resources.defer(() => { diagnostics.unsubscribe(record); });
+    assert.throws(() => run(() => assert.fail()), error => {
+      assert.ok(error instanceof Error && error.message === "windows-root-unproved");
+      const expected = status === 0 ? "process-query malformed" : "process-query " + status;
+      assert.equal(custodyFailureStage(error), expected);
+      const pending = new Error("windows-backup-pending", { cause: error });
+      assert.equal(backupRefusalMessage(pending), "Backup could not be confirmed. Relay will try again.");
+      assert.deepEqual(events, [expected]);
+      return true;
+    });
     lifetime.assertRuntimeAvailable();
   });
 
@@ -560,8 +555,12 @@ foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance
         renameSync(file, root + ".old");
         writeFileSync(file, "replacement");
       }
-    }), /windows-root-(changed|unproved)/u);
-    assert.equal(entered, true);
+    }), error => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /windows-root-(changed|unproved)/u);
+      assert.equal(entered, true, custodyFailureStage(error));
+      return true;
+    });
     lifetime.assertRuntimeAvailable();
   });
 

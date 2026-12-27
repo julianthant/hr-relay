@@ -3,10 +3,34 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it, vi } from "vitest";
-import { profileProcessQuery, proveProfileRootsUnused } from "../../../../src/backend/storage/maintenance/process-closure.js";
+import { profileProcessQuery, proveProfileRootsUnused, windowsCommandState } from "../../../../src/backend/storage/maintenance/process-closure.js";
 
 afterEach(() => vi.restoreAllMocks());
 const result = (stdout: string, status = 0, stderr = "") => ({ pid: 0, output: [], stdout, stderr, status, signal: null });
+
+it("reports only fixed Windows query failures without changing command or mapping decisions", () => {
+  const query = vi.spyOn(profileProcessQuery, "spawnSync");
+  const signal = "SIGTERM" as const;
+  const failure = { ...result("private output", 50, "private warning"), signal };
+  for (const [answer, expected] of [
+    [{ ...failure, error: Object.assign(new Error("private"), { code: "ETIMEDOUT" }) }, "timeout"],
+    [{ ...failure, error: Object.assign(new Error("ETIMEDOUT"), { code: "private" }) }, "spawn"],
+    [failure, "signal"], [result("", 50, "private"), "stderr"], [result("private"), "malformed"],
+    [result("private", 27), "malformed"], [result("private", 45), "malformed"],
+    [result("", 39), "malformed"], [result("", 40), "malformed"], [result("", 54), "malformed"],
+    [{ ...result("clear"), status: null }, "malformed"], [result("", 1), "1"], [result("", 38), "38"],
+    [result("", 41), "41"], [result("", 53), "53"],
+  ] as const) {
+    query.mockReturnValueOnce(answer);
+    const outcomes: string[] = [];
+    assert.equal(windowsCommandState("private", "private", outcome => outcomes.push(outcome)), "unproved");
+    assert.deepEqual(outcomes, [expected]);
+  }
+  for (const [answer, expected] of [[result("", 27), "command"], [result("", 45), "mapped"], [result("clear"), { protected: "clear" }]] as const) {
+    query.mockReturnValueOnce(answer);
+    assert.deepEqual(windowsCommandState("private", "private", () => assert.fail()), expected);
+  }
+});
 
 it("refuses process closure off macOS without querying the OS", () => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform");

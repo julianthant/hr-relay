@@ -17,6 +17,7 @@ import { createWorkerLogReceiver } from "../../../src/backend/runtime/workers/wo
 import { WorkerChildMessageSchema, WorkerLogMessageSchema } from "../../../src/backend/runtime/workers/worker-messages.js";
 import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { readPendingShutdownBackup } from "../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
+import { queryOutcomes } from "../../../src/backend/storage/maintenance/process-closure.js";
 import { LinkedCustodyFileError } from "../../../src/backend/storage/maintenance/windows-root-custody.js";
 import { backupRefusalMessage } from "../../../src/backend/storage/maintenance/windows-backup-custody.js";
 import { startLogWriter } from "../../../src/backend/storage/events/log-writer.js";
@@ -54,12 +55,20 @@ it("attributes only fixed custody stages to the matching packaged refusal", () =
     const message = "[dashboard] " + backupRefusalMessage(new Error("outer", { cause: error }));
     expect(events).toEqual(["inventory"]);
     expect(message).toBe("[dashboard] Backup not made. Windows could not confirm that the files were closed.");
-    for (const stage of ["inventory", "process-query", "protected-set-drift", "restart-manager"]) {
+    for (const stage of ["inventory", "process-query", "process-query 50", "process-query timeout", "protected-set-drift", "restart-manager"]) {
       expect(backupWarning("custody:" + stage + "\r\n" + message)).toEqual({ reason: "windows-root-unproved " + stage, message });
     }
-    for (const line of ["custody:inventory private text", "custody:private text", "custody:inventory\nother"]) {
+    for (const line of ["custody:process-query 39", "custody:process-query 50 private", "custody:process-query private",
+      "custody:inventory private text", "custody:private text", "custody:inventory\nother"]) {
       expect(backupWarning(line + "\n" + message)).toEqual({ reason: "windows-root-unproved", message });
     }
+    const pending = "[dashboard] " + backupRefusalMessage(new Error("windows-backup-pending", { cause: error }));
+    expect(pending).toBe("[dashboard] Backup could not be confirmed. Relay will try again.");
+    expect(backupWarning("custody:process-query 53\n" + pending)).toEqual({ reason: "windows-backup-pending process-query 53", message: pending });
+    expect(backupWarning("custody:process-query 539\n" + pending)).toEqual({ reason: "windows-backup-pending", message: pending });
+    const busy = "[dashboard] " + backupRefusalMessage(new Error("windows-root-busy", { cause: error }));
+    expect(backupWarning("custody:process-query 53\n" + busy)).toEqual({ reason: "busy-or-command", message: busy });
+    expect(events).toEqual(["inventory"]);
   } finally {
     diagnostics.unsubscribe(record);
   }
@@ -96,6 +105,8 @@ it("reports the packaged worker step and code without its private diagnostics", 
   expect(ipcFailure("worker-step:private:12:34\n/private/folder", "after-ready")).toBe("after-ready IPC_EXIT");
 });
 
+const custodyStages = ["inventory", "process-query", "protected-set-drift", "restart-manager", ...queryOutcomes.map(value => "process-query " + value)];
+
 function backupWarning(stderr: string) {
   const lines = stderr.split(/\r?\n/u);
   for (const code of ["windows-root-unproved", "windows-root-busy", "windows-root-changed", "authority-readonly-source-journal-unsettled",
@@ -103,8 +114,10 @@ function backupWarning(stderr: string) {
     const message = "[dashboard] " + backupRefusalMessage(new Error(code));
     const index = lines.indexOf(message);
     if (index < 0) continue;
-    const stage = /^custody:(inventory|process-query|protected-set-drift|restart-manager)$/u.exec(lines[index - 1] ?? "");
-    if (code === "windows-root-unproved" && stage) return { reason: code + " " + stage[1], message };
+    const stage = custodyStages.find(value => lines[index - 1] === "custody:" + value);
+    if (stage && (code === "windows-root-unproved" || (code === "windows-backup-pending" && stage.startsWith("process-query ")))) {
+      return { reason: code + " " + stage, message };
+    }
     const reason = code === "windows-root-busy" ? "busy-or-command"
       : code === "windows-root-changed" ? "source-or-root-changed" : code;
     return { reason, message };
@@ -184,7 +197,7 @@ async function runSession(runtime: string, folder: string, options: WindowsRun) 
   const hook = `import { registerHooks } from "node:module";
     import { subscribe } from "node:diagnostics_channel";
     subscribe("relay.windows.backup-refusal", stage => {
-      if (["inventory", "process-query", "protected-set-drift", "restart-manager"].includes(stage)) process.stderr.write("custody:" + stage + "\\n");
+      if (${JSON.stringify(custodyStages)}.includes(stage)) process.stderr.write("custody:" + stage + "\\n");
     });
     registerHooks({resolve(name, context, next) {
       if (name === "@napi-rs/keyring") return { url: ${JSON.stringify(fake)}, shortCircuit: true };

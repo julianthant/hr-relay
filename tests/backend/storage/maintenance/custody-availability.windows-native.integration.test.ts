@@ -7,6 +7,7 @@ import { join, relative } from "node:path";
 import { beforeAll, describe, it, vi } from "vitest";
 import { initializeDashboard } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import * as windowsPaths from "../../../../src/backend/storage/windows-private-path.js";
+import { custodyFailureStage } from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
 import { backupRefusalMessage } from "../../../../src/backend/storage/maintenance/windows-backup-custody.js";
 import { readPendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
@@ -286,7 +287,18 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     await using f = await openProfile();
     f.admission.release();
     f.machine.release();
-    assert.deepEqual(await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, at), new Set([profiles.profileId]));
+    const settled = await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, at).catch((error: unknown) => {
+      const seen = new Set<Error>();
+      let cause = error;
+      while (cause instanceof Error && !seen.has(cause)) {
+        seen.add(cause);
+        const stage = custodyFailureStage(cause);
+        if (stage) assert.fail(`Windows backup setup failed. ${backupRefusalMessage(error)} ${stage}`);
+        cause = cause.cause;
+      }
+      assert.fail(`Windows backup setup failed. ${backupRefusalMessage(error)}`);
+    });
+    assert.deepEqual(settled, new Set([profiles.profileId]));
     const directory = join(f.stateRoot, "backups", "authority");
     const names = readdirSync(directory);
     const file = names.find(name => name.endsWith(".shutdown.sqlite"));

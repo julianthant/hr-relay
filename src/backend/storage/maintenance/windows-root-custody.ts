@@ -4,12 +4,12 @@ import type { OfflineMaintenanceOperation } from "../admission/lifetime-lock.js"
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
 import { loadCustodyNative } from "../windows-backup-handles.js";
-import { windowsCommandState } from "./process-closure.js";
+import { type QueryOutcome, windowsCommandState } from "./process-closure.js";
 
 type Native = ReturnType<typeof loadCustodyNative>;
 type Reason = "busy" | "changed" | "command" | "unproved";
 
-type Stage = "inventory" | "process-query" | "protected-set-drift" | "restart-manager";
+type Stage = "inventory" | "process-query" | `process-query ${QueryOutcome}` | "protected-set-drift" | "restart-manager";
 const stages = new WeakMap<Error, Stage>();
 
 export function custodyFailureStage(error: Error) {
@@ -29,13 +29,13 @@ export class LinkedCustodyFileError extends CustodyError {
   }
 }
 
-function atStage<T>(stage: Stage, observe: () => T): T {
+function atStage<T>(stage: Stage | (() => Stage), observe: () => T): T {
   try {
     return observe();
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) throw error;
     const refusal = error instanceof CustodyError ? error : new CustodyError("unproved");
-    stages.set(refusal, stage);
+    stages.set(refusal, typeof stage === "function" ? stage() : stage);
     throw refusal;
   }
 }
@@ -163,8 +163,10 @@ function census(root: string) {
   let baseline: Map<string, string> | undefined;
   let protectedProcesses: string | undefined;
   const clearProcesses = (volume: string) => {
-    const state = atStage("process-query", () => {
-      const result = windowsCommandState(root, volume);
+    let stage: Stage = "process-query spawn";
+    const state = atStage(() => stage, () => {
+      const result = windowsCommandState(root, volume, outcome => { stage = `process-query ${outcome}`; });
+      if (result === "command") stage = "process-query";
       if (result === "command" || result === "unproved") throw new CustodyError(result);
       return result;
     });
