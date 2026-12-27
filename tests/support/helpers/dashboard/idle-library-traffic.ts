@@ -19,6 +19,7 @@ async function changedList(response: Response, mapping: { list: string; target: 
   const records = WorkbookListWireSchema.parse(await response.json());
   const changed = records.flatMap(record => {
     if (record.libraryId !== mapping.target) return [record];
+    if (mapping.list === 'newer') return [{ ...record, version: record.version + 1 }];
     if (mapping.list === 'savedAt') return [{ ...record, savedAt: '2099-01-01T00:00:00Z' }];
     return mapping.list === 'missing' ? [] : [{ ...record, createdAt: '2000-01-01T00:00:00Z' }];
   });
@@ -89,7 +90,7 @@ function replies(origin: string) {
   function queueMapping(target: string, change: string) {
     mapping.target = target;
     mapping.reply = change;
-    mapping.list = change === 'missing' || change === 'replacement' || change === 'savedAt' ? change : 'current';
+    mapping.list = ['missing', 'replacement', 'savedAt', 'newer'].includes(change) ? change : 'current';
     held = true;
   }
   return { respond, save, list, refresh, queueMapping, action, pending, hold, delay(value: boolean) { held = value; } };
