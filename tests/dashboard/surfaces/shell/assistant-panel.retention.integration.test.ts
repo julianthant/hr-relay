@@ -295,8 +295,27 @@ it.each([
       }
       unavailable = false;
       observed.mockClear();
-      await show(session, 1, true);
-      await relay.waitFor(() => observed.mock.calls[0], 'the follow-up conversation read');
+      const retryOnProof = mode === 'late unidentified text';
+      let resubmitted = false;
+      const stop = session.draft.subscribe(() => {
+        if (!retryOnProof || resubmitted) return;
+        const form = host.querySelector<HTMLFormElement>('form[aria-label="Message composer"]');
+        assert.ok(form);
+        resubmitted = true;
+        form.requestSubmit();
+      });
+      try {
+        if (retryOnProof) assertSendEnabled();
+        await show(session, 1, true);
+        await relay.waitFor(() => observed.mock.calls[0], 'the follow-up conversation read');
+        if (retryOnProof) {
+          assert.equal(resubmitted, true);
+          assert.equal(sends.mock.calls.length, 1);
+          assert.equal(attempts.length, 1);
+        }
+      } finally {
+        stop();
+      }
     }
   }
   async function settleDirect() {
@@ -493,8 +512,7 @@ it.each([
     if (initialMissing) {
       if (mode === 'refreshed initial owner missing') await show();
       await unread();
-    }
-    else {
+    } else {
       await show();
       await refresh();
       assert.equal(account.getSnapshot().state, 'connected');
