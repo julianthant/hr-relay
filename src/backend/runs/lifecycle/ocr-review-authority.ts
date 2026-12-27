@@ -5,9 +5,9 @@ import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import type { OperatorGateResultRecord } from "../../../models/workflow/gates.js";
-import { ReadOcrResult } from "../../../models/workflows/ocr/read-result.js";
+import { timelineCheckpointReference } from "../../../models/events/timeline.js";
 import { ReadOcrReviewSeed } from "../../../models/workflows/ocr/read-review-seed.js";
-import { OcrApprovalReferenceSchema, OcrResultSchema } from "../../../models/workflows/ocr/result.js";
+import { OcrApprovalReferenceSchema, OcrResultCheckpointSchema, OcrResultSchema } from "../../../models/workflows/ocr/result.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
@@ -117,7 +117,7 @@ export function ocrChildRetryAvailable(repositories: AuthorityRepositories,
 export function publishOcrReview(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,
   run: RunRecord, checkpoint: RunCheckpointRecord): void {
   const actorId = authenticateOcrOperator(repositories, reader, run);
-  const result = ReadOcrResult.output.parse(checkpoint.output.value);
+  const result = OcrResultCheckpointSchema.parse(checkpoint.output.value);
   const review = repositories.runCheckpoints.listByAttempt(run.envelope.workflow, run.envelope.itemId, "build-review", run.envelope.attempt)
     .find(row => row.runId === run.envelope.runId && row.contractFingerprint === run.envelope.contractFingerprint
       && row.output.schemaHash === deriveSchemaHash(ReadOcrReviewSeed.output, "output")
@@ -195,9 +195,8 @@ export function readOcrReviewAuthority(repositories: AuthorityRepositories, read
       && !matchesCompactSeed(repositories, existence.run, record, checkpoint.output.value)) throw new OcrReviewRefusedError();
     verifyPublication(existence.run, checkpoint, publication, previousCheckpoint);
     assertChangedSeed(previous, record);
-    const origin = checkpointOrigin(checkpoint);
-    if (record.origin.digest !== origin.digest
-      || !same(record.origin.checkpoint, origin.checkpoint) || record.createdAt !== checkpoint.writtenAt || !same(record.records, rebuilt.records)) throw new OcrReviewRefusedError();
+    if (record.origin.digest !== sha256Hex(canonicalJsonStringify(checkpoint))
+      || !same(record.origin.checkpoint, timelineCheckpointReference(checkpoint)) || record.createdAt !== checkpoint.writtenAt || !same(record.records, rebuilt.records)) throw new OcrReviewRefusedError();
     return { record, rebuilt };
   });
   return { run: existence.run, revision: latest, digest: ocrReviewDigest(latest), invalidatedCorrections };
