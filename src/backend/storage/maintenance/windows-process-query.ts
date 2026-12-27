@@ -7,7 +7,6 @@ function Initialize-CommandReader {
   Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
-
 public static class CommandReader {
     [DllImport("kernel32.dll", SetLastError=true)]
     static extern IntPtr OpenProcess(uint access, bool inherit, uint id);
@@ -21,14 +20,12 @@ public static class CommandReader {
     static extern bool CloseHandle(IntPtr handle);
     [DllImport("ntdll.dll")]
     static extern int NtQueryInformationProcess(IntPtr handle, int kind, IntPtr buffer, int size, out int returned);
-
     public static string Failure;
     public static bool Exited;
     static string Fail(string call, int status) {
         Failure = call + ":" + status;
         return null;
     }
-
     static bool SameProcess(IntPtr handle, uint id, long expected, out long created) {
         long exited, kernel, user;
         uint code;
@@ -45,7 +42,6 @@ public static class CommandReader {
         }
         return false;
     }
-
     public static string Read(uint id, long expected) {
         Failure = null;
         Exited = false;
@@ -90,15 +86,11 @@ public static class CommandReader {
     [DllImport("kernel32.dll")]
     static extern void GetSystemInfo(out SystemInfo info);
     [StructLayout(LayoutKind.Explicit, Size=48)]
-    struct SystemInfo {
-        [FieldOffset(16)] public IntPtr Maximum;
-    }
-
+    struct SystemInfo { [FieldOffset(16)] public IntPtr Maximum; }
     [DllImport("api-ms-win-core-memory-l1-1-4.dll", SetLastError=true)]
     static extern bool QueryVirtualMemoryInformation(IntPtr process, IntPtr address, int kind, out Region region, UIntPtr size, out UIntPtr returned);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
     static extern int K32GetMappedFileNameW(IntPtr process, IntPtr address, System.Text.StringBuilder name, int capacity);
-
     [StructLayout(LayoutKind.Sequential)]
     struct Page {
         public IntPtr Address, Allocation;
@@ -106,14 +98,12 @@ public static class CommandReader {
         public UIntPtr Size;
         public uint State, Access, Type;
     }
-
     [StructLayout(LayoutKind.Sequential)]
     struct Region {
         public IntPtr Allocation;
         public uint Protection, Flags;
         public UIntPtr Size, Commit;
     }
-
     public static uint[] Owners(string user) {
         IntPtr entries;
         int count;
@@ -134,7 +124,6 @@ public static class CommandReader {
             WTSFreeMemory(entries);
         }
     }
-
     static bool FileView(IntPtr handle, Page page, string root, System.Text.StringBuilder name) {
         Region region;
         UIntPtr returned;
@@ -151,7 +140,6 @@ public static class CommandReader {
         if (length <= 0 || length >= name.Capacity || length != name.Length) throw new InvalidOperationException();
         return name.ToString().StartsWith(root, StringComparison.OrdinalIgnoreCase);
     }
-
     static bool Scan(IntPtr handle, string root) {
         var name = new System.Text.StringBuilder(32768);
         SystemInfo info;
@@ -174,7 +162,17 @@ public static class CommandReader {
         }
         return false;
     }
-
+    static InvalidOperationException Refusal(int stage) {
+        Stage = stage;
+        return new InvalidOperationException();
+    }
+    static int IdentityStage(int first) {
+        if (Failure.StartsWith("GetProcessId:", StringComparison.Ordinal)) return first;
+        if (Failure.StartsWith("GetProcessTimes:", StringComparison.Ordinal)) return first + 1;
+        if (Failure.StartsWith("ProcessIdentity:", StringComparison.Ordinal)) return first + 2;
+        if (Failure.StartsWith("GetExitCodeProcess:", StringComparison.Ordinal)) return first + 3;
+        return 50;
+    }
     public static bool Mapped(uint id, long expected, string root) {
         Stage = 50;
         Protected = null;
@@ -182,17 +180,19 @@ public static class CommandReader {
         if (handle == IntPtr.Zero) {
             int error = Marshal.GetLastWin32Error();
             IntPtr limited = OpenProcess(0x1000, false, id);
-            if (limited == IntPtr.Zero) throw new InvalidOperationException();
+            if (limited == IntPtr.Zero) throw Refusal(62);
             try {
                 long created, after;
                 if (!SameProcess(limited, id, expected, out created)) {
                     if (Exited) return false;
-                    throw new InvalidOperationException();
+                    throw Refusal(IdentityStage(63));
                 }
                 uint level;
-                if (error != 5 || !GetProcessInformation(limited, 7, out level, 4) || (level > 4 && level != 8))
-                    throw new InvalidOperationException();
-                if (!SameProcess(limited, id, expected, out after) || created != after) throw new InvalidOperationException();
+                if (error != 5) throw Refusal(67);
+                if (!GetProcessInformation(limited, 7, out level, 4)) throw Refusal(68);
+                if (level > 4 && level != 8) throw Refusal(69);
+                if (!SameProcess(limited, id, expected, out after)) throw Refusal(Exited ? 74 : IdentityStage(70));
+                if (created != after) throw Refusal(75);
                 Protected = "|" + id + ":" + created + ":" + level;
                 return false;
             } finally {
@@ -239,7 +239,7 @@ foreach ($p in (Get-CimInstance Win32_Process -Property ProcessId,CommandLine,Na
   if ($null -eq $p.ProcessId -or $null -eq $p.SessionId) { exit 18 }
   if ($p.ProcessId -eq $PID) { $seen = $true }
   $created = if ($p.CreationDate) { $p.CreationDate.ToFileTimeUtc() } else { 0 }
-  if ($created) { $starts[[uint32]$p.ProcessId] = $created }
+  if ($created -or !$starts.ContainsKey([uint32]$p.ProcessId)) { $starts[[uint32]$p.ProcessId] = $created }
   $command = $p.CommandLine
   if ([string]::IsNullOrWhiteSpace($command) -and $p.ProcessId -gt 4) {
     $stage = 36
@@ -288,7 +288,9 @@ $stage = 43
 $prefix = $volume + $root.Substring(2) + '\'
 $levels = ""
 foreach ($id in ($owners | Sort-Object)) {
-  if (!$starts.ContainsKey($id)) { exit 44 }
+  if (!$starts.ContainsKey($id)) { exit 60 }
+  if ($starts[$id] -eq 0) { exit 61 }
+  if (!$starts[$id]) { exit 44 }
   try { $mapped = [CommandReader]::Mapped($id, $starts[$id], $prefix) } catch { exit ([CommandReader]::Stage) }
   if ($mapped) { exit 45 }
   $levels += [CommandReader]::Protected
