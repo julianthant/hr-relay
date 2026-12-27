@@ -14,15 +14,15 @@ export type ExplorerWiringState =
 
 const unavailableExplorerClient = {};
 
-function projectDefinition(result: RetainedRead<WorkflowExplorerWire>, held: WorkflowExplorerWire["workflows"][number] | undefined, mismatched: boolean, refreshingMismatch: boolean): ExplorerWiringState {
-  if (mismatched) return refreshingMismatch ? { state: "loading" } : {
+function projectDefinition(result: RetainedRead<WorkflowExplorerWire>, held: WorkflowExplorerWire["workflows"][number] | undefined, mismatched: boolean, requested: boolean): ExplorerWiringState {
+  if (mismatched) return requested ? { state: "loading" } : {
     state: "refused", failure: createErrorCatalogFailure("BOUNDARY_VALIDATION_FAILED", { source: "http-response" }), evidence: "explorer-catalog-version-mismatch",
   };
   if (held === undefined && result.value !== undefined) return {
     state: "unavailable", title: "Workflow unavailable",
   };
   const refusal = result.state === "failed" ? result : result.state === "loading" ? result.refusal : undefined;
-  if (refusal !== undefined) return {
+  if (refusal !== undefined && !requested) return {
     state: "refused", failure: createErrorCatalogFailure("DASHBOARD_READ_FAILED", {}), evidence: refusal.error,
     ...(held === undefined ? {} : { previous: held.reviewSpec }),
   };
@@ -32,52 +32,88 @@ function projectDefinition(result: RetainedRead<WorkflowExplorerWire>, held: Wor
 type ExplorerResource = SettingsRead<WorkflowExplorerWire>;
 type ReadExplorer = (signal: AbortSignal, refresh: boolean) => Promise<unknown>;
 
-function mountExplorer(resource: ExplorerResource, read: ReadExplorer) {
-  let controller = new AbortController();
-  let generation = resource.stale();
+const deferredReads = new WeakSet<RetainedRead<WorkflowExplorerWire>>();
+const mountedReaders = new WeakMap<ExplorerResource, ReturnType<typeof createExplorerOwner>>();
+
+function explorerWake(refresh: () => void) {
+  const mismatches = new Set<() => void>();
+  let listening = false;
   let reset = false;
-  let mismatch: (() => void) | undefined;
-  function clearWake() {
-    document.removeEventListener("visibilitychange", wake);
-    mismatch = undefined;
+  function clear() {
+    if (listening) document.removeEventListener("visibilitychange", wake);
+    listening = false;
+    mismatches.clear();
     reset = false;
   }
   function wake() {
-    if (controller.signal.aborted || (!reset && !mismatch)) return;
+    if (!reset && !mismatches.size) return;
     if (document.visibilityState === "hidden") {
-      document.addEventListener("visibilitychange", wake);
+      if (!listening) document.addEventListener("visibilitychange", wake);
+      listening = true;
       return;
     }
-    if (mismatch) return mismatch();
-    clearWake();
-    void read(controller.signal, true);
+    const retry = mismatches.values().next().value;
+    clear();
+    if (retry) retry();
+    else refresh();
   }
+  return {
+    clear,
+    invalidate() {
+      reset = true;
+      wake();
+    },
+    defer(retry: () => void) {
+      mismatches.add(retry);
+      wake();
+      return () => {
+        mismatches.delete(retry);
+        if (!reset && !mismatches.size) clear();
+      };
+    },
+  };
+}
+
+function createExplorerOwner(resource: ExplorerResource, read: ReadExplorer) {
+  let controller = new AbortController();
+  let generation = resource.stale();
+  const wake = explorerWake(() => read(controller.signal, true));
   const unsubscribe = resource.subscribe(() => {
     if (generation === resource.stale()) return;
     generation = resource.stale();
     controller.abort();
     controller = new AbortController();
-    reset = true;
-    wake();
+    deferredReads.add(resource.snapshot());
+    wake.invalidate();
   });
   void read(controller.signal, resource.snapshot().state !== "loaded");
   return {
+    readers: 0,
+    defer: wake.defer,
     retry() {
-      clearWake();
+      wake.clear();
       return read(controller.signal, true);
-    },
-    defer(retry: () => void) {
-      mismatch = retry;
-      wake();
-      return () => {
-        if (mismatch === retry) mismatch = undefined;
-        if (!reset && !mismatch) clearWake();
-      };
     },
     dispose() {
       unsubscribe();
-      clearWake();
+      wake.clear();
       controller.abort();
+    },
+  };
+}
+
+function mountExplorer(resource: ExplorerResource, read: ReadExplorer) {
+  const owner = mountedReaders.get(resource) ?? createExplorerOwner(resource, read);
+  mountedReaders.set(resource, owner);
+  owner.readers += 1;
+  return {
+    defer: owner.defer,
+    retry: owner.retry,
+    dispose() {
+      owner.readers -= 1;
+      if (owner.readers !== 0) return;
+      mountedReaders.delete(resource);
+      owner.dispose();
     },
   };
 }
@@ -99,7 +135,7 @@ function refreshMismatch(owner: ReturnType<typeof mountExplorer>, resource: Expl
 }
 
 export function useExplorerWiring(client: Pick<ExplorerQueries, "workflowExplorer"> | undefined, workflowId: string | undefined, version?: number): Readonly<{
-  state: ExplorerWiringState; retry: () => void; workflows: WorkflowExplorerWire["workflows"] | undefined; resource: SettingsRead<WorkflowExplorerWire>; reading: boolean;
+  state: ExplorerWiringState; retry: () => void; workflows: WorkflowExplorerWire["workflows"] | undefined; resource: ExplorerResource; reading: boolean; deferred: boolean;
 }> {
   const descriptorHash = useDashboardCommandBinding()?.authority.epoch.bootstrap.descriptorHash;
   const resource = useSettingsRead<WorkflowExplorerWire>(client ?? unavailableExplorerClient, "explorer", { invalidation: "retain-deferred" });
@@ -136,5 +172,5 @@ export function useExplorerWiring(client: Pick<ExplorerQueries, "workflowExplore
     if (client === undefined) return { state: "unavailable", title: "Relay is not connected" };
     return projectDefinition(result, held, mismatched, requestedRefresh === result);
   })();
-  return { state, retry, workflows: result.value?.workflows, resource, reading: result.state === "loading" };
+  return { state, retry, workflows: result.value?.workflows, resource, reading: result.state === "loading", deferred: deferredReads.has(result) };
 }

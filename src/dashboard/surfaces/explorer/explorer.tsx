@@ -20,7 +20,7 @@ type ExplorerRead = ReturnType<typeof useExplorerWiring>;
 function ExplorerDefinition({ id, read, onWorkflow }: { id: string; read: ExplorerRead; onWorkflow: (id: string) => void }) {
   const { state, retry, resource, reading } = read;
   const settled = !reading && (state.state === "ready" || state.state === "unavailable");
-  const focus = useReportRetryFocus(id, settled, retry, { owner: resource, reading });
+  const focus = useReportRetryFocus(id, settled, retry, { owner: resource, reading: reading && !read.deferred });
   const spec = state.state === "ready" ? state.spec : state.state === "refused" ? state.previous : undefined;
   const refused = state.state === "refused";
   return <section ref={focus.attachRegion} tabIndex={-1} aria-label="Workflow definition" aria-busy={reading && spec !== undefined || undefined} className={`flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] ${dsFocus}`} onBlur={focus.cancel}>

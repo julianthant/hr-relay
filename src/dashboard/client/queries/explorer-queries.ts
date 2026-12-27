@@ -20,6 +20,7 @@ export function createExplorerQueries(transport: DashboardTransport): ExplorerQu
     async workflowExplorer(signal?: AbortSignal, { descriptorHash, refresh }: ExplorerReadOptions = {}): Promise<WorkflowExplorerWire> {
       signal?.throwIfAborted();
       if (retained !== undefined && retained.descriptorHash === descriptorHash && !refresh) return retained;
+      if (refresh) retained = undefined;
       const started = ++sequence;
       const wire = parseOrThrow(WorkflowExplorerWireSchema, "GET /api/v1/explorer",
         await transport.requestJson("/api/v1/explorer", { signal }));
