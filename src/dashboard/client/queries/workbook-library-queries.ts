@@ -20,14 +20,14 @@ type WorkbookImport = (Omit<z.input<typeof WorkbookLocalImportRequestSchema>, 'w
 export interface WorkbookLibraryQueries {
   workbookClone(libraryId: string, request: z.infer<typeof WorkbookCloneRequestSchema>): Promise<z.infer<typeof WorkbookImportResultSchema>>;
   workbookImport(request: WorkbookImport): Promise<z.infer<typeof WorkbookImportResultSchema>>;
-  workbookCatalog(): Promise<readonly WorkbookLibraryEntry[]>;
-  workbookCompatibility(): Promise<z.infer<typeof WorkbookCompatibilitySchema>>;
-  workbookTypes(): Promise<readonly z.infer<typeof WorkbookTypeSchema>[]>;
+  workbookCatalog(signal?: AbortSignal): Promise<readonly WorkbookLibraryEntry[]>;
+  workbookCompatibility(signal?: AbortSignal): Promise<z.infer<typeof WorkbookCompatibilitySchema>>;
+  workbookTypes(signal?: AbortSignal): Promise<readonly z.infer<typeof WorkbookTypeSchema>[]>;
   workbookPutType(type: z.infer<typeof WorkbookTypeSchema>): Promise<z.infer<typeof WorkbookTypeSchema>>;
 
   workbookLibraryAction(libraryId: string, action: WorkbookLibraryAction): Promise<WorkbookLibraryActionResult>;
   workbookLibraryActionStatus(libraryId: string, operationId: string): Promise<z.infer<typeof WorkbookLibraryActionStatusSchema>>;
-  workbookList(): Promise<readonly WorkbookSummary[]>;
+  workbookList(signal?: AbortSignal): Promise<readonly WorkbookSummary[]>;
   workbookOpen(libraryId: string, panelSignal?: AbortSignal): Promise<SavedWorkbook>;
   workbookSaveState(libraryId: string): Promise<z.infer<typeof WorkbookSaveStateSchema>>;
   workbookCreate(workbook: unknown): Promise<SavedWorkbook>;
@@ -47,19 +47,23 @@ function canonicalContent(value: unknown): string {
 type WorkbookTypeValue = z.infer<typeof WorkbookTypeSchema>;
 type WorkbookImportResult = z.infer<typeof WorkbookImportResultSchema>;
 
-async function workbookCatalog(transport: DashboardTransport): Promise<readonly WorkbookLibraryEntry[]> {
+function workbookRead(transport: DashboardTransport, path: string, signal?: AbortSignal) {
+  return signal ? transport.requestJson(path, { signal }, { visibleOnly: true }) : transport.requestJson(path);
+}
+
+async function workbookCatalog(transport: DashboardTransport, signal?: AbortSignal): Promise<readonly WorkbookLibraryEntry[]> {
   const path = '/api/v1/workbooks/catalog';
-  return parseOrThrow(WorkbookLibraryCatalogSchema, path, await transport.requestJson(path));
+  return parseOrThrow(WorkbookLibraryCatalogSchema, path, await workbookRead(transport, path, signal));
 }
 
-async function workbookCompatibility(transport: DashboardTransport): Promise<z.infer<typeof WorkbookCompatibilitySchema>> {
+async function workbookCompatibility(transport: DashboardTransport, signal?: AbortSignal): Promise<z.infer<typeof WorkbookCompatibilitySchema>> {
   const path = '/api/v1/workbooks/compatibility';
-  return parseOrThrow(WorkbookCompatibilitySchema, path, await transport.requestJson(path));
+  return parseOrThrow(WorkbookCompatibilitySchema, path, await workbookRead(transport, path, signal));
 }
 
-async function workbookTypes(transport: DashboardTransport): Promise<readonly WorkbookTypeValue[]> {
+async function workbookTypes(transport: DashboardTransport, signal?: AbortSignal): Promise<readonly WorkbookTypeValue[]> {
   const path = '/api/v1/workbooks/types';
-  const types = parseOrThrow(WorkbookTypeSchema.array(), path, await transport.requestJson(path));
+  const types = parseOrThrow(WorkbookTypeSchema.array(), path, await workbookRead(transport, path, signal));
   if (new Set(types.map(type => type.id)).size !== types.length) throw schemaError(path, 'duplicate workbook type identities');
   return types;
 }
@@ -104,9 +108,9 @@ async function workbookLibraryActionStatus(transport: DashboardTransport, librar
   return status;
 }
 
-async function workbookList(transport: DashboardTransport): Promise<readonly WorkbookSummary[]> {
+async function workbookList(transport: DashboardTransport, signal?: AbortSignal): Promise<readonly WorkbookSummary[]> {
   const path = "/api/v1/workbooks/list";
-  const records = parseOrThrow(WorkbookListWireSchema, path, await transport.requestJson(path));
+  const records = parseOrThrow(WorkbookListWireSchema, path, await workbookRead(transport, path, signal));
   if (new Set(records.map(record => record.libraryId)).size !== records.length) throw schemaError(path, "duplicate workbook identities");
   return deepFreeze(records);
 }
@@ -169,15 +173,15 @@ async function workbookCopyMapping(transport: DashboardTransport, libraryId: str
 
 export function createWorkbookLibraryQueries(transport: DashboardTransport): WorkbookLibraryQueries {
   const queries: WorkbookLibraryQueries = {
-    workbookCatalog: () => workbookCatalog(transport),
-    workbookCompatibility: () => workbookCompatibility(transport),
-    workbookTypes: () => workbookTypes(transport),
+    workbookCatalog: signal => workbookCatalog(transport, signal),
+    workbookCompatibility: signal => workbookCompatibility(transport, signal),
+    workbookTypes: signal => workbookTypes(transport, signal),
     workbookPutType: value => workbookPutType(transport, value),
     workbookClone: (libraryId, value) => workbookClone(transport, libraryId, value),
     workbookImport: value => workbookImport(transport, value),
     workbookLibraryAction: (libraryId, value) => workbookLibraryAction(transport, libraryId, value),
     workbookLibraryActionStatus: (libraryId, operationId) => workbookLibraryActionStatus(transport, libraryId, operationId),
-    workbookList: () => workbookList(transport),
+    workbookList: signal => workbookList(transport, signal),
     workbookOpen: (libraryId, panelSignal) => workbookOpen(transport, libraryId, panelSignal),
     workbookSaveState: libraryId => workbookSaveState(transport, libraryId),
     workbookCreate: workbook => workbookCreate(transport, workbook),

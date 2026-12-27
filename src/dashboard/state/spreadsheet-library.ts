@@ -1,7 +1,7 @@
 import type { DashboardClient } from '../client/index.js';
 import { DashboardClientError } from '../client/errors.js';
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from '../../models/failures/error-catalog.js';
-import type { WorkbookSummary, WorkbookType } from '../../models/dashboard/workbooks.js';
+import type { SavedWorkbook, WorkbookSummary, WorkbookType } from '../../models/dashboard/workbooks.js';
 import type { WorkbookCompatibility, WorkbookLibraryAction, WorkbookLibraryEntry } from '../../models/dashboard/workbook-library.js';
 import { cellText } from '../../rules/spreadsheets/cell-text.js';
 import type { EditableWorkbook } from '../../rules/spreadsheets/workbook-io.js';
@@ -21,6 +21,8 @@ export type CatalogRead = { state: 'ready'; catalog: readonly WorkbookLibraryEnt
 export type CatalogRefresh = CatalogRead & { readonly types: readonly WorkbookType[] | undefined };
 export type OriginStatus = 'Attached' | 'Generated' | 'Updated';
 
+type LibraryDemand = 'list' | 'raw' | 'full';
+
 export interface SpreadsheetLibrary {
   readonly client: WorkbookLibraryQueries;
   readonly listeners: Set<() => void>;
@@ -30,11 +32,14 @@ export interface SpreadsheetLibrary {
   readonly libraryIntents: Map<string, WorkbookLibraryAction>;
   readonly typeIntents: Map<string, WorkbookType>;
   snapshot: LibrarySnapshot;
+  readonly consumers: Map<AbortController, LibraryDemand>;
+  readonly passive: Partial<Record<LibraryDemand, Set<AbortController>>>;
   readAuthority: object;
+  readonly discovery: ReturnType<typeof mappingDiscovery>;
   readReady: boolean;
   listing: number;
   listed: boolean;
-  pendingList?: Promise<void>;
+  pendingList?: Promise<readonly WorkbookSummary[] | undefined>;
   ordinaryOpen?: { id: string };
   panelOpen?: { id: string; owner: object; controller: AbortController };
   catalogRequest: number;
@@ -47,7 +52,7 @@ const UNREAD: LibrarySnapshot = { files: [], loading: true, refreshing: false, o
 
 export function createSpreadsheetLibrary(client: WorkbookLibraryQueries): SpreadsheetLibrary {
   return { client, listeners: new Set(), drafts: new Map(), aliases: new Map(), origins: new Map(), libraryIntents: new Map(), typeIntents: new Map(),
-    snapshot: UNREAD, readAuthority: client, readReady: true, listing: 0, listed: false, catalogRequest: 0 };
+    discovery: mappingDiscovery(), consumers: new Map(), passive: {}, snapshot: UNREAD, readAuthority: client, readReady: true, listing: 0, listed: false, catalogRequest: 0 };
 }
 
 function operatorReason(error: unknown): string | undefined {
@@ -128,9 +133,45 @@ export function stepDraft(library: SpreadsheetLibrary, key: string, event: Draft
   return next;
 }
 
+function newerDetail(opened: SavedWorkbook, record: WorkbookSummary | undefined) {
+  return record?.createdAt === opened.createdAt && record.version < opened.version;
+}
+
+function mappingDiscovery() {
+  let revisions = new WeakMap<SavedWorkbook, 'retained' | 'opened'>();
+  let summaries: ReadonlyMap<string, WorkbookSummary> | undefined;
+  return {
+    begin(drafts: Iterable<SpreadsheetDraft>) {
+      summaries = undefined;
+      revisions = new WeakMap();
+      for (const { opened } of drafts) if (opened) revisions.set(opened, 'retained');
+    },
+    complete(records: readonly WorkbookSummary[]) {
+      summaries = new Map(records.map(record => [record.libraryId, record]));
+    },
+    opening() {
+      const prior = summaries;
+      return (opened: SavedWorkbook) => {
+        if (prior !== summaries || !newerDetail(opened, prior?.get(opened.libraryId))) revisions.set(opened, 'opened');
+      };
+    },
+    needsRefresh(opened: SavedWorkbook) {
+      return revisions.get(opened) === 'opened' && newerDetail(opened, summaries?.get(opened.libraryId));
+    },
+    matches(opened: SavedWorkbook) {
+      const source = revisions.get(opened);
+      if (!source) return true;
+      if (!summaries) return source === 'opened';
+      const record = summaries.get(opened.libraryId);
+      return record?.createdAt === opened.createdAt && record.version === opened.version && record.savedAt === opened.savedAt;
+    },
+  };
+}
+
 export function resetLibraryReads(library: SpreadsheetLibrary, authority: object): void {
   if (library.readAuthority === authority) return;
   library.readAuthority = authority;
+  library.discovery.begin(library.drafts.values());
   library.readReady = false;
   library.listed = false;
   library.listing++;
@@ -141,6 +182,13 @@ export function resetLibraryReads(library: SpreadsheetLibrary, authority: object
   library.catalogRequest++;
   library.pendingCatalog = undefined;
   library.catalogRead = undefined;
+  for (const owner of library.consumers.keys()) owner.abort();
+  library.consumers.clear();
+  for (const kind of ['list', 'raw', 'full'] as const) {
+    const group = library.passive[kind];
+    library.passive[kind] = undefined;
+    if (group) for (const controller of group) controller.abort();
+  }
 
   for (const [key, draft] of library.drafts) if (draft.phase === 'saved') library.drafts.delete(key);
   library.snapshot = { ...UNREAD, pendingLibraries: [...library.libraryIntents.keys()], pendingTypes: [...library.typeIntents.values()] };

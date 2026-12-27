@@ -179,13 +179,14 @@ it('joins replay and retires held A B A opens on route, epoch and unmount', asyn
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
 it('pauses network and busy retries across hides without renewing the budget and opens on explicit Retry', async () => {
-  const { select, settled, reads, show, a, adapter, relay, diagnostics, unchanged } = await library();
+  const { select, settled, reads, show, a, adapter, relay, diagnostics, unchanged, refreshes } = await library();
   show('hidden');
   await select(a);
-  await settled();
+  assert.deepEqual(refreshes, { list: 0, catalog: 0, compatibility: 0, types: 0 });
   assert.equal(reads.length, 0);
-  vi.useFakeTimers();
   await act(async () => show('visible'));
+  await settled();
+  vi.useFakeTimers();
   assert.equal(reads.length, 1);
   reads[0].reply.reject(new TypeError('offline'));
   await advance(249);

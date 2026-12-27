@@ -1,0 +1,174 @@
+// @vitest-environment jsdom
+import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { act, createElement } from 'react';
+import { afterEach, it, vi } from 'vitest';
+import { z } from 'zod';
+import { reserveSeededFolders } from '../../../../../src/backend/app/config/launch-workspace.js';
+import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, windowsLocalApplicationData, workerBootstrapEnvironment } from '../../../../../src/models/config/secrets.js';
+import { DashboardApp } from '../../../../../src/dashboard/app/dashboard-app.js';
+import { EnvironmentLabel } from '../../../../../src/dashboard/app/environment-label.js';
+import { createDashboardClient } from '../../../../../src/dashboard/client/index.js';
+import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
+import { SheetsV2 } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js';
+import { createDashboardAppMount } from '../../../../support/helpers/dashboard/dashboard-app-mount.js';
+import { loadLazyPages } from '../../../../support/helpers/dashboard/lazy-pages.js';
+import { createRunJourneyWorld } from '../../../../support/helpers/dashboard/run-journey-world.js';
+import { captureNode, startOwnedChild } from '../../../../support/helpers/owned-child.js';
+
+const world = createRunJourneyWorld();
+const screen = createDashboardAppMount();
+const name = 'Journey roster';
+const full = ['catalog', 'compatibility', 'types'];
+
+afterEach(async () => {
+  await screen.dispose();
+  await world.cleanup();
+  vi.restoreAllMocks();
+}, 60_000);
+
+function observe(origin: string) {
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const requests: string[] = [];
+  const mutations: string[] = [];
+  const diagnostics: string[] = [];
+  const client = createDashboardClient({ baseUrl: origin, surface: () => 'settings', fetchImpl: (input, init) => {
+    const url = new URL(input);
+    const path = url.pathname + url.search;
+    const method = init?.method ?? 'GET';
+    if (path === '/api/v1/debug/errors') diagnostics.push(path);
+    else if (method !== 'GET') mutations.push(method + ' ' + path);
+    else if (path.startsWith('/api/v1/workbooks/')) requests.push(path.slice('/api/v1/workbooks/'.length));
+    const headers = new Headers(init?.headers);
+    headers.set('origin', origin);
+    return fetch(input, { ...init, headers });
+  } });
+  const show = (state: DocumentVisibilityState) => act(async () => {
+    visibility.mockReturnValue(state);
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  function check(expected: string[]) {
+    assert.deepEqual(requests.toSorted(), expected.toSorted());
+    assert.deepEqual(mutations, []);
+    assert.deepEqual(diagnostics, []);
+  }
+  return { client, show, check };
+}
+
+it.each(['palette', 'run'])('keeps Assistant idle and waits for visibility in the served %s picker', async consumer => {
+  const relay = await world.open();
+  const file = await relay.importSpreadsheet({ name, sheet: 'People', fields: ['eid', 'fullName'], rows: [['10800001', 'Example, Robin']] });
+  await relay.client.readProfileSession();
+  const before = await relay.client.workbookOpen(file.libraryId);
+  const net = observe(relay.origin);
+  await screen.mountSurface(net.client, createElement(DashboardApp));
+  await loadLazyPages();
+  const panel = () => document.querySelector('#hub-shell-assistant:not([hidden])');
+  await relay.press(() => document, /^Assistant$/u);
+  await relay.waitFor(() => panel()?.querySelector('.hub-chat-notice-action')?.textContent === 'Sign in' || undefined, 'signed-out Assistant');
+  assert.match(panel()?.textContent ?? '', /Connect ChatGPT to use the assistant/u);
+  assert.ok(!panel()?.querySelector('#hub-model-trigger'));
+  await relay.press(panel, /^Close assistant$/u);
+  net.check([]);
+  const dialog = () => document.querySelector('[role="dialog"]');
+  if (consumer === 'palette') {
+    await net.show('hidden');
+    await relay.press(() => document, /^Search$/u);
+    await relay.waitFor(() => document.querySelector('input[aria-label="Search Relay"]'), 'search palette');
+    await relay.type(dialog, 'Search Relay', 'Journey');
+    net.check([]);
+    await net.show('visible');
+    await relay.waitFor(() => [...document.querySelectorAll('.search-palette-row-label')].find(row => row.textContent === name), 'matching workbook');
+  } else {
+    await relay.press(() => document, /^Start run$/u);
+    await net.show('hidden');
+    await relay.press(dialog, /^Oath Upload$/u);
+    await relay.waitFor(() => dialog()?.querySelector('input[type="file"]'), 'Oath Upload input');
+    net.check([]);
+    await net.show('visible');
+    await relay.press(dialog, /^Add spreadsheet$/u);
+    await relay.type(() => document, 'Find a spreadsheet', 'Journey');
+    await relay.waitFor(() => [...document.querySelectorAll('[role="menuitem"]')].find(row => row.textContent?.includes(name)), 'reference workbook');
+  }
+  await screen.dispose();
+  await net.show('hidden');
+  await net.show('visible');
+  net.check(consumer === 'palette' ? ['catalog'] : full);
+  assert.deepEqual(relay.stored.runs(), []);
+  assert.equal(relay.stored.writeIntents(), 0);
+  assert.deepEqual(relay.stored.writeAttempts(), []);
+  assert.deepEqual(await relay.client.workbookOpen(file.libraryId), before);
+}, 180_000);
+
+function fingerprint(directory: string) {
+  const digest = createHash('sha256');
+  for (const entry of readdirSync(directory, { recursive: true }).map(String).sort()) {
+    const path = join(directory, entry);
+    digest.update(entry);
+    if (lstatSync(path).isFile()) digest.update(readFileSync(path));
+  }
+  return digest.digest('hex');
+}
+
+async function seeded(directory: string) {
+  const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: 'development', [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
+    ...(process.platform === 'win32' ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) };
+  const flags = ['--conditions=development', '--import', 'tsx'];
+  const remove = () => rmSync(directory, { recursive: true, force: true });
+  let before: string;
+  let release: () => void;
+  try {
+    await captureNode([...flags, 'scripts/seeds/scenarios.ts', 'everyday', directory], { env, timeoutMs: 30_000 });
+    before = fingerprint(directory);
+    release = reserveSeededFolders({ storeDirectory: directory, backendPort: 0, frontendPort: 0, lockPort: 0 }, randomUUID());
+  } catch (error) {
+    remove();
+    throw error;
+  }
+  const entry = 'import { runEphemeralSeeded } from "./src/backend/app/bootstrap/seeded-dashboard.ts"; await runEphemeralSeeded(process.argv[1]);';
+  let origin = '';
+  const server = await startOwnedChild({
+    command: process.execPath, args: [...flags, '--input-type=module', '-e', entry, directory],
+    env, stdio: 'ipc', readyMs: 30_000, stopMs: 5_000, skipTerm: true, reportForcedStop: true,
+    release() {
+      release();
+      try { assert.equal(fingerprint(directory), before); }
+      finally { remove(); }
+    },
+    async ready(child, signal) {
+      child.stderr.pipe(process.stderr, { end: false });
+      const message = z.strictObject({ type: z.literal('hrauto-dashboard-ready'), backendPort: z.number().int().positive(), lockPort: z.number().int().positive() });
+      const ports = message.parse((await once(child, 'message', { signal }))[0]);
+      origin = 'http://127.0.0.1:' + ports.backendPort;
+    },
+  });
+  return { origin, stop: server.stop };
+}
+
+it('loads only the four visible Sheets reads on the read-only everyday server and leaves its store unchanged', async () => {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), 'relay-seeded-reads-'));
+  const server = await seeded(directory);
+  try {
+    const net = observe(server.origin);
+    const { client } = net;
+    await client.readProfileSession();
+    await net.show('hidden');
+    const sheet = createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(SheetsV2)));
+    await screen.mountSurface(client, createElement(EnvironmentLabel, null, sheet));
+    await vi.waitFor(() => assert.ok(document.querySelector('[aria-label="Runtime profile"]')));
+    net.check([]);
+    await net.show('visible');
+    await vi.waitFor(() => assert.ok(document.querySelector('[data-sheet][aria-label="Sample Work Study Roster.xlsx"]')));
+    assert.ok(!document.querySelector('button[aria-label^="Pin "], button[aria-label^="Unpin "], input[type="file"]'));
+    await screen.dispose();
+    await net.show('hidden');
+    await net.show('visible');
+    net.check(['list', ...full]);
+  } finally {
+    await server.stop();
+  }
+}, 180_000);

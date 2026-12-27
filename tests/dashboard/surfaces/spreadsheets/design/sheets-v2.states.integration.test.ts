@@ -23,7 +23,7 @@ vi.mock('../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js', asyn
   const actual = await importOriginal<typeof import('../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js')>();
   return { useSpreadsheetWiringAdapter: (...args: Parameters<typeof actual.useSpreadsheetWiringAdapter>) => wiring.live
     ? actual.useSpreadsheetWiringAdapter(...args)
-    : ({ adapter: wiring.adapter, catalog: wiring.catalog, compatibility: wiring.compatibility, catalogLoading: wiring.loading,
+    : ({ adapter: wiring.adapter, currentPanel: () => true, catalog: wiring.catalog, compatibility: wiring.compatibility, catalogLoading: wiring.loading,
     catalogError: wiring.error, openError: undefined, draft: wiring.draft, pendingLibraries: wiring.pending }),
   };
 });
@@ -36,6 +36,7 @@ beforeEach(() => {
   wiring.live = false;
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   wiring.adapter = { changeLibrary: vi.fn(async () => ({ state: 'refused', message: 'No.' })), refreshCatalog: vi.fn(async () => undefined), snapshot: vi.fn(() => ({ catalog: wiring.catalog, pendingLibraries: wiring.pending })) };
+  wiring.adapter.prepareMapping = vi.fn(() => async () => () => true);
   wiring.catalog = [make('roster', 'Roster.xlsx', { pinned: true, linked: true })];
   wiring.loading = false; wiring.error = undefined; wiring.pending = []; wiring.draft = undefined;
   wiring.compatibility = undefined; wiring.read = () => new Promise<never>(() => {});
@@ -96,15 +97,12 @@ const button = (text: string) => [...document.body.querySelectorAll('button')].f
 
 it('offers column setup only with installed access and keeps the selected preview cell', async () => {
   const original: EditableWorkbook = { name: 'Roster.xlsx', themes: [], hasFormulas: false, sheets: [
-    { id: 'people', name: 'People', width: 1, hidden: [], rows: [
-      { id: 'h', cells: [{ value: 'Contact' }] }, { id: 'r', cells: [{ value: 'Example' }] },
-    ] },
-  ] };
+    { id: 'people', name: 'People', width: 1, hidden: [], rows: [{ id: 'h', cells: [{ value: 'Contact' }] }, { id: 'r', cells: [{ value: 'Example' }] }] }] };
   let stored = original;
   wiring.draft = { document: original, opened: { workbook: original } };
   let dirty = false;
   const settling = Promise.withResolvers<{ state: 'confirmed' }>();
-  wiring.adapter.draft = vi.fn(() => ({ phase: dirty ? 'edited' : 'saved', dirty, document: stored }));
+  wiring.adapter.draft = vi.fn(() => ({ phase: dirty ? 'edited' : 'saved', dirty, document: stored, opened: { workbook: original } }));
   wiring.adapter.change = vi.fn((_id: string, next: EditableWorkbook) => {
     stored = next;
     dirty = true;
@@ -124,6 +122,10 @@ it('offers column setup only with installed access and keeps the selected previe
   assert.equal(button('Set up columns') === undefined, true);
   await render();
   assert.equal(host.querySelector('button[aria-label="Email column, not mapped"]') === null, true);
+  wiring.adapter.snapshot.mockReturnValueOnce({ catalog: wiring.catalog, catalogReadFailed: true, pendingLibraries: [] });
+  await click(button('Set up columns'));
+  assert.equal(wiring.adapter.change.mock.calls.length, 0);
+  assert.equal(wiring.adapter.save.mock.calls.length, 0);
   await click(button('Set up columns'));
   assert.equal(wiring.adapter.change.mock.calls.length, 1);
   const cell = host.querySelector('tbody td:last-child');

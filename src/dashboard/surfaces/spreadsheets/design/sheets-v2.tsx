@@ -82,7 +82,8 @@ export function SheetsV2({ onOpenRun, leaveSheet }: { onOpenRun?: (runId: string
   const { sheets, fields, workbookFields, catalogSettled } = useSheetCatalog(wiring);
   const toasts = useSheetToasts();
   const { importDraft, importFile, importMenu: menuProps, sharePoint } = useSheetImport(adapter, toasts, access);
-  const { back, resetBack, discardOnBack, mapping, repair } = useOpenSheetActions(adapter, openId, { setOpenId, access }, toasts);
+  const mappingAccess = { ...access, canEdit: () => access.canEdit() && wiring.currentPanel() };
+  const { back, resetBack, discardOnBack, mapping, repair } = useOpenSheetActions(adapter, openId, { setOpenId, access: mappingAccess }, toasts);
   const recovery = useMappingReload(adapter, openId, access.canEdit, toasts);
   const { discard } = recovery;
   const { menu, tags, dialog, unconfirmed, recheck } = useLibraryActions(adapter, sheets, { setOpenId, access, pending: wiring.pendingLibraries }, toasts);
@@ -120,7 +121,9 @@ export function SheetsV2({ onOpenRun, leaveSheet }: { onOpenRun?: (runId: string
   if (leaveSheet) leaveSheet.current = openId === null ? undefined : onBack;
 
   const importMenu = readOnly ? undefined : <ImportMenu {...menuProps} />;
-  const status = { error: catalogError, loading: catalogLoading, empty: sheets.length === 0, retry: () => void adapter.refreshCatalog(), importMenu };
+  const snapshot = catalogError ? adapter.snapshot() : undefined;
+  const retry = () => { if (focus.mounted()) void adapter.refreshCatalog(snapshot); };
+  const status = { error: catalogError, loading: catalogLoading, empty: sheets.length === 0, retry, importMenu };
   return <section ref={focus.section} onFocus={focus.track} onPointerDownCapture={focus.pointer} tabIndex={-1}
     aria-label="Spreadsheets" className="hub-sheets-library settings-compact-page min-w-0">
     {!open && !importDraft && <PageTop><PageHeading title="Spreadsheets" /></PageTop>}

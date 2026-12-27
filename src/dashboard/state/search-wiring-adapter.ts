@@ -94,7 +94,7 @@ export function workspaceSearchQuery(query: string, workflows: readonly Pick<Wor
 
 export function useLibrarySheets(client: DashboardClient, enabled: boolean, authority?: object): Readonly<{ sheets: readonly PaletteSheet[]; unavailable?: string }> {
   const adapter = useWorkbookSession(client, authority);
-  useEffect(() => { if (enabled) void adapter.loadCatalogOnly(); }, [adapter, enabled, authority]);
+  useEffect(() => enabled ? adapter.watchCatalogOnly() : undefined, [adapter, enabled, authority]);
   const catalog = useSyncExternalStore(adapter.subscribe, () => enabled ? adapter.snapshot().catalog : undefined, () => undefined);
   const failed = useSyncExternalStore(adapter.subscribe, () => enabled && adapter.snapshot().catalogReadFailed, () => false);
   const sheets = useMemo(() => catalog === undefined ? [] : paletteSheets(catalog), [catalog]);
