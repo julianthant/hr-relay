@@ -121,6 +121,30 @@ export async function maskedChild(child: ReturnType<typeof captureNode>) {
   }
 }
 
+const closeHook = `
+    const stream = fs.createReadStream;
+    const close = fs.close;
+    let target, matched = false;
+    fs.createReadStream = (path, options) => {
+      const reader = stream(path, options);
+      if (String(path).endsWith(".sqlite.tmp")) reader.once("open", fd => { target = fd; });
+      return reader;
+    };
+    function finishClose(fd, error, callback) {
+      if (fd !== target) return callback(error);
+      if (!error) matched = injected = true;
+      target = undefined;
+      callback(error ?? new Error("close failed"));
+    }
+    const nativeError = new Error("native close failed");
+    target = -1;
+    finishClose(-1, nativeError, error => assert.equal(error, nativeError));
+    assert.ok(matched);
+    assert.equal(injected, false);
+    matched = false;
+    fs.close = (fd, callback) => close(fd, error => finishClose(fd, error, callback));
+`;
+
 export async function checkCloseFailure(workspace: string) {
   const { stderr } = await maskedChild(captureNode(["--import", testProcessImport(), "--input-type=module", "-e", `
     import assert from "node:assert/strict";
@@ -131,20 +155,7 @@ export async function checkCloseFailure(workspace: string) {
     import { hasUnprovedSourceClosure } from "./src/backend/storage/source-closure.ts";
     import { systemClock } from "./src/rules/time/clock.ts";
     ${childDiagnostics}
-    const stream = fs.createReadStream;
-    const close = fs.close;
-    let target;
-    fs.createReadStream = (path, options) => {
-      const reader = stream(path, options);
-      if (String(path).endsWith(".sqlite.tmp")) reader.once("open", fd => { target = fd; });
-      return reader;
-    };
-    fs.close = (fd, callback) => close(fd, error => {
-      if (fd !== target) return callback(error);
-      if (!error) injected = true;
-      target = undefined;
-      callback(error ?? new Error("close failed"));
-    });
+    ${closeHook}
     syncBuiltinESMExports();
     const lock = await RuntimeLifetimeLock.acquire(0);
     report("backup-start");
@@ -152,7 +163,7 @@ export async function checkCloseFailure(workspace: string) {
       await assert.rejects(backupNotedPeopleAtCleanShutdown(process.argv[1], lock, systemClock), hasUnprovedSourceClosure, "backup-closure");
     } finally { report("backup-closure"); }
     report("close-injection");
-    assert.ok(injected);
+    assert.ok(matched, "close-target");
     report("lock-start");
     try {
       await assert.rejects(lock.close(), hasUnprovedSourceClosure, "lock-closure");
