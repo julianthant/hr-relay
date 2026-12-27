@@ -1410,6 +1410,16 @@
     },
     {
       "folder": "src/backend/storage/maintenance",
+      "interfaces": ["src/backend/storage/maintenance/profile-inventory.ts"],
+      "private": ["src/backend/storage/maintenance/flat-browser-inventory.ts"],
+      "privateImporters": [
+        "src/backend/storage/maintenance/existing-data-backup.ts",
+        "src/backend/storage/maintenance/profile-inventory.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/maintenance",
       "interfaces": ["src/backend/storage/maintenance/startup-layout.ts"],
       "private": ["src/backend/storage/maintenance/startup-layout-activation.ts"],
       "privateImporters": ["src/backend/storage/maintenance/startup-layout.ts"],
