@@ -95,6 +95,13 @@ function lateResult(ctx: ControllerContext, request: Outstanding, envelope: Assi
   return readBack(ctx, request, { type: 'uncertain', requestId });
 }
 
+function acceptReceipt(ctx: ControllerContext, request: Outstanding, { receipt }: AssistantM1RespondEnvelope): boolean {
+  if (receipt?.conversationId !== ctx.conversationId || receipt.messageId !== request.messageId) return false;
+  ctx.history?.receipt(receipt, live(ctx, request));
+  request.onReceived?.();
+  return true;
+}
+
 async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: SentTurn): Promise<void> {
   const { prompt: message, approvalMode = 'ask' } = turn;
   const { client, history, conversationId } = ctx;
@@ -104,11 +111,7 @@ async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: Sent
   }, request.abort.signal);
   const { receipt } = envelope;
   if (!live(ctx, request) && !ownsDirectTurn(ctx, request)) return;
-  const accepted = receipt?.conversationId === conversationId && receipt.messageId === messageId;
-  if (accepted) {
-    history?.receipt(receipt, live(ctx, request));
-    request.onReceived?.();
-  }
+  const accepted = acceptReceipt(ctx, request, envelope);
   if (!live(ctx, request)) return lateResult(ctx, request, envelope, accepted);
   if (envelope.kind === 'delivery') return readBack(ctx, request, { type: 'settle', requestId, message: replyLine(requestId, ASSISTANT_UNSAVED_REPLY) });
   const { result } = envelope;
