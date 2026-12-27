@@ -11,7 +11,7 @@ import { FIXTURE_DAY, FIXTURE_DAY_WIRE, FIXTURE_NOW } from "../../../support/fix
 
 const source = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.surfaceKind === "operation" && row.memberRunIds.length === 3);
 
-function memberListMarkup(open: boolean, onOpenRoster?: () => void, skipped = false): string {
+function memberListMarkup(open: boolean, onOpenRoster?: () => void, skipped = false, partial = false): string {
   assert.ok(source && source.surfaceKind === "operation", "operation fixture missing");
   const [runId] = source.memberRunIds;
   const target = { partitionDay: FIXTURE_DAY, panelKind: "member", section: "logs", runId, workflowId: "emergency-contact-member", label: "Emergency Contact", status: "done" };
@@ -20,19 +20,36 @@ function memberListMarkup(open: boolean, onOpenRoster?: () => void, skipped = fa
     status: "done", childRunIds: [runId], target,
     ...(skipped && index === 0 ? { statusLabel: "Skipped", previewState: "skipped", skipReason: "Oath not signed in CRM" }
       : { statusLabel: skipped ? "Previewed" : "Done", previewState: skipped ? "previewed" : undefined }) }));
-  const surface = QueueSurfaceWireSchema.parse({ ...source, recordMembers: { runIds: source.memberRunIds, members } });
+  const surface = QueueSurfaceWireSchema.parse({ ...source, recordMembers: { runIds: partial ? [runId] : source.memberRunIds, members } });
   assert.ok(surface.surfaceKind === "operation");
-  if (skipped) assert.deepEqual(rollupLine(queueMemberRollup(surface, [])), { done: `${MEMBER_WELL_LINES} of ${members.length} done`, rest: ["1 skipped"] });
-  return renderToStaticMarkup(createElement(GroupMemberList, {
+  if (partial) {
+    assert.deepEqual(queueMemberRollup(surface, []), {
+      total: 3, terminal: 1, failed: 0, failedRecords: 0, missing: { loaded: 0, total: 2, failed: 0 },
+    });
+  } else if (skipped) assert.deepEqual(rollupLine(queueMemberRollup(surface, [])), { done: `${MEMBER_WELL_LINES} of ${members.length} done`, rest: ["1 skipped"] });
+  const markup = renderToStaticMarkup(createElement(GroupMemberList, {
     surface, group: { key: "group", fold: open ? "all" : "open" }, members: [], workflowLabelOf: () => "Emergency Contact",
     state: { nowIso: FIXTURE_NOW, openWells: new Set<string>() },
     handlers: { onSelect: () => undefined, onToggleWell: () => undefined, onOpenRoster },
   }));
+  if (partial) {
+    assert.match(markup, />0 of 2 attempts loaded</u);
+    assert.deepEqual([...markup.matchAll(/data-queue-record-id="([^"]*)"/gu)].map(match => match[1]), members.map(member => member.record.recordId));
+  }
+  return markup;
 }
 
 describe("queue member roster link", () => {
   it.each([false, true])("offers the full list when the well is open: %s", open => {
     assert.match(memberListMarkup(open, () => undefined), /View full list/u);
+  });
+
+  it.each([false, true])("uses the served roster size while two siblings are missing: %s", open => {
+    assert.doesNotMatch(memberListMarkup(open, () => undefined, false, true), /View full list/u);
+  });
+
+  it("keeps the partial roster visible without a destination handler", () => {
+    assert.doesNotMatch(memberListMarkup(false, undefined, false, true), /View full list/u);
   });
 
   it("offers no full list without a destination handler", () => {
@@ -42,7 +59,7 @@ describe("queue member roster link", () => {
 
 it("reads a person's served second line out with the name, and no reason for a missing one", () => {
   assert.ok(source && source.surfaceKind === "operation", "operation fixture missing");
-  const [first, second] = FIXTURE_DAY_WIRE.queueSurfaces.filter(row => row.surfaceKind !== "operation");
+  const [first, second] = FIXTURE_DAY_WIRE.queueSurfaces.filter(row => row.parent?.runId === source.runId && source.memberRunIds.includes(row.runId));
   const members = [
     QueueSurfaceWireSchema.parse({ ...first, subtitle: { state: "present", value: "Emergency Contact · page 3" } }),
     QueueSurfaceWireSchema.parse({ ...second, subtitle: { state: "absent", reason: "No subtitle" } }),
@@ -57,6 +74,13 @@ it("reads a person's served second line out with the name, and no reason for a m
 
 it("shows the skipped signer and reason even when the child finished", () => {
   const markup = memberListMarkup(true, undefined, true);
+  assert.match(markup, /data-queue-member-word="".*Skipped<\/span>/u);
+  assert.match(markup, />Oath not signed in CRM</u);
+  assert.match(markup, />Previewed</u);
+});
+
+it("keeps the skipped signer and reason while two siblings are missing", () => {
+  const markup = memberListMarkup(true, undefined, true, true);
   assert.match(markup, /data-queue-member-word="".*Skipped<\/span>/u);
   assert.match(markup, />Oath not signed in CRM</u);
   assert.match(markup, />Previewed</u);
