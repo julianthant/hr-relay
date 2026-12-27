@@ -10,7 +10,7 @@ import { priorityUnread } from "./workspace-inbox-model.js";
 import type { WorkspaceInput } from "./workspace-input.js";
 import { useWorkspaceOpening } from "./workspace-opening-model.js";
 import { commandRecoveryEntries } from "./workspace-recovery-model.js";
-import { pageName, useDialogPreload, useWindowSignals } from "./workspace-signals-model.js";
+import { pageName, useWindowSignals } from "./workspace-signals-model.js";
 
 export type Workspace = ReturnType<typeof useWorkspace>;
 
@@ -22,7 +22,6 @@ function destinationProblem({ start, view }: AppRouteState, { startWorkflows }: 
 
 export function useWorkspace(input: WorkspaceInput) {
   const revealed = useContext(FirstScreenRevealedContext);
-  useDialogPreload(revealed);
   const base = useWorkspaceBase(input);
   const { route, setRoute, catalog, dayView, rows, workflow, commandScope, commands } = base;
   const entries = commandRecoveryEntries(commandScope.executor.retainedAttempts(), { scope: commandScope.scope, labels: commands.labels, rows: dayView.served?.queueSurfaces });

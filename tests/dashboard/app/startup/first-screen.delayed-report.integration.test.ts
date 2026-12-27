@@ -4,6 +4,19 @@ import { act } from "react";
 import { it, vi } from "vitest";
 import { active, dashboardServer, start } from "./startup-harness.js";
 
+const explicitPreload = vi.hoisted(() => vi.fn());
+vi.mock(import("../../../../src/dashboard/lib/preloadable.js"), async importOriginal => {
+  const original = await importOriginal();
+  const preloadable: typeof original.preloadable = load => {
+    const page = original.preloadable(load);
+    return { ...page, preload: () => {
+      explicitPreload();
+      return page.preload();
+    } };
+  };
+  return { preloadable };
+});
+
 const code = vi.hoisted(() => Promise.withResolvers<void>());
 vi.mock(import("../../../../src/dashboard/surfaces/activity/activity.js"), async importOriginal => {
   await code.promise;
@@ -15,12 +28,14 @@ it("reserves the Analytics heading and toolbar on first selection while the repo
   const app = await start({}, (url, init) => new URL(url).pathname === "/api/v1/profile/state" ? Response.json(active) : server(url, init));
   try {
     await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000 });
+    assert.equal(explicitPreload.mock.calls.length, 0, "revealing the dashboard only loads rendered components");
     await act(async () => app.host.querySelector<HTMLElement>("#settings-gear")?.click());
     const link = await vi.waitFor(() => {
       const entry = app.host.querySelector<HTMLElement>('a[href="?settings=activity"]');
       assert.ok(entry);
       return entry;
     }, { timeout: 10_000 });
+    assert.equal(explicitPreload.mock.calls.length, 0, "opening Settings does not preload its other sections");
     await act(async () => link.click());
     const pane = app.host.querySelector("#dashboard-settings-content");
     assert.ok(pane);
