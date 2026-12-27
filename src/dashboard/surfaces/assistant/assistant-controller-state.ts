@@ -12,7 +12,7 @@ import { progressMessages } from './assistant-transcript-model.js';
 import type { useToasts } from "../../ds/primitives/toast-model.js";
 
 export type Binding = Readonly<{
-  authority: unknown; subjectRef?: string; view?: AssistantView; runLabel?: string;
+  authority: unknown; session?: object; subjectRef?: string; view?: AssistantView; runLabel?: string;
   commands?: Pick<DashboardCommandBinding, 'executor' | 'scope' | 'feedback'>;
   toast?: ReturnType<typeof useToasts>["toast"];
   preferenceChanged?: (view: AssistantModelPreferenceView, saved: boolean) => void;
@@ -37,7 +37,7 @@ export function historyFor(history: AssistantHistory, chatId: string): Assistant
     conversationId: chatId, read: () => history.read(chatId), retain: state => history.retain(chatId, state),
     revision: () => history.revision(chatId), receipt: history.receipt, local: text => history.local(chatId, text),
     outcome: messageId => history.outcome(chatId, messageId), refresh: () => history.refresh(chatId),
-    observe: history.observe, unsaved: history.unsaved,
+    observe: view => history.has(chatId) && history.observe(view), unsaved: history.unsaved,
   };
 }
 
@@ -162,8 +162,10 @@ export function bindController(ctx: ControllerContext, next: Binding): void {
   ctx.subjectRef = next.subjectRef;
   ctx.origin = originFor(next.view, next.subjectRef, next.runLabel);
   if (sameBinding(next, ctx.binding)) return;
-  ctx.failed = undefined;
+  const keepFailure = ctx.state.turn.state === 'failed' && next.session !== undefined && next.session === ctx.binding.session;
   ctx.binding = next;
+  if (keepFailure) return;
+  ctx.failed = undefined;
   abortTurn(ctx);
   publish(ctx, assistantReducer(ctx.state, { type: 'cancel' }));
 }

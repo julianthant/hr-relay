@@ -74,13 +74,14 @@ export async function stageAttachment(ctx: ControllerContext, file: Readonly<{ n
   return ctx.client.assistantStageAttachment(ctx.conversationId, file);
 }
 
-export function controllerActions(controller: ReturnType<typeof createAssistantController>, { readOnlyReason, readChecking }: AccountAccess) {
+export function controllerActions(controller: ReturnType<typeof createAssistantController>, { readOnlyReason, readChecking }: AccountAccess, canDispatch: () => boolean) {
   const writable = readOnlyReason === undefined;
   return {
     stageAttachment: (file: Parameters<ReturnType<typeof createAssistantController>["stage"]>[0]) => writable ? controller.stage(file) : Promise.reject(Error(readOnlyReason)),
     chooseModel: (preference: AssistantModelPreference) => !writable || readChecking() ? Promise.resolve() : controller.choose(preference),
     onAction: (action: AssistantAction) => {
-      if (writable && (!readChecking() || action.type !== 'send' && action.type !== 'retry')) controller.action(action);
+      if (!writable || (action.type === 'send' || action.type === 'retry') && !canDispatch()) return;
+      controller.action(action);
     },
   };
 }

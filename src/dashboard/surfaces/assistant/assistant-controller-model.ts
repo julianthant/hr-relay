@@ -35,13 +35,16 @@ function useChatController(client: AssistantQueries, history: AssistantHistory |
   return { controller, controllers, servedClient: sessions.client };
 }
 
-function useControllerBinding(controller: Controller, controllers: Map<string, Controller>, binding: Binding, accountPort: AccountAccess["accountPort"]) {
-  const owner = useRef({ controllers, authority: binding.authority });
+function useControllerBinding(controller: Controller, controllers: Map<string, Controller>, binding: Binding, session: object) {
+  const owner = useRef({ controller, controllers, authority: binding.authority, session });
   useLayoutEffect(() => {
-    owner.current = { controllers, authority: binding.authority };
+    owner.current = { controller, controllers, authority: binding.authority, session };
     for (const current of controllers.values()) current.bind(binding);
-  }, [controller, controllers, binding, accountPort]);
-  return (id: string) => owner.current.controllers.get(id) === controller && owner.current.authority === binding.authority;
+  }, [controller, controllers, binding, session]);
+  return {
+    owns: (id: string) => owner.current.controllers.get(id) === controller && owner.current.session === session,
+    selected: () => owner.current.controller === controller && owner.current.authority === binding.authority,
+  };
 }
 
 function useControllerLifecycle(controller: Controller, controllers: Map<string, Controller>, writable: boolean): void {
@@ -102,21 +105,31 @@ type AssistantControllerOptions = Readonly<Pick<Binding, "subjectRef" | "view" |
 const opensChat = ({ readModels = true, panelOpen = true }: AssistantControllerOptions) => readModels && panelOpen;
 const servedRows = (commands: DashboardCommandBinding | undefined) => commands?.authority.dayState.rows;
 
+function useSessionOwner(authority: unknown, access: AccountAccess, shellMounted: boolean, commands?: DashboardCommandBinding) {
+  const { accountPort, readOnlyReason } = access;
+  const { actorId, client: commandClient, authority: commandAuthority, readOnlyReason: commandReadOnly } = commands?.scope ?? {};
+  const plan = access.account.state === 'connected' && !access.usingApiKey ? access.account.planUsage : undefined;
+  const identity = access.usingApiKey ? access.apiKeyAvailable : access.account.state === 'connected' ? access.account.email : access.account.state;
+  return useMemo(() => ({
+    authority, accountPort, identity, plan, readOnlyReason, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, executor: commands?.executor, feedback: commands?.feedback,
+  }), [authority, accountPort, identity, plan, readOnlyReason, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, commands?.executor, commands?.feedback]);
+}
+
 export function useAssistantController(client: AssistantQueries, authority: unknown, options: AssistantControllerOptions = {}) {
   const { subjectRef, view, runLabel, shellMounted = true, chatId = "default", commands, history, preferenceChanged, readModels = true, toast, onNavigation } = options;
   const access = useAccountAccess();
   const { accountBinding, accountPort, readOnlyReason } = access;
   const writable = readOnlyReason === undefined;
   const liveHistory = writable ? history : undefined;
-  const { actorId, client: commandClient, authority: commandAuthority, readOnlyReason: commandReadOnly } = commands?.scope ?? {};
-  const authorityKey = useMemo(() => ({
-    authority, account: accountBinding, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, executor: commands?.executor, feedback: commands?.feedback,
-  }), [authority, accountBinding, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, commands?.executor, commands?.feedback]);
-  const binding = useMemo<Binding>(() => ({ authority: authorityKey, subjectRef, view, runLabel, commands, preferenceChanged, toast, onNavigation }),
-    [authorityKey, subjectRef, view, runLabel, commands, preferenceChanged, toast, onNavigation]);
+  const session = useSessionOwner(authority, access, shellMounted, commands);
+  const authorityKey = useMemo(() => ({ session, account: accountBinding }), [session, accountBinding]);
+  const binding = useMemo<Binding>(() => ({ authority: authorityKey, session, subjectRef, view, runLabel, commands, preferenceChanged, toast, onNavigation }),
+    [authorityKey, session, subjectRef, view, runLabel, commands, preferenceChanged, toast, onNavigation]);
   const currentOrigin = useMemo(() => originFor(view, subjectRef, runLabel), [view, subjectRef, runLabel]);
   const { controller, controllers, servedClient } = useChatController(client, history, chatId);
-  const owns = useControllerBinding(controller, controllers, binding, accountPort);
+  const { owns, selected } = useControllerBinding(controller, controllers, binding, session);
+  const ownsSession = () => writable && owns(chatId) && (history === undefined || history.has(chatId));
+  const canDispatch = () => ownsSession() && selected() && !access.readChecking();
   useControllerLifecycle(controller, controllers, writable);
   useListReads(liveHistory, toast, opensChat(options), servedRows(commands));
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
@@ -127,8 +140,8 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   const account = accountPresentation(access);
   const models = useModelCatalog(servedClient, readModels, account.accountAvailable, access);
   return {
-    state, currentOrigin, canCompose: account.accountAvailable, models, authorityKey, ...controllerActions(controller, access),
-    ownsSession: () => owns(chatId) && (history === undefined || history.has(chatId)),
+    state, currentOrigin, canCompose: account.accountAvailable, models, authorityKey, ...controllerActions(controller, access, canDispatch),
+    ownsSession, canDispatch,
     forgetSession: (id: string) => {
       controllers.get(id)?.retire();
       controllers.delete(id);
