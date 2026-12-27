@@ -9,6 +9,13 @@ import { windowsCommandState } from "./process-closure.js";
 type Native = ReturnType<typeof loadCustodyNative>;
 type Reason = "busy" | "changed" | "command" | "unproved";
 
+type Stage = "inventory" | "process-query" | "protected-set-drift" | "restart-manager";
+const stages = new WeakMap<Error, Stage>();
+
+export function custodyFailureStage(error: Error) {
+  return stages.get(error);
+}
+
 class CustodyError extends Error {
   constructor(reason: Reason) {
     super(`windows-root-${reason}`);
@@ -18,6 +25,18 @@ class CustodyError extends Error {
 export class LinkedCustodyFileError extends CustodyError {
   constructor(readonly path: string) {
     super("unproved");
+    stages.set(this, "inventory");
+  }
+}
+
+function atStage<T>(stage: Stage, observe: () => T): T {
+  try {
+    return observe();
+  } catch (error) {
+    if (hasUnprovedSourceClosure(error)) throw error;
+    const refusal = error instanceof CustodyError ? error : new CustodyError("unproved");
+    stages.set(refusal, stage);
+    throw refusal;
   }
 }
 
@@ -139,26 +158,29 @@ function pinEntries(native: Native, entries: Map<string, string>, pins: Disposab
 
 function census(root: string) {
   const native = loadCustodyNative();
-  const hasUsers = restartManager(native);
-  const checks = rootChecks(native);
+  const hasUsers = atStage("restart-manager", () => restartManager(native));
+  const checks = atStage("inventory", () => rootChecks(native));
   let baseline: Map<string, string> | undefined;
   let protectedProcesses: string | undefined;
   const clearProcesses = (volume: string) => {
-    const state = windowsCommandState(root, volume);
-    if (state === "command" || state === "unproved") throw new CustodyError(state);
+    const state = atStage("process-query", () => {
+      const result = windowsCommandState(root, volume);
+      if (result === "command" || result === "unproved") throw new CustodyError(result);
+      return result;
+    });
     if (state === "mapped") return false;
     protectedProcesses ??= state.protected;
-    requireProof(protectedProcesses === state.protected);
+    atStage("protected-set-drift", () => requireProof(protectedProcesses === state.protected));
     return true;
   };
   return (pins?: DisposableStack) => {
     let clear = false;
     for (let attempt = 0; attempt < 5; attempt++) {
-      const { entries, files, busy, volume } = inventory(native, root, checks);
+      const { entries, files, busy, volume } = atStage("inventory", () => inventory(native, root, checks));
       baseline ??= entries;
       if (baseline.size !== entries.size) throw new CustodyError("changed");
       for (const [path, id] of entries) if (baseline.get(path) !== id) throw new CustodyError("changed");
-      const available = clearProcesses(volume) && !busy && !hasUsers(files);
+      const available = clearProcesses(volume) && !busy && !atStage("restart-manager", () => hasUsers(files));
       if (clear && available) {
         if (pins) pinEntries(native, entries, pins);
         return;

@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -16,6 +17,7 @@ import { createWorkerLogReceiver } from "../../../src/backend/runtime/workers/wo
 import { WorkerChildMessageSchema, WorkerLogMessageSchema } from "../../../src/backend/runtime/workers/worker-messages.js";
 import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { readPendingShutdownBackup } from "../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
+import { LinkedCustodyFileError } from "../../../src/backend/storage/maintenance/windows-root-custody.js";
 import { backupRefusalMessage } from "../../../src/backend/storage/maintenance/windows-backup-custody.js";
 import { startLogWriter } from "../../../src/backend/storage/events/log-writer.js";
 import { HOST_PRIMARY_DISPLAY_ENV } from "../../../src/models/config/host-display.js";
@@ -40,6 +42,27 @@ it.each([
   const drift = line.replace("npm run web:build", "another command");
   expect(() => patchWindowsDashboard(url, source.replace(line, drift))).toThrow("windows-repair-message-layout-changed");
   expect(() => patchWindowsDashboard(url, source + line)).toThrow("windows-repair-message-layout-changed");
+});
+
+it("attributes only fixed custody stages to the matching packaged refusal", () => {
+  const events: unknown[] = [];
+  const diagnostics = channel("relay.windows.backup-refusal");
+  const record = (stage: unknown) => { events.push(stage); };
+  diagnostics.subscribe(record);
+  try {
+    const error = new LinkedCustodyFileError("private text");
+    const message = "[dashboard] " + backupRefusalMessage(new Error("outer", { cause: error }));
+    expect(events).toEqual(["inventory"]);
+    expect(message).toBe("[dashboard] Backup not made. Windows could not confirm that the files were closed.");
+    for (const stage of ["inventory", "process-query", "protected-set-drift", "restart-manager"]) {
+      expect(backupWarning("custody:" + stage + "\r\n" + message)).toEqual({ reason: "windows-root-unproved " + stage, message });
+    }
+    for (const line of ["custody:inventory private text", "custody:private text", "custody:inventory\nother"]) {
+      expect(backupWarning(line + "\n" + message)).toEqual({ reason: "windows-root-unproved", message });
+    }
+  } finally {
+    diagnostics.unsubscribe(record);
+  }
 });
 
 it("reports the packaged worker step and code without its private diagnostics", () => {
@@ -74,11 +97,14 @@ it("reports the packaged worker step and code without its private diagnostics", 
 });
 
 function backupWarning(stderr: string) {
-  const lines = new Set(stderr.split(/\r?\n/u));
+  const lines = stderr.split(/\r?\n/u);
   for (const code of ["windows-root-unproved", "windows-root-busy", "windows-root-changed", "authority-readonly-source-journal-unsettled",
     "windows-backup-stage-changed", "windows-backup-pending", "windows-backup-published", "unclassified"]) {
     const message = "[dashboard] " + backupRefusalMessage(new Error(code));
-    if (!lines.has(message)) continue;
+    const index = lines.indexOf(message);
+    if (index < 0) continue;
+    const stage = /^custody:(inventory|process-query|protected-set-drift|restart-manager)$/u.exec(lines[index - 1] ?? "");
+    if (code === "windows-root-unproved" && stage) return { reason: code + " " + stage[1], message };
     const reason = code === "windows-root-busy" ? "busy-or-command"
       : code === "windows-root-changed" ? "source-or-root-changed" : code;
     return { reason, message };
@@ -156,6 +182,10 @@ async function runSession(runtime: string, folder: string, options: WindowsRun) 
   mkdirSync(workspace);
   const fake = pathToFileURL(join(folder, "app", "fake-keyring.js")).href;
   const hook = `import { registerHooks } from "node:module";
+    import { subscribe } from "node:diagnostics_channel";
+    subscribe("relay.windows.backup-refusal", stage => {
+      if (["inventory", "process-query", "protected-set-drift", "restart-manager"].includes(stage)) process.stderr.write("custody:" + stage + "\\n");
+    });
     registerHooks({resolve(name, context, next) {
       if (name === "@napi-rs/keyring") return { url: ${JSON.stringify(fake)}, shortCircuit: true };
       return next(name, context);

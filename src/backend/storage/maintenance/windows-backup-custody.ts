@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { basename, dirname, join } from "node:path";
 import { readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -8,7 +9,7 @@ import { publishWindowsPrivateFile } from "../windows-private-path.js";
 import { removeExactPath } from "../configuration/credential-safe-file.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
 import { backupIdentity, linkedAttempt, recoverWindowsAttempts, windowsAttempt } from "./windows-backup-attempt.js";
-import { LinkedCustodyFileError, windowsClosureCensus } from "./windows-root-custody.js";
+import { custodyFailureStage, LinkedCustodyFileError, windowsClosureCensus } from "./windows-root-custody.js";
 
 export function removeBackupEntry(path: string, expected: { device: string | number | bigint; inode: string | number | bigint }) {
   if (process.platform === "win32") loadCustodyNative().removeBackup(path, [expected.device, expected.inode].join("/"));
@@ -24,7 +25,11 @@ export function backupRefusalMessage(error: unknown) {
       case "windows-backup-published": return "Backup made. Clean-up is not finished.";
       case "windows-root-busy":
       case "windows-root-command": return "Backup not made. A file is busy.";
-      case "windows-root-unproved": return "Backup not made. Windows could not confirm that the files were closed.";
+      case "windows-root-unproved": {
+        const stage = custodyFailureStage(error);
+        if (stage) channel("relay.windows.backup-refusal").publish(stage);
+        return "Backup not made. Windows could not confirm that the files were closed.";
+      }
       case "authority-readonly-source-journal-unsettled": return "Backup not made. A database journal is unfinished.";
       case "authority-readonly-source-changed":
       case "windows-root-changed": return "Backup not made. A database file changed during the copy.";
