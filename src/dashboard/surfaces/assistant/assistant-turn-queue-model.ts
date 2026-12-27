@@ -69,15 +69,14 @@ function newEnqueue(ctx: ControllerContext, request: EnqueueContent, { conversat
     conversationId, expectedRevision, messageId: crypto.randomUUID(), ...request,
   } };
 }
-
-type ServedQueue = Readonly<{ displayedRevision: () => number | undefined; refresh: () => Promise<AssistantM1ConversationWire | undefined> }>;
+type ServedQueue = Readonly<{ title: ControllerContext['title']; displayedRevision: () => number | undefined; refresh: () => Promise<AssistantM1ConversationWire | undefined> }>;
 const alreadyReceived = () => new CatalogedError('ASSISTANT_EARLIER_MESSAGE_RECEIVED', { disposition: 'refused', retryable: true, wireText: 'catalog' });
-
 async function resolveUnresolved(tracking: QueueTracking, previous: Unresolved, key: string, served: ServedQueue): Promise<number> {
   const view = await served.refresh().catch(() => { throw new AssistantTurnDeliveryUnknown(); });
   if (view?.turnQueue === undefined) throw new AssistantTurnDeliveryUnknown();
   const settled = readbackSettled(previous.operation, view);
   if (tracking.unresolved.current === previous) {
+    if (!settled && !previous.receivedKey) served.title?.unreceived(previous.operation, view);
     if (settled && previous.onReceived) settleReceived(tracking, view);
     else finishEnqueue(tracking, previous.operation.request.messageId, settled);
   }
@@ -110,7 +109,7 @@ function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: 
     if (isCurrent && !isCurrent()) throw new Error(ASSISTANT_FAILURES.ASSISTANT_UNAVAILABLE);
     const submitted = newEnqueue(ctx, request, { conversation: revision, queue: checked.revision });
     const entry = tracking.unresolved.current = { operation: submitted, key };
-    ctx.title?.submit(submitted.request.messageId, message, ctx.binding.session);
+    ctx.title?.submit(submitted.request.messageId, message, ctx.binding.session, key);
     tracking.pending.set(submitted.request.messageId, ctx.binding);
     tracking.origins.set(submitted.request.messageId, origin);
     return submit(tracking, entry, change, onReceived);
@@ -147,7 +146,8 @@ async function changeTurn(ctx: ControllerContext, operation: AssistantTurnOperat
   let result;
   try { result = await client.assistantChangeTurn(operation, signal); }
   catch { return readBackChange(operation, refreshQueue(signal, owner)); }
-  await Promise.allSettled([refreshQueue(signal, owner)]);
+  const [read] = await Promise.allSettled([refreshQueue(signal, owner)]);
+  if (result.state === 'refused' && operation.operation === 'enqueue' && read.status === 'fulfilled' && read.value) ctx.title?.unreceived(operation, read.value);
   if (result.state === 'refused') throw new CatalogedError(result.code, { disposition: 'refused', retryable: false, wireText: 'catalog' });
 }
 
@@ -191,7 +191,7 @@ export function createTurnQueue(ctx: ControllerContext) {
     followQueue,
     displayedRevision,
     unresolved: () => tracking.unresolved.current,
-    enqueue: createEnqueue(ctx, tracking, change, { displayedRevision, refresh: () => refreshQueue(new AbortController().signal) }),
+    enqueue: createEnqueue(ctx, tracking, change, { title: ctx.title, displayedRevision, refresh: () => refreshQueue(new AbortController().signal) }),
     editQueued: (messageId: string, message: string, revision: number) => change({ ...revised(messageId, revision), operation: 'edit', message }),
     removeQueued: (messageId: string) => change({ ...revised(messageId, ctx.state.turnQueue?.revision ?? 0), operation: 'remove' }).then(() => forget(tracking, messageId)),
     steerQueued: (messageId: string) => change({ ...target(messageId), operation: 'steer' }),
