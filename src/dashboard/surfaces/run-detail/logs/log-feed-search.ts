@@ -59,20 +59,36 @@ function useServedSearch(needle: string, steps: readonly LogStep[], searchNotes:
   const [servedSearch, setServedSearch] = useState<ServedSearch>();
   const searched = needle !== "";
   const noteIds = useMemo(() => searched ? indexedNotes(steps) : "", [searched, steps]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!needle || needle.length > MAX_SEARCH_LENGTH || searchNotes === undefined) return;
-    const controller = new AbortController();
     const pause = createPause(SEARCH_PAUSE_MS);
-    pause.start(() => {
-      void searchNotes(needle, controller.signal).then(result => {
-        if (!controller.signal.aborted) setServedSearch({ query: needle, result });
-      }, () => {
-        if (!controller.signal.aborted) setServedSearch({ query: needle });
-      });
-    });
-    return () => {
+    let controller: AbortController | undefined;
+    const stop = () => {
       pause.stop();
-      controller.abort();
+      controller?.abort();
+      controller = undefined;
+    };
+    const search = () => {
+      if (document.visibilityState === "hidden") return;
+      controller = new AbortController();
+      const { signal } = controller;
+      const settle = (result?: RunLogSearchResponse) => {
+        if (signal.aborted) return;
+        if (document.visibilityState === "hidden") return stop();
+        document.removeEventListener("visibilitychange", sync);
+        setServedSearch({ query: needle, result });
+      };
+      void searchNotes(needle, signal).then(settle, () => settle());
+    };
+    const sync = () => {
+      if (document.visibilityState === "hidden") stop();
+      else if (!controller && !pause.waiting()) pause.start(search);
+    };
+    document.addEventListener("visibilitychange", sync);
+    sync();
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      stop();
     };
   }, [needle, searchNotes, noteIds]);
   return [servedSearch?.query === needle ? servedSearch : undefined, () => setServedSearch(undefined)] as const;
