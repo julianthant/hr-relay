@@ -14,7 +14,7 @@ import { TypedInput } from "./run-start-typed-input.js";
 import type { RunInputPreview } from "./run-start-input-preview.js";
 import { WorkflowPdfInput } from "./run-start-pdf-input.js";
 import type { usePdfRunInput } from "./run-start-pdfs.js";
-import { localLibraries, newestWorksheet, type useRunStartSpreadsheets, type useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
+import { initialWorksheetDraft, localLibraries, newestWorksheet, type useRunStartSpreadsheets, type useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import { rowsFailureSentence, workbookRowLookupText, workbookRowsRunCount, type WorkbookRowChoice } from "./run-workbook-rows-model.js";
 
@@ -96,15 +96,18 @@ function libraryProps({ view, locked }: InputScope) {
 }
 
 function ReferenceSpreadsheet({ scope, typeId, check }: { scope: InputScope; typeId: string; check: CheckControls | undefined }) {
-  const { view: { spreadsheets, draft: { referenceDrafts, referenceSelections } }, update, referencesOnly } = scope;
-  const { library, selectedWorkflow, checkSheets, worksheetSources } = spreadsheets;
+  const { view: { spreadsheets, draft }, referencesOnly } = scope;
+  const { referenceDrafts, referenceSelections } = draft;
+  const update: InputUpdate = change => scope.update(current => current === draft ? change(current) : current);
+  const { selectedWorkflow, checkSheets, worksheetSources } = spreadsheets;
   const requiredFields = selectedWorkflow?.requiredWorkbookFields.map(id => spreadsheetField(id).label) ?? [];
   return <RunSpreadsheets check={check !== undefined && checkSheets.length > 0 ? check : undefined} {...libraryProps(scope)} inspectWorksheets={referencesOnly}
     reference={{ requiredFields, sheets: referenceSheets(spreadsheets),
       chosenLibraryId: referenceDrafts[typeId]?.libraryId, chosenSheetIds: referenceSelections[typeId]?.sheetIds ?? [], several: true,
       worksheets: worksheetSources.map(source => ({ sheetId: source.sheetId, sheetName: source.sheetName })),
       onPick: libraryId => {
-        if (library.catalog.some(candidate => candidate.libraryId === libraryId)) update(current => launchOptions.pickReference(current, typeId, libraryId));
+        const picked = initialWorksheetDraft(launchOptions.pickReference(draft, typeId, libraryId), spreadsheets);
+        if (picked.referenceSelections[typeId] !== undefined) update(() => picked);
       },
       onWorksheets: sheetIds => {
         const sources = worksheetSources.filter(candidate => sheetIds.includes(candidate.sheetId));
