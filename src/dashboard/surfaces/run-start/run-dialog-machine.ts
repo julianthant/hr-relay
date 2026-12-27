@@ -17,6 +17,7 @@ type Machine = {
   outcome: CommandOutcome | undefined;
   autoStart: boolean;
   mounted: boolean;
+  droppedSource?: RunDialogState["source"];
   readonly setState: (state: RunDialogState) => void;
 };
 
@@ -51,7 +52,11 @@ function loadSource(machine: Machine, fx: RunDialogEffects, request: number): vo
   const { source } = machine.live;
   const { sourceOwner } = machine.latest;
   if (source.kind !== "rerun" || sourceOwner?.rerunSource !== source.request) return;
-  const wanted = () => machine.mounted && machine.latest.sourceOwner === sourceOwner && machine.live.source === source;
+  const wanted = () => {
+    if (machine.latest.sourceOwner !== sourceOwner || machine.live.source !== source) return false;
+    if (!machine.mounted) machine.droppedSource = source;
+    return machine.droppedSource !== source;
+  };
   void fx.loadSource(source.request, wanted).then(snapshot => {
     if (wanted()) sourceLoaded(machine, request, snapshot);
   }, (caught: unknown) => {
@@ -102,7 +107,8 @@ function dispatch(machine: Machine, event: RunDialogEvent): RunDialogStep {
 function presentedState(machine: Machine, input: MachineInput): RunDialogState {
   const { live, latest } = machine;
   const state = live.stage === input.stage ? live : { ...live, stage: input.stage };
-  if (state.source.kind !== "rerun" || latest.sourceOwner === input.sourceOwner) return state;
+  if (state.source.kind !== "rerun") return state;
+  if (latest.sourceOwner === input.sourceOwner && machine.droppedSource !== state.source) return state;
   const next = cleared({
     ...state, activity: state.activity.kind === "submitting" ? state.activity : IDLE,
     detached: state.detached.filter(entry => entry.kind === "submitting"),
@@ -124,6 +130,10 @@ export function useRunDialogMachine(input: MachineInput): { readonly state: RunD
   useLayoutEffect(() => {
     if (machine.latest.sourceOwner !== input.sourceOwner) machine.autoStart = false;
     machine.live = presentedState(machine, input);
+    if (machine.droppedSource !== undefined) {
+      if (presented.source === machine.droppedSource) machine.setState(machine.live);
+      delete machine.droppedSource;
+    }
     machine.latest = input;
     machine.mounted = true;
     if (machine.autoStart) {
