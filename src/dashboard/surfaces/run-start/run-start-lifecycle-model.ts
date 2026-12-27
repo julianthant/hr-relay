@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import { commandAttemptView } from "../../app/commands/command-outcome.js";
 import { sampleRunRefusalToast } from "../../app/commands/command-result.js";
@@ -39,9 +39,9 @@ function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: 
   const { launchService, toast, commandBindingRef } = form;
   const { onOpenChange } = options;
   return {
-    loadSource: async source => {
+    loadSource: async (source, wanted) => {
       const response = await launchService.openRerun({ runId: source.runId, expectedVersion: source.expectedVersion });
-      if (response.state === "refused" && response.code === "sample-run") {
+      if (response.state === "refused" && response.code === "sample-run" && wanted()) {
         toast(sampleRunRefusalToast());
         onOpenChange(false);
       }
@@ -139,7 +139,11 @@ function useCloseAndReset(form: Draft, options: RunStartLifecycleOptions, send: 
 
 function useLifecycleMachine(form: Draft, options: RunStartLifecycleOptions, refs: Refs, submitRef: RefObject<(() => void) | null>) {
   const [requestProblem, setRequestProblem] = useState<string | null>(null);
+  const { open, rerunSource, rerunInputText } = options;
+  const sourceOwner = useMemo(() => open && rerunSource !== undefined ? { rerunSource, rerunInputText, service: form.launchService } : undefined,
+    [open, rerunSource, rerunInputText, form.launchService]);
   const { state: machine, send } = useRunDialogMachine({
+    sourceOwner,
     stage: form.currentStage,
     setStage: next => { if (!refs.live.suppressStage) form.setCurrentStage(next); },
     fingerprint: form.requestFingerprint,

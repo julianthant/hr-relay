@@ -152,7 +152,7 @@ export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, reru
   const client = useDashboardClient();
   const commandBinding = useDashboardCommandBinding();
   const today = commandBinding?.authority.today;
-  const pdfInput = usePdfRunInput(client, commandBinding, rerunSource);
+  const pdfInput = usePdfRunInput(client, open ? commandBinding : undefined, rerunSource);
   const service = useLaunchService(client, actorId, commandBinding);
   const { toast } = useToasts();
   const isRerun = rerunSource !== undefined;

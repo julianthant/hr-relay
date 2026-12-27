@@ -107,7 +107,7 @@ export type RunDialogEffect =
   | { kind: "auto-start" };
 
 export type RunDialogEffects = Readonly<{
-  loadSource: (source: RerunLaunchSource) => Promise<RerunValuesSnapshot>;
+  loadSource: (source: RerunLaunchSource, wanted: () => boolean) => Promise<RerunValuesSnapshot>;
   restoreSource: (snapshot: RerunValuesSnapshot) => void;
   requestPlan: (planRequest: StartPlanRequest) => Promise<StartPlanResponse>;
   submit: (start: Extract<RunDialogEffect, { kind: "submit" }>, wanted: () => boolean, unanswered: (waiting: boolean) => void) => Promise<CommandOutcome>;

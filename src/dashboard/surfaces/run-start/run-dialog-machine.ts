@@ -8,7 +8,8 @@ import { runDialogTransition } from "./run-dialog-transition.js";
 import { catalogText, heldFingerprint, initialRunDialogState, stillSubmitting } from "./run-dialog-state.js";
 import { sourceFailure } from "./run-source-failure.js";
 
-type MachineInput = Readonly<{ stage: RunStartStage; setStage: (stage: RunStartStage) => void; fingerprint: string; effects: RunDialogEffects }>;
+type SourceOwner = Readonly<{ rerunSource: Parameters<RunDialogEffects["loadSource"]>[0] }>;
+type MachineInput = Readonly<{ sourceOwner?: SourceOwner | undefined; stage: RunStartStage; setStage: (stage: RunStartStage) => void; fingerprint: string; effects: RunDialogEffects }>;
 
 type Machine = {
   live: RunDialogState;
@@ -46,14 +47,23 @@ function submit(machine: Machine, fx: RunDialogEffects, effect: Extract<RunDialo
   }).catch(() => dispatch(machine, { type: "submit-threw", request, message: catalogText("COMMAND_DISPATCH_FAILED") }));
 }
 
+function loadSource(machine: Machine, fx: RunDialogEffects, request: number): void {
+  const { source } = machine.live;
+  const { sourceOwner } = machine.latest;
+  if (source.kind !== "rerun" || sourceOwner?.rerunSource !== source.request) return;
+  const wanted = () => machine.mounted && machine.latest.sourceOwner === sourceOwner && machine.live.source === source;
+  void fx.loadSource(source.request, wanted).then(snapshot => {
+    if (wanted()) sourceLoaded(machine, request, snapshot);
+  }, (caught: unknown) => {
+    if (wanted()) dispatch(machine, { type: "source-failed", request, ...sourceFailure(caught) });
+  });
+}
+
 function runEffect(machine: Machine, fx: RunDialogEffects, effect: RunDialogEffect): void {
   switch (effect.kind) {
-    case "load-source": {
-      const { request } = effect, source = machine.live.source;
-      if (source.kind === "rerun") void fx.loadSource(source.request).then(snapshot => sourceLoaded(machine, request, snapshot),
-        (caught: unknown) => dispatch(machine, { type: "source-failed", request, ...sourceFailure(caught) }));
+    case "load-source":
+      loadSource(machine, fx, effect.request);
       break;
-    }
     case "request-plan": {
       const { request, planRequest } = effect;
       void fx.requestPlan(planRequest).then(plan => dispatch(machine, { type: "plan-settled", request, plan, planRequest }),

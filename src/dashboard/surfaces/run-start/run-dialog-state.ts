@@ -50,7 +50,7 @@ export function withWarning(source: LaunchSource, warning: RerunWarningWire, war
 }
 
 export function closeState(state: RunDialogState): RunDialogState {
-  return { ...cleared(state, ["shown", "problem", "prepared", "sent", "unattended"]), stage: "Input", activity: IDLE, detached: [] };
+  return { ...cleared(state, ["shown", "problem", "prepared", "sent", "unattended"]), stage: "Input", source: { kind: "start" }, activity: IDLE, detached: [] };
 }
 
 export function visibleRunDialog(state: RunDialogState, fingerprint: string): RunDialogState {
