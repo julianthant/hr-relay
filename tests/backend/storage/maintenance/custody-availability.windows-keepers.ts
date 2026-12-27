@@ -14,7 +14,7 @@ import * as custody from "../../../../src/backend/storage/maintenance/windows-ba
 import { createPrivateDirectory, writePrivateStage } from "../../../../src/backend/storage/private-path.js";
 import { inspectOpenDatabase } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
 import { readStoppedBackupMembership } from "../../../../src/backend/storage/sqlite/backup-manifests.js";
-import { verifiedBackupFiles, verifyBackupManifestAtPath, verifyStoppedBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import { parseBackupManifestFile, verifiedBackupFiles, verifyBackupManifestAtPath, verifyStoppedBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { authoritySourceDatabaseIdentity } from "../../../../src/backend/storage/sqlite/database-identity.js";
 import { AuthorityBackupManifestSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";
 import type { Clock } from "../../../../src/rules/time/clock.js";
@@ -59,14 +59,22 @@ export async function writeInspectedTestBackup(f: WindowsProfileCopy, createdAt:
   return { path, manifestPath, verified, files: verifiedBackupFiles(verified) };
 }
 
+type TestBackup = Awaited<ReturnType<typeof writeInspectedTestBackup>>;
+
+function assertKept(backups: TestBackup[], missing?: string) {
+  for (const backup of backups) {
+    assert.ok(existsSync(backup.manifestPath));
+    for (const path of backup.files) assert.equal(existsSync(path), path !== missing);
+  }
+}
+
 export async function checkKeeperSidecar(f: WindowsProfileCopy, clock: Clock, scenario: string) {
-  const backups: Awaited<ReturnType<typeof writeInspectedTestBackup>>[] = [];
+  const backups: TestBackup[] = [];
   for (let index = 0; index < 4; index++) backups.push(await writeInspectedTestBackup(f, new Date(clock.nowMs() - (4 - index) * 1000).toISOString()));
   const [oldest, keeper, , fresh] = backups;
   assert.ok(oldest && keeper && fresh);
   const marker = oldest.manifestPath + ".retiring";
-  const changed = scenario === "missing state" || scenario === "replaced log";
-  const member = scenario === "missing state" ? fresh.path : keeper.path + ".timeline.db";
+  const member = scenario === "missing state" ? fresh.path : scenario === "replaced log" ? keeper.path + ".timeline.db" : undefined;
   const late = scenario === "late journal";
   const sidecar = keeper.path + (late || scenario === "directory" ? "-journal" : scenario);
   const profileId = f.admission.profileBinding.profileId;
@@ -78,21 +86,18 @@ export async function checkKeeperSidecar(f: WindowsProfileCopy, clock: Clock, sc
     const verify = custody.verifyWindowsBackup;
     const spy = vi.spyOn(custody, "verifyWindowsBackup").mockImplementation(() => {
       verify();
-      if (changed && !existsSync(member + ".held")) displace(member, scenario === "replaced log");
+      if (member && !existsSync(member + ".held")) displace(member, scenario === "replaced log");
       if (late && existsSync(marker)) writePrivateStage(sidecar, Buffer.alloc(0));
     });
     try {
       if (scenario === "directory") createPrivateDirectory(sidecar, { mode: 0o700 });
-      else if (!late && !changed) writePrivateStage(sidecar, Buffer.alloc(0));
-      if (changed) {
+      else if (!late && !member) writePrivateStage(sidecar, Buffer.alloc(0));
+      if (member) {
         await assert.rejects(retainCleanShutdownBackups(admission, clock, fresh.verified),
           scenario === "missing state" ? { code: "ENOENT" } : /shutdown-backup-retirement-changed/u);
         assert.ok(existsSync(member + ".held"));
         assert.equal(existsSync(marker), false);
-        for (const backup of backups) {
-          assert.ok(existsSync(backup.manifestPath));
-          for (const path of backup.files) assert.equal(existsSync(path), path !== member || scenario === "replaced log");
-        }
+        assertKept(backups, scenario === "missing state" ? member : undefined);
         return;
       }
       const refusal = /windows-backup-stage-changed/u;
@@ -139,6 +144,15 @@ export async function checkSessionKeeper(f: WindowsProfileCopy, clock: Clock, sc
   } };
   using database = AuthorityDatabase.open(f.admission, options, services);
   const scheduler = createSessionBackups({ admission: f.admission, database, clock: observed, directory });
+  if (scenario === "cached session") {
+    assert.equal(await scheduler.check(), "recent");
+    assert.equal(existsSync(older.manifestPath), false);
+    writePrivateStage(journal, Buffer.alloc(0));
+    assert.equal(await scheduler.check(), "failed");
+    assertKept([newest]);
+    assert.equal(lstatSync(journal).size, 0);
+    return;
+  }
   if (scenario === "cached shutdown") assert.equal(await scheduler.check(), "recent");
   if (!scenario.startsWith("late")) writePrivateStage(journal, Buffer.alloc(0));
   assert.equal(await scheduler.check(), "failed");
@@ -149,9 +163,7 @@ export async function checkSessionKeeper(f: WindowsProfileCopy, clock: Clock, sc
     assert.equal(lstatSync(journal).size, 0);
     rmSync(journal);
   }
-  for (const backup of [older, newest]) {
-    for (const path of [...backup.files, backup.manifestPath]) assert.ok(existsSync(path));
-  }
+  assertKept([older, newest]);
   assert.equal(await scheduler.check(), "recent");
   assert.equal(existsSync(older.manifestPath), shutdown);
 }
@@ -181,6 +193,7 @@ export async function checkPublishedMember(f: WindowsProfileCopy, clock: Clock, 
     assert.equal(existsSync(member), replace);
     assert.equal(existsSync(manifest), !before);
     if (!before || replace) assert.ok(readdirSync(directory).some(name => name.endsWith(".attempt")));
+    if (!before) assert.throws(() => parseBackupManifestFile(manifest), /windows-backup-pending/u);
     if (replace) assert.deepEqual(readFileSync(member), readFileSync(member + ".held"));
   } finally { spy.mockRestore(); }
 }
