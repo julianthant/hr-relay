@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { it } from "vitest";
-import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { deriveRunEvidenceReceipt } from "../../../../src/backend/runs/provenance/evidence-receipt.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { PersonLookupCanonicalInput, PersonLookupInput } from "../../../../src/models/workflows/person-lookup/input.js";
+import { seedHistoricalRun } from "../../../support/fixtures/historical-run.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { trustWorld } from "../../../support/helpers/backend/trust-authority-fixture.js";
@@ -19,7 +19,7 @@ function cancelMatch(fixture: Awaited<ReturnType<typeof trustWorld>>) {
   const raw = { mode: "match", lastName: "Example", firstName: "Avery", ssn: SYNTHETIC_SSN };
   const value = PersonLookupCanonicalInput.parse(PersonLookupInput.parse(raw));
   assert.ok(value.mode === "match" && value.ssn === SYNTHETIC_SSN);
-  const queued = requireLifecycleApplied(fixture.service.create({
+  const queued = seedHistoricalRun(fixture.database, fixture.world.clock, {
     commandId: uuidOf(1),
     code: personLookupDescriptor.code,
     matchKey: "synthetic-ssn-receipt",
@@ -38,7 +38,8 @@ function cancelMatch(fixture: Awaited<ReturnType<typeof trustWorld>>) {
       parsed: { value, schemaHash: deriveSchemaHash(PersonLookupCanonicalInput, "output"), protectedBindings: [] },
     },
     runtimeConfig: fixture.runtimeConfig,
-  }));
+  });
+  assert.equal(queued.envelope.dryRun, true);
   return fixture.cancel(queued, 2);
 }
 
