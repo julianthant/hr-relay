@@ -4,7 +4,9 @@ import { buildRunPreviewResult, buildRunResult } from "../../../../src/backend/r
 import { afterAll } from "vitest";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { stopSyntheticDatabaseWorkers } from "../../../support/helpers/synthetic-database-admission.js";
-import { childPrerequisiteRoot, childCrashWrite, parallelChildWriteRecoveryRoot, childReadPreviewRoot, childUnsupportedPreviewTarget, childGateResumeRoot } from "../../../support/fixtures/child-execution-write-workflow.js";
+import { childPrerequisiteRoot, childCrashWrite, parallelChildWriteRecoveryRoot, childReadPreviewRoot, childUnsupportedPreviewRoot, childUnsupportedPreviewTarget, childGateResumeRoot } from "../../../support/fixtures/child-execution-write-workflow.js";
+import { planStart } from "../../../../src/backend/runs/start/plan.js";
+import { deriveTraceId } from "../../../../src/rules/identity/identifiers.js";
 import assert from "node:assert/strict";
 import { ErrorCatalogCodeSchema } from "../../../../src/models/failures/error-catalog.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
@@ -342,17 +344,39 @@ it("authenticates a delegated preview through every waiting ancestor on one home
 });
 
 it("still refuses a delegated child whose transaction explicitly does not support a dry run", async () => {
-  const f = await fixture("unsupported-preview", true);
+  const f = await fixture("unsupported-preview", false);
+  const { descriptor } = childUnsupportedPreviewRoot;
+  const { envelope } = f.run;
   assert.deepEqual(workflowDryRunSupport(childUnsupportedPreviewTarget.descriptor), { state: "unsupported", reason: "node-declares-unsupported", nodeId: "write" });
+  assert.deepEqual(workflowDryRunSupport(descriptor), { state: "unsupported", reason: "descendant-declares-unsupported",
+    workflowId: childUnsupportedPreviewTarget.descriptor.id, nodeId: "write" });
+  assert.equal(f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "cancel", source: "dashboard",
+    requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(), target: { runId: envelope.runId, expectedVersion: f.run.version } }).state, "applied");
+  const plan = planStart({ authority: f.database, clock: f.clock, ids: { uuid: randomUUID }, planTtlMs: 600_000 }, {
+    descriptor, submissions: [f.run.input.raw], dryRun: true, priority: envelope.priority, shape: envelope.shape,
+    configFingerprint: envelope.configFingerprint, configSnapshotId: envelope.configSnapshotId, plannedBy: "local-operator",
+  });
+  assert.deepEqual(plan.planned, []);
+  assert.deepEqual(plan.refused.map(entry => entry.code), ["dry-run-unsupported"]);
+
+  const runId = randomUUID();
+  const runs = f.database.authority.runs;
+  const preview = RunRecordSchema.parse({ ...f.run, runNumber: runs.nextWorkflowRunNumber(descriptor.id),
+    envelope: { ...envelope, runId, traceId: deriveTraceId(descriptor.code, runId, f.clock), dryRun: true,
+      attempt: runs.nextItemAttempt({ workflow: descriptor.id, itemId: envelope.itemId }) } });
+  assert.equal(runs.enqueue(preview).state, "inserted");
   const admit = f.execution.lifecycle.admitDelegation.bind(f.execution.lifecycle);
   let refused = false;
   f.execution.lifecycle.admitDelegation = (context, plans) => {
     try { return admit(context, plans); }
     catch (error) { assert.ok(error instanceof Error); assert.equal(error.message, "delegation-target-dry-run-unsupported"); refused = true; throw error; }
   };
-  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "failed");
+  const step = await f.execution.step(preview, world.SIGNAL);
+  assert.equal(step.run.envelope.runId, runId);
+  assert.equal(step.run.envelope.dryRun, true);
+  assert.equal(step.outcome.state, "failed");
   assert.equal(refused, true);
-  assert.deepEqual(f.database.authority.runs.listChildren(f.run.envelope.runId), []);
+  assert.deepEqual(runs.listChildren(runId), []);
   assert.equal(f.driver.events.includes("prepare"), false);
   assert.equal(f.driver.events.some(event => event.startsWith("commit-click:")), false);
 });
