@@ -47,6 +47,15 @@ it("reports the packaged worker step and code without its private diagnostics", 
   expect(backupWarning("private text\r\n" + warning + "\r\n")).toEqual({ reason: "windows-root-unproved", message: warning });
   expect(backupWarning(warning + " private text")).toBeUndefined();
   expect(backupWarning("[dashboard] Backup not made. Windows private text")).toBeUndefined();
+  for (const [alias, reason] of [
+    ["windows-root-command", "busy-or-command"],
+    ["windows-root-busy", "busy-or-command"],
+    ["authority-readonly-source-changed", "source-or-root-changed"],
+    ["windows-root-changed", "source-or-root-changed"],
+  ] as const) {
+    const message = "[dashboard] " + backupRefusalMessage(new Error(alias));
+    expect(backupWarning("private text\n" + message)).toEqual({ reason, message });
+  }
   const stderr = [
     "private text",
     "worker-step:openWorker:124:8",
@@ -66,10 +75,15 @@ it("reports the packaged worker step and code without its private diagnostics", 
 
 function backupWarning(stderr: string) {
   const lines = new Set(stderr.split(/\r?\n/u));
-  return ["windows-root-unproved", "windows-root-busy", "windows-root-changed", "authority-readonly-source-journal-unsettled",
-    "windows-backup-stage-changed", "windows-backup-pending", "windows-backup-published", "unclassified"]
-    .map(reason => ({ reason, message: "[dashboard] " + backupRefusalMessage(new Error(reason)) }))
-    .find(({ message }) => lines.has(message));
+  for (const code of ["windows-root-unproved", "windows-root-busy", "windows-root-changed", "authority-readonly-source-journal-unsettled",
+    "windows-backup-stage-changed", "windows-backup-pending", "windows-backup-published", "unclassified"]) {
+    const message = "[dashboard] " + backupRefusalMessage(new Error(code));
+    if (!lines.has(message)) continue;
+    const reason = code === "windows-root-busy" ? "busy-or-command"
+      : code === "windows-root-changed" ? "source-or-root-changed" : code;
+    return { reason, message };
+  }
+  return undefined;
 }
 
 type Profile = Awaited<ReturnType<typeof createBoundProfileFixture>>;
