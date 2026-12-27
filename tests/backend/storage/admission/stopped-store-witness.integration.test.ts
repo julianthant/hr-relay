@@ -261,7 +261,7 @@ it("reads the summary again after a second writer changed a table the first writ
   } finally { await fixture.close(); }
 });
 
-it.each(["current", "schema 56"])("authenticates the predecessor on %s before upgrading once and refusing replay", async schema => {
+it.each(["current", "schema 56", "schema 56 with a changed artifact"])("authenticates the predecessor on %s before upgrading once and refusing replay", async schema => {
   const fixture = await createBoundProfileFixture();
   try {
     const { admission, path } = fixture;
@@ -270,7 +270,7 @@ it.each(["current", "schema 56"])("authenticates the predecessor on %s before up
     const image = requireStoreWitness(store, path);
     const seed = () => {
       using database = new DatabaseSync(path);
-      if (schema === "schema 56") restoreSchema56LogTables(database);
+      if (schema !== "current") restoreSchema56LogTables(database);
       database.exec(`INSERT INTO artifacts(id,kind,sink_id,version,payload_json,created_at)
         VALUES('retained','generated','retained',1,'{}','2026-11-02T12:00:00.000Z')`);
       return readFenceTree(database).digest;
@@ -331,9 +331,20 @@ it.each(["current", "schema 56"])("authenticates the predecessor on %s before up
     assert.notEqual(current.publication, image.publication);
     startup();
     assert.deepEqual(requireStoreWitness(store, path), current);
+    if (schema !== "current") {
+      const upgrade = { schemaVersion: current.schemaVersion, generation: current.generation, fingerprint: fingerprint() };
+      const pending = { ...current, schemaVersion: image.schemaVersion, publication: randomUUID() };
+      const retry = { current, pending, upgrade };
+      publish("pin", { ...retry, upgrade: { ...upgrade, fingerprint: "a".repeat(64) } });
+      assert.throws(startup, witnessRefusal("upgrade-source"));
+      publish("pin", retry);
+      const pinned = readFileSync(files.pin);
+      startup();
+      assert.deepEqual(readFileSync(files.pin), pinned);
+    }
     replay(predecessor);
     assert.throws(() => inspectStoppedStore(store, "enroll"), witnessRefusal("enrollment"));
-    if (schema === "schema 56") {
+    if (schema !== "current") {
       writeFileSync(files.enrolled, image.profileId);
       const upgrade = { schemaVersion: predecessor.schemaVersion, generation: predecessor.generation, fingerprint: fingerprint() };
       const pending = { ...predecessor, schemaVersion: image.schemaVersion, publication: randomUUID() };
@@ -352,6 +363,21 @@ it.each(["current", "schema 56"])("authenticates the predecessor on %s before up
       assert.equal(converted.version, 2);
       assert.equal(converted.fences, expected);
       assert.equal(converted.schemaVersion, 56);
+      if (schema === "schema 56 with a changed artifact") {
+        {
+          using source = new DatabaseSync(path);
+          source.exec("UPDATE artifacts SET version=2 WHERE id='retained'");
+          assert.equal(readMetaRow(source).authority_generation, converted.generation);
+          assert.notEqual(readFenceTree(source).digest, converted.fences);
+        }
+        assert.notEqual(fingerprint(), upgrade.fingerprint);
+        const paths = [files.pin, files.witness, files.enrolled, path], before = evidenceBytes(paths);
+        assert.throws(startup, witnessRefusal("generation"));
+        assert.deepEqual(evidenceBytes(paths), before);
+        return;
+      }
+      startup();
+      assert.deepEqual(requireStoreWitness(store, path), converted);
       using database = new DatabaseSync(path);
       database.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; BEGIN EXCLUSIVE");
       applyAuthorityMigrationsAfter(database, upgrade.schemaVersion, {
