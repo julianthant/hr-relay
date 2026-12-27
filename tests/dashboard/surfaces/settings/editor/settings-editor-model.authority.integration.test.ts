@@ -1,84 +1,19 @@
 // @vitest-environment jsdom
-import { afterAll,afterEach,it,vi } from "vitest";
-import { createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
+import { it,vi } from "vitest";
 import assert from "node:assert/strict";
 import { act,createElement,StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import type { DashboardClient } from "../../../../../src/dashboard/client/index.js";
-import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../../../src/dashboard/state/client-context.js";
+import { DashboardClientProvider } from "../../../../../src/dashboard/state/client-context.js";
 import { useEditableSettings } from "../../../../../src/dashboard/surfaces/settings/editor/settings-editor-model.js";
 import { EditableSettingsWireSchema,type EditableSettingsWire } from "../../../../../src/models/dashboard/settings-editor.js";
 import { createErrorCatalogFailure,formatErrorCatalogFailure } from "../../../../../src/models/failures/error-catalog.js";
 import { FixtureCommandBinding } from "../../../../support/helpers/dashboard/command-binding.js";
 import { dropKeptResults } from "../../../../../src/dashboard/state/async-resource.js";
-import { createDashboardClient, createRowStore, type RowStoreWriter } from "../../../../../src/dashboard/client/index.js";
+import { createDashboardClient, createRowStore } from "../../../../../src/dashboard/client/index.js";
 import { ProtectedSettingsCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
-import { StreamRowSchema } from "../../../../../src/models/dashboard/subscription.js";
 import { syntheticSettingsAuthority } from "../../../../support/helpers/dashboard/settings-harness.js";
-import { useWorkspaceCatalog } from "../../../../../src/dashboard/app/workspace-catalog-model.js";
-import { useWorkspaceScope } from "../../../../../src/dashboard/app/workspace-command-scope-model.js";
-import { useWorkspaceDay } from "../../../../../src/dashboard/app/workspace-day-model.js";
-import { MOCK_WORKFLOW_COMPOSITION } from "../../../../support/helpers/dashboard/mock-world/workflow-composition.js";
-import { FIXTURE_BOOTSTRAP } from "../../../../support/fixtures/dashboard/fixture-bootstrap.js";
-
-function deliverSettingsRow(rows: RowStoreWriter, document: EditableSettingsWire): void {
-  rows.apply([StreamRowSchema.parse({ model: "settings", key: "editable", value: { state: "available", value: document } })]);
-}
-
-const profileFixtures = createProfileFixtureSet();
-afterAll(() => profileFixtures.close());
-
-const cleanups: (() => void | Promise<void>)[] = [];
-afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
-
-async function setup() {
-  const authority = await syntheticSettingsAuthority(profileFixtures.create); cleanups.push(authority.close);
-  const initial = authority.read();
-  authority.apply({ "actor.label": { set: "Newer saved values" } });
-  const newer = authority.read();
-  let read = () => Promise.resolve(newer);
-  const writes: unknown[] = [];
-  const problems: string[] = [];
-  const client = { editableSettings: () => read(),
-    executeCommand: (request: unknown) => { writes.push(request); throw new Error("unexpected write"); } } as unknown as DashboardClient;
-  const rows = createRowStore();
-  let controller: ReturnType<typeof useEditableSettings> | undefined;
-  function Harness({ actorId, descriptorFingerprint }: { actorId: string; descriptorFingerprint: string }) {
-    controller = useEditableSettings({ actorId, descriptorFingerprint, onSaveProblem: problem => problems.push(problem.title) });
-    return null;
-  }
-  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
-  cleanups.push(() => { act(() => root.unmount()); host.remove(); });
-  const render = async (currentClient = client, actorId = "local-operator", descriptorFingerprint = "d".repeat(64), requestKey = 0) => {
-    await act(async () => root.render(createElement(DashboardClientProvider, { client: currentClient,
-      children: createElement(FixtureCommandBinding, { actorId, requestKey, rows,
-        children: createElement(Harness, { actorId, descriptorFingerprint }) }) })));
-  };
-  let active: ReturnType<typeof useWorkspaceScope>["binding"] | undefined;
-  function Workspace({ epoch }: { epoch: { client: DashboardClient; bootstrap: typeof FIXTURE_BOOTSTRAP; profileTarget: { profileId: string; epoch: number } } }) {
-    const { bootstrap, profileTarget } = epoch;
-    const catalog = useWorkspaceCatalog(bootstrap, () => ({ ...MOCK_WORKFLOW_COMPOSITION([]), servedDay: false }));
-    const route = { start: false };
-    const actorId = bootstrap.actor.id;
-    const authority = { epoch, profileTarget, route, catalog: catalog.workflowCatalog, workflowId: "" };
-    const dayView = useWorkspaceDay(epoch, route, catalog);
-    const { binding } = useWorkspaceScope({ authority, actorId, dayView, toast: () => "" });
-    active = binding;
-    const children = createElement(Harness, { actorId, descriptorFingerprint: bootstrap.descriptorHash });
-    return createElement(DashboardCommandBindingProvider, { binding, children });
-  }
-  const workspace = async (currentClient: DashboardClient, profileId: string, revision: number) => {
-    const epoch = Object.freeze({ client: currentClient, bootstrap: structuredClone(FIXTURE_BOOTSTRAP), profileTarget: { profileId, epoch: revision } });
-    await act(async () => root.render(createElement(DashboardClientProvider, { client: currentClient, children: createElement(Workspace, { epoch }) })));
-  };
-  await render();
-  return { binding: () => {
-    assert.ok(active);
-    return active;
-  }, workspace, problems, authority, initial, newer, client, writes, render, deliver: () => deliverSettingsRow(rows, authority.read()),
-    controller: () => { assert.ok(controller); return controller; },
-    setRead(value: typeof read) { read = value; } };
-}
+import { cleanups, deliverSettingsRow, profileFixtures, setup } from "./settings-editor-model.authority-harness.js";
 
 for (const replacement of ["client", "actor", "descriptor"] as const) {
   it(`requires new ${replacement} reads before ordinary, protected, or relocation writes and ignores old replies`, async () => {
@@ -457,13 +392,11 @@ it.each(["failed", "unchanged", "missing", "mismatch", "identical", "skipped", "
       const { commandId } = ProtectedSettingsCommandRequestSchema.parse(request);
       return { state: "rejected" as const, commandId, code: "not-editable" as const, message: "Cannot save" };
     }
-    const result = problem === "identical" || problem === "mismatch"
-      ? h.authority.protectedApply({ ucpathUserId: { set: problem === "identical" ? "synthetic-original" : "synthetic-competitor" } })
-      : h.authority.execute(request);
+    const result = h.authority.execute(request);
     assert.equal(result.state, "applied");
     await reply.promise;
-    if (problem === "applied" || problem === "epoch") return result;
-    throw new Error("lost after replacement");
+    if (problem === "lost") throw new Error("lost after replacement");
+    return result;
   } };
   await h.workspace(client, owner, 1);
   await act(async () => control().update("ucpathUserId", "synthetic-original"));
@@ -474,7 +407,14 @@ it.each(["failed", "unchanged", "missing", "mismatch", "identical", "skipped", "
   const id = original.request.commandId;
   assert.equal(h.writes.length, 1);
   if (problem === "skipped") h.authority.protectedApply({ ucpathUserId: { set: "synthetic-original" } });
-  const saved = h.authority.read();
+  let saved = h.authority.read();
+  if (problem === "identical" || problem === "mismatch") {
+    const competitor = await syntheticSettingsAuthority(profileFixtures.create);
+    cleanups.push(competitor.close);
+    const value = problem === "identical" ? "synthetic-original" : "synthetic-competitor";
+    assert.equal(competitor.protectedApply({ ucpathUserId: { set: value } }).state, "applied");
+    saved = { ...saved, protectedSettings: competitor.read().protectedSettings };
+  }
   await h.workspace(client, problem === "epoch" ? owner : crypto.randomUUID(), 2);
   assert.equal(control().locked, true);
   assert.deepEqual(control().draft, {});
@@ -502,18 +442,21 @@ it.each(["failed", "unchanged", "missing", "mismatch", "identical", "skipped", "
   assert.deepEqual(before.document, h.newer);
   assert.equal(control().locked, true);
   assert.equal(control().verification?.retry, undefined);
+  const evidence = problem === "unchanged" ? h.newer : problem === "missing"
+    ? EditableSettingsWireSchema.parse({ ...saved, protectedSettings: {
+      state: "unknown", rows: saved.protectedSettings.rows, reason: "credential-store-unavailable" } }) : saved;
   let checks = 0;
   h.setRead(async () => {
     checks++;
     if (problem === "failed" || problem === "applied") throw new Error("unavailable");
-    if (problem === "unchanged") return h.newer;
-    if (problem === "missing") return EditableSettingsWireSchema.parse({ ...saved, protectedSettings: {
-      state: "unknown", rows: saved.protectedSettings.rows, reason: "credential-store-unavailable" } });
-    return saved;
+    return evidence;
   });
   await act(async () => reply.resolve());
   await vi.waitFor(() => assert.equal(checks, 1));
   const retained = () => executor.retainedAttempts().find(item => item.request === original.request);
+  const receipt = retained()?.outcome?.reply;
+  if (problem === "lost") assert.equal(receipt, undefined);
+  else assert.ok(receipt && "state" in receipt && receipt.state === "applied" && receipt.commandId === id);
   assert.equal(retained()?.outcome?.commandId, id);
   assert.equal(retained()?.outcome?.kind, "uncertain");
   assert.equal(control().locked, true);
@@ -534,10 +477,16 @@ it.each(["failed", "unchanged", "missing", "mismatch", "identical", "skipped", "
     assert.ok(editor.state === "loaded");
     assert.deepEqual(editor.document, saved);
   } else {
-    assert.equal(control().verification?.retry, undefined);
+    if (problem === "failed") {
+      const verify = control().verification?.retry;
+      assert.ok(verify);
+      h.setRead(async () => { throw new Error("still unavailable"); });
+      await act(async () => verify());
+    } else assert.equal(control().verification?.retry, undefined);
     const { scope } = h.binding();
-    assert.equal(executor.resolve(id, true, scope, saved), undefined);
-    assert.equal(executor.resolve(id, false, scope, saved), undefined);
+    const proof = problem === "failed" ? undefined : evidence;
+    assert.equal(executor.resolve(id, true, scope, proof), undefined);
+    assert.equal(executor.resolve(id, false, scope, proof), undefined);
     await act(async () => h.controller().reload());
     assert.equal(control().locked, true);
     assert.equal(retained()?.outcome?.kind, "uncertain");
@@ -596,5 +545,54 @@ it.each([true, false])("requires the exact protected command identity for a refu
   assert.equal(control().locked, !matches);
   assert.equal(control().verification?.retry, undefined);
   assert.deepEqual(h.problems, matches ? ["Credentials not saved, your draft is kept"] : []);
+  assert.equal(h.writes.length, 1);
+});
+
+it("masks a pending save from another actor and rejects stale verification until the original actor returns", async () => {
+  const h = await setup();
+  const owner = crypto.randomUUID();
+  const reply = Promise.withResolvers<void>();
+  const control = () => h.controller().protectedEditor;
+  const client = { ...h.client, executeCommand: async (request: unknown) => {
+    h.writes.push(request);
+    const result = h.authority.execute(request);
+    await reply.promise;
+    return result;
+  } };
+  await h.workspace(client, owner, 1);
+  const { executor, scope } = h.binding();
+  await act(async () => control().update("ucpathUserId", "synthetic-owner"));
+  await act(async () => control().submit());
+  const attempt = executor.retainedAttempts()[0];
+  assert.ok(attempt && attempt.state === "pending");
+  const saved = h.authority.read();
+  const masked = () => {
+    const editor = h.controller().editor;
+    assert.ok(editor.state === "loaded" && editor.document.protectedSettings.state === "unknown");
+    assert.deepEqual(h.binding().scope.settingsOwner, scope.settingsOwner);
+    assert.notEqual(h.binding().scope.actorId, scope.actorId);
+    assert.equal(control().locked, true);
+    assert.equal(control().verification?.retry, undefined);
+    assert.deepEqual(control().draft, {});
+  };
+  h.setRead(async () => saved);
+  await h.workspace(client, owner, 1, "other-operator");
+  masked();
+  await act(async () => reply.resolve());
+  masked();
+  assert.equal(executor.resolve(attempt.request.commandId, true, h.binding().scope, saved), undefined);
+  const stale = Promise.withResolvers<EditableSettingsWire>();
+  let reads = 0;
+  h.setRead(async () => ++reads === 1 ? h.newer : stale.promise);
+  await h.workspace(client, owner, 1);
+  await vi.waitFor(() => assert.equal(reads, 2));
+  h.setRead(async () => saved);
+  await h.workspace(client, owner, 1, "other-operator");
+  await act(async () => stale.resolve(saved));
+  masked();
+  assert.equal(executor.retainedAttempts()[0]?.outcome?.kind, "uncertain");
+  await h.workspace(client, owner, 1);
+  assert.equal(executor.retainedAttempts()[0]?.outcome?.kind, "confirmed");
+  assert.equal(control().locked, false);
   assert.equal(h.writes.length, 1);
 });

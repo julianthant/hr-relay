@@ -122,35 +122,56 @@ describe("independent protected Settings surface", () => {
     assert.equal(ProtectedSettingsCommandRequestSchema.parse(h.commands[1]).target.expectedRevision, credentialRevision + 1);
     assert.equal(h.controller().protectedEditor.save.state, "applied");
   });
-  for (const failure of ["lost-response", "failed-readback", "pending-reply", "intervening-writer", "foreign-result", "legacy-readback"] as const) {
-    it(`reads the protected attempt back by itself, never resending it, and settles after ${failure}`, async () => {
+  it.each(["lost-response", "failed-readback", "pending-reply", "intervening-writer", "foreign-result", "legacy-readback"] as const)(
+    "requires exact protected evidence without resending after %s", async failure => {
       const h = await setup();
+      const editor = () => h.controller().protectedEditor;
+      let reads = 0;
+      h.ports.read = () => {
+        reads++;
+        if (failure === "failed-readback" && reads === 1) throw new Error("raw-secret-server-sentinel");
+        return h.authority.read();
+      };
       h.ports.execute = input => {
-        const result = h.authority.execute(input); const request = ProtectedSettingsCommandRequestSchema.parse(input);
+        const result = h.authority.execute(input);
+        const request = ProtectedSettingsCommandRequestSchema.parse(input);
         if (failure === "lost-response") throw new Error("raw-secret-server-sentinel");
-        if (failure === "failed-readback") h.ports.read = () => { throw new Error("raw-secret-server-sentinel"); };
         if (failure === "pending-reply") return { state: "pending", commandId: request.commandId };
         if (failure === "intervening-writer") h.authority.protectedApply({ sharepointOnboardingRosterUrl: { set: "https://example.test/later-secret-sentinel" } });
         if (failure === "foreign-result") return { ...result, commandId: "00000000-0000-4000-8000-000000000099" };
-        if (failure === "legacy-readback" && "entries" in result) return { ...result, entries: { ...result.entries, personLookupCanaryEid: { present: false }, separationsKualiFinalizationCanaryDocumentNumber: { present: false } } };
+        if (failure === "legacy-readback" && "entries" in result) return { ...result, entries: {
+          ...result.entries, personLookupCanaryEid: { present: false }, separationsKualiFinalizationCanaryDocumentNumber: { present: false },
+        } };
         return result;
       };
       await settingsAction(() => h.controller().protectedEditor.update("sharepointOnboardingRosterUrl", "https://example.test/draft-secret-sentinel"));
       await settingsAction(() => h.controller().protectedEditor.submit());
-      h.ports.read = h.authority.read; h.ports.execute = h.authority.execute;
-      await vi.waitFor(async () => { await settingsAction(() => undefined); assert.equal(h.controller().protectedEditor.locked, false); }, { timeout: 5000, interval: 50 });
-      assert.equal(h.controller().protectedEditor.save.state, "idle");
-      assert.equal(h.controller().protectedEditor.dirtyCount, 0);
+      h.ports.execute = h.authority.execute;
+      const proven = failure === "failed-readback";
+      await vi.waitFor(async () => {
+        await settingsAction(() => undefined);
+        assert.ok(reads >= (proven || failure === "intervening-writer" ? 2 : 1));
+        assert.equal(editor().locked, !proven);
+        assert.equal(editor().save.state, proven ? "idle" : "unconfirmed");
+        assert.equal(editor().verification?.retry, undefined);
+      }, { timeout: 5000, interval: 50 });
+      const draft = structuredClone(editor().draft);
+      assert.equal(editor().dirtyCount, failure === "intervening-writer" ? 1 : 0);
       assert.equal(h.commands.length, 1, "an unknown outcome is read back, never resent");
-      if (failure === "intervening-writer") assert.deepEqual(h.problems.map(problem => problem.title), ["Credentials weren't saved"]);
-      else assert.deepEqual(h.problems, [], "the stored write is found by the read-back");
+      assert.deepEqual(h.problems, []);
       assert.deepEqual(h.notices, [], "a save found by reading back shows no message");
       assert.doesNotMatch(savedText(h.host), /raw-secret-server-sentinel|unconfirmed|Retry exact attempt/u);
-      await settingsAction(() => h.controller().protectedEditor.update("sharepointOnboardingRosterUrl", "https://example.test/next-secret-sentinel"));
-      await settingsAction(() => h.controller().protectedEditor.submit());
-      assert.equal(h.commands.length, 2, "the read-back freed the lock: the next save reaches Relay");
+      await settingsAction(() => editor().update("sharepointOnboardingRosterUrl", "https://example.test/next-secret-sentinel"));
+      await settingsAction(() => editor().submit());
+      assert.equal(h.commands.length, proven ? 2 : 1);
+      if (proven) assert.equal(editor().save.state, "applied");
+      else {
+        assert.deepEqual(editor().draft, draft);
+        assert.equal(editor().locked, true);
+        assert.equal(editor().save.state, "unconfirmed");
+        assert.equal(editor().verification?.retry, undefined);
+      }
     });
-  }
   it("recovers definitive write-id reuse with new identity and the unchanged draft", async () => {
     const h = await setup(); const credentialRevision = h.authority.credentials.read().revision;
     h.ports.execute = input => ({ state: "rejected", commandId: ProtectedSettingsCommandRequestSchema.parse(input).commandId, code: "write-id-reused", message: "raw-secret-sentinel" });
