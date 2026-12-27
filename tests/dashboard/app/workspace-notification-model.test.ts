@@ -16,6 +16,7 @@ import { serveNotificationList, serveReadyNotificationStatus } from "../../suppo
 
 const target = { kind: "run" as const, runId: RunIdSchema.parse(FIXTURE_IDS.failedRun), day: FIXTURE_DAY_WIRE.day };
 let root: Root | undefined;
+const scrollIntoView = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
 
 async function unmount() {
   await act(async () => root?.unmount());
@@ -27,6 +28,8 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  if (scrollIntoView) Object.defineProperty(Element.prototype, "scrollIntoView", scrollIntoView);
+  else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   document.body.replaceChildren();
   localStorage.clear();
   window.history.replaceState(null, "", "/");
@@ -142,4 +145,23 @@ it("cancels the historical retry when Back supersedes the destination", async ()
   assert.equal(days.length, 1);
   assert.equal(details.length, 0);
   assert.equal(writes.length, 0);
+});
+
+it("aborts an outstanding day fetch when a reopened notice replaces the earlier click", async () => {
+  const held = Promise.withResolvers<Response>();
+  const { days, details, writes } = await inbox(async () => (await held.promise).clone());
+  await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  const bell = document.querySelector<HTMLButtonElement>('button[aria-label^="Notifications,"]');
+  assert(bell);
+  await act(async () => bell.click());
+  const next = document.querySelector<HTMLButtonElement>("button.notice-main");
+  assert(next);
+  await act(async () => next.click());
+  assert.equal(days.length, 2);
+  assert.equal(days[0]?.aborted, true);
+  assert.equal(days[1]?.aborted, false);
+  await act(async () => held.resolve(Response.json(FIXTURE_DAY_WIRE)));
+  assert.equal(details.length, 1);
+  assert.equal(writes.length, 1);
+  assert.equal(new URLSearchParams(location.search).get("run"), target.runId);
 });
