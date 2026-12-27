@@ -48,6 +48,7 @@ it("verifies displayed identity before fetching the mapped PDFs with the owned b
   assert.deepEqual(f.requests.map(request => new URL(request.url).searchParams.get("i")), ["0", "2"]);
   assert.ok(f.requests.every(request => request.maxRedirects === 0 && request.disposed));
   assert.ok(result.documents.every(doc => new TextDecoder().decode(doc.bytes).startsWith("%PDF-")));
+  for (const doc of result.documents) assert.match(new TextDecoder().decode(doc.bytes), /\(fixture document +\) Tj/u);
 });
 
 it("accepts an exact email with a proved blank EID and the verified viewer count element", async () => {
