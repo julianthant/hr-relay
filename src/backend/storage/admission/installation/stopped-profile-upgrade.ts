@@ -16,7 +16,7 @@ import { atomicJson, fail, privateDirectory, readProfileEvidence, readStrict } f
 import type { InstallationMode, InstallationMutation } from "./installation-types.js";
 import type { InstallationLocator } from "./locator-records.js";
 import { ProfileContinuitySchema, StoppedOperationV5Schema } from "./profile-control-formats.js";
-import { ProfilePublicationSchema, profileOperationInventory, readProfileOperations } from "./profile-registry-evidence.js";
+import { matchesProfileRegistryContinuity, readProfilePublicationSource, ProfilePublicationSchema, profileOperationInventory, readProfileOperations } from "./profile-registry-evidence.js";
 import { profileObservation } from "./registry-file-witness.js";
 import { prepareProfileRegistryPublication } from "./registry-publication.js";
 
@@ -96,6 +96,20 @@ function readProfileUpgradeAuthority({ control, resolvedLocator: locator, assert
 }
 
 
+function startupIds(stateRoot: string, document: ProfileRegistryDocument,
+  pending: readonly (z.infer<typeof ProfileOperationSchema> | z.infer<typeof StoppedOperationV5Schema>)[]) {
+  return [...new Set([...document.profiles.map(row => row.profileId), ...pending.filter(operation => operation.kind === "sign-up"
+    && (operation.credentials.phase !== "planned" || lstatMaybe(join(stateRoot, "profiles", operation.profileId, "state.db")) !== undefined
+      || lstatMaybe(join(stateRoot, "machine", "credential-keys", `${operation.profileId}.json`)) !== undefined)).map(operation => operation.profileId)])];
+}
+
+export function movingProfileIds(stateRoot: string, control: string, installationId: string) {
+  const locator: InstallationLocator = { schemaVersion: 3, generation: 0, installationId, stateRoot, artifactRoot: join(stateRoot, "artifacts") };
+  const registry = readProfilePublicationSource(control, locator);
+  if (!matchesProfileRegistryContinuity(locator, registry)) fail("fixed-layout-registry-changed");
+  return startupIds(stateRoot, registry.document, readProfileOperations(stateRoot, ProfileOperationSchema));
+}
+
 export function createStoppedProfileUpgrade(ports: UpgradePorts) {
   const { control, resolvedLocator: locator, mode, assertHeld, readRegistry, mutate } = ports;
   return {
@@ -106,9 +120,7 @@ export function createStoppedProfileUpgrade(ports: UpgradePorts) {
       const document = prior ?? readRegistry(false);
       const pending = prior ? readProfileOperations(locator.stateRoot, StoppedOperationV5Schema)
         : readProfileOperations(locator.stateRoot, ProfileOperationSchema);
-      return [...new Set([...document.profiles.map(row => row.profileId), ...pending.filter(operation => operation.kind === "sign-up"
-        && (operation.credentials.phase !== "planned" || lstatMaybe(join(locator.stateRoot, "profiles", operation.profileId, "state.db")) !== undefined
-          || lstatMaybe(join(locator.stateRoot, "machine", "credential-keys", `${operation.profileId}.json`)) !== undefined)).map(operation => operation.profileId)])];
+      return startupIds(locator.stateRoot, document, pending);
     },
     captureStoppedProfileUpgrade(this: UpgradeLease, profileId: string, purpose: UpgradePurpose) {
       if (mode !== "exclusive") fail("profile-stopped-upgrade-exclusive-required");
