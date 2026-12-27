@@ -8,7 +8,7 @@ import { createNativeBrowserProbe } from "../../../../src/backend/runtime/browse
 import { BrowserRootsSchema } from "../../../../src/backend/storage/browser-root-contract.js";
 import { createBrowserRoots } from "../../../../src/backend/storage/browser-roots.js";
 import { profileProcessQuery } from "../../../../src/backend/storage/maintenance/process-closure.js";
-import { proveWindowsProfileClosed } from "../../../../src/backend/storage/maintenance/profile-inventory.js";
+import { proveWindowsProfileClosed } from "../../../../src/backend/storage/browser-root-closure.js";
 import { createPrivateDirectory } from "../../../../src/backend/storage/private-path.js";
 import { loadNative } from "../../../../src/backend/storage/windows-native-path.js";
 import { holdMappedView } from "../../../support/helpers/windows-private-path-fixture.js";

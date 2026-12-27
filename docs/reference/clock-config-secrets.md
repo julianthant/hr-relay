@@ -565,7 +565,7 @@ Windows refuses live export, restore, schema and control upgrades, layout migrat
 deletion and diagnostic cleanup of staging files. A refused deletion leaves the session and
 credentials intact. Ordinary reads, current-schema boot and unpublished signup cleanup remain available.
 
-`proveWindowsProfileClosed` in `storage/maintenance/profile-inventory.ts` checks a registered
+`proveWindowsProfileClosed` in `storage/browser-root-closure.ts` checks a registered
 person under the caller’s offline operation and installation lease. It uses the root check below
 for the person’s state and any registered browser directory outside it. Both checks use the same
 command and file rules in the table.
