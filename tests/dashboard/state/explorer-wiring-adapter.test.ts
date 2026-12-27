@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import { formatErrorCatalogFailure } from "../../../src/models/failures/error-catalog.js";
 import type { WorkflowExplorerWire } from "../../../src/models/dashboard/explorer.js";
 import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
@@ -133,4 +133,103 @@ it("aborts the unfinished explorer read when its section is left", async () => {
   assert.equal(signals.length, 1); assert.equal(signals[0]?.aborted, false);
   await act(async () => root.unmount());
   assert.equal(signals[0]?.aborted, true);
+});
+
+it("joins hidden catalog mismatches and resets in one fresh read for the latest version", async () => {
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const calls: boolean[] = [];
+  const client = { workflowExplorer: async (_signal?: AbortSignal, options?: { refresh?: boolean }) => {
+    calls.push(options?.refresh === true);
+    return wire;
+  } };
+  const rootContainer = document.createElement("div");
+  const root = createRoot(rootContainer);
+  function Probe({ version }: { version: number }) {
+    const { state, retry } = useExplorerWiring(client, served.id, version);
+    return createElement("button", { onClick: retry }, state.state);
+  }
+  const render = (version: number) => act(async () => root.render(createElement(Probe, { version })));
+  const wake = () => act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  try {
+    await render(served.version);
+    visibility.mockReturnValue("hidden");
+    await render(served.version + 1);
+    await act(async () => dropKeptResults(client));
+    await render(served.version + 2);
+    await act(async () => dropKeptResults(client));
+    await wake();
+    assert.deepEqual(calls, [true]);
+    visibility.mockReturnValue("visible");
+    await wake();
+    await wake();
+    assert.deepEqual(calls, [true, true]);
+    const button = rootContainer.querySelector("button");
+    assert.ok(button);
+    assert.equal(button.textContent, "refused");
+    visibility.mockReturnValue("hidden");
+    await act(async () => dropKeptResults(client));
+    await act(async () => button.click());
+    assert.deepEqual(calls, [true, true, true]);
+    visibility.mockReturnValue("visible");
+    await wake();
+    assert.equal(calls.length, 3);
+    await render(served.version);
+    assert.equal(button.textContent, "ready");
+  } finally {
+    await act(async () => root.unmount());
+    visibility.mockRestore();
+  }
+});
+
+it("aborts superseded Explorer reads and removes hidden wakes on deselection, replacement and disposal", async () => {
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const signals: AbortSignal[] = [];
+  const late = Promise.withResolvers<WorkflowExplorerWire>();
+  const client = { workflowExplorer: (signal?: AbortSignal) => {
+    assert.ok(signal);
+    signals.push(signal);
+    return late.promise;
+  } };
+  const other = { ...client };
+  const root = createRoot(document.createElement("div"));
+  function Probe({ owner, id }: { owner: typeof client; id?: string }) {
+    return useExplorerWiring(owner, id).state.state;
+  }
+  const render = (owner: typeof client, id?: string) => act(async () => root.render(createElement(Probe, { owner, id })));
+  const reveal = async () => {
+    visibility.mockReturnValue("visible");
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  };
+  try {
+    await render(client, served.id);
+    await act(async () => dropKeptResults(client));
+    assert.deepEqual(signals.map(signal => signal.aborted), [true, false]);
+    await render(client);
+    assert.equal(signals[1].aborted, true);
+    await render(client, served.id);
+    await render(other, served.id);
+    assert.deepEqual(signals.map(signal => signal.aborted), [true, true, true, false]);
+    visibility.mockReturnValue("hidden");
+    await act(async () => dropKeptResults(other));
+    await render(other);
+    await reveal();
+    assert.equal(signals.length, 4);
+    await render(other, served.id);
+    visibility.mockReturnValue("hidden");
+    await act(async () => dropKeptResults(other));
+    await render(client);
+    await reveal();
+    assert.equal(signals.length, 5);
+    await render(client, served.id);
+    visibility.mockReturnValue("hidden");
+    await act(async () => dropKeptResults(client));
+    await act(async () => root.render(null));
+    await reveal();
+    await act(async () => late.resolve(wire));
+    assert.equal(signals.length, 6);
+    assert.ok(signals.every(signal => signal.aborted));
+  } finally {
+    await act(async () => root.unmount());
+    visibility.mockRestore();
+  }
 });
