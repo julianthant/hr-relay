@@ -3,20 +3,22 @@ import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, it, vi } from 'vitest';
+import type { AssistantQueries } from '../../../../src/dashboard/client/index.js';
+import { ChatGptAccountContext, createServedChatGptAccountPort } from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { createSpreadsheetWiringAdapter } from '../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import { AssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
 import { createHubAssistantSession } from '../../../../src/dashboard/surfaces/shell/hub-assistant-model.js';
-import type { AssistantTurnOperation } from '../../../../src/models/dashboard/assistant.js';
+import type { AssistantM1Request } from '../../../../src/models/dashboard/assistant.js';
 import { createRunJourneyWorld } from '../../../support/helpers/dashboard/run-journey-world.js';
 import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings-storage-doctor-fixtures.js';
 
 const world = createRunJourneyWorld();
 afterEach(world.cleanup, 60_000);
 
-it('retains the stored attachment once when the panel remounts before queue acknowledgement', async () => {
+it.each(['remount', 'refresh', 'switch', 'aborted history', 'late readback', 'explicit Retry'] as const)('retains the stored attachment once after %s', async mode => {
   const relay = await world.open('assistant-models');
   const { client } = relay;
   await client.readProfileSession();
@@ -30,27 +32,70 @@ it('retains the stored attachment once when the panel remounts before queue ackn
   }, sessionStorage, profileId, lifetime.signal);
   const chatId = history.chats.selectedId?.();
   assert.ok(chatId);
-  const session = createHubAssistantSession(chatId, createSpreadsheetWiringAdapter(client));
+  const adapter = createSpreadsheetWiringAdapter(client);
+  const session = createHubAssistantSession(chatId, adapter, { retainedDraft: history.draft(chatId) });
+  const other = mode === 'switch' ? createHubAssistantSession((await history.chats.create()).id, adapter) : undefined;
+  if (other) await history.chats.select?.(chatId);
+  const account = createServedChatGptAccountPort(client);
   const gate = Promise.withResolvers<void>();
   const change = client.assistantChangeTurn.bind(client);
+  const conversation = client.assistantConversation.bind(client);
+  const attempts: AssistantM1Request[] = [];
   const stored: string[] = [];
-  const queries = { ...client, async assistantChangeTurn(operation: AssistantTurnOperation, signal?: AbortSignal) {
-    const result = await change(operation, signal);
-    if (operation.operation === 'enqueue' && result.state === 'updated') stored.push(operation.request.messageId);
-    await gate.promise;
-    return result;
-  } };
-  function Harness({ version }: { version: number }) {
-    const served = useAssistantController(queries, profileId, { history, chatId, readModels: false });
-    return createElement(AssistantPanel, { key: version, served: { ...served, canCompose: true }, draft: session.draft,
-      conversationPort: session.conversationPort, onAttachFile: file => file ? session.attach(file) : Promise.resolve(null) });
+  const observed = vi.spyOn(history, 'observe');
+  const sends = vi.spyOn(session.draft, 'runSend');
+  const retained = vi.spyOn(session.conversationPort, 'retain');
+  let subscriptions = 0;
+  const subscribe = session.conversationPort.subscribe;
+  if (subscribe) vi.spyOn(session.conversationPort, 'subscribe').mockImplementation(listener => {
+    subscriptions++;
+    const stop = subscribe(listener);
+    return () => {
+      subscriptions--;
+      stop();
+    };
+  });
+  let unavailable = mode === 'late readback';
+  const queries: AssistantQueries = {
+    ...client,
+    async assistantRespond(request, signal) {
+      attempts.push(request);
+      if (attempts.length === 1) throw new Error('Connection lost before delivery');
+      const result = await client.assistantRespond(request, signal);
+      if (result.receipt) stored.push(result.receipt.messageId);
+      return result;
+    },
+    async assistantConversation(id, signal) {
+      if (unavailable) throw new Error('Readback unavailable');
+      return conversation(id, signal);
+    },
+    async assistantChangeTurn(operation, signal) {
+      if (operation.operation === 'enqueue') attempts.push(operation.request);
+      const result = await change(operation, signal);
+      if (operation.operation === 'enqueue' && result.state === 'updated') stored.push(operation.request.messageId);
+      await gate.promise;
+      if (unavailable) throw new Error('Acknowledgement lost');
+      return result;
+    },
+  };
+  if (mode === 'explicit Retry') delete queries.assistantChangeTurn;
+  let turn: string | undefined;
+  function Harness({ current, version, open }: { current: typeof session; version: number; open: boolean }) {
+    const id = current.conversationPort.initial().id;
+    const served = useAssistantController(queries, profileId, { history, chatId: id, readModels: open });
+    turn = served.state.turn.state;
+    return createElement(AssistantPanel, { key: id + version, served, draft: current.draft,
+      conversationPort: current.conversationPort, onAttachFile: file => file ? current.attach(file) : Promise.resolve(null) });
   }
   vi.stubGlobal('ResizeObserver', MeasurementFreeResizeObserver);
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
-  const show = (version: number) => act(async () => root.render(createElement(TooltipProvider, null, createElement(Harness, { version }))));
+  const show = (current = session, version = 1, open = false) => act(async () => root.render(createElement(ChatGptAccountContext.Provider, { value: account },
+    createElement(TooltipProvider, null, createElement(Harness, { current, version, open })))));
   try {
-    await show(1);
+    await show();
+    await act(async () => account.refresh());
+    assert.equal(account.getSnapshot().state, 'connected');
     const input = host.querySelector<HTMLInputElement>('input[type="file"]');
     const box = host.querySelector('textarea');
     assert.ok(input && box);
@@ -61,23 +106,93 @@ it('retains the stored attachment once when the panel remounts before queue ackn
       box.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await relay.press(() => host, /^Send message$/u);
-    const id = await relay.waitFor(() => stored[0], 'a confirmed queue write');
-    await show(2);
-    assert.equal(session.conversationPort.initial().files.length, 0);
-    assert.equal(host.querySelector('textarea')?.value, 'Read this note');
-    await act(async () => gate.resolve());
-    await relay.waitFor(() => session.conversationPort.initial().files[0], 'the retained file');
+    if (mode === 'explicit Retry') {
+      await relay.waitFor(() => turn === 'failed' ? true : undefined, 'the failed direct turn');
+      assert.equal(attempts.length, 1);
+      assert.equal(session.draft.read().files.length, 1);
+      assert.equal(session.conversationPort.initial().files.length, 0);
+      await relay.press(() => host, /^Retry$/u);
+      await relay.waitFor(() => attempts.length === 2 && turn !== 'waiting' ? true : undefined, 'the completed retry');
+      assert.equal(turn, 'idle');
+      assert.deepEqual(attempts[1], attempts[0]);
+    } else {
+      await relay.waitFor(() => stored[0], 'a confirmed queue write');
+      if (mode === 'refresh') {
+        const before = account.getSnapshot();
+        await act(async () => account.refresh());
+        assert.notEqual(account.getSnapshot(), before);
+        assert.equal(account.getSnapshot().state, 'connected');
+      }
+      if (other) {
+        const id = other.conversationPort.initial().id;
+        await history.chats.select?.(id);
+        await show(other);
+        assert.equal(subscriptions, 0);
+        assert.equal(history.chats.selectedId?.(), id);
+        assert.equal(host.querySelector('textarea')?.value, '');
+        await history.refresh(chatId);
+        await history.chats.select?.(chatId);
+        await show();
+        assert.equal(history.chats.selectedId?.(), chatId);
+      }
+      if (mode === 'remount') await show(session, 2);
+      assert.equal(session.conversationPort.initial().files.length, 0);
+      assert.equal(host.querySelector('textarea')?.value, 'Read this note');
+      if (mode === 'aborted history') lifetime.abort();
+      const sending = sends.mock.results[0];
+      assert.ok(sending?.type === 'return');
+      await act(async () => {
+        gate.resolve();
+        await sending.value;
+      });
+      if (unavailable) {
+        assert.equal(attempts.length, 1);
+        assert.equal(session.conversationPort.initial().files.length, 0);
+        assert.equal(session.draft.read().files.length, 1);
+        unavailable = false;
+        observed.mockClear();
+        await show(session, 1, true);
+        await relay.waitFor(() => observed.mock.calls[0], 'the follow-up conversation read');
+      }
+    }
+    if (mode === 'aborted history') {
+      assert.equal(retained.mock.calls.length, 0);
+      assert.equal(session.draft.read().files.length, 1);
+      assert.equal(host.querySelector('textarea')?.value, 'Read this note');
+      assert.equal(attempts.length, 1);
+      return;
+    }
+    assert.equal(retained.mock.calls.length, 1);
+    assert.equal(subscriptions, 1);
     assert.deepEqual(session.conversationPort.initial().files.map(file => file.name), ['note.txt']);
+    assert.equal(session.draft.read().files.length, 0);
     assert.equal(host.querySelector('textarea')?.value, '');
-    const view = await client.assistantConversation(chatId);
-    assert.ok(view.messages.some(row => row.id === id) || view.turnQueue?.items.some(row => row.messageId === id));
+    if (other) assert.deepEqual(other.conversationPort.initial().files, []);
+    const send = host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
+    const form = host.querySelector('form[aria-label="Message composer"]');
+    assert.ok(form);
+    await act(async () => {
+      if (send) send.click();
+      else form.requestSubmit();
+    });
+    assert.equal(sends.mock.calls.length, 1);
+    assert.equal(attempts.length, mode === 'explicit Retry' ? 2 : 1);
+    const [request] = attempts;
+    assert.ok(request?.attachments?.length === 1);
+    assert.equal(request.conversationId, chatId);
+    assert.deepEqual(stored, [request.messageId]);
+    const view = await conversation(chatId);
+    const rows = [...view.messages.filter(row => row.id === request.messageId), ...view.turnQueue?.items.filter(row => row.messageId === request.messageId) ?? []];
+    assert.deepEqual(rows.map(row => row.attachments), [[{ id: request.attachments[0], name: 'note.txt' }]]);
     assert.equal(stored.length, 1);
     assert.equal(relay.stored.writeIntents(), 0);
     assert.deepEqual(relay.stored.writeAttempts(), []);
   } finally {
     gate.resolve();
     await act(async () => root.unmount());
+    account.dispose();
     lifetime.abort();
     host.remove();
   }
+  assert.equal(subscriptions, 0);
 });
