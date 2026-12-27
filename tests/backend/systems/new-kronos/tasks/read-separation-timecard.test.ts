@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { readSeparationTimecardTask } from "../../../../../src/backend/systems/new-kronos/tasks/read-separation-timecard.js";
 import { ReadSeparationTimecardOutputSchema } from "../../../../../src/models/systems/new-kronos/read-separation-timecard.js";
+import type { DataPoint } from "../../../../../src/rules/workflow/task-provenance.js";
 import { taskFailer } from "../../../../../src/workflow-kit/task.js";
 import { createDeterministicNewKronosDriver } from "../../../../support/helpers/dashboard/served-fixtures/new-kronos-fake.js";
 
@@ -16,7 +17,7 @@ it("reads a separation timecard from driver output that carries In-punch dates",
   const window = { rangeStart: "06/01/2026", rangeEnd: "06/30/2026" };
   const driverRead = await driver.readSeparationTimecard({ employeeId: EMPLOYEE_ID, ...window });
   assert.deepEqual(driverRead.grid.inPunchDates, PUNCH_DATES);
-  const recorded: unknown[] = [];
+  const recorded: DataPoint[] = [];
   const { contract, impl } = readSeparationTimecardTask;
   const output = await impl.run({
     input: contract.input.parse({ emplId: EMPLOYEE_ID, ...window }),
@@ -25,7 +26,7 @@ it("reads a separation timecard from driver output that carries In-punch dates",
       signal: new AbortController().signal,
       log: { info() {}, warn() {}, debug() {} },
       fail: taskFailer(contract),
-      recordData: entries => { recorded.push(...(Array.isArray(entries) ? entries : [entries])); },
+      recordData: entries => { recorded.push(...[entries].flat()); },
       captureScreenshot: async () => undefined,
     },
   });
