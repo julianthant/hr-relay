@@ -9,6 +9,7 @@ import { z } from "zod";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { crashRecoveryReads } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { openLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { traceSqliteStatements } from "../../../perf/sqlite-statement-counter.js";
 import { seedStorageReadFixture } from "../../../perf/storage-read-fixture.js";
@@ -226,6 +227,18 @@ export function boundedRecoveryPlan(name: string, plan: readonly string[]): bool
     || isDeepStrictEqual(plan, [acquisition, "MATERIALIZE history", references, command, "SCAN history", "SCAN acquisition", "SCAN h", command, order]);
 }
 
+function collectRecoveryReads(database: DatabaseSync, collected: Map<string, Set<string>>): void {
+  const reader = (name: keyof typeof crashRecoveryReads) => ({
+    prepare(sql: string) {
+      addStatement(collected, sql, `crashRecoveryReads.${name}`);
+      return database.prepare(sql);
+    },
+  });
+  crashRecoveryReads.auditPayloadsWithOutcome(reader("auditPayloadsWithOutcome"), "synthetic-command");
+  crashRecoveryReads.claimThroughLatest(reader("claimThroughLatest"), "synthetic-run", 1);
+  crashRecoveryReads.hasAttemptingPark(reader("hasAttemptingPark"));
+}
+
 export async function auditStoreQueryPlans(): Promise<PlanAudit> {
   const { statements: collected, tempDdl } = literalStatements();
   for (const [sql, sources] of await tracedStatements()) for (const source of sources) addStatement(collected, sql, source);
@@ -241,6 +254,7 @@ export async function auditStoreQueryPlans(): Promise<PlanAudit> {
       }
       database.function("terminal_owner", { directOnly: true }, owner => Number(owner === null));
       for (const statement of tempDdl) database.exec(statement);
+      collectRecoveryReads(database, collected);
       return auditPlans(database, collected);
     } finally {
       database.close();
