@@ -336,7 +336,7 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
 });
 
 it.each(["moving", "configuring", "settled", "complete stage", "durable complete", "pin inode", "stale lock", "extra stage", "bad fences",
-  "before commit", "after commit", "close", "reader disposal", "dual disposal", "lost lock", "WAL failure", "rollback pending", "committed pending", "published pending", "old marker", "new marker", "new witness"] as const)(
+  "before commit", "after commit", "close", "reader disposal", "dual disposal", "witness disposal", "lost lock", "WAL failure", "rollback pending", "committed pending", "published pending", "old marker", "new marker", "new witness"] as const)(
   "resumes only proved stopped predecessor layout prefixes across lifetimes (%s)", async point => {
     const f = await predecessor(true), target = realpathSync(mkdtempSync(join(tmpdir(), "relay-layout-legacy-")));
     const { workspace } = f.profile, binding = f.before.binding;
@@ -360,12 +360,16 @@ it.each(["moving", "configuring", "settled", "complete stage", "durable complete
         await assert.rejects(restart(), /before settings/u);
         const files = legacyLayoutFiles(target, binding.profileId, DatabaseSync);
         const original = readFileSync(files.witness);
-        if (["close", "reader disposal", "dual disposal", "before commit", "after commit", "lost lock", "WAL failure"].includes(point)) {
+        if (["close", "reader disposal", "dual disposal", "witness disposal", "before commit", "after commit", "lost lock", "WAL failure"].includes(point)) {
           await lifetime.close();
           const prior = layoutEvidence(workspace, target);
           await interruptLayout(point, workspace, target, files);
           const interrupted = layoutEvidence(workspace, target);
-          if (point.endsWith("disposal") || point === "close") assert.deepEqual(interrupted, prior);
+          if (point === "witness disposal") {
+            assert.equal(existsSync(files.lock), true);
+            const lock = "control/stopped-store-" + binding.profileId + ".lock";
+            assert.deepEqual(interrupted.map(tree => tree.filter(row => row.path !== lock)), prior);
+          } else if (point.endsWith("disposal") || point === "close") assert.deepEqual(interrupted, prior);
           else {
             await assert.rejects(restart());
             assert.deepEqual(layoutEvidence(workspace, target), interrupted);

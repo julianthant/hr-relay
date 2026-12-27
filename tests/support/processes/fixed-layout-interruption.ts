@@ -12,7 +12,7 @@ import { withVerifiedBackupCopy } from "../../../src/backend/storage/sqlite/veri
 import { hasUnprovedSourceClosure } from "../../../src/backend/storage/source-closure.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
 
-const [point, workspace, target, pin] = z.tuple([z.enum(["before commit", "after commit", "close", "reader disposal", "dual disposal", "lost lock", "WAL failure"]), z.string(), z.string(), z.string()]).parse(process.argv.slice(2));
+const [point, workspace, target, pin] = z.tuple([z.enum(["before commit", "after commit", "close", "reader disposal", "dual disposal", "witness disposal", "lost lock", "WAL failure"]), z.string(), z.string(), z.string()]).parse(process.argv.slice(2));
 const lifetime = await RuntimeLifetimeLock.acquire(0);
 const start = () => prepareApplicationDataWorkspace(workspace, target, lifetime, { hostFacts: { primaryDisplay: null } });
 function containsFailure(error: unknown, fault: Error): boolean {
@@ -20,13 +20,13 @@ function containsFailure(error: unknown, fault: Error): boolean {
     || error instanceof Error && containsFailure(error.cause, fault);
 }
 
-if (point === "reader disposal" || point === "dual disposal") {
+if (point.endsWith("disposal")) {
   const primary = new Error("layout-read-fault"), cleanup = new Error("layout-disposal-fault");
   const remove = fs.rmSync, execute = DatabaseSync.prototype.exec;
   let attempts = 0, reading = false;
   const prior = readFileSync(pin);
   DatabaseSync.prototype.exec = function (sql) {
-    if (sql === "PRAGMA query_only=ON; BEGIN" && !fs.existsSync(pin.replace(/\.pin$/u, ".lock"))) {
+    if (sql === "PRAGMA query_only=ON; BEGIN" && fs.existsSync(pin.replace(/\.pin$/u, ".lock")) === (point === "witness disposal")) {
       reading = true;
       if (point === "dual disposal") throw primary;
     }

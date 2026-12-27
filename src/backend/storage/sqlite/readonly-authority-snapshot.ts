@@ -23,6 +23,7 @@ export { AuthoritySourceChangedError, readonlyAuthorityCopyPrefix } from "./auth
 export function isAuthoritySourceChanged(error: unknown): boolean {
   return error instanceof AuthoritySourceChangedError || error instanceof Error && error.cause !== undefined && isAuthoritySourceChanged(error.cause);
 }
+
 function identity(stats: BigIntStats | undefined, includeTimes = true): string {
   return stats === undefined ? "absent" : [stats.dev, stats.ino, stats.mode, stats.size, ...(includeTimes ? [stats.mtimeNs, stats.ctimeNs] : [])].join(":");
 }
@@ -59,15 +60,14 @@ type ReusableSnapshot = {
   readers: number;
   retired: boolean;
 };
-const readerScope = new AsyncLocalStorage<true>();
-export function withReaderScopedSnapshots<T>(work: () => T): T {
-  return readerScope.run(true, work);
-}
-const reusableSnapshots = new AsyncLocalStorage<{ active: boolean; bytes: bigint; copies: Map<string, ReusableSnapshot> }>();
+const reusableSnapshots = new AsyncLocalStorage<"reader" | { active: boolean; bytes: bigint; copies: Map<string, ReusableSnapshot> }>();
 const maxReusableSnapshotBytes = 256n * 1024n * 1024n;
 
-export async function withReusableReadonlyAuthoritySnapshots<T>(body: () => Promise<T>): Promise<T> {
-  if (reusableSnapshots.getStore()?.active) return body();
+export async function withReusableReadonlyAuthoritySnapshots<T>(body: () => Promise<T>, lifetime: "operation" | "reader" = "operation"): Promise<T> {
+  const prior = reusableSnapshots.getStore();
+  if (prior === "reader") return body();
+  if (lifetime === "reader") return reusableSnapshots.run("reader", body);
+  if (prior?.active) return body();
   const copies = new Map<string, ReusableSnapshot>();
   const scope = { active: true, bytes: 0n, copies };
   let primary: { error: unknown } | undefined;
@@ -155,9 +155,9 @@ export function createReadonlyAuthoritySnapshot(sourcePath: string): ReadonlySna
       return scope.view ??= Object.freeze({ path: scope.snapshot.path, assertUnchanged: scope.snapshot.assertUnchanged, dispose() {}, pointInTime: true, startupProof: scope.snapshot.startupProof, startupRows: scope.snapshot.startupRows });
     }
   }
-  if (readerScope.getStore()) return copyReadonlyAuthoritySnapshot(sourcePath);
-  const marker = snapshotMarker(sourcePath);
   const reuse = reusableSnapshots.getStore();
+  if (reuse === "reader") return copyReadonlyAuthoritySnapshot(sourcePath);
+  const marker = snapshotMarker(sourcePath);
   if (reuse?.active) {
     const { copies } = reuse;
     const cached = copies.get(sourcePath);
