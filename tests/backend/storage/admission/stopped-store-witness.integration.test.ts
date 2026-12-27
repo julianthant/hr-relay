@@ -2,14 +2,14 @@ import { readFenceTree } from "../../../../src/backend/storage/sqlite/restore-fe
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { startupStandingForProfile } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
-import { upgradeProfileAtStartup } from "../../../../src/backend/storage/maintenance/upgrade.js";
+import { upgradeProfileAtStartup, upgradeReadyProfileStorage } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { createGeneratedArtifactRepository } from "../../../../src/backend/storage/sqlite/generated-artifacts.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
-import { existsSync, fstatSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, fstatSync, lstatSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
@@ -411,7 +411,58 @@ function registeredExports(database: DatabaseSync) {
   return createGeneratedArtifactRepository({ database, mutate: work => work().result }).exports;
 }
 
-it.each(["held", "direct", "healthy", "rollback", "completion"] as const)("checks the schema 56 protected export through %s startup", async scenario => {
+async function interruptUpgrade(scenario: "rollback" | "completion",
+  direct: () => Promise<unknown>, path: string, store: ReturnType<typeof storeOwner>) {
+  const files = witnessFiles(store), replace = privatePath.replacePrivateFile, stop = new Error("interrupted stopped migration");
+  const hook = vi.spyOn(privatePath, "replacePrivateFile").mockImplementation((stage, target) => {
+    replace(stage, target);
+    if (scenario === "completion" && target === files.witness) throw stop;
+    if (scenario === "rollback" && target === files.pin) throw stop;
+  });
+  try { await assert.rejects(direct, stop); } finally { hook.mockRestore(); }
+  assert.throws(() => requireStoreWitness(store, path), witnessRefusal("stale"));
+  using database = new DatabaseSync(path, { readOnly: true });
+  assert.equal(readMetaRow(database).schema_version, scenario === "rollback" ? 56 : CURRENT_AUTHORITY_SCHEMA_VERSION);
+}
+
+function backupEvidence(root: string) {
+  if (!existsSync(root)) return undefined;
+  return readdirSync(root).sort().map(name => [name, readFileSync(join(root, name))]);
+}
+
+async function refuseBeforeCutover(scenario: "locked" | "republished", fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>,
+  store: ReturnType<typeof storeOwner>, paths: string[]) {
+  const { machine, stateRoot, path } = fixture, { profileId } = store.binding;
+  const lock = join(store.control, `stopped-store-${profileId}.lock`), backups = join(stateRoot, "backups", "authority");
+  const snapshot = () => ({ files: evidenceBytes([...paths, lock]), members: readdirSync(stateRoot).sort(), backups: backupEvidence(backups) });
+  let before: ReturnType<typeof snapshot> | undefined;
+  let tick = 0;
+  const now = vi.spyOn(performance, "now");
+  try {
+    const attempt = () => upgradeProfileAtStartup(profileBrowserClosure, machine, profileId, {
+      hostFacts: { primaryDisplay: null }, clock: systemClock, onStage(stage) {
+        if (stage !== "migration") return;
+        if (scenario === "locked") {
+          writeFileSync(lock, JSON.stringify({ nonce: randomUUID() }), { flag: "wx", mode: 0o600 });
+          now.mockImplementation(() => ++tick * 10_001);
+        } else inspectStoppedStore(store, "stop");
+        before = snapshot();
+      },
+    });
+    if (scenario === "locked") await assert.rejects(attempt, { code: "PRIVATE_FILE_LOCK_UNAVAILABLE" });
+    else await assert.rejects(attempt, witnessRefusal("replay"));
+    assert.ok(before?.backups?.length);
+    assert.deepEqual(snapshot(), before);
+    assert.notEqual(startupStandingForProfile(fixture.lifetime, profileId)?.standing, "open");
+    using source = new DatabaseSync(path, { readOnly: true });
+    assert.equal(inspectNativeAuthority(source, 56).schemaVersion, 56);
+  } finally {
+    now.mockRestore();
+    if (scenario === "locked" && before) unlinkSync(lock);
+  }
+}
+
+it.each(["held", "direct", "manual", "locked", "republished", "healthy", "rollback", "completion"] as const)("checks the schema 56 protected export through %s startup", async scenario => {
   const fixture = await createBoundProfileFixture();
   const backup = vi.spyOn(AuthorityBackupService.prototype, "request");
   const closed = vi.spyOn(profileBrowserClosure, "probeClosed").mockResolvedValue(undefined);
@@ -433,7 +484,7 @@ it.each(["held", "direct", "healthy", "rollback", "completion"] as const)("check
     assert.equal(prior.schemaVersion, 56);
     assert.equal(prior.version, 2);
     const direct = () => upgradeProfileAtStartup(profileBrowserClosure, machine, profileId, { hostFacts, clock: systemClock });
-    const changed = scenario === "held" || scenario === "direct";
+    const changed = scenario === "held" || scenario === "direct" || scenario === "manual";
     if (changed) {
       using database = new DatabaseSync(path);
       const exports = registeredExports(database);
@@ -441,22 +492,25 @@ it.each(["held", "direct", "healthy", "rollback", "completion"] as const)("check
       assert.equal(inspectNativeAuthority(database, 56).authorityGeneration, prior.generation);
       assert.notEqual(readFenceTree(database).digest, prior.fences);
     }
-    const paths = [path, files.pin, files.enrolled, files.witness], before = evidenceBytes(paths);
+    const logs = ["timeline.db", "dashboard.db"].flatMap(name => ["", "-wal", "-shm"].map(suffix => join(stateRoot, name + suffix)));
+    for (const log of logs) if (existsSync(log)) unlinkSync(log);
+    assert.ok(logs.every(log => !existsSync(log)));
+    const paths = [path, files.pin, files.enrolled, files.witness, ...logs], before = evidenceBytes(paths);
+    if (scenario === "locked" || scenario === "republished") {
+      await refuseBeforeCutover(scenario, fixture, store, paths);
+      return;
+    }
     const backups = join(stateRoot, "backups", "authority");
-    if (scenario === "direct") {
-      await assert.rejects(direct, witnessRefusal("generation"));
+    const membership = backupEvidence(backups);
+    if (scenario === "direct" || scenario === "manual") {
+      const manual = () => upgradeReadyProfileStorage(profileBrowserClosure, machine, profileId, { input: { plan: false, hostFacts }, clock: systemClock });
+      await assert.rejects(scenario === "direct" ? direct : manual, witnessRefusal("generation"));
+      assert.equal(backup.mock.calls.length, 0);
+      assert.deepEqual(backupEvidence(backups), membership);
+      assert.notEqual(startupStandingForProfile(lifetime, profileId)?.standing, "open");
     } else {
       if (scenario === "rollback" || scenario === "completion") {
-        const replace = privatePath.replacePrivateFile, stop = new Error("interrupted stopped migration");
-        const hook = vi.spyOn(privatePath, "replacePrivateFile").mockImplementation((stage, target) => {
-          replace(stage, target);
-          if (scenario === "completion" && target === files.witness) throw stop;
-          if (scenario === "rollback" && target === files.pin) throw stop;
-        });
-        try { await assert.rejects(direct, stop); } finally { hook.mockRestore(); }
-        assert.throws(() => requireStoreWitness(store, path), witnessRefusal("stale"));
-        using database = new DatabaseSync(path, { readOnly: true });
-        assert.equal(readMetaRow(database).schema_version, scenario === "rollback" ? 56 : CURRENT_AUTHORITY_SCHEMA_VERSION);
+        await interruptUpgrade(scenario, direct, path, store);
       }
       machine.release();
       await initializeRegisteredPersonStores(workspace, lifetime, hostFacts, systemClock);
