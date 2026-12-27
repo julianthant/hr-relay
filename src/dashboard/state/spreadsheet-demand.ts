@@ -50,13 +50,14 @@ function releaseUnused(library: SpreadsheetLibrary) {
 export function watchLibrary(library: SpreadsheetLibrary, kind: Demand, start: () => void) {
   const owner = new AbortController();
   library.consumers.set(owner, kind);
-  const release = () => {
+  const release = (immediate = false) => {
     if (!library.consumers.delete(owner)) return;
     owner.abort();
-    releaseUnused(library);
+    if (immediate) releaseUnused(library);
+    else queueMicrotask(() => releaseUnused(library));
   };
   window.addEventListener('pagehide', event => {
-    if (!event.persisted) release();
+    if (!event.persisted) release(true);
   }, { signal: owner.signal });
   void Promise.resolve().then(() => {
     if (!owner.signal.aborted) start();
