@@ -143,10 +143,11 @@ export function useRunDialogMachine(input: MachineInput): { readonly state: RunD
     }
     machine.latest = input;
     machine.connected = true;
-    if (machine.autoStart) {
+    if (machine.autoStart) queueMicrotask(() => {
+      if (!machine.connected || machine.latest !== input || !machine.autoStart) return;
       machine.autoStart = false;
-      machine.latest.effects.autoStart();
-    }
+      input.effects.autoStart();
+    });
     return () => { machine.connected = false; };
   });
 
