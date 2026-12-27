@@ -105,13 +105,30 @@ it("reports the packaged worker step and code without its private diagnostics", 
   expect(ipcFailure("worker-step:private:12:34\n/private/folder", "after-ready")).toBe("after-ready IPC_EXIT");
 });
 
+it("counts packaged warning receipts across the stop request without exposing child output", () => {
+  const replay = "[dashboard] finishing the last quit-time backup.";
+  const warning = "[dashboard] Backup not made. Windows could not confirm that the files were closed.";
+  const pending = "[dashboard] Backup could not be confirmed. Relay will try again.";
+  const before = replay + "\r\n" + pending + "\ncustody:process-query timeout\r\n" + warning.slice(0, 12);
+  const after = warning.slice(12) + "\r\nprivate text\n" + pending;
+  expect(backupReceipt(before + after, before.length))
+    .toBe("windows-root-unproved process-query timeout startup-replay=present warnings=3 before-ready=1 across-stop=1 after-stop=1");
+  const noise = replay + " private text\n" + warning + " private text\n";
+  expect(backupReceipt(noise + "custody:process-query timeout private text\n" + warning, noise.length))
+    .toBe("windows-root-unproved startup-replay=absent warnings=1 before-ready=0 across-stop=0 after-stop=1");
+  expect(backupReceipt(replay + "\r\n" + warning, 10))
+    .toBe("windows-root-unproved startup-replay=present warnings=1 before-ready=0 across-stop=0 after-stop=1");
+  expect(backupReceipt(noise, 0)).toBeUndefined();
+});
+
 const custodyStages = ["inventory", "process-query", "protected-set-drift", "restart-manager", ...queryOutcomes.map(value => "process-query " + value)];
+const backupWarnings = ["windows-root-unproved", "windows-root-busy", "windows-root-changed", "authority-readonly-source-journal-unsettled",
+  "windows-backup-stage-changed", "windows-backup-pending", "windows-backup-published", "unclassified"]
+  .map(code => ({ code, message: "[dashboard] " + backupRefusalMessage(new Error(code)) }));
 
 function backupWarning(stderr: string) {
   const lines = stderr.split(/\r?\n/u);
-  for (const code of ["windows-root-unproved", "windows-root-busy", "windows-root-changed", "authority-readonly-source-journal-unsettled",
-    "windows-backup-stage-changed", "windows-backup-pending", "windows-backup-published", "unclassified"]) {
-    const message = "[dashboard] " + backupRefusalMessage(new Error(code));
+  for (const { code, message } of backupWarnings) {
     const index = lines.indexOf(message);
     if (index < 0) continue;
     const stage = custodyStages.find(value => lines[index - 1] === "custody:" + value);
@@ -123,6 +140,25 @@ function backupWarning(stderr: string) {
     return { reason, message };
   }
   return undefined;
+}
+
+function backupReceipt(stderr: string, stopOffset: number) {
+  const warning = backupWarning(stderr);
+  if (!warning) return undefined;
+  const lines = stderr.split(/\r?\n/u);
+  const replay = lines.includes("[dashboard] finishing the last quit-time backup.") ? "present" : "absent";
+  const prefix = stderr.slice(0, stopOffset);
+  const boundary = prefix.split("\n").length - 1;
+  let before = 0;
+  let across = 0;
+  let after = 0;
+  for (const [index, line] of lines.entries()) {
+    if (!backupWarnings.some(entry => entry.message === line)) continue;
+    if (index < boundary || stopOffset === stderr.length) before++;
+    else if (index === boundary && stopOffset > 0 && !prefix.endsWith("\n")) across++;
+    else after++;
+  }
+  return `${warning.reason} startup-replay=${replay} warnings=${before + across + after} before-ready=${before} across-stop=${across} after-stop=${after}`;
 }
 
 type Profile = Awaited<ReturnType<typeof createBoundProfileFixture>>;
@@ -231,17 +267,21 @@ async function runSession(runtime: string, folder: string, options: WindowsRun) 
   }
   const messages: unknown[] = [];
   let stderr = "";
+  let stopOffset = 0;
   await runWindowsIpc([...preload, join(folder, "relay-backend.js")], { ...options, env: { ...env, WINDIR: env.SystemRoot } }, child => {
     child.stderr?.on("data", (chunk: string) => { stderr += chunk; });
     child.on("message", (message: unknown) => {
       messages.push(message);
       if (messages.length === 1 && typeof message === "object" && message !== null && "type" in message
-        && message.type === "hrauto-dashboard-ready") child.send({ type: "relay-dashboard-stop" });
+        && message.type === "hrauto-dashboard-ready") {
+        stopOffset = stderr.length;
+        child.send({ type: "relay-dashboard-stop" });
+      }
     });
   });
   expect(messages).toEqual([{ type: "hrauto-dashboard-ready" }, { type: "relay-dashboard-stopped", state: "clean" }]);
-  const warning = backupWarning(stderr);
-  expect(warning?.message, warning?.reason).toBeUndefined();
+  const receipt = backupReceipt(stderr, stopOffset);
+  expect(receipt, receipt).toBeUndefined();
   expect(readPendingShutdownBackup(workspace)?.size, "Packaged shutdown left a pending backup").toBeUndefined();
   expect(existsSync(backupDirectory), "Packaged dashboard skipped the profile backup").toBe(true);
   expect(readdirSync(backupDirectory).filter(name => name.endsWith(".shutdown.sqlite.manifest.json"))).toHaveLength(1);
