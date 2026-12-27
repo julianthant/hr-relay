@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement, Profiler, useReducer, type ReactElement } from "react";
+import { act, createElement, Profiler, startTransition, Suspense, useReducer, type ReactElement } from "react";
+import { createRoot } from "react-dom/client";
+import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
+import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
+import { RunStartDialog } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
+import { FixtureCommandBinding } from "../../../support/helpers/dashboard/command-binding.js";
 import { afterEach, it, vi } from "vitest";
 import type { AppRouteState } from "../../../../src/dashboard/app/navigation/url-state.js";
 import { ViewNavigationProvider } from "../../../../src/dashboard/app/navigation/view-navigation.js";
@@ -79,6 +84,7 @@ async function openPdf(upload = false) {
     assert.match(drawn.text, /No PDFs selected/u);
     assert.doesNotMatch(drawn.text, /previous\.pdf/u);
     assert.ok(first);
+    assert.doesNotMatch(first.text, /original input cannot be reused|Could not load the earlier run|Retry/u);
     assert.equal(first.input?.pdfInput.draft, null);
     assert.deepEqual(first.input?.pdfInput.picks, {});
     assert.equal(first.input?.snapshot, null);
@@ -139,4 +145,91 @@ it.each(["reopen", "switch"])("keeps the new PDF request when a prior load settl
   assert.equal(restore.mock.calls.length, 1);
   assert.equal(preview.mock.calls.at(-1)?.[0].pdfInput.draft?.files[0]?.source.fileName, "previous.pdf");
   expectIdle();
+});
+
+it.each(["ready", "failed"])("clears a %s source before the first ordinary Input commit without closing", async result => {
+  const { dialog, navigate, pending, preview, expectEmpty } = await openPdf();
+  await act(async () => {
+    if (result === "ready") pending.resolve({ state: "available", snapshot: previous });
+    else pending.reject(new Error("unavailable"));
+  });
+  await settleAll();
+  if (result === "ready") assert.deepEqual(preview.mock.calls.at(-1)?.[0].snapshot, previous);
+  else assert.match(dialog.text(), /Could not load the earlier run.*Retry/su);
+  await navigate(true);
+  expectEmpty();
+});
+
+function scopedPdf(oneClick: boolean) {
+  const pending = Promise.withResolvers<Reply>();
+  const read = vi.fn<DashboardClient["rerunValues"]>().mockReturnValueOnce(pending.promise).mockResolvedValue({ state: "available", snapshot: previous });
+  const restore = vi.spyOn(pdfs, "restorePdfRun");
+  const preview = vi.spyOn(requests, "useRunStartInputPreview");
+  const close = vi.fn();
+  const unexpected = vi.fn(async () => { throw new Error("unexpected launch"); });
+  const client = h.stubClient({ rerunValues: read, submitStartPlan: unexpected, executeCommand: unexpected, previewRerunWarnings: unexpected });
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const suspended = vi.fn((): never => { throw blocked.promise; });
+  const blocked = Promise.withResolvers<void>();
+  function render(requestKey: number, abandon = false) {
+    const dialog = createElement(RunStartDialog, {
+      open: true, actorId: h.ACTOR_ID, panelWorkflowId: pdf.workflowId, catalog: RUN_DIALOG_PDF_CATALOG, onOpenChange: close,
+      rerun: { source: abandon ? { ...source } : source, oneClick },
+    });
+    root.render(createElement(ToastProvider, null, createElement(DashboardClientProvider, { client,
+      children: createElement(FixtureCommandBinding, { actorId: h.ACTOR_ID, requestKey,
+        children: createElement(Suspense, { fallback: null }, dialog, abandon ? createElement(suspended) : null) }) })));
+  }
+  function expectIdle() {
+    assert.equal(close.mock.calls.length, 0);
+    assert.equal(unexpected.mock.calls.length, 0);
+  }
+  return { render, pending, read, restore, preview, expectIdle, suspended, unmount: () => root.unmount() };
+}
+
+it.each([
+  { reply: "success", aba: false }, { reply: "sample", aba: false },
+  { reply: "success", aba: true }, { reply: "sample", aba: true },
+])("requires explicit retry after day replacement with delayed $reply and ABA $aba", async ({ reply, aba }) => {
+  const view = scopedPdf(true);
+  try {
+    await act(async () => view.render(0));
+    assert.equal(view.read.mock.calls.length, 1);
+    await act(async () => view.render(1));
+    if (aba) await act(async () => view.render(0));
+    await act(async () => view.pending.resolve(reply === "sample" ? { state: "refused", code: "sample-run" } : { state: "available", snapshot: previous }));
+    await settleAll();
+    assert.equal(view.restore.mock.calls.length, 0);
+    assert.equal(view.preview.mock.calls.at(-1)?.[0].snapshot, null);
+    assert.equal(view.preview.mock.calls.at(-1)?.[0].pdfInput.draft, null);
+    assert.deepEqual(view.preview.mock.calls.at(-1)?.[0].pdfInput.picks, {});
+    assert.match(document.body.textContent ?? "", /The dashboard changed before the result could be confirmed/u);
+    assert.equal(view.read.mock.calls.length, 1);
+    view.expectIdle();
+    const retry = h.buttons().find(button => h.buttonName(button) === "Retry");
+    assert.ok(retry);
+    await act(async () => retry.click());
+    await settleAll();
+    assert.equal(view.read.mock.calls.length, 2);
+    assert.equal(view.restore.mock.calls.length, 1);
+    assert.deepEqual(view.preview.mock.calls.at(-1)?.[0].snapshot, previous);
+    assert.ok(document.querySelector(".launch-dialog"));
+    view.expectIdle();
+  } finally { act(view.unmount); }
+});
+
+it("restores the committed request while a replacement render is suspended", async () => {
+  const view = scopedPdf(false);
+  try {
+    await act(async () => view.render(0));
+    await act(async () => startTransition(() => view.render(1, true)));
+    assert.ok(view.suspended.mock.calls.length > 0);
+    await act(async () => view.pending.resolve({ state: "available", snapshot: previous }));
+    await settleAll();
+    assert.equal(view.restore.mock.calls.length, 1);
+    await act(async () => view.render(0));
+    assert.equal(view.read.mock.calls.length, 1);
+    assert.deepEqual(view.preview.mock.calls.at(-1)?.[0].snapshot, previous);
+    view.expectIdle();
+  } finally { act(view.unmount); }
 });
