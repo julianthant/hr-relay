@@ -226,15 +226,17 @@ export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
   const model = useDailyRecords(section);
   const dates = useRecordDates(model);
   const { snapshot, metadata } = model;
-  const retry = () => {
-    section.current?.focus();
-    model.retry();
-  };
+  const retry = () => { section.current?.focus(); model.retry(); };
   const failureProps = { metadata, retry, onOpenRun };
   return <div className="hub-sheets-library settings-compact-page min-w-0"><PageTop><PageHeading title="Records" /></PageTop><section ref={section} tabIndex={-1}
     aria-label="Daily records" className="settings-compact-page ds-table-list !gap-2 min-w-0 scroll-mt-4">
     <RecordsToolbar model={model} dates={dates} />
-    <div data-records-line className="flex h-8 items-center gap-3 [--ds-row-control-h:32px]">
+    <div data-records-line className="flex h-8 items-center gap-3 [--ds-row-control-h:32px]" onClickCapture={({ target, detail }) => {
+      const button = target instanceof Element && target.closest('[data-slot="calendar-nav-button"]');
+      if (button && detail > 0) requestAnimationFrame(() => {
+        if (document.activeElement === button) button.closest(".ds-calendar")?.querySelector<HTMLElement>('[role="grid"] [tabindex="0"]')?.focus();
+      });
+    }}>
       <DateRangeFields dates={dates} inline />
       <DateRangeProblem dates={dates} problem={dates.problem} />
       <div className="ml-auto flex shrink-0 items-center"><RecordsStatus model={model} failureProps={failureProps} /></div>

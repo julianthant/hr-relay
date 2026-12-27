@@ -18,10 +18,11 @@ import {
 } from '../../../../support/fixtures/dashboard/daily-records-fixture.js';
 import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
 import { chooseRecordDates, chooseRecordFieldDay } from '../../../../support/helpers/dashboard/records-dates.js';
+import { typeFocusedDate } from "../../../../support/helpers/dashboard/date-keys.js";
+import { pressMouse, settleFocus } from "../../../../support/helpers/dashboard/mouse-press.js";
 import { alertText, datesStatus, stubRecordsDom, withServerDay } from '../../../../support/helpers/dashboard/records-server-day.js';
 
 const scrolled = vi.fn<(label: string | null, options?: boolean | ScrollIntoViewOptions) => void>();
-
 function setupRecordsDom() {
   scrolled.mockReset();
   stubRecordsDom(scrolled);
@@ -578,4 +579,22 @@ it("accepts a Start before the first record and lets End change after Last 30 da
     await chooseRecordFieldDay(host, "to", "December 20");
     assert.deepEqual(reads().slice(2), ["2026-11-22..2026-12-20"]);
     assert.equal(datesStatus(host), undefined);
+  }));
+
+it("keeps keyboard navigation in the new Records month and returns Escape to Start", () =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
+    await chooseRecordDates(host, "Custom date");
+    const trigger = host.querySelector<HTMLElement>('[role="group"][aria-label="Custom dates"] button');
+    assert.ok(trigger);
+    await pressMouse(trigger);
+    const previous = document.querySelector<HTMLElement>('button[aria-label="Previous month"]');
+    assert.ok(previous);
+    await pressMouse(previous);
+    assert.ok(document.activeElement?.matches('[role="grid"] [tabindex="0"][aria-label*="November 21, 2026"]'));
+    await typeFocusedDate(["ArrowRight"]);
+    assert.ok(document.activeElement?.matches('[aria-label*="November 22, 2026"]'));
+    await typeFocusedDate(["Escape"]);
+    await settleFocus();
+    assert.ok(!document.querySelector('[role="grid"]') && document.activeElement === trigger);
+    assert.deepEqual(reads(), ["2026-12-21..2026-12-21"]);
   }));
