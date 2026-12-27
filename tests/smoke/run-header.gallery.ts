@@ -239,10 +239,13 @@ test("a replay keeps keyboard focus on its notice", async ({ mount, page }) => {
 
 test("run status stands beside the title without a frame", async ({ mount, page }) => {
   await mount("run-panel/header/done");
-  const status = page.locator('header [data-slot="badge"]').filter({ hasText: "Done" });
+  const status = page.locator("header h2 + .log-status > span:has(> .ds-table-dot)");
+  await expect(status.getByText("Done", { exact: true })).toBeVisible();
   await expect(status).toHaveCSS("border-top-width", "0px");
   await expect(status).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-  expect(await status.evaluate(node => getComputedStyle(node, "::before").width)).toBe("6px");
+  const dot = status.locator('.ds-table-dot > [role="img"][aria-label="Done"]');
+  await expect(dot).toBeVisible();
+  await expect(dot).toHaveCSS("width", "6px");
 });
 
 test("opening search leaves the log lines in place", async ({ mount, page }) => {
