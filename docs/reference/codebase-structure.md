@@ -213,7 +213,9 @@ logout operations before journaling a new restore. `storage/admission/profile-re
 checks the finite predecessor backup admission and records browser closure against the restore claim.
 `storage/maintenance/startup-store-restore.ts` binds that admission to the same-person backup restore engine.
 `storage/admission/stopped-store-witness.ts` checks protected rows and coordinates the witness lock.
-`storage/admission/store-witness-files.ts` resolves private witness paths and keys and checks enrollment markers.
+`storage/admission/store-witness-files.ts` authenticates signed records, resolves private witness paths and keys, and checks enrollment markers.
+`storage/maintenance/fixed-layout-claims.ts` issues stopped layout claims. `fixed-layout-witness.ts` binds each original publication to its recorded files.
+`storage/maintenance/startup-layout-activation.ts` checks every person before publishing settings. `layout-conversion.ts` verifies the completed layout before stopped witness conversion.
 `storage/admission/store-witness-publication.ts` signs and publishes records and checks the volumes used for WAL sync.
 `storage/admission/admission/stopped-workspace-registration.ts` verifies published workspace evidence
 and settles interrupted registrations for `profile-registration.ts` under stopped installation custody.

@@ -6,6 +6,7 @@ import { ConfigSnapshotRecordSchema, type ConfigSnapshotRecord } from "../../../
 import { CommandAuditRecordSchema, CommandRequestSchema } from "../../../../rules/commands/commands.js";
 import { capturedInstantClock, type Clock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
+import { assertReadableStore, storeOwner } from "../../admission/stopped-store-witness.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import { fixedLayoutOutputPaths, fixedLayoutSettingsUpdate, type FixedLayoutActivation } from "../../maintenance/fixed-layout.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../../source-closure.js";
@@ -60,24 +61,24 @@ function writeFixedLayoutActivation(intent: FixedLayoutActivation, readApp: Acti
   }
 }
 
-export function publishFixedLayoutActivation(admission: RuntimeAdmission, openTarget: (path: string, clock: Clock) => ActivationTarget) {
+export function publishFixedLayoutActivation(admission: RuntimeAdmission, openTarget: (path: string, clock: Clock) => ActivationTarget, inspect: boolean) {
   const intent = admission.stopped.fixedLayoutActivation(), path = join(admission.stateRoot, "state.db");
   const clock = capturedInstantClock(intent.snapshot.capturedAt);
   admission.stopped.assertFixedLayoutDatabase(path);
   const database = openTarget(path, clock);
   let primary: { error: unknown } | undefined;
-  let result: Readonly<{ state: "activated" | "already-activated"; configSnapshotId: string }> | undefined;
+  let result: Readonly<{ state: "activated" | "already-activated" | "prestate"; configSnapshotId: string }> | undefined;
   try {
     const backupPath = join(admission.stateRoot, "backups", "authority", intent.backupFileName);
     const prior = database.classify(intent, backupPath);
-    if (prior === "prestate") {
+    if (!inspect && prior === "prestate") {
       database.withPublication(repositories => {
         admission.stopped.assertFixedLayoutDatabase(path);
         writeFixedLayoutActivation(intent, database.readApp, repositories);
       });
     }
-    if (database.classify(intent, backupPath) !== "committed") throw new Error("fixed-layout-activation-unproved");
-    result = { state: prior === "prestate" ? "activated" : "already-activated", configSnapshotId: intent.snapshot.configSnapshotId };
+    if (!inspect && database.classify(intent, backupPath) !== "committed") throw new Error("fixed-layout-activation-unproved");
+    result = { state: prior === "committed" ? "already-activated" : inspect ? "prestate" : "activated", configSnapshotId: intent.snapshot.configSnapshotId };
   } catch (error) { primary = { error }; }
   try { database.close(); }
   catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { database: database.resource, admission }); }
@@ -174,6 +175,7 @@ function classifyFixedLayoutActivation(connection: ActivationConnection, intent:
         if (before.schema_version !== CURRENT_AUTHORITY_SCHEMA_VERSION || after.schema_version !== CURRENT_AUTHORITY_SCHEMA_VERSION
           || before.authority_generation !== intent.preAuthorityGeneration
           || authorityContentFingerprint(baseline) !== intent.preAuthorityContentFingerprint) throw new Error("fixed-layout-activation-baseline-changed");
+        if (!startup) assertReadableStore(storeOwner(admission, intent.profileId), { database });
         const settings = verifyBaselineSettings(baseline, intent);
         if (authorityContentFingerprint(database) === authorityContentFingerprint(baseline)) return "prestate";
         assertFixedLayoutPublications(baseline, database, before.authority_generation, intent.snapshot.capturedAt);

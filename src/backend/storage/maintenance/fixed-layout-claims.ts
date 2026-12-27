@@ -8,7 +8,7 @@ import type { OfflineMaintenanceOperation } from "../admission/lifetime-lock.js"
 import { noSymlinkAncestry, readPrivateFile, type DirectoryIdentity } from "../configuration/credential-safe-file.js";
 import { assertCanonicalProfileBinding } from "../sqlite/profile-local-databases.js";
 import { FixedLayoutActivationSchema, FixedLayoutIntentSchema, fixedLayoutTransition, type FixedLayoutActivation, type FixedLayoutIntent } from "./fixed-layout-plan.js";
-import { bindLayoutDatabase } from "./fixed-layout-witness.js";
+import { bindLayoutDatabase, bindLayoutPrestate } from "./fixed-layout-witness.js";
 import { proveProfileRootsUnused } from "./process-closure.js";
 
 function validateStage(intent: FixedLayoutIntent | undefined, staged: FixedLayoutIntent | undefined, stageName: string | undefined, published: boolean) {
@@ -39,7 +39,7 @@ const FixedLayoutProfileClaimSchema = z.strictObject({ operationId: z.uuid(), pr
 export type FixedLayoutProfileClaim = z.infer<typeof FixedLayoutProfileClaimSchema>;
 type FixedLayoutProfileSource = Readonly<{ machine: RuntimeAdmission; operation: OfflineMaintenanceOperation;
   stateRoot: string; artifactRoot: string; binding: Readonly<{ installationId: string; profileId: string }>;
-  activation: FixedLayoutActivation; assertHeld(): void }>;
+  activation: FixedLayoutActivation; assertOriginal(locked: boolean): void; assertHeld(): void }>;
 const layoutProfiles = new WeakMap<FixedLayoutProfileClaim, FixedLayoutProfileSource>();
 
 export function requireFixedLayoutProfileClaim(claim: FixedLayoutProfileClaim, machine?: RuntimeAdmission): FixedLayoutProfileSource {
@@ -65,6 +65,7 @@ export function issueFixedLayoutProfile(machine: RuntimeAdmission, operation: Of
   const journal = readFixedLayoutIntent(context.workspace);
   if (journal?.phase !== "configuring") throw new Error("fixed-layout-publication-required");
   const journalIdentity = canonicalJsonStringify(journal);
+  const assertOriginal = bindLayoutPrestate(journal, plan);
   assertCanonicalProfileBinding(plan.authorityPath, binding);
   const assertDatabase = bindLayoutDatabase(plan.authorityPath);
   const ancestry = new Map<string, DirectoryIdentity>();
@@ -82,6 +83,6 @@ export function issueFixedLayoutProfile(machine: RuntimeAdmission, operation: Of
   proveProfileRootsUnused([stateRoot]);
   assertHeld();
   const claim = Object.freeze(FixedLayoutProfileClaimSchema.parse({ operationId: operation.operationId, profileId: binding.profileId }));
-  layoutProfiles.set(claim, Object.freeze({ machine, operation, stateRoot, artifactRoot, binding: Object.freeze(binding), activation: plan, assertHeld }));
+  layoutProfiles.set(claim, Object.freeze({ machine, operation, stateRoot, artifactRoot, binding: Object.freeze(binding), activation: plan, assertOriginal, assertHeld }));
   return claim;
 }

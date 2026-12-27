@@ -1,4 +1,4 @@
-import { layoutWitnessRewrites } from "./fixed-layout-witness.js";
+import { assertMovingWitnesses, layoutWitnessRewrites } from "./fixed-layout-witness.js";
 import { assertMaintenanceCustodyAvailable } from "./custody-availability.js";
 import { lstatSync, readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -110,7 +110,8 @@ export function assertFixedLayoutMove(intent: FixedLayoutIntent, completed = fal
     });
     assertFixedLayoutEntries(intent[tree], entries, moved ? bindings.filter(row => row.tree === tree) : [], completed);
   }
-  readFixedLayoutIntent(intent.targetWorkspace);
+  if (canonicalJsonStringify(readFixedLayoutIntent(intent.targetWorkspace)) !== canonicalJsonStringify(intent)) throw new Error("fixed-layout-journal-changed");
+  assertMovingWitnesses(intent, movedData ? targetData : sourceData, movedControl ? targetControl : sourceControl);
   const allowed = new Set(["fixed-layout.json", `.fixed-layout-${intent.operationId}-moving.stage`, `.fixed-layout-${intent.operationId}-configuring.stage`, ...(movedData ? ["data"] : []), ...(movedControl ? ["control"] : [])]);
   if (readdirSync(join(intent.targetWorkspace, ".tracker")).some(name => !allowed.has(name))) throw new Error("fixed-layout-target-membership-unknown");
 }
@@ -129,6 +130,6 @@ export function assertFixedLayoutConfiguring(intent: FixedLayoutIntent): void {
   const bindings = [...fixedLayoutBindingEntries(intent), ...intent.profiles.flatMap(plan => layoutWitnessRewrites(intent, plan))];
   assertFixedLayoutEntries(intent.data.filter(row => !mutable.has(row.path)), data.filter(row => !mutable.has(row.path)), bindings.filter(row => row.tree === "data"), true);
   assertFixedLayoutEntries(intent.control, fixedLayoutEntries(join(target, "control")), bindings.filter(row => row.tree === "control"), true);
-  readFixedLayoutIntent(intent.targetWorkspace);
+  if (canonicalJsonStringify(readFixedLayoutIntent(intent.targetWorkspace)) !== canonicalJsonStringify(intent)) throw new Error("fixed-layout-journal-changed");
   if (readdirSync(target).some(name => !["data", "control", "fixed-layout.json", `.fixed-layout-${intent.operationId}-configuring.stage`, `.fixed-layout-${intent.operationId}-complete.stage`].includes(name))) throw new Error("fixed-layout-target-membership-unknown");
 }

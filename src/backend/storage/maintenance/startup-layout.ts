@@ -19,7 +19,8 @@ import {
   readFixedLayoutIntent, type FixedLayoutActivation
 } from "./fixed-layout.js";
 import { prepareStoppedBackupClosure, type StoppedBackupClosure } from "./profile-inventory.js";
-import { activateFixedLayoutProfiles } from "./startup-layout-activation.js";
+import { needsLayoutConversion } from "./layout-conversion.js";
+import { activateFixedLayoutProfiles, convertLayoutProfiles } from "./startup-layout-activation.js";
 import { startupStandingsFor, startupHolds, type StartupContext } from "./startup-standing.js";
 import { repairBeforeStartupConversion, resumePendingAutomaticRestore } from "./startup-store-restore.js";
 
@@ -154,7 +155,12 @@ export async function prepareLayout(context: StartupContext, targetWorkspace: st
     publication = recoverFixedLayoutPublication(targetWorkspace, lifetime);
   }
   else {
-    if (!needsMigration(sourceWorkspace, targetWorkspace, isolated, journal)) return;
+    if (!needsMigration(sourceWorkspace, targetWorkspace, isolated, journal)) {
+      if (journal?.phase === "complete" && needsLayoutConversion(journal)) {
+        await withStoppedMachineStorage(targetWorkspace, lifetime, machine => convertLayoutProfiles(machine, journal));
+      }
+      return;
+    }
     publication = await migrateSource({ ...context, targetWorkspace }, prepareStores);
   }
   if (publication === undefined) throw new Error("fixed-layout-publication-required");

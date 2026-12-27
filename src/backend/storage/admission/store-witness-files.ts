@@ -1,11 +1,14 @@
+import { timingSafeEqual } from "node:crypto";
+import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { authoritySourceDatabaseIdentity } from "../sqlite/database-identity.js";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { noSymlinkAncestry, readPrivateFile } from "../configuration/credential-safe-file.js";
 import { fsyncPath, writePrivateStage } from "../private-path.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
 import type { StoreWitnessRefused, storeOwner } from "./stopped-store-witness.js";
-import { replaceWitnessFile } from "./store-witness-publication.js";
-import type { StoreWitness } from "./store-witness-schema.js";
+import { mac, replaceWitnessFile, type Role } from "./store-witness-publication.js";
+import { digest, Pin, StoreWitnessSchema, type Head, type StoreWitness } from "./store-witness-schema.js";
 
 type Store = ReturnType<typeof storeOwner>;
 type Refusal = typeof StoreWitnessRefused;
@@ -49,4 +52,44 @@ export function checkEnrollment(Refused: Refusal, paths: ReturnType<typeof witne
     if (hasUnprovedSourceClosure(error) || error instanceof Refused) throw error;
     throw new Refused("enrollment", error);
   }
+}
+
+type Files = ReturnType<typeof witnessFiles>;
+export function readSignedWitness<T>(Refused: Refusal, paths: Files, role: Role, schema: z.ZodType<T>): T | undefined {
+  try {
+    const file = readPrivateFile(paths[role], { label: "lock", maxBytes: 4096 });
+    if (!file) return undefined;
+    const parsed = z.strictObject({ value: schema, mac: digest }).parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
+    if (!timingSafeEqual(mac(paths, role, parsed.value), Buffer.from(parsed.mac, "hex"))) throw new Refused("signature");
+    return schema.parse(parsed.value);
+  } catch (error) {
+    if (hasUnprovedSourceClosure(error)) throw error;
+    throw new Refused("invalid", error);
+  }
+}
+export function same(left: unknown, right: unknown) { return canonicalJsonStringify(left) === canonicalJsonStringify(right); }
+export function assertOwner(Refused: Refusal, store: Store, image: StoreWitness) {
+  if (image.installationId !== store.binding.installationId || image.profileId !== store.binding.profileId
+    || image.sourceDatabaseIdentity !== authoritySourceDatabaseIdentity({ kind: "profile", binding: store.binding })) throw new Refused("foreign");
+}
+export function initialEnrollmentStanding(Refused: Refusal, store: Store, paths: Files, { pin, image }: { pin: Head | undefined; image: StoreWitness | undefined }) {
+  if (pin?.current !== null || !pin.pending || pin.replaced || pin.upgrade || (image && !same(image, pin.pending))) return "unrecognized";
+  try {
+    assertOwner(Refused, store, pin.pending);
+    checkEnrollment(Refused, paths, pin.pending, "allow-missing");
+    return "interrupted";
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    return "conflicting";
+  }
+}
+
+export function assertLayoutPending(Refused: Refusal, store: Store, paths: Files, expected: Head) {
+  const latest = witnessFiles(Refused, store);
+  if (!latest.key.equals(paths.key) || !same(readSignedWitness(Refused, latest, "pin", Pin), expected)
+    || !same(readSignedWitness(Refused, latest, "witness", StoreWitnessSchema), expected.current)) throw new Refused("replay");
+}
+
+export function assertUnenrolledFiles(Refused: Refusal, paths: Files) {
+  if (readPrivateFile(paths.enrolled, { label: "lock", maxBytes: 64 }) || readSignedWitness(Refused, paths, "witness", StoreWitnessSchema)) throw new Refused("pin-missing");
 }

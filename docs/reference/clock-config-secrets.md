@@ -1151,6 +1151,14 @@ new configuration snapshots, and records any saved
 browser-root/default-output changes through ordinary command, audit, and settings repositories.
 The signed store witness and control pin may advance together by one generation for the planned person.
 Both must authenticate and match the live database. All other frozen files outside the planned rewrites retain their original identities and bytes.
+Before the first settings write, startup checks each backup, classifies every database against its plan,
+and authenticates the protected rows for each witness version. A committed activation skips the settings transaction.
+Only an issued stopped layout claim can advance a settled version 1 witness. It checks the original signed pin,
+witness and file identities again under lock and hashes the sorted protected rows on both sides of the transaction.
+An interrupted activation with a pending pin stays held. The journal cannot reconstruct the old pin inode or its optional replaced image.
+
+After all children close and the complete journal is durable, stopped startup converts version 1 witnesses to version 2.
+A completed restart finishes that conversion before writable admission, including when the enrollment marker already advanced.
 Command identity checks authenticate protected history through the exact stopped layout admission.
 Retained run snapshots remain immutable. Named output publication binds their former person root to
 the completed same-person layout plan before resolving the moved physical destination; external

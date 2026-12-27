@@ -184,6 +184,11 @@ export function createStopped(self: RuntimeAdmission, issue: IssueAdmission) {
     assertStoppedRestoreProjection: (path: string) => { assertStoppedRestoreProjection(self, path); },
     stoppedStagedAuthority: (path: string) => stoppedStagedAuthority(self, issue, path),
     fixedLayoutActivation: () => fixedLayoutActivation(self),
+    layoutWitness: () => {
+      if (recordOf(self).scope !== "profile-layout") return undefined;
+      const { activation, assertOriginal } = fixedLayoutSource(self);
+      return { activation, assertOriginal };
+    },
     assertFixedLayoutDatabase: (path: string) => { assertFixedLayoutDatabase(self, path); },
     readStoppedControlCredentialInventorySource: (claim: StoppedControlProfileInventory) => readStoppedControlCredentialInventorySource(self, claim),
     ...flatStoreMembers(self, issue),
