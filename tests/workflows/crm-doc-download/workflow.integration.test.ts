@@ -56,7 +56,7 @@ import { sequentialIdFactory } from "../../support/fixtures/phase1f-run-fixtures
 import { duoCeremonyGatesOver } from "../../support/helpers/duo-ceremony-fixtures.js";
 import { assertMismatchedRunRefusesRowChoices } from "../../support/helpers/backend/mismatched-row-choice.js";
 import { unexpectedWorkbookSync } from "../../support/helpers/backend/workbook-sync.js";
-import { assertCrmArchive, crmRerunText, CRM_DOCUMENT_RECORDS_FIXTURE, prepareCrmWorkbooks } from "../../support/fixtures/crm-doc-download.js";
+import { assertCrmArchive, crmStepOmissions, crmRerunText, CRM_DOCUMENT_RECORDS_FIXTURE, prepareCrmWorkbooks } from "../../support/fixtures/crm-doc-download.js";
 async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing" | "download-failed" | "partial" | "empty" | "search-miss"
   | "all-failed" | "shared-row" | "manual-partial" | "retry-download" | "cancelled" | "split" | "split-blank" | "manual-search" | "manual-package" | "manual-reference",
   descriptor: AnyWorkflowDescriptor = crmDocDownloadModule.descriptor,
@@ -83,14 +83,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
         configFingerprint: f.snapshot.fingerprint, configSnapshotId: f.snapshot.configSnapshotId });
       const startRequest = { workflowId: descriptor.id, submissions: [{ people: rerun?.people ?? "10000001;Two@example.test" }], dryRun: false, workbookReferences,
         ...(rerun && { rerunSource: { runId: rerun.runId, expectedVersion: rerun.expectedVersion, intent: "rerun" as const, selectedStepKeys: descriptor.timeline.map(step => step.key) } }) };
-      const stepOmissions = mode === "manual-search" || mode === "manual-partial" && !rerun
-        ? [{ step: "search-records", facts: { records: "one | 10000001 | one@example.test | ; two | | two@example.test | other@example.test" } }]
-        : mode === "manual-package" ? [{ step: "package-worksheets", facts: {} }]
-          : mode === "manual-reference" ? [
-            { step: "reference", facts: { worksheetRows: "July 6, rows 2 and 3" } },
-            { step: "read-idocs", facts: { pdfFileNames: "Signed Offer Letter.pdf" } },
-            { step: "package-worksheets", facts: {} },
-          ] : undefined;
+      const stepOmissions = crmStepOmissions(mode, rerun !== undefined);
       if (mode === "manual-search") {
         const selectedStepKeys = ["reference", "read-idocs", "package-worksheets"];
         assert.throws(() => planner.plan({ ...startRequest, selectedStepKeys }), /no typed facts/);
@@ -121,7 +114,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       const entry = plan.planned[0]; assert.ok(entry?.workbookReferences);
       if (rerun && partial) assert.equal(CrmDocDownloadCanonicalInput.parse(entry.input.value).sourceRows?.length, 2);
       if (manualOmission) assert.equal(entry.outputs, undefined);
-      if (mode === "split" || mode === "split-blank" || mode === "complete") assert.equal(entry.workbookReferences.length, 2);
+      if (["split", "split-blank", "complete"].includes(mode)) assert.equal(entry.workbookReferences.length, 2);
       const start = h.kernel.execute({ ...world.startCommand(plan), requestedAt: f.clock.now().toISOString() });
       const runId = singleAppliedRunId(start);
       return { entry, runId };
@@ -150,7 +143,8 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
           assert.equal(read.referenceDigest, read.sources[0]?.referenceDigest);
           assert.notEqual(read.sources[0]?.referenceDigest, read.sources[1]?.referenceDigest);
           capturedDigests = read.sources.map(source => source.referenceDigest);
-          assert.deepEqual(read.sources.map(source => decodeWorkbookReference(source.reference).snapshot.rows.flatMap(row => row.matches).map(match => match.values.firstName)), [["Legal"], ["Other"]]);
+          assert.deepEqual(read.sources.map(source => decodeWorkbookReference(source.reference).snapshot.rows
+            .flatMap(row => row.matches).map(match => match.values.firstName)), [["Legal"], ["Other"]]);
           assert.deepEqual(read.sources.map(source => decodeWorkbookReference(source.reference).snapshot.worksheets), [[{ sheetId: "csv", name: "Sheet 1" }], [{ sheetId: "csv", name: "Sheet 1" }]]);
         } else {
           assert.equal(read.reference.snapshot.version, library.read(libraryId).version);
@@ -197,7 +191,8 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       browserScreenshotCapture: { capture: async context => assert.equal(context.screenshot.state, "available") } });
     manager.bindRunConfigFingerprint(claimed.run.envelope.configFingerprint, selected.defaultBrowserMode, { runId, descriptorFingerprint: descriptor.contractFingerprint });
     const execution = { descriptor, lifecycle: testRunLifecycle(f.db, f.clock), stores: taskStoreRegistry, authority: f.db, sessions: manager,
-      emitter: createTimelineEmitter({ repository: f.db.authority.timelineEvents, clock: f.clock }), clock: f.clock, ids: sequentialIdFactory("e"), scheduler, taskDeadlineMs: 60000, log: recordingLogger().log,
+      emitter: createTimelineEmitter({ repository: f.db.authority.timelineEvents, clock: f.clock }),
+      clock: f.clock, ids: sequentialIdFactory("e"), scheduler, taskDeadlineMs: 60000, log: recordingLogger().log,
       providers: selected.providers, artifacts, artifactProjector: composeWorkerArtifactProjector({ admission: f.profile.admission, database: f.db, artifacts, clock: f.clock }) },
       context = { run: claimed.run, claim: { workerId: slot.workerId, claimGeneration: claimed.run.claimGeneration }, signal: controller.signal };
     let result = await executeClaimedRun(execution, context);
@@ -282,7 +277,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       const [shared, covered] = rows.people; assert.ok(shared && covered);
       assert.equal(shared.resolution.state, "resolve-required"); assert.equal(covered.resolution.state, "resolved");
       if (shared.resolution.state !== "resolve-required" || covered.resolution.state !== "resolved") throw new Error("split resolution changed");
-      assert.deepEqual(shared.resolution.candidates.map(candidate => [candidate.referenceDigest, candidate.row.worksheetId, candidate.row.rowId, candidate.row.referenceDigest, candidate.row.names.legalName.firstName]), [
+      assert.deepEqual(shared.resolution.candidates.map(({ referenceDigest, row }) => [referenceDigest, row.worksheetId, row.rowId, row.referenceDigest, row.names.legalName.firstName]), [
         [capturedDigests[0], "csv", "row-2", capturedDigests[0], "Legal"], [capturedDigests[1], "csv", "row-1", capturedDigests[1], "Other"],
       ]);
       assert.equal(covered.resolution.selected.referenceDigest, capturedDigests[0]);
@@ -349,7 +344,8 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       const choices = buildRunWorkbookSection(f.db.authority, parked).referenceChoices; assert.equal(choices?.length, 2); assert.ok(choices);
       choices.forEach(choice => {
         const table = choice.resolution.state === "available" ? choice.resolution.decision?.options[0]?.input : undefined;
-        assert.ok(table?.kind === "candidate" && table.table.typed?.label === "Enter row number" && table.table.rows.every(row => row.rowNumber !== undefined), "each ambiguous pick serves a typed row number");
+        assert.ok(table?.kind === "candidate" && table.table.typed?.label === "Enter row number"
+          && table.table.rows.every(row => row.rowNumber !== undefined), "each ambiguous pick serves a typed row number");
       });
       assertMismatchedRunRefusesRowChoices({ database: h.database, kernel: h.kernel, clock: f.clock }, descriptor, parked);
       const checkpoint = f.db.authority.runCheckpoints.latest(descriptor.id, entry.itemId, "document-rows"); assert.ok(checkpoint);
@@ -490,7 +486,52 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       projection.ingestFromTimeline();
       return projection.queueSurface(runId);
     };
-    const finishRun = async () => {
+    const assertIncompleteDownloads = async () => {
+      assert.equal(result.state, "done");
+      assert.equal(downloads, 2);
+      const terminal = f.db.authority.runResults.get(runId);
+      assert.ok(terminal);
+      const path = join(f.snapshot.config.paths.onboardingDocsDir, runId, "July 6", "July 6.zip");
+      const file = f.db.authority.generatedArtifacts.get(`sink:documents-file-${runId}`);
+      if (mode === "empty" || mode === "all-failed") {
+        assert.equal(file, undefined);
+        assert.equal(existsSync(path), false);
+        const problem = mode === "empty" ? "empty" : "download";
+        assert.deepEqual(terminal.result.value, { state: "empty", outcomes: CRM_DOCUMENT_RECORDS_FIXTURE.records.map(({ subject }) => ({ subject, problem })) });
+        if (mode === "all-failed") assert.equal(documentRow()?.cardLine, "Rerun 2 failed downloads");
+      } else {
+        assert.equal(file?.state, "ready");
+        const run = f.db.authority.runs.get(runId);
+        assert.ok(run);
+        const reader = testRunService(f.db, f.clock), descriptors = { resolve: () => descriptor };
+        const draft = readRerunValues({ database: f.db, reader, descriptors }, { runId, expectedVersion: run.version });
+        assert.ok(draft.state === "available");
+        assert.deepEqual(draft.snapshot.sourceInput, { state: "available", value: { people: "two@example.test" } });
+        const row = documentRow();
+        assert.equal(row?.cardLine, "Rerun 1 failed download");
+        assert.deepEqual(row?.personResults, [{ label: "10000001", value: "1 file saved" }, { label: "Two@example.test", value: "Could not download" }]);
+        const original = readFileSync(path);
+        const zip = await JSZip.loadAsync(original);
+        assert.deepEqual(Object.keys(zip.files), ["Fixture, Legal EID/Signed Offer Letter.pdf"]);
+        assert.deepEqual(await zip.file("Fixture, Legal EID/Signed Offer Letter.pdf")?.async("nodebuffer"), crmPdf("worksheet person 1"));
+        assert.equal(draft.snapshot.typed, undefined);
+        assert.equal(draft.snapshot.failedDownloads, 1);
+        const people = crmRerunText(descriptor, draft.snapshot, libraryId);
+        assert.equal(people, "two@example.test");
+        assert.deepEqual(f.db.authority.writeIntents.countDryRunEvidenceByRun(runId), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
+        runId = startRun({ people, runId, expectedVersion: run.version }).runId;
+        assert.notEqual(runId, initialRunId);
+        await resumeRun(true);
+        assert.equal(result.state, "done");
+        assert.equal(downloads, 3);
+        const successor = await JSZip.loadAsync(readFileSync(join(f.snapshot.config.paths.onboardingDocsDir, runId, "July 6", "July 6.zip")));
+        assert.deepEqual(Object.keys(successor.files), ["Fixture, Second EID/Signed Offer Letter.pdf"]);
+        assert.deepEqual(await successor.file("Fixture, Second EID/Signed Offer Letter.pdf")?.async("nodebuffer"), crmPdf("worksheet person 2"));
+        assert.deepEqual(readFileSync(path), original);
+      }
+      assert.deepEqual(f.db.authority.writeIntents.countDryRunEvidenceByRun(runId), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
+    };
+    const assertSearchProblems = () => {
       if (mode === "shared-row") {
         assert.equal(downloads, 0);
         assert.deepEqual(documentRow()?.personResults, ["10000001", "Two@example.test"].map(label => ({ label, value: "Same roster row" })));
@@ -502,52 +543,10 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
         assert.equal(row?.cardLine, "1 search problem");
         assert.deepEqual(row?.personResults, [{ label: "Two@example.test", value: "Not found" }]);
       }
-      if (partial || mode === "empty" || mode === "all-failed") {
-        assert.equal(result.state, "done");
-        assert.equal(downloads, 2);
-        const terminal = f.db.authority.runResults.get(runId);
-        assert.ok(terminal);
-        const path = join(f.snapshot.config.paths.onboardingDocsDir, runId, "July 6", "July 6.zip");
-        const file = f.db.authority.generatedArtifacts.get(`sink:documents-file-${runId}`);
-        if (mode === "empty" || mode === "all-failed") {
-          assert.equal(file, undefined);
-          assert.equal(existsSync(path), false);
-          const problem = mode === "empty" ? "empty" : "download";
-          assert.deepEqual(terminal.result.value, { state: "empty", outcomes: CRM_DOCUMENT_RECORDS_FIXTURE.records.map(({ subject }) => ({ subject, problem })) });
-          if (mode === "all-failed") assert.equal(documentRow()?.cardLine, "Rerun 2 failed downloads");
-        } else {
-          assert.equal(file?.state, "ready");
-          const run = f.db.authority.runs.get(runId);
-          assert.ok(run);
-          const reader = testRunService(f.db, f.clock), descriptors = { resolve: () => descriptor };
-          const draft = readRerunValues({ database: f.db, reader, descriptors }, { runId, expectedVersion: run.version });
-          assert.ok(draft.state === "available");
-          assert.deepEqual(draft.snapshot.sourceInput, { state: "available", value: { people: "two@example.test" } });
-          const row = documentRow();
-          assert.equal(row?.cardLine, "Rerun 1 failed download");
-          assert.deepEqual(row?.personResults, [{ label: "10000001", value: "1 file saved" }, { label: "Two@example.test", value: "Could not download" }]);
-          const original = readFileSync(path);
-          const zip = await JSZip.loadAsync(original);
-          assert.deepEqual(Object.keys(zip.files), ["Fixture, Legal EID/Signed Offer Letter.pdf"]);
-          assert.deepEqual(await zip.file("Fixture, Legal EID/Signed Offer Letter.pdf")?.async("nodebuffer"), crmPdf("worksheet person 1"));
-          assert.equal(draft.snapshot.typed, undefined);
-          assert.equal(draft.snapshot.failedDownloads, 1);
-          const people = crmRerunText(descriptor, draft.snapshot, libraryId);
-          assert.equal(people, "two@example.test");
-          assert.deepEqual(f.db.authority.writeIntents.countDryRunEvidenceByRun(runId), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
-          runId = startRun({ people, runId, expectedVersion: run.version }).runId;
-          assert.notEqual(runId, initialRunId);
-          await resumeRun(true);
-          assert.equal(result.state, "done");
-          assert.equal(downloads, 3);
-          const successor = await JSZip.loadAsync(readFileSync(join(f.snapshot.config.paths.onboardingDocsDir, runId, "July 6", "July 6.zip")));
-          assert.deepEqual(Object.keys(successor.files), ["Fixture, Second EID/Signed Offer Letter.pdf"]);
-          assert.deepEqual(await successor.file("Fixture, Second EID/Signed Offer Letter.pdf")?.async("nodebuffer"), crmPdf("worksheet person 2"));
-          assert.deepEqual(readFileSync(path), original);
-        }
-        assert.deepEqual(f.db.authority.writeIntents.countDryRunEvidenceByRun(runId), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
-        return;
-      }
+    };
+    const finishRun = async () => {
+      assertSearchProblems();
+      if (partial || mode === "empty" || mode === "all-failed") return assertIncompleteDownloads();
       if (manualOmission) return assertManualOmission();
       if (mode === "split-blank") resolveBlankRow();
       if (mode === "split") {
