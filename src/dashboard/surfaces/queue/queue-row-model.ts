@@ -86,7 +86,9 @@ export function markTiming({ status, paused }: ReturnType<typeof markPresentatio
   return status === "running" && !paused ? ` for ${duration}` : `, open for ${duration}`;
 }
 
-function stepsPresentation({ pipeline }: QueueSurfaceWire) {
+function stepsPresentation(surface: QueueSurfaceWire, batch: QueueBatch | undefined, status: ProposedStatus, need: MemberNeed | undefined) {
+  if (batch !== undefined || status !== "running") return undefined;
+  const { pipeline } = need?.person ?? surface;
   if (pipeline.length === 0) return undefined;
   const done = pipeline.filter(step => step.state === "done").length;
   return {
@@ -188,7 +190,7 @@ export function rowPresentation(surface: QueueSurfaceWire, {
   return {
     badge: markPresentation(surface, status, batch),
     facts: documents ? [] : facts,
-    steps: batch === undefined && status === "running" ? stepsPresentation(need?.person ?? surface) : undefined,
+    steps: stepsPresentation(surface, batch, status, need),
     status,
     memberStatus: need === undefined ? undefined : status,
     tag: rowTag(surface, batch),

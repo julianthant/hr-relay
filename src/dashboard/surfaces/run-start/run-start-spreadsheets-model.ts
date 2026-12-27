@@ -32,10 +32,8 @@ function usesWorkbook({ workbookReference, workbookCheck }: Readonly<{ workbookR
   return workbookReference !== undefined || workbookCheck !== undefined;
 }
 
-function assertCompatibilityDeclaration(
-  sourceProjection: { requiredWorkbookFields: unknown; workbookReference?: unknown } | undefined,
-  selectedWorkflow: RunStartWorkflow | undefined, workflowId: string,
-): void {
+function assertCompatibilityDeclaration(sourceProjection: { requiredWorkbookFields: unknown; workbookReference?: unknown } | undefined,
+  selectedWorkflow: RunStartWorkflow | undefined, workflowId: string): void {
   if (sourceProjection === undefined || selectedWorkflow === undefined) return;
   const fieldsMatch = canonicalJsonStringify(sourceProjection.requiredWorkbookFields) === canonicalJsonStringify(selectedWorkflow.requiredWorkbookFields);
   const referenceMatch = canonicalJsonStringify(sourceProjection.workbookReference ?? null) === canonicalJsonStringify(selectedWorkflow.workbookReference ?? null);
@@ -65,14 +63,16 @@ function pickGone(sheet: CheckSheet): boolean {
   return sheet.pickedSheetIds?.some(sheetId => !sheet.worksheets.some(item => item.sheetId === sheetId)) === true;
 }
 
-export function useRunStartSpreadsheets(
-  open: boolean, workflows: readonly RunStartWorkflow[], workflowId: string,
-  { referenceDrafts, checkPicks, rosterMode }: launchDraft.LaunchDraft & { rosterMode?: string | boolean | undefined },
-) {
+function referenceFor(selectedWorkflow: RunStartWorkflow | undefined, rosterMode: string | boolean | undefined) {
+  const rosterChoice = selectedWorkflow?.uploadRun?.fields.some(field => field.field === "rosterMode") === true;
+  return { rosterChoice, workbookReference: rosterChoice && rosterMode === "none" ? undefined : selectedWorkflow?.workbookReference };
+}
+
+export function useRunStartSpreadsheets(open: boolean, workflows: readonly RunStartWorkflow[], workflowId: string,
+  { referenceDrafts, checkPicks, rosterMode }: launchDraft.LaunchDraft & { rosterMode?: string | boolean | undefined }) {
   const selectedWorkflow = workflowById(workflows, workflowId);
   const library = useSpreadsheetWiringAdapter(open && selectedWorkflow !== undefined && usesWorkbook(selectedWorkflow), null, true, false);
-  const rosterChoice = selectedWorkflow?.uploadRun?.fields.some(field => field.field === "rosterMode") === true;
-  const workbookReference = rosterChoice && rosterMode === "none" ? undefined : selectedWorkflow?.workbookReference;
+  const { rosterChoice, workbookReference } = referenceFor(selectedWorkflow, rosterMode);
   const requiredTypes = useMemo(() => workbookReference === undefined ? [] : [workbookReference.id], [workbookReference]);
   const referenceId = workbookReference?.id;
   const referenceLibraryId = referenceDrafts[referenceId ?? ""]?.libraryId;

@@ -75,8 +75,10 @@ function visibleStages(stage: RunDialogState["stage"], display: Pick<RunDialogVi
   return { showSteps, showInput, showChecks: stage === "Start" };
 }
 
-const hideInputHint = ({ preview, pdfInput }: RunDialogViewInput["input"]): boolean =>
-  preview.problem !== null ? preview.rowProblems === undefined : preview.entries.length === 0 && !pdfInput.loading;
+function hideInputHint({ preview, pdfInput, spreadsheets, savedRows }: RunDialogViewInput["input"]): boolean {
+  if (spreadsheets.compatibilityMissing || savedRows.workbookRows.state === "error") return true;
+  return preview.problem !== null ? preview.rowProblems === undefined : preview.entries.length === 0 && !pdfInput.loading;
+}
 
 function footerView(hint: string | null, inFooter: boolean, checks: RunChecksState, sending: boolean) {
   return {
@@ -109,7 +111,7 @@ export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerpr
   const planRefusal = refusalOf(problem, onLastStage ? plan : null, display);
   const reasons: Reasons = [blockedReason, stepsBlockedReason, optionsBlockedReason];
   const hint = stageHint(currentStage, onLastStage, reasons, {
-    hideInput: input.spreadsheets.compatibilityMissing || input.savedRows.workbookRows.state === "error" || hideInputHint(input),
+    hideInput: hideInputHint(input),
     rowFailure: (display.stepsView.stepsFailure?.rowKey ?? "") !== "",
   });
   const { primary } = runDialogControls(view, gates, fingerprint);
