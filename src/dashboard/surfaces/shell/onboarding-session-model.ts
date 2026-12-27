@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import type { ProfileOnboardingState, PublicProfileState } from "../../../models/profiles/public-profile.js";
+import { systemClock } from "../../../rules/time/clock.js";
 import type { DashboardClient } from "../../client/index.js";
 import { readWithDeadline } from "../../client/read-deadline.js";
 import { isFinalSignedOut } from "../../client/profile-wire.js";
@@ -62,8 +63,7 @@ function useStaleSessionReads(core: SessionCore, profileId: RefObject<string | u
   useEffect(() => {
     const { generation } = core;
     if (!core.enabled) return;
-    let subscribed = true;
-    let reading: number | undefined;
+    let subscribed = true, reading: number | undefined;
     const unsubscribe = core.client.subscribeProfileSessionStale(() => {
       if (!subscribed || !core.live.current || core.busy.current || reading === generation.current || profileId.current === undefined) return;
       const request = ++generation.current, current = core.watch(request);
@@ -79,7 +79,14 @@ function useStaleSessionReads(core: SessionCore, profileId: RefObject<string | u
 }
 
 export function everySecond(blocked: () => boolean, read: () => Promise<void>, gate?: RetryGate): () => void {
-  let reading = false;
+  const origin = systemClock.monotonicMs();
+  const start = (delay = 1000) => window.setInterval(delay === 1000 ? tick : align, delay);
+  let reading = false, timer: number | undefined = start();
+  function align() {
+    window.clearInterval(timer);
+    timer = start();
+    tick();
+  }
   function tick() {
     if (gate?.idle && document.visibilityState === "hidden") {
       gate.resume = resume;
@@ -99,13 +106,11 @@ export function everySecond(blocked: () => boolean, read: () => Promise<void>, g
       else if (document.visibilityState === "hidden") tick();
     });
   }
-  const start = () => window.setInterval(tick, 1000);
-  let timer: number | undefined = start();
   function resume() {
     if (reading) return;
     if (timer === undefined) {
       stop();
-      timer = start();
+      timer = start(1000 - Math.floor((systemClock.monotonicMs() - origin) % 1000));
     }
     tick();
   }
@@ -118,8 +123,7 @@ export function everySecond(blocked: () => boolean, read: () => Promise<void>, g
 }
 
 function useSessionPoll(core: SessionCore, { onboarding, wait }: ReturnType<typeof sessionView>) {
-  const { idle, awaitingSession, loggingOut, pendingLogout, recovering } = wait;
-  const gate = useRef<RetryGate>({ idle });
+  const { idle, awaitingSession, loggingOut, pendingLogout, recovering } = wait, gate = useRef<RetryGate>({ idle });
   useEffect(() => {
     gate.current.idle = idle;
     if (!idle) gate.current.resume?.();
@@ -139,10 +143,8 @@ function useSessionPoll(core: SessionCore, { onboarding, wait }: ReturnType<type
 
 function useSessionPort(core: SessionCore, { state, onboarding, failure }: ReturnType<typeof sessionView>, readRevision: number) {
   const { client } = core, unavailable = failure || closureUncertain(state);
-  const scope = useMemo(
-    () => ({ client, unavailable, operationId: onboarding?.operationId, profileId: onboarding?.profileId, failure }),
-    [client, onboarding?.operationId, onboarding?.profileId, failure, unavailable],
-  );
+  const scope = useMemo(() => ({ client, unavailable, operationId: onboarding?.operationId, profileId: onboarding?.profileId, failure }),
+    [client, onboarding?.operationId, onboarding?.profileId, failure, unavailable]);
   const currentScope = useRef(scope);
   currentScope.current = scope;
   return useMemo<ServedOnboardingPort>(() => {
@@ -187,10 +189,8 @@ export function usePublicProfileSession(client: DashboardClient, enabled: boolea
   const [readRevision, setReadRevision] = useState(0);
   const [settlement, setSettlement] = useState<SessionSettlement>();
   const core = useSessionCore(client, enabled, setSettlement, setReadRevision);
-  const view = sessionView(settlement, client, enabled);
-  const { state, failure, active, refusal, signInRefusal } = view;
-  const account = useProfileAccountActions(core, active);
-  const profileId = useRef(active?.profileId);
+  const view = sessionView(settlement, client, enabled), { state, failure, active, refusal, signInRefusal } = view;
+  const account = useProfileAccountActions(core, active), profileId = useRef(active?.profileId);
   profileId.current = active?.profileId;
   useStaleSessionReads(core, profileId);
   useSessionPoll(core, view);
