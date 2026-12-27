@@ -83,7 +83,8 @@ function protectedRecovery(binding: DashboardCommandBinding, attempt: ProtectedR
 
 export function createProtectedSaver(binding: DashboardCommandBinding | undefined, input: ProtectedInput, [live, pending]: SaveRefs, [setSave, clearDraft, markFailed]: SaveSetters) {
   const release = (landed: boolean, names: readonly string[], unknown = false): void => {
-    pending.current = undefined; setSave({ state: "idle" });
+    pending.current = undefined;
+    setSave({ state: "idle" });
     clearDraft(names);
     if (unknown) input.onUnconfirmed?.();
     if (!landed) input.onSaveProblem?.(unknown ? settingsSaveFailure(true) : { ...settingsSaveFailure(), title: "Credentials weren't saved" });
@@ -106,8 +107,7 @@ export function createProtectedSaver(binding: DashboardCommandBinding | undefine
   const announce = (names: readonly string[], next: SettingsSaveState, document: EditableSettingsWire | undefined): void => {
     if (document?.protectedSettings.state !== "available") return;
     clearDraft(names);
-    input.onSaved?.(settingsSaveNotice(
-      document.protectedSettings.rows.filter(row => names.includes(row.name)).map(row => UNIVERSITY_CREDENTIAL_LABELS[row.name] ?? row.label),
+    input.onSaved?.(settingsSaveNotice(document.protectedSettings.rows.filter(row => names.includes(row.name)).map(row => UNIVERSITY_CREDENTIAL_LABELS[row.name] ?? row.label),
       next.state === "applied" && next.replayed));
   };
   const publish = (command: ProtectedSettingsAttempt, outcome: CommandOutcome, document: EditableSettingsWire | undefined): void => {

@@ -165,9 +165,9 @@ export function useProtectedSettings(input: ProtectedInput, { pending: discardPe
   const verification = useAdoption(scope, retained, visibleSave, async () => {
     if (!binding || !retained || !live() || pending.current !== retained.request.commandId || (busy.current && attemptScope.current === scope)) return;
     await adoptRetained(binding, retained, settleUnknown, {
-      current: () => live() && pending.current === retained.request.commandId,
-      read: input.readCurrent, accept: input.acceptReadback, release,
-      unconfirmed: () => { setFailures(count => count + 1); setSave(codedState("unconfirmed", "COMMAND_OUTCOME_UNCERTAIN")); },
+      current: () => live() && pending.current === retained.request.commandId, read: input.readCurrent, accept: input.acceptReadback, release,
+      unconfirmed: () => { setFailures(count => count + 1);
+        setSave(codedState("unconfirmed", "COMMAND_OUTCOME_UNCERTAIN")); },
     });
   });
   return { ...drafts, verification: verification && { ...verification, failures }, save: visibleSave, savingNames,
