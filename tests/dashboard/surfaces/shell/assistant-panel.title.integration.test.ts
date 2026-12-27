@@ -398,9 +398,12 @@ it.each(['reverse', 'edit', 'unreceived', 'rejected', 'ambiguous', 'refused'])('
     assert.equal(sent.length, mode === 'edit' ? 1 : 2);
     assert.equal(new Set(sent).size, sent.length);
     const writes: Promise<void>[] = [];
-    const reveal = () => controller.showTitle?.(session, (name, revision) => writes.push(history.chats.rename(id, name, revision)));
+    const { showTitle } = controller;
+    assert.ok(showTitle);
+    const reveal = () => showTitle(session, (name, revision) => writes.push(history.chats.rename(id, name, revision)));
     assert.equal(server.writes.length, 1);
-    reveal()?.();
+    const hide = reveal();
+    hide();
     await Promise.all(writes);
     reveal();
     const veto = mode === 'refused' || mode === 'ambiguous';
@@ -439,8 +442,11 @@ it.each(['New chat', 'Manual title'])('rejects a captured answer after the list 
     queue.release();
     assert.equal(await held, undefined);
     const writes: Promise<void>[] = [];
-    const reveal = () => controller.showTitle?.(session, (name, revision) => writes.push(history.chats.rename(id, name, revision)));
-    reveal()?.();
+    const { showTitle } = controller;
+    assert.ok(showTitle);
+    const reveal = () => showTitle(session, (name, revision) => writes.push(history.chats.rename(id, name, revision)));
+    const hide = reveal();
+    hide();
     await Promise.all(writes);
     assert.equal(server.writes.length, 1);
     client.assistantHistory = async () => stale;
@@ -510,12 +516,15 @@ async function revealAfterRefresh(switching: boolean, manual: string | undefined
     const before = server.writes.length;
     const attempts: AssistantHistoryOperation[] = [];
     const writes: Promise<void>[] = [];
-    const reveal = () => controller.showTitle?.(session, (name, expectedRevision) => {
+    const { showTitle } = controller;
+    assert.ok(showTitle);
+    const reveal = () => showTitle(session, (name, expectedRevision) => {
       attempts.push({ operation: 'rename', conversationId: id, expectedRevision, title: name });
       writes.push(history.chats.rename(id, name, expectedRevision));
     });
     const expected = manual === undefined ? [{ operation: 'rename', conversationId: id, expectedRevision: revision, title }] : [];
-    reveal()?.();
+    const hide = reveal();
+    hide();
     await Promise.allSettled(writes);
     assert.deepEqual(attempts, expected);
     assert.deepEqual(server.writes.slice(before), expected);
