@@ -185,6 +185,18 @@ it.each(["failed", "partial"])("keeps a %s Document and its action beside a succ
   assert.equal(visibleQueueKeys(rows).filter(key => key === page.runId).length, 1);
 });
 
+it.each(["done", "failed"])("shows Document controls without counting its %s Page twice", async status => {
+  const [parent, owner] = group(10, "August", "done", [["Document", status]]);
+  const [nested, page] = group(11, "Document", status, [["Page", status]]);
+  const { actions, rowRevision } = documentAction(6, "Open document", "Check the document");
+  const rows = [parent, QueueSurfaceWireSchema.parse({ ...nested, parent: owner.parent, actions, rowRevision }), page];
+  await render(rows, { wells: [queueItemKey(parent)] });
+  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, status === "failed" ? "1 of 1 ended" : "1 of 1 done");
+  if (status === "failed") assert.match(host.textContent ?? "", /1 failed/u);
+  assert.ok(host.querySelector(`tr[data-demo-row-id="${nested.runId}"] button[aria-label="Open document"]`));
+  assert.ok(host.querySelector(`tr[data-demo-row-id="${page.runId}"]`));
+});
+
 it("replaces an empty failed operation with its populated retry and selects each warning and action revision", async () => {
   const [parent, latest, first] = group(10, "August", "done", [["Document", "done"], ["Document", "failed"]]);
   const [empty] = group(12, "Document", "failed", []);
