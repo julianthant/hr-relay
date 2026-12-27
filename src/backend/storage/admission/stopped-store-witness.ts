@@ -95,8 +95,7 @@ function initialEnrollmentStanding(store: Store, paths: Files, pin: Head | undef
 function current(store: Store, paths: Files, allowInitial = false): StoreWitness {
   const pin = read(paths, "pin", Pin), image = read(paths, "witness", StoreWitnessSchema);
   if (!pin || !image || pin.pending || !same(pin.current, image)) {
-    const reason = !pin || !image ? "missing" : "stale";
-    const original = new StoreWitnessRefused(reason);
+    const reason = !pin || !image ? "missing" : "stale", original = new StoreWitnessRefused(reason);
     throw allowInitial && initialEnrollmentStanding(store, paths, pin, image) === "interrupted"
       ? new StoreWitnessRefused(`${reason}-initial-enrollment-interrupted`, original) : original;
   }
@@ -187,8 +186,7 @@ function reconcile(store: Store, paths: Files, observed: StoreWitness, pin: Head
   throw new StoreWitnessRefused("unproved");
 }
 export function inspectStoppedStore(store: Store, mode: "enroll" | "stop" | "restore", operationId?: string) {
-  const paths = files(store), path = join(store.stateRoot, "profiles", store.binding.profileId, "state.db");
-  const pin = read(paths, "pin", Pin);
+  const paths = files(store), pin = read(paths, "pin", Pin), path = join(store.stateRoot, "profiles", store.binding.profileId, "state.db");
   const observed = withReadonlyAuthoritySnapshot(path, db => {
     const epoch = operationId ?? pin?.current?.epoch ?? randomUUID();
     if (pin?.current?.version === 1 && mode !== "restore" && (!pin.pending || pin.pending.version === 2)) {
@@ -246,42 +244,44 @@ export function inspectStartupStore(machine: RuntimeAdmission, profileId: string
   inspectStoppedStore(store, "enroll");
 }
 type Writer = Readonly<{ admission: RuntimeAdmission; database: Source; path: string }>;
-type Commit = Writer & Readonly<{ upgrade?: UpgradeSource; capture?: ReturnType<typeof prepareFenceCommit> | undefined; high?: number | undefined }>;
+type Commit = Writer & Readonly<{ upgrade?: ReturnType<typeof prepareStoreUpgrade>; capture?: ReturnType<typeof prepareFenceCommit> | undefined; high?: number | undefined }>;
 function enrolledWriter({ admission, path }: Writer) {
-  return path === join(admission.stateRoot, "state.db") && !admission.checks.isProfileInitialization()
-    && admission.readInstallationContext() !== undefined;
+  return path === join(admission.stateRoot, "state.db") && !admission.checks.isProfileInitialization() && admission.readInstallationContext() !== undefined;
+}
+export function prepareStoreUpgrade(input: Writer, source: UpgradeSource) {
+  if (!enrolledWriter(input)) return undefined;
+  const store = storeOwner(input.admission, input.admission.profileBinding.profileId), prior = upgradePrior(store, files(store), source);
+  if (prior?.version === 1) throw new StoreWitnessRefused("schema");
+  if (prior && !matches(prior, imageOf(store, input.database, prior.epoch))) throw new StoreWitnessRefused("generation");
+  return { source, prior };
 }
 export function beginStoreWitness(input: Writer, cursor: number, dataVersion: number) {
   return enrolledWriter(input) ? prepareFenceCommit(input.database, cursor, dataVersion) : undefined;
 }
 function witnessVolumes(input: Commit, paths: Files) {
   if (process.platform !== "darwin") return { wal: undefined, machineSync: undefined };
-  const { database, path } = input;
+  const { database, path } = input, { volume } = darwinWitness;
   if (readTextPragma(database, "journal_mode") !== "wal" || readIntPragma(database, "synchronous") !== 2) throw new StoreWitnessRefused("wal-sync");
-  const { volume } = darwinWitness;
-  const control = volume(dirname(paths.pin)), machine = volume(dirname(paths.witness)), db = volume(path);
-  const wal = path + "-wal";
+  const control = volume(dirname(paths.pin)), machine = volume(dirname(paths.witness)), db = volume(path), wal = path + "-wal";
   if (volume(wal) !== db) throw new StoreWitnessRefused("wal-volume");
   const machineSync: "full" | "barrier" = machine === control ? "barrier" : "full";
   return { wal: db !== control || machine !== control ? wal : undefined, machineSync };
 }
 export function commitWithStoreWitness(input: Commit, commit: () => void) {
-  const { admission, database, upgrade, capture } = input;
+  const { admission, database, capture } = input, upgrade = input.upgrade?.source, transition = upgrade ? { upgrade } : {};
   if (!enrolledWriter(input)) return commit();
   const store = storeOwner(admission, admission.profileBinding.profileId), paths = files(store);
   withPrivateFileLock(store.control, paths.lock, held => {
     const prior = upgrade ? upgradePrior(store, paths, upgrade) : current(store, paths);
     if (prior?.version === 1) throw new StoreWitnessRefused("schema");
-    if (capture && (prior?.fences !== capture.digest || (capture.publication && capture.publication !== prior.publication))) {
-      throw new StoreWitnessRefused("replay");
-    }
-    const fences = capture?.finish(input.high);
-    const next = imageOf(store, database, prior?.epoch ?? randomUUID(), { fences: fences?.digest });
+    if (input.upgrade && !same(input.upgrade.prior, prior)) throw new StoreWitnessRefused("replay");
+    if (capture && (prior?.fences !== capture.digest || (capture.publication && capture.publication !== prior.publication))) throw new StoreWitnessRefused("replay");
+    const fences = capture?.finish(input.high), next = imageOf(store, database, prior?.epoch ?? randomUUID(), { fences: fences?.digest });
     const before = upgrade ?? { generation: next.generation - 1, schemaVersion: next.schemaVersion };
     if (prior && (prior.generation !== before.generation || prior.schemaVersion !== before.schemaVersion)) throw new StoreWitnessRefused("generation");
     const volumes = witnessVolumes(input, paths);
     held.assertHeld();
-    publish(paths, "pin", { current: prior, pending: next, ...(upgrade ? { upgrade } : {}) }, "full");
+    publish(paths, "pin", { current: prior, pending: next, ...transition }, "full");
     commit();
     if (volumes.wal) fsyncPath(volumes.wal, "full");
     held.assertHeld();

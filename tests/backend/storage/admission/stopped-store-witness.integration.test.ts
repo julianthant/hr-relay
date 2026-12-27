@@ -16,7 +16,7 @@ import { it, vi } from "vitest";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import {
   assertConversionStoreWitness, assertReadableStore, beginStoreWitness, bindConversionStoreWitness, commitWithStoreWitness,
-  inspectStartupStore, inspectStoppedStore, requireStoreWitness, StoreWitnessRefused, storeOwner,
+  inspectStartupStore, inspectStoppedStore, prepareStoreUpgrade, requireStoreWitness, StoreWitnessRefused, storeOwner,
 } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import * as privatePath from "../../../../src/backend/storage/private-path.js";
 import { authorityContentFingerprint, inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
@@ -388,12 +388,14 @@ it.each(["current", "schema 56", "schema 56 with a changed artifact"])("authenti
       assert.deepEqual(requireStoreWitness(store, path), converted);
       using database = new DatabaseSync(path);
       database.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; BEGIN EXCLUSIVE");
+      const proof = prepareStoreUpgrade({ admission, database, path }, upgrade);
+      assert.ok(proof);
       applyAuthorityMigrationsAfter(database, upgrade.schemaVersion, {
         now: "2026-11-02T12:00:00.000Z", captureFile: () => { throw new Error("unexpected capture"); },
       });
       database.prepare("UPDATE database_states SET schema_version=? WHERE id=1").run(CURRENT_AUTHORITY_SCHEMA_VERSION);
       database.exec(`PRAGMA user_version=${CURRENT_AUTHORITY_SCHEMA_VERSION}`);
-      commitWithStoreWitness({ admission, database, path, upgrade }, () => database.exec("COMMIT"));
+      commitWithStoreWitness({ admission, database, path, upgrade: proof }, () => database.exec("COMMIT"));
       const upgraded = requireStoreWitness(store, path);
       assert.notEqual(upgraded.publication, converted.publication);
       assert.ok(upgraded.schemaVersion > 56);
@@ -460,7 +462,7 @@ it.each(["held", "direct", "healthy", "rollback", "completion"] as const)("check
       await initializeRegisteredPersonStores(workspace, lifetime, hostFacts, systemClock);
       const standing = startupStandingForProfile(lifetime, profileId);
       if (scenario === "held") {
-        assert.equal(standing?.standing, "held");
+        assert.ok(standing?.standing === "held");
         assert.equal(standing.code, "STORAGE_STOPPED_STORE_WITNESS_REFUSED");
         assert.equal(backup.mock.calls.length, 0);
         assert.equal(existsSync(backups), false);

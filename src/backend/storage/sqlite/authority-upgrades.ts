@@ -12,7 +12,7 @@ import { LogoutOperationSchema, type LogoutOperation } from "../../../models/pro
 import { PredecessorRunRecordSchema, type PredecessorRunRecord } from "../../../models/run/record.js";
 import type { RunResultRecord } from "../../../models/run/result.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { commitWithStoreWitness } from "../admission/stopped-store-witness.js";
+import { commitWithStoreWitness, prepareStoreUpgrade } from "../admission/stopped-store-witness.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
 import { inspectArtifactDeletionFile } from "../artifacts/content-addressed-artifact-writer.js";
@@ -242,9 +242,9 @@ export function migrateStoppedAuthority(database: DatabaseSync, clock: Clock, ad
     }
     if (backup.manifest.schemaVersion !== version || backup.manifest.authorityContentFingerprint !== fingerprint
       || backup.manifest.authorityGeneration !== meta.authority_generation) throw new Error("source-changed: upgrade backup differs from source");
-    const planDigest = deriveAuthorityUpgradePlanDigest(version, fingerprint);
-    const logout = admission.upgrade.stoppedUpgradeLogout();
+    const planDigest = deriveAuthorityUpgradePlanDigest(version, fingerprint), logout = admission.upgrade.stoppedUpgradeLogout();
     if (logout?.settlement !== undefined && fingerprint !== logout.settlement.before && fingerprint !== logout.settlement.after) throw new Error("profile-startup-logout-source-changed");
+    const upgrade = prepareStoreUpgrade({ admission, database, path }, { generation: meta.authority_generation, schemaVersion: version, fingerprint });
     applyAuthorityMigrationsAfter(database, version, { now: clock.now().toISOString(), binding, captureFile: ref => inspectArtifactDeletionFile(admission, ref),
       logRoot: dirname(path) });
     database.prepare("UPDATE database_states SET schema_version=? WHERE id=1").run(CURRENT_AUTHORITY_SCHEMA_VERSION);
@@ -259,7 +259,7 @@ export function migrateStoppedAuthority(database: DatabaseSync, clock: Clock, ad
       .run(record.recordKey, record.upgradeId, record.phase, backup.manifest.sha256, canonicalJsonStringify(record), record.recordedAt);
     optimizeAuthorityPlanner(database);
     const inspection = inspectNormalAuthority(database);
-    commitWithStoreWitness({ admission, database, path, upgrade: { generation: meta.authority_generation, schemaVersion: version, fingerprint } }, () => commitVerifiedUpgrade(database, path, inspection));
+    commitWithStoreWitness({ admission, database, path, upgrade }, () => commitVerifiedUpgrade(database, path, inspection));
     return { ...inspection, schemaVersion: version, authorityContentFingerprint: fingerprint };
   } catch (error) {
     try { if (database.isTransaction) database.exec("ROLLBACK"); }
