@@ -56,28 +56,64 @@ function trackRead(result: Promise<unknown>, reads: Set<() => void>) {
   });
 }
 
+type DayInput = Parameters<DashboardClient["subscribeDay"]>[0];
+
+function openingDay(client: DashboardClient, input: DayInput, expiries: Set<() => void> | undefined, afterReveal: Set<() => void>) {
+  let subscription: ReturnType<DashboardClient["subscribeDay"]> | undefined;
+  let run = input.run;
+  const open = () => {
+    if (document.visibilityState === "hidden") {
+      document.addEventListener("visibilitychange", open, { once: true });
+      return;
+    }
+    subscription = client.subscribeDay({
+      ...input, run,
+      onDay: (...args) => {
+        expiries?.delete(expire);
+        input.onDay(...args);
+      },
+      onState: state => {
+        if (state.state === "stopped") expiries?.delete(expire);
+        input.onState(state);
+      },
+    });
+  };
+  function expire() {
+    document.removeEventListener("visibilitychange", open);
+    if (subscription) subscription.close();
+    else afterReveal.add(open);
+    input.onState({ state: "stopped", error: failure() });
+  }
+  if (expiries) {
+    expiries.add(expire);
+    open();
+  } else expire();
+  return {
+    select(next: string | undefined) {
+      run = next;
+      subscription?.select(next);
+    },
+    close() {
+      document.removeEventListener("visibilitychange", open);
+      expiries?.delete(expire);
+      afterReveal.delete(open);
+      subscription?.close();
+    },
+  };
+}
+
 export function startupDeadlineClient(client: DashboardClient, previous?: { readonly reads: Set<() => void> }) {
   let phase: "opening" | "expired" | "revealed" = "opening";
   const expiries = new Set<() => void>();
+  const afterReveal = new Set<() => void>();
   const reads = previous?.reads ?? new Set<() => void>();
   const wrap = (key: PropertyKey, value: unknown): unknown => {
     if (typeof value !== "function") return value;
     const call = value as (...args: unknown[]) => unknown;
-    if (key !== "subscribeDay" && !FIRST_SCREEN_READS.has(String(key))) return (...args: unknown[]) => call.apply(client, args);
-    return key === "subscribeDay" ? (input: Parameters<DashboardClient["subscribeDay"]>[0]) => {
-      if (phase !== "opening") return call.call(client, input);
-      let settled = false;
-      const settle = () => { settled = true; expiries.delete(expire); };
-      const subscription = call.call(client, { ...input,
-        onDay: (...args: Parameters<typeof input.onDay>) => {
-          settle();
-          input.onDay(...args);
-        },
-        onState: (state: Parameters<typeof input.onState>[0]) => { if (state.state === "stopped") settle(); input.onState(state); } }) as ReturnType<DashboardClient["subscribeDay"]>;
-      function expire() { subscription.close(); input.onState({ state: "stopped", error: failure() }); }
-      if (!settled) expiries.add(expire);
-      return subscription;
-    } : (...args: unknown[]) => {
+    if (key === "subscribeDay") return (input: DayInput) => phase === "revealed"
+      ? client.subscribeDay(input) : openingDay(client, input, phase === "opening" ? expiries : undefined, afterReveal);
+    if (!FIRST_SCREEN_READS.has(String(key))) return (...args: unknown[]) => call.apply(client, args);
+    return (...args: unknown[]) => {
       if (phase === "expired" && ANALYTICS_READS.has(String(key))) return Promise.reject(failure());
       const result = call.apply(client, args);
       return result instanceof Promise ? trackRead(result, reads) : result;
@@ -101,6 +137,8 @@ export function startupDeadlineClient(client: DashboardClient, previous?: { read
     end: () => {
       phase = "revealed";
       expiries.clear();
+      for (const open of afterReveal) open();
+      afterReveal.clear();
     },
     pending: () => phase === "opening",
   };

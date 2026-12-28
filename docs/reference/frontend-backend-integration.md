@@ -243,10 +243,12 @@ On a cold Analytics link, intervals containing the opening queue or inbox day wa
 snapshot or failure before reading. The first snapshot establishes the run revision for that day.
 Pending and unavailable month counts leave the last known counts intact. The first available
 counts establish a baseline. Repeated counts preserve the current read or refusal, while later
-changes refresh affected intervals. A reset invalidates the population without reopening that wait. A new day request has its own
-first snapshot or failure. Other intervals can load in parallel. The day and Analytics share
-the startup deadline. If it expires before a deferred read starts, Analytics shows Retry
-without sending that read. Retry uses the normal read deadline after the dashboard appears.
+changes refresh affected intervals. A reset invalidates the population without reopening that wait.
+Other intervals can load in parallel. History navigation and midnight can replace the day,
+but every replacement shares the original opening deadline. A hidden replacement waits for
+visibility before subscribing. If the deadline expires first, Analytics shows Retry on return
+without sending a report request. The current deferred stream opens after reveal, and Retry
+uses the current interval and the normal read deadline.
 
 Runs and Workflows share one population read per distinct calendar interval. Assistant reuses a
 matching population, including one still loading. For a separate interval it reads the activity
