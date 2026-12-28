@@ -236,3 +236,53 @@ it("keeps the original Settings code deadline when General changes to Account", 
     vi.doUnmock("../../../../src/dashboard/surfaces/settings/settings.js");
   }
 });
+
+it.each(["content", "skip link"])("keeps focus on the %s across General code and editor loading", async destination => {
+  const code = deferSettingsCode();
+  const { active, dashboardServer, start } = await import("./startup-harness.js");
+  const server = dashboardServer();
+  const read = Promise.withResolvers<void>();
+  const app = await start({ "/api/v1/profile/state": () => Response.json(active) }, async (url, init) => {
+    if (new URL(url).pathname === "/api/v1/settings/editable") await read.promise;
+    return server(url, init);
+  }, dayRoute);
+  const { host } = app;
+  try {
+    await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000 });
+    await click(host, "#settings-gear");
+    const skip = host.querySelector<HTMLAnchorElement>('a[href="#dashboard-settings-content"]');
+    const pending = host.querySelector("#dashboard-settings-content");
+    assert.ok(skip && pending);
+    assert.equal(skip.textContent, "Skip to content");
+    assert.equal(app.paths.includes("/api/v1/settings/editable"), false);
+    await act(async () => {
+      skip.focus();
+      skip.click();
+    });
+    assert.equal(document.activeElement === pending, true);
+    const blurred = vi.fn();
+    if (destination === "skip link") {
+      await act(async () => skip.focus());
+      assert.equal(document.activeElement === skip, true);
+      skip.addEventListener("blur", blurred);
+    }
+    await act(async () => {
+      code.resolve();
+      await vi.dynamicImportSettled();
+    });
+    assert.ok(host.querySelector(form + "[data-loading-layout]"));
+    const content = host.querySelector(".settings-takeover > #dashboard-settings-content");
+    assert.ok(content && !pending.isConnected);
+    const expected = destination === "content" ? content : skip;
+    assert.equal(document.activeElement === expected, true);
+    await act(async () => read.resolve());
+    assert.ok(host.querySelector("form.settings-compact-form"));
+    assert.equal(document.activeElement === expected, true);
+    assert.equal(blurred.mock.calls.length, 0);
+  } finally {
+    code.resolve();
+    read.resolve();
+    await app.stop();
+    vi.doUnmock("../../../../src/dashboard/surfaces/settings/settings.js");
+  }
+});
