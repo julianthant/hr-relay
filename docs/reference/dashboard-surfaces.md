@@ -1181,7 +1181,11 @@ opens Outstanding runs, which can also include runs still in progress. Screen re
 each label once. The strokes are decorative. Each workflow opens to show outcome counts and
 shares, failure steps and Open runs.
 Open runs selects failures if any exist, otherwise completed runs. Assistant shows messages and
-proposed actions for the period.
+proposed actions for the period. The two Assistant charts name the unit used by the Runs buckets.
+Daily ticks show weekdays for up to seven days and month and day after that. Weekly ticks show
+the start date. Wider buckets use “per period” and include the year on each tick. Keyboard focus
+and the screen reader table give the full date or range, including both years across New Year
+and the actual last day of a partial bucket.
 
 Browse uses the report snapshot. The server filters and sorts before 20-row paging. The view consumes
 its authoritative rows and counts once. Interrupted runs count toward Needs attention and appear in

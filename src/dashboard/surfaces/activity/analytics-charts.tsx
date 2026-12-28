@@ -15,14 +15,15 @@ export function ChartHeading({ label, value }: { label: string; value: string })
   return <div className="mb-4"><p className="m-0 text-control text-ui-secondary">{label}</p><p className={`m-0 ${dsText.section} tabular-nums text-ui-primary`}>{value}</p></div>;
 }
 
-function ChartFrame({ label, days, ticks, top, height, header, footer, tip, renderPlot }: {
-  label: string; days: readonly ChartDay[]; ticks: readonly { value: number; label: string }[]; top: number; height: number;
+function ChartFrame({ label, column, days, ticks, top, height, header, footer, tip, renderPlot }: {
+  label: string; column?: string; days: readonly ChartDay[]; ticks: readonly { value: number; label: string }[]; top: number; height: number;
   header?: ReactNode; footer?: ReactNode; tip: (index: number) => Tip; renderPlot: (active: number | null) => ReactNode;
 }) {
   const card = useRef<HTMLElement>(null), plotArea = useRef<HTMLDivElement>(null), tipBox = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<Hover | null>(null);
   const [current, setCurrent] = useState(0);
   const compact = ticks.length === 0;
+  const pointDate = (day: ChartDay) => column ? day.date : day.label;
   const longDates = days.some(day => day.label.includes(","));
   const limit = compact ? (longDates ? 2 : 4) : (longDates ? 5 : 7);
   const inset = longDates ? "mx-12" : compact ? "mx-6" : "ml-12 mr-6";
@@ -55,7 +56,7 @@ function ChartFrame({ label, days, ticks, top, height, header, footer, tip, rend
       {renderPlot(hover?.index ?? null)}
       <div role="row" className="absolute inset-0 flex" onKeyDown={move}>
         {days.map((day, index) => <div key={day.date} tabIndex={index === current ? 0 : -1} role="gridcell"
-          aria-label={`${day.label}: ${tip(index).rows.map(row => `${row.name} ${row.value}`).join(" · ")}`}
+          aria-label={`${pointDate(day)}: ${tip(index).rows.map(row => `${row.name} ${row.value}`).join(" · ")}`}
           className="relative h-full min-w-0 flex-1 rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[color:var(--ds-accent)]"
           onPointerEnter={event => show(index, event.currentTarget)} onPointerLeave={() => setHover(null)} onFocus={event => { setCurrent(index); show(index, event.currentTarget); }} onBlur={() => setHover(null)}>
           {showLabel(index) && <span aria-hidden className={`absolute left-1/2 top-full mt-3 -translate-x-1/2 whitespace-nowrap ${AXIS}`}>{day.label}</span>}
@@ -71,8 +72,8 @@ function ChartFrame({ label, days, ticks, top, height, header, footer, tip, rend
         {row.status && <StatusDot status={row.status} />}<span className="min-w-0 flex-1 truncate text-ui-muted">{row.name}</span><span className="tabular-nums text-ui-primary">{row.value}</span>
       </li>)}</ul>
     </div>}
-    <table className="sr-only"><caption>{label}</caption><thead><tr><th>Day</th>{tip(0).rows.map(row => <th key={row.name}>{row.name}</th>)}</tr></thead>
-      <tbody>{days.map((day, index) => <tr key={day.date}><th>{day.label}</th>{tip(index).rows.map(row => <td key={row.name}>{row.value}</td>)}</tr>)}</tbody></table>
+    <table className="sr-only"><caption>{label}</caption><thead><tr><th>{column ?? "Day"}</th>{tip(0).rows.map(row => <th key={row.name}>{row.name}</th>)}</tr></thead>
+      <tbody>{days.map((day, index) => <tr key={day.date}><th>{pointDate(day)}</th>{tip(index).rows.map(row => <td key={row.name}>{row.value}</td>)}</tr>)}</tbody></table>
   </figure>;
 }
 
@@ -93,13 +94,14 @@ export function StackedBars({ label, days, series, unit, height = RUNS_CHART_HEI
     </div>} />;
 }
 
-export function SmallLine({ label, name, days, values, summary, header }: {
-  label: string; name: string; days: readonly ChartDay[]; values: readonly number[]; summary: (index: number) => string; header?: ReactNode;
+export function SmallLine({ label, unit, name, days, values, summary, header }: {
+  label: string; unit: "Day" | "Week" | "Period"; name: string; days: readonly ChartDay[]; values: readonly number[]; summary: (index: number) => string; header?: ReactNode;
 }) {
   const { top } = countScale(Math.max(0, ...values));
   const x = (index: number) => (index + 0.5) / days.length * 100;
   const y = (value: number) => 100 - value / top * 100;
-  return <ChartFrame key={days.length} label={label} days={days} ticks={[]} top={top} height={SMALL_LINE_HEIGHT} header={header}
+  return <ChartFrame key={days.length} label={`${label} per ${unit.toLowerCase()}`} column={unit}
+    days={days} ticks={[]} top={top} height={SMALL_LINE_HEIGHT} header={header}
     tip={index => ({ title: summary(index), rows: [{ name, value: String(values[index] ?? 0) }] })}
     renderPlot={active => {
       const mark = active ?? values.length - 1;
