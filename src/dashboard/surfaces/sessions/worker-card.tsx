@@ -84,11 +84,15 @@ function WorkerControls({ worker, locked, onControl }: { worker: SessionWorker; 
     {worker.state === "unavailable" ? null : worker.state !== "idle" ? icon("Stop", "stop", Square) : icon("Remove worker", "remove", Trash2)}</>;
 }
 
+function operationMessage(operation: SessionPreviewOperation | undefined, removing: boolean): string | undefined {
+  return removing || operation?.state === "refused" || operation?.request.action === "refresh" ? undefined : operation?.message;
+}
+
 export function WorkerCard({ worker, countdown, operation, disabled = false, onControl }: WorkerCardProps) {
   const pending = operation?.state === "pending";
   const locked = disabled || pending;
   const removing = pending && operation.request.action === "remove";
-  const message = removing || operation?.state === "refused" || operation?.request.action === "refresh" ? undefined : operation?.message;
+  const message = operationMessage(operation, removing);
   const wide = worker.browsers.length > MAX_SYSTEMS;
   return <article aria-label={`${worker.label} · ${worker.workflow}`} className={cn(CARD, wide ? "w-[32rem]" : "w-[25rem]")}>
     <WorkerHeading workflow={worker.workflow} worker={worker} countdown={countdown} removing={removing} />

@@ -206,7 +206,7 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     await click(button('Export'));
     assert.equal(button('Open Logs')?.getAttribute('aria-disabled'), 'true');
     assert.match(host.textContent ?? '', /Previous result/u);
-    assert.equal(host.querySelector('thead .records-result [role="status"]:not(.sr-only)')?.textContent, 'Previous result');
+    assert.deepEqual([...host.querySelectorAll('thead .records-result [role="status"]:not(.sr-only)')].map(node => node.textContent), ['Previous result']);
     await click(button('Open Logs'));
     assert.equal(onOpenRun.mock.calls.length, 2);
     await click(host.querySelector('[aria-label="All results Result"]'));
