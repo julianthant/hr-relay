@@ -166,15 +166,20 @@ async function resumeLayoutTarget(context: StartupContext, intent: FixedLayoutIn
   }
 }
 
-export async function prepareLayout(context: StartupContext, targetWorkspace: string, prepareStores: PrepareStores): Promise<void> {
-  const { workspace: sourceWorkspace, lifetime } = context;
-  if (sourceWorkspace === targetWorkspace) throw new Error("fixed-layout-source-target-equal");
-  lifetime.assertHeld();
+function checkedLayoutJournal(sourceWorkspace: string, targetWorkspace: string) {
   const journal = readFixedLayoutIntent(targetWorkspace);
   const isolated = runtimeProfile !== "production";
   if (isolated && journal !== undefined) throw new Error("runtime-profile-foreign-layout-journal");
   const unfinished = fixedLayoutUnfinished(journal?.phase ?? "absent");
   if (unfinished && journal?.sourceWorkspace !== sourceWorkspace) throw new Error("fixed-layout-recovery-source-foreign");
+  return { journal, isolated, unfinished };
+}
+
+export async function prepareLayout(context: StartupContext, targetWorkspace: string, prepareStores: PrepareStores): Promise<void> {
+  const { workspace: sourceWorkspace, lifetime } = context;
+  if (sourceWorkspace === targetWorkspace) throw new Error("fixed-layout-source-target-equal");
+  lifetime.assertHeld();
+  const { journal, isolated, unfinished } = checkedLayoutJournal(sourceWorkspace, targetWorkspace);
   let publication: FixedLayoutPublication | undefined;
   if (unfinished) {
     assertMaintenanceCustodyAvailable("layout-migration");
