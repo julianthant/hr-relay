@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { constants, copyFileSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -8,6 +8,7 @@ import { it } from "vitest";
 import type { StartupCleanup } from "../../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
 import { openSeededStore } from "../../../../../src/backend/app/composition/dashboard/seeded-store.js";
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
+import { openPreviewReadLane } from "../../../../../src/backend/storage/sqlite/read-lane-admission.js";
 import { readonlyAuthorityCopyPrefix } from "../../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { AuthorityDatabase, createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 
@@ -23,7 +24,7 @@ function fingerprint(root: string) {
   return digest.digest("hex");
 }
 
-function stageWal(path: string, change: "valid" | "binding" | "generation") {
+function stageWal(path: string, change: "valid" | "binding" | "generation" | "schema" | "application") {
   const root = mkdtempSync(join(tmpdir(), "relay-wal-fixture-"));
   const donor = join(root, "state.db");
   try {
@@ -36,7 +37,9 @@ function stageWal(path: string, change: "valid" | "binding" | "generation") {
         database.prepare("UPDATE database_states SET profile_id=? WHERE id=1").run(randomUUID());
       } else if (change === "generation") {
         database.exec("UPDATE database_states SET authority_generation=authority_generation+1,search_generation=search_generation+1 WHERE id=1");
-      } else database.exec("PRAGMA user_version=" + String(database.prepare("PRAGMA user_version").get()?.user_version));
+      } else if (change === "schema") database.exec("PRAGMA user_version=0");
+      else if (change === "application") database.exec("PRAGMA application_id=0");
+      else database.exec("PRAGMA user_version=" + String(database.prepare("PRAGMA user_version").get()?.user_version));
       assert.ok(lstatSync(donor + "-wal").size > 32);
       copyFileSync(donor + "-wal", path + "-wal", constants.COPYFILE_EXCL);
       if (change === "valid") copyFileSync(donor + "-shm", path + "-shm", constants.COPYFILE_EXCL);
@@ -80,6 +83,8 @@ it.each([
   { change: "valid", refusal: undefined },
   { change: "binding", refusal: /profile-database-binding-mismatch/u },
   { change: "generation", refusal: /stopped-store-witness-generation/u },
+  { change: "schema", refusal: /profile-database-schema-mismatch/u },
+  { change: "application", refusal: /profile-database-schema-mismatch/u },
   { change: "malformed", refusal: /profile-database-companion-malformed/u },
 ] as const)("preserves a settled seed and its subsequent $change WAL at admission and closure", async ({ change, refusal }) => {
   const fixture = await createBoundProfileFixture();
@@ -92,5 +97,46 @@ it.each([
     if (change === "malformed") writeFileSync(fixture.path + "-wal", "invalid", { mode: 0o600, flag: "wx" });
     else stageWal(fixture.path, change);
     await checkStartup(fixture.workspace, refusal);
+  } finally { await fixture.close(); }
+});
+
+it("refuses seeded admission during profile setup without creating an authority", async () => {
+  const fixture = await createBoundProfileFixture({ pending: "storage" });
+  try {
+    const before = fingerprint(fixture.workspace);
+    assert.equal(existsSync(fixture.path), false);
+    assert.throws(() => fixture.machine.profiles.admitSeededProfile(fixture.admission.profileBinding.profileId), /seeded-profile-not-ready/u);
+    assert.equal(fingerprint(fixture.workspace), before);
+  } finally { await fixture.close(); }
+});
+
+it.each(["generation WAL", "replacement identity"])("refuses a $0 installed after witness verification as preview copying starts", async change => {
+  const fixture = await createBoundProfileFixture({ sharedMachine: true });
+  const resources: Array<{ close(): void }> = [];
+  try {
+    AuthorityDatabase.open({ path: fixture.path, busyTimeoutMs: 500, migrationOwner: "preview-fixture" }).close();
+    assert.equal(existsSync(fixture.path + "-wal"), false);
+    const admission = fixture.machine.profiles.admitSeededProfile(fixture.admission.profileBinding.profileId);
+    let changed: string | undefined;
+    try {
+      assert.throws(() => openPreviewReadLane(admission, resource => {
+        resources.push(resource);
+        if (changed !== undefined) return;
+        if (change === "generation WAL") stageWal(fixture.path, "generation");
+        else {
+          const original = fixture.path + ".original";
+          renameSync(fixture.path, original);
+          copyFileSync(original, fixture.path, constants.COPYFILE_EXCL);
+        }
+        changed = fingerprint(fixture.workspace);
+      }), /authority-readonly-source-changed/u);
+      assert.ok(changed);
+      assert.equal(fingerprint(fixture.workspace), changed);
+    } finally {
+      try { for (const resource of resources.reverse()) resource.close(); }
+      finally { admission.release(); }
+    }
+    assert.throws(() => admission.assertLive(), /missing or released admission/u);
+    assert.equal(fingerprint(fixture.workspace), changed);
   } finally { await fixture.close(); }
 });
