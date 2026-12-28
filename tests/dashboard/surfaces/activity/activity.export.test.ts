@@ -30,7 +30,7 @@ it.each([
   const exportCsv = vi.fn<ActivityClient["exportActivityPopulationCsv"]>(() => download.promise);
   const unavailable = () => { throw new Error("Unexpected detail read"); };
   const client: ActivityClient = { activityPopulation: async () => selected, exportActivityPopulationCsv: exportCsv,
-    readActivityPopulation: unavailable, dashboardDay: unavailable, runDetail: unavailable, runSection: unavailable, artifactUrl: unavailable };
+    activityReport: unavailable, readActivityPopulation: unavailable, dashboardDay: unavailable, runDetail: unavailable, runSection: unavailable, artifactUrl: unavailable };
   const createUrl = vi.fn(() => "blob:synthetic-csv"), revokeUrl = vi.fn();
   const createDescriptor = Object.getOwnPropertyDescriptor(URL, "createObjectURL"), revokeDescriptor = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL");
   Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createUrl });
