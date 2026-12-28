@@ -5,9 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { authenticateDescendantHome } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
 import { descendantPauseCommandId, lifecycleCommandId } from "../../../../src/rules/commands/lifecycle-command-id.js";
-import { hasHeldWriteRecheckEvidence } from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
 import { RunLifecycleRefusedError } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
-import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { IsoInstantSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { reconcileExitedWorker } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { buildGateParkSection } from "../../../../src/backend/runs/queries/run-detail/gate-park.js";
@@ -23,6 +21,7 @@ import { absentProbeEvidence, WRITE_FIXTURE_EID } from "../../../support/fixture
 import { createWriteFixtureWorld, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
 import { shiftAuditedVersion } from "../../../support/helpers/backend/stored-proof-edit.js";
+import { heldStopEvidence, type StopAudit } from "../../../support/helpers/backend/held-stop-evidence.js";
 import { reachedHooks } from "../../../support/helpers/backend/reached-hooks.js";
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
 
@@ -394,14 +393,17 @@ it.each(["cold", "held"] as const)("withdraws a delegated Check pause and resume
 });
 
 type Filing = Awaited<ReturnType<typeof parkedSave>>;
-type StopAudit = NonNullable<ReturnType<AuthorityRepositories["commandAudits"]["findByCommand"]>>;
 const recoveries = ["cold", "held"] as const;
 
-function loseClaim(f: Filing) {
-  const run = f.current(f.runId), claim = runClaim(run);
+function requeueLost(f: Filing, runId: string) {
+  const run = f.current(runId), claim = runClaim(run);
   assert.ok(claim);
-  const lost = f.execution.lifecycle.requeue({ commandId: randomUUID(), runId: f.runId, expectedVersion: run.version, cause: "recovery",
+  return f.execution.lifecycle.requeue({ commandId: randomUUID(), runId, expectedVersion: run.version, cause: "recovery",
     claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration } });
+}
+
+function loseClaim(f: Filing) {
+  const lost = requeueLost(f, f.runId);
   assert.ok(lost.state === "recovery-required" && lost.parked);
 }
 
@@ -410,10 +412,8 @@ async function stopDuringCheck(f: Filing, moment: "onProbe" | "onPrepare", lost 
   f.answer(false);
   f.driver[moment] = hook(`Stop of the batch at ${moment}`, () => {
     stops.push(f.stop());
-    if (!lost) return;
-    loseClaim(f);
-    throw new RunLifecycleRefusedError({ state: "refused", refusal: { reason: "lost" } });
-  });
+    if (lost) loseClaim(f);
+  }, lost ? new RunLifecycleRefusedError({ state: "refused", refusal: { reason: "lost" } }) : undefined);
   await f.step();
   delete f.driver[moment];
   f.driver.probeResults.length = 0;
@@ -492,23 +492,6 @@ it.each([...recoveries, "worker"] as const)("resumes a paused member of a stoppe
   await endStopped(f);
 });
 
-function heldEvidence(f: Filing, stopId: string) {
-  const { authority } = f.database;
-  const run = f.current(f.runId);
-  const proved = (overrides: Partial<AuthorityRepositories> = {}) =>
-    hasHeldWriteRecheckEvidence({ ...authority, ...overrides }, run, f.resolve(run.envelope.workflow));
-  const audited = (change: (audit: StopAudit) => StopAudit) => proved({ commandAudits: { ...authority.commandAudits, findByCommand: id => {
-    const audit = authority.commandAudits.findByCommand(id);
-    return audit && id === stopId ? change(audit) : audit;
-  } } });
-  const withChanges = (change: (changes: StopAudit["versionChanges"]) => StopAudit["versionChanges"]) => audited(audit => {
-    assert.ok(audit.result.state === "applied");
-    const versionChanges = change(audit.versionChanges);
-    return { ...audit, versionChanges, result: { ...audit.result, affectedTargets: versionChanges.map(({ target }) => target) } };
-  });
-  return { proved, audited, withChanges };
-}
-
 it.each(["waiting", "already stopping"] as const)("proves the Stop of a batch whose other member was %s", async state => {
   const f = await parkedSave(childSaveAndFilePair, false);
   const { sibling } = f;
@@ -524,7 +507,7 @@ it.each(["waiting", "already stopping"] as const)("proves the Stop of a batch wh
   const stopId = await stopDuringCheck(f, "onPrepare");
   assert.equal(f.current(sibling).lifecycle.state === "terminal", state === "waiting");
   assert.equal(f.current(sibling).version, version + Number(state === "waiting"));
-  const { proved, audited, withChanges } = heldEvidence(f, stopId);
+  const { proved, audited, withChanges } = heldStopEvidence(f, stopId);
   const ofSibling = ({ target }: StopAudit["versionChanges"][number]) => target.family === "run" && target.runId === sibling;
   assert.equal(proved(), true);
   assert.equal(withChanges(changes => changes.filter(change => !ofSibling(change))), false);
@@ -537,7 +520,7 @@ it.each(["waiting", "already stopping"] as const)("proves the Stop of a batch wh
 it("keeps the answered member held when any part of the cascading Stop does not match", async () => {
   const f = await parkedSave(childSaveAndFileOwner("cascade"), false);
   const stopId = await stopDuringCheck(f, "onPrepare");
-  const { proved, audited, withChanges } = heldEvidence(f, stopId);
+  const { proved, audited, withChanges } = heldStopEvidence(f, stopId);
   const { commands, dependencies, lifecycleJournal, runs } = f.database.authority;
   const ownerId = f.current().envelope.runId, batchId = f.current(f.runId).envelope.parent?.runId;
   assert.ok(batchId);
