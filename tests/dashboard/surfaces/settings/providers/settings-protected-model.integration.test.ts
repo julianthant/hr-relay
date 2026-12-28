@@ -34,6 +34,10 @@ async function held(h: Awaited<ReturnType<typeof mountRecovery>>) {
     assert.equal(h.controller().verification?.retry, undefined);
     assert.equal(h.binding().executor.retainedAttempts().some(attemptUnresolved), true);
   }, { timeout: 5000, interval: 50 });
+  const { executor, scope } = h.binding();
+  const attempt = executor.retainedAttempts().find(attemptUnresolved);
+  assert.ok(attempt);
+  assert.equal(executor.resolve(attempt.request.commandId, true, scope), undefined);
 }
 
 async function mountRecovery(read?: (signal?: AbortSignal) => Promise<EditableSettingsWire> | undefined, discard?: Parameters<typeof useProtectedSettings>[1]) {
@@ -288,7 +292,19 @@ async function holdRecovery(receipt = false) {
   await flush();
   assert.equal(current.mock.calls.length, 1);
   assert.equal(h.controller().locked, true);
-  return { ...h, current, flush, reject: read.reject, finish: async () => {
+  const { executor, scope } = h.binding();
+  const attempt = executor.retainedAttempts().find(attemptUnresolved);
+  assert.ok(attempt);
+  const reply = attempt.outcome?.reply;
+  if (receipt) assert.ok(reply && "state" in reply && reply.state === "applied" && reply.commandId === attempt.request.commandId);
+  else assert.equal(reply, undefined);
+  assert.equal(executor.resolve(attempt.request.commandId, true, scope), undefined);
+  const assertReceipt = () => {
+    const settled = executor.retainedAttempts().find(item => item.request === attempt.request);
+    assert.equal(settled?.outcome?.kind, receipt ? "confirmed" : "uncertain");
+    assert.equal(settled?.outcome?.reply, reply);
+  };
+  return { ...h, current, flush, assertReceipt, reject: read.reject, finish: async () => {
     await act(async () => { read.resolve(h.authority.read()); });
     assert.equal(h.sent.length, 1);
     assert.equal(h.authority.credentials.read().revision, revision + 1);
@@ -305,6 +321,7 @@ it("joins one protected recovery across Settings visits and releases the reopene
   assert.equal(h.current.mock.calls.length, 1);
   await h.finish();
   assert.equal(resolve.mock.calls.length, 1);
+  h.assertReceipt();
   assert.equal(h.binding().executor.retainedAttempts().some(attemptUnresolved), false);
   assert.equal(h.controller().locked, false);
   assert.equal(h.controller().save.state, "idle");
@@ -395,6 +412,7 @@ it.each(["current", "replaced"])("verifies recovery settled between render and a
   });
   await h.flush();
   assert.equal(h.current.mock.calls.length, 2);
+  h.assertReceipt();
   assert.equal(h.controller().locked, true);
   await h.finish();
   assert.deepEqual(h.accepted, []);
@@ -496,7 +514,10 @@ it("keeps a negative recovery settlement uncertain when the adoption read fails"
   assert.equal(h.sent.length, 1);
 });
 
-it.each([true, false])("checks the current day’s recovery read with an applied receipt %s", async receipt => {
+it("retains the applied receipt when the current day verifies recovery", () => checkDayRecovery(true));
+it("holds a lost reply after the current day reads the saved value", () => checkDayRecovery(false));
+
+async function checkDayRecovery(receipt: boolean) {
   const h = await holdRecovery(receipt);
   const fresh = Promise.withResolvers<EditableSettingsWire>();
   h.current.mockReturnValueOnce(fresh.promise);
@@ -510,7 +531,8 @@ it.each([true, false])("checks the current day’s recovery read with an applied
   assert.equal(resolve.mock.calls.length, 0);
   await act(async () => fresh.resolve(h.authority.read()));
   assert.deepEqual(h.accepted, [0]);
+  h.assertReceipt();
   assert.equal(h.controller().locked, !receipt);
   assert.equal(resolve.mock.calls.length, receipt ? 1 : 0);
   assert.equal(h.sent.length, 1);
-});
+}
