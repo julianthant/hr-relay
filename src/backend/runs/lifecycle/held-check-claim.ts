@@ -44,31 +44,18 @@ export function sameContinuation(left: Applied["continuation"], right: Applied["
 type Claim = { workerId: string; claimGeneration: number; claimedAt: string };
 type Range = { version: number; through: number; continuation: Applied["continuation"] };
 
-function eventClaim(event: ReturnType<AuthorityRepositories["timelineEvents"]["page"]>[number], run: RunRecord, workerId: string): Claim | undefined {
-  if (event.source.kind !== "native" || event.payload.kind !== "span") return undefined;
-  const span = event.payload.event, { runId, workflow, traceId, attempt } = run.envelope;
-  if (span.t !== "run.claimed" || span.claimGeneration === undefined || span.workerId !== workerId
-    || span.runId !== runId || span.workflow !== workflow || span.traceId !== traceId || span.attempt !== attempt
-    || span.ts !== event.occurredAt) return undefined;
-  return { workerId, claimGeneration: span.claimGeneration, claimedAt: span.ts };
-}
-
-function claimEvent(repositories: AuthorityRepositories, run: RunRecord, command: ParkCommand, workerId: string) {
-  const { runId } = run.envelope;
-  const id = lifecycleCommandId("timeline-lifecycle", command.commandId);
-  let claim: Claim | undefined;
-  for (let after = 0; ;) {
-    const page = repositories.timelineEvents.page({ runId, after, limit: 1000 });
-    for (const event of page) {
-      if (event.eventId !== id) continue;
-      if (claim) return undefined;
-      claim = eventClaim(event, run, workerId);
-      if (!claim) return undefined;
-    }
-    const last = page.at(-1);
-    if (!last || page.length < 1000) return claim;
-    after = last.cursor;
-  }
+function claimFact(repositories: AuthorityRepositories, run: RunRecord, version: number, workerId: string): Claim | undefined {
+  const { runId, attempt } = run.envelope;
+  const journal = repositories.lifecycleJournal;
+  const next = journal.findRunRevision(runId, version + 1);
+  const worker = next?.operation === "pause" ? journal.findRunRevision(runId, version + 2) : next;
+  if (worker?.fence.kind !== "claim" || worker.fence.workerId !== workerId) return undefined;
+  const { claimGeneration } = worker.fence;
+  const claims = repositories.runStateFacts.list(runId).filter(row => row.fact.kind === "claimed");
+  const row = claims[claimGeneration - 1];
+  if (claims.length !== run.claimGeneration || row?.runId !== runId || row.fact.kind !== "claimed"
+    || row.fact.attempt !== attempt || row.fact.workerId !== workerId) return undefined;
+  return { workerId, claimGeneration, claimedAt: row.fact.at };
 }
 
 function revision(repositories: AuthorityRepositories, runId: string, owner: ParkCommand, range: Range) {
@@ -82,9 +69,9 @@ function claimOwner(repositories: AuthorityRepositories, run: RunRecord, owner: 
   const entry = revision(repositories, run.envelope.runId, owner, range);
   const request = CanonicalClaimNextRequestSchema.safeParse(owner.request);
   if (!entry || owner.operation !== "claim-next" || owner.fence.kind !== "none" || !request.success
-    || request.data.commandId !== owner.commandId || request.data.runtimeConfig.configFingerprint !== run.envelope.configFingerprint
+    || request.data.commandId !== owner.commandId
     || !authenticateDescendantHome(repositories, run, request.data.workflow)) return undefined;
-  const claim = claimEvent(repositories, run, owner, request.data.workerId);
+  const claim = claimFact(repositories, run, range.version, request.data.workerId);
   if (!claim || Date.parse(claim.claimedAt) < Date.parse(owner.recordedAt) || Date.parse(claim.claimedAt) > Date.parse(entry.completedAt)) return undefined;
   return claim;
 }
