@@ -110,3 +110,15 @@ export function singleReadWriteFixture(retry: boolean) {
     .build({ schema: commit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output }) });
   return { descriptor, commit };
 }
+
+export function aliasReadWriteFixture(alias: boolean) {
+  const commit = matchingWriteCommit(false);
+  const descriptor = defineWorkflowDescriptor({ ...definition, flow: flow(Input)
+    .step("confirmed", eligibilityRead, { dependsOn: [], replay: "checkpoint",
+      bind: ({ input }) => ({ eid: alias ? input.eid : EidSchema.parse("10000002") }) })
+    .step("eligible", eligibilityRead, { dependsOn: ["confirmed"], replay: "always-rerun",
+      bind: ({ input }) => ({ eid: input.eid, ...(alias ? { memo: "alias" } : {}) }) })
+    .transaction(WRITE_FIXTURE_NODE_ID, { ...save, dependsOn: ["eligible"], commit: { uses: commit, bind: ({ outputs }) => ({ eid: outputs.eligible.eid }) } })
+    .build({ schema: commit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output }) });
+  return { descriptor, commit };
+}

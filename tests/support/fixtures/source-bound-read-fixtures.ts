@@ -45,7 +45,9 @@ export function sourceBoundReadStores(world: WriteFixtureWorld, failOnCall?: num
     calls += 1;
     if (retry && calls === 2) ctx.fail("provider-unavailable", "Synthetic temporary read failure", { transient: true });
     if ((typeof failOnCall === "number" ? calls === failOnCall : failOnCall?.includes(calls)) || failedReadCalls.get(world)?.includes(calls)) throw new Error("fixture downstream failure");
-    ctx.recordData({ direction: "read", field: "eid", value: input.eid });
+    if (contract === eligibilityRead && input.memo === "alias") ctx.recordData({ direction: "read", field: "eid", value: input.eid,
+      aliases: [{ path: [], source: { kind: "dependency", nodeId: "confirmed", path: ["eid"] } }] });
+    else ctx.recordData({ direction: "read", field: "eid", value: input.eid });
     onRead?.();
     world.onRead?.();
     world.events.push(`read:${input.memo ?? "absent"}`);

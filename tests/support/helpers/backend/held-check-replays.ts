@@ -1,3 +1,4 @@
+import type { RunCheckpointRecord } from "../../../../src/models/workflow/checkpoint.js";
 import * as launch from "../../../../src/backend/runs/start/launch-modes.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import assert from "node:assert/strict";
@@ -138,4 +139,17 @@ export function interruptedBinding() {
       throw new Error("Synthetic unavailable prepare input before probe");
     },
   };
+}
+
+export function rejectChangedRead(input: { database: AuthorityDatabase; clock: Clock }, descriptor: AnyWorkflowDescriptor, changed: RunCheckpointRecord) {
+  const { runCheckpoints } = input.database.authority;
+  const replace = (row: RunCheckpointRecord) => row.nodeId === changed.nodeId && row.claimGeneration === changed.claimGeneration && row.runId === changed.runId ? changed : row;
+  rejectCheckDamage(input, descriptor, changed.runId, { runCheckpoints: { ...runCheckpoints,
+    get: key => {
+      const row = runCheckpoints.get(key);
+      return row && replace(row);
+    },
+    listByAttempt: (...args) => runCheckpoints.listByAttempt(...args).map(replace),
+    listByRunAttempt: (...args) => runCheckpoints.listByRunAttempt(...args).map(replace),
+  } });
 }

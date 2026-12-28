@@ -1,7 +1,7 @@
 import * as installed from "../../../../src/backend/runs/lifecycle/held-check-retry.js";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
-import { RunCheckpointRecordSchema, type RunCheckpointRecord } from "../../../../src/models/workflow/checkpoint.js";
-import { interruptedBinding, rejectCheckDamage } from "../../../support/helpers/backend/held-check-replays.js";
+import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
+import { interruptedBinding, rejectChangedRead, rejectCheckDamage } from "../../../support/helpers/backend/held-check-replays.js";
 import { timelineCheckpointReference } from "../../../../src/models/events/timeline.js";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { WORK_CONTROL_POLL_MS } from "../../../../src/backend/runtime/workers/worker-loop.js";
@@ -16,7 +16,7 @@ import { StepOmissionsSchema } from "../../../../src/models/workflow/step-omissi
 import { rebuildCommitInput } from "../../../../src/backend/runtime/writes/write-resolution-binding.js";
 import type { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
-import { conditionalReadFixture, prerequisiteWriteFixture, singleReadWriteFixture } from "../../../support/fixtures/write-prerequisite-fixtures.js";
+import { aliasReadWriteFixture, conditionalReadFixture, prerequisiteWriteFixture, singleReadWriteFixture } from "../../../support/fixtures/write-prerequisite-fixtures.js";
 import {
   absentProbeEvidence, unknownProbeVerdict, WRITE_FIXTURE_EID, WRITE_FIXTURE_RUN_ID,
 } from "../../../support/fixtures/write-sequencer-contracts.js";
@@ -551,15 +551,30 @@ it("refuses damaged fresh observations before Resume can capture a new digest", 
     { observationOrigins: [{ ...leaf, origin: { ...leaf.origin, path: [0] } }] },
   ]) {
     const changed = RunCheckpointRecordSchema.parse({ ...current, ...change });
-    const replace = (row: RunCheckpointRecord) => row.nodeId === current.nodeId && row.claimGeneration === current.claimGeneration ? changed : row;
-    rejectCheckDamage({ database, clock: h.clock }, descriptor, runId, { runCheckpoints: { ...runCheckpoints,
-      get: key => {
-        const row = runCheckpoints.get(key);
-        return row && replace(row);
-      },
-      listByAttempt: (...args) => runCheckpoints.listByAttempt(...args).map(replace),
-      listByRunAttempt: (...args) => runCheckpoints.listByRunAttempt(...args).map(replace),
-    } });
+    rejectChangedRead({ database, clock: h.clock }, descriptor, changed);
   }
   assert.deepEqual(h.world.events, ["read:absent"]);
+});
+
+it.each([true, false])("checks a dependency origin against the exact eligible value with alias %s", async alias => {
+  const { descriptor, commit } = aliasReadWriteFixture(alias);
+  const h = await roundTrip(descriptor, undefined, descriptor, commit);
+  const runId = WRITE_FIXTURE_RUN_ID;
+  assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
+  const parked = h.database.authority.runs.get(runId);
+  assert.ok(parked?.lifecycle.state === "parked-write");
+  const { writeIntentId, intentGeneration } = parked.lifecycle;
+  assert.equal(h.kernel.execute(resolutionCommand("resolve-write-absent", { runId, expectedVersion: parked.version, writeIntentId, intentGeneration }, {})).state, "applied");
+  h.world.events.length = 0;
+  await pauseAtPrerequisite(h.kernel, h.clock, ["eligible", "eligible"], () => h.resume());
+  const { database } = h.restart();
+  const { workflow, itemId, attempt } = parked.envelope;
+  const rows = database.authority.runCheckpoints.listByRunAttempt(workflow, itemId, runId, attempt);
+  const origin = rows.find(row => row.nodeId === "confirmed")?.observationOrigins?.[0]?.origin;
+  const fresh = rows.find(row => row.nodeId === "eligible" && row.claimGeneration > parked.claimGeneration);
+  assert.ok(origin && fresh);
+  if (alias) assert.deepEqual(fresh.observationOrigins?.[0]?.origin, origin);
+  else rejectChangedRead({ database, clock: h.clock }, descriptor, { ...fresh, observationOrigins: [{ path: ["eid"], origin }] });
+  recoverInterruptedCheck({ ...h, database }, parked, descriptor, "cold");
+  assert.deepEqual(h.world.events, [alias ? "read:alias" : "read:absent"]);
 });
