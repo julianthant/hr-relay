@@ -661,11 +661,11 @@ Review records opens in a dialog over the dashboard. The queue card, notificatio
 
 #### Status signals
 
-Each state keeps its own badge in the queue row and the run header and its own timeline bar. Waiting uses the warning colour of the queue's Needs you band for the hatched bar and wait label. Waiting and parked runs sit under Needs you, failed runs under Failed.
+Each state has a queue badge and a timeline bar. The run header repeats the badge except while waiting for Duo. Waiting uses the warning colour of the queue's Needs you band for the hatched bar and wait label. Waiting and parked runs sit under Needs you, failed runs under Failed.
 
 | State | Header and queue | Step details |
 | --- | --- | --- |
-| Waiting on Duo | Needs Duo (`awaiting-approval`, warning colour), hatched warning timeline bar | Keep the step name above the bar and one amber line below it showing Duo and the live wait, such as “Duo · 11m 39s”. Keep only the timestamp in the time column. Under the step title show "Approve the Duo push on your phone to sign in to <system>." |
+| Waiting on Duo | Needs Duo in the queue only (`awaiting-approval`, warning colour). Leave no dot or gap beside the name in the run header. Keep Dry run when applicable. Use a hatched warning timeline bar. | Keep the step name above the bar and one amber line below it showing Duo and the live wait, such as “Duo · 11m 39s”. Keep only the timestamp in the time column. Under the step title show "Approve the Duo push on your phone to sign in to <system>." |
 | Waiting for you | Review (`waiting`), hatched warning timeline bar | "Waiting" and the wait time, warning colour |
 | Write parked or uncertain submit | Write parked (`parked`), dashed warning outline timeline bar | "Parked" and the wait time, warning colour |
 | Failed | Failed (`failed`) | "Failed", danger colour |
