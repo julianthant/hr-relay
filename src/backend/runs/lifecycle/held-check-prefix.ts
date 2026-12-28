@@ -1,3 +1,4 @@
+import { heldGateSettlement } from "./held-check-gates.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import { timelineCheckpointReference, type TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { RunRecord } from "../../../models/run/record.js";
@@ -16,7 +17,7 @@ import { canonicalJsonStringify, type JsonValue } from "../../../rules/validatio
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { taskSpanPath } from "../../logs/span-emitter.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { readContinuationGate, matchesGateSettlement } from "../../storage/sqlite/run-continuation.js";
+import { readContinuationGate } from "../../storage/sqlite/run-continuation.js";
 import { AuthenticatedRunContinuation } from "../../storage/sqlite/run-continuation-delegation.js";
 import { checkHistory, retainedValue, type CheckAnswer } from "./held-check-replays.js";
 
@@ -111,7 +112,7 @@ function retainedGate(walk: Walk, node: Extract<RuntimeFlowNode, { kind: "gate" 
   if (node.resolvedBy === "operator" && node.when && !evaluateNodeCondition(node.when, taskScope(walk, node))) {
     return !gate && conditionSkip(walk, node);
   }
-  if (!gate || Date.parse(gate.resolvedAt) > Date.parse(walk.answer.fencedAt) || !matchesGateSettlement(repositories, run, gate)
+  if (!gate || Date.parse(gate.resolvedAt) > Date.parse(walk.answer.fencedAt) || !heldGateSettlement(repositories, run, node, gate)
     || gate.result.schemaHash !== deriveSchemaHash(node.result, "output") || !node.result.safeParse(gate.result.value).success) return false;
   walk.outputs.set(node.id, gate.result.value);
   return true;

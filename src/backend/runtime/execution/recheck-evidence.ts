@@ -1,7 +1,6 @@
-import { findGateDecision } from "../../../models/trust/gate-decisions.js";
-import { authenticateWorkbookReferenceExecution } from "../../runs/workbooks.js";
+import { matchesApproval, matchesGateBinding } from "../../runs/lifecycle/held-check-gates.js";
 import type { GateSourceRuntime } from "../gates/gate-source-runtime.js";
-import { deriveGateResultCheckpointFingerprint, type GateResultRecord, type OperatorGateResultRecord, type SourceGateResultRecord } from "../../../models/workflow/gates.js";
+import { deriveGateResultCheckpointFingerprint, type GateResultRecord, type SourceGateResultRecord } from "../../../models/workflow/gates.js";
 import { authenticateStoredParkedWriteRecheck } from "../../storage/sqlite/authority-run-evidence.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { timelineCheckpointReference, type TimelineEventRecord } from "../../../models/events/timeline.js";
@@ -49,22 +48,12 @@ function retainedRecord(record: RunCheckpointRecord | undefined, initial: RunExe
 
 function authenticateSource(authority: RunExecutionContext["deps"]["authority"], run: RunExecutionContext["initial"],
   gate: SourceGateResultRecord, binding: ReturnType<GateSourceRuntime["bind"]>) {
-  const { source } = gate;
-  if (source.attempt !== binding.attempt || source.kind !== binding.kind || source.sourceId !== binding.sourceId
-    || source.correlationKey !== binding.correlationKey || source.correlationDigest !== binding.correlationDigest) {
+  if (!matchesGateBinding(gate, binding)) {
     throw new RunContinuationRefusedError("recheck-gate-source-mismatch");
   }
   if (!authority.withAuthorityTransaction?.(repositories => matchesGateSettlement(repositories, run, gate))) {
     throw new RunContinuationRefusedError("recheck-gate-source-unproved");
   }
-}
-
-function matchesApproval(repositories: AuthorityRepositories, initial: RunExecutionContext["initial"], gate: OperatorGateResultRecord) {
-  if (findGateDecision(initial.envelope.workflow, gate.gateId)?.resolution.source !== "workbook-reference") {
-    return repositories.commands.matchesGateApproval(gate);
-  }
-  const choice = authenticateWorkbookReferenceExecution(repositories, initial, "recheck");
-  return choice !== undefined && canonicalJsonStringify(choice.gate) === canonicalJsonStringify(gate);
 }
 
 export function authenticateRecheckGate(
