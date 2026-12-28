@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { FIXTURE_CHATGPT_OCR_AVAILABLE } from '../../../support/fixtures/dashboard/fixture-chatgpt-account.js';
 import { chatGptStatusFixture } from "../../../support/helpers/chatgpt-status-fixture.js";
 import { createDashboardClient } from '../../../../src/dashboard/client/index.js';
 import { ChatGptAccountStateSchema } from '../../../../src/models/dashboard/chatgpt-account.js';
@@ -163,9 +164,17 @@ function setupAccount() {
   let reads = 0;
   const unavailable = ChatGptAccountStateSchema.parse({ state: "unavailable", code: 'CHATGPT_USAGE_UNAVAILABLE',
     message: ERROR_CATALOG.CHATGPT_USAGE_UNAVAILABLE.text });
-  const client = createDashboardClient({ baseUrl: 'http://relay.test', fetchImpl: async () => { reads++; return Response.json(chatGptStatusFixture(unavailable)); } });
-  const port = createServedChatGptAccountPort(client);
-  return { port, get reads() { return reads; } };
+  let status = chatGptStatusFixture(unavailable);
+  const client = createDashboardClient({ baseUrl: 'http://relay.test', fetchImpl: async () => {
+    reads++;
+    return Response.json(status);
+  } });
+  const port = createServedChatGptAccountPort(client, { nowMs: () => Date.parse('2026-10-12T12:00:00.000Z') });
+  async function enableFiles() {
+    status = FIXTURE_CHATGPT_OCR_AVAILABLE;
+    await port.refresh();
+  }
+  return { port, enableFiles, get reads() { return reads; } };
 }
 it('treats an unreadable usage meter as a working sign-in with no test gate', async () => {
   const account = setupAccount(); let calls = 0, current!: ReturnType<typeof useAssistantController>;
@@ -299,7 +308,15 @@ it('refuses setup attachments before send callbacks, file readers and registrati
       const input = host.querySelector<HTMLInputElement>('input[type="file"]'); assert.ok(input);
       Object.defineProperty(input, 'files', { configurable: true, value: [new File(['fixture'], 'fixture.txt')] });
       await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); await Promise.resolve(); });
-      const send = host.querySelector<HTMLButtonElement>('button[type="submit"]'); assert.ok(send); assert.equal(send.disabled, false);
+      const blocked = host.querySelector<HTMLButtonElement>('button[type="submit"]');
+      assert.ok(blocked?.form);
+      assert.equal(blocked.disabled, true);
+      await act(async () => blocked.form?.requestSubmit());
+      assert.deepEqual([sends, registrations, requests, reads, attachments, toast.mock.calls.length], [0, 0, 0, 0, 0, 0]);
+      await act(account.enableFiles);
+      const send = host.querySelector<HTMLButtonElement>('button[type="submit"]');
+      assert.ok(send);
+      assert.equal(send.disabled, false);
       await act(async () => { send.click(); await Promise.resolve(); });
       assert.equal(sends, 0); assert.equal(registrations, 0); assert.equal(requests, 0); assert.equal(reads, 0); assert.equal(attachments, 0);
       assert.deepEqual(toast.mock.calls.map(([{ title }]) => title), ['Message not sent']);
