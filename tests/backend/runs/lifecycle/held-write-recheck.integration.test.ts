@@ -15,7 +15,7 @@ import { PreflightAdmissionRefusal, PreflightAdmissionScopeSchema } from "../../
 import { afterEach, it, vi } from "vitest";
 import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
-import { lifecycleCommandId, resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { lifecycleCommandId, requireLifecycleApplied, resumeSystemPausedRuns, RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/writes/write-recovery.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
@@ -32,6 +32,61 @@ const origins = ["original", "read-back", "probe", "lost claim", "crash"] as con
 
 type PauseOrigin = "shutdown" | "operator" | "sign-out";
 
+type Harness = Awaited<ReturnType<typeof roundTrip>>;
+
+function operatorEdit({ kernel, database, clock }: Harness, type: "pause" | "resume" | "rename") {
+  const current = database.authority.runs.get(runId);
+  assert.ok(current);
+  const commandId = randomUUID();
+  const result = kernel.execute({ family: "run", type, commandId, target: { runId, expectedVersion: current.version },
+    requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
+    ...(type === "rename" ? { payload: { displayName: "Check in progress" } } : {}) });
+  assert.equal(result.state, "applied");
+  const next = database.authority.runs.get(runId);
+  assert.ok(next);
+  assert.equal(next.version, current.version + 1);
+  assert.deepEqual(next.envelope, current.envelope);
+  assert.equal(next.claimGeneration, current.claimGeneration);
+  assert.deepEqual(next.lifecycle, current.lifecycle);
+  if (type === "resume") assert.equal(next.pause, undefined);
+  if (type === "pause") assert.equal(next.pause?.commandId, lifecycleCommandId("operator-pause", commandId));
+  return next;
+}
+
+function historicalRelease(harness: Harness, boundary: "raced" | "released" | "overlap") {
+  const { database, clock } = harness;
+  const service = testRunService(database, clock);
+  const workflow = writeFixtureDescriptor.id;
+  const { workerId } = testWorkerLifetime(database, workflow, 1);
+  const claimed = requireLifecycleApplied(service.claimNext({ commandId: randomUUID(), workerId, workflow, runtimeConfig: selectRunRuntime(database.authority) }));
+  assert.ok(claimed.lifecycle.state === "claimed");
+  const { claimedAt } = claimed.lifecycle;
+  const generation = claimed.claimGeneration;
+  const claim = { workerId, claimGeneration: generation };
+  const advance = (state: "validating" | "running", version: number, currentNodeId?: string) => requireLifecycleApplied(service.workerTransition({
+    commandId: lifecycleCommandId("executor-transition", { runId, generation, version }), runId, claim,
+    lifecycle: { state, claimedAt, workerId, heartbeatAt: claimedAt, ...(currentNodeId ? { currentNodeId } : {}) },
+  }));
+  if (boundary === "raced") operatorEdit(harness, "pause");
+  let current = advance("validating", claimed.version);
+  if (boundary !== "raced") {
+    current = advance("running", current.version);
+    const pending = operatorEdit(harness, "pause");
+    if (boundary === "released") current = operatorEdit(harness, "resume");
+    else {
+      operatorEdit(harness, "rename");
+      current = advance("running", pending.version, claimed.envelope.startAt);
+      assert.equal(current.pause?.commandId, pending.pause?.commandId);
+    }
+  }
+  assert.equal(Boolean(current.pause), boundary !== "released");
+  const commandId = lifecycleCommandId("executor-pause", { runId, generation, ...(current.pause ? { commandId: current.pause.commandId } : {}) });
+  const released = requireLifecycleApplied(service.acknowledgePause({ commandId, runId, claim }));
+  assert.deepEqual(released.lifecycle, { state: "queued", requeuedFrom: "recovery" });
+  assert.equal(released.pause?.commandId, current.pause?.commandId);
+  return released;
+}
+
 async function shutdown(harness: Awaited<ReturnType<typeof roundTrip>>, database: AuthorityDatabase, boundary?: Boundary, origin: PauseOrigin = "shutdown") {
   const { profile, clock } = harness;
   const activity = composeProfileActivity({ admission: profile.admission, database, clock, lifecycle: testRunService(database, clock),
@@ -39,10 +94,20 @@ async function shutdown(harness: Awaited<ReturnType<typeof roundTrip>>, database
   const request = () => activity.requestShutdown(profile.admission.profileBinding.profileId);
   if (boundary === undefined && origin === "sign-out") activity.requestCancellation(profile.admission.profileBinding.profileId);
   else if (boundary === undefined) request();
+  else if (boundary === "raced" || boundary === "released" || boundary === "overlap") {
+    historicalRelease(harness, boundary);
+    request();
+  }
   else {
     const report = await harness.resume(undefined, async () => {
       const run = database.authority.runs.get(runId);
-      if (run?.lifecycle.state !== boundary || run.pause) return;
+      if (run?.lifecycle.state !== (boundary === "withdraw" ? "validating" : boundary) || run.pause) return;
+      if (boundary === "withdraw") {
+        operatorEdit(harness, "pause");
+        operatorEdit(harness, "resume");
+        operatorEdit(harness, "pause");
+        operatorEdit(harness, "resume");
+      }
       if (origin === "shutdown") return request();
       const target = { runId, expectedVersion: run.version };
       if (origin === "operator") {
@@ -67,7 +132,7 @@ async function shutdown(harness: Awaited<ReturnType<typeof roundTrip>>, database
   return reopened;
 }
 
-type Boundary = "validating" | "running";
+type Boundary = "validating" | "running" | "withdraw" | "released" | "raced" | "overlap";
 async function queueCheck(origin: typeof origins[number]) {
   const descriptor = origin === "read-back" ? writeFixtureSaveDescriptor : writeFixtureDescriptor;
   const harness = await roundTrip(descriptor, undefined, descriptor);
@@ -196,9 +261,15 @@ function assertPauseProof(reopened: AuthorityDatabase, lifecycle: ReturnType<typ
       proof.set(String(version), command.commandId);
     }
     assert.equal(journal.findRunRevision(runId, queued.version + 1)?.operation, "claim-next");
-    assert.equal(journal.findRunRevision(runId, queued.version + 2)?.operation, "worker-transition");
-    assert.equal(journal.findRunRevision(runId, pause.version - 1)?.commandId, pause.pause.commandId);
-    assert.equal(journal.findRunRevision(runId, pause.version)?.operation, "acknowledge-pause");
+    const validation = queued.version + 2 + Number(boundary === "raced");
+    const ack = pause.version - Number(boundary === "released");
+    const pauseVersion = boundary === "raced" ? validation - 1 : boundary === "overlap" ? ack - 3 : boundary === "released" ? pause.version : ack - 1;
+    assert.equal(journal.findRunRevision(runId, validation)?.operation, "worker-transition");
+    assert.equal(journal.findRunRevision(runId, pauseVersion)?.commandId, pause.pause.commandId);
+    assert.equal(journal.findRunRevision(runId, ack)?.operation, "acknowledge-pause");
+    assert.equal(journal.findRunRevision(runId, ack)?.commandId, lifecycleCommandId("executor-pause", {
+      runId, generation: pause.claimGeneration, ...(boundary === "released" ? {} : { commandId: pause.pause.commandId }),
+    }));
     assert.equal(reopened.authority.runStateFacts.list(runId).filter(row => row.fact.kind === "claimed").length, pause.claimGeneration);
   } else assert.equal(journal.findRunRevision(runId, pause.version)?.commandId, pause.pause.commandId);
   for (let version = 2; version < queued.version; version++) {
@@ -262,6 +333,25 @@ function rejectCompetingPauses(database: AuthorityDatabase, version: number) {
   }
 }
 
+it.each(["withdraw", "released", "raced", "overlap"] as const)("recovers an interrupted Check across %s revisions with an exact executor release", async boundary => {
+  const source = boundary === "raced" || boundary === "overlap" ? "operator" : "shutdown";
+  await exerciseCheck("original", true, boundary, source);
+});
+
+it("reads the Check version and applies validation and running under the same authority transaction", async () => {
+  const { harness } = await queueCheck("original");
+  const transition = RunRecordService.prototype.workerTransition;
+  const transactions: boolean[] = [];
+  const worker = vi.spyOn(RunRecordService.prototype, "workerTransition").mockImplementation(function (this: RunRecordService, input) {
+    transactions.push(harness.database.hasOpenTransaction());
+    return transition.call(this, input);
+  });
+  try {
+    await shutdown(harness, harness.database, "running", "operator");
+    assert.deepEqual(transactions, [true, true]);
+  } finally { worker.mockRestore(); }
+});
+
 it.each(origins)("requires the latest %s park and every earlier held Check on claim and cold startup", origin => exerciseCheck(origin, false));
 
 it("keeps the advancing Pause through two shutdowns and reopens before Resume, held claim and cold restore", () => exerciseCheck("original", true));
@@ -313,7 +403,7 @@ async function exerciseCheck(origin: typeof origins[number], twice: boolean, bou
   assert.equal(resume.state, "applied");
   const resumed = runs.get(runId);
   assert.ok(resumed && !resumed.pause);
-  if (boundary === "running") assert.deepEqual(claim(), { state: "refused", refusal: { reason: "none-eligible" } });
+  if (boundary === "running" || boundary === "withdraw" || boundary === "raced") assert.deepEqual(claim(), { state: "refused", refusal: { reason: "none-eligible" } });
   else await cold();
   const restored = runs.get(runId);
   assert.ok(restored?.lifecycle.state === "parked-write");
