@@ -843,8 +843,8 @@ are retained within the mounted page. Unsaved and uncertain settings drafts part
 General holds the editable settings that earlier builds split into Display, Performance, Paths, Routes
 and Providers. `settings-model.ts` resolves aliases: `display`, `annual-dates`, `providers`,
 `provider-env`, `paths`, `routes`, `runtime-isolation`, `storage`, `preflight` and the workflow
-capabilities route open General; `credentials` and `protected-store` open Account. An empty
-section opens the first entry. An unknown section shows No such settings section. The
+capabilities route open General; `credentials` and `protected-store` open Account. An empty or unknown
+section opens the first entry, General, and keeps the requested URL. The
 Settings sidebar has no Advanced or Status group, and no Preflight, Storage or capabilities page.
 
 ### General and ChatGPT account

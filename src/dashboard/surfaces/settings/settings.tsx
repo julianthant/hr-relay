@@ -16,7 +16,7 @@ import { SettingsSearchTargetContext } from "./navigation/settings-search-target
 import { useExitGuard, useSectionArrival, useAccessNoticeId } from "./settings-page-model.js";
 import type { AccountPage } from "./account/account-settings.js";
 import type { AccountDeletionControl } from "./general/delete-account-model.js";
-import { CREDENTIALS_UNKNOWN, SETTINGS_DATA_SECTION_IDS, buildSettingsNav, resolveSettingsSection } from "./settings-model.js";
+import { CREDENTIALS_UNKNOWN, SETTINGS_DATA_SECTION_IDS, buildSettingsNav, settingsDestination } from "./settings-model.js";
 import { DiscardDialog, SettingsBody, SettingsNav, SettingsNavHeader } from "./settings-panels.js";
 import { type StorageHealthSummary } from "./storage/storage-settings-model.js";
 
@@ -84,13 +84,6 @@ function SettingsNotices({ checkName, missingTarget, stale, saveProblem }: {
 function showStaleSettings(editor: ReturnType<typeof useEditableSettings>, activeId: string | undefined) {
   return editor.editor.state === "loaded" && editor.readProblem !== undefined
     && (activeId === "account" || EditableSettingsSectionIdSchema.safeParse(activeId).success);
-}
-
-function settingsDestination(groups: ReturnType<typeof buildSettingsNav>, section: string) {
-  const requested = resolveSettingsSection(groups, section);
-  const resolution = requested.state === "unknown" ? resolveSettingsSection(groups, "") : requested;
-  const activeId = resolution.state === "open" ? resolution.entry.id : undefined;
-  return { resolution, activeId };
 }
 
 function settingsDataSection(activeId: string | undefined, dataContent: ReactNode) {

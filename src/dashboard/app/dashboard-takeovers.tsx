@@ -6,7 +6,7 @@ import { CodeLoading } from "../lib/code-loading.js";
 import { preloadable } from "../lib/preloadable.js";
 import { AppearanceSettings } from "../surfaces/settings/general/appearance-settings.js";
 import { GeneralCodeLoading, GeneralOpening } from "../surfaces/settings/settings-loading.js";
-import { buildSettingsNav, resolveSettingsSection, SETTINGS_DATA_SECTION_IDS, SETTINGS_GEAR_ID } from "../surfaces/settings/settings-model.js";
+import { buildSettingsNav, settingsDestination, SETTINGS_DATA_SECTION_IDS, SETTINGS_GEAR_ID } from "../surfaces/settings/settings-model.js";
 import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
 import type { SettingsExitGuard } from "./navigation/navigation-model.js";
 import { routeWithoutTakeovers, type AppRouteState } from "./navigation/url-state.js";
@@ -96,8 +96,7 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
   const section = dataSectionOf(workspace), dataContent = dataContentOf(workspace, section);
   const passThrough = <SettingsPassThrough onExitGuardChange={onSettingsExitGuardChange} />;
   const requested = route.settings ?? section ?? "";
-  const resolution = resolveSettingsSection(buildSettingsNav(), requested);
-  const general = resolution.state === "open" && resolution.entry.id === "general";
+  const general = takeover === "settings" && settingsDestination(buildSettingsNav(), requested).activeId === "general";
   const loading = <PageLoading section={section} />;
   const fallback = <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS}>
     {general ? <GeneralCodeLoading /> : <div className="ml-[var(--ds-sidebar-width)] flex-1 px-7 pt-8">{loading}</div>}
