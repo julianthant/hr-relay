@@ -1003,8 +1003,11 @@ that the server is on another day, Records selects that day once and reads it, a
 server's day until the clock's day changes. A refused default day is corrected the same way. The refusal
 names only the server’s Pacific day.
 Typed and linked dates are never changed.
-Search text, paging and download authority stay in memory. Search pauses 250 ms before it reads, keeps the
-old rows until the answer and starts empty when Records opens from Settings or Search. A new or cleared
+Search text, paging and download authority stay in memory. Search keeps the old rows until the answer
+and starts empty when Records opens from Settings or Search. Closing Records or hiding the window
+cancels the 250 ms typing delay. When the window returns, pending text gets a fresh 250 ms delay.
+Browse and search requests, including retries, wait for a visible window. Only the current selection
+resumes. Hiding the window leaves an explicit download alone. A new or cleared
 search starts at the first page. An export sends the search text in its request body, never in the address. A pending download disables paging.
 Changing the trimmed search cancels pending reads and downloads immediately. Paging and Export stay
 disabled until the new results arrive. Export also stays disabled while custom dates differ from the

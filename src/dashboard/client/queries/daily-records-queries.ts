@@ -47,14 +47,15 @@ export function createDailyRecordsQueries(transport: DashboardTransport): DailyR
         if (!matches(query, result)) throw protocolError("daily-records-selection-mismatch");
         return result;
       };
+      const read = { retry: true, visibleOnly: true };
       if (query.search !== undefined) {
-        return answered(await transport.requestJson(SEARCH_PATH, { method: "POST", body: JSON.stringify(query), signal }, { retry: true }));
+        return answered(await transport.requestJson(SEARCH_PATH, { method: "POST", body: JSON.stringify(query), signal }, read));
       }
       const parameters = new URLSearchParams();
       for (const [key, value] of Object.entries(query)) {
         if (value !== undefined) parameters.set(key, String(value));
       }
-      return answered(await transport.requestJson(`${PATH}?${parameters}`, { signal }, { retry: true }));
+      return answered(await transport.requestJson(`${PATH}?${parameters}`, { signal }, read));
     },
     async exportDailyRecords(input: DailyRecordsExportRequest, signal?: AbortSignal) {
       const request = DailyRecordsExportRequestSchema.parse(input);
