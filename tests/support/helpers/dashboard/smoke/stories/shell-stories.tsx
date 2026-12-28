@@ -1,7 +1,8 @@
 import { CalendarDays, PanelLeft, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
-import { Banner, DelayedSpinner, EmptyState, FailureNotice, Notice, Panel, PanelBody, Switch } from "../../../../../../src/dashboard/ds/ui.js";
+import { ConnectionNotices } from "../../../../../../src/dashboard/app/connection-notices.js";
+import { Button, Dialog, DialogTrigger, DialogContent, Banner, DelayedSpinner, EmptyState, FailureNotice, Notice, Panel, PanelBody, Switch } from "../../../../../../src/dashboard/ds/ui.js";
 import { deletionNoticeText } from "../../../../../../src/dashboard/app/deletion-notice-model.js";
 import "../../../../../../src/dashboard/surfaces/shared/codex-text.css";
 import { QueueSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
@@ -31,14 +32,12 @@ import { UNREADABLE_SAVE_QUIT_EFFECT, unreadableSaveMessage } from "../../../../
 import "../../../../../../src/dashboard/surfaces/shell/mac-window.css";
 
 const noop = () => undefined;
-
 function LateNotice(props: ComponentProps<typeof Notice>) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
   return mounted ? <Notice {...props} /> : null;
 }
 const CLIENT = inertDashboardClient();
-
 type StartupState = "starting" | "slow" | "waking" | "date-failed";
 const STARTUP = {
   "date-failed": { title: "Today unavailable after sleep", render: () => <StoryFrame>
@@ -52,21 +51,40 @@ const STARTUP = {
   slow: { title: "Relay starting, taking longer than usual", render: () => <StoryFrame><DashboardClientProvider client={CLIENT}><StartupLoading /></DashboardClientProvider></StoryFrame>,
     ready: 'text="Taking longer than usual"', clock: true, play: page => page.clock.runFor(SLOW_STARTUP_MS) },
 } satisfies Record<StartupState, Story>;
+function LoadedOutage({ animated = false }: { animated?: boolean }) {
+  const [step, setStep] = useState(0);
+  const [result, setResult] = useState(false);
+  return <StoryFrame animated={animated} holdToasts={!animated}>
+    <ConnectionNotices streamDown={step < 3} frozenIso={new Date(step * 3000).toISOString()} dayFailed={false} lifecycleFailed={false} />
+    {step >= 2 && ["First", "Second", "Third"].map(title => <Notice key={title} sticky={!animated || title !== "First"} tone="info" title={title} />)}
+    <div className="self-end">
+      <Button onClick={() => setStep(step + 1)}>Advance</Button>
+      <Dialog><DialogTrigger asChild><Button>Details</Button></DialogTrigger><DialogContent title="Details">
+        <Button onClick={() => setStep(3)}>Recover</Button>
+        <Button onClick={() => setResult(true)}>Notify</Button>
+        {result && <Notice tone="success" title="Report ready" />}
+      </DialogContent></Dialog>
+    </div>
+  </StoryFrame>;
+}
 
-type BannerState = "check" | "checks-unavailable" | "unknown" | "reconnected" | "lifecycle" | "unreachable" | "quitting" | "no-worker" | "combined";
+type BannerState = "animated-outage" | "loaded-outage" | "check" | "checks-unavailable" | "unknown" | "reconnected" | "lifecycle" | "unreachable" | "quitting" | "no-worker" | "combined";
 const problemRow = (title: string, dismiss = false): Story => ({ title, render: () => <StoryFrame>
   <div className="workspace-notices"><FailureNotice form="row" sentence={title} {...(dismiss ? { onDismiss: noop } : {})} /></div>
 </StoryFrame> });
 const noWorkerTitle = "Person Lookup has no worker, open Sessions";
 const noWorkerRow = <Banner form="row" tone="warning" title={noWorkerTitle} />;
 const BANNER = {
+  "animated-outage": { title: "Connection and expiring notifications", render: () => <LoadedOutage animated /> },
+  "loaded-outage": { title: "Connection and pending notifications", render: () => <LoadedOutage /> },
   check: problemRow("Check failed · Network ports", true),
   "checks-unavailable": problemRow("Could not load checks", true),
   unknown: problemRow("Delete not confirmed for 1 run"),
   reconnected: { title: "Relay connected again", ready: 'text="Reconnected"',
     render: () => <StoryFrame><LateNotice tone="success" title="Reconnected" /></StoryFrame> },
   lifecycle: problemRow("Reopen the app to pause or quit Relay"),
-  unreachable: problemRow("Could not reach Relay, reconnecting"),
+  unreachable: { title: "Could not reach Relay, reconnecting", ready: 'text="Could not reach Relay, reconnecting"',
+    render: () => <StoryFrame><LateNotice tone="warning" sticky="pinned" title="Could not reach Relay, reconnecting" /></StoryFrame> },
   quitting: problemRow("Relay quits after runs pause"),
   "no-worker": { title: noWorkerTitle, render: () => <StoryFrame>
     <div className="workspace-notices">{noWorkerRow}</div>

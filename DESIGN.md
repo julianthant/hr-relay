@@ -371,7 +371,7 @@ when it changes what the operator should do.
      speaks about. Text stands at the left, actions at the far right. Retry in a row is only its icon, named
      "Retry" with the shared tooltip; any other action keeps its words as a `link` button. In the Assistant the
      row is one line directly above the composer (Assistant conversation).
-  4. **Standing notice**. Lost connections, unconfirmed commands and startup check failures stay in neutral
+  4. **Standing notice**. Unconfirmed commands and startup check failures stay in neutral
      rows below the workspace. Unavailable storage appears above the content. A missing or stopped worker
      or a setup refusal shows one warning `Banner` row per distinct title below the workspace. The row
      announces a status and stays until the last queued run affected by that warning clears or gets a worker.
@@ -404,13 +404,17 @@ when it changes what the operator should do.
   A refused tag, sync or column save also says what to do next ("Could not sync Hiring tracker.xlsx, try again").
   A success takes two or three words. `name` marks the part that is shortened, at its end only and with one ellipsis;
   the words around it stay whole. Hover or keyboard focus on the toast opens the whole sentence, and a screen reader
-  reads it. While a dialog is open, its reason stands in the dialog and no toast shows. Codes and ids
+  reads it. A dialog shows its own errors inline. Unrelated toasts stay visible and inert. Codes and ids
   stay in diagnostics. What the operator needs later (an unclear save, a possible second submission, a refused
   start) is a row on its page or in its dialog, never a second line.
   Toasts sit top centre, 12px from the top and 400px wide, never wider than the window; at most three show.
   A toast dismisses itself after 3s, a danger toast after 12s and a `Notice` after 6s; `sticky`
   keeps it until closed. A new toast with the same `key` (the title by default) replaces the
-  earlier one (`ds/primitives/primitives-overlay.tsx`, `ds/primitives/base-toast.tsx`).
+  earlier one (`ds/primitives/primitives-toast.tsx`, `ds/primitives/base-toast.tsx`).
+  “Could not reach Relay, reconnecting” uses `sticky="pinned"`. If three newer toasts arrive, the warning
+  keeps the third slot and the displaced toast stays in the stack. Hover or focus expands the stack.
+  A dialog hides only the connection toasts without restarting them. The warning clears on dismissal, a failed day or
+  recovery. “Reconnected” starts its brief display period on recovery, even behind a dialog.
 - A refresh shows a spinner only; the word "Updating" never appears in the dashboard
   (`tests/architecture/dashboard/dashboard-design-rules.test.ts`).
 
