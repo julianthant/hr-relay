@@ -508,7 +508,7 @@ it.each([
     assert.equal(attempts.length, retry ? 2 : 1);
     assert.deepEqual(order, [...(textOnly ? [] : ['staged']), ...(spreadsheet ? ['registered'] : []), ...attempts.map(() => 'request')]);
     await verifyConversation(chat, attempts, stored, { prompt, textOnly, rejected, refusal });
-    assert.deepEqual([relay.stored.writeIntents(), relay.stored.writeAttempts()], [0, []]);
+    assert.deepEqual(relay.stored.writeCountAndAttempts(), [0, []]);
   }
   async function verifyDraft() {
     if (replaced || rejected || initialMissing || editedBack) {

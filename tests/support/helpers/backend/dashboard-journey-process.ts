@@ -19,6 +19,8 @@ const DASHBOARD_CHILD = join(process.cwd(), "tests", "support", "processes", "da
 const LISTENING = /dashboard BFF listening on (127\.0\.0\.1:\d+)/u;
 const SQLITE_BUSY = 5;
 const RETRY_MS = 250;
+const WRITE_INTENTS = "SELECT id FROM write_intents";
+const WRITE_ATTEMPTS = "SELECT id, payload_json FROM write_attempts ORDER BY rowid";
 
 type OwnedChild = Awaited<ReturnType<typeof startOwnedChild>>["child"];
 
@@ -34,7 +36,7 @@ function listeningOrigin(child: OwnedChild, output: string[]): Promise<string> {
   return listening.promise;
 }
 
-function storedRows(path: string) {
+export function storedRows(path: string) {
   const read = (sql: string, ...values: string[]) => {
     using database = new DatabaseSync(path, { readOnly: true });
     return database.prepare(sql).all(...values);
@@ -71,8 +73,13 @@ function storedRows(path: string) {
     parkedWrites: () => read(`SELECT id, json_extract(payload_json, '$.taskId') AS task, json_extract(payload_json, '$.message') AS message,
       json_extract(payload_json, '$.authorityReason') AS reason FROM write_intents WHERE status = 'parked' ORDER BY rowid`)
       .map(row => ({ writeIntentId: String(row.id), task: String(row.task), message: String(row.message), reason: String(row.reason) })),
-    writeAttempts: () => read("SELECT id, payload_json FROM write_attempts ORDER BY rowid"),
-    writeIntents: () => read("SELECT id FROM write_intents").length,
+    writeAttempts: () => read(WRITE_ATTEMPTS),
+    writeIntents: () => read(WRITE_INTENTS).length,
+    writeCountAndAttempts() {
+      using database = new DatabaseSync(path, { readOnly: true });
+      const intents = database.prepare(WRITE_INTENTS).all().length;
+      return [intents, database.prepare(WRITE_ATTEMPTS).all()] as const;
+    },
     writes: () => read("SELECT json_extract(payload_json, '$.taskId') AS task, status, generation FROM write_intents ORDER BY rowid")
       .map(row => ({ task: String(row.task), status: String(row.status), tries: Number(row.generation) })),
   };
