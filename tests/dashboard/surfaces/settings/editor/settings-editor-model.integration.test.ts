@@ -113,6 +113,8 @@ async function refreshedSave() {
 
 it("recovers protected after same-day scope refresh while its reply is pending", async () => {
   const { h, control, original, reply, value } = await refreshedSave();
+  assert.equal(control().verification?.title, "Could not confirm the save");
+  assert.equal(control().verification?.retry, undefined);
   const result = h.authority.execute(original);
   assert.equal(result.state, "applied");
   let reads = 0;
@@ -138,7 +140,7 @@ it("recovers protected after same-day scope refresh while its reply is pending",
 });
 
 it("holds a pending protocol reply after same-day refresh even when the exact write appears", async () => {
-  const { h, control, original, reply, draft } = await refreshedSave();
+  const { h, control, original, reply, draft, value } = await refreshedSave();
   let beforeRead: typeof draft | undefined;
   h.ports.read = () => {
     beforeRead = structuredClone(control().draft);
@@ -154,6 +156,9 @@ it("holds a pending protocol reply after same-day refresh even when the exact wr
   });
   assert.deepEqual(beforeRead, draft);
   await settingsAction(() => h.controller().reload());
+  const editor = h.controller().editor;
+  assert.ok(editor.state === "loaded" && editor.document.protectedSettings.state === "available");
+  assert.equal(editor.document.protectedSettings.entries.sharepointOnboardingRosterUrl?.value, value);
   await settingsAction(() => control().submit());
   assert.equal(control().save.state, "unconfirmed");
   assert.equal(control().locked, true);
