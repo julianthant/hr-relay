@@ -74,7 +74,7 @@ it("ignores changed blobs, measured files, excluded files and unrelated files", 
     source: "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459515",
     commit: "877dbc1831330914e538239fa904c9c6e34817e3",
   });
-  const stale = { ...observation(heavy, 505), blob: git("rev-parse", `${head}:scripts/test/ci-files.ts`) };
+  const stale = { ...observation(light, 505), blob: git("rev-parse", `${head}:scripts/test/ci-files.ts`) };
   const ignored = [observation(known, 900), observation(excluded, 900), observation(unrelated, 900)];
   write("scripts/test/landing-weights.json", JSON.stringify([stale, ...ignored]));
   expect(planner(base, head, 6)).toEqual(ordinary);
