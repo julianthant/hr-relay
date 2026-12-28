@@ -1,8 +1,10 @@
+import { ChatGptAccountStatusSchema, type AssistantAccessView } from "../../src/models/dashboard/chatgpt-account.js";
+import { chatGptStatusFixture } from "../support/helpers/chatgpt-status-fixture.js";
 import { primeSettings, tryDisabledLink } from "./interaction-probes.js";
 import type { Page } from "@playwright/test";
 import { analyticsPeriodLabel, shiftDate } from "../../src/dashboard/surfaces/activity/analytics-model.js";
 import { DESKTOP_VIEWPORTS, type DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
-import { holdDashboardSkeletonRead, openWithColdSettingsHold } from "../support/helpers/dashboard/smoke/hold-dashboard-skeleton-read.js";
+import { holdDashboardSkeletonRead, holdSettingsCode, openWithColdSettingsHold } from "../support/helpers/dashboard/smoke/hold-dashboard-skeleton-read.js";
 import { seedWorkbook } from "../support/helpers/dashboard/smoke/seed-workbook.js";
 import { measure, OPEN_RUNS, REPORT_TOOLBAR, RUNS_SECTION } from "./skeleton-measurements.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
@@ -207,6 +209,65 @@ function afterBoot() {
   runReads();
 }
 
+async function generalFrame(page: Page, pending: boolean) {
+  const frame = await page.waitForFunction(({ selector, pending }) => {
+    const form = document.querySelector(selector);
+    const target = pending ? form?.querySelector('[data-slot="skeleton"]') : form;
+    if (!form || !target?.getClientRects().length || !target.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return null;
+    const assistant = [...document.querySelectorAll('#dashboard-settings-content .ds-form-group[aria-label="Assistant"] > .settings-compact-row')];
+    const rows = [...form.querySelectorAll(".ds-form-group > .settings-compact-row")];
+    const boxes = [form, ...assistant, ...rows].map(element => element.getBoundingClientRect())
+      .map(({ x, y, width, height }) => ({ x, y, width, height }));
+    const links = [...document.querySelectorAll('nav[aria-label="Settings sections"] a[aria-current="page"]')].map(link => [link.textContent, link.getAttribute("href")]);
+    return { boxes, labels: assistant.map(row => row.textContent), rows: rows.length, links, url: location.href };
+  }, { selector: SETTINGS_FORM + (pending ? "[data-loading-layout]" : ":is(form)"), pending });
+  const value = await frame.jsonValue();
+  if (!value) throw new Error("Missing General frame");
+  return value;
+}
+
+function settingsGeometry(name: string, assistantAccess?: AssistantAccessView) {
+  test(`General keeps its layout through code and data loading ${name}`, async ({ dashboard, page, seeded }) => {
+    const account = ChatGptAccountStatusSchema.parse({ ...chatGptStatusFixture({ state: "signed-out" }), assistantAccess });
+    await page.route(seeded.baseUrl + "/api/v1/environment", route => route.fulfill({ json: { kind: "installed", profile: "development" } }));
+    await page.route(seeded.baseUrl + "/api/v1/settings/chatgpt-account", route => route.fulfill({ json: account }));
+    const { script, requests, editorResponse } = await holdSettingsCode(page, seeded.baseUrl);
+    const hold = await openWithColdSettingsHold(page, seeded.baseUrl, () => dashboard.open());
+    await expect(seededQueueCard(dashboard, dashboard.runId("doneRun"))).toBeVisible();
+    const open = page.getByRole("button", { name: "Settings", exact: true });
+    expect(requests).toEqual([]);
+    const [code, route] = await Promise.all([generalFrame(page, true), script, open.click()]);
+    expect(requests).toEqual(["GET script"]);
+    await expect(page.getByRole("navigation", { name: "Settings sections" })).toBeHidden();
+    const editor = editorResponse();
+    await route.continue();
+    expect((await editor).ok()).toBe(true);
+    await expect(page.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
+    const data = await generalFrame(page, true);
+    await hold.evaluate(read => read.startWindow());
+    await expect(page.locator(THEME_FIELD)).toBeVisible();
+    const settled = await generalFrame(page, false);
+    expect(requests).toEqual(["GET script", "GET editor"]);
+    expect(new URL(code.url).searchParams.getAll("day")).toEqual([seeded.day]);
+    expect(new URL(code.url).searchParams.getAll("settings")).toEqual([""]);
+    const usesKey = assistantAccess?.mode === "api-key";
+    const labels = assistantAccess ? [/^Connection/u, usesKey ? /^API key/u : /^ChatGPT/u, /Full access/u] : [/ChatGPT/u, /Full access/u];
+    for (const frame of [code, data, settled]) {
+      expect(frame.url).toBe(code.url);
+      expect(frame.links).toEqual(frame === code ? [] : [["General", "?settings=general"]]);
+      expect(frame.labels).toEqual(labels.map(label => expect.stringMatching(label)));
+      if (assistantAccess?.apiKeyProblem) expect(frame.labels[usesKey ? 1 : 0]).toContain("key file or its folder");
+      expect(frame.rows).toBe(10);
+    }
+    for (const [index, box] of settled.boxes.entries()) {
+      for (const key of ["x", "y", "width", "height"] as const) {
+        const values = [code.boxes[index][key], data.boxes[index][key], box[key]];
+        expect(Math.max(...values) - Math.min(...values), `General box ${index} ${key}`).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+}
+
 function coldSettings() {
   test("a held cold Settings read measures the fixed General form", async ({ dashboard, page, seeded }) => {
     const hold = await openWithColdSettingsHold(page, seeded.baseUrl, () => dashboard.open());
@@ -229,6 +290,11 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     test.use({ viewport, colorScheme: "dark" });
 
     coldSettings();
+    settingsGeometry("without Connection");
+    settingsGeometry("with Connection", { mode: "subscription", apiKeyAvailable: false });
+    for (const mode of ["subscription", "api-key"] as const) {
+      settingsGeometry(`with a refused key file in ${mode} mode`, { mode, apiKeyAvailable: false, apiKeyProblem: "CHATGPT_KEY_FILE_REFUSED" });
+    }
     test.describe("after dashboard boot", afterBoot);
   });
 }

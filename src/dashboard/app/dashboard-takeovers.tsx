@@ -1,11 +1,12 @@
 import "../surfaces/shared/codex-text.css";
-import { Suspense, useEffect, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, type ReactNode } from "react";
 import { Skeleton } from "../ds/ui.js";
 import { LoadingRegion, SettingsRowsSkeleton } from "../surfaces/shared/loading/loading.js";
 import { CodeLoading } from "../lib/code-loading.js";
 import { preloadable } from "../lib/preloadable.js";
 import { AppearanceSettings } from "../surfaces/settings/general/appearance-settings.js";
-import { SETTINGS_DATA_SECTION_IDS, SETTINGS_GEAR_ID } from "../surfaces/settings/settings-model.js";
+import { GeneralCodeLoading, GeneralOpening } from "../surfaces/settings/settings-loading.js";
+import { buildSettingsNav, settingsDestination, SETTINGS_DATA_SECTION_IDS, SETTINGS_GEAR_ID } from "../surfaces/settings/settings-model.js";
 import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
 import type { SettingsExitGuard } from "./navigation/navigation-model.js";
 import { routeWithoutTakeovers, type AppRouteState } from "./navigation/url-state.js";
@@ -76,18 +77,16 @@ function RecordsLoading() {
 function PageLoading({ section }: { section: string | undefined }) {
   const records = section === "records";
   const report = section !== undefined && SETTINGS_DATA_SECTION_IDS.has(section);
-  return <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS}>
-    <LoadingRegion label="Loading page" className="mx-auto w-full max-w-[828px]">
-      <div className="flex h-[var(--ds-settings-title-lh)] items-center justify-between">
-        <Skeleton className="h-6 w-32" />
-        {report && !records && <Skeleton className="h-7 w-32" />}
-      </div>
-      {report ? <>
-        {section !== "explorer" && <Skeleton className={records ? "mt-6 h-8" : "mt-6 h-7 w-60"} />}
-        {records && <RecordsLoading />}
-      </> : <div className="mt-[var(--ds-settings-heading-content)]"><SettingsRowsSkeleton rows={4} /></div>}
-    </LoadingRegion>
-  </CodeLoading>;
+  return <LoadingRegion label="Loading page" className="mx-auto w-full max-w-[828px]">
+    <div className="flex h-[var(--ds-settings-title-lh)] items-center justify-between">
+      <Skeleton className="h-6 w-32" />
+      {report && !records && <Skeleton className="h-7 w-32" />}
+    </div>
+    {report ? <>
+      {section !== "explorer" && <Skeleton className={records ? "mt-6 h-8" : "mt-6 h-7 w-60"} />}
+      {records && <RecordsLoading />}
+    </> : <div className="mt-[var(--ds-settings-heading-content)]"><SettingsRowsSkeleton rows={4} /></div>}
+  </LoadingRegion>;
 }
 
 function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
@@ -96,12 +95,20 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
   const accountPage = pending && profile.accountPage ? { ...profile.accountPage, returnFocus: undefined } : profile.accountPage;
   const section = dataSectionOf(workspace), dataContent = dataContentOf(workspace, section);
   const passThrough = <SettingsPassThrough onExitGuardChange={onSettingsExitGuardChange} />;
+  const requested = route.settings ?? section ?? "";
+  const general = takeover === "settings" && settingsDestination(buildSettingsNav(), requested).activeId === "general";
+  const generalFocus = useRef<"content" | "preserve" | undefined>(undefined);
   const loading = <PageLoading section={section} />;
+  const fallback = <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS}>
+    {general ? <GeneralCodeLoading focus={generalFocus} /> : <div className="ml-[var(--ds-sidebar-width)] flex-1 px-7 pt-8">{loading}</div>}
+  </CodeLoading>;
+  const dataLoading = <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS}>{loading}</CodeLoading>;
   return <PanelBoundary resetKey={route.settings ?? takeover} sentence="Could not open Settings" className="m-4" failed={passThrough}>
-    <Suspense fallback={<>{passThrough}<div className="ml-[var(--ds-sidebar-width)] flex-1 px-7 pt-8">{loading}</div></>}>
+    <GeneralOpening active={general}><Suspense fallback={<>{passThrough}{fallback}</>}>
       <SettingsPage
         navigation={{
-          section: route.settings ?? section ?? "",
+          section: requested,
+          generalFocus: general ? generalFocus : undefined,
           searchTarget,
           backToRun,
           onSection: (next, settingsTarget) => setRoute(sectionRoute(workspace, next, settingsTarget)),
@@ -112,9 +119,9 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
         save={{ onSaved: notice => toast({ tone: "success", ...notice }) }}
         onOpenRun={selectRun}
         appearance={<AppearanceSettings {...appearance} />}
-        dataContent={dataContent === undefined ? undefined : <Suspense fallback={loading}>{dataContent}</Suspense>}
+        dataContent={dataContent === undefined ? undefined : <Suspense fallback={dataLoading}>{dataContent}</Suspense>}
       />
-    </Suspense>
+    </Suspense></GeneralOpening>
   </PanelBoundary>;
 }
 

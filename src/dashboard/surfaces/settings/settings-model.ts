@@ -136,6 +136,14 @@ export function resolveSettingsSection(
   const found = entries.find((entry) => entry.id === requested) ?? entries.find((entry) => entry.id === SETTINGS_ALIASES[requested]);
   return found === undefined ? { state: "unknown", requested } : { state: "open", entry: found };
 }
+
+export function settingsDestination(groups: readonly SettingsNavGroup[], section: string) {
+  const requested = resolveSettingsSection(groups, section);
+  const resolution = requested.state === "unknown" ? resolveSettingsSection(groups, "") : requested;
+  const activeId = resolution.state === "open" ? resolution.entry.id : undefined;
+  return { resolution, activeId };
+}
+
 export { useEditableSettings } from "./editor/settings-editor-model.js";
 export type { EditableSettingsState,SettingsSaveState } from "./editor/settings-editor-model.js";
 export { SYSTEM_HOST_PRESENTATION } from "./general/settings-hosts-model.js";

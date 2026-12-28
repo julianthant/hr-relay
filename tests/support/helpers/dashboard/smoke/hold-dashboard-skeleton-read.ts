@@ -1,4 +1,8 @@
-import type { JSHandle, Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { JSHandle, Page, Route } from "@playwright/test";
+import { z } from "zod";
+import { MOCK_DIST_DIR } from "../served-fixtures/bundle.js";
 
 export const SKELETON_READ_HOLD_MS = 2_500;
 
@@ -26,6 +30,23 @@ export async function holdDashboardSkeletonRead(page: Page, target: Read): Promi
   } finally {
     await gate.dispose();
   }
+}
+
+export async function holdSettingsCode(page: Page, origin: string) {
+  const source = "surfaces/settings/settings.tsx";
+  const manifest = await readFile(join(MOCK_DIST_DIR, ".vite/manifest.json"), "utf8");
+  const entry = z.object({ [source]: z.object({ file: z.string().min(1), isDynamicEntry: z.literal(true) }) }).parse(JSON.parse(manifest))[source];
+  const scriptUrl = new URL(entry.file, origin).href;
+  const editorUrl = new URL(EDITABLE_SETTINGS, origin).href;
+  const script = Promise.withResolvers<Route>();
+  const requests: string[] = [];
+  page.on("request", request => {
+    if (request.url() === scriptUrl) requests.push(request.method() + " script");
+    if (request.url() === editorUrl) requests.push(request.method() + " editor");
+  });
+  await page.route(url => url.href === scriptUrl, route => script.resolve(route), { times: 1 });
+  const editorResponse = () => page.waitForResponse(response => response.url() === editorUrl && response.request().method() === "GET");
+  return { script: script.promise, requests, editorResponse };
 }
 
 export async function openWithColdSettingsHold(page: Page, origin: string, open: () => Promise<void>) {

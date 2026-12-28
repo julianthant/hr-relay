@@ -1,5 +1,5 @@
 import { Surface as HeroSurface } from "@heroui/react";
-import { forwardRef, useEffect, useRef, type HTMLAttributes, type ReactNode } from "react";
+import { forwardRef, useEffect, useEffectEvent, useRef, type HTMLAttributes, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./shadcn-collapsible.js";
@@ -10,22 +10,25 @@ export function TakeoverFrame({
   label,
   direction = "column",
   animateFrame = true,
+  arrivalTarget,
   className,
   children,
 }: {
   label: string;
   direction?: "column" | "row";
   animateFrame?: boolean;
+  arrivalTarget?: (frame: HTMLElement) => HTMLElement | null;
   className?: string;
   children: ReactNode;
 }) {
   const enter = useDsEnterTransition();
   const frame = useRef<HTMLElement>(null);
+  const target = useEffectEvent((node: HTMLElement) => arrivalTarget ? arrivalTarget(node) : node);
   useEffect(() => {
     const node = frame.current;
     if (node === null) return;
     if (node.contains(document.activeElement)) return;
-    node.focus({ preventScroll: true });
+    target(node)?.focus({ preventScroll: true });
   }, []);
   return (
     <section
