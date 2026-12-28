@@ -17,6 +17,49 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/");
 });
 
+test("crowded timeline names stay above their bars and reveal the full step on focus and hover", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await mount(page, "run-panel/timeline/long-duo");
+  const timeline = page.getByRole("navigation", { name: "Run timeline" });
+  const names = timeline.locator(".log-word > span:visible");
+  const step = timeline.getByRole("group", { name: /^Pending terminations · /u });
+  const title = step.locator(".log-word > span");
+  for (const width of [1280, 1024]) {
+    await page.setViewportSize({ width, height: 720 });
+    await expect(names).toHaveText(["Extract", "Check", "Timecard", "Approve", "Terminations", "UCPath", "Finalize"]);
+    const bars = await timeline.locator(".log-word + span").evaluateAll(nodes => nodes.map(node => {
+      const { x, y, width, right } = node.getBoundingClientRect();
+      return { x, y, width, right };
+    }));
+    expect(bars).toHaveLength(7);
+    for (const [index, bar] of bars.entries()) {
+      const label = await names.nth(index).boundingBox();
+      expect(Math.abs(bar.width - bars[0].width)).toBeLessThan(1);
+      expect(bar.y).toBe(bars[0].y);
+      expect(label!.y + label!.height).toBeLessThan(bar.y);
+      expect(label!.x).toBeGreaterThanOrEqual(bar.x);
+      expect(label!.x + label!.width).toBeLessThanOrEqual(bar.right);
+    }
+  }
+  await expect(title).toHaveCSS("white-space", "nowrap");
+  await expect(title).toHaveCSS("text-overflow", "ellipsis");
+  expect(await title.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  const current = timeline.locator('[aria-current="step"] .log-word > span');
+  expect(await current.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  const card = page.locator(".ds-tooltip--card > .log-step-card .log-step-card-title");
+  await step.focus();
+  await expect(card).toHaveText("Pending terminations");
+  await page.keyboard.press("Escape");
+  await expect(card).toBeHidden();
+  await title.hover();
+  await expect(card).toHaveText("Pending terminations");
+  await mount(page, STORY);
+  const running = timeline.getByRole("button", { name: /^Read timecard · /u });
+  await expect(running.locator(".log-word > span")).toBeVisible();
+  await expect(timeline.locator('[aria-current="step"] .log-meta > span')).toHaveText("In progress");
+  await expect(running.locator(".log-meta > span")).toBeVisible();
+});
+
 test("the current step keeps focus when Duo begins and clears", async ({ page }) => {
   await mount(page, "run-panel/logs/claimed");
   const running = page.getByRole("group", { name: "Read request · In progress", exact: true });
