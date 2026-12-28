@@ -1165,8 +1165,10 @@ After all children close and the complete journal is durable, stopped startup co
 On restart, stopped startup syncs the completed journal directory again. Before conversion it compares every
 person’s committed settings, command history and unchanged authority rows with the recorded backup.
 It checks the same journal, stage, registry, backups, protected rows and file identities through both passes.
-Each replacement must match its private stage under the held lock. A settled version 2 pin still requires
-the matching signed witness, live protected rows and version 2 enrollment marker.
+Each replacement must match its private stage under the held lock. Before stopped admission can clean up locks,
+startup checks the original people’s signed pins, witnesses and enrollment markers without changing them.
+A matching version 2 publication proves conversion even if the database is later lost. Ordinary stopped recovery
+checks live protected rows, handles unusable databases and owns any interrupted restore journal.
 Until every original person has authenticated version 2 evidence, the registry must match the original plan.
 After conversion, startup accepts new people and checks a removed person’s retained pin, witness and enrollment
 against the original plan without opening a deleted database. A later signed version 2 pending publication

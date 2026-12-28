@@ -7,7 +7,8 @@ import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { resolveConfigWithProvenance } from "../../app/config/resolve.js";
 import { rebuildRuntimeIsolation, runtimeProfile } from "../../app/config/runtime-isolation.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
-import { recoverFixedLayoutPublication, withDefaultLayoutSource, type FixedLayoutPublication } from "../admission/installation.js";
+import { readAuthorityRestoreJournal } from "../admission/installation-recovery.js";
+import { movingProfileIds, recoverFixedLayoutPublication, withDefaultLayoutSource, type FixedLayoutPublication } from "../admission/installation.js";
 import { retainAuthoritySourceClosure } from "../source-closure.js";
 import type { AuthorityDatabase } from "../sqlite/authority-database.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../sqlite/migrations.js";
@@ -16,10 +17,10 @@ import { file as layoutFile, hash as layoutHash } from "./existing-data-backup-f
 import {
   assertFixedLayoutSourceFence, createFixedLayoutDirectory, fixedLayoutEntries,
   FixedLayoutIntentSchema, FixedLayoutRefusedError, fixedLayoutOutputPaths, fixedLayoutUnfinished,
-  readFixedLayoutIntent, type FixedLayoutActivation
+  readFixedLayoutIntent, type FixedLayoutActivation, type FixedLayoutIntent
 } from "./fixed-layout.js";
 import { prepareStoppedBackupClosure, type StoppedBackupClosure } from "./profile-inventory.js";
-import { legacyLayout } from "./layout-conversion.js";
+import { needsLayoutConversion, legacyLayout } from "./layout-conversion.js";
 import { activateFixedLayoutProfiles, convertLayoutProfiles } from "./startup-layout-activation.js";
 import { startupStandingsFor, startupHolds, type StartupContext } from "./startup-standing.js";
 import { repairBeforeStartupConversion, resumePendingAutomaticRestore } from "./startup-store-restore.js";
@@ -140,6 +141,16 @@ async function migrateSource(context: LayoutContext, prepareStores: PrepareStore
   });
 }
 
+function inspectLayoutCompletion(intent: FixedLayoutIntent) {
+  const root = join(intent.targetWorkspace, ".tracker");
+  const restore = readAuthorityRestoreJournal(intent.targetWorkspace, "stopped");
+  const members = restore?.invalidation?.priorDocument.profiles.map(row => row.profileId)
+    ?? movingProfileIds(join(root, "data"), join(root, "control"), intent.installationId);
+  const pending = needsLayoutConversion(intent, members, restore);
+  if (pending && restore) throw new Error("fixed-layout-restore-pending");
+  return pending;
+}
+
 export async function prepareLayout(context: StartupContext, targetWorkspace: string, prepareStores: PrepareStores): Promise<void> {
   const { dependencies: { withStoppedMachineStorage }, workspace: sourceWorkspace, lifetime } = context;
   if (sourceWorkspace === targetWorkspace) throw new Error("fixed-layout-source-target-equal");
@@ -157,7 +168,8 @@ export async function prepareLayout(context: StartupContext, targetWorkspace: st
   else {
     if (!needsMigration(sourceWorkspace, targetWorkspace, isolated, journal)) {
       if (journal?.phase === "complete" && legacyLayout(journal)) {
-        await withStoppedMachineStorage(targetWorkspace, lifetime, machine => convertLayoutProfiles(machine, journal));
+        lifetime.assertExclusiveWorkspaceTarget(targetWorkspace);
+        if (inspectLayoutCompletion(journal)) await withStoppedMachineStorage(targetWorkspace, lifetime, machine => convertLayoutProfiles(machine, journal));
       }
       return;
     }

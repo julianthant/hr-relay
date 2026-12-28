@@ -31,7 +31,7 @@ export type { StoppedProfileControlUpgradeAdmission } from "./installation/stopp
 export type { PredecessorRestoreClaim } from "./installation/predecessor-restore.js";
 export type { ExistingAuthorityEvidence, FreshInitializationWitness } from "./installation/installation-adoption.js";
 export const recoverFixedLayoutPublication = (workspace: string, lifetime: RuntimeLifetimeLock) => recoverLayout(movingProfileIds, workspace, lifetime);
-export type { FixedLayoutPublication };
+export { movingProfileIds, type FixedLayoutPublication };
 export function fixedLayoutBindings(lease: InstallationLease, targetWorkspace: string): FixedLayoutIntent["bindings"] {
   return readFixedLayoutBindings({ lease, readLocator: () => lease.locator }, targetWorkspace);
 }
