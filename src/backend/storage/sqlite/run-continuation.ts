@@ -69,12 +69,13 @@ export function captureRunContinuation(repositories: ContinuationRepositories, r
   return continuationSnapshot(repositories, run);
 }
 
-export function continuationSnapshot(repositories: ContinuationRepositories, run: RunRecord) {
+export function continuationSnapshot(repositories: ContinuationRepositories, run: RunRecord, throughGeneration = Number.POSITIVE_INFINITY) {
   const sources = new Map(run.envelope.continuation?.sources.map(source => [source.runId, source]));
   sources.set(run.envelope.runId, { runId: run.envelope.runId, version: run.version, attempt: run.envelope.attempt,
     identityDigest: sourceIdentityDigest(run) });
   const checkpoints = new Map(run.envelope.continuation?.checkpoints.map(row => [row.nodeId, row]));
   for (const row of repositories.runCheckpoints.listByRunAttempt(run.envelope.workflow, run.envelope.itemId, run.envelope.runId, run.envelope.attempt)) {
+    if (row.claimGeneration > throughGeneration) continue;
     checkpoints.set(row.nodeId, { nodeId: row.nodeId, runId: row.runId, attempt: row.attempt,
       claimGeneration: row.claimGeneration, digest: continuationEvidenceDigest(row) });
   }

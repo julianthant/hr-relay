@@ -961,24 +961,34 @@ that parked the save to its claim generation. Each generation needs one audited 
 and a matching worker, attempt and time in the stored claim facts.
 A claimed Check can enter validation, start running and pause between retained prerequisites
 or at its transaction. Queue and recovery match the steps in execution order against the
-run’s workflow version and contract. Each retained read or transaction reached before Pause
-needs its native checkpoint from before the write fence and a matching replay in this claim.
-A retry can use an earlier run’s checkpoint when the original attempt replayed it. A prior
-transaction also needs its committed intent and proof. For example, reaching the signer
-route requires both the CRM witness and the signature plan. A pause after choosing the draft
-can precede its replay, but reaching submit requires the draft replay. Relay follows the
-selected branch and checks declared conditions. A retained child needs the parent’s
-authenticated join and result.
-For a task marked done by hand, Relay checks the omission, the original operator checkpoint,
-the current claim’s replay and the skipped step marked as operator asserted. For **Not saved**,
-a fresh read enters the node before it checks the condition. A false condition at that point
-needs one transition and a skipped step. A read that starts needs a second transition.
-Completion requires a fresh checkpoint and a completed step. If Pause interrupts the read,
-its start and cancelled finish must be the last pair in the released claim. That read has
-no checkpoint or replay in the claim, even if the operator withdrew Pause before release.
-Relay uses stored step facts independently of diagnostic spans. It checks each earlier
-answer against the continuation it held at claim time. Missing or conflicting evidence
-leaves the Check held and preserves the original attempt.
+run’s workflow version and contract.
+Relay checks the original write fence independently of any later Resume. A retained read
+or transaction needs its native checkpoint and the matching replay. A retry can use an
+earlier run’s checkpoint when the original attempt replayed it. For example, reaching
+the signer route requires both the CRM witness and the signature plan. Relay follows
+the selected branch and declared conditions. A retained child needs its parent’s
+authenticated join and result. An inherited gate needs the original run’s input,
+settlement and operator approval or recorded source binding.
+
+For **Not saved**, the first Check behind a branch, child or transaction refreshes
+the reads the next save needs. Relay checks expiry between validation and the start
+of execution, including scheduled saves, freshness overrides and dependencies refreshed
+earlier in the plan. Each Resume captures the checkpoints available through that claim.
+A continued Check can replay a fresh result proved in an earlier claim, or repeat an
+expired always-rerun read. A later checkpoint cannot change an earlier Resume. The first
+Check replays a settled draft. After Resume the transaction step can reuse that draft
+without a replay event. It needs the same checkpoint digest, permanent key, committed
+intent, proof and confirmation publication.
+
+For a task marked done by hand, Relay checks the omission, original operator checkpoint,
+current replay and skipped step marked as operator asserted. A fresh read enters its
+node before checking the condition. A false condition there needs one transition and a
+skipped step. Each attempt needs its own transition and ordered start and finish facts.
+Only failed attempts can precede a retry. Completion needs a fresh checkpoint with the
+final attempt’s observation origins. Pause during a read ends with a cancelled attempt.
+Pause during retry backoff ends with the failed attempt. Neither permits later work,
+a checkpoint or a replay for the interrupted read, even after withdrawal of Pause.
+Missing or conflicting evidence leaves the Check held and preserves the original attempt.
 A heartbeat or pending Pause can overlap these steps. The executor reads the run version
 and applies each step in one authority transaction. An earlier version in a recorded step ID
 is valid only across proved Pause edits since the last claim, heartbeat or step.

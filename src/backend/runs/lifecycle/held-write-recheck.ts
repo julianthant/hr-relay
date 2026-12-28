@@ -94,7 +94,6 @@ function continuationBindsIntent(request: NonNullable<ReturnType<typeof continua
     && resolution.writeAttemptId === intent.currentAttemptId && resolution.bindingProofDigest === intent.bindingProofDigest
     && request.startAt === intent.recheck.nodeId && request.expectedVersion === intent.recheck.expectedRunVersion;
 }
-
 type Check = { intent: RequestedIntent; queued: Applied & { generation: number; attemptedAt: number } };
 type CheckEnd = { descriptor: AnyWorkflowDescriptor | undefined; generation: number; recovery?: boolean;
   version: number; continuation: Applied["continuation"]; pause: RunRecord["pause"] };
@@ -105,8 +104,8 @@ function continuationQueuedRun(repositories: AuthorityRepositories, run: RunReco
   const proof = readWriteAudit(() => authenticateStoredParkedWriteRecheck(repositories, intent, intent.recheck));
   if (proof.state !== "read" || proof.value.command.type === "fail-read-back" || proof.value.audit.cancelledSave !== undefined) return undefined;
   const { request, applied } = continuation;
-  const answer = { absent: proof.value.command.type === "resolve-write-absent", writeIntentId: intent.writeIntentId, intentGeneration: intent.generation,
-    fencedAt: intent.fencedAt, requestedAt: intent.recheck.requestedAt };
+  const answer = { proved: new Set<string>(), absent: proof.value.command.type === "resolve-write-absent", writeIntentId: intent.writeIntentId,
+    intentGeneration: intent.generation, fencedAt: intent.fencedAt, requestedAt: intent.recheck.requestedAt };
   return request.runId === run.envelope.runId && applied.runId === run.envelope.runId
     && applied.appliedVersion === request.expectedVersion + 1 && applied.appliedVersion <= end.version
     && applied.terminal === undefined ? authenticatedEdits(repositories, run, applied, { ...end, answer, attemptedAt: Date.parse(proof.value.attempt.recordedAt) }) : undefined;
@@ -125,8 +124,9 @@ function interruptRevision(repositories: AuthorityRepositories, run: RunRecord, 
   if (!edit) return false;
   if (edits.pause) {
     if (!provedResume(repositories, run, edits.pause, edit)) return false;
+    const generation = repositories.lifecycleJournal.claimVersions(runId).filter(claim => claim < version).length;
     const before = { ...run, version: edit.request.expectedVersion, envelope: { ...run.envelope, continuation: edits.continuation } };
-    if (!sameContinuation(edit.applied.continuation, continuationSnapshot(repositories, before))) return false;
+    if (!sameContinuation(edit.applied.continuation, continuationSnapshot(repositories, before, generation))) return false;
     edits.continuation = edit.applied.continuation;
     edits.pause = undefined;
   } else {

@@ -25,15 +25,29 @@ export function matchesGateBinding({ source }: SourceGateResultRecord, binding: 
     && source.correlationKey === binding.correlationKey && source.correlationDigest === binding.correlationDigest;
 }
 
-function sourcePark(repositories: AuthorityRepositories, node: Gate, gate: SourceGateResultRecord) {
-  if (node.resolvedBy === "operator") return false;
-  const owner = repositories.lifecycleJournal.findRunRevision(gate.runId, gate.expectedVersion);
-  if (owner?.operation !== "worker-transition") return false;
+function sourceOwner({ lifecycleJournal }: AuthorityRepositories, gate: SourceGateResultRecord) {
+  const owner = lifecycleJournal.findGatePark(gate.runId, gate.gateId, gate.expectedVersion);
+  if (owner?.operation !== "worker-transition") return undefined;
+  const audit = lifecycleJournal.findAuditByCommand(owner.commandId);
+  if (!audit || !("kind" in audit) || audit.kind !== "run-lifecycle" || audit.result.kind !== "run"
+    || audit.result.runId !== gate.runId || audit.result.appliedVersion !== gate.expectedVersion
+    || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(owner)) return undefined;
+  return owner;
+}
+
+function storedBinding(repositories: AuthorityRepositories, gate: SourceGateResultRecord) {
+  const owner = sourceOwner(repositories, gate);
+  if (!owner) return undefined;
   const parsed = CanonicalWorkerTransitionRequestSchema.safeParse(owner.request);
-  if (!parsed.success || parsed.data.runId !== gate.runId || parsed.data.commandId !== owner.commandId) return false;
+  if (!parsed.success || parsed.data.runId !== gate.runId || parsed.data.commandId !== owner.commandId) return undefined;
   const park = parsed.data.lifecycle;
-  if (park.state !== "parked-gate" || park.gateId !== gate.gateId || !park.sourceBinding) return false;
-  const binding = park.sourceBinding;
+  if (park.state !== "parked-gate" || park.gateId !== gate.gateId || !park.sourceBinding) return undefined;
+  return park.sourceBinding;
+}
+
+function sourcePark(repositories: AuthorityRepositories, node: Gate, gate: SourceGateResultRecord) {
+  const binding = storedBinding(repositories, gate);
+  if (!binding || node.resolvedBy === "operator") return false;
   return binding.parkedVersion === gate.expectedVersion && binding.resultSchemaHash === gate.result.schemaHash
     && binding.eventSchemaHash === deriveSchemaHash(node.subscribes.event, "output") && binding.correlationKey === node.subscribes.correlationKey
     && (node.resolvedBy === "external" ? binding.kind === "external" && binding.sourceId === node.subscribes.sourceId

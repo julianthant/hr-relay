@@ -100,7 +100,7 @@ function claimOwner(repositories: AuthorityRepositories, run: RunRecord, owner: 
 
 type Phase = "claimed" | "validating" | "running" | "node";
 
-type Progress = { nodes: string[]; claim: Claim; phase: Phase; workerVersion: number; pause: ReturnType<typeof interruptEdit>; interrupted: boolean };
+type Progress = { validating?: string; running?: string; nodes: string[]; claim: Claim; phase: Phase; workerVersion: number; pause: ReturnType<typeof interruptEdit>; interrupted: boolean };
 
 function matchesTransition(commandId: string, runId: string, generation: number, range: { workerVersion: number; version: number }) {
   for (let version = range.workerVersion; version < range.version; version++) {
@@ -109,16 +109,22 @@ function matchesTransition(commandId: string, runId: string, generation: number,
   return false;
 }
 
-function workerPhase(run: RunRecord, owner: ParkCommand, claim: Claim, current: Progress & { version: number }): Phase | undefined {
-  const { commandId } = owner, { runId } = run.envelope;
+function workerPhase(run: RunRecord, owner: ParkCommand, current: Progress, version: number): Phase | undefined {
+  const { commandId } = owner, { runId } = run.envelope, { claim, workerVersion } = current;
   const parsed = CanonicalWorkerTransitionRequestSchema.safeParse(owner.request);
   if (!parsed.success || owner.operation !== "worker-transition"
-    || !matchesTransition(commandId, runId, claim.claimGeneration, current)) return undefined;
+    || !matchesTransition(commandId, runId, claim.claimGeneration, { workerVersion, version })) return undefined;
   const { lifecycle } = parsed.data;
   if (lifecycle.state !== "validating" && lifecycle.state !== "running" || lifecycle.workerId !== claim.workerId
     || lifecycle.claimedAt !== claim.claimedAt || Date.parse(lifecycle.heartbeatAt) < Date.parse(claim.claimedAt)) return undefined;
-  if (lifecycle.state === "validating") return current.phase === "claimed" ? "validating" : undefined;
-  if (lifecycle.currentNodeId === undefined) return current.phase === "validating" ? "running" : undefined;
+  if (lifecycle.state === "validating") {
+    current.validating = lifecycle.heartbeatAt;
+    return current.phase === "claimed" ? "validating" : undefined;
+  }
+  if (lifecycle.currentNodeId === undefined) {
+    current.running = lifecycle.heartbeatAt;
+    return current.phase === "validating" ? "running" : undefined;
+  }
   if (current.phase !== "running" && current.phase !== "node") return undefined;
   current.nodes.push(lifecycle.currentNodeId);
   return "node";
@@ -199,13 +205,13 @@ export function claimedPause(repositories: AuthorityRepositories, run: RunRecord
     }
     if (!ownsClaim(command, runId, claim)) return undefined;
     if (command.operation === "acknowledge-pause") {
-      const answer = { ...range.answer, continued: range.continuation !== undefined };
+      const answer = { ...range.answer, continuation: range.continuation, validating: progress.validating, running: progress.running, released: command.recordedAt };
       if (!matchesRelease(command.commandId, runId, generation, progress)
         || !provedCheckPrefix(repositories, run, range.descriptor, { generation, nodes: progress.nodes, answer })) return undefined;
       return { version, generation, pause: progress.pause };
     }
     if (command.operation !== "renew-claim") {
-      const next = workerPhase(run, command, claim, { ...progress, version });
+      const next = workerPhase(run, command, progress, version);
       if (!next) return undefined;
       progress.phase = next;
     }

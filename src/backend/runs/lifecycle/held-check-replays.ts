@@ -1,8 +1,12 @@
+import { continuationEvidenceDigest } from "../../storage/sqlite/run-continuation.js";
+import { validateConfirmationPublication } from "../../../models/events/confirmed-operation.js";
+import { IdempotencyKeySchema } from "../../../rules/write-safety/write-safety.js";
+import { matchesFencedKey } from "../../runtime/writes/write-input-rebuild.js";
 import { timelineCheckpointReference, type TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { checkpointLookupKey, loadCheckpoint, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
-import { projectTransactionOutcome, type RuntimeFlowNode } from "../../../models/workflow/graph.js";
+import { projectTransactionOutcome, type RuntimeFlowNode, type RuntimeScope } from "../../../models/workflow/graph.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import { deriveStableUuid, lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
@@ -10,11 +14,12 @@ import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safe
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 
-export type CheckAnswer = { absent: boolean; fencedAt: string; requestedAt: string; writeIntentId: string; intentGeneration: number };
+export type CheckAnswer = { proved: Set<string>; absent: boolean; fencedAt: string; requestedAt: string; writeIntentId: string; intentGeneration: number };
+export type CheckClaim = CheckAnswer & { continuation: RunRecord["envelope"]["continuation"]; validating: string | undefined; running: string | undefined; released: string };
 type CheckpointNode = Extract<RuntimeFlowNode, { kind: "transaction" | "task" }>;
 type Events = Map<string, TimelineEventRecord>;
 type History = { events: Events; retained: Events; parked: boolean };
-type Context = { repositories: AuthorityRepositories; run: RunRecord; generation: number; answer: CheckAnswer };
+type Context = { repositories: AuthorityRepositories; run: RunRecord; generation: number; answer: CheckClaim };
 
 function listedEvent({ repositories, run }: Context, event: TimelineEventRecord, id: string) {
   const { runId, workflow } = run.envelope;
@@ -97,23 +102,41 @@ function recordedBeforeFence({ repositories, answer }: Context, record: RunCheck
   return rows.length === 1 && canonicalJsonStringify(rows[0]) === canonicalJsonStringify(record);
 }
 
-function transactionValue({ run, repositories }: Context, node: Extract<CheckpointNode, { kind: "transaction" }>, record: RunCheckpointRecord) {
-  const { runId, attempt, traceId } = run.envelope;
-  if (record.runId !== runId || record.attempt !== attempt || record.assertion) return undefined;
+type Transaction = Extract<CheckpointNode, { kind: "transaction" }>;
+
+export function priorWriteIntent(repositories: AuthorityRepositories, envelope: RunRecord["envelope"], node: Transaction,
+  { scope, record }: { scope: RuntimeScope; record: RunCheckpointRecord }) {
+  const { runId, attempt, traceId } = envelope;
   const commit = node.commit.uses;
+  const input = commit.input.parse(node.commit.bind(scope));
+  const key = IdempotencyKeySchema.parse(Reflect.apply(commit.writeSafety.idempotency.key, undefined, [input]));
   const outcome = TransactionOutcomeSchema.parse(record.output.value);
   const matches = repositories.writeIntents.listByRun(runId).filter(intent => intent.status === "committed" && intent.taskId === commit.id
     && intent.runAttempt === attempt && intent.bindingProof.afterPrepareSpanPath === `${traceId}/${node.id}/prepare`
-    && outcome.disposition === "committed" && intent.confirmedAt === outcome.confirmedAt && canonicalJsonStringify(intent.completionProof) === canonicalJsonStringify(outcome.proof));
-  if (matches.length !== 1 || outcome.output.schemaHash !== deriveSchemaHash(commit.output, "output")
+    && matchesFencedKey(key, node, intent) && outcome.disposition === "committed"
+    && intent.confirmedAt === outcome.confirmedAt && canonicalJsonStringify(intent.completionProof) === canonicalJsonStringify(outcome.proof));
+  return matches.length === 1 && matches[0]?.status === "committed" ? matches[0] : undefined;
+}
+
+function transactionValue({ run, repositories }: Context, node: Transaction, record: RunCheckpointRecord, scope: RuntimeScope) {
+  if (record.runId !== run.envelope.runId || record.attempt !== run.envelope.attempt || record.assertion) return undefined;
+  const intent = priorWriteIntent(repositories, run.envelope, node, { scope, record });
+  const commit = node.commit.uses;
+  const outcome = TransactionOutcomeSchema.parse(record.output.value);
+  if (!intent || outcome.output.schemaHash !== deriveSchemaHash(commit.output, "output")
     || outcome.proof.schemaHash !== deriveSchemaHash(commit.writeSafety.completion.proofSchema, "output")
     || !commit.output.safeParse(outcome.output.value).success || !commit.writeSafety.completion.proofSchema.safeParse(outcome.proof.value).success) return undefined;
+  const proof = commit.writeSafety.completion.proofSchema.parse(outcome.proof.value);
+  const output = commit.output.parse(Reflect.apply(commit.writeSafety.completion.outputFromProof, undefined, [proof]));
+  if (canonicalJsonStringify(output) !== canonicalJsonStringify(outcome.output.value)) return undefined;
+  const publication = repositories.writeIntents.getPublication(intent.writeIntentId);
+  if (!publication || canonicalJsonStringify(validateConfirmationPublication(intent, publication).checkpoint) !== canonicalJsonStringify(record)) return undefined;
   return JsonValueSchema.parse(projectTransactionOutcome(commit, outcome, "Held Check"));
 }
 
 type Evidence = Context & { retained: Events; events: Events };
 
-function checkedRecord(context: Evidence, node: CheckpointNode, assertion?: string) {
+function originalRecord(context: Evidence, node: CheckpointNode, assertion?: string) {
   const { run, repositories } = context;
   const prior = context.retained.get(node.id)?.payload;
   if (prior?.kind !== "checkpoint-recorded" && prior?.kind !== "checkpoint-replayed") return undefined;
@@ -126,17 +149,50 @@ function checkedRecord(context: Evidence, node: CheckpointNode, assertion?: stri
   return record;
 }
 
-export function retainedValue(context: Evidence, node: CheckpointNode, mode: "fresh" | "replay", assertion?: string) {
-  const record = checkedRecord(context, node, assertion);
-  if (!record) return undefined;
-  if (mode === "replay") {
-    const current = context.events.get(node.id)?.payload;
-    if (current?.kind !== "checkpoint-replayed" || canonicalJsonStringify(current.checkpoint) !== canonicalJsonStringify(timelineCheckpointReference(record))) return undefined;
-  }
-  const { descriptorVersion, contractFingerprint } = context.run.envelope;
+function compatible(run: RunRecord, node: CheckpointNode, record: RunCheckpointRecord) {
+  const { descriptorVersion, contractFingerprint } = run.envelope;
   const contract = node.kind === "task" ? node.uses : node.commit.uses;
   const schema = node.kind === "task" ? node.uses.output : TransactionOutcomeSchema;
-  if (!loadCheckpoint(record, { descriptorVersion, contractFingerprint, implFingerprint: taskImplFingerprint(contract),
-    outputSchemaHash: deriveSchemaHash(schema, "output") }, schema).found) return undefined;
-  return node.kind === "task" ? record.output.value : transactionValue(context, node, record);
+  return loadCheckpoint(record, { descriptorVersion, contractFingerprint, implFingerprint: taskImplFingerprint(contract),
+    outputSchemaHash: deriveSchemaHash(schema, "output") }, schema).found;
+}
+
+function continuedRecord({ repositories, run, answer }: Evidence, node: CheckpointNode) {
+  const reference = answer.continuation?.checkpoints.find(row => row.nodeId === node.id);
+  if (!reference) return undefined;
+  const { workflow, itemId } = run.envelope;
+  const record = repositories.runCheckpoints.get({ workflowId: workflow, itemId, nodeId: node.id,
+    runId: reference.runId, attempt: reference.attempt, claimGeneration: reference.claimGeneration });
+  if (!record || record.runId !== reference.runId || record.attempt !== reference.attempt || record.nodeId !== node.id
+    || record.claimGeneration !== reference.claimGeneration || continuationEvidenceDigest(record) !== reference.digest) return undefined;
+  return record;
+}
+
+function earlierRead(context: Evidence, record: RunCheckpointRecord) {
+  const { workflow, itemId, runId, attempt } = context.run.envelope;
+  if (record.assertion || record.runId !== runId || record.attempt !== attempt || record.claimGeneration >= context.generation
+    || record.workflowId !== workflow || record.itemId !== itemId || !context.answer.proved.has(continuationEvidenceDigest(record))) return false;
+  return true;
+}
+
+export function selectedRecord(context: Evidence, node: CheckpointNode, assertion?: string) {
+  const { answer, run } = context;
+  const original = originalRecord(context, node, assertion);
+  if (!original || !compatible(run, node, original)) return undefined;
+  if (!answer.absent || !answer.continuation) return original;
+  const record = continuedRecord(context, node);
+  if (!record) return undefined;
+  if (canonicalJsonStringify(record) === canonicalJsonStringify(original)) return original;
+  return node.kind === "task" && !assertion && earlierRead(context, record) && compatible(run, node, record) ? record : undefined;
+}
+
+export function retainedValue(context: Evidence, node: CheckpointNode, scope: RuntimeScope, assertion?: string) {
+  const record = selectedRecord(context, node, assertion);
+  if (!record) return undefined;
+  const current = context.events.get(node.id)?.payload;
+  if (node.kind === "transaction" && context.answer.absent && context.answer.continuation) {
+    if (current) return undefined;
+  } else if (current?.kind !== "checkpoint-replayed"
+    || canonicalJsonStringify(current.checkpoint) !== canonicalJsonStringify(timelineCheckpointReference(record))) return undefined;
+  return node.kind === "task" ? record.output.value : transactionValue(context, node, record, scope);
 }
