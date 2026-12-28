@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
+import { vi } from "vitest";
+import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
+import { createRowStore } from "../../../../../src/dashboard/client/subscriptions/row-store.js";
+import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { withScopedDom } from "./compose.assistant-dom.js";
 import type { RunLogProjection, RunLogSnapshot } from "../../../../../src/dashboard/state/run-log-adapter.js";
 import type { LogTimelineStage, runStatusTimeline } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
@@ -163,7 +167,22 @@ async function assertEndedTimelines(base: string, sample: SampleReader) {
   });
 }
 
+async function assertRunningPanelStream(base: string, sample: SampleReader) {
+  const { row: { runId } } = await sample("person-lookup", "running");
+  const rows = createRowStore();
+  const subscription = createDashboardClient({ baseUrl: base }).subscribeDay({ day: searchPartitionDay(new Date()), run: runId, rows,
+    onDay: () => {}, onState: () => {}, reconnectDelayMs: 0 });
+  try {
+    await vi.waitFor(() => assert.ok(rows.runPanel(runId), "the run topic sends its panel"), { timeout: 5_000 });
+    const panel = rows.runPanel(runId);
+    assert.equal(panel?.state === "refused" ? panel.error.code : panel?.state, "available");
+  } finally {
+    subscription.close();
+  }
+}
+
 export async function assertSeededTimelines(base: string, sample: SampleReader) {
+  await assertRunningPanelStream(base, sample);
   await assertSeparationTimeline(base, sample);
   await assertRunningActions(sample);
   await assertOnboardingTimeline(base, sample);
