@@ -6,6 +6,7 @@ import type { AssistantChanges } from '../../../models/dashboard/subscription.js
 import type { AssistantQueries } from '../../client/index.js';
 import { readWithDeadline } from '../../client/read-deadline.js';
 import { createChatTitle } from './assistant-chat-title.js';
+import { checkTarget, current, recordReceipt } from './assistant-history-authority.js';
 import { createHistoryWatch } from './assistant-history-watch.js';
 
 export type HistoryClient = Required<Pick<AssistantQueries, 'assistantHistory' | 'assistantConversation' | 'assistantHistoryWrite'>>;
@@ -23,6 +24,7 @@ export interface HistoryStore {
   readonly listeners: Set<() => void>;
   readonly watch: ReturnType<typeof createHistoryWatch>;
   readonly fresh: Map<string, FreshRead>;
+  readonly minimum: Map<string, number | 'cleared'>;
   served: AssistantHistoryView['chats'];
   current(id: string): AssistantHistoryView['chats'][number] | undefined;
   view: AssistantHistoryView;
@@ -35,11 +37,7 @@ export interface HistoryStore {
 export function createHistoryStore(client: HistoryClient, profileId: string, signal: AbortSignal, readOnlyReason?: string): HistoryStore {
   return {
     client, profileId, signal, readOnlyReason, conversations: new Map(), drafts: new Map(), listeners: new Set(), watch: createHistoryWatch(profileId), fresh: new Map(),
-    served: [], current(id) {
-      const raw = this.served.find(chat => chat.id === id), row = this.view.chats.find(chat => chat.id === id);
-      if (!raw || !row || raw.createdAt !== row.createdAt || raw.revision > row.revision) return;
-      if (raw.revision !== row.revision || raw.title === row.title) return row;
-    },
+    served: [], minimum: new Map(), current,
     titles: new Map(), view: { chats: [], selectedId: null }, lists: Promise.resolve(), needsYou: 0, notice: '', blocked: false,
   };
 }
@@ -86,14 +84,6 @@ export function publishList(store: HistoryStore, list: AssistantHistoryWire, sel
   reportServed(store, list);
 }
 
-function checkTarget(store: HistoryStore, operation: AssistantHistoryOperation) {
-  if (operation.operation === 'create' || operation.operation === 'import') return;
-  const id = operation.conversationId, row = store.current(id);
-  if (!row && operation.operation === 'select') throw Error('HUB_CHAT_UNAVAILABLE');
-  if (!row || 'expectedRevision' in operation && operation.expectedRevision < Math.max(row.revision, requireRevision(store, id))) {
-    throw Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE, { cause: 'ASSISTANT_CONVERSATION_STALE' });
-  }
-}
 export async function write(store: HistoryStore, operation: AssistantHistoryOperation): Promise<Extract<AssistantHistoryResult, { state: 'saved' | 'cleared' }>> {
   if (store.readOnlyReason !== undefined) throw Error(store.readOnlyReason);
   store.signal.throwIfAborted();
@@ -104,11 +94,7 @@ export async function write(store: HistoryStore, operation: AssistantHistoryOper
     if (result.code === 'ASSISTANT_CONVERSATION_STALE') await reload(store);
     throw Error(ASSISTANT_FAILURES[result.code], { cause: result.code });
   }
-  if (operation.operation === 'select' || operation.operation === 'local') {
-    if (result.state === 'saved' && result.conversationId === operation.conversationId && result.revision === operation.expectedRevision + 1) {
-      store.titles.get(operation.conversationId)?.advance();
-    }
-  }
+  recordReceipt(store, operation, result);
   return result;
 }
 

@@ -2,6 +2,7 @@ import { ASSISTANT_FAILURES, type AssistantHistoryView } from '../../../models/d
 import type { AssistantChanges } from '../../../models/dashboard/subscription.js';
 import { systemClock } from '../../../rules/time/clock.js';
 import type { HubChat, HubChatsPort } from '../shell/hub-shell-model.js';
+import { member } from './assistant-history-authority.js';
 import { changed, refresh, reload, requireRevision, write, type HistoryStore } from './assistant-history-store.js';
 
 const DAY_MS = 86_400_000;
@@ -30,12 +31,11 @@ function target(store: HistoryStore, id: string) {
   return { conversationId: id, expectedRevision: Math.max(requireRevision(store, id), listed) };
 }
 
-async function saveSelection(store: HistoryStore, id: string) {
-  if (!store.current(id)) throw Error('HUB_CHAT_UNAVAILABLE');
+async function saveSelection(store: HistoryStore, id: string, expectedRevision: number | undefined) {
+  if (expectedRevision === undefined || !store.current(id)) throw Error('HUB_CHAT_UNAVAILABLE');
   if (store.readOnlyReason !== undefined) return;
-  const operation = target(store, id);
-  const result = await write(store, { operation: 'select', ...operation });
-  if (result.state !== 'saved' || result.conversationId !== id || result.revision !== operation.expectedRevision + 1) throw Error('HUB_CHAT_UNAVAILABLE');
+  const result = await write(store, { operation: 'select', conversationId: id, expectedRevision });
+  if (result.state !== 'saved') throw Error('HUB_CHAT_UNAVAILABLE');
   return result.revision;
 }
 
@@ -43,29 +43,29 @@ type Selection = { id: string; navigation: AbortSignal | undefined; visit: Abort
 type Readback = Promise<number | 'unsent' | undefined>;
 type Pending = { selection: Selection; ready: Readback };
 
-async function selectChat(store: HistoryStore, selection: Selection, served: ServedChanges | undefined, previous?: Pending): Readback {
+async function priorFailure(previous: Pending, selection: Selection) {
+  const [prior] = await Promise.allSettled([previous.ready]);
+  if (prior.status === 'rejected' && previous.selection.visit === selection.visit) return prior;
+}
+
+function selectionTarget(store: HistoryStore, id: string) {
+  if (member(store, id)) return target(store, id).expectedRevision;
+}
+
+async function selectChat(store: HistoryStore, selection: Selection, served: ServedChanges | undefined, pending: Pending[]): Readback {
   const { id } = selection;
+  const previous = pending.at(-1);
+  const expected = selectionTarget(store, id);
   const title = store.titles.get(id);
   title?.holdSelection();
-  const prior = previous && (await Promise.allSettled([previous.ready]))[0];
-  const failed = prior?.status === 'rejected' && previous?.selection.visit === selection.visit;
+  const failed = previous && await priorFailure(previous, selection);
   try {
     if (selection.visit?.aborted) return 'unsent';
-    if (failed) throw prior.reason;
-    const revision = await saveSelection(store, id);
-    const loaded = store.conversations.has(id);
-    const changes = served?.();
-    const readback = await refresh(store, id);
-    store.signal.throwIfAborted();
-    const verified = readback === revision ? revision : undefined;
-    if (revision !== undefined && readback === null) throw Error('HUB_CHAT_UNAVAILABLE');
-    if (verified === undefined) title?.revoke();
-    if (selection.navigation?.aborted) return verified;
-    if (!store.current(id) || !store.conversations.has(id)) throw Error('HUB_CHAT_UNAVAILABLE');
-    if (!loaded) store.fresh.set(id, { changes });
-    store.view = { ...store.view, selectedId: id };
-    changed(store);
-    return verified;
+    if (failed) throw failed.reason;
+    const consent = previous ? await consentRevision(id, expected, pending, 'select') : expected;
+    if (selection.visit?.aborted) return 'unsent';
+    const revision = await saveSelection(store, id, consent);
+    return await revealSelection(store, selection, revision, served);
   } catch (error) {
     if (!failed) title?.revoke();
     throw error;
@@ -74,20 +74,40 @@ async function selectChat(store: HistoryStore, selection: Selection, served: Ser
   }
 }
 
+async function revealSelection(store: HistoryStore, selection: Selection, revision: number | undefined, served?: ServedChanges) {
+  const { id } = selection;
+  const loaded = store.conversations.has(id);
+  const changes = served?.();
+  const readback = await refresh(store, id);
+  store.signal.throwIfAborted();
+  const verified = readback === revision ? revision : undefined;
+  if (revision !== undefined && readback === null) throw Error('HUB_CHAT_UNAVAILABLE');
+  if (verified === undefined) store.titles.get(id)?.revoke();
+  if (selection.navigation?.aborted) return verified;
+  if (!store.current(id) || !store.conversations.has(id)) throw Error('HUB_CHAT_UNAVAILABLE');
+  if (!loaded) store.fresh.set(id, { changes });
+  store.view = { ...store.view, selectedId: id };
+  changed(store);
+  return verified;
+}
+
 function stale(): never {
   throw Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
 }
 
-async function editRevision(id: string, revision: number, pending: Pending[]) {
+async function consentRevision(id: string, revision: number | undefined, pending: Pending[], action: 'select' | 'edit') {
+  const unavailable = action === 'select' ? 'HUB_CHAT_UNAVAILABLE' : ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE;
+  if (revision === undefined) throw Error(unavailable);
   let expected = revision;
   for (const { selection, ready } of pending) {
-    if (selection.id !== id && selection.visit?.aborted) {
-      await Promise.allSettled([ready]);
+    const [outcome] = await Promise.allSettled([ready]);
+    if (outcome.status === 'rejected') {
+      if (action === 'edit' && (selection.id === id || !selection.visit?.aborted)) throw outcome.reason;
       continue;
     }
-    const result = await ready;
+    const result = outcome.value;
     if (selection.id !== id || result === 'unsent') continue;
-    if (result === undefined || result !== expected && result !== expected + 1) return stale();
+    if (result === undefined || result !== expected && result !== expected + 1) throw Error(unavailable);
     expected = result;
   }
   return expected;
@@ -96,8 +116,8 @@ async function editRevision(id: string, revision: number, pending: Pending[]) {
 function beginEdit(store: HistoryStore, { id, revision }: HubChat, pending: Pending[]) {
   return async () => {
     store.titles.get(id)?.revoke();
-    if (revision === undefined || !store.current(id)) return stale();
-    const expected = await editRevision(id, revision, pending);
+    if (!member(store, id)) return stale();
+    const expected = await consentRevision(id, revision, pending, 'edit');
     store.signal.throwIfAborted();
     if (store.current(id)?.revision !== expected || requireRevision(store, id) > expected) return stale();
     return expected;
@@ -115,7 +135,7 @@ function chatSelections(store: HistoryStore, served?: ServedChanges) {
         return;
       }
       const selection = { id, navigation, visit };
-      const ready = selectChat(store, selection, served, last);
+      const ready = selectChat(store, selection, served, [...pending]);
       pending.push({ selection, ready });
       try {
         await ready;

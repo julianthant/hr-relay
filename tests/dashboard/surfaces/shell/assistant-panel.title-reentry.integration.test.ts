@@ -21,7 +21,7 @@ Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 const world = createRunJourneyWorld();
 afterEach(world.cleanup, 60_000);
 
-it.each(['Select', 'Rename', 'Delete'])('requires fresh History consent for %s after a saved selection loses its list on reentry', async action => {
+async function reentryClient() {
   const relay = await world.open(), { client } = relay;
   await client.readProfileSession();
   const { assistantHistoryWrite: write, assistantHistory: list, assistantConversation: read } = client;
@@ -31,7 +31,7 @@ it.each(['Select', 'Rename', 'Delete'])('requires fresh History consent for %s a
     assert.deepEqual(await write({ operation: 'create', conversationId: id, title: id === peer ? 'Peer' : 'Original' }),
       { state: 'saved', conversationId: id, revision: 1 });
   }
-  const initial = await list();
+  const initial = await list(), original = await read(conversationId);
   const saved = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   const captured = Promise.withResolvers<void>(), observe = Promise.withResolvers<void>(), refreshed = Promise.withResolvers<void>();
   const attempts: AssistantHistoryOperation[] = [];
@@ -61,6 +61,7 @@ it.each(['Select', 'Rename', 'Delete'])('requires fresh History consent for %s a
       return rows;
     },
     async assistantConversation(id, signal) {
+      if (!failing && id === conversationId) return original;
       const chat = await read(id, signal);
       if (failing && id === conversationId) {
         captured.resolve();
@@ -69,13 +70,18 @@ it.each(['Select', 'Rename', 'Delete'])('requires fresh History consent for %s a
       return chat;
     },
   };
+  return { relay, conversationId, peer, queries, list, read, saved, release, observe, refreshed, attempts };
+}
+
+it.each(['Select', 'Rename', 'Delete'])('requires fresh History consent for %s after a saved selection loses its list on reentry', async action => {
+  const { relay, conversationId, peer, queries, list, read, saved, release, observe, refreshed, attempts } = await reentryClient();
   const connected = FIXTURE_CHATGPT_OCR_AVAILABLE.account;
   assert.ok(connected.state === 'connected');
   const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
   vi.stubGlobal('ResizeObserver', MeasurementFreeResizeObserver);
   const children = createElement(ChatGptAccountContext.Provider, { value: assistantAccountPort(connected) },
     createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(HubShell, { settingsOpen: false }))));
-  const history = () => relay.press(() => host.querySelector('.hub-slot-header') ?? host.querySelector('#hub-panel-assistant'), /^History$/u);
+  const history = () => relay.press(() => host.querySelector('#hub-shell-assistant .hub-slot-header') ?? host.querySelector('#hub-panel-assistant'), /^History$/u);
   const row = () => [...host.querySelectorAll('.hub-chat-row')].find(item => item.querySelector('strong')?.textContent === 'Original') ?? null;
   async function select() {
     const button = row()?.querySelector<HTMLButtonElement>('.hub-chat-open');
@@ -96,6 +102,7 @@ it.each(['Select', 'Rename', 'Delete'])('requires fresh History consent for %s a
     await history();
     await select();
     await saved.promise;
+    assert.ok(row()?.isConnected);
     await history();
     await history();
     await select();
@@ -187,7 +194,7 @@ it.each(['select', 'rename', 'clear', 'local', 'draft'])('keeps a delayed list b
     await poll;
     const [outcome] = await settled;
     assert.equal(outcome.status, kind === 'local' || kind === 'draft' ? 'fulfilled' : 'rejected');
-    assert.equal(history.chats.read()[0]?.revision, 1);
+    assert.equal(history.revision(conversationId), 1);
     assert.equal(writes.length, before + 1);
     const stored = server.repository.conversation(conversationId, server.now());
     assert.equal(stored?.revision, kind === 'clear' ? undefined : 2);
@@ -199,6 +206,7 @@ it.each(['select', 'rename', 'clear', 'local', 'draft'])('keeps a delayed list b
     await history.local(conversationId, 'Stale reply');
     history.draft(conversationId).retain('Stale draft');
     assert.equal(writes.length, before + 1);
+    assert.equal(history.chats.read()[0]?.revision, 1);
     fail = false;
     delayed = false;
     await history.poll();
@@ -212,6 +220,14 @@ it.each(['select', 'rename', 'clear', 'local', 'draft'])('keeps a delayed list b
     assert.deepEqual(writes.slice(before + 1), [{ operation: 'rename', conversationId, expectedRevision: 2, title: 'Fresh' }]);
     const fresh = await client.assistantConversation(conversationId);
     assert.deepEqual([fresh.title, fresh.revision], ['Fresh', 3]);
+    history.draft(conversationId).retain('Fresh draft');
+    await history.local(conversationId, 'Fresh reply');
+    const messages = await client.assistantConversation(conversationId);
+    assert.deepEqual([messages.revision, messages.composer], [4, 'Fresh draft']);
+    assert.deepEqual(writes.slice(before + 2), [
+      { operation: 'draft', conversationId, draft: 'Fresh draft', composer: 'Fresh draft' },
+      { operation: 'local', conversationId, expectedRevision: 3, messageId: messages.messages.at(-1)?.id, text: 'Fresh reply' },
+    ]);
   } finally {
     release.resolve();
     server.close();
