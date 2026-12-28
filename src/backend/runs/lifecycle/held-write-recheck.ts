@@ -52,13 +52,13 @@ function provedEnding(repositories: AuthorityRepositories, run: RunRecord) {
 
 export function queuedCheckControl(repositories: AuthorityRepositories, run: RunRecord, descriptor?: AnyWorkflowDescriptor): "ending" | "resume" | "held" {
   if (provedEnding(repositories, run)) return "ending";
-  return run.pause?.state === "paused" && heldRecheck(repositories, run, descriptor, true) !== undefined ? "resume" : "held";
+  return run.pause !== undefined && heldRecheck(repositories, run, descriptor, true) !== undefined ? "resume" : "held";
 }
 
 function restingQueued(run: RunRecord, paused: boolean): boolean {
   return run.lifecycle.state === "queued" && run.lifecycle.notBefore === undefined
     && (run.lifecycle.requeuedFrom === undefined || run.lifecycle.requeuedFrom === "recovery") && run.cancelRequested !== true && run.claimGeneration > 0
-    && (paused ? run.pause?.state === "paused" : run.pause === undefined);
+    && (run.pause !== undefined) === paused;
 }
 
 function requestedIntent(repositories: AuthorityRepositories, run: RunRecord): RequestedIntent | undefined {
@@ -116,29 +116,30 @@ function continuationQueuedRun(repositories: AuthorityRepositories, run: RunReco
     verify: history => authenticatedEdits(repositories, run, applied, { ...end, history, answer: { ...answer, proved: history.proved } }) === generation };
 }
 
-function matchesPause(run: CheckEnd, pause: ReturnType<typeof interruptEdit>) {
+function matchesPause(run: CheckEnd, { pause, outstanding }: Edits) {
   if (pause === undefined) return run.pause === undefined;
+  if (run.pause?.state === "requested" && pause !== outstanding) return false;
   return run.pause?.commandId === pause.request.commandId && run.pause.origin === (pause.request.origin ?? "operator");
 }
 
-type Edits = { pause: ReturnType<typeof interruptEdit>; continuation: Applied["continuation"]; count: number; generation?: number };
+type Edits = { pause: ReturnType<typeof interruptEdit>; outstanding: History["pause"]; continuation: Applied["continuation"]; count: number; generation?: number };
 
 function interruptRevision(repositories: AuthorityRepositories, run: RunRecord, version: number, edits: Edits) {
-  const { runId } = run.envelope;
-  const edit = interruptEdit(repositories, runId, version, edits.pause ? "resume" : "pause");
-  if (!edit) return false;
-  if (edits.pause) {
-    if (!provedResume(repositories, run, edits.pause, edit)) return false;
-    const generation = repositories.lifecycleJournal.claimVersions(runId).filter(claim => claim < version).length;
-    const before = { ...run, version: edit.request.expectedVersion, envelope: { ...run.envelope, continuation: edits.continuation } };
-    if (!sameContinuation(edit.applied.continuation, continuationSnapshot(repositories, before, generation))) return false;
-    edits.continuation = edit.applied.continuation;
-    edits.pause = undefined;
-  } else {
-    if (!sameContinuation(edit.applied.continuation, edits.continuation)) return false;
-    if (!authenticatedPause(repositories, run, undefined, edit)) return false;
+  const { runId } = run.envelope, { pause, outstanding, continuation } = edits;
+  if (!pause) {
+    const edit = interruptEdit(repositories, runId, version, "pause");
+    if (!edit || !sameContinuation(edit.applied.continuation, continuation) || !authenticatedPause(repositories, run, undefined, edit)) return false;
     edits.pause = edit;
+    return true;
   }
+  const resumed = interruptEdit(repositories, runId, version, "resume");
+  const edit = resumed ?? (pause === outstanding ? interruptEdit(repositories, runId, version, "pause") : undefined);
+  if (!edit || !provedResume(repositories, run, pause, edit)) return false;
+  const generation = repositories.lifecycleJournal.claimVersions(runId).filter(claim => claim < version).length;
+  const before = { ...run, version: edit.request.expectedVersion, envelope: { ...run.envelope, continuation } };
+  if (!sameContinuation(edit.applied.continuation, resumed ? continuationSnapshot(repositories, before, generation) : continuation)) return false;
+  edits.continuation = edit.applied.continuation;
+  edits.pause = undefined;
   return true;
 }
 
@@ -146,13 +147,13 @@ function originalGeneration(end: CheckEnd, edits: Edits) {
   const original = end.generation - edits.count;
   if (original < 1 || edits.generation !== undefined && edits.generation !== original + 1) return undefined;
   if (end.recovery !== undefined && end.recovery !== (edits.count > 0)) return undefined;
-  return sameContinuation(edits.continuation, end.continuation) && (end.parked !== undefined || matchesPause(end, edits.pause)) ? original : undefined;
+  return sameContinuation(edits.continuation, end.continuation) && (end.parked !== undefined || matchesPause(end, edits)) ? original : undefined;
 }
 
 function authenticatedEdits(repositories: AuthorityRepositories, run: RunRecord, queued: Applied,
   end: CheckEnd & { answer: CheckAnswer; history: History }): number | undefined {
   const { runId } = run.envelope;
-  const edits: Edits = { continuation: queued.continuation, count: 0, pause: end.history.pause };
+  const edits: Edits = { continuation: queued.continuation, count: 0, pause: end.history.pause, outstanding: end.history.pause };
   let parked = false;
   for (let version: number = queued.appliedVersion + 1; version <= end.version; version++) {
     const owner = repositories.lifecycleJournal.findRunRevision(runId, version, edits.pause !== undefined);
