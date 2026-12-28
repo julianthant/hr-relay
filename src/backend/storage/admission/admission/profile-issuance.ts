@@ -7,6 +7,7 @@ import { ensureChildDirectory, noSymlinkAncestry, outermostOperationProof, readP
 import { assertMaintenanceCustodyAvailable } from "../../maintenance/custody-availability.js";
 import { readLiveAuthorityMeta, readSeededAuthorityMeta } from "../../sqlite/live-authority-read.js";
 import { assertCanonicalProfileBinding, assertLiveProfileDatabaseBinding, assertProfileRestoreDatabaseBinding, readProfileDatabaseBinding } from "../../sqlite/profile-local-databases.js";
+import { AuthoritySourceChangedError } from "../../sqlite/readonly-authority-snapshot.js";
 import type { RuntimeAdmission } from "../admission.js";
 import { assertInstallationLease, PROFILE_CUSTODY_PROOF, type InstallationLease, type ProfilePublicationRead } from "../installation.js";
 import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../lifetime-lock.js";
@@ -99,7 +100,9 @@ function verifyStoppedClaim(machine: RuntimeAdmission, claim: ProfileAccess, sto
   if (row?.lifecycle !== "ready" || row.credentialState !== "saved" || (row.registration.onboardingCompletion === undefined && !row.registration.workspace)) throw new Error("profile-settings-upgrade-registration-changed");
 }
 
-type ProfileDatabaseProof = Readonly<{ repairSchema?: OpenableAuthoritySchemaVersion; assertSeedCurrent?: () => void }>;
+type SeedImage = ReturnType<typeof readSeededAuthorityMeta>;
+const seededImages = new WeakMap<RuntimeAdmission, SeedImage>();
+type ProfileDatabaseProof = Readonly<{ repairSchema?: OpenableAuthoritySchemaVersion; seed?: SeedImage }>;
 
 function verifyProfileDatabase(machine: RuntimeAdmission, root: string, claim: ProfileAccess, options: ProfileIssueOptions): ProfileDatabaseProof {
   const { maintenance, publication, stoppedPurpose } = options;
@@ -107,14 +110,13 @@ function verifyProfileDatabase(machine: RuntimeAdmission, root: string, claim: P
   const binding = (): ProfileDatabaseBinding => ({ installationId: machine.locator.installationId, profileId: claim.profileId });
   if (options.seeded) {
     if (claim.phase !== "runtime") throw new Error("seeded-profile-not-ready");
-    let assertSeedCurrent: (() => void) | undefined;
+    let seed: SeedImage | undefined;
     requireStoreWitness(storeOwner(machine, claim.profileId), path, source => {
-      const image = readSeededAuthorityMeta(source, binding());
-      assertSeedCurrent = image.assertCurrent;
-      return image.meta;
+      seed = readSeededAuthorityMeta(source, binding());
+      return seed.meta;
     });
-    if (!assertSeedCurrent) throw new Error("seeded-authority-copy-required");
-    return { assertSeedCurrent };
+    if (!seed) throw new Error("seeded-authority-copy-required");
+    return { seed };
   } else if (claim.phase === "setup" && !publication) {
     const base = recordOf(machine).stateRoot;
     ensureChildDirectory(base, join(base, "profiles"), "profiles", { creationMode: 0o700, requiredMode: 0o700 });
@@ -169,7 +171,7 @@ function profileAuthority(machine: RuntimeAdmission, root: string, claim: Profil
       if (custody.pending !== undefined || custody.settled) throw new Error("profile-restore-runtime-refused");
       if (stoppedPurpose === "settings" || stoppedPurpose === "repair") verifyStoppedClaim(machine, claim, stoppedPurpose);
       else claim.verify(stoppedPurpose === undefined ? "runtime" : "issue", publication);
-      options.assertSeedCurrent?.();
+      options.seed?.assertCurrent();
     },
     observeDashboardReadCustody: path => {
       const unchanged = lease.observeDashboardReadCustody(path);
@@ -211,6 +213,7 @@ function admitProfile(machine: RuntimeAdmission, issue: IssueAdmission, claim: P
     mode: r.mode, locator: r.locator, binding: { installationId: machine.locator.installationId, profileId: claim.profileId }, profileParent: machine,
   });
   const admittedRecord = recordOf(admitted);
+  if (proof.seed) seededImages.set(admitted, proof.seed);
   admittedRecord.repairSchemaVersion = proof.repairSchema;
   if (stoppedPurpose === "settings") admittedRecord.protectedSettingsUpgrade = { kind: "inspection" };
   return admitted;
@@ -223,6 +226,13 @@ export function createProfiles(self: RuntimeAdmission, issue: IssueAdmission) {
     admitProfile: (profileId: string) => {
       assertMachineRuntime(self);
       return admitProfile(self, issue, captureProfileAccess(self, profileId));
+    },
+    assertSeededPreview(files: SeedImage["files"]) {
+      self.assertProfileRuntime();
+      const seed = seededImages.get(self);
+      if (!seed) throw new Error("seeded-authority-copy-required");
+      if (files.main !== seed.files.main || files.wal !== seed.files.wal) throw new AuthoritySourceChangedError();
+      return seed.meta.authority_generation;
     },
     admitSeededProfile: (profileId: string) => {
       assertMachineRuntime(self);
