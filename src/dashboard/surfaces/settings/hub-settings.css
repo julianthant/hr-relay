@@ -8,7 +8,7 @@
 .settings-nav-group a svg { width:14px;height:14px; }
 .settings-nav-group a:hover { background:var(--ds-surface-3); }
 .settings-nav-group a[aria-current="page"] { background:var(--ds-surface-selected); }
-.dashboard-shell .settings-content { padding:32px 28px 72px; }
+.dashboard-shell .settings-content { --settings-scroll-inset:32px;padding:32px 28px 72px; }
 .settings-content > .settings-tab-body { width:min(828px,100%);margin:0 auto; }
 .settings-takeover .settings-compact-page { gap:0;font-size:13px;line-height:1.5; }
 .settings-takeover .settings-compact-form { gap:0; }
