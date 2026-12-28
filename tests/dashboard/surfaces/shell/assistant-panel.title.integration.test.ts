@@ -275,6 +275,23 @@ it.each(['rename', 'delete', 'read failure', 'concurrent rename'])('waits for th
       await relay.press(() => document, /^Save$/u);
     }
     assert.deepEqual([renames, clears], [[], []]);
+    const dialog = document.querySelector('[role="dialog"]');
+    assert.ok(dialog);
+    const cancel = [...dialog.querySelectorAll('button')].find(button => button.textContent === 'Cancel');
+    const close = dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]');
+    assert.ok(cancel && close);
+    assert.ok(cancel.disabled && dialog.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled);
+    await act(async () => cancel.click());
+    await act(async () => close.click());
+    assert.ok(dialog.isConnected);
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    assert.ok(dialog.isConnected);
+    await act(async () => {
+      document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
+    });
+    assert.ok(dialog.isConnected);
     if (mode === 'concurrent rename') {
       const result = await screen.write({ operation: 'rename', conversationId, expectedRevision: 4, title: 'Other window' });
       assert.deepEqual(result, { state: 'saved', conversationId, revision: 5 });
@@ -298,14 +315,15 @@ it.each(['rename', 'delete', 'read failure', 'concurrent rename'])('waits for th
         assert.deepEqual([stored.title, stored.revision], ['My title', 5]);
       }
     }
+    assert.ok(!dialog.isConnected);
     assert.ok(history());
     assert.deepEqual(selections, [{ operation: 'select', conversationId, expectedRevision: 3 }]);
     assert.deepEqual(clears, mode === 'delete' ? [{ operation: 'clear', conversationId, expectedRevision: 4 }] : []);
     assert.deepEqual(renames, mode === 'rename' ? [{ operation: 'rename', conversationId, expectedRevision: 4, title: 'My title' }] : []);
   } finally { await screen.close(); }
 });
-it('keeps a delayed answer with its original chat through a switch and reselect', async () => {
-  const screen = await openShell('switch');
+it.each(['double click', 'A to B to A'])('keeps a delayed answer with its original chat through a switch and reselect with %s', async mode => {
+  const screen = await openShell('switch', true);
   const { relay, requests, renames } = screen;
   try {
     await screen.startPrompt();
@@ -318,13 +336,32 @@ it('keeps a delayed answer with its original chat through a switch and reselect'
     assert.deepEqual(renames, []);
     await screen.press(/^History$/u);
     const previous = screen.host.querySelector<HTMLButtonElement>('.hub-chat-row[data-current="false"] .hub-chat-open');
-    assert.ok(previous);
-    await act(async () => previous.click());
-    await screen.waitTitle(title);
-    assert.deepEqual(renames, [{ operation: 'rename', conversationId, expectedRevision: 4, title }]);
+    const current = screen.host.querySelector<HTMLButtonElement>('.hub-chat-open[aria-current="true"]');
     const other = (await screen.list()).chats.find(row => row.id !== conversationId);
-    assert.ok(other);
-    assert.equal((await screen.read(other.id)).composer, 'Another draft');
+    assert.ok(previous && current && other);
+    await act(async () => previous.click());
+    await screen.saved.promise;
+    const first = { operation: 'select', conversationId, expectedRevision: 3 };
+    const distinct = mode === 'A to B to A';
+    if (distinct) await act(async () => current.click());
+    await act(async () => previous.click());
+    assert.deepEqual(screen.selections, [first]);
+    screen.response.resolve();
+    await screen.reading.promise;
+    assert.deepEqual(screen.selections, [first]);
+    assert.deepEqual(renames, []);
+    screen.readback.resolve();
+    await screen.waitTitle(title);
+    const revision = distinct ? 5 : 4;
+    assert.deepEqual(screen.selections, distinct ? [first, { operation: 'select', conversationId: other.id, expectedRevision: 1 },
+      { ...first, expectedRevision: 4 }] : [first]);
+    assert.deepEqual(renames, [{ operation: 'rename', conversationId, expectedRevision: revision, title }]);
+    assert.equal((await screen.list()).selectedId, conversationId);
+    assert.equal((await screen.read(conversationId)).revision, revision + 1);
+    const retained = await screen.read(other.id);
+    assert.deepEqual([retained.composer, retained.revision], ['Another draft', distinct ? 2 : 1]);
+    await screen.press(/^History$/u);
+    assert.equal(screen.host.querySelector('.hub-chat-open[aria-current="true"] strong')?.textContent, title);
     assert.equal(requests.length, 1);
   } finally { await screen.close(); }
 });
