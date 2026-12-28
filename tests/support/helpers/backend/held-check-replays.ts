@@ -1,3 +1,4 @@
+import { WRITE_FIXTURE_RUN_ID } from "../../fixtures/write-sequencer-contracts.js";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import type { RunCheckpointRecord } from "../../../../src/models/workflow/checkpoint.js";
 import * as launch from "../../../../src/backend/runs/start/launch-modes.js";
@@ -172,7 +173,7 @@ export function refuseDamagedHistory(input: { database: AuthorityDatabase; clock
     const before = attempts();
     const service = testRunService(database, input.clock, descriptor);
     const { workerId } = testWorkerLifetime(database, descriptor.id, 1);
-    const request = { commandId: randomUUID(), workflow: descriptor.id, workerId, runtimeConfig: selectRunRuntime(database.authority) };
+    const request = { workflow: descriptor.id, workerId, runtimeConfig: selectRunRuntime(database.authority) };
     const transact = database.withAuthorityTransaction.bind(database);
     const hold = vi.spyOn(launch, "launchRefusal").mockReturnValue("Synthetic launch hold");
     try {
@@ -204,15 +205,17 @@ export function earlierAnswerDamage(commandId: string, generation: number): Dama
   ];
 }
 
-export function substituteCheckpoint(database: AuthorityDatabase, runId: string, eid: string) {
+export const OTHER_EID = "10000002";
+
+export function substituteCheckpoint(database: AuthorityDatabase) {
   const { runCheckpoints, runs } = database.authority;
-  const run = runs.get(runId);
+  const run = runs.get(WRITE_FIXTURE_RUN_ID);
   assert.ok(run);
   const { workflow, itemId, attempt } = run.envelope;
   const original = runCheckpoints.listByAttempt(workflow, itemId, "eligible", attempt).at(-1);
   assert.ok(original);
   assert.equal(runCheckpoints.insert({ ...original, claimGeneration: Number(original.claimGeneration) + 1,
-    output: { ...original.output, value: { eid } } }).state, "inserted");
+    output: { ...original.output, value: { eid: OTHER_EID } } }).state, "inserted");
 }
 
 export function contradictoryRead(runId: string): DamageCase {

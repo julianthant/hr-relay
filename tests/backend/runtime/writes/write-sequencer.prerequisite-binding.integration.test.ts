@@ -1,7 +1,8 @@
 import * as installed from "../../../../src/backend/runs/lifecycle/held-check-retry.js";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
-import { contradictoryRead, changedRead, substituteCheckpoint, earlierAnswerDamage, refuseDamagedHistory, interruptedBinding, rejectChangedRead, rejectCheckDamage, requireReplayProof } from "../../../support/helpers/backend/held-check-replays.js";
+import { contradictoryRead, changedRead, substituteCheckpoint, earlierAnswerDamage, refuseDamagedHistory,
+  interruptedBinding, rejectChangedRead, rejectCheckDamage, requireReplayProof, OTHER_EID } from "../../../support/helpers/backend/held-check-replays.js";
 import { timelineCheckpointReference } from "../../../../src/models/events/timeline.js";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { WORK_CONTROL_POLL_MS } from "../../../../src/backend/runtime/workers/worker-loop.js";
@@ -17,16 +18,13 @@ import { rebuildCommitInput } from "../../../../src/backend/runtime/writes/write
 import type { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
 import { aliasReadWriteFixture, conditionalReadFixture, prerequisiteWriteFixture, singleReadWriteFixture } from "../../../support/fixtures/write-prerequisite-fixtures.js";
-import {
-  absentProbeEvidence, unknownProbeVerdict, WRITE_FIXTURE_EID, WRITE_FIXTURE_RUN_ID,
-} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { absentProbeEvidence, unknownProbeVerdict, WRITE_FIXTURE_EID, WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { writeFixtureTransactionNode } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { reachedHooks } from "../../../support/helpers/backend/reached-hooks.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { attemptingIntentFixture } from "../../../support/helpers/backend/write-sequencer-intent.js";
 
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
-const OTHER_EID = "10000002";
 const receipt = { transactionId: "T123456", documentNumber: WRITE_FIXTURE_EID };
 const { hook, assertReached } = reachedHooks();
 afterEach(async () => {
@@ -103,6 +101,7 @@ describe("a write keeps the prerequisites of its original attempt", () => {
     assert.equal(intent.generation, 1);
     assert.deepEqual(h.world.events, ["probe"]);
   });
+
   it("permits Not saved after a retry records the prerequisite marked done by hand in an earlier run", async () => {
     const { h, request, runId } = await parkedRetry(true);
     request("resolve-write-absent", runId);
@@ -115,12 +114,13 @@ describe("a write keeps the prerequisites of its original attempt", () => {
     assert.equal(intent.generation, 2);
     assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
   });
+
   it.each(["checkpoint", "always-rerun"] as const)("parks Not saved without a read when a %s prerequisite was substituted", async replay => {
     const { h, source, request } = await prerequisiteWorld(replay);
     assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
     const intent = parkedIntent(h.database);
     const attempts = h.database.authority.writeAttempts.listByIntent(intent.writeIntentId);
-    if (replay === "checkpoint") substituteCheckpoint(h.database, WRITE_FIXTURE_RUN_ID, OTHER_EID);
+    if (replay === "checkpoint") substituteCheckpoint(h.database);
     else source.eid = OTHER_EID;
     request("resolve-write-absent");
     h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
@@ -136,6 +136,7 @@ describe("a write keeps the prerequisites of its original attempt", () => {
     assert.equal(after.generation, intent.generation);
     assert.deepEqual(h.database.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
   });
+
   it.each(["checkpoint", "always-rerun"] as const)("permits the Not saved retry when a %s prerequisite is unchanged", async replay => {
     const { h, request } = await prerequisiteWorld(replay);
     assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
@@ -153,11 +154,12 @@ describe("a write keeps the prerequisites of its original attempt", () => {
     assert.equal(h.database.authority.writeAttempts.listByIntent(writeIntentId).length, 2);
     assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
   });
+
   it("rechecks with the original prerequisite when a backdated one was recorded between the fence and the park", async () => {
     const { h, request } = await prerequisiteWorld("checkpoint");
     const lose = hook("the backdated earlier result", () => {
       h.clock.advanceWall(1);
-      substituteCheckpoint(h.database, WRITE_FIXTURE_RUN_ID, OTHER_EID);
+      substituteCheckpoint(h.database);
     }, "Save response lost");
     h.world.afterCommitClickBeforeTaskSettlement = async () => { lose(); };
     assert.equal((await h.park(false)).outcomes[0]?.state, "parked-write");
@@ -174,6 +176,7 @@ describe("a write keeps the prerequisites of its original attempt", () => {
     assert.deepEqual(h.world.events, ["probe"]);
     assert.equal(settled.status, "committed");
   });
+
   it.each(["attempting", "parked"] as const)("reads the recorded history once for every prerequisite of an %s write", async status => {
     const { h, descriptor } = await prerequisiteWorld("checkpoint");
     await h.park();
