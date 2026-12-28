@@ -209,6 +209,20 @@ it('reports every seeded store difference by change and category without reveali
 it('keeps journey and cleanup failures in order without exposing their output', async () => {
   const fail = () => { throw new Error('synthetic private output'); };
   await assert.rejects(checkpoint('picker startup', fail), { message: 'picker startup failed' });
+  await assert.rejects(checkpoint('picker startup', async () => {
+    throw new Error('the dashboard did not start\nsynthetic private output', {
+      cause: new AggregateError([
+        Object.assign(new Error('synthetic private readiness'), { name: 'ChildReadinessTimeoutError' }),
+        Object.assign(new Error('synthetic private close'), { name: 'ChildCloseTimeoutError' }),
+      ], 'synthetic private aggregate'),
+    });
+  }), (error: unknown) => {
+    assert.ok(error instanceof SheetsFailure);
+    assert.equal(error.message, 'picker startup failed (ChildReadinessTimeoutError), picker startup failed (ChildCloseTimeoutError)');
+    assert.doesNotMatch(error.stack ?? '', /synthetic private|the dashboard did not start/u);
+    assert.equal(error.cause, undefined);
+    return true;
+  });
   await assert.rejects(checkpoint('signed-out Assistant', fail), { message: 'signed-out Assistant failed' });
   await assert.rejects(steps([
     ['journey', () => Promise.reject(new Error('synthetic private response'))],
