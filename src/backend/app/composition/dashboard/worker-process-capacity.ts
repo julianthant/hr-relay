@@ -162,12 +162,13 @@ function hasQueuedCheck(input: DemandInput, runs: readonly RunRecord[]): boolean
 
 async function startMembers(input: DemandInput, workflowId: string, capacity: ReturnType<typeof available>, members: ReturnType<typeof available>["stopped"]) {
   const existing = input.pool.startsFor(workflowId);
-  const launches = members.map(slot => input.ensure(workerPoolMember(slot)));
   const observed = existing.length > 0 && hasQueuedCheck(input, capacity.runnable) ? existing : [];
+  const launches = members.map(slot => input.ensure(workerPoolMember(slot)));
   const outcomes = await Promise.allSettled([...launches, ...observed]);
   const failed = outcomes.find(result => result.status === "rejected");
-  if (failed === undefined || input.signal.aborted || !hasQueuedCheck(input, capacity.runnable)) return failed;
-  await Promise.allSettled(input.pool.startsFor(workflowId));
+  if (failed === undefined || input.signal.aborted) return failed;
+  const replacements = input.pool.startsFor(workflowId);
+  if (replacements.length > 0 && hasQueuedCheck(input, capacity.runnable)) await Promise.allSettled(replacements);
   return failed;
 }
 

@@ -95,7 +95,7 @@ function openPool(input: WorkerPoolCompositionInput, state: PoolState, work: {
     if (reason === "crashed") try { work.demand().settleCrash(view, respawn); } catch (error) { input.onFault(workerFault(error), { workerId: view.member.workerId }); }
     if (reason !== "reset") serviceWaiting();
   };
-  const pool = trackWorkerStarts(createWorkerPool({
+  const pool: ReturnType<typeof trackWorkerStarts> = trackWorkerStarts(createWorkerPool({
     profileId, sessionGeneration: input.sessionGeneration, clock: input.clock, scheduler: input.scheduler, ids: input.ids,
     platform: input.platform ?? process.platform,
     hasQueuedWork: queuedWork,
