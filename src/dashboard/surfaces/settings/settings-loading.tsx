@@ -1,6 +1,7 @@
 import "./settings-data.css";
 import "./hub-settings.css";
 import { createContext, useContext, type ReactNode } from "react";
+import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { SkeletonWaitContext, useSkeletonWait } from "../../ds/primitives/skeleton-wait-model.js";
 import { BodySection, DsBodyScope, FormGroup, PageHeading, ResultRow } from "../../ds/ui.js";
 import { DashboardAccessContext } from "../../state/client-context-model.js";
@@ -18,10 +19,15 @@ export function GeneralOpening({ active, children }: { active: boolean; children
 function AssistantLoading() {
   const port = useContext(ChatGptAccountContext);
   const access = useAssistantAccess(port, useContext(DashboardAccessContext) === "installed");
+  const usesKey = access?.mode === "api-key";
+  const warning = access?.apiKeyProblem && <span className="flex items-start gap-1.5">
+    <span className="mt-0.5 size-3.5 shrink-0" />
+    <span className="min-w-0 [overflow-wrap:anywhere]">{usesKey ? ERROR_CATALOG[access.apiKeyProblem].text : "Relay cannot use the API key file or its folder"}</span>
+  </span>;
   return <BodySection title="Assistant" className="invisible">
     <FormGroup label="Assistant">
-      {access !== undefined && <div className="settings-compact-row"><ResultRow label="Connection" value={null} /></div>}
-      <div className="settings-compact-row"><ResultRow label="ChatGPT" value={null} /></div>
+      {access !== undefined && <div className="settings-compact-row"><ResultRow label="Connection" description={!usesKey && warning} value={null} /></div>}
+      <div className="settings-compact-row"><ResultRow label={usesKey ? "API key" : "ChatGPT"} description={usesKey && warning} value={null} /></div>
       <div className="settings-compact-row"><ResultRow label="Full access" value={null} /></div>
     </FormGroup>
   </BodySection>;
