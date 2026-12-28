@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { join, relative } from "node:path";
+import { lstatSync } from "node:fs";
+import { dirname, join, relative, resolve as resolvePath } from "node:path";
 import { resolveConfigWithProvenance } from "../../src/backend/app/config/resolve.js";
 import { within } from "../../src/backend/app/config/launch-workspace.js";
 import { executeSettingsCommand } from "../../src/backend/runs/commands/settings-command.js";
 import { createSettingsApplicationExecutor } from "../../src/backend/runs/commands/settings-service.js";
 import { activeSettingsConfig, readBootSettings } from "../../src/backend/runtime/settings/settings-runtime.js";
 import type { RuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
+import { noSymlinkAncestry } from "../../src/backend/storage/configuration/credential-safe-file.js";
 import { createCredentialStore } from "../../src/backend/storage/configuration/credential-store.js";
 import { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../src/backend/storage/sqlite/authority-repositories.js";
@@ -90,12 +92,32 @@ export function rebaseCloneSettings(target: CloneTarget): readonly string[] {
   });
 }
 
+function checkCopyPaths(resolved: ReturnType<typeof admitCloneSettings>, owner: string): void {
+  try {
+    for (const key of SAVED_PATHS) {
+      if (key === "duoExtensionDir" && resolved.provenance["paths.duoExtensionDir"] === "default") continue;
+      const path = resolved.config.paths[key];
+      if (resolvePath(path) !== path || (process.platform !== "win32" && path.includes("\\"))) throw new Error("noncanonical-copy-path");
+      if (key !== "i9CheckTrackerPath") {
+        noSymlinkAncestry(path, new Map());
+        continue;
+      }
+      if (!noSymlinkAncestry(dirname(path), new Map())) continue;
+      const file = lstatSync(path, { throwIfNoEntry: false });
+      if (file && (!file.isFile() || file.nlink !== 1)) throw new Error("invalid-copy-tracker");
+    }
+  } catch (cause) {
+    throw new Error(`${owner}-external-settings-path-refused`, { cause });
+  }
+}
+
 export function adoptCopiedBrowserRoot({ sourceWorkspace, ...target }: CloneTarget & Readonly<{ sourceWorkspace: string }>): boolean {
   const copied = join(sourceWorkspace, relative(target.workspace, target.person.stateRoot), "browsers");
   return withCloneAuthority(target, opened => opened.authority.withAuthorityTransaction(repositories => {
-    if (repositories.runtimeConfig.get() === undefined) return false;
     const clone = { ...opened, saved: readBootSettings(repositories), patch: undefined };
     const resolved = admitCloneSettings(clone, repositories);
+    checkCopyPaths(resolved, target.owner);
+    if (repositories.runtimeConfig.get() === undefined) return false;
     if (activeSettingsConfig(repositories).paths.browserProfileRoot !== copied) return false;
     activateCloneSnapshot(clone, repositories, resolved);
     return true;
