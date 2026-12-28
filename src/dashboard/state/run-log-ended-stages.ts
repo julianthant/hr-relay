@@ -6,22 +6,24 @@ import type { NotePage } from "../surfaces/run-detail/logs-model.js";
 type EndedRun = Readonly<{
   detail: Pick<RunDetailWire, "header" | "outcome">;
   preview: NotePage["dryRunPreview"];
-  loggedNodes: ReadonlySet<string | undefined>;
 }>;
 type MemberLabel = (step: LogTimelineSubstep) => string;
 
 const PREVIEW_LABEL = { previewed: "Previewed", "not-run": "Not run", unrecorded: "Not recorded" } as const;
 
-function memberLabels({ detail, preview, loggedNodes }: EndedRun): MemberLabel {
+function recordLabel(step: LogTimelineSubstep): string {
+  return step.durationLabel === undefined ? "Not recorded" : "Partly recorded";
+}
+
+function memberLabels({ detail, preview }: EndedRun): MemberLabel {
   if (detail.outcome.state !== "terminal" || detail.outcome.rehearsal !== true) {
-    return step => step.durationLabel === undefined ? "Not recorded" : "Partly recorded";
+    return recordLabel;
   }
   const previews = new Map<string, ServedPreviewStage>(preview?.state === "available" ? preview.stages.map(stage => [stage.id, stage]) : []);
   return step => {
-    if (step.durationLabel !== undefined) return "Partly run";
     const served = previews.get(step.id);
-    if (served !== undefined) return PREVIEW_LABEL[previewCoverage(served)];
-    return loggedNodes.has(step.id) ? "Not recorded" : "Not run";
+    if (served === undefined) return recordLabel(step);
+    return step.durationLabel === undefined ? PREVIEW_LABEL[previewCoverage(served)] : "Partly run";
   };
 }
 

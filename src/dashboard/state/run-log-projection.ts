@@ -178,10 +178,9 @@ export type RunLogProjection = Readonly<{ steps: readonly LogStep[]; timeline: r
 export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardClient, "artifactUrl">): RunLogProjection {
   const { categories, categoryOf } = validateRunLogSnapshot(snapshot);
   const { detail, sections } = snapshot;
-  const rows = rowSteps(snapshot, client);
-  const grouped = groupSteps([...rows, ...decisionSteps(detail, sections), ...eventSteps(snapshot)], categoryOf);
+  const grouped = groupSteps([...rowSteps(snapshot, client), ...decisionSteps(detail, sections), ...eventSteps(snapshot)], categoryOf);
   const stages = categories.map(category => timelineStage(category, grouped.find(({ nodeId }) => categoryOf(nodeId) === category)?.step));
-  const timeline = endedTimeline(stages, { detail, preview: snapshot.logs.dryRunPreview, loggedNodes: new Set(rows.map(row => row.nodeId)) });
+  const timeline = endedTimeline(stages, { detail, preview: snapshot.logs.dryRunPreview });
   const recorded = grouped.length > 0 ? grouped.map(placed => namedStep(placed, categoryOf)) : heldSteps(detail.heldBeforeStart);
   const ucpathFindings = ucpathFindingsOf(snapshot);
   return { steps: [...recorded, ...closingSteps(detail, recorded)], timeline, ...(ucpathFindings === undefined ? {} : { ucpathFindings }) };
