@@ -943,7 +943,8 @@ A worker needs an active, unpaused slot and a Run directive. Relay checks again 
 Preflight and when a worker finishes stopping. Shutdown retains custody of paused work.
 The lifecycle service checks the queued version, workflow, dependencies, command audit and
 original park again in one transaction. A changed or claimed run stays with its current owner.
-A failed start with no poller still reports the startup failure when another slot must wait.
+When Preflight refuses a start before launch, the supervisor reports the confirmed park
+and retains the original refusal as its cause. A failed start with no poller still reports the startup failure when another slot must wait.
 For a queued Check, startup waits for the automatic replacement to report ready or finish
 exiting. If both launches fail, Relay retains the first error and reports whether the save
 returned to its park. Readiness can precede the first poll. Relay retains the queued
@@ -958,7 +959,11 @@ and verifies each earlier restoration against its own Check request, attempt and
 including every intervening Pause, Resume, Rename or Run next. Relay matches the worker
 that parked the save to its claim generation. Each generation needs one audited claim
 and a matching worker, attempt and time in the stored claim facts.
-A claimed Check can enter validation, start running and enter its transaction node.
+A claimed Check can enter validation, start running and pause between retained prerequisites
+or at its transaction. Queue and recovery match the steps in execution order against the
+run’s workflow version and contract. The signer route needs the claim’s replayed checkpoint
+and completed branch. A retained child needs the parent’s authenticated join and result.
+A missing prerequisite, a repeated transition or an unrelated step leaves the Check held.
 A heartbeat or pending Pause can overlap these steps. The executor reads the run version
 and applies each step in one authority transaction. An earlier version in a recorded step ID
 is valid only across proved Pause edits since the last claim, heartbeat or step.
@@ -966,7 +971,11 @@ is valid only across proved Pause edits since the last claim, heartbeat or step.
 An operator Pause needs the matching run, worker or application command and audit.
 Shutdown and sign-out record their origin in the lifecycle request. Resume before the worker
 stops withdraws the request. The journal records this as another advancing Pause with the
-same continuation and the operator Resume ID. A later Pause starts a new request.
+same continuation and the Resume command ID. A later Pause starts a new request.
+A settled Resume captures the paused version, checkpoints and gates. Both forms need the
+applied command audit and the exact run version change. Worker Resume releases only that
+worker’s pauses. A root Resume must match its pause, the descendant’s pause and the
+delegation path, with both version changes in the root audit.
 The executor releases the claim against the request still pending at settlement. After
 withdrawal it can release without a Pause ID. Startup leaves a settled Pause for manual
 Resume in Queue. Each released claim accounts for one generation since the original park.

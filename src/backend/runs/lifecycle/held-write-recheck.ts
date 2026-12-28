@@ -1,3 +1,4 @@
+import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { continuationSnapshot } from "../../storage/sqlite/run-continuation.js";
 import { appliedLifecycleCommand, claimedPause, interruptEdit, provedResume, parkClaimWorker, sameContinuation, type Applied, type ParkCommand } from "./held-check-claim.js";
 import type { RunRecord } from "../../../models/run/record.js";
@@ -14,19 +15,16 @@ import { authenticatedRunEdit, parkedCheckSnapshot } from "../commands/command-r
 import { launchRefusal } from "../start/launch-modes.js";
 import { journalRun } from "./run-lifecycle-outcome.js";
 import type { RunRecordOperationPort, RunRecordServiceDependencies } from "./run-record-service.js";
-
 type ParkedIntent = Extract<WriteIntentRecord, { status: "parked" }>;
 type RequestedIntent = ParkedIntent & Readonly<{ recheck: NonNullable<ParkedIntent["recheck"]> }>;
 type ParkedLifecycle = Extract<RunRecord["lifecycle"], { state: "parked-write" }>;
 type LaunchDependencies = Pick<RunRecordServiceDependencies, "resolveDescriptor" | "inquiryReceipt">;
 type JournalRecord = RunRecordOperationPort["recordJournal"];
 type TimelineEvent = ReturnType<AuthorityRepositories["timelineEvents"]["page"]>[number];
-
 type HeldRecheckJournal = Pick<RunRecordOperationPort, "inspectJournal" | "transitionRun"> & Readonly<{
   recordJournal(repositories: Parameters<JournalRecord>[0], command: Parameters<JournalRecord>[1],
     result: Parameters<JournalRecord>[2], previousLifecycle: RunRecord["lifecycle"]): void;
 }>;
-
 type HeldRecheckRestore = Readonly<{
   journal: HeldRecheckJournal; repositories: AuthorityRepositories; dependencies: LaunchDependencies; now: string;
 }>;
@@ -51,9 +49,9 @@ function provedEnding(repositories: AuthorityRepositories, run: RunRecord) {
   return proof.state === "read" && proof.value !== undefined;
 }
 
-export function queuedCheckControl(repositories: AuthorityRepositories, run: RunRecord): "ending" | "resume" | "held" {
+export function queuedCheckControl(repositories: AuthorityRepositories, run: RunRecord, descriptor?: AnyWorkflowDescriptor): "ending" | "resume" | "held" {
   if (provedEnding(repositories, run)) return "ending";
-  return run.pause?.state === "paused" && heldRecheck(repositories, run, true) !== undefined ? "resume" : "held";
+  return run.pause?.state === "paused" && heldRecheck(repositories, run, descriptor, true) !== undefined ? "resume" : "held";
 }
 
 function restingQueued(run: RunRecord, paused: boolean): boolean {
@@ -99,7 +97,7 @@ function continuationBindsIntent(request: NonNullable<ReturnType<typeof continua
 }
 
 type Check = { intent: RequestedIntent; queued: Applied & { generation: number } };
-type CheckEnd = { generation: number; recovery?: boolean; version: number; continuation: Applied["continuation"]; pause: RunRecord["pause"] };
+type CheckEnd = { descriptor: AnyWorkflowDescriptor | undefined; generation: number; recovery?: boolean; version: number; continuation: Applied["continuation"]; pause: RunRecord["pause"] };
 
 function continuationQueuedRun(repositories: AuthorityRepositories, run: RunRecord, intent: RequestedIntent, end: CheckEnd): Check["queued"] | undefined {
   const continuation = continuationRequest(repositories, intent);
@@ -148,7 +146,7 @@ function authenticatedEdits(repositories: AuthorityRepositories, run: RunRecord,
     const owner = repositories.lifecycleJournal.findRunRevision(runId, version, edits.pause !== undefined);
     if (owner === undefined) return undefined;
     if (owner.operation === "claim-next" && !edits.pause) {
-      const released = claimedPause(repositories, run, owner, { version, continuation: edits.continuation, through: end.version });
+      const released = claimedPause(repositories, run, owner, { version, descriptor: end.descriptor, continuation: edits.continuation, through: end.version });
       if (!released || edits.generation !== undefined && released.generation !== edits.generation + edits.count) return undefined;
       edits.generation ??= released.generation;
       edits.count++;
@@ -296,7 +294,7 @@ function priorCheck(repositories: AuthorityRepositories, current: RequestedInten
 }
 
 function authenticatedLatestPark(repositories: AuthorityRepositories, run: RunRecord,
-  check: Check, event: TimelineEvent): boolean {
+  check: Check, { event, descriptor }: { event: TimelineEvent; descriptor: AnyWorkflowDescriptor | undefined }): boolean {
   const lifecycle = parkedLifecycle(check.intent, event.occurredAt);
   const { runId } = run.envelope;
   let { intent, queued } = check;
@@ -314,7 +312,7 @@ function authenticatedLatestPark(repositories: AuthorityRepositories, run: RunRe
     const prior = priorCheck(repositories, intent, history);
     if (prior === undefined || Date.parse(event.recordedAt) > Date.parse(prior.recheck.requestedAt)
       || Date.parse(event.occurredAt) > Date.parse(prior.recheck.requestedAt)) return false;
-    const applied = continuationQueuedRun(repositories, run, prior, { generation: queued.generation, version: version - 1, continuation: restored.continuation, pause: undefined });
+    const applied = continuationQueuedRun(repositories, run, prior, { descriptor, generation: queued.generation, version: version - 1, continuation: restored.continuation, pause: undefined });
     if (applied === undefined) return false;
     intent = prior;
     queued = applied;
@@ -343,22 +341,22 @@ function latestNativePark(repositories: AuthorityRepositories, run: RunRecord, i
   return latest;
 }
 
-function heldRecheck(repositories: AuthorityRepositories, run: RunRecord, paused = false) {
+function heldRecheck(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined, paused = false) {
   if (!restingQueued(run, paused) || run.envelope.dryRun || run.envelope.startAt === undefined) return undefined;
   const intent = requestedIntent(repositories, run);
   if (intent === undefined) return undefined;
-  const queued = continuationQueuedRun(repositories, run, intent, { version: run.version, continuation: run.envelope.continuation,
+  const queued = continuationQueuedRun(repositories, run, intent, { descriptor, version: run.version, continuation: run.envelope.continuation,
     generation: run.claimGeneration, recovery: run.lifecycle.state === "queued" && run.lifecycle.requeuedFrom === "recovery", pause: run.pause });
   if (queued === undefined) return undefined;
   const request = readWriteAudit(() => authenticateStoredParkedWriteRecheck(repositories, intent, intent.recheck));
   if (request.state !== "read" || request.value.command.type === "fail-read-back" || request.value.audit.cancelledSave !== undefined) return undefined;
   const event = latestNativePark(repositories, run, intent, Date.parse(request.value.attempt.recordedAt));
-  if (event === undefined || !authenticatedLatestPark(repositories, run, { intent, queued }, event)) return undefined;
+  if (event === undefined || !authenticatedLatestPark(repositories, run, { intent, queued }, { event, descriptor })) return undefined;
   return { intent, parkedAt: event.occurredAt };
 }
 
-export function hasHeldWriteRecheckEvidence(repositories: AuthorityRepositories, run: RunRecord): boolean {
-  return heldRecheck(repositories, run) !== undefined;
+export function hasHeldWriteRecheckEvidence(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined): boolean {
+  return heldRecheck(repositories, run, descriptor) !== undefined;
 }
 
 function restoreProvedRecheck({ journal, repositories, now }: HeldRecheckRestore, run: RunRecord, held: NonNullable<ReturnType<typeof heldRecheck>>): boolean {
@@ -381,7 +379,7 @@ function restoreProvedRecheck({ journal, repositories, now }: HeldRecheckRestore
 
 export function restoreHeldWriteRecheck(input: HeldRecheckRestore, run: RunRecord): boolean {
   if (!launchHeld(run, input.dependencies)) return false;
-  const held = heldRecheck(input.repositories, run);
+  const held = heldRecheck(input.repositories, run, input.dependencies.resolveDescriptor?.(run.envelope.workflow));
   if (held === undefined) throw new Error("held-write-recheck-selection-unproved");
   return restoreProvedRecheck(input, run, held);
 }
@@ -392,7 +390,7 @@ export function restoreColdPreflightRechecks(input: HeldRecheckRestore, candidat
   for (const candidate of candidates) {
     const run = input.repositories.runs.get(candidate.envelope.runId);
     if (run?.version !== candidate.version || run.claimGeneration !== candidate.claimGeneration || recordedFailure(input.repositories, run) !== undefined) continue;
-    const held = heldRecheck(input.repositories, run);
+    const held = heldRecheck(input.repositories, run, input.dependencies.resolveDescriptor?.(run.envelope.workflow));
     if (held !== undefined && authenticateDescendantHome(input.repositories, run, homeWorkflow)
       && input.repositories.dependencies.readiness(run.envelope.runId, "join").state === "ready") restored = restoreProvedRecheck(input, run, held);
   }

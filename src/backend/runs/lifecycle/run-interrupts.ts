@@ -19,7 +19,7 @@ import { journalRun, refused, RunLifecycleRefusedError } from "./run-lifecycle-o
 import { cancelClaim } from "./run-terminalization.js";
 import { RunHistory } from "./run-history.js";
 import type { LifecycleJournalInspection } from "./run-journal.js";
-import type { RunMutationOutcome, RunRecordOperationPort } from "./run-record-service.js";
+import type { RunMutationOutcome, RunRecordOperationPort, RunRecordServiceDependencies } from "./run-record-service.js";
 
 export function ownerLostRefusal(error: unknown): unknown {
   return error instanceof WorkerControlRefusal && error.message === "worker-execution-lost"
@@ -160,7 +160,7 @@ export abstract class RunInterrupts extends RunHistory {
       if (source.state !== "present") return source;
       const current = source.run;
       if (current.version !== request.expectedVersion) return refused({ reason: "conflict", currentVersion: current.version });
-      if (checkInterruptBlocked(repositories, current, operation, request)) return refused({ reason: "policy-refused" });
+      if (checkInterruptBlocked(repositories, current, request, { operation, resolve: this.dependencies.resolveDescriptor })) return refused({ reason: "policy-refused" });
       const next = interruptTransition(current, { kind: operation });
       if (source.disposition !== "live" || next.state === "refused" && next.reason !== "not-paused") return refused({ reason: "invalid-state" });
       const admission = operation === "resume" ? repositories.runs.admission() : undefined;
@@ -239,9 +239,10 @@ type PauseRequest = z.infer<typeof CanonicalPauseRequestSchema>;
 type Admission = ReturnType<AuthorityRepositories["runs"]["admission"]>;
 type NewJournal = Extract<LifecycleJournalInspection, { state: "new" }>;
 
-function checkInterruptBlocked(repositories: AuthorityRepositories, current: RunRecord, operation: "pause" | "resume", request: PauseRequest) {
+function checkInterruptBlocked(repositories: AuthorityRepositories, current: RunRecord, request: PauseRequest,
+  { operation, resolve }: { operation: "pause" | "resume"; resolve: RunRecordServiceDependencies["resolveDescriptor"] }) {
   if (!queuedWriteRecheck(repositories, current)) return false;
-  if (operation === "resume") return queuedCheckControl(repositories, current) !== "resume";
+  if (operation === "resume") return queuedCheckControl(repositories, current, resolve?.(current.envelope.workflow)) !== "resume";
   return request.origin !== "shutdown" && request.origin !== "sign-out";
 }
 

@@ -1,3 +1,5 @@
+import { provedCheckPrefix } from "./held-check-prefix.js";
+import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { captureDelegationResume, delegationResumeCommandId } from "../../storage/sqlite/delegation-retry-lineage.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import type { RunRecord } from "../../../models/run/record.js";
@@ -48,7 +50,7 @@ export function sameContinuation(left: Applied["continuation"], right: Applied["
 }
 
 type Claim = { workerId: string; claimGeneration: number; claimedAt: string };
-type Range = { version: number; through: number; continuation: Applied["continuation"] };
+type Range = { descriptor: AnyWorkflowDescriptor | undefined; version: number; through: number; continuation: Applied["continuation"] };
 
 type ClaimFact = ReturnType<AuthorityRepositories["runStateFacts"]["list"]>[number];
 
@@ -98,7 +100,7 @@ function claimOwner(repositories: AuthorityRepositories, run: RunRecord, owner: 
 
 type Phase = "claimed" | "validating" | "running" | "node";
 
-type Progress = { claim: Claim; phase: Phase; workerVersion: number; pause: ReturnType<typeof interruptEdit>; interrupted: boolean };
+type Progress = { nodes: string[]; claim: Claim; phase: Phase; workerVersion: number; pause: ReturnType<typeof interruptEdit>; interrupted: boolean };
 
 function matchesTransition(commandId: string, runId: string, generation: number, range: { workerVersion: number; version: number }) {
   for (let version = range.workerVersion; version < range.version; version++) {
@@ -108,7 +110,7 @@ function matchesTransition(commandId: string, runId: string, generation: number,
 }
 
 function workerPhase(run: RunRecord, owner: ParkCommand, claim: Claim, current: Progress & { version: number }): Phase | undefined {
-  const { commandId } = owner, { runId, startAt } = run.envelope;
+  const { commandId } = owner, { runId } = run.envelope;
   const parsed = CanonicalWorkerTransitionRequestSchema.safeParse(owner.request);
   if (!parsed.success || owner.operation !== "worker-transition"
     || !matchesTransition(commandId, runId, claim.claimGeneration, current)) return undefined;
@@ -117,7 +119,9 @@ function workerPhase(run: RunRecord, owner: ParkCommand, claim: Claim, current: 
     || lifecycle.claimedAt !== claim.claimedAt || Date.parse(lifecycle.heartbeatAt) < Date.parse(claim.claimedAt)) return undefined;
   if (lifecycle.state === "validating") return current.phase === "claimed" ? "validating" : undefined;
   if (lifecycle.currentNodeId === undefined) return current.phase === "validating" ? "running" : undefined;
-  return current.phase === "running" && lifecycle.currentNodeId === startAt ? "node" : undefined;
+  if (current.phase !== "running" && current.phase !== "node") return undefined;
+  current.nodes.push(lifecycle.currentNodeId);
+  return "node";
 }
 
 function ownsClaim(command: ParkCommand, runId: string, owner: Claim) {
@@ -185,7 +189,7 @@ export function claimedPause(repositories: AuthorityRepositories, run: RunRecord
   const claim = claimOwner(repositories, run, owner, range);
   if (!claim) return undefined;
   const { runId } = run.envelope, generation = claim.claimGeneration;
-  const progress: Progress = { claim, phase: "claimed", workerVersion: range.version, pause: undefined, interrupted: false };
+  const progress: Progress = { nodes: [], claim, phase: "claimed", workerVersion: range.version, pause: undefined, interrupted: false };
   for (let version = range.version + 1; version <= range.through; version++) {
     const command = repositories.lifecycleJournal.findRunRevision(runId, version, progress.pause !== undefined);
     if (!command || !revision(repositories, runId, command, { ...range, version })) return undefined;
@@ -195,7 +199,8 @@ export function claimedPause(repositories: AuthorityRepositories, run: RunRecord
     }
     if (!ownsClaim(command, runId, claim)) return undefined;
     if (command.operation === "acknowledge-pause") {
-      if (!matchesRelease(command.commandId, runId, generation, progress)) return undefined;
+      if (!matchesRelease(command.commandId, runId, generation, progress)
+        || !provedCheckPrefix(repositories, run, range.descriptor, { generation, nodes: progress.nodes })) return undefined;
       return { version, generation, pause: progress.pause };
     }
     if (command.operation !== "renew-claim") {

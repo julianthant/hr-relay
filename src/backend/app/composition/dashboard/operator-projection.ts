@@ -37,7 +37,7 @@ function writeFacts(input: Parameters<typeof operatorAuthority>[0]): Pick<Projec
   const { database, descriptors } = input;
   return {
     needsSaveAnswer: run => cancelledSave(database.authority, run) !== undefined,
-    queuedCheckControl: run => queuedCheckControl(database.authority, run),
+    queuedCheckControl: run => queuedCheckControl(database.authority, run, descriptors.resolve(run.envelope.workflow)),
     unreadableEnding: run => hasUnreadableEnding(database.authority, run),
     writeInFlight: runId => database.authority.writeIntents.listByRun(runId).some(intent => intent.status === "attempting"),
     writeUnresolved: runId => hasUnresolvedWrite(database.authority.writeIntents.listByRun(runId)),

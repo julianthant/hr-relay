@@ -38,11 +38,11 @@ function assertDispatchEdge(node: Extract<ReturnType<typeof descriptorRuntimeNod
 export function claimCandidateEligible(repositories: AuthorityRepositories, run: RunRecord, home: string, dependencies: RunRecordServiceDependencies): boolean {
   if (!delegatedCandidateEligible(repositories, run, home, dependencies.resolveDescriptor)) return false;
   if (run.cancelRequested === true || recordedFailure(repositories, run) !== undefined) return true;
-  if (launchHeld(run, dependencies)) return hasHeldWriteRecheckEvidence(repositories, run);
+  if (launchHeld(run, dependencies)) return hasHeldWriteRecheckEvidence(repositories, run, dependencies.resolveDescriptor?.(run.envelope.workflow));
   if (!queuedWriteRecheck(repositories, run)) return true;
   const interrupted = run.lifecycle.state === "queued" && run.lifecycle.requeuedFrom === "recovery"
     || repositories.lifecycleJournal.findRunResume(run.envelope.runId, run.version) !== undefined;
-  return !interrupted || hasHeldWriteRecheckEvidence(repositories, run);
+  return !interrupted || hasHeldWriteRecheckEvidence(repositories, run, dependencies.resolveDescriptor?.(run.envelope.workflow));
 }
 
 export function delegatedCandidateEligible(repositories: AuthorityRepositories, candidate: RunRecord, homeWorkflow: string,
