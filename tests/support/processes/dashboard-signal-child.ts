@@ -6,7 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { mock } from "node:test";
 import { Worker } from "node:worker_threads";
 import { DashboardStreamHub } from "../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
-import { dashboardStopCauses, installProcessCrashHandlers } from "../../../src/backend/app/bootstrap/process-crash.js";
+import { dashboardStopOrigins } from "../helpers/backend/dashboard-stop-origins.js";
+import { installProcessCrashHandlers } from "../../../src/backend/app/bootstrap/process-crash.js";
 import { composeDashboardApplication } from "../../../src/backend/app/composition/dashboard/compose.js";
 import { startRebuildRuntime } from "../../../src/backend/app/composition/runtime-composition.js";
 import { initializeRegisteredPersonStores } from "../../../src/backend/app/composition/startup-person-stores.js";
@@ -171,7 +172,7 @@ try {
       lifetime.assertHeld();
       process.stdout.write("Stream close refused with admission and lifetime held\n");
     }
-    const origins = dashboardStopCauses(error).map(cause => cause.origin).filter(origin => /^[a-z0-9-]+$/u.test(origin));
+    const origins = dashboardStopOrigins(error);
     if (origins.length > 0) process.stderr.write(`${JSON.stringify({ dashboardStopOrigins: origins })}\n`);
     throw error;
   });
