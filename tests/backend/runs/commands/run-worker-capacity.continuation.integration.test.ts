@@ -9,7 +9,7 @@ import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/ba
 import { scriptedWorkerSpawner, type ScriptedWorkerChild } from "../../../support/helpers/backend/fake-worker-port.js";
 import { ManualScheduler } from "../../../support/helpers/phase1f-executor-harness.js";
 import { childWaitModules } from "../../../support/fixtures/child-execution-workflows.js";
-import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { admitFixtureSlot, testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { writeFixtureDescriptor, writeFixtureSaveDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import type { BoundProfileStorageFixture } from "../../../support/helpers/admission-fixture.js";
@@ -506,4 +506,75 @@ it.each(["generic error", "aborted starts", "worker starts polling"] as const)("
   assert.deepEqual(reopened.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.lifecycle, parked.lifecycle);
   assert.deepEqual(reopened.authority.commandAudits.findByCommand(request.commandId), audit);
   assert.deepEqual(reopened.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
+}, 15_000);
+
+it.each(["paused slot", "pause during Preflight", "stopped during Preflight", "paused idle exit", "real claim", "shutdown hold"] as const)(
+  "checks worker ownership around refused Preflight with a %s", async mode => {
+  const f = await writes.roundTrip(writeFixtureDescriptor, undefined, writeFixtureDescriptor);
+  await f.park(true);
+  const { database, clock, kernel, world } = f;
+  const { runs, workerSlots, commandAudits, lifecycleJournal } = database.authority;
+  const runId = WRITE_FIXTURE_RUN_ID;
+  const parked = runs.get(runId), intent = writes.parkedIntent(database);
+  assert.ok(parked?.lifecycle.state === "parked-write" && intent.status === "parked");
+  const workflow = parked.envelope.workflow;
+  const [slot] = workerSlots.active(workflow);
+  assert.ok(slot);
+  const now = clock.now().toISOString();
+  database.withAuthorityTransaction(repositories => admitFixtureSlot(repositories, workflow, 2, now));
+  const request = writes.resolutionCommand("recheck-write", { runId, expectedVersion: parked.version,
+    writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
+  assert.equal(kernel.execute(request).state, "applied");
+  const queued = runs.get(runId), requested = writes.parkedIntent(database);
+  assert.ok(queued?.lifecycle.state === "queued");
+  const audit = commandAudits.findByCommand(request.commandId);
+  const continuationId = lifecycleCommandId("write-recheck", request.commandId);
+  const continuation = lifecycleJournal.findAuditByCommand(continuationId);
+  const events = [...world.events];
+  const scope = PreflightAdmissionScopeSchema.parse({ configSnapshotId: queued.envelope.configSnapshotId,
+    configFingerprint: queued.envelope.configFingerprint, descriptorFingerprint: writeFixtureDescriptor.contractFingerprint, requestedCapabilities: ["executor.run"] });
+  const refusal = new PreflightAdmissionRefusal("blocked", "Fixture Preflight refused.");
+  const lifecycle = testRunService(database, clock);
+  const cold = coldPool(f, lifecycle, mode === "paused idle exit" ? 1 : 2, { preflight: { currentScope: () => scope,
+    admission: { async prepare() {
+      if (mode === "pause during Preflight") await cold.workers.seam.direct(slot.workerId, "pause");
+      if (mode === "stopped during Preflight") await cold.workers.seam.stop(slot.workerId, "operator");
+      if (mode === "real claim") cold.claim(slot, runId);
+      if (mode === "shutdown hold") {
+        const active = database.authority.runtimeConfig.get();
+        assert.ok(active);
+        runs.holdAdmission({ commandId: randomUUID(), runtimeGeneration: active.generation, reason: "shutdown" });
+      }
+      throw refusal;
+    }, assertReady: () => assert.fail("refused Preflight cannot be ready") } } });
+  try {
+    if (mode !== "real claim" && mode !== "shutdown hold") {
+      await cold.workers.pool.start(workerPoolMember(slot));
+      if (mode === "paused slot" || mode === "paused idle exit") workerSlots.setPaused({ workerId: slot.workerId, paused: true, now });
+      if (mode === "paused idle exit") await cold.workers.seam.direct(slot.workerId, "pause");
+      if (mode === "pause during Preflight" || mode === "stopped during Preflight") {
+        cold.children[0]?.emit({ kind: "worker-activity", activity: { state: "busy", runId } });
+      }
+    }
+    if (mode === "paused idle exit") {
+      await cold.expire([slot]);
+      await vi.waitFor(() => assert.equal(cold.failures[0]?.cause, refusal));
+    } else await assert.rejects(cold.workers.ensureRunning(workflow), error => error instanceof Error && error.cause === refusal);
+    const after = runs.get(runId);
+    const restoreId = lifecycleCommandId("held-write-recheck", { runId, version: queued.version });
+    if (mode === "real claim" || mode === "shutdown hold") {
+      assert.equal(after?.lifecycle.state, mode === "real claim" ? "claimed" : "queued");
+      assert.deepEqual(writes.parkedIntent(database), requested);
+      assert.equal(lifecycleJournal.getCommand(restoreId), undefined);
+    } else {
+      assert.deepEqual(after?.lifecycle, parked.lifecycle);
+      assert.equal(after?.version, queued.version + 1);
+      assert.equal(after?.claimGeneration, queued.claimGeneration);
+      assert.deepEqual(writes.parkedIntent(database), { ...intent, version: intent.version + 2, updatedAt: now });
+      assert.ok(lifecycleJournal.findAuditByCommand(restoreId));
+    }
+    assert.deepEqual(commandAudits.findByCommand(request.commandId), audit);
+    assert.deepEqual(lifecycleJournal.findAuditByCommand(continuationId), continuation);
+    assert.deepEqual(world.events, events);
+  } finally { await cold.close(); }
 }, 15_000);
