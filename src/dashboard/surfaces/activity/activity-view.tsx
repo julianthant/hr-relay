@@ -96,7 +96,11 @@ function sectionBody(props: SectionProps, state: ReturnType<typeof useSection>, 
   if (failed && data?.state === "unavailable" && !period.onRetry) return <FailureNotice form="row" sentence={data.reason} />;
   if (failed) return <FailureNotice empty sentence="Could not load Analytics"
     action={period.onRetry && { label: "Retry", onClick: focus.run, ref: focus.action }} />;
-  return <div ref={focus.attachReport}>
+  return <div ref={focus.attachReport} onFocusCapture={({ target }) => {
+    if (target.matches(".settings-content .analytics-workflows tbody button:focus-visible")) {
+      target.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    }
+  }}>
     <ReportContent name={name} loaded={loaded} period={period} workflow={workflow} held={held} blocked={blocked}
       usage={usage} onSelection={period.onSelection ?? browsing?.onSelection} />
   </div>;

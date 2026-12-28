@@ -1,6 +1,10 @@
 .analytics-sections { container-type: inline-size; }
 .settings-content .analytics-workflows { --table-top: calc(-1 * var(--settings-scroll-inset)); }
 .analytics-workflows .ds-table-body { --table-open: var(--ui-panel); }
+.analytics-workflows tbody button {
+  --ring-space: calc(var(--ds-focus-ring-w) + var(--ds-focus-ring-offset) + 1px);
+  scroll-margin-block: calc(var(--table-head) + var(--ring-space)) var(--ring-space);
+}
 .analytics-legend > :first-child { grid-area: 2 / 1; }
 .analytics-legend > :last-child { grid-area: 2 / 2; }
 @container (width < 440px) {
