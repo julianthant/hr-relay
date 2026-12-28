@@ -157,10 +157,16 @@ function compatible(run: RunRecord, node: CheckpointNode, record: RunCheckpointR
     outputSchemaHash: deriveSchemaHash(schema, "output") }, schema).found;
 }
 
-function continuedRecord({ repositories, run, answer }: Evidence, node: CheckpointNode) {
+function continuedRecord({ repositories, run, answer, generation }: Evidence, node: CheckpointNode) {
+  const { workflow, itemId, runId, attempt } = run.envelope;
+  const own = repositories.runCheckpoints.listByAttempt(workflow, itemId, node.id, attempt)
+    .filter(row => row.runId === runId && row.claimGeneration < generation).at(-1);
+  if (own) {
+    const stored = repositories.runCheckpoints.get(own);
+    return stored && canonicalJsonStringify(stored) === canonicalJsonStringify(own) ? own : undefined;
+  }
   const reference = answer.continuation?.checkpoints.find(row => row.nodeId === node.id);
   if (!reference) return undefined;
-  const { workflow, itemId } = run.envelope;
   const record = repositories.runCheckpoints.get({ workflowId: workflow, itemId, nodeId: node.id,
     runId: reference.runId, attempt: reference.attempt, claimGeneration: reference.claimGeneration });
   if (!record || record.runId !== reference.runId || record.attempt !== reference.attempt || record.nodeId !== node.id

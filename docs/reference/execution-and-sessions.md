@@ -974,8 +974,12 @@ For **Not saved**, the first Check behind a branch, child or transaction refresh
 the reads the next save needs. Relay checks expiry between validation and the start
 of execution, including scheduled saves, freshness overrides and dependencies refreshed
 earlier in the plan. Each Resume captures the checkpoints available through that claim.
-A continued Check can replay a fresh result proved in an earlier claim, or repeat an
-expired always-rerun read. A later checkpoint cannot change an earlier Resume. The first
+Relay verifies the linked answers for the same parked attempt in claim order. A continued
+Check selects the latest checkpoint from its own attempt before that claim, then falls
+back to the Resume snapshot if it has none. This includes reads made after an ordinary
+Resume and before the original park. A renewed **Not saved** can replay a fresh read
+proved under an earlier restored answer or repeat an expired always-rerun read.
+A later checkpoint cannot change an earlier Resume. The first
 Check replays a settled draft. After Resume the transaction step can reuse that draft
 without a replay event. It needs the same checkpoint digest, permanent key, committed
 intent, proof and confirmation publication.
