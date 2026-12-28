@@ -141,7 +141,7 @@ function authenticatedEdits(repositories: AuthorityRepositories, run: RunRecord,
   const { runId } = run.envelope;
   const edits: Edits = { continuation: queued.continuation, count: 0, pause: undefined };
   for (let version: number = queued.appliedVersion + 1; version <= end.version; version++) {
-    const owner = repositories.lifecycleJournal.findRunRevision(runId, version);
+    const owner = repositories.lifecycleJournal.findRunRevision(runId, version, edits.pause !== undefined);
     if (owner === undefined) return undefined;
     if (owner.operation === "claim-next" && !edits.pause) {
       const released = claimedPause(repositories, run, owner, { version, continuation: edits.continuation, through: end.version });

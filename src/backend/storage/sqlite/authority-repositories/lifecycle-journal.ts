@@ -133,7 +133,7 @@ function pausedAtRevision(connection: JournalConnection, runId: string, version:
   const resume = findInterrupt(connection, "resume", runId, version)?.result;
   return pause?.kind === "run" && (resume === undefined || resume.kind === "run" && resume.appliedVersion < pause.appliedVersion);
 }
-function findRunRevision(connection: JournalConnection, runId: string, version: number) {
+function findRunRevision(connection: JournalConnection, runId: string, version: number, pausedBefore?: boolean) {
   let owner: LifecycleCommand | undefined, acknowledged: string | undefined;
   for (const row of revisionRows(connection, runId, version)) {
     const command = lifecycleCommandFromRow(row);
@@ -147,9 +147,9 @@ function findRunRevision(connection: JournalConnection, runId: string, version: 
     acknowledged = result;
   }
   if (owner === undefined || acknowledged === undefined) return owner;
+  if (owner.operation === "pause" ? pausedBefore === true : pausedBefore === false) return undefined;
   if (!pausedAtRevision(connection, runId, version)) return undefined;
-  const audit = auditOfCommand(connection, owner);
-  return audit && canonicalJsonStringify(audit.result) === acknowledged ? owner : undefined;
+  return canonicalJsonStringify(auditOfCommand(connection, owner)?.result ?? null) === acknowledged ? owner : undefined;
 }
 function findGatePark(connection: JournalConnection, runId: string, gateId: string, throughVersion: number) {
   const id = RunIdSchema.parse(runId), gate = GateIdSchema.parse(gateId), version = PositiveIntSchema.parse(throughVersion);
@@ -283,7 +283,7 @@ export function createLifecycleJournalRepository(connection: JournalConnection):
     findDelegationParentHold: (runId: string, sourceCommandId: string, appliedVersion: number) => findDelegationParentHold(connection, { runId, sourceCommandId, appliedVersion }),
     findRunOrigin: (runId: string) => onlyCommand(runCommandRows(connection, runId, null), "delegation-root-origin-ambiguous"),
     claimVersions: (runId: string) => claimVersions(connection, RunIdSchema.parse(runId)),
-    findRunRevision: (runId: string, version: number) => findRunRevision(connection, runId, PositiveIntSchema.parse(version)),
+    findRunRevision: (runId: string, version: number, pausedBefore?: boolean) => findRunRevision(connection, runId, PositiveIntSchema.parse(version), pausedBefore),
     findGatePark: (runId: string, gateId: string, throughVersion: number) => findGatePark(connection, runId, gateId, throughVersion),
     findCancellation: (runId: string) => findCancellation(connection, runId),
     listDelegationRefreshes: (runId: string) => listDelegationRefreshes(connection, runId),

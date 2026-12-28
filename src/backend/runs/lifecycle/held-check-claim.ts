@@ -154,7 +154,7 @@ export function claimedPause(repositories: AuthorityRepositories, run: RunRecord
   const { runId } = run.envelope, generation = claim.claimGeneration;
   const progress: Progress = { phase: "claimed", workerVersion: range.version, pause: undefined, interrupted: false };
   for (let version = range.version + 1; version <= range.through; version++) {
-    const command = repositories.lifecycleJournal.findRunRevision(runId, version);
+    const command = repositories.lifecycleJournal.findRunRevision(runId, version, progress.pause !== undefined);
     if (!command || !revision(repositories, runId, command, { ...range, version })) return undefined;
     if (command.operation === "pause") {
       if (!claimedInterrupt(repositories, runId, version, progress)) return undefined;
