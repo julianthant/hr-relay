@@ -1,5 +1,4 @@
 import { layoutWitness } from "../../admission/admission/derived-admissions.js";
-import { createBulkReservationReads } from "../authority-repositories/command-journal.js";
 import { stoppedProfileOwnsCredentialCommand } from "../../configuration/protected-settings-upgrade.js";
 import { dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -24,7 +23,7 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../migrations.js";
 import { withVerifiedBackupCopy } from "../verified-backup-copy.js";
 import { withReadonlyAuthoritySnapshot, withAuthorityDatabaseReadOnly } from "../readonly-authority-snapshot.js";
 import { withReadSnapshot } from "./read-snapshots.js";
-import { stoppedLayoutRecordReader, type AuthoritySession } from "./session.js";
+import { stoppedLayoutCommandReserved, stoppedLayoutRecordReader, type AuthoritySession } from "./session.js";
 type ActivationResult = "prestate" | "committed";
 type SettingsRepositories = Readonly<{
   commands: Pick<AuthorityRepositories["commands"], "insert">;
@@ -108,11 +107,7 @@ function assertFreshLayoutIds(baseline: DatabaseSync, intent: FixedLayoutActivat
     FixedLayoutSettingsSnapshotRowSchema.parse(JSON.parse(row)).id === intent.snapshot.configSnapshotId)) throw new Error("fixed-layout-snapshot-collision");
   const command = intent.settingsUpdate ?? intent.settingsInitialization;
   if (!command) return;
-  const read = stoppedLayoutRecordReader(baseline);
-  const reservations = createBulkReservationReads({ prepare: baseline.prepare.bind(baseline), savepointRollbacks: () => 0 });
-  if (read("commands", command.commandId, CommandRequestSchema) !== undefined
-    || read("command_audits", command.auditId, CommandAuditRecordSchema) !== undefined
-    || reservations.parentsOf(command.commandId).length !== 0) throw new Error("fixed-layout-command-collision");
+  if (stoppedLayoutCommandReserved(baseline, command)) throw new Error("fixed-layout-command-collision");
 }
 export function inspectMovingLayout(operation: OfflineMaintenanceOperation, store: ReturnType<typeof storeOwner>, input: FixedLayoutActivation) {
   const plan = FixedLayoutActivationSchema.parse(input);
