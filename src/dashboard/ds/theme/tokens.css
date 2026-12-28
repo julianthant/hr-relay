@@ -441,6 +441,9 @@ body { cursor: default; }
 .ds-segment-thumb { position: absolute; left: 0; top: 2px; bottom: 2px; width: calc(var(--indicator-w, 0) * 1px); transform: translateX(var(--indicator-x, 0)); border-radius: 8px; background: var(--ds-segment-thumb); pointer-events: none; }
 .ds-segment[data-indicator-ready="true"] > .ds-segment-thumb { transition: transform var(--ds-dur-move) var(--ds-ease-standard), width var(--ds-dur-move) var(--ds-ease-standard); }
 @media (prefers-reduced-motion: reduce) { .ds-segment[data-indicator-ready="true"] > .ds-segment-thumb { transition: none; } }
+@media (forced-colors: active) {
+  .ds-segment input:checked + span { text-decoration: underline; text-underline-offset: 3px; }
+}
 
 .ds-leading-flush {
   line-height: 1;

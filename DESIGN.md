@@ -292,7 +292,7 @@ One job has one part. Use it before drawing anything new.
 | Something just finished | `useToasts` | `ui-raised` |
 | Name of an icon | `Tooltip` | `ui-raised` |
 | Views of one thing | `Tabs` | No fill; the chosen one has a `ui-info` underline and semibold text |
-| One of a few choices | `SegmentedChoice` | Chosen `ui-selected` |
+| One of a few choices | `SegmentedChoice` | Chosen `ui-selected`. In forced colors, only the checked label is underlined. Keyboard focus keeps its separate outline. |
 
 ### Status
 
