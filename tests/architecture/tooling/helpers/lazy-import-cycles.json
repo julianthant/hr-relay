@@ -23,9 +23,6 @@
       "backend/storage/admission/admission.ts": 1,
       "backend/storage/browser-roots.ts": 1
     },
-    "backend/storage/configuration/canonical-credential-store.ts": {
-      "backend/storage/configuration/protected-settings-upgrade.ts": 1
-    },
     "backend/storage/sqlite/authority-database/flat-queued-run-cancellation.ts": {
       "backend/storage/admission/installation.ts": 1
     }

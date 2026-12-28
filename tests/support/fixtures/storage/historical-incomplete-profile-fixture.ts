@@ -10,7 +10,8 @@ import { inspectOpenDatabase } from "../../../../src/backend/storage/sqlite/back
 import { withReadonlyAuthoritySnapshot } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { SQLITE_MIGRATIONS, CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure, retainUnprovedSourceOwners } from "../../../../src/backend/storage/source-closure.js";
-import { authenticateDocument, type CredentialDocument } from "../../../../src/backend/storage/configuration/credential-store.js";
+import type { CredentialDocument } from "../../../../src/backend/storage/configuration/credential-store.js";
+import { authenticateDocument } from "../../../../src/backend/storage/configuration/current-credential-document.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
