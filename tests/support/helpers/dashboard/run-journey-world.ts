@@ -102,6 +102,19 @@ function clientForWindow(origin: string) {
   } });
 }
 
+async function cleanupJourney(
+  count: ReturnType<typeof createJourneyCounter>,
+  screen: ReturnType<typeof createDashboardAppMount>,
+  cleanups: (() => Promise<void> | void)[],
+) {
+  count("cleanup-started");
+  await screen.dispose();
+  vi.unstubAllGlobals();
+  window.sessionStorage.clear();
+  for (const step of cleanups.splice(0).reverse()) await step();
+  count("cleanup-finished");
+}
+
 export function createRunJourneyWorld() {
   const cleanups: (() => Promise<void> | void)[] = [];
   const screen = createDashboardAppMount();
@@ -149,13 +162,5 @@ export function createRunJourneyWorld() {
       } };
   }
 
-  async function cleanup() {
-    count("cleanup-started");
-    await screen.dispose();
-    vi.unstubAllGlobals();
-    window.sessionStorage.clear();
-    for (const step of cleanups.splice(0).reverse()) await step();
-    count("cleanup-finished");
-  }
-  return { open, cleanup };
+  return { open, cleanup: () => cleanupJourney(count, screen, cleanups) };
 }

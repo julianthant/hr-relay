@@ -130,13 +130,7 @@ async function checkDayPreview(runs: Locator, report: Locator) {
   }
 }
 
-async function checkSectionPeriods(page: Page) {
-  const runs = page.getByRole("region", { name: "Runs history", exact: true });
-  const workflows = page.getByRole("region", { name: "Workflows", exact: true });
-  const assistant = page.getByRole("region", { name: "Assistant", exact: true });
-  await checkSectionHeader(runs, "Run history");
-  await checkSectionHeader(workflows, "Workflows");
-  await checkSectionHeader(assistant, "Assistant");
+async function checkRunsPeriodKeyboard(page: Page, runs: Locator) {
   const week = runs.getByRole("radio", { name: "7d" });
   await week.press("ArrowRight");
   const month = runs.getByRole("radio", { name: "30d" });
@@ -153,6 +147,17 @@ async function checkSectionPeriods(page: Page) {
   await expect(page.getByRole("menuitemradio", { name: "Last 30 days" })).toBeChecked();
   await page.keyboard.press("Escape");
   await expect(dates).toBeFocused();
+  return month;
+}
+
+async function checkSectionPeriods(page: Page) {
+  const runs = page.getByRole("region", { name: "Runs history", exact: true });
+  const workflows = page.getByRole("region", { name: "Workflows", exact: true });
+  const assistant = page.getByRole("region", { name: "Assistant", exact: true });
+  await checkSectionHeader(runs, "Run history");
+  await checkSectionHeader(workflows, "Workflows");
+  await checkSectionHeader(assistant, "Assistant");
+  const month = await checkRunsPeriodKeyboard(page, runs);
   const report = page.getByText(`Full report · All workflows · ${RUNS_MONTH}`, { exact: true });
   await expect(report).toBeVisible();
   await expect(workflows.getByRole("radio", { name: "7d" })).toBeChecked();
@@ -178,6 +183,10 @@ async function checkSectionPeriods(page: Page) {
     await expect(assistant.getByRole("radio", { name: "7d" })).toBeChecked();
     await expectPeriodUnderline(assistant, "7d");
   }
+  await checkAssistantDates(page, assistant, report, month);
+}
+
+async function checkAssistantDates(page: Page, assistant: Locator, report: Locator, month: Locator) {
   await assistant.getByRole("button", { name: "Jul 28 – Aug 3, 2026 · Last 7 days Dates", exact: true }).click();
   await page.getByRole("menuitemradio", { name: "Custom date" }).click();
   const customDates = assistant.getByRole("group", { name: "Custom dates", exact: true });

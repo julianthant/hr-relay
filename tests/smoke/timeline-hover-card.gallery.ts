@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, saveStateFrame, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
 const STORY = "run-panel/timeline/hover-card";
@@ -170,6 +170,39 @@ test("the running step's card lists its substeps and a step without substeps sho
   await saveStateFrame(page, `${STORY}/no-substeps`, 1280);
 });
 
+async function checkDuoHeader(page: Page, panel: Locator) {
+  const runTitle = page.getByRole("heading", { level: 2, name: "Alex Morgan", exact: true });
+  const header = panel.locator("header", { has: runTitle });
+  await expect(header).toHaveCount(1);
+  await expect(header.locator(runTitle)).toBeVisible();
+  await expect(header).not.toContainText("Needs Duo");
+  const accessibleHeader = await header.ariaSnapshot();
+  expect(accessibleHeader).toContain("Alex Morgan");
+  expect(accessibleHeader).not.toContain("Needs Duo");
+  await expect(header.locator(".log-status")).toBeEmpty();
+  await expect(header.locator(".log-status")).toHaveCSS("display", "none");
+  await expect(header.getByRole("button", { name: "Search logs", exact: true })).toBeVisible();
+  await expect(header.getByRole("button", { name: "More actions", exact: true })).toBeVisible();
+}
+
+async function checkDuoLogRows(step: Locator, approval: Locator, logs: Locator, wait: string) {
+  const approvalRow = step.locator("[data-log-block] > div > div", { has: approval });
+  for (const row of [step, approvalRow]) {
+    const timestamp = row.locator(":scope > time");
+    await expect(timestamp).toBeVisible();
+    await expect(timestamp).toHaveText("09:31:00");
+    const lines = await timestamp.evaluate(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return new Set(Array.from(range.getClientRects(), line => line.top)).size;
+    });
+    expect(lines).toBe(1);
+  }
+  await expect(logs.locator("time")).toHaveCount(2);
+  await expect(logs).not.toContainText("Duo ·");
+  await expect(logs).not.toContainText(wait);
+}
+
 for (const { width, story, name, wait } of [
   { width: 1024, story: "logs/needs-duo", name: "Read request", wait: "11m 39s" },
   { width: 1440, story: "logs/needs-duo", name: "Read request", wait: "11m 39s" },
@@ -193,18 +226,7 @@ for (const { width, story, name, wait } of [
     await expect(elapsed).toBeVisible();
     await expect(elapsed).toHaveText(`Duo · ${wait}`);
     expect((await timeline.locator(".log-strip").innerText()).match(/Duo ·/gu)).toHaveLength(1);
-    const runTitle = page.getByRole("heading", { level: 2, name: "Alex Morgan", exact: true });
-    const header = panel.locator("header", { has: runTitle });
-    await expect(header).toHaveCount(1);
-    await expect(header.locator(runTitle)).toBeVisible();
-    await expect(header).not.toContainText("Needs Duo");
-    const accessibleHeader = await header.ariaSnapshot();
-    expect(accessibleHeader).toContain("Alex Morgan");
-    expect(accessibleHeader).not.toContain("Needs Duo");
-    await expect(header.locator(".log-status")).toBeEmpty();
-    await expect(header.locator(".log-status")).toHaveCSS("display", "none");
-    await expect(header.getByRole("button", { name: "Search logs", exact: true })).toBeVisible();
-    await expect(header.getByRole("button", { name: "More actions", exact: true })).toBeVisible();
+    await checkDuoHeader(page, panel);
     await expect(elapsed).toBeInViewport({ ratio: 1 });
     await expect(elapsed).toHaveCSS("white-space", "nowrap");
     expect(await elapsed.evaluate(node => getComputedStyle(node, "::before").content)).toBe("none");
@@ -220,21 +242,7 @@ for (const { width, story, name, wait } of [
     const heading = await title.boundingBox();
     expect(heading!.y + heading!.height).toBeLessThanOrEqual(bounds!.y);
     expect((await elapsed.boundingBox())!.y).toBeGreaterThanOrEqual(bounds!.y + bounds!.height);
-    const approvalRow = step.locator("[data-log-block] > div > div", { has: approval });
-    for (const row of [step, approvalRow]) {
-      const timestamp = row.locator(":scope > time");
-      await expect(timestamp).toBeVisible();
-      await expect(timestamp).toHaveText("09:31:00");
-      const lines = await timestamp.evaluate(node => {
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        return new Set(Array.from(range.getClientRects(), line => line.top)).size;
-      });
-      expect(lines).toBe(1);
-    }
-    await expect(logs.locator("time")).toHaveCount(2);
-    await expect(logs).not.toContainText("Duo ·");
-    await expect(logs).not.toContainText(wait);
+    await checkDuoLogRows(step, approval, logs, wait);
     const timer = await elapsed.boundingBox();
     expect(timer!.x).toBeLessThan(bounds!.x + bounds!.width);
     expect(timer!.x + timer!.width).toBeGreaterThan(bounds!.x);
