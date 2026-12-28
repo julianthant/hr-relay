@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useMemo, useState, useSyncExternalStore } from "react";
 import type { ActivityPopulationSelection } from "../../models/dashboard/activity.js";
 import type { ActivityDateRange } from "../surfaces/activity/activity-model.js";
 import type { AnalyticsData } from "../surfaces/activity/analytics-model.js";
@@ -6,7 +6,9 @@ import type { ActivityClient } from "./activity-wiring-adapter.js";
 import type { ActivityViewState } from "../surfaces/activity/activity-view-model.js";
 import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
 import { activityFailureText } from "./activity-browse.js";
-import { subscribeRunData } from "./run-data-changes.js";
+import { systemClock } from "../../rules/time/clock.js";
+import { ServedClockContext } from "./served-clock.js";
+import { type keptActivityRanges, subscribeRunData } from "./run-data-changes.js";
 import { useSettingsRead } from "./settings-read-model.js";
 import { projectActivityPopulation, projectAssistantUsage } from "./activity-population.js";
 
@@ -31,6 +33,14 @@ export function usePeriodSlots(primary: PeriodRequest, periods?: ActivityPeriods
     readers: readers.flatMap((reader, index) => reader === key ? [index] : []).join(),
   }));
   return { slots, index: (range: ActivityDateRange) => keys.indexOf(keyOf(range)), workflows, assistant };
+}
+
+type KeptPopulation = NonNullable<ReturnType<typeof keptActivityRanges.get>>["value"];
+export function useCurrentPopulation() {
+  const clock = useContext(ServedClockContext);
+  return useCallback((kept: KeptPopulation, version: number) =>
+    kept.readVersion === version && systemClock.monotonicMs() - kept.readAt < kept.lifetimeMs
+    && (!clock || Date.parse(clock.now()) < Date.parse(kept.selection.snapshot.expiresAt)), [clock]);
 }
 
 const projections = new WeakMap<ActivityPopulationSelection, ReturnType<typeof projectActivityPopulation>>();

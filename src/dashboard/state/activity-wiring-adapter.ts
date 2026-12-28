@@ -8,7 +8,7 @@ import type { WorkflowSourcePolicy } from "../app/workflow-sources.js";
 import type { DashboardClient } from "../client/index.js";
 import type { ActivityBrowse, ActivityDrilldownData } from "../surfaces/activity/activity-drilldown-model.js";
 import type { ActivityDateRange } from "../surfaces/activity/activity-model.js";
-import { usePeriodData, useAssistantUsage, usePeriodSlots, type ActivityPeriods, type PeriodRequest } from "./activity-periods.js";
+import { useCurrentPopulation, usePeriodData, useAssistantUsage, usePeriodSlots, type ActivityPeriods, type PeriodRequest } from "./activity-periods.js";
 import { activityFailureText, browseFailure, refused, watchActivityBrowse, type BrowseResult } from "./activity-browse.js";
 import { rememberRefusal, retainedBrowse, sameBrowseSelection, type BrowseRequest, type SettledBrowse } from "./activity-browse-view-model.js";
 import { useDashboardCommandBinding } from "./client-context-model.js";
@@ -27,10 +27,6 @@ function useActivityOwner(client: ActivityClient | undefined) {
   const actor = binding?.scope.actorId;
   return useMemo(() => [authority, actor, client], [authority, actor, client]);
 }
-type KeptPopulation = NonNullable<ReturnType<typeof keptActivityRanges.get>>["value"];
-function currentPopulation(kept: KeptPopulation, version: number): boolean {
-  return kept.readVersion === version && systemClock.monotonicMs() - kept.readAt < kept.lifetimeMs;
-}
 function admittedPopulation(snapshot: RetainedRead<ActivityPopulationSelection>, obsolete: RetainedRead<ActivityPopulationSelection> | undefined): RetainedRead<ActivityPopulationSelection> {
   return snapshot === obsolete && snapshot.state === "loaded" ? { state: "loading", value: snapshot.value } : snapshot;
 }
@@ -44,13 +40,14 @@ function useActivityRange(client: ActivityClient | undefined, range: PeriodReque
   const rangeKey = `${range.from}:${range.to}`;
   const revision = useMemo(() => (activeClient && keptActivityRanges.get(activeClient, owner, rangeKey)?.value.revision)
     ?? { from: request.from, to: request.to, version: 0 }, [activeClient, owner, rangeKey, request]);
+  const currentPopulation = useCurrentPopulation();
   const obsolete = useMemo(() => {
     if (!activeClient || !range.readers) return undefined;
     const kept = keptActivityRanges.get(activeClient, owner, rangeKey)?.value;
-    return kept && !currentPopulation(kept, revision.version) ? resource.snapshot() : undefined;
-  }, [activeClient, owner, rangeKey, revision, resource, range.readers]);
+    const loaded = resource.snapshot();
+    return kept && kept.selection === loaded.value && currentPopulation(kept, revision.version) ? undefined : loaded;
+  }, [activeClient, owner, rangeKey, revision, resource, range.readers, currentPopulation]);
   const base = admittedPopulation(snapshot, obsolete);
-  const selection = enabled ? base.value : undefined;
   const subscribe = useCallback((listener: () => void) => {
     if (!activeClient) return () => undefined;
     if (obsolete?.state === "loaded" && resource.snapshot() === obsolete) resource.invalidate();
@@ -80,8 +77,8 @@ function useActivityRange(client: ActivityClient | undefined, range: PeriodReque
       }, () => resource.snapshot());
     });
     return () => controller.abort();
-  }, [activeClient, request, resource, revision, version, owner, rangeKey, attempt, reset]);
-  return { request, resource, base, selection, owner, rangeKey, reset, refusal };
+  }, [activeClient, request, resource, revision, version, owner, rangeKey, attempt, reset, currentPopulation]);
+  return { request, resource, base, selection: enabled ? base.value : undefined, owner, rangeKey, reset, refusal };
 }
 type ActivityRange = ReturnType<typeof useActivityRange>;
 type Completed = { resource: SettingsRead<ActivityPopulationSelection>; selection: ActivityPopulationSelection; browse: Extract<ActivityDrilldownData, { state: "loaded" }> };
