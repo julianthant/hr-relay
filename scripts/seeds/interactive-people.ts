@@ -1,6 +1,6 @@
 import { CrmDiscoveredRecordSchema, type CrmDiscoveredRecord } from "../../src/models/systems/crm/search-onboarding-records.js";
 import { UcpathCandidateSchema, type UcpathCandidate } from "../../src/models/systems/ucpath/search-person-org.js";
-import { demoPeople, demoPersonName } from "./everyday-runs.js";
+import { demoPeople, demoPersonName, lookupOnlyPeople } from "./everyday-runs.js";
 
 export interface PreviewPerson {
   readonly emplId: string;
@@ -8,12 +8,12 @@ export interface PreviewPerson {
   readonly script: "found" | "slow" | "fails-first" | "absent";
 }
 
-function samplePerson(name: string, seededId: string, script: PreviewPerson["script"]): PreviewPerson {
-  return { emplId: `10${seededId.slice(2)}`, name, script };
+function samplePerson([name, emplId]: readonly [name: string, emplId: string, email?: string], script: PreviewPerson["script"]): PreviewPerson {
+  return { emplId, name, script };
 }
 
-const GUEST = samplePerson("Synthetic Guest", "00000042", "found");
-const ABSENT = samplePerson("Synthetic Nobody", "00000077", "absent");
+const GUEST = samplePerson(lookupOnlyPeople.guest, "found");
+const ABSENT = samplePerson(lookupOnlyPeople.absent, "absent");
 
 function scriptFor(name: string): PreviewPerson["script"] {
   if (name === demoPersonName("running")) return "slow";
@@ -21,7 +21,7 @@ function scriptFor(name: string): PreviewPerson["script"] {
 }
 
 const PEOPLE: readonly PreviewPerson[] = [
-  ...demoPeople.map(([name, seededId]) => samplePerson(name, seededId, scriptFor(name))),
+  ...demoPeople.map(person => samplePerson(person, scriptFor(person[0]))),
   ABSENT,
   GUEST,
 ];
