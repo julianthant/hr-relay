@@ -125,7 +125,8 @@ export function IdleRefreshRing({ countdown }: { countdown: IdleSessionCountdown
 }
 
 function WorkerOperationNote({ operation }: { operation?: SessionPreviewOperation }) {
-  if (operation?.state === "refused") {
+  if (!operation) return null;
+  if (operation.state === "refused") {
     const { message } = operation;
     const action = message.replace(/\.$/u, "").split(". ").at(-1);
     const short = message.endsWith("already finished or changed") ? "Run changed, check it again" : action;
@@ -135,7 +136,6 @@ function WorkerOperationNote({ operation }: { operation?: SessionPreviewOperatio
       </div>
     </Tooltip>;
   }
-  return <div role="status" className="min-w-0 text-caption text-ui-secondary [overflow-wrap:anywhere]">
-    {operation?.request.action !== "refresh" && operation?.message}
-  </div>;
+  if (operation.request.action === "refresh") return null;
+  return <div role="status" className="min-w-0 text-caption text-ui-secondary [overflow-wrap:anywhere]">{operation.message}</div>;
 }
