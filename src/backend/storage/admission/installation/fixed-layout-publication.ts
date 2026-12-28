@@ -1,4 +1,4 @@
-import { publishLayoutStage } from "../../layout-stage.js";
+import { publishLayoutBindings } from "../../layout-stage.js";
 import { lstatSync, readdirSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { rebuildRuntimeIsolation } from "../../../app/config/runtime-isolation.js";
@@ -44,6 +44,40 @@ export function fixedLayoutBindings({ lease, readLocator }: FixedLayoutOwner, ta
   ];
 }
 
+function treePath(intent: FixedLayoutIntent, tree: string) {
+  const target = join(intent.targetWorkspace, ".tracker", tree);
+  return lstatMaybe(target) ? target : join(intent.sourceWorkspace, ".tracker", tree);
+}
+
+function assertOwnerBindings(intent: FixedLayoutIntent) {
+  const { installationId, sourceWorkspace, targetWorkspace } = intent;
+  for (const binding of fixedLayoutBindingEntries(intent)) {
+    const path = join(treePath(intent, binding.tree), binding.path);
+    const { bytes } = backupFile(path);
+    const published = backupHash(bytes) === binding.after;
+    const workspace = published ? targetWorkspace : sourceWorkspace;
+    let expected: string;
+    if (binding.role === "locator") {
+      const stateRoot = join(sourceWorkspace, rebuildRuntimeIsolation.stateRoot);
+      const roots = { stateRoot, artifactRoot: join(stateRoot, "artifacts") };
+      const locator = LocatorSchema.parse({ schemaVersion: 3, installationId, generation: 0 });
+      const allowed = [locator, { ...locator, schemaVersion: 1, ...roots },
+        { ...locator, schemaVersion: 2, ...roots, stateRootGeneration: 0, artifactRootGeneration: 0 }];
+      const observed = canonicalJsonStringify(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(bytes)));
+      if (!allowed.some(value => canonicalJsonStringify(value) === observed)) fail("fixed-layout-locator-foreign");
+      expected = JSON.stringify(locator);
+    } else {
+      const record = binding.role === "installation" ? readStrict(path, InstallationSchema) : readStrict(path, MarkerSchema);
+      if (record.workspace !== workspace || record.installationId !== installationId
+        || "role" in record && (record.role !== binding.role || record.generation !== 0)) fail("fixed-layout-owner-foreign");
+      expected = JSON.stringify({ ...record, workspace: targetWorkspace });
+      const original = JSON.stringify({ ...record, workspace: sourceWorkspace }) + "\n";
+      if (backupHash(Buffer.from(original)) !== binding.before) fail("fixed-layout-owner-unproved");
+    }
+    if (binding.content !== expected + "\n") fail("fixed-layout-binding-unbound");
+  }
+}
+
 function retainJournal(intent: FixedLayoutIntent, includeBindings = false) {
   const root = join(intent.targetWorkspace, ".tracker");
   const observe = () => {
@@ -52,6 +86,12 @@ function retainJournal(intent: FixedLayoutIntent, includeBindings = false) {
       for (const dir of ["data", "data/artifacts", "control"]) {
         const stage = join(dir, `.fixed-layout-${intent.operationId}.stage`);
         if (lstatMaybe(join(root, stage))) names.push(stage);
+      }
+    }
+    if (includeBindings) {
+      for (const binding of fixedLayoutBindingEntries(intent)) {
+        const dir = treePath(intent, binding.tree);
+        if (dir === join(root, binding.tree)) names.push(join(binding.tree, binding.path));
       }
     }
     return names.sort().map(name => {
@@ -102,7 +142,9 @@ export async function prepareFixedLayoutPublication({ movingProfileIds, lease, r
   proveProfileRootsUnused([readLocator().stateRoot]);
   assertFixedLayoutEntries(intent.data, fixedLayoutEntries(readLocator().stateRoot));
   assertFixedLayoutEntries(intent.control, fixedLayoutEntries(join(context.workspace, CONTROL)));
-  lease.assertOfflineMaintenance(operation); publishFixedLayoutIntent(operation, intent);
+  assertOwnerBindings(intent);
+  lease.assertOfflineMaintenance(operation);
+  publishFixedLayoutIntent(operation, intent);
   checkMovingLayout(movingProfileIds, intent);
   return issueFixedLayoutPublication(movingProfileIds, lease.lifetime, intent);
 }
@@ -134,7 +176,11 @@ export function recoverFixedLayoutPublication(movingProfileIds: MovingIds, targe
   let retain = false;
   try {
     assertNoOldBuildRuntimeArtifacts(intent.sourceWorkspace);
-    if (intent.phase === "moving") checkMovingLayout(movingProfileIds, intent); else assertFixedLayoutConfiguring(intent);
+    if (intent.phase === "moving") checkMovingLayout(movingProfileIds, intent);
+    else {
+      assertOwnerBindings(intent);
+      assertFixedLayoutConfiguring(intent);
+    }
     proveProfileRootsUnused([join(intent.sourceWorkspace, rebuildRuntimeIsolation.stateRoot), join(targetWorkspace, rebuildRuntimeIsolation.stateRoot)]);
     return issueFixedLayoutPublication(movingProfileIds, lifetime, intent);
   } catch (error) {
@@ -149,11 +195,8 @@ export function recoverFixedLayoutPublication(movingProfileIds: MovingIds, targe
 
 function checkMovingLayout(movingProfileIds: MovingIds, intent: FixedLayoutIntent, completed = false) {
   assertFixedLayoutMove(intent, completed);
-  const location = (tree: string) => {
-    const target = join(intent.targetWorkspace, ".tracker", tree);
-    return lstatMaybe(target) ? target : join(intent.sourceWorkspace, ".tracker", tree);
-  };
-  const ids = movingProfileIds(location("data"), location("control"), intent.installationId);
+  assertOwnerBindings(intent);
+  const ids = movingProfileIds(treePath(intent, "data"), treePath(intent, "control"), intent.installationId);
   if (ids.length !== intent.profiles.length || intent.profiles.some(plan => !ids.includes(plan.profileId))) fail("fixed-layout-profile-membership-mismatch");
 }
 
@@ -166,6 +209,7 @@ function moveFixedLayoutFiles(movingProfileIds: MovingIds, operation: OfflineMai
   publishFixedLayoutIntent(operation, intent);
   const checkJournal = retainJournal(intent);
   const checkStage = retainJournal(intent, true);
+  const resumed = lstatMaybe(join(intent.targetWorkspace, ".tracker", "control")) !== undefined;
   const source = join(intent.sourceWorkspace, ".tracker"), target = join(intent.targetWorkspace, ".tracker");
   const held = () => {
     operation.assertHeld();
@@ -193,25 +237,12 @@ function moveFixedLayoutFiles(movingProfileIds: MovingIds, operation: OfflineMai
     renameSync(join(source, "control"), join(target, "control")); fsyncPath(source); fsyncPath(target);
   }
   held();
-  publishBindings(intent, target, held, checkStage);
+  publishLayoutBindings(fixedLayoutBindingEntries(intent), { target, held, operationId: intent.operationId,
+    checkStage: resumed ? checkStage : retainJournal(intent, true) });
   operation.assertHeld();
   checkMovingLayout(movingProfileIds, intent, true);
   checkJournal();
   return publishFixedLayoutIntent(operation, { ...intent, phase: "configuring" });
-}
-
-function publishBindings(intent: FixedLayoutIntent, target: string, held: () => void, checkStage: () => void) {
-  let first = true;
-  for (const binding of fixedLayoutBindingEntries(intent)) {
-    held();
-    const path = join(target, binding.tree, binding.path);
-    if (backupHash(backupFile(path, "managed data").bytes) === binding.after) continue;
-    const stage = join(dirname(path), `.fixed-layout-${intent.operationId}.stage`);
-    if (first) checkStage();
-    publishLayoutStage(stage, path, Buffer.from(binding.content), { resume: first, before: held });
-    first = false;
-    fsyncPath(dirname(path));
-  }
 }
 
 function publishLayout(movingProfileIds: MovingIds, intent: FixedLayoutIntent, lifetime: RuntimeLifetimeLock, consume: () => void): string {
@@ -227,6 +258,7 @@ function publishLayout(movingProfileIds: MovingIds, intent: FixedLayoutIntent, l
     else if (intent.phase !== "configuring") fail("fixed-layout-publication-phase-invalid");
     const current = readFixedLayoutIntent(intent.targetWorkspace);
     if (current === undefined || current.phase !== "configuring") fail("fixed-layout-publication-missing");
+    assertOwnerBindings(current);
     assertFixedLayoutConfiguring(current);
     proveProfileRootsUnused([join(intent.sourceWorkspace, rebuildRuntimeIsolation.stateRoot), join(intent.targetWorkspace, rebuildRuntimeIsolation.stateRoot)]);
     consume();

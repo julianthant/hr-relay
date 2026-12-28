@@ -1,8 +1,10 @@
+import type { fixedLayoutBindingEntries } from "./maintenance/fixed-layout.js";
+import { file as backupFile, hash as backupHash } from "./maintenance/existing-data-backup-files.js";
 import { constants, closeSync, fstatSync, lstatSync, openSync, writeFileSync, type BigIntStats } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { readPrivateFile } from "./configuration/credential-safe-file.js";
 import { sameDirectory } from "./file-identity.js";
-import { privatePathRejects, replacePrivateFile, syncPrivateDescriptor } from "./private-path.js";
+import { fsyncPath, privatePathRejects, replacePrivateFile, syncPrivateDescriptor } from "./private-path.js";
 import { retainAuthoritySourceClosure } from "./source-closure.js";
 import { assertWindowsPrivateParent } from "./windows-private-path.js";
 
@@ -48,4 +50,31 @@ export function publishLayoutStage(stage: string, path: string, bytes: Buffer, o
   check(stage);
   replacePrivateFile(stage, path);
   check(path);
+  return identity;
+}
+
+export function publishLayoutBindings(bindings: ReturnType<typeof fixedLayoutBindingEntries>, { target, held, checkStage, operationId }: {
+  target: string; held(): void; checkStage(): void; operationId: string;
+}) {
+  checkStage();
+  const identities = new Map(bindings.map(row => [row.role, backupFile(join(target, row.tree, row.path)).identity]));
+  const check = () => {
+    held();
+    for (const row of bindings) {
+      const expected = identities.get(row.role);
+      if (!expected || !sameDirectory(expected, backupFile(join(target, row.tree, row.path)).identity)) throw new Error("fixed-layout-binding-changed");
+    }
+  };
+  let first = true;
+  for (const binding of bindings) {
+    check();
+    const path = join(target, binding.tree, binding.path);
+    if (backupHash(backupFile(path, "managed data").bytes) === binding.after) continue;
+    const stage = join(dirname(path), `.fixed-layout-${operationId}.stage`);
+    if (first) checkStage();
+    identities.set(binding.role, publishLayoutStage(stage, path, Buffer.from(binding.content), { resume: first, before: check }));
+    first = false;
+    fsyncPath(dirname(path));
+  }
+  check();
 }
