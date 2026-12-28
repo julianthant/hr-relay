@@ -1,0 +1,219 @@
+[
+  {
+    "file": "tests/dashboard/app/dashboard-app.pause.integration.test.ts",
+    "blob": "18b3e4fc36fbd8066cacfafcdc4d08447b2122bd",
+    "sessions": 1,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072125841",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/app/workspace-queue-model.integration.test.ts",
+    "blob": "71a0311df88c936c720fc934c9b6ce5dec35ece7",
+    "sessions": 1,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072125693",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/app/workspace-signals-model.integration.test.ts",
+    "blob": "4f9346534dda3b5261d985d9afa9bd41664d5417",
+    "sessions": 1,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072125693",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/activity/activity.periods.integration.test.ts",
+    "blob": "28fd9b4d26593871b05983594b29fe9a3605d5ac",
+    "sessions": 5,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072125814",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/explorer/explorer.invalidation.integration.test.ts",
+    "blob": "60a27da54118fafd08ab95c58bdda4285fd9a0d2",
+    "sessions": 1,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072126491",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/run-detail/log-panel.search.integration.test.ts",
+    "blob": "c56b613ee6bb892bb44e4406a14370abb511b9dd",
+    "sessions": 2,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072125693",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/run-detail/logs/log-decision.failed-run.integration.test.ts",
+    "blob": "8f34d28c092d9bf4aff223eebdb0ae0ffdd36d12",
+    "sessions": 3,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459734",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/surfaces/run-detail/logs/log-decision.hire-review.integration.test.ts",
+    "blob": "129e6b61e9c0231e63a4243698ad736adccb19ab",
+    "sessions": 2,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072126491",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/run-detail/logs/log-decision.identity.integration.test.ts",
+    "blob": "bdb107d93c785676efe671e2e99c4186b49c5167",
+    "sessions": 3,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072125841",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/run-detail/logs/log-decision.parked-write.integration.test.ts",
+    "blob": "1a13bb4ecb482139e608920b5e5243a581ce8cce",
+    "sessions": 13,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072125841",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/run-detail/logs/log-decision.reference.integration.test.ts",
+    "blob": "9b8a7c93582ea40d476077fc5228db8a46c4267d",
+    "sessions": 1,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459515",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/surfaces/run-detail/logs/log-decision.termination-save.integration.test.ts",
+    "blob": "d9e4454d39e186a1f223e8350298ea346b19a5c7",
+    "sessions": 1,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459573",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/surfaces/run-detail/logs/log-sample.run-states.integration.test.ts",
+    "blob": "2f47efbf965529da976d09f3bd929cd2a5050225",
+    "sessions": 3,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072125814",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/run-detail/logs/typed-values-model.integration.test.ts",
+    "blob": "03782bbd1e1ba65a085eceb58a5224146a0844b9",
+    "sessions": 1,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072126024",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/run-start/run-start.oath-upload.integration.test.ts",
+    "blob": "19f62292a3242256a27afba28b1a52889af8926f",
+    "sessions": 1,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072126491",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/run-start/run-workbook-rows-model.visibility.integration.test.ts",
+    "blob": "14ac4a5a9b92a53091b86ca94119f53db3bea4a4",
+    "sessions": 7,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072126024",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/shared/actions/actions.pause.integration.test.ts",
+    "blob": "313098f982a2f1f5573b4fbf5bc28d85c1783551",
+    "sessions": 1,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072125693",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/shell/assistant-panel-model.integration.test.ts",
+    "blob": "2d51af367301b47ca725635bafd72e667b27be96",
+    "sessions": 4,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072126024",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/shell/assistant-panel.retention-direct.integration.test.ts",
+    "blob": "1032c56733514e6e0afaf4d84da1637b5d30ae2f",
+    "sessions": 26,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459493",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/surfaces/shell/assistant-panel.retention-identity.integration.test.ts",
+    "blob": "adf4da3a5b5a5bb417dd3fea5d334e70f386264e",
+    "sessions": 20,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459734",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/surfaces/shell/assistant-panel.retention-queue.integration.test.ts",
+    "blob": "391cad4ab37556718018cebbb6dfc03ca0d8732f",
+    "sessions": 25,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072125814",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/shell/assistant-panel.title-reentry.integration.test.ts",
+    "blob": "99f200e46bbe3dbef181cccb781b0c695fff48b8",
+    "sessions": 3,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072125841",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/shell/assistant-panel.title.integration.test.ts",
+    "blob": "ce78050fde69cc90fffb0b9d3d86d659f86691c5",
+    "sessions": 42,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459615",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/surfaces/shell/composer-model.integration.test.ts",
+    "blob": "dcfdbbae99c690b3be63514c16948c2fef1d16a7",
+    "sessions": 11,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072125693",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/shell/hub-shell.model-choice.integration.test.ts",
+    "blob": "ad7fded02900d653e3808ad54893ee2dacc87bb7",
+    "sessions": 1,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072126158",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/spreadsheets/design/daily-records-today.integration.test.ts",
+    "blob": "fc4cf5f9fa039319c84f07d5016501a72d7377a0",
+    "sessions": 1,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072126024",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/spreadsheets/design/sheets-v2.catalog-recovery.integration.test.ts",
+    "blob": "114f05b4efe51e931b52d6ebfd69f33f507c231e",
+    "sessions": 18,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072126491",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/spreadsheets/design/sheets-v2.idle-library.integration.test.ts",
+    "blob": "c532664cefcbe4aa342184c8e57215cf35c5f913",
+    "sessions": 54,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072126158",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/spreadsheets/design/sheets-v2.idle-open.integration.test.ts",
+    "blob": "717b3f44791dfd359278f69c13df58e9bd56b54a",
+    "sessions": 17,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072125841",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/spreadsheets/design/sheets-v2.library-screens.integration.test.ts",
+    "blob": "f07aa0e100fec9b79679316db71738c18a93f0a3",
+    "sessions": 3,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072125693",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
+    "file": "tests/dashboard/surfaces/spreadsheets/design/sheets-v2.sync-feedback.integration.test.ts",
+    "blob": "c2a7bc5ae17749390d46760207b7ae366d1835f3",
+    "sessions": 1,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459493",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  }
+]

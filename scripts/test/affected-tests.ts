@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { balance, NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
 import { ImportGraph } from "./import-graph.js";
+import { balanceLandingSessions, readLandingSessions } from "./landing-sessions.js";
 import { isDirectExecution } from "./scope-files.js";
 
 const shardSeconds = 300;
@@ -17,7 +18,7 @@ const observations = z.array(z.strictObject({
   weight: z.number().nonnegative(),
   source: z.string().regex(/^https:\/\/github\.com\/julianthant\/hr-relay\/actions\/runs\/[1-9]\d*\/job\/[1-9]\d*$/u),
   commit: objectId,
-})).max(31).refine(rows => new Set(rows.map(row => row.file)).size === rows.length, "Duplicate landing weight file");
+})).max(33).refine(rows => new Set(rows.map(row => row.file)).size === rows.length, "Duplicate landing weight file");
 
 const globalInputs = [
   "vitest.config.ts",
@@ -150,10 +151,11 @@ function packByDistance(files: readonly string[], weight: (file: string) => numb
 }
 
 function spreadLanding(files: readonly string[], jobs: number, weight: (file: string) => number,
-  options: { durations: Readonly<Record<string, number>>; supplemental: Readonly<Record<string, number>> }) {
-  const { durations, supplemental } = options;
+  options: { durations: Readonly<Record<string, number>>; supplemental: Readonly<Record<string, number>>; sessions: Readonly<Record<string, number>> }) {
+  const { durations, supplemental, sessions } = options;
   const hinted = files.some(file => durations[file] === undefined && supplemental[file] !== undefined);
   const effective = (file: string) => Math.max(0.1, durations[file] ?? supplemental[file] ?? weight(file));
+  if (files.some(file => sessions[file] !== undefined)) return balanceLandingSessions(files, jobs, effective, { durations, sessions });
   const shards = balance(files, jobs, hinted ? effective : weight);
   const unknown = (file: string) => durations[file] === undefined;
   const maximum = Math.ceil(files.filter(unknown).length / jobs);
@@ -176,8 +178,8 @@ function spreadLanding(files: readonly string[], jobs: number, weight: (file: st
 }
 
 function pack(files: readonly string[], durations: Readonly<Record<string, number>>, limit: number,
-  options: { distances: ReadonlyMap<string, number>; supplemental: Readonly<Record<string, number>> }) {
-  const { distances, supplemental } = options;
+  options: { distances: ReadonlyMap<string, number>; supplemental: Readonly<Record<string, number>>; sessions: Readonly<Record<string, number>> }) {
+  const { distances, supplemental, sessions } = options;
   const landing = limit === landingLimit;
   const samples = landing
     ? Object.entries(durations).filter(([file]) => file.endsWith(".integration.test.ts")).map(([, seconds]) => seconds)
@@ -193,7 +195,7 @@ function pack(files: readonly string[], durations: Readonly<Record<string, numbe
     const { shards, pastCap } = packByDistance(files, weight, limit, distances);
     const selected = shards.flat();
     const shardCount = Math.min(limit, packInOrder(selected, weight).length);
-    return { shards: shardCount ? spreadLanding(selected, shardCount, weight, { durations, supplemental }) : [], shardCount, pastCap };
+    return { shards: shardCount ? spreadLanding(selected, shardCount, weight, { durations, supplemental, sessions }) : [], shardCount, pastCap };
   }
   const shards = packInOrder(files, weight);
   return { shards: shards.slice(0, limit), shardCount: shards.length, pastCap: shards.slice(limit).flat() };
@@ -258,7 +260,8 @@ export function createAffectedTestsPlanner(root: string, excludedTests: Readonly
       && (global || distances.has(file)))
       .sort((a, b) => (distances.get(a) ?? Infinity) - (distances.get(b) ?? Infinity) || a.localeCompare(b));
     const supplemental = limit === landingLimit ? readLandingWeights(root, files) : {};
-    const packed = pack(ordered.filter(file => !excludedTests.has(file)), durations, limit, { distances, supplemental });
+    const sessions = limit === landingLimit ? readLandingSessions(root, files) : {};
+    const packed = pack(ordered.filter(file => !excludedTests.has(file)), durations, limit, { distances, supplemental, sessions });
     return {
       core: global || packed.pastCap.length > 0,
       ...packed,

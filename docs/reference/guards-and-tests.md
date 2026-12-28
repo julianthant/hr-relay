@@ -217,17 +217,27 @@ variation within the 20-minute job deadline. A missing landing time counts as th
 positive integration times, or one second if none exist.
 
 Landing runs use the 300-second target to choose up to six shards for the files that fit.
-They assign those files longest first to the lightest shard. Each shard gets at most its
-rounded-up share of files without a time.
+Each shard gets at most its rounded-up share of files without a time.
 For final landing redistribution only, `scripts/test/landing-weights.json` supplies reviewed
 successful-job observations for files absent from the ordinary timing map. Each row records
 the repository-relative file, exact Git blob, existing duration unit, source job URL and
 source commit. Only a blob matching the planned head applies; ordinary timings take precedence.
-The bounded input rejects malformed or duplicate rows. It performs no artifact lookup.
+The input accepts at most 33 rows and rejects malformed or duplicate rows. It performs no artifact lookup.
 These hints leave admission, its mean, `pastCap`, shard count and two-job plans unchanged.
 Hinted files still count toward the ordinary unknown-file cap. When cap repair is needed,
 it moves the lightest excess files to the lightest jobs with room under that cap.
-With no applicable hint, landing distribution retains its ordinary behavior.
+`scripts/test/landing-sessions.json` supplies at most 31 reviewed serialized-session counts,
+each bound to an exact test blob and recording its source job URL and commit. A row represents
+a completed file block with no failed case, every session ready and every cleanup returned;
+the enclosing job may fail or be cancelled elsewhere. Missing or malformed input fails planning.
+Counts apply only to matching, already-selected files during final landing distribution.
+Files with counts go first in descending session count, breaking ties by effective duration
+then path. Each goes to the eligible shard with the fewest known sessions, breaking ties by
+duration load then shard order. Remaining files go longest first to the lightest eligible shard.
+Eligibility preserves the ordinary unknown-file cap throughout both phases. Counts never become
+durations or change admission, `pastCap`, shard count, two-job plans, deadlines or isolation.
+Without applicable counts, distribution keeps the duration balance and cap repair above;
+without either kind of applicable observation, it retains its ordinary behavior.
 The `development` gate requires checks, docs, every selected proof and
 a skipped result for each omitted job. All development PRs use the result from the head push.
 `pr.yml` runs only `PR metadata`. It checks names, branch scope and the workflow allowlist on

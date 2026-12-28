@@ -133,6 +133,13 @@
     "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
   },
   {
+    "file": "tests/dashboard/surfaces/shell/assistant-panel.retention-queue.integration.test.ts",
+    "blob": "391cad4ab37556718018cebbb6dfc03ca0d8732f",
+    "weight": 191.8,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072125814",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
+  },
+  {
     "file": "tests/dashboard/surfaces/shell/assistant-panel.title-history.integration.test.ts",
     "blob": "f058af1eca418a6384a3d9b3cf73273a3a51ac49",
     "weight": 0.4,
@@ -166,6 +173,13 @@
     "weight": 15.9,
     "source": "https://github.com/julianthant/hr-relay/actions/runs/52361839688/job/161956516709",
     "commit": "1721f85a26dee1d633ab14dddeaab3eee92da34a"
+  },
+  {
+    "file": "tests/dashboard/surfaces/spreadsheets/design/sheets-v2.catalog-recovery.integration.test.ts",
+    "blob": "114f05b4efe51e931b52d6ebfd69f33f507c231e",
+    "weight": 191.1,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072126491",
+    "commit": "ac39666668f06d10eb7fe471f053a554262d875f"
   },
   {
     "file": "tests/dashboard/surfaces/spreadsheets/design/sheets-v2.idle-library.integration.test.ts",
