@@ -1,5 +1,5 @@
-import type { Locator, Page, Route } from "@playwright/test";
-import { failMappingReadback, mappingFocusCsv, selectFilteredRows } from "../support/fixtures/dashboard/spreadsheet-focus-fixtures.js";
+import type { Locator, Page } from "@playwright/test";
+import { failMappingReadback, mappingFocusCsv, saveRoster, selectFilteredRows } from "../support/fixtures/dashboard/spreadsheet-focus-fixtures.js";
 import { DESKTOP_VIEWPORTS, type DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
@@ -35,43 +35,6 @@ test("imports both CSV sizes, opens their saved rows, and picks both as run refe
     await expect(dashboard.dialog).toBeHidden();
   }, { timeout: 20_000 });
 });
-
-async function saveRoster(page: Page) {
-  const save = page.getByRole("button", { name: "Add to library", exact: true });
-  await expect(save).toBeEnabled();
-  const release = Promise.withResolvers<void>();
-  const importPath = (url: URL) => url.pathname === "/api/v1/workbooks/import";
-  let posts = 0;
-  const holdImport = async (route: Route) => {
-    if (route.request().method() !== "POST") {
-      await route.fallback();
-      return;
-    }
-    posts++;
-    await release.promise;
-    await route.continue();
-  };
-  await page.route(importPath, holdImport);
-  try {
-    const imported = page.locator('[data-slot="toast-title"]').filter({ hasText: /^Spreadsheet imported$/u });
-    await expect(imported).toBeHidden();
-    await save.click();
-    await expect.poll(() => posts, { message: "The local CSV reached the workbook import route" }).toBe(1);
-    await expect(save).toBeDisabled();
-    await expect(page.getByRole("button", { name: "Discard", exact: true })).toBeDisabled();
-    const trail = page.getByRole("navigation", { name: "Breadcrumb" });
-    await expect(trail.getByRole("button", { name: "Back", exact: true })).toBeDisabled();
-    await expect(trail.getByRole("button", { name: "Spreadsheets", exact: true })).toBeDisabled();
-    await expect(page.getByText("Spreadsheet imported", { exact: true })).toBeHidden();
-    release.resolve();
-    await expect(save).toBeHidden();
-    await expect(imported).toBeVisible();
-    expect(posts, "Exactly one POST added the roster to the library").toBe(1);
-  } finally {
-    release.resolve();
-    await page.unroute(importPath, holdImport);
-  }
-}
 
 async function importRoster(page: Page, dashboard: DashboardPage, file: Locator, { name, rows, windowed }: { name: string; rows: number; windowed: boolean }) {
   const firstEid = 10_000_001;
