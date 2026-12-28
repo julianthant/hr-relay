@@ -24,25 +24,24 @@ async function openShell(mode: string, holdSelection = false) {
   const listed = Promise.withResolvers<void>(), loaded = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), received = Promise.withResolvers<void>();
   const relay = await world.open(), { client } = relay;
   await client.readProfileSession();
-  const { assistantHistoryWrite: write, assistantConversation: read, assistantChangeTurn: change } = client;
-  assert.ok(write && read && change && client.assistantHistory);
+  const write = client.assistantHistoryWrite?.bind(client), read = client.assistantConversation?.bind(client);
+  const change = client.assistantChangeTurn?.bind(client), list = client.assistantHistory?.bind(client);
+  assert.ok(write && read && change && list);
   const requests: AssistantM1Request[] = [], renames: AssistantHistoryOperation[] = [];
   const creates: string[] = [], selections: AssistantHistoryOperation[] = [], clears: AssistantHistoryOperation[] = [];
   let selecting = false;
   const queries: DashboardClient = {
     ...client,
     async assistantHistory(signal) {
-      if (selecting) {
+      const selectionRead = selecting;
+      if (selectionRead) {
         reading.resolve();
         await readback.promise;
         if (mode === 'read failure' || mode === 'old failure' && selections.length === 1) throw Error('Selection read failed');
-        const list = await client.assistantHistory!(signal);
-        listed.resolve();
-        return list;
       }
-      const list = await client.assistantHistory!(signal);
-      if (mode === 'manual' && list.chats[0]?.revision === 3) listed.resolve();
-      return list;
+      const rows = await list(signal);
+      if (selectionRead || mode === 'manual' && rows.chats[0]?.revision === 3) listed.resolve();
+      return rows;
     },
     async assistantHistoryWrite(operation, signal) {
       if (operation.operation === 'create') creates.push(operation.conversationId);
@@ -147,7 +146,7 @@ async function openShell(mode: string, holdSelection = false) {
     return mount('initial');
   };
   return { relay, mount, close, send, startPrompt, edit, press, header, waitTitle, waitAnswer, finishReadback, settle, read, write, refresh,
-    creates, listed, loaded, releaseSelection, selections, clears, saved, readback, panel, host, requests, renames, received: received.promise, list: client.assistantHistory };
+    creates, listed, loaded, releaseSelection, selections, clears, saved, readback, panel, host, requests, renames, received: received.promise, list };
 }
 it.each(['direct', 'lost', 'queue', 'stale', 'refresh', 'replacement'])('names only the first answered request after setup with %s', async mode => {
   const screen = await openShell(mode), { relay, requests, renames, panel } = screen;
