@@ -14,6 +14,7 @@ import { readDelegationCancellation } from "../../storage/sqlite/delegation-auth
 import { buildTimelineSteps } from "./run-detail-steps.js";
 import { replayPresentation } from "../projections/run-state-presentation.js";
 import type { projectDetailEvents } from "./run-detail-events.js";
+import { runPositionOf } from "../../../rules/runs/run-status.js";
 import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety-primitives.js";
 import type { DetailFacts } from "./run-detail.js";
 
