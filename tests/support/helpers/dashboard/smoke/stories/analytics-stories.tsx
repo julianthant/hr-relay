@@ -32,11 +32,12 @@ function scene(title: string, input: Scene = {}): Story {
   return { title, render: () => <AnalyticsStoryPage scene={input} />, ready: READY, ...(input.play === undefined ? {} : { play: input.play }), ...input.story };
 }
 
+const history = (page: Page) => page.getByRole("region", { name: "Runs history", exact: true });
 const openMenu = (name: string | RegExp) => async (page: Page): Promise<void> => {
-  await page.getByRole("button", { name, exact: typeof name === "string" }).press("Enter");
+  await history(page).getByRole("button", { name, exact: typeof name === "string" }).press("Enter");
 };
 const period = (name: string) => async (page: Page): Promise<void> => {
-  await page.getByRole("button", { name: / Dates$/u }).click();
+  await history(page).getByRole("button", { name: / Dates$/u }).click();
   await page.getByRole("menuitemradio", { name, exact: true }).click();
 };
 const click = (name: string | RegExp, role: "button" | "link" | "radio" | "menuitemradio" = "button") => async (page: Page): Promise<void> => {
@@ -55,7 +56,7 @@ const VIEW = {
 } satisfies Record<ActivityViewState["state"], Story>;
 
 type ReportContents = Exclude<ActivitySampleState, "normal" | "loading" | "unavailable">;
-const selectLongWorkflow = then(click("All workflows"), click(/^Separations for/u, "menuitemradio"));
+const selectLongWorkflow = then(openMenu("All workflows"), click(/^Separations for/u, "menuitemradio"));
 const CONTENTS = {
   "one-run": scene("One run without assistant activity", { report: { scenario: "one-run" } }),
   "long-name": scene("A long workflow selected", { report: { scenario: "long-name" },
@@ -64,9 +65,17 @@ const CONTENTS = {
   incomplete: scene("A report with no times or evidence", { report: { scenario: "incomplete" }, story: { ready: 'text="Runs"' } }),
 } satisfies Record<ReportContents, Story>;
 
-type View = "workflow-tooltip"
+type View = "independent" | "workflow-tooltip"
   | "chart-hover" | "chart-focus" | "dates" | "custom" | "workflows" | "focus" | "range-30d" | "range-90d" | "range-refused" | "period-updating" | "one-workflow" | "workflow-details";
 const PICK = {
+  independent: scene("A month of runs, a week of workflows and 90 days of Assistant usage", {
+    play: async page => {
+      await history(page).getByRole("radio", { name: "30d" }).press("Space");
+      await page.getByRole("region", { name: "Assistant", exact: true }).getByRole("button", { name: / Dates$/u }).click();
+      await page.getByRole("menuitemradio", { name: "Last 90 days" }).click();
+    },
+    story: { ready: '[aria-label="Assistant"] button[aria-label="Last 90 days Dates"]' },
+  }),
   "workflow-tooltip": scene("Full workflow name on hover", { report: { scenario: "long-name" },
     play: then(selectLongWorkflow, async page => page.getByRole("button", { name: /^Separations for/u }).locator(".truncate").hover()), story: { ready: "role=tooltip" } }),
   "chart-hover": scene("Runs figures for the day under the pointer", {
@@ -81,11 +90,11 @@ const PICK = {
   custom: scene("Custom date fields", { play: period("Custom date"), story: { ready: 'button[aria-label^="Choose end date"]' } }),
   workflows: scene("Workflow menu", { play: openMenu("All workflows"), story: { ready: "role=menu" } }),
   focus: scene("Focused workflow", { play: async page => page.getByRole("button", { name: "Show Separations details" }).focus(), story: { ready: "tbody button:focus" } }),
-  "range-30d": scene("The last 30 days", { play: period("Last 30 days"), story: { ready: 'text="Runs"' } }),
+  "range-30d": scene("The last 30 days", { play: async page => history(page).getByRole("radio", { name: "30d" }).press("Space"), story: { ready: 'text="Runs"' } }),
   "range-90d": scene("The last 90 days", { play: period("Last 90 days"), story: { ready: 'text="Runs"' } }),
-  "range-refused": scene("An address with a date range that is not valid", { range: "later..earlier", story: { ready: 'text="Choose both dates"' } }),
-  "period-updating": scene("The next period read while the last one stays", { range: "2026-08-28..2026-09-26", report: { held: true }, story: { ready: '[data-analytics-reading] > *' } }),
-  "one-workflow": scene("One workflow chosen", { play: then(click("All workflows"), click("Separations", "menuitemradio")), story: { ready: 'button:has-text("Separations")' } }),
+  "range-refused": scene("An address with a date range that is not valid", { range: "later..earlier", story: { ready: '[aria-label="Runs history"] >> text="Choose both dates"'  } }),
+  "period-updating": scene("The next period read while the last one stays", { range: "2026-08-28..2026-09-26", report: { held: true }, story: { ready: '[aria-label="Runs history"] [data-analytics-reading] > *'  } }),
+  "one-workflow": scene("One workflow chosen", { play: then(openMenu("All workflows"), click("Separations", "menuitemradio")), story: { ready: 'button:has-text("Separations")' } }),
   "workflow-details": scene("A workflow row opened", { play: click("Show Separations details"), story: { ready: 'text="Open runs"' } }),
 } satisfies Record<View, Story>;
 

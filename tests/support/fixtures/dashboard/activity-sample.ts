@@ -138,9 +138,17 @@ export function activitySample(range: ActivityDateRange, scenario: ActivitySampl
   } };
 }
 
-export const useActivitySampleReport: ActivityReportHook = (_client, range, _browse, { enabled }) => {
+export function useSampleSection(range: ActivityDateRange & { refusal?: string } = ACTIVITY_SAMPLE_RANGE, scenario: ActivitySampleState, held = false) {
+  const { from, to, refusal } = range;
+  const data = useMemo(() => activitySample(held || refusal ? ACTIVITY_SAMPLE_RANGE : { from, to }, scenario), [from, to, refusal, scenario, held]);
+  return { data, reading: held, blocked: held, owner: undefined };
+}
+
+export const useActivitySampleReport: ActivityReportHook = (_client, range, _browse, { enabled, periods }) => {
   const [scenario] = useViewState("activityPreview", "normal");
   const data = useMemo(() => activitySample(enabled ? range : ACTIVITY_SAMPLE_RANGE, scenario), [enabled, range, scenario]);
   const exportCsv = useCallback(async () => { throw new Error("CSV export is unavailable in this preview."); }, []);
-  return useMemo(() => ({ data, pending: false, exportReady: true, notice: "", exportCsv }), [data, exportCsv]);
+  const workflows = useSampleSection(periods?.workflows, scenario);
+  const assistant = useSampleSection(periods?.assistant, scenario);
+  return { data, workflows, assistant, pending: false, exportReady: true, notice: "", exportCsv };
 };

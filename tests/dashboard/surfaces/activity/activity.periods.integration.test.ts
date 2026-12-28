@@ -146,6 +146,7 @@ it("exports all Runs while a filtered workflow opens its own month and returns t
     await act(async () => back.click());
     assert.equal(section("Workflows").querySelector<HTMLInputElement>("input:checked")?.value, "Last 30 days");
     assert.equal(section("Runs history").querySelector<HTMLInputElement>("input:checked")?.value, "Last 7 days");
+    await relay.waitFor(() => buttonsIn(section("Workflows")).find(button => button.textContent === "Person Lookup"), "restored workflow filter");
     assert.deepEqual(relay.stored.runs(), [{ runId, state: "terminal", outcome: "done" }]);
     assert.equal(relay.stored.writeIntents(), 0);
   } finally {

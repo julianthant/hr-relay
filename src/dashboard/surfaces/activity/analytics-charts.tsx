@@ -3,7 +3,7 @@ import { dsText } from "../../ds/theme/tokens.js";
 import "./analytics-charts.css";
 import { RUNS_CHART_HEIGHT, SMALL_LINE_HEIGHT, RunsDateContext, analyticsClock, countScale, finished, share, type AnalyticsBucket } from "./analytics-model.js";
 
-const AXIS = "text-control tabular-nums text-ui-secondary";
+const AXIS = "text-caption tabular-nums text-ui-secondary";
 
 interface ChartDay { label: string; date: string; step: number }
 interface Point { name: string; description?: string; rows: readonly { name: string; value: string }[] }

@@ -239,6 +239,11 @@ backend paths are connected to that preview.
 
 ### Analytics
 
+Runs and Workflows share one population read per distinct calendar interval. Assistant reuses a
+matching population, including one still loading. For a separate interval it reads the activity
+summary and keeps only the message and proposed action counts. A drilldown uses the population
+of the section that opened it. CSV export always uses the complete Runs population.
+
 `POST /api/v1/reports/activity/population/selected` accepts up to 16 KiB of same-origin loopback JSON.
 The body carries the report dates, snapshot token and optional browse selection. Search text stays out of request URLs, grouping keys and diagnostics.
 The client makes one attempt with a 10-second deadline.

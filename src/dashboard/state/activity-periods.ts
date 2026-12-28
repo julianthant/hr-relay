@@ -100,16 +100,25 @@ type PopulationRead = {
   base: { state: string };
 };
 
+function useRefusedRefresh(range: PopulationRead) {
+  const [refused, setRefused] = useState<object>();
+  const retained = refused === range.resource && range.base.state === "loading";
+  const next = range.refusal || retained ? range.resource : undefined;
+  if (next !== refused) setRefused(next);
+  return retained && !range.refusal;
+}
+
 export function usePeriodData(range: PopulationRead, history?: ActivityPopulationSelection, summary = true) {
+  const retrying = useRefusedRefresh(range);
   const [last, setLast] = useState<{ owner: readonly unknown[]; selection: ActivityPopulationSelection }>();
   const current = history ?? range.selection;
   const same = range.request.enabled && last?.owner.every((item, index) => item === range.owner[index]);
   const held = same && !range.refusal && summary ? last : undefined;
-  const next = summary && current && current !== held?.selection && !range.refusal ? { owner: range.owner, selection: current } : held;
+  const next = summary && current && current !== held?.selection && range.base.state === "loaded" ? { owner: range.owner, selection: current } : held;
   if (next !== last) setLast(next);
   const displayed = current ?? held?.selection;
   const projected = displayed && activityProjection(displayed);
-  const data = activityData(range, projected, summary);
+  const data = summary && retrying ? { state: "loading" as const } : activityData(range, projected, summary);
   return { data, owner: range.resource, reading: range.base.state === "loading", blocked: range.base.state !== "loaded" };
 }
 function activityData(range: PopulationRead, projected: ReturnType<typeof activityProjection> | undefined, summary: boolean): ActivityViewState {

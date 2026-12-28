@@ -1,12 +1,11 @@
 .analytics-sections { container-type: inline-size; }
-.analytics-sections > .ds-body-section .ds-body-section-heading { font-weight: 500; }
 .analytics-workflows .ds-table-body { --table-open: var(--ui-panel); }
 .analytics-legend > :first-child { grid-area: 2 / 1; }
 .analytics-legend > :last-child { grid-area: 2 / 2; }
 @container (width < 440px) {
-  .analytics-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .analytics-legend > :first-child { grid-area: 3 / 1; }
-  .analytics-legend > :last-child { grid-area: 3 / 2; }
+  .analytics-legend { column-gap: 0.5rem; overflow-wrap: anywhere; }
+  .analytics-legend > div { padding-left: 0.625rem; }
+  .analytics-legend dd { column-gap: 0.25rem; }
 }
 .ds-chart-dot { position: absolute; box-sizing: border-box; width: 10px; height: 10px; margin: -5px 0 0 -5px; border: 2px solid var(--ui-canvas); border-radius: 9999px; pointer-events: none; }
 @media (forced-colors: active) {

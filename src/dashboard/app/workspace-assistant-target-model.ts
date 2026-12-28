@@ -19,7 +19,8 @@ function routeForPage(current: AppRouteState, target: PageTarget, activeWorkflow
   if (target.kind === "day") return { ...next, day: target.day, run: undefined, section: undefined, view: { ...next.view, queueMember: undefined, search: false } };
   if (target.kind === "workbook" || target.page === "spreadsheets") return { ...next, settings: "spreadsheets",
     view: { ...next.view, spreadsheet: target.kind === "workbook" ? target.libraryId : null, search: false } };
-  return target.page === "analytics" ? { ...next, activity: "" } : { ...next, explore: activeWorkflowId };
+  if (target.page !== "analytics") return { ...next, explore: activeWorkflowId };
+  return { ...next, activity: "", view: { ...next.view, activityPeriods: undefined, activityOrigin: undefined, activityBrowse: undefined } };
 }
 
 export function useAssistantTargetOpening({ commandScope, navigation, activeWorkflowId, today, routeRef, setRoute, toast }: AssistantTargetInput) {

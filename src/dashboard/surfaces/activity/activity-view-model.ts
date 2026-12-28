@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, type RefObject } from "react";
 import { formatDuration } from "../../lib/date-format.js";
 import { useDisplacedFocus, useReportRetryFocus, useRetryLoading } from "../shared/report-retry-focus-model.js";
 import type { ActivityVolume } from "../../../models/dashboard/activity.js";
@@ -49,8 +49,8 @@ export type ActivityViewState =
   | { readonly state: "loading" }
   | { readonly state: "unavailable"; readonly reason: string };
 
-export function useActivityPopulationFocus(scope: string, { loaded, showRuns, owner, reading, refusal, onRetry }: {
-  loaded: ActivitySummary | undefined; showRuns: boolean; owner?: object; reading: boolean; refusal?: string; onRetry?: () => void;
+export function useActivityPopulationFocus(scope: string, { loaded, showRuns, owner, reading, refusal, onRetry, recovery }: {
+  recovery?: RefObject<HTMLElement | null>; loaded: object | undefined; showRuns: boolean; owner?: object; reading: boolean; refusal?: string; onRetry?: () => void;
 }) {
   const { retrying, start } = useRetryLoading({ scope, owner, result: loaded, waiting: reading });
   const settledWithoutRetry = loaded !== undefined && (showRuns || (!reading && refusal === undefined));
@@ -78,7 +78,7 @@ export function useActivityPopulationFocus(scope: string, { loaded, showRuns, ow
     removed.current = undefined;
     if (showRuns && loss?.identity === identity && !loss.toolbar.isConnected && !loss.active.isConnected
       && document.activeElement === document.body) node.focus({ preventScroll: true });
-    report.recover(node, refusal !== undefined);
+    report.recover(recovery?.current ?? node, refusal !== undefined);
   };
   return { focus: { ...focus, attachRegion, attachReport: report.attach, retrying: focus.joining || retrying }, toolbarFocus: { row, menu } };
 }
