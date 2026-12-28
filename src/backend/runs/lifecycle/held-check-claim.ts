@@ -10,9 +10,10 @@ import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
-import { CanonicalClaimNextRequestSchema, CanonicalTransitionRequestSchema, CanonicalWorkerTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
+import { CanonicalClaimNextRequestSchema, CanonicalWorkerTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 import { authenticatedRunEdit } from "../commands/command-replay.js";
 import { appliedLifecycleCommand, interruptEdit, sameContinuation, type Applied, type ParkCommand } from "./held-check-journal.js";
+import { authenticatedStop } from "./held-check-stop.js";
 
 type Claim = { workerId: string; claimGeneration: number; claimedAt: string };
 type Range = { parked: ClaimPark | undefined; answer: CheckAnswer; descriptor: AnyWorkflowDescriptor | undefined;
@@ -185,41 +186,15 @@ function matchesRelease(commandId: string, runId: string, generation: number, { 
   return interruptedAt !== undefined && commandId === lifecycleCommandId("executor-pause", { runId, generation, ...(pause ? { commandId: pause.request.commandId } : {}) });
 }
 
-function authenticatedStop(repositories: AuthorityRepositories, runId: string, command: ParkCommand, version: number) {
-  const parsed = CanonicalTransitionRequestSchema.safeParse(command.request);
-  if (!parsed.success || !("cancellationSource" in parsed.data) || !parsed.data.cancellationSource) return false;
-  const { commandId, rootRunId } = parsed.data.cancellationSource;
-  const expectedVersion = version - 1;
-  const source = repositories.commands.get(commandId);
-  if (rootRunId !== runId || source?.family !== "run" || source.type !== "cancel" || source.commandId !== commandId
-    || source.source !== "dashboard" || source.requestedBy !== LOCAL_OPERATOR_ACTOR_ID
-    || source.target.runId !== runId || source.target.expectedVersion !== expectedVersion) return false;
-  return matchesStopAudit(repositories, command, source, version);
-}
-
-function matchesStopAudit(repositories: AuthorityRepositories, command: ParkCommand, source: Extract<CommandRequest, { family: "run" }>, version: number) {
-  const { commandId } = source, { runId, expectedVersion } = source.target;
-  const audit = repositories.commandAudits.findByCommand(commandId);
-  if (audit?.result.state !== "applied" || audit.result.commandId !== commandId || audit.affectedDependencyIds.length
-    || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(source)) return false;
-  const target = { family: "run", runId };
-  const lifecycle = { state: "terminal", outcome: "cancelled", endedAt: audit.completedAt };
-  const request = { commandId: command.commandId, runId, expectedVersion, lifecycle, cancellationSource: { commandId, rootRunId: runId } };
-  return command.fence.kind === "version" && command.fence.expectedVersion === expectedVersion
-    && command.commandId === lifecycleCommandId("operator-cancel", { commandId, runId })
-    && canonicalJsonStringify(command.request) === canonicalJsonStringify(request)
-    && canonicalJsonStringify(audit.result.affectedTargets) === canonicalJsonStringify([target])
-    && canonicalJsonStringify(audit.versionChanges) === canonicalJsonStringify([{ target, before: expectedVersion, after: version }]);
-}
-
-function claimRevision(repositories: AuthorityRepositories, runId: string, progress: Progress, range: Range) {
+function claimRevision(repositories: AuthorityRepositories, run: RunRecord, progress: Progress, range: Range) {
+  const { runId } = run.envelope;
   const command = repositories.lifecycleJournal.findRunRevision(runId, range.version, progress.pause !== undefined);
   if (!command || !revision(repositories, runId, command, range)) return undefined;
   const parked = range.parked !== undefined && range.version === range.through;
   if (parked) return { command, parked };
   if (progress.stopped && command.operation !== "renew-claim") return undefined;
   if (command.operation === "transition") {
-    if (!range.answer.absent || !authenticatedStop(repositories, runId, command, range.version)) return undefined;
+    if (!range.answer.absent || !authenticatedStop(repositories, run, command, range.version)) return undefined;
     progress.stopped = true;
     progress.interruptedAt ??= command.recordedAt;
   } else if (command.operation !== "pause" && !ownsClaim(command, runId, progress.claim)) return undefined;
@@ -257,7 +232,7 @@ export function checkClaimRelease(repositories: AuthorityRepositories, run: RunR
   const { runId } = run.envelope, generation = claim.claimGeneration;
   const progress: Progress = { nodes: [], claim, phase: "claimed", workerVersion: range.version, pause: undefined };
   for (let version = range.version + 1; version <= range.through; version++) {
-    const entry = claimRevision(repositories, runId, progress, { ...range, version });
+    const entry = claimRevision(repositories, run, progress, { ...range, version });
     if (!entry) return undefined;
     const { command, parked } = entry;
     if (command.operation === "transition") continue;
