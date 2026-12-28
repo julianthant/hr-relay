@@ -242,8 +242,13 @@ it.each(["content", "skip link"])("keeps focus on the %s across General code and
   const { active, dashboardServer, start } = await import("./startup-harness.js");
   const server = dashboardServer();
   const read = Promise.withResolvers<void>();
+  let requests = 0;
   const app = await start({ "/api/v1/profile/state": () => Response.json(active) }, async (url, init) => {
-    if (new URL(url).pathname === "/api/v1/settings/editable") await read.promise;
+    const { pathname, search } = new URL(url);
+    if (pathname === "/api/v1/settings/editable" && !search) {
+      requests++;
+      await read.promise;
+    }
     return server(url, init);
   }, dayRoute);
   const { host } = app;
@@ -254,7 +259,7 @@ it.each(["content", "skip link"])("keeps focus on the %s across General code and
     const pending = host.querySelector("#dashboard-settings-content");
     assert.ok(skip && pending);
     assert.equal(skip.textContent, "Skip to content");
-    assert.equal(app.paths.includes("/api/v1/settings/editable"), false);
+    assert.equal(requests, 0);
     await act(async () => {
       skip.focus();
       skip.click();
@@ -270,6 +275,7 @@ it.each(["content", "skip link"])("keeps focus on the %s across General code and
       code.resolve();
       await vi.dynamicImportSettled();
     });
+    assert.equal(requests, 1);
     assert.ok(host.querySelector(form + "[data-loading-layout]"));
     const content = host.querySelector(".settings-takeover > #dashboard-settings-content");
     assert.ok(content && !pending.isConnected);
@@ -279,6 +285,7 @@ it.each(["content", "skip link"])("keeps focus on the %s across General code and
     assert.ok(host.querySelector("form.settings-compact-form"));
     assert.equal(document.activeElement === expected, true);
     assert.equal(blurred.mock.calls.length, 0);
+    assert.equal(requests, 1);
   } finally {
     code.resolve();
     read.resolve();

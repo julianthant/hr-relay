@@ -1,5 +1,5 @@
 import "../surfaces/shared/codex-text.css";
-import { Suspense, useEffect, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, type ReactNode } from "react";
 import { Skeleton } from "../ds/ui.js";
 import { LoadingRegion, SettingsRowsSkeleton } from "../surfaces/shared/loading/loading.js";
 import { CodeLoading } from "../lib/code-loading.js";
@@ -97,9 +97,10 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
   const passThrough = <SettingsPassThrough onExitGuardChange={onSettingsExitGuardChange} />;
   const requested = route.settings ?? section ?? "";
   const general = takeover === "settings" && settingsDestination(buildSettingsNav(), requested).activeId === "general";
+  const generalFocus = useRef<"content" | "preserve" | undefined>(undefined);
   const loading = <PageLoading section={section} />;
   const fallback = <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS}>
-    {general ? <GeneralCodeLoading /> : <div className="ml-[var(--ds-sidebar-width)] flex-1 px-7 pt-8">{loading}</div>}
+    {general ? <GeneralCodeLoading focus={generalFocus} /> : <div className="ml-[var(--ds-sidebar-width)] flex-1 px-7 pt-8">{loading}</div>}
   </CodeLoading>;
   const dataLoading = <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS}>{loading}</CodeLoading>;
   return <PanelBoundary resetKey={route.settings ?? takeover} sentence="Could not open Settings" className="m-4" failed={passThrough}>
@@ -107,6 +108,7 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
       <SettingsPage
         navigation={{
           section: requested,
+          generalFocus: general ? generalFocus : undefined,
           searchTarget,
           backToRun,
           onSection: (next, settingsTarget) => setRoute(sectionRoute(workspace, next, settingsTarget)),

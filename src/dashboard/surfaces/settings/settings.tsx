@@ -1,6 +1,6 @@
 import { CURRENT_FISCAL_TARGET, runCheckForTarget } from "./preflight/preflight-remedy-model.js";
 import { CHECK_COPY } from "./preflight/preflight-check-copy.js";
-import { useMemo, useRef, type ReactNode } from "react";
+import { useMemo, useRef, type ReactNode, type RefObject } from "react";
 import type { SettingsExitGuard } from "../../app/navigation/navigation-model.js";
 import { Banner, DelayedSpinner, DsBodyScope, FailureNotice, Notice, TakeoverFrame } from "../../ds/ui.js";
 import { dsSurface } from "../../ds/theme/tokens.js";
@@ -24,6 +24,7 @@ export type { StorageHealthSummary };
 
 export type SettingsNavigation = Readonly<{
   section: string;
+  generalFocus?: RefObject<"content" | "preserve" | undefined>;
   searchTarget?: string;
   backToRun?: boolean;
   onSection: (next: string, target?: string) => void;
@@ -141,9 +142,14 @@ export function SettingsPage(page: SettingsPageProps) {
     }
     else exit.requestExit(() => onSection(id, searchTargetId));
   };
+  const arrivalTarget = (frame: HTMLElement) => {
+    const focus = page.navigation.generalFocus?.current;
+    if (focus === undefined) return frame;
+    return focus === "content" && document.activeElement === document.body ? content.current : null;
+  };
   const header = <SettingsNavHeader refreshMark={editor.refreshing && editor.editor.state === "loaded" && <SettingsRefreshMark />} onClose={() => exit.requestExit(onClose)} />;
   return (
-    <TakeoverFrame label="Settings" direction="row" animateFrame={false} className="settings-takeover">
+    <TakeoverFrame arrivalTarget={arrivalTarget} label="Settings" direction="row" animateFrame={false} className="settings-takeover">
       <SettingsNav header={header} groups={groups} index={index} activeId={activeId} searchTarget={searchTarget} editorState={editor.editor.state} onVisit={onVisit} openSection={openSection} />
       <div id="dashboard-settings-content" data-settings-target={target} aria-describedby={accessNoticeId} tabIndex={-1} ref={content}
         className={cn("settings-content outline-none flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-[var(--ds-space-section)] py-[var(--ds-space-page)]", dsSurface.bodyPage)}>

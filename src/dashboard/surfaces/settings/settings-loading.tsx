@@ -1,6 +1,6 @@
 import "./settings-data.css";
 import "./hub-settings.css";
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { SkeletonWaitContext, useSkeletonWait } from "../../ds/primitives/skeleton-wait-model.js";
 import { BodySection, DsBodyScope, FormGroup, PageHeading, ResultRow } from "../../ds/ui.js";
@@ -33,9 +33,20 @@ function AssistantLoading() {
   </BodySection>;
 }
 
-export function GeneralCodeLoading() {
+export function GeneralCodeLoading({ focus }: { focus: RefObject<"content" | "preserve" | undefined> }) {
+  const content = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = content.current;
+    const initial = document.activeElement;
+    focus.current = undefined;
+    return () => {
+      if (node && document.activeElement === node) focus.current = "content";
+      else if (document.activeElement !== initial) focus.current = "preserve";
+    };
+  }, [focus]);
   return <div className="settings-takeover ml-[var(--ds-sidebar-width)] flex min-h-0 flex-1">
-    <div id="dashboard-settings-content" tabIndex={-1} className="settings-content min-w-0 flex-1 overflow-y-auto">
+    <div id="dashboard-settings-content" ref={content} tabIndex={-1} onFocus={() => { focus.current = "preserve"; }}
+      className="settings-content min-w-0 flex-1 overflow-y-auto">
       <DsBodyScope className="settings-tab-body">
         <section className="settings-compact-page">
           <PageHeading title="General" />
