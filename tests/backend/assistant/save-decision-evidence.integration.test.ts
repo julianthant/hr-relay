@@ -6,12 +6,16 @@ import { readSaveDecisionBinding } from "../../../src/backend/assistant/save-dec
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { AssistantHistoryResultSchema, AssistantM1RespondEnvelopeSchema } from "../../../src/models/dashboard/assistant.js";
 import { RunRecordSchema, type RunRecord } from "../../../src/models/run/record.js";
-import { RunResultRecordSchema, deriveRunResultDigest, deriveTerminalDependencyDigest } from "../../../src/models/run/result.js";
+import { buildRunResult } from "../../../src/backend/runs/lifecycle/run-result.js";
+import type { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
+import { RunCheckpointRecordSchema } from "../../../src/models/workflow/checkpoint.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import { UcpathCheckInput, UcpathCheckResult } from "../../../src/models/workflows/ucpath-check/input.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { ucpathCheckWorkflow } from "../../../src/workflows/ucpath-check/workflow.js";
-import { seedSeparationsRunAuthority } from "../../support/fixtures/integration/separations-run-fixtures.js";
+import { testAdmittedWorker } from "../../support/fixtures/run-lifecycle-fixtures.js";
+import { descriptorRuntimeNodes, workflowTerminalResultExecution } from "../../../src/workflow-kit/workflow.js";
+import { taskImplFingerprint } from "../../../src/workflow-kit/fingerprints.js";
 import { CONFIG_SNAPSHOT } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { openBoundDatabaseFixture } from "../../support/helpers/admission-fixture.js";
 import { AssistantTransportRequestSchema, clientDoor, withServedAssistant } from "../../support/helpers/backend/served-assistant.js";
@@ -28,8 +32,8 @@ it("binds only a unique authenticated operator selection on the parked attempt",
     const { database, path } = fixture, { authority } = database, at = clock.now().toISOString();
     const active = authority.runtimeConfig.get() ?? authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     const config = { configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint };
-    const parked = parkedSaveFixture(at, { config }), { run, intent } = parked;
-    seedParkedSave(database, path, parked);
+    const parked = seedParkedSave(database, path, parkedSaveFixture(at, { config }));
+    const { run, intent } = parked;
     const read = () => database.withAuthorityReadSnapshot(() => readSaveDecisionBinding(authority, run, separationsDescriptor));
     assert.equal(read(), "unbound");
     retainSelection(authority, parked, "T9000001", { writeAttemptId: randomUUID() });
@@ -49,34 +53,64 @@ it("binds only a unique authenticated operator selection on the parked attempt",
     authority.writeIntents.requestRecheck({ writeIntentId: intent.writeIntentId, generation: intent.generation, expectedVersion: intent.version, recheck });
     assert.equal(read(), "ineligible");
 
-    const otherTask = parkedSaveFixture(at, { taskId: "ucpath/delete-pending-terminations", config });
-    seedParkedSave(database, path, otherTask);
+    const otherTask = seedParkedSave(database, path, parkedSaveFixture(at, { taskId: "ucpath/delete-pending-terminations", config }));
     assert.equal(readSaveDecisionBinding(authority, otherTask.run, separationsDescriptor), "ineligible");
   } finally {
     await fixture.close();
   }
 });
 
-function finishedCheck(parked: RunRecord, at: string, status: "Pending" | "Error" | "Pushed Back") {
+function finishedCheck(database: AuthorityDatabase, path: string, parked: RunRecord, status: "Pending" | "Error" | "Pushed Back") {
   const { descriptor } = registeredModule(ucpathCheckWorkflow);
+  const at = parked.updatedAt;
+  const clock = manualClock(new Date(at));
+  const { workerId } = testAdmittedWorker(database, clock, { path, workflow: descriptor.id, poolIndex: 1, browserSystems: ["ucpath"] });
   const input = UcpathCheckInput.parse({ checkKind: "transaction", emplId: COMPOSITION_EID, transactionNumber: COMPOSITION_RECEIPT });
-  const result = { schemaHash: deriveSchemaHash(UcpathCheckResult, "output"),
-    value: UcpathCheckResult.parse({ state: status === "Pending" ? "saved" : "not-saved", status, savedDate: "10/12/26 9:12:34.123456AM" }) };
+  const value = UcpathCheckResult.parse({ state: status === "Pending" ? "saved" : "not-saved", status, savedDate: "10/12/26 9:12:34.123456AM" });
   const runId = randomUUID();
   const envelope = { ...parked.envelope, runId, itemId: randomUUID(), traceId: `uc-100000-${runId.slice(0, 4)}`,
     workflow: descriptor.id, descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint,
     resolvedInstance: { ucpath: "prod" }, enqueuedAt: at };
-  const proof = RunResultRecordSchema.parse({ runId: envelope.runId, workflowId: envelope.workflow, attempt: envelope.attempt,
-    descriptorVersion: envelope.descriptorVersion, contractFingerprint: envelope.contractFingerprint, configFingerprint: envelope.configFingerprint,
-    configSnapshotId: envelope.configSnapshotId, resultSchemaHash: result.schemaHash, result, resultDigest: deriveRunResultDigest(result),
-    dependencies: [], dependencyDigest: deriveTerminalDependencyDigest([]), createdAt: at });
-  const run = RunRecordSchema.parse({ ...parked, envelope, createdAt: at, updatedAt: at, version: 2, claimGeneration: 1,
+  const queued = RunRecordSchema.parse({ ...parked, envelope, createdAt: at, updatedAt: at, version: 1, claimGeneration: 0,
     input: { raw: input, ingressSchemaHash: deriveSchemaHash(UcpathCheckInput, "input"),
       parsed: { schemaHash: deriveSchemaHash(UcpathCheckInput, "output"), value: input, protectedBindings: [] } },
-    lifecycle: { state: "terminal", outcome: "done", endedAt: at },
-    completion: { schemaVersion: 1, kind: "done", expectedVersion: 1, claim: { workerId: "fixture-worker", claimGeneration: 1 },
-      authorizedAt: at, resultDigest: proof.resultDigest } });
-  return { run, proof };
+    lifecycle: { state: "queued" } });
+  return database.withAuthorityTransaction(repositories => {
+    assert.equal(repositories.runs.enqueue(queued).state, "inserted");
+    const claimed = repositories.runs.claimNext({ workflow: descriptor.id, workerId, now: at });
+    assert.ok(claimed.state === "claimed" && claimed.run.envelope.runId === runId);
+    const claim = { workerId, claimGeneration: claimed.run.claimGeneration };
+    const validating = repositories.runs.transition({ runId, claim, expectedVersion: claimed.run.version, now: at,
+      lifecycle: { ...claimed.run.lifecycle, state: "validating" } });
+    assert.equal(validating.state, "applied");
+    const running = repositories.runs.transition({ runId, claim, expectedVersion: validating.run.version, now: at,
+      lifecycle: { ...validating.run.lifecycle, state: "running" } });
+    assert.equal(running.state, "applied");
+    const nodes = descriptorRuntimeNodes(descriptor);
+    const evidence = workflowTerminalResultExecution(descriptor).dependsOn.map(nodeId => {
+      if (nodeId !== "read-transaction") return { state: "not-run", nodeId, reason: "condition-false" };
+      const node = nodes.find(candidate => candidate.id === nodeId);
+      assert.ok(node?.kind === "task");
+      const checkpoint = RunCheckpointRecordSchema.parse({ workflowId: descriptor.id, runId, nodeId,
+        itemId: envelope.itemId, attempt: envelope.attempt, claimGeneration: claim.claimGeneration,
+        descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint,
+        implFingerprint: taskImplFingerprint(node.uses), writtenAt: at,
+        output: { schemaHash: deriveSchemaHash(node.uses.output, "output"), value: node.uses.output.parse(value) },
+        provenance: Object.keys(value).map(path => ({ path, source: "live", observedAt: at, originalObservedAt: at })),
+      });
+      repositories.runCheckpoints.insert(checkpoint);
+      return { state: "resolved", nodeId, checkpoint };
+    });
+    const built = buildRunResult(descriptor, running.run, evidence, { clock });
+    const settled = database.runLifecycle.terminalizeSuccess({ result: built.record, authorization: {
+      kind: "done", runId, workflowId: descriptor.id, attempt: envelope.attempt, descriptorVersion: descriptor.version,
+      contractFingerprint: descriptor.contractFingerprint, expectedVersion: running.run.version, claim, authorizedAt: at,
+      resultDigest: built.record.resultDigest,
+    } }, built.authorization);
+    assert.equal(settled.state, "applied");
+    assert.ok(settled.run.lifecycle.state === "terminal" && settled.run.lifecycle.outcome === "done");
+    return { run: settled.run, proof: built.record };
+  });
 }
 
 it.each(["Pending", "Error", "Pushed Back"] as const)("serves the save decision reply for a %s UCPath check", async status => {
@@ -84,12 +118,12 @@ it.each(["Pending", "Error", "Pushed Back"] as const)("serves the save decision 
     const { database } = context, at = clock.now().toISOString();
     const active = database.authority.runtimeConfig.get();
     assert.ok(active);
-    const parked = parkedSaveFixture(at, { config: { configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint } });
-    const check = finishedCheck(parked.run, at, status);
-    seedParkedSave(database, profile.path, parked);
+    const parked = seedParkedSave(database, profile.path, parkedSaveFixture(at, {
+      config: { configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint },
+    }));
     seedTerminationDependencies(database.authority, parked.run, "matching");
     retainSelection(database.authority, parked, COMPOSITION_RECEIPT);
-    seedSeparationsRunAuthority(database, profile.path, check.run, check.proof);
+    const check = finishedCheck(database, profile.path, parked.run, status);
     const door = clientDoor(createDashboardClient({ baseUrl: origin }));
     const conversationId = randomUUID();
     assert.equal(AssistantHistoryResultSchema.parse(await door.history({ operation: "create", conversationId, title: "Save evidence" })).state, "saved");

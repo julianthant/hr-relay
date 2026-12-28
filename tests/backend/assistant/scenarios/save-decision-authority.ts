@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
-import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
+import { RunRecordSchema, runClaim, type RunRecord } from "../../../../src/models/run/record.js";
 import { CommandAuditRecordSchema, CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
-import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
+import { manualClock } from "../../../../src/rules/time/clock.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, deriveIdempotencyKeyDigest,
   deriveWriteAuthorityReason, deriveWriteBindingProofDigest, type WriteIntentRecord } from "../../../../src/rules/write-safety/write-safety.js";
-import { seedSeparationsRunAuthority } from "../../../support/fixtures/integration/separations-run-fixtures.js";
+import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
 import { SUBJECT_PROOF } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { TERMINATION_IDEMPOTENCY_KEY, TERMINATION_NODE,
   compositionNode, compositionQueuedRun } from "../../../support/helpers/separations-composition-fixtures.js";
@@ -44,17 +44,34 @@ export function parkedSaveFixture(at: string, options: Readonly<{ taskId?: strin
 
 export function seedParkedSave(database: AuthorityDatabase, path: string, fixture: ReturnType<typeof parkedSaveFixture>) {
   const { run, intent, writeAttempt } = fixture;
-  seedSeparationsRunAuthority(database, path, run, undefined);
-  using raw = new DatabaseSync(path);
-  raw.exec("BEGIN IMMEDIATE");
-  raw.prepare(`INSERT INTO write_intents
-    (id,system,idempotency_key,idempotency_key_digest,status,generation,run_id,payload_json,created_at,updated_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?)`).run(intent.writeIntentId, intent.system, intent.idempotencyKey, intent.idempotencyKeyDigest, intent.status,
-    intent.generation, intent.runId, canonicalJsonStringify(intent), intent.createdAt, intent.updatedAt);
-  raw.prepare(`INSERT INTO write_attempts (id,intent_id,generation,run_id,payload_json,created_at) VALUES (?,?,?,?,?,?)`)
-    .run(writeAttempt.writeAttemptId, writeAttempt.writeIntentId, writeAttempt.generation, writeAttempt.runId,
-      canonicalJsonStringify(writeAttempt), writeAttempt.recordedAt);
-  raw.exec("COMMIT");
+  const at = intent.updatedAt;
+  testAdmittedWorker(database, manualClock(new Date(at)), { path, workflow: run.envelope.workflow,
+    poolIndex: 1, browserSystems: ["ucpath", "kuali", "new-kronos"] });
+  return database.withAuthorityTransaction(repositories => {
+    const queued = RunRecordSchema.parse({ ...run, version: 1, claimGeneration: 0, lifecycle: { state: "queued" } });
+    assert.equal(repositories.runs.enqueue(queued).state, "inserted");
+    const { parkedCode: _code, message: _message, authorityReason: _reason, ...base } = intent;
+    const fenced = fenceWriteFixture(database, {
+      intent: { ...base, status: "attempting", version: 1 },
+      attempt: { ...writeAttempt, outcome: { state: "attempting" } },
+    });
+    assert.equal(fenced.state, "fenced");
+    const running = repositories.runs.get(run.envelope.runId);
+    assert.ok(running);
+    const held = runClaim(running);
+    assert.ok(held);
+    const claim = { workerId: held.workerId, claimGeneration: held.claimGeneration };
+    repositories.writeIntents.parkAttempt({ writeIntentId: intent.writeIntentId, generation: intent.generation,
+      expectedVersion: 1, code: "unknown", message, authorityReason: reason, now: at });
+    assert.equal(repositories.runs.transition({ runId: run.envelope.runId, expectedVersion: running.version,
+      claim, now: at, lifecycle: run.lifecycle }).state, "applied");
+    const storedRun = repositories.runs.get(run.envelope.runId);
+    const storedIntent = repositories.writeIntents.get(intent.writeIntentId);
+    const storedAttempt = repositories.writeAttempts.get(writeAttempt.writeAttemptId);
+    assert.ok(storedRun?.lifecycle.state === "parked-write" && storedIntent?.status === "parked");
+    assert.ok(storedAttempt?.outcome.state === "parked");
+    return { run: storedRun, intent: storedIntent, writeAttempt: storedAttempt };
+  });
 }
 
 export function retainSelection(repositories: Pick<AuthorityRepositories, "commands" | "commandAudits">, { run, intent }: { run: RunRecord; intent: Parked },
