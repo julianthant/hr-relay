@@ -1,5 +1,13 @@
+import type { Locator } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 import { mount } from "../support/helpers/dashboard/smoke/gallery-mount.js";
+
+async function expectReadable(card: Locator) {
+  await expect(card).toBeVisible();
+  await expect(card).toHaveCSS("opacity", "1");
+  await expect(card.locator('[data-slot="toast-content"]')).toHaveCSS("opacity", "1");
+  await expect(card).toBeInViewport({ ratio: 1 });
+}
 
 for (const width of [1024, 1440]) {
   test(`the outage stays reachable in a full stack and respects a dialog at ${width}`, async ({ page }) => {
@@ -42,6 +50,35 @@ for (const width of [1024, 1440]) {
     await advance.click();
     await expect(stack).toHaveText(["Third", "Second", "First"]);
   });
+
+  for (const action of ["dismiss Second", "recover"] as const) {
+    test(`a full stack keeps keyboard focus on a readable card after ${action} at ${width}`, async ({ page }) => {
+      await mount(page, "shell/banner/loaded-outage", width);
+      const advance = page.getByRole("button", { name: "Advance" });
+      const card = (title: string) => page.locator('[data-slot="toast"]', { hasText: title });
+      await advance.click();
+      await advance.click();
+      await page.keyboard.press("F6");
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Tab");
+      await expect(card("Second")).toBeFocused();
+      if (action === "dismiss Second") {
+        await page.keyboard.press("Enter");
+        await expect(card("Second")).toHaveCount(0);
+        await expect(card("Third")).toBeFocused();
+        await expectReadable(card("Third"));
+        await expectReadable(card("Could not reach Relay"));
+      } else {
+        await page.keyboard.press("Tab");
+        await expect(card("Could not reach Relay")).toBeFocused();
+        await advance.dispatchEvent("click");
+        await expect(card("Could not reach Relay")).toHaveCount(0);
+        await expect(card("Second")).toBeFocused();
+        await expectReadable(card("Second"));
+        await expectReadable(card("Reconnected"));
+      }
+    });
+  }
 }
 
 test("a recovery behind a dialog replaces the hidden warning without moving dialog focus", async ({ page }) => {
