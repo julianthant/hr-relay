@@ -29,7 +29,7 @@ function TimedRow({ time, children }: { time: string; children: ReactNode }) {
 }
 
 function LogNote({ entry }: { entry: EntryOf<"note"> }) {
-  const spin = useContext(LiveLogContext) && entry.state === "active";
+  const spin = useContext(LiveLogContext) && entry.state === "active" && !entry.historical;
   const Icon = entry.state === undefined ? undefined : STEP_STATE_ICON[entry.state];
   return <NoteLine message={entry.message} tone={entry.tone} announce={entry.announce} announceKey={entry.id}
     icon={Icon === undefined ? undefined : <Icon aria-hidden className={cn("size-3.5 self-start translate-y-0.5", spin && "animate-spin motion-reduce:animate-none")} />} />;

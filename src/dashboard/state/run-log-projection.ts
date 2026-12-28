@@ -50,8 +50,28 @@ function eventEntry(event: TimelineEvent, detail: RunDetailWire, time: string, l
   return { kind: "note", id, time, message: reason === "condition-false" || reason === "branch-not-selected" ? `${label} · ${message}` : message };
 }
 
+function runningOrders(detail: RunDetailWire) {
+  const running = new Map<string, number>();
+  for (const stage of detail.timeline.steps ?? []) {
+    if (stage.state !== "active") continue;
+    for (const member of stage.members) {
+      if (member.state !== "active" || member.nodeId === undefined) continue;
+      running.set(member.nodeId, 0);
+      for (const id of member.additionalNodeIds ?? []) running.set(id, 0);
+    }
+  }
+  for (const event of detail.timeline.events) {
+    const { attempt, nodeId, order } = requireNative(event.native);
+    if (attempt !== detail.header.attempt || nodeId === undefined) continue;
+    const previous = running.get(nodeId);
+    if (previous !== undefined && order > previous) running.set(nodeId, order);
+  }
+  return running;
+}
+
 function eventSteps({ detail, sections }: RunLogSnapshot): PlacedStep[] {
   const { gate } = detail;
+  const running = runningOrders(detail);
   const shown = decisionEventIds(detail, sections);
   const events = detail.timeline.events.filter(event => !shown.has(requireNative(event.native).eventId));
   const gateEvent = events.find(event => gateCard(gate, event) !== undefined);
@@ -65,7 +85,10 @@ function eventSteps({ detail, sections }: RunLogSnapshot): PlacedStep[] {
     }
     const title = actionLabel(event.label);
     const entry = eventEntry(event, detail, time, title);
-    return entry === undefined ? [] : [{ step: { id: event.noteId, time, title, entries: [entry] }, order, nodeId, groupable: true }];
+    if (entry === undefined) return [];
+    const current = nodeId !== undefined && running.get(nodeId) === order;
+    const note = entry.kind === "note" && entry.state === "active" && !current ? { ...entry, historical: true as const } : entry;
+    return [{ step: { id: event.noteId, time, title, entries: [note] }, order, nodeId, groupable: true }];
   });
 }
 
