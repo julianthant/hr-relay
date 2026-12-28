@@ -198,9 +198,20 @@ recorded, or Partly recorded when an earlier pass has a time, unless a readable 
 it did. It never says Not run, because it started. Its stage follows from its substeps unless the stage
 itself failed or was cancelled.
 
-A run works on one step at a time. While it is running, once a later step has started or the run waits
-on the child runs of a later stage, an earlier step without a recorded end uses the same labels and is no
-longer current. A skipped later step does not count. An open step with nothing after it stays In progress.
+A run works on one step at a time. While it is running, a step without a recorded end uses the same
+labels once any of these shows that it is over:
+
+- A later step has started or its review is open, in the same stage or a later one.
+- A step before it that already had a record has run again. A run repeats some steps when it continues
+  after its child runs.
+- The run waits on the child runs of a later stage, or on a child run of the same stage that needs an answer.
+
+A skipped step does not count. A step that runs again is In progress, and so is an open step with nothing
+after it. A stage that is waiting or has failed keeps its own status while its earlier steps use these
+labels. A stage in progress is no longer current once the run has moved to another stage. After an earlier
+stage repeats, a stage with a step still to come stays In progress while no step is open, because it may be
+waiting on a child run. When a child run of the same stage is running and needs no answer, Logs has no
+record of which step the run waits on, so an earlier step without a recorded end stays In progress.
 
 A failed or cancelled run says Not reached only when its last recorded step is the stop: a recorded
 failure or cancellation, or a review that is still open. A last step without a recorded end proves
