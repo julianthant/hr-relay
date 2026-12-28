@@ -70,9 +70,11 @@ const CANCELLED_MEMBER = queueStoryRow("cancelled", 83, {
   session: SESSION, title: "Synthetic Alex", cancelledBy: "operator", actions: queueStoryRow("done", 83).actions,
 });
 
+const PASSIVE_MEMBER = queueStoryRow("cancelled", 84, { session: SESSION, title: "Synthetic Sam", cancelledBy: "operator", actions: [] });
+
 const INTERACTIONS = {
   "cancelled-member": { title: "A cancelled person with Rerun and Delete run", render: () =>
-    <QueueStory surfaces={[BATCH[0], CANCELLED_MEMBER]} selectedRunId={CANCELLED_MEMBER.runId} openWells={new Set([`batch:${SESSION.sessionId}`])} /> },
+    <QueueStory surfaces={[BATCH[0], CANCELLED_MEMBER, PASSIVE_MEMBER]} selectedRunId={CANCELLED_MEMBER.runId} openWells={new Set([`batch:${SESSION.sessionId}`])} /> },
   batch: { title: "An unanswered save beside a running batch member", render: () => <QueueStory surfaces={BATCH} /> },
   filtered: { title: "Cancelled and running, grouped by who started them", render: () =>
     <QueueStory surfaces={filterQueueSurfaces(BY_PERSON, ["cancelled", "running"]).surfaces} listing={{ group: "started-by", sort: "oldest" }} /> },

@@ -106,6 +106,16 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     };
     await restored();
     const resting = await boxes(page);
+    const passive = page.getByRole("row").filter({ has: page.getByRole("button", { name: "Synthetic Sam, Person Lookup, cancelled", exact: true }) });
+    const status = passive.locator("[data-queue-member-word]");
+    await expect(status).toHaveText("Cancelled");
+    await expect(status).toBeVisible();
+    await passive.hover();
+    await expect(status).toBeVisible();
+    await expect(status.locator("svg")).toBeVisible();
+    await expect(passive.locator("[data-queue-row-actions]")).toHaveCount(0);
+    expect(await shownButtons(page)).toEqual([]);
+    expect(await boxes(page)).toEqual(resting);
     await member.hover();
     await expectMemberActions(page);
     expect(await boxes(page)).toEqual(resting);
