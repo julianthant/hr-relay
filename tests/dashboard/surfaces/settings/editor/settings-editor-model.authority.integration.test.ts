@@ -526,7 +526,7 @@ async function checkRefusal(matches: boolean) {
   const h = await setup();
   const client = { ...h.client, executeCommand: async (request: unknown) => {
     h.writes.push(request);
-    const commandId = matches ? ProtectedSettingsCommandRequestSchema.parse(request).commandId : crypto.randomUUID();
+    const commandId = matches ? ProtectedSettingsCommandRequestSchema.parse(request).commandId : ProtectedSettingsCommandRequestSchema.shape.commandId.parse(crypto.randomUUID());
     return { state: "rejected" as const, commandId, code: "not-editable" as const, message: "Cannot save" };
   } };
   await h.workspace(client, crypto.randomUUID(), 1);
