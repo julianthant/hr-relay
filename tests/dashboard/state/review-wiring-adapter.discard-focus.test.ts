@@ -93,7 +93,20 @@ it("keeps Close focused through the frame and the delayed Discard reply", () => 
 
 it("undoes only the second Discard when refresh removes the field reached after the first frame", () => footerDiscard("field"));
 
-async function footerDiscard(order: "early" | "held" | "close" | "field") {
+it("returns to the first heading when Include loses focus while disabled", () => footerDiscard("include"));
+
+async function toggleInclude(checkbox: HTMLButtonElement) {
+  checkbox.focus();
+  assertFocus(checkbox);
+  await act(async () => {
+    assert.ok(checkbox.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })));
+    flushSync(() => checkbox.click());
+    assert.ok(checkbox.isConnected && checkbox.disabled);
+    checkbox.blur();
+  });
+}
+
+async function footerDiscard(order: "early" | "held" | "close" | "field" | "include") {
   stubEditorGlobals();
   vi.useFakeTimers();
   const world = editorWorld(false, true, undefined, true);
@@ -112,9 +125,21 @@ async function footerDiscard(order: "early" | "held" | "close" | "field") {
     const checkbox = first.querySelector<HTMLButtonElement>('[role="checkbox"]');
     const field = second.querySelector<HTMLInputElement>('input[name="contact.name"]');
     assert.ok(checkbox && field);
-    await act(async () => checkbox.click());
+    if (order === "include") await toggleInclude(checkbox);
+    else await act(async () => checkbox.click());
     await saveEdits();
     await act(async () => { vi.advanceTimersToNextFrame(); });
+    if (order === "include") {
+      const heading = first.querySelector<HTMLElement>("[data-ocr-review-heading]");
+      assert.ok(heading);
+      assertFocus(heading);
+      assert.deepEqual(world.page().ocr?.revision.records.map(record => record.discarded), [true, false]);
+      assert.equal(world.commands.length, 1);
+      const [request] = world.commands;
+      assert.ok(request.family === "ocr-review" && request.type === "discard-ocr-record");
+      assert.equal(request.payload.recordId, first.dataset.reviewRecordId);
+      return;
+    }
     list.scrollTop = 137;
     field.focus();
     assertFocus(field);
