@@ -74,6 +74,27 @@ button{background:rgb(1,2,3);color:rgb(4,5,6)}</style><body><button>Go</button><
   });
 });
 
+it("marks selected Queue days, compact days and range endpoints in forced colors", async () => {
+  const browser = await chromium.launch({ headless: true });
+  browsers.push(browser);
+  const tab = await browser.newPage({ forcedColors: "active" });
+  await tab.setContent(`<style>${tokens}</style>
+    <div style="background:Highlight;color:HighlightText;forced-color-adjust:none">Selection</div>
+    <div class="ds-calendar"><div class="calendar__cell" data-selected="true">13</div></div>
+    <div class="ds-calendar ds-calendar-compact">
+      <div class="calendar__cell" data-selected="true">13</div>
+      <div class="range-calendar__cell" data-selected="true"><span class="range-calendar__cell-button" data-selected="true">19</span></div>
+      <div class="calendar__cell">20</div>
+    </div>`);
+  const [selection, queue, compact, endpoint, ordinary] = await tab.locator("body > div:first-child, .calendar__cell, .range-calendar__cell-button").evaluateAll(days =>
+    days.map(day => {
+      const style = getComputedStyle(day);
+      return [style.backgroundColor, style.color];
+    }));
+  assert.deepEqual([queue, compact, endpoint], [selection, selection, selection]);
+  assert.notDeepEqual(ordinary, selection);
+});
+
 function ThemeOwner({ port }: { port: PersonPreferencesPort }) {
   useDemoTheme(port);
   return null;
