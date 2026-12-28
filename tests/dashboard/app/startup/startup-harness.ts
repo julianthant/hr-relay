@@ -12,11 +12,11 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 if (typeof Element.prototype.scrollIntoView !== "function") Element.prototype.scrollIntoView = () => {};
 
-export function dashboardServer(onSnapshot?: (reset: () => void) => void, deferred?: (publish: (count?: number) => void) => void) {
+export function dashboardServer(onSnapshot?: (reset: () => void) => void, deferred?: (publish: (count?: number) => void) => void, selectedDay = FIXTURE_DAY_WIRE.day) {
   const { app } = createFixtureBff();
   return (url: string, init?: RequestInit): Response | Promise<Response> => {
     if (!url.includes("/events/v1?")) return app.request(url, init);
-    const day = FIXTURE_DAY_WIRE;
+    const day = { ...FIXTURE_DAY_WIRE, day: selectedDay };
     const body = new ReadableStream<Uint8Array>({ start(controller) {
       const send = (message: unknown) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(message)}\n\n`));
       send({ type: "hello", wireVersion: 1, descriptorHash: day.descriptorHash, projectionGeneration: day.projectionGeneration, cursor: day.snapshotCursor });

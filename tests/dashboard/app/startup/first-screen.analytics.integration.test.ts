@@ -16,8 +16,8 @@ const profile = { "/api/v1/profile/state": () => Response.json(active) };
 const population = "/api/v1/reports/activity/population";
 const wait = { timeout: 5_000, interval: 50 };
 
-async function retryAnalytics(host: HTMLElement) {
-  const results = host.querySelector('[aria-label="Analytics results"]');
+async function retryAnalytics(host: HTMLElement, name = "Analytics") {
+  const results = host.querySelector(`[aria-label="${name} results"]`);
   assert.ok(results);
   assert.match(results.textContent ?? "", /Could not load Analytics/u);
   const retry = [...results.querySelectorAll("button")].find(button => button.textContent === "Retry");
@@ -68,9 +68,9 @@ it.each(["stalled", "refused"])("keeps a %s population through the first deferre
   }
 }, 30_000);
 
-async function popDay(day: string, activity = `${day}..${day}`) {
+async function popDay(day: string, activity = `${day}..${day}`, view = "") {
   await act(async () => {
-    window.history.replaceState(window.history.state, "", `/?day=${day}&activity=${activity}`);
+    window.history.replaceState(window.history.state, "", `/?day=${day}&activity=${activity}${view}`);
     window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
   });
 }
@@ -139,6 +139,81 @@ it.each(["history before expiry", "history after expiry", "midnight"])("keeps th
     assert.equal(streams[2].signal.aborted, false);
     assert.equal(reads.length, 1);
   } finally {
+    await app.stop();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  }
+}, 30_000);
+
+it.each([
+  ["history", "before"], ["history", "during"], ["midnight", "before"], ["midnight", "during"],
+])("keeps expired shared and independent Analytics reads through the hidden %s snapshot %s Retry", async (change, arrival) => {
+  const backend = await harness();
+  const rollover = change === "midnight";
+  const current = rollover ? DAY : "2026-08-02";
+  const interval = rollover ? "" : `${current}..${current}`;
+  const activityPeriods = { workflows: interval, assistant: `2026-08-01..${current}` };
+  const view = `&view=${encodeURIComponent(JSON.stringify({ activityPeriods }))}`;
+  const serverClock = rollover ? { ...FIXTURE_BOOTSTRAP.serverClock, now: "2026-08-03T06:59:45.000Z" } : FIXTURE_BOOTSTRAP.serverClock;
+  const visibility = openingClock();
+  const opening = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const counts = Promise.withResolvers<(count: number) => void>();
+  const server = dashboardServer(undefined, counts.resolve, current);
+  const streams: string[] = [];
+  const reads: string[] = [];
+  const signals: AbortSignal[] = [];
+  const app = await start({ ...profile, "/api/v1/bootstrap": () => Response.json({ ...FIXTURE_BOOTSTRAP, serverClock }) }, async (url, init) => {
+    const { pathname, search, searchParams } = new URL(url);
+    if (pathname === "/events/v1") {
+      streams.push(searchParams.get("topics") ?? "");
+      if (streams.length === 1) return never();
+      await opening.promise;
+    }
+    if (!pathname.startsWith("/api/v1/reports/activity")) return server(url, init);
+    reads.push(pathname + search);
+    assert.ok(init?.signal);
+    signals.push(init.signal);
+    await release.promise;
+    return backend.app.request(url, init);
+  }, rollover ? `/?activity=${view}` : `/?day=${DAY}&activity=${DAY}..${DAY}`, served);
+  try {
+    await vi.waitFor(() => assert.ok(app.host.querySelector('[aria-label="Analytics results"]') && streams.length === 1), wait);
+    await visibility("hidden");
+    await act(async () => vi.advanceTimersByTimeAsync(STARTUP_READ_DEADLINE_MS));
+    if (!rollover) await popDay(current, interval, view);
+    assert.deepEqual(app.frames, ["loading"]);
+    assert.equal(streams.length, 1);
+    await visibility("visible");
+    await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), wait);
+    assert.deepEqual(app.frames, ["loading", "dashboard"]);
+    assert.match(app.firstDashboard(), /shared with Runs/u);
+    assert.deepEqual(streams, [`dashboard-day:${rollover ? "2026-08-02" : DAY}`, `dashboard-day:${current}`]);
+    assert.deepEqual(reads, []);
+    if (arrival === "before") await act(async () => opening.resolve());
+    assert.deepEqual(reads, []);
+    await retryAnalytics(app.host);
+    await retryAnalytics(app.host, "Assistant");
+    const expected = [`${population}?from=${rollover ? "2026-07-28" : current}&to=${current}`, `/api/v1/reports/activity?from=2026-08-01&to=${current}`];
+    assert.deepEqual(reads, expected);
+    if (arrival === "during") await act(async () => opening.resolve());
+    const publish = await counts.promise;
+    await act(async () => publish(3));
+    assert.deepEqual(reads, expected);
+    assert.deepEqual(signals.map(signal => signal.aborted), [false, false]);
+    await act(async () => release.resolve());
+    await vi.waitFor(() => {
+      assert.match(app.host.textContent ?? "", /No runs in this period/u);
+      assert.match(app.host.textContent ?? "", /No finished runs/u);
+      assert.match(app.host.textContent ?? "", /No assistant use/u);
+    }, wait);
+    assert.deepEqual(reads, expected);
+    await act(async () => publish(4));
+    await vi.waitFor(() => assert.equal(reads.length, 4), wait);
+    assert.deepEqual(reads.slice(2).sort(), expected.sort());
+  } finally {
+    opening.resolve();
+    release.resolve();
     await app.stop();
     vi.useRealTimers();
     vi.restoreAllMocks();
