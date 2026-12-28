@@ -105,15 +105,15 @@ function onlyCommand(rows: readonly unknown[], ambiguity: string): LifecycleComm
   return rows[0] === undefined ? undefined : lifecycleCommandFromRow(rows[0]);
 }
 function runCommandRows(connection: JournalConnection, runId: string, version: number | null, offset = 0) {
-  const operations = version === null ? ["create", "retry", "recover"] : ["worker-transition", "transition", "pause", "resume", "requeue", "recover-crash"];
+  const operations = version === null ? ["create", "retry", "recover"] : ["worker-transition", "transition", "pause", "resume", "requeue", "recover-crash", "claim-next", "renew-claim", "acknowledge-pause"];
   const id = RunIdSchema.parse(runId), projected = connection.projectedLifecycleRows(id);
   return projected === undefined ? connection.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
             AND json_extract(outcome_json,'$.result.kind')='run' AND json_extract(outcome_json,'$.result.runId')=?
             AND json_extract(request_json,'$.operation') IN (SELECT value FROM json_each(?))
-            ${version === null ? "" : "AND target_id=? AND json_extract(outcome_json,'$.result.appliedVersion')=?"} ORDER BY id LIMIT 2 OFFSET ?`)
+            ${version === null ? "" : "AND (target_id=? OR json_extract(request_json,'$.operation')='claim-next') AND json_extract(outcome_json,'$.result.appliedVersion')=?"} ORDER BY id LIMIT 2 OFFSET ?`)
     .all(id, JSON.stringify(operations), ...(version === null ? [] : [id, version]), offset)
     : projected.filter(entry => operations.includes(entry.operation) && entry.resultKind === "run" && entry.resultRunId === id
-      && (version === null || entry.targetId === id && entry.version === version)).sort(lifecycleCommandOrder).slice(offset, offset + 2).map(entry => entry.row);
+      && (version === null || (entry.targetId === id || entry.operation === "claim-next") && entry.version === version)).sort(lifecycleCommandOrder).slice(offset, offset + 2).map(entry => entry.row);
 }
 function pauseAcknowledgment(connection: JournalConnection, command: LifecycleCommand, row: unknown) {
   const audit = auditOfCommand(connection, command);

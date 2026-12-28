@@ -952,7 +952,11 @@ a confirmed park without copying the failure detail. This adds no replacement at
 Each Check must trace back to the command that parked the write, even when only one park
 appears in the timeline. Relay matches that event to the journal for the exact run version
 and verifies each earlier restoration against its own Check request, attempt and audit,
-including every intervening Pause, Resume, Rename or Run next. Missing or conflicting
+including every intervening Pause, Resume, Rename or Run next. If shutdown interrupts
+a claimed Check before the probe, the executor acknowledges Pause and releases its claim.
+Startup leaves it paused. Queue offers manual Resume only when the native claim event,
+worker revisions, shutdown request and acknowledgment agree. Each released claim accounts
+for one generation since the original park. Missing or conflicting
 evidence leaves the check queued. Run next and Rename on a queued check return an audited
 policy refusal. Replaying either command returns the same refusal.
 The original attempt and uncertainty remain in place. Recovery neither checks the external

@@ -44,7 +44,7 @@ function readRows(connection: LookupConnection, order: LookupOrder, index: Looku
         'expectedVersion', json_extract(request_json,'$.request.expectedVersion')) AS lookup_json
         FROM commands WHERE ${scope} AND json_extract(request_json,'$.operation') IN (
           'create','retry','recover','requeue','recover-crash','pause','resume','delegation-retry','worker-transition','transition','terminalize',
-          'delegation-refresh','delegation-invocation','delegation-admission')`;
+          'claim-next','renew-claim','acknowledge-pause','delegation-refresh','delegation-invocation','delegation-admission')`;
   const sql = order === "commands" ? `${selection} ORDER BY commands.rowid`
     : `WITH candidates AS MATERIALIZED (${selection})
         SELECT candidates.* FROM history_command_order AS position
