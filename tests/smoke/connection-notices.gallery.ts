@@ -9,6 +9,10 @@ async function expectReadable(card: Locator) {
   await expect(card).toBeInViewport({ ratio: 1 });
 }
 
+function settled(cards: Locator) {
+  return expect.poll(() => cards.evaluateAll(nodes => nodes.every(node => !node.hasAttribute("data-starting-style") && node.getAnimations().length === 0))).toBe(true);
+}
+
 function watchExit(card: Locator) {
   return card.evaluateHandle(node => {
     const top = node.getBoundingClientRect().top;
@@ -53,7 +57,11 @@ for (const width of [1024, 1440]) {
         await expectReadable(warning);
       }
       await expect(first).toHaveCSS("opacity", "0");
-      await expect.poll(() => cards.evaluateAll(nodes => nodes.every(node => !node.hasAttribute("data-starting-style") && !node.getAnimations().length))).toBe(true);
+      await settled(cards);
+      if (dismiss) {
+        const gap = await cards.evaluateAll(nodes => nodes[3].getBoundingClientRect().top - nodes[1].getBoundingClientRect().bottom);
+        expect(gap).toBeCloseTo(8, 0);
+      }
       const exiting = dismiss ? warning : first;
       const exit = await watchExit(exiting);
       if (dismiss) await page.keyboard.press("Enter");
