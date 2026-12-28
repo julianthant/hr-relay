@@ -58,8 +58,8 @@ function retain(context: Context, retained: Events, event: TimelineEventRecord) 
   return true;
 }
 
-function collect(context: Context, history: History, event: TimelineEventRecord) {
-  const { answer, generation, run } = context;
+function collectParked(context: Context, history: History, event: TimelineEventRecord) {
+  const { answer, run } = context;
   const { payload } = event;
   if (payload.kind === "write-parked" && payload.writeIntentId === answer.writeIntentId && payload.generation === answer.intentGeneration) {
     const { runId, workflow, traceId, attempt, startAt } = run.envelope;
@@ -67,6 +67,13 @@ function collect(context: Context, history: History, event: TimelineEventRecord)
     if (event.source.kind !== "native" || canonicalJsonStringify(payload) !== canonicalJsonStringify(expected)) return false;
     history.parked = true;
   }
+  return true;
+}
+
+function collect(context: Context, history: History, event: TimelineEventRecord) {
+  const { generation } = context;
+  const { payload } = event;
+  if (!collectParked(context, history, event)) return false;
   if (payload.kind !== "checkpoint-recorded" && payload.kind !== "checkpoint-replayed") return true;
   if (payload.claimGeneration === generation) {
     if (!history.parked || history.events.has(payload.checkpoint.nodeId) || !authenticEvent(context, event)) return false;
@@ -138,13 +145,17 @@ function transactionValue({ run, repositories }: Context, node: Transaction, rec
 
 type Evidence = Context & { retained: Events; events: Events };
 
+function invalidOriginalIdentity(run: RunRecord, record: RunCheckpointRecord, claimGeneration: number, assertion: string | undefined) {
+  return record.assertion?.step !== assertion || record.attempt > run.envelope.attempt
+    || record.runId === run.envelope.runId && (record.attempt !== run.envelope.attempt || record.claimGeneration > claimGeneration);
+}
+
 function originalRecord(context: Evidence, node: CheckpointNode, assertion?: string) {
   const { run, repositories } = context;
   const prior = context.retained.get(node.id)?.payload;
   if (prior?.kind !== "checkpoint-recorded" && prior?.kind !== "checkpoint-replayed") return undefined;
   const record = repositories.runCheckpoints.get(prior.checkpoint);
-  if (!record || record.assertion?.step !== assertion || record.attempt > run.envelope.attempt
-    || record.runId === run.envelope.runId && (record.attempt !== run.envelope.attempt || record.claimGeneration > prior.claimGeneration)
+  if (!record || invalidOriginalIdentity(run, record, prior.claimGeneration, assertion)
     || canonicalJsonStringify(timelineCheckpointReference(record)) !== canonicalJsonStringify(prior.checkpoint)
     || canonicalJsonStringify(record.output.protectedBindings ?? []) !== canonicalJsonStringify(retainedRunProtectedBindings(run))
     || !recordedBeforeFence(context, record)) return undefined;

@@ -51,22 +51,32 @@ async function acknowledgePause(base: ExecutionBase, failure: RunTerminalAdmissi
   return { state: "handled" as const, outcome: RunExecutionOutcomeSchema.parse({ state: "abandoned", runId, reason: released.pause === undefined ? unpausedReason : "paused" }) };
 }
 
+type InterruptionControl = {
+  settle: ReturnType<typeof controlSettlement>;
+  holdWrite: (() => Promise<RunExecutionOutcome> | undefined) | undefined;
+};
+async function settleCancellation(base: ExecutionBase, control: InterruptionControl) {
+  const { deps, claim, descriptor, runId, instant, getRun } = base;
+  const parked = control.holdWrite?.();
+  if (parked !== undefined) return { state: "handled" as const, outcome: await parked };
+  await control.settle(() => requireLifecycleApplied(deps.lifecycle.terminalize({
+    kind: "cancelled", commandId: lifecycleCommandId("cancel", { runId, generation: claim.claimGeneration }),
+    runId, expectedVersion: getRun().version, claim, endedAt: instant(),
+  }, descriptor)));
+}
+
 async function cancelOrAbandon(base: ExecutionBase, failure: unknown, error: unknown,
-  control: { settle: ReturnType<typeof controlSettlement>; holdWrite: (() => Promise<RunExecutionOutcome> | undefined) | undefined },
+  control: InterruptionControl,
 ): Promise<{ state: "handled"; outcome: RunExecutionOutcome } | { state: "unhandled"; failure: unknown }> {
-  const { deps, input, claim, descriptor, runId, instant, getRun, checkCancellation, taskStepPending } = base;
+  const { input, runId, checkCancellation, taskStepPending } = base;
   const abandoned = (reason: string) => ({ state: "handled" as const, outcome: RunExecutionOutcomeSchema.parse({ state: "abandoned", runId, reason }) });
   if (failure instanceof RunLifecycleRefusedError && !confirmedOwnerLoss(failure)) {
     try { checkCancellation(); } catch (cancellation) { failure = cancellation; }
   }
   if (failure instanceof RunCancellationRequestedError) {
     try {
-      const parked = control.holdWrite?.();
-      if (parked !== undefined) return { state: "handled", outcome: await parked };
-      await control.settle(() => requireLifecycleApplied(deps.lifecycle.terminalize({
-        kind: "cancelled", commandId: lifecycleCommandId("cancel", { runId, generation: claim.claimGeneration }),
-        runId, expectedVersion: getRun().version, claim, endedAt: instant(),
-      }, descriptor)));
+      const cancellation = await settleCancellation(base, control);
+      if (cancellation !== undefined) return cancellation;
     } catch (cancellation) { failure = cancellation; }
   }
   if (isOwnerLost(failure)) return abandoned(failure.message);

@@ -228,6 +228,14 @@ export function checkClaimRelease(repositories: AuthorityRepositories, run: RunR
 type Interrupt = NonNullable<ReturnType<typeof interruptEdit>>;
 type ResumeAudit = NonNullable<ReturnType<typeof commandAudit>>;
 
+function resumeTargets(changes: ResumeAudit["versionChanges"], runId: string, expectedVersion: number) {
+  const targets = changes.map(change => change.target);
+  if (new Set(targets.map(target => canonicalJsonStringify(target))).size !== targets.length
+    || changes.some(change => change.target.family !== "run" || change.after !== change.before + 1)
+    || !changes.some(change => change.target.family === "run" && change.target.runId === runId && change.before === expectedVersion)) return undefined;
+  return targets;
+}
+
 function resumeAudit(repositories: AuthorityRepositories, edit: Interrupt) {
   const { runId, expectedVersion } = edit.request;
   const sources = repositories.commands.listRunResumes(runId, expectedVersion, true);
@@ -236,11 +244,8 @@ function resumeAudit(repositories: AuthorityRepositories, edit: Interrupt) {
   const audit = commandAudit(repositories, source);
   if (!audit || audit.result.state !== "applied" || audit.result.commandId !== source.commandId || audit.affectedDependencyIds.length
     || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(source)) return undefined;
-  const changes = audit.versionChanges;
-  const targets = changes.map(change => change.target);
-  if (new Set(targets.map(target => canonicalJsonStringify(target))).size !== targets.length
-    || changes.some(change => change.target.family !== "run" || change.after !== change.before + 1)
-    || !changes.some(change => change.target.family === "run" && change.target.runId === runId && change.before === expectedVersion)) return undefined;
+  const targets = resumeTargets(audit.versionChanges, runId, expectedVersion);
+  if (!targets) return undefined;
   const scope = source.family === "worker-browser" && source.type === "resume-worker" ? [{ family: "worker-browser", workerId: source.target.workerId }, ...targets] : targets;
   return canonicalJsonStringify(audit.result.affectedTargets) === canonicalJsonStringify(scope) ? audit : undefined;
 }
