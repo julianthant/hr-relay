@@ -171,6 +171,13 @@ async function startMembers(input: DemandInput, workflowId: string, capacity: Re
   return failed;
 }
 
+function retainChecks(input: DemandInput, workflowId: string, runs: readonly RunRecord[], error: unknown) {
+  const candidates = runs.filter(run => !run.envelope.dryRun && run.envelope.startAt !== undefined && hasQueuedCheck(input, [run]));
+  if (candidates.length === 0 || input.signal.aborted) return false;
+  if (pollingPossible(input, workflowId)) input.pendingRechecks.set(workflowId, { candidates, cause: error ?? input.pendingRechecks.get(workflowId)?.cause });
+  return true;
+}
+
 async function ensureRunning(input: DemandInput, workflowId: string): Promise<void> {
   input.pool.wakeForWork(workflowId);
   let capacity = available(input, workflowId);
@@ -182,24 +189,21 @@ async function ensureRunning(input: DemandInput, workflowId: string): Promise<vo
   const deferred = members.length < capacity.shortfall && members.length < capacity.stopped.length + capacity.closing;
   if (deferred) input.waiting.add(workflowId); else input.waiting.delete(workflowId);
   const failed = await startMembers(input, workflowId, capacity, members);
-  const check = hasQueuedCheck(input, capacity.runnable);
-  if (pollingPossible(input, workflowId)) {
-    if (check && !input.signal.aborted) input.pendingRechecks.set(workflowId, { candidates: capacity.runnable, cause: failed?.reason });
-    if (pollingPossible(input, workflowId, false)) return;
-  }
-  if (deferred && (failed === undefined && members.length === 0 || input.signal.aborted || !check)) return;
+  const check = retainChecks(input, workflowId, capacity.runnable, failed?.reason);
+  if (pollingPossible(input, workflowId, false)) return;
+  if (deferred && (!check || failed === undefined && members.length === 0)) return;
   if (capacity.shortfall === 0 && failed === undefined && !check) return;
+  refuseCapacity(input, workflowId, capacity, failed);
+}
+function refuseCapacity(input: DemandInput, workflowId: string, capacity: ReturnType<typeof available>, failed: PromiseRejectedResult | undefined): never {
   if (failed !== undefined) refuseStart(input, workflowId, capacity.runnable, failed.reason);
   try {
     if (capacity.held[0] !== undefined) throw new WorkerPoolError(capacity.held[0]);
     const refusal = setupRefusal(input, workflowId);
     if (refusal !== undefined) throw new WorkerSetupRefusedError(refusal);
     throw new WorkerControlRefusal("worker-start-failed");
-  } catch (error) {
-    refuseStart(input, workflowId, capacity.runnable, error);
-  }
+  } catch (error) { refuseStart(input, workflowId, capacity.runnable, error); }
 }
-
 function refuseStart(input: DemandInput, workflowId: string, candidates: readonly RunRecord[], error: unknown): never {
   const { restored, errors } = restoreRechecks(input, candidates, workflowId, error);
   if (!restored) rethrowLaunch(error, errors);
