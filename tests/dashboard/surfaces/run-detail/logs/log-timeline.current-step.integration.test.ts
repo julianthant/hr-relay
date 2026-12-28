@@ -48,7 +48,7 @@ describe("the current step on the timeline and in Logs", () => {
   it.each([
     { name: "a running", run: FILING },
     { name: "a stopping", run: { ...FILING, cancelRequested: true } },
-  ] as const)("marks only the filing step of $name run after a replayed review", async ({ run }) => {
+  ] as const)("marks only the filing step of $name run after a finished review", async ({ run }) => {
     const stage = await open(run);
     assert.deepEqual(stage("identity-review").slice(0, 2), ["pending", "Partly recorded"]);
     assert.deepEqual(stage("ucpath-transaction"), ["active", undefined, "active", "pending"]);
@@ -81,7 +81,7 @@ describe("the current step on the timeline and in Logs", () => {
   });
 
   it("closes every open Logs line once the run has ended", async () => {
-    await open({ visits: [["approval"], ["file-termination"]], currentNodeId: "file-termination", cancelled: true });
+    await open({ visits: [["approval"], ["file-termination"]], currentNodeId: "file-termination", ended: "cancelled" });
     const lines = document.querySelector('[aria-label="Run logs"]')?.textContent ?? "";
     assert.equal(lines.match(/· Not recorded/gu)?.length, 2);
     assert.doesNotMatch(lines, /· Running/u);
@@ -89,7 +89,17 @@ describe("the current step on the timeline and in Logs", () => {
     assert.equal(currentBars().filter(label => /In progress/u.test(label)).length, 0);
   });
 
-  it("leaves a step Upcoming when a repeat moved the run back before reaching it", async () => {
+  it.each([
+    { name: "still open", record: "review-open", label: "Not reached" },
+    { name: "answered", record: "review-answered", label: "Not recorded" },
+    { name: "answered with its answer event lost", record: "review-answer-event-lost", label: "Not recorded" },
+  ] as const)("labels the steps after a review that was $name when the run was cancelled", async ({ record, label }) => {
+    const stage = await open({ visits: [["comparison", "done"], ["identity-approval", record]], ended: "cancelled" });
+    assert.equal(stage("identity-review").at(-1), label);
+    assert.deepEqual(stage("kuali-finalization").slice(0, 2), ["pending", label]);
+  });
+
+  it("leaves a step Upcoming when the run moved back to an earlier stage before reaching it", async () => {
     const stage = await open({ visits: [["pending-set", "done"], ["comparison"]], currentNodeId: "comparison" });
     assert.deepEqual(stage("pending-termination"), ["pending", "Partly recorded", "completed", "pending"]);
     assert.equal(currentBars().length, 1);

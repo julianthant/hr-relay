@@ -17,7 +17,8 @@ export type CurrentStepRun = Readonly<{
   currentNodeId?: string;
   wait?: DelegationWaitState;
   cancelRequested?: true;
-  cancelled?: true;
+  parkedAt?: string;
+  ended?: "done" | "cancelled";
 }>;
 
 type ProjectionWorld = ReturnType<typeof createLogFoldedProjectionWorld>;
@@ -42,8 +43,13 @@ function recordVisits(world: DashboardWorld, visits: readonly Visit[], attempt: 
   }
 }
 
+function lastLifecycle({ parkedAt, ended }: CurrentStepRun, at: string) {
+  if (ended !== undefined) return { state: "terminal", outcome: ended, endedAt: at };
+  return parkedAt === undefined ? undefined : { state: "parked-gate", gateId: parkedAt, parkedAt: at, resumeAt: parkedAt };
+}
+
 async function seedRun({ world, queuedEventOf, runRecordOf, CLAIM }: ProjectionWorld, run: CurrentStepRun) {
-  const { visits, firstAttempt, currentNodeId, wait, cancelRequested, cancelled } = run;
+  const { visits, firstAttempt, currentNodeId, wait, cancelRequested } = run;
   const descriptors = { resolve: () => separationsDescriptor };
   const seeded: DashboardWorld = await world({ descriptors });
   const { id: workflow } = separationsDescriptor, runId = uuidOf(1);
@@ -61,9 +67,9 @@ async function seedRun({ world, queuedEventOf, runRecordOf, CLAIM }: ProjectionW
   const record = recordOf(attempt);
   seeded.authority.put(cancelRequested === undefined ? record : { ...record, cancelRequested });
   recordVisits(seeded, visits, attempt);
-  if (cancelled) {
-    seeded.authority.put(runRecordOf({ seed: 1, workflow, descriptor: separationsDescriptor, attempt, version: 3,
-      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: seeded.clock.now().toISOString() } }));
+  const last = lastLifecycle(run, seeded.clock.now().toISOString());
+  if (last !== undefined) {
+    seeded.authority.put(runRecordOf({ seed: 1, workflow, descriptor: separationsDescriptor, attempt, claimGeneration: 1, version: 3, lifecycle: last }));
   }
   const detail = buildRunDetail({ runReader: seeded.runReader, stateRoot: seeded.stateRoot, timeline: seeded.timeline,
     projection: seeded.projection, authority: seeded.authority, descriptors }, runId);
