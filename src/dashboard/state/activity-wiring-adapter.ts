@@ -8,12 +8,12 @@ import type { WorkflowSourcePolicy } from "../app/workflow-sources.js";
 import type { DashboardClient } from "../client/index.js";
 import type { ActivityBrowse, ActivityDrilldownData } from "../surfaces/activity/activity-drilldown-model.js";
 import type { ActivityDateRange } from "../surfaces/activity/activity-model.js";
-import { useCurrentPopulation, usePeriodData, useAssistantUsage, usePeriodSlots, type ActivityPeriods, type PeriodRequest } from "./activity-periods.js";
+import { usePopulationSource, usePeriodData, useAssistantUsage, usePeriodSlots, type ActivityPeriods, type PeriodRequest } from "./activity-periods.js";
 import { activityFailureText, browseFailure, refused, watchActivityBrowse, type BrowseResult } from "./activity-browse.js";
 import { rememberRefusal, retainedBrowse, sameBrowseSelection, type BrowseRequest, type SettledBrowse } from "./activity-browse-view-model.js";
 import { useDashboardCommandBinding } from "./client-context-model.js";
 import { keptActivityRanges, subscribeRunData } from "./run-data-changes.js";
-import { useSettingsRead, type RetainedRead, type SettingsRead, type SettingsReadInvalidation } from "./settings-read-model.js";
+import { useSettingsRead, type SettingsRead, type SettingsReadInvalidation } from "./settings-read-model.js";
 export type ActivityClient = Pick<DashboardClient, "activityReport" | "activityPopulation" | "readActivityPopulation" | "exportActivityPopulationCsv" | "dashboardDay" | "runDetail" | "runSection" | "artifactUrl">;
 const unavailableActivityClient = {};
 type ActivityRequest = { client: ActivityClient | undefined; from: string; to: string; enabled: boolean };
@@ -27,27 +27,15 @@ function useActivityOwner(client: ActivityClient | undefined) {
   const actor = binding?.scope.actorId;
   return useMemo(() => [authority, actor, client], [authority, actor, client]);
 }
-function admittedPopulation(snapshot: RetainedRead<ActivityPopulationSelection>, obsolete: RetainedRead<ActivityPopulationSelection> | undefined): RetainedRead<ActivityPopulationSelection> {
-  return snapshot === obsolete && snapshot.state === "loaded" ? { state: "loading", value: snapshot.value } : snapshot;
-}
 function useActivityRange(client: ActivityClient | undefined, range: PeriodRequest & { readers: string }) {
   const enabled = !range.refusal;
   const attempt = range.attempt ?? 0;
   const request = useMemo<ActivityRequest>(() => ({ client, from: range.from, to: range.to, enabled }), [client, range.from, range.to, enabled]);
   const { resource, read: snapshot, reset } = useActivityRead<ActivityPopulationSelection>(client, `activity:${range.from}:${range.to}`, "retain-deferred");
-  const activeClient = enabled ? client : undefined;
   const owner = useActivityOwner(client);
   const rangeKey = `${range.from}:${range.to}`;
-  const revision = useMemo(() => (activeClient && keptActivityRanges.get(activeClient, owner, rangeKey)?.value.revision)
-    ?? { from: request.from, to: request.to, version: 0 }, [activeClient, owner, rangeKey, request]);
-  const currentPopulation = useCurrentPopulation();
-  const obsolete = useMemo(() => {
-    if (!activeClient || !range.readers) return undefined;
-    const kept = keptActivityRanges.get(activeClient, owner, rangeKey)?.value;
-    const loaded = resource.snapshot();
-    return kept && kept.selection === loaded.value && currentPopulation(kept, revision.version) ? undefined : loaded;
-  }, [activeClient, owner, rangeKey, revision, resource, range.readers, currentPopulation]);
-  const base = admittedPopulation(snapshot, obsolete);
+  const { activeClient, revision, currentPopulation, obsolete, base, started } = usePopulationSource(
+    enabled ? client : undefined, owner, range, { resource, snapshot, reset, attempt });
   const subscribe = useCallback((listener: () => void) => {
     if (!activeClient) return () => undefined;
     if (obsolete?.state === "loaded" && resource.snapshot() === obsolete) resource.invalidate();
@@ -71,14 +59,17 @@ function useActivityRange(client: ActivityClient | undefined, range: PeriodReque
         return document.addEventListener("visibilitychange", refresh, { once: true, signal: controller.signal });
       }
       const readAt = systemClock.monotonicMs();
-      void resource.read(signal => activeClient.activityPopulation(request.from, request.to, signal), "DASHBOARD_READ_FAILED", undefined, controller.signal).then(next => {
+      void resource.read(signal => {
+        started();
+        return activeClient.activityPopulation(request.from, request.to, signal);
+      }, "DASHBOARD_READ_FAILED", undefined, controller.signal).then(next => {
         keptActivityRanges.keep(activeClient, owner, rangeKey, { value: { selection: next, revision, readVersion: version, readAt,
           lifetimeMs: Date.parse(next.snapshot.expiresAt) - Date.parse(next.snapshot.generatedAt) }, at: version });
       }, () => resource.snapshot());
     });
     return () => controller.abort();
-  }, [activeClient, request, resource, revision, version, owner, rangeKey, attempt, reset, currentPopulation]);
-  return { request, resource, base, selection: enabled ? base.value : undefined, owner, rangeKey, reset, refusal };
+  }, [activeClient, request, resource, revision, version, owner, rangeKey, attempt, reset, currentPopulation, started]);
+  return { request, resource, base, activeClient, selection: enabled ? base.value : undefined, owner, rangeKey, reset, refusal };
 }
 type ActivityRange = ReturnType<typeof useActivityRange>;
 type Completed = { resource: SettingsRead<ActivityPopulationSelection>; selection: ActivityPopulationSelection; browse: Extract<ActivityDrilldownData, { state: "loaded" }> };
@@ -183,7 +174,7 @@ export function useActivityWiring(client: ActivityClient | undefined, range: Act
   const activityRange = ranges[plan.index(primary)];
   const workflows = ranges[plan.index(plan.workflows)];
   const assistant = ranges[plan.index(plan.assistant)];
-  const usage = useAssistantUsage(client, plan.assistant, assistant, activityRange.owner);
+  const usage = useAssistantUsage(client, plan.assistant, assistant?.activeClient ? assistant : undefined, activityRange.owner);
   const workflowData = usePeriodData(workflows);
   const view = useActivityBrowse(activityRange, browse, sources, attempt);
   const state = useBrowseView(activityRange, view, browse);

@@ -8,8 +8,8 @@ import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
 import { activityFailureText } from "./activity-browse.js";
 import { systemClock } from "../../rules/time/clock.js";
 import { ServedClockContext } from "./served-clock.js";
-import { type keptActivityRanges, subscribeRunData } from "./run-data-changes.js";
-import { useSettingsRead } from "./settings-read-model.js";
+import { keptActivityRanges, subscribeRunData } from "./run-data-changes.js";
+import { useSettingsRead, type RetainedRead, type SettingsRead } from "./settings-read-model.js";
 import { projectActivityPopulation, projectAssistantUsage } from "./activity-population.js";
 
 export type PeriodRequest = ActivityDateRange & { refusal?: string; attempt?: number };
@@ -27,20 +27,50 @@ export function usePeriodSlots(primary: PeriodRequest, periods?: ActivityPeriods
     if (!keys.includes(key)) keys[keys.indexOf("")] = key;
   }
   if (keys.some((key, index) => key !== previous[index])) setPrevious(keys);
-  const readers = [primary, workflows, assistant].map(keyOf);
+  const readers = Object.entries({ runs: primary, workflows, assistant });
   const slots = keys.map((key, index) => ({
     ...(needed.get(key) ?? { from: "", to: String(index), refusal: "unused" }),
-    readers: readers.flatMap((reader, index) => reader === key ? [index] : []).join(),
+    readers: readers.flatMap(([name, range]) => keyOf(range) === key ? [name] : []).join(),
   }));
   return { slots, index: (range: ActivityDateRange) => keys.indexOf(keyOf(range)), workflows, assistant };
 }
 
 type KeptPopulation = NonNullable<ReturnType<typeof keptActivityRanges.get>>["value"];
-export function useCurrentPopulation() {
+function useCurrentPopulation() {
   const clock = useContext(ServedClockContext);
   return useCallback((kept: KeptPopulation, version: number) =>
     kept.readVersion === version && systemClock.monotonicMs() - kept.readAt < kept.lifetimeMs
     && (!clock || Date.parse(clock.now()) < Date.parse(kept.selection.snapshot.expiresAt)), [clock]);
+}
+
+type PopulationSource = {
+  resource: SettingsRead<ActivityPopulationSelection>;
+  snapshot: RetainedRead<ActivityPopulationSelection>;
+  reset: number;
+  attempt: number;
+};
+
+export function usePopulationSource(client: ActivityClient | undefined, owner: readonly unknown[], range: PeriodRequest & { readers: string },
+  { resource, snapshot, reset, attempt }: PopulationSource) {
+  const { from, to, readers } = range;
+  const rangeKey = keyOf(range);
+  const revision = useMemo(() => (client && keptActivityRanges.get(client, owner, rangeKey)?.value.revision)
+    ?? { from, to, version: 0 }, [client, owner, rangeKey, from, to]);
+  const currentPopulation = useCurrentPopulation();
+  const obsolete = useMemo(() => {
+    if (!client || !readers) return undefined;
+    const kept = keptActivityRanges.get(client, owner, rangeKey)?.value;
+    const loaded = resource.snapshot();
+    return kept && kept.selection === loaded.value && currentPopulation(kept, revision.version) ? undefined : loaded;
+  }, [client, owner, rangeKey, revision, resource, readers, currentPopulation]);
+  const base: RetainedRead<ActivityPopulationSelection> = snapshot === obsolete && snapshot.state === "loaded"
+    ? { state: "loading", value: snapshot.value } : snapshot;
+  const request = useMemo(() => ({ resource, reset, attempt }), [resource, reset, attempt]);
+  const [lastStarted, setLastStarted] = useState<typeof request>();
+  const started = useCallback(() => setLastStarted(request), [request]);
+  const reusable = snapshot.state === "loaded" ? snapshot !== obsolete : snapshot.state !== "idle" && lastStarted === request;
+  const activeClient = readers === "assistant" && !reusable ? undefined : client;
+  return { activeClient, revision, currentPopulation, obsolete, base, started };
 }
 
 const projections = new WeakMap<ActivityPopulationSelection, ReturnType<typeof projectActivityPopulation>>();
@@ -57,16 +87,17 @@ const unavailable = {};
 function useUsageRead(client: ActivityClient | undefined, range: PeriodRequest, separate: boolean) {
   const { from, to, attempt } = range;
   const active = separate && !range.refusal ? client : undefined;
-  const resource = useSettingsRead<Usage>(client ?? unavailable, `activity-usage:${from}:${to}`, { invalidation: "retain-deferred" });
+  const resource = useSettingsRead<Usage>(client ?? unavailable, active ? `activity-usage:${from}:${to}` : "activity-usage:inactive", { invalidation: "retain-deferred" });
   const reset = resource.stale();
   const request = useMemo(() => ({ from, to, attempt, reset }), [from, to, attempt, reset]);
   const subscribe = useCallback((notify: () => void) => {
     const { from, to, reset } = request;
     const unsubscribe = resource.subscribe(notify);
+    if (!active) return unsubscribe;
     const controller = new AbortController();
-    const stop = active && subscribeRunData(active, { from, to, version: 0 }, resource.invalidate);
+    const stop = subscribeRunData(active, { from, to, version: 0 }, resource.invalidate);
     const refresh = () => {
-      if (!active || controller.signal.aborted || resource.stale() !== reset) return;
+      if (controller.signal.aborted || resource.stale() !== reset) return;
       if (document.visibilityState === "hidden") {
         document.addEventListener("visibilitychange", refresh, { once: true, signal: controller.signal });
         return;
@@ -78,13 +109,13 @@ function useUsageRead(client: ActivityClient | undefined, range: PeriodRequest, 
     };
     queueMicrotask(refresh);
     return () => {
-      stop?.();
+      stop();
       unsubscribe();
       controller.abort();
     };
   }, [active, resource, request]);
   const read = useSyncExternalStore(subscribe, resource.snapshot, resource.snapshot);
-  return { owner: resource, reading: read.state === "loading", usage: read.value,
+  return { reading: !!active && (read.state === "loading" || read.state === "idle"), usage: read.value,
     failed: !active || read.state === "failed" || read.state === "loading" && !!read.refusal };
 }
 
@@ -96,12 +127,12 @@ export function useAssistantUsage(client: ActivityClient | undefined, range: Per
   const { usage, failed, reading } = result;
   const next = failed || range.refusal ? undefined : usage && !reading && usage.assistant !== held?.usage.assistant ? { owner, usage } : held;
   if (next !== last) setLast(next);
-  return { ...result, usage: next?.usage };
+  return { ...result, owner, usage: next?.usage };
 }
 
 function populationUsage(population: PopulationRead) {
   const current = population.selection && activityProjection(population.selection);
-  return { owner: population.resource, failed: !!population.refusal || !population.request.client, reading: population.base.state === "loading",
+  return { failed: !!population.refusal || !population.request.client, reading: population.base.state === "loading",
     usage: current && { range: current.range, assistant: current.analytics.assistant } };
 }
 
