@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
-import { demoPeople } from "../../../scripts/seeds/everyday-runs.js";
+import { z } from "zod";
+import { demoPeople, demoPlan } from "../../../scripts/seeds/everyday-runs.js";
 import { demoRunInput } from "../../../scripts/seeds/everyday-inputs.js";
-import { observedEvents, refuseMissingOutput, sampleTaskOutputs } from "../../../scripts/seeds/task-outputs.js";
+import { refuseMissingOutput, sampleTaskOutputs } from "../../../scripts/seeds/task-outputs.js";
 import { planCopySeed } from "../../../scripts/profiles/seed-copy.js";
 import { dataOriginViewsOf } from "../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
@@ -22,16 +23,27 @@ function personOf(name: string | undefined) {
   return person;
 }
 
-const planOn = (now: string) => {
-  const copy = planCopySeed({ ...seed, now: new Date(now) });
-  return { ...copy, runs: copy.runs.map(row => ({ ...row,
-    observed: sampleTaskOutputs(row, personOf(row.run.displayName)).flatMap(read => observedEvents(row, read)) })) };
-};
+const planOn = (now: string) => demoPlan(planCopySeed({ ...seed, now: new Date(now) }));
 const plan = planOn("2026-11-24T20:00:00.000Z");
 type SeedRow = (typeof plan.runs)[number];
 
 const rowsOf = (workflow: string, source = plan) => source.runs.filter(row => row.workflow.id === workflow);
-const observedOf = (row: SeedRow) => row.observed.flatMap(event => event.t === "data.observed" ? [event] : []);
+const observedOf = (row: SeedRow) => row.events.flatMap(event => event.t === "data.observed" ? [event] : []);
+
+const personIn = (row: SeedRow) => personOf(row.run.displayName);
+const outputsOf = (row: SeedRow) => sampleTaskOutputs(row, personIn(row));
+const usDate = (day: unknown) => z.iso.date().parse(day).replace(/^(\d{4})-(\d{2})-(\d{2})$/u, "$2/$3/$1");
+
+function requested(row: SeedRow, name: string): unknown {
+  const value = row.run.input.parsed.value;
+  return value !== null && typeof value === "object" ? Reflect.get(value, name) : undefined;
+}
+
+function outputRows(workflow: string, nodeId: string) {
+  const rows = rowsOf(workflow).flatMap(row => outputsOf(row).filter(read => read.nodeId === nodeId).map(({ output }) => ({ row, output })));
+  expect(rows.length).toBeGreaterThan(0);
+  return rows;
+}
 
 function valuesOf(row: SeedRow, nodeId: string): Record<string, unknown> {
   return Object.fromEntries(observedOf(row).filter(event => event.nodeId === nodeId).flatMap(event => event.points)
@@ -47,30 +59,41 @@ function observedRows(workflow: string, nodeId: string) {
 function shownIn(workflow: string, nodeId: string) {
   const shown = rowsOf(workflow).flatMap(row => {
     const origin = dataOriginViewsOf({ descriptor: row.workflow }).find(view => view.nodeId === nodeId);
-    return observedOf(row).filter(event => event.nodeId === nodeId).map(event =>
-      Object.fromEntries(projectObservedOperatorFields(event, origin?.operatorFields).map(({ label, value }) => [label, value])));
+    return observedOf(row).filter(event => event.nodeId === nodeId).map(event => ({ row,
+      fields: Object.fromEntries(projectObservedOperatorFields(event, origin?.operatorFields).map(({ label, value }) => [label, value])) }));
   });
   expect(shown.length).toBeGreaterThan(0);
   return shown;
 }
 
-it.each([
-  ["ucpath-transaction-lookup", "search-transactions", { "Search result": "Matches found", "Transaction number": "T1234567", "Approval status": "Pending", Action: "TER" }],
-  ["person-lookup", "active-status", { "Employment status": "Active", CRM: "Found", UCPath: "Found" }],
-  ["separations", "department-option", { "Kuali department option": "000412 - Housing/Dining/Hospitality" }],
-  ["onboarding", "hire-subject", { "Hire match": "Existing person", "Matched by": "Name, date of birth and SSN; no review needed" }],
-  ["work-study", "transaction-plan", { "Effective date": "08/03/2026", "Position change reason": "JRL", "Position pool": "F" }],
-  ["oath-signature", "signature-profile", { "Employee ID": "10000001" }],
-  ["onbase-lookup", "lookup", { Outcome: "present", "Matching documents": "1" }],
-  ["ucpath-check", "job-row", { "Lookup result": "Found", "Job status": "Active", "Termination date": "None" }],
-])("shows %s's %s fields in Logs", (workflow, nodeId, expected) => {
-  for (const shown of shownIn(workflow, nodeId)) expect(shown).toMatchObject(expected);
+type RowFields = readonly [workflow: string, nodeId: string, expected: (row: SeedRow) => Record<string, unknown>];
+const pageMode = (row: SeedRow) => requested(row, "pageSha256") === undefined
+  ? { state: "present", comparisonMode: "document-presence" } : { state: "exact-page-present", comparisonMode: "exact-page" };
+
+const shownFields: readonly RowFields[] = [
+  ["ucpath-transaction-lookup", "search-transactions", row => ({ "Search result": "Matches found",
+    "Transaction number": requested(row, "transactionNumber") ?? "T1234567", "Approval status": "Pending", Action: "TER" })],
+  ["person-lookup", "searching", row => ({ "Employee ID": personIn(row).eid, Name: personIn(row).name })],
+  ["person-lookup", "active-status", () => ({ "Employment status": "Active", CRM: "Found", UCPath: "Found" })],
+  ["separations", "department-option", () => ({ "Kuali department option": "000412 - Housing/Dining/Hospitality" })],
+  ["onboarding", "hire-subject", () => ({ "Hire match": "Existing person", "Matched by": "Name, date of birth and SSN; no review needed" })],
+  ["work-study", "transaction-plan", row => ({ "Effective date": usDate(requested(row, "effectiveDate")), "Position change reason": "JRL", "Position pool": "F" })],
+  ["oath-signature", "signature-profile", row => ({ "Employee ID": requested(row, "emplId") })],
+  ["onbase-lookup", "lookup", row => ({ Outcome: pageMode(row).state, "Comparison mode": pageMode(row).comparisonMode, "Matching documents": "1" })],
+  ["ucpath-check", "job-row", () => ({ "Lookup result": "Found", "Job status": "Active", "Termination date": "None" })],
+  ["ucpath-check", "read-transaction", () => ({ "Lookup result": "Saved", "Transaction status": "Pending",
+    "Saved date (Requested)": expect.stringMatching(/^\d{2}\/\d{2}\/\d{2} 9:12:34\.123456AM$/u) })],
+];
+
+it.each(shownFields)("shows %s's %s fields in Logs", (workflow, nodeId, expected) => {
+  for (const { row, fields } of shownIn(workflow, nodeId)) expect(fields).toMatchObject(expected(row));
 });
 
 it("shows the transaction a Smart HR search matched and no reason it could not be read", () => {
-  for (const { values } of observedRows("ucpath-transaction-lookup", "search-transactions")) {
-    expect(values).toMatchObject({ state: "matched", emplId: "10000001", rows: [
-      { transactionId: "T1234567", approvalStatus: "Pending", action: "TER", startDate: expect.stringMatching(/^\d{2}\/\d{2}\/2026$/u) }] });
+  for (const { row, values } of observedRows("ucpath-transaction-lookup", "search-transactions")) {
+    const transactionNumber = requested(row, "transactionNumber");
+    expect(values).toMatchObject({ state: "matched", emplId: requested(row, "emplId"), rows: [
+      { transactionId: transactionNumber ?? "T1234567", approvalStatus: "Pending", action: "TER", startDate: expect.stringMatching(/^\d{2}\/\d{2}\/2026$/u) }] });
     expect(values).not.toHaveProperty("reason");
     expect(values).not.toHaveProperty("checkInUcpath");
   }
@@ -105,15 +128,94 @@ it("reads one person from every Person Lookup source", () => {
   }
 });
 
+const decided: readonly RowFields[] = [
+  ["work-study", "transaction-plan", row => ({ emplId: requested(row, "emplId"), effectiveDate: usDate(requested(row, "effectiveDate")), positionPool: "F" })],
+  ["ucpath-check", "job-row", () => ({ state: "found", jobStatus: "active", terminationDate: "None" })],
+  ["ucpath-check", "read-transaction", () => ({ state: "saved", status: "Pending" })],
+  ["onbase-lookup", "lookup", pageMode],
+  ["onboarding", "hire-subject", () => ({ state: "existing-person" })],
+  ["onboarding", "i9-lookup", () => ({ state: "not-required", subjectState: "existing-person" })],
+  ["separations", "termination-type", () => ({ terminationType: "Graduated/No longer a Student", classification: "involuntary" })],
+];
+
+it.each(decided)("records what a %s sample's %s action decides from its own input", (workflow, nodeId, expected) => {
+  for (const { row, values } of observedRows(workflow, nodeId)) expect(values).toMatchObject(expected(row));
+});
+
+it("covers both kinds of OnBase and UCPath Check request", () => {
+  expect(new Set(observedRows("onbase-lookup", "lookup").map(({ values }) => values["comparisonMode"]))).toEqual(new Set(["document-presence", "exact-page"]));
+  for (const { row } of observedRows("ucpath-check", "job-row")) expect(requested(row, "checkKind")).toBe("job-row");
+  for (const { row } of observedRows("ucpath-check", "read-transaction")) expect(requested(row, "checkKind")).toBe("transaction");
+});
+
+function valuesNamed(value: unknown, keys: ReadonlySet<string>): unknown[] {
+  if (Array.isArray(value)) return value.flatMap(member => valuesNamed(member, keys));
+  if (value === null || typeof value !== "object") return [];
+  return Object.entries(value).flatMap(([key, member]: [string, unknown]) => {
+    if (!keys.has(key)) return valuesNamed(member, keys);
+    if (member === null || typeof member !== "object") return [member];
+    return "value" in member ? [member.value] : [];
+  });
+}
+
+const withIds = ["oath-signature", "onboarding", "person-lookup", "separations", "ucpath-check", "ucpath-transaction-lookup", "work-study"];
+const withNames = withIds.filter(workflow => workflow !== "ucpath-transaction-lookup");
+
 it.each([
-  ["work-study", "transaction-plan", { emplId: "10000001", effectiveDate: "08/03/2026", positionPool: "F" }],
-  ["ucpath-check", "job-row", { state: "found", jobStatus: "active", terminationDate: "None" }],
-  ["onbase-lookup", "lookup", { state: "present", comparisonMode: "document-presence" }],
-  ["onboarding", "hire-subject", { state: "existing-person" }],
-  ["onboarding", "i9-lookup", { state: "not-required", subjectState: "existing-person" }],
-  ["separations", "termination-type", { terminationType: "Graduated/No longer a Student", classification: "involuntary" }],
-])("records what a %s sample's %s action decides from its own input", (workflow, nodeId, expected) => {
-  for (const { values } of observedRows(workflow, nodeId)) expect(values).toMatchObject(expected);
+  { field: "eid", keys: ["emplId", "eid", "employeeId", "observedEmployeeId", "expectedEid"], workflows: withIds },
+  { field: "name", keys: ["name", "displayedName", "displayName", "observedDisplayName", "expectedName", "employeeName", "ucpathName", "documentName"], workflows: withNames },
+  { field: "email", keys: ["requestedEmail", "personalEmail", "email"], workflows: ["onboarding"] },
+] as const)("reads the requested person's $field in every finished action", ({ field, keys, workflows }) => {
+  const reading = new Set<string>();
+  for (const row of plan.runs) {
+    const expected = field === "email" ? requested(row, "email") : personIn(row)[field];
+    for (const { nodeId, output } of outputsOf(row)) {
+      const read = valuesNamed(output, new Set<string>(keys)).map(value => String(value).replace(/^(\S+), (\S+)$/u, "$2 $1"));
+      expect(read, `${row.workflow.id} ${nodeId}`).toEqual(read.map(() => expected));
+      if (read.length > 0) reading.add(row.workflow.id);
+    }
+  }
+  expect([...reading].toSorted()).toEqual(workflows);
+});
+
+it("binds an Onboarding sample's hire plan to the roster row its request selected", () => {
+  for (const { row, output } of outputRows("onboarding", "hire-plan")) {
+    const roster = z.object({ row: z.object({ binding: z.record(z.string(), z.unknown()) }) }).parse(requested(row, "roster"));
+    expect(output["roster"]).toEqual(roster.row.binding);
+  }
+});
+
+it.each(["resolve-action", "document"])("opens a Separations sample's own document in its %s action", nodeId => {
+  const rows = outputRows("separations", nodeId);
+  for (const { row, output } of rows) expect(output["documentNumber"]).toBe(requested(row, "documentNumber"));
+  expect(new Set(rows.map(({ output }) => output["documentNumber"])).size).toBe(rows.length);
+});
+
+it("plans an Oath Signature sample for its requested date, or for the date the witness signed", () => {
+  const plans = outputRows("oath-signature", "signature-plan");
+  for (const { row, output } of plans) {
+    const witness = outputsOf(row).find(read => read.nodeId === "crm-witness")?.output;
+    expect(output).toMatchObject({ state: "ready", target: { signatureDate: requested(row, "signatureDate") ?? witness?.["signatureDate"] } });
+  }
+  expect(new Set(plans.map(({ row }) => requested(row, "signatureDate") === undefined))).toEqual(new Set([true, false]));
+});
+
+it("writes a Work Study sample's comment for its own effective date", () => {
+  for (const { row, output } of outputRows("work-study", "transaction-plan")) {
+    expect(output["comments"]).toBe(`Updated pool id to F per work study award ${usDate(requested(row, "effectiveDate"))}`);
+  }
+});
+
+it("dates a transaction's request three days before the sample ran in both transaction reads", () => {
+  const requestedOn = (row: SeedRow) => {
+    const [month, day, year = ""] = usDate(new Date(Date.parse(row.day) - 3 * 86_400_000).toISOString().slice(0, 10)).split("/");
+    return `${month}/${day}/${year.slice(2)} 9:12:34.123456AM`;
+  };
+  for (const { row, output } of outputRows("ucpath-check", "read-transaction")) expect(output["savedDate"]).toBe(requestedOn(row));
+  for (const { row, output } of outputRows("ucpath-transaction-lookup", "search-transactions")) {
+    expect(output["rows"]).toMatchObject([{ submittedAt: requestedOn(row) }]);
+    expect(output["appliedFilters"]).toEqual(requested(row, "transactionNumber") === undefined ? [] : ["transactionNumber"]);
+  }
 });
 
 it("dates a Separations sample from the day it ran", () => {
