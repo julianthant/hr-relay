@@ -19,6 +19,25 @@ function assertFocus(target: HTMLElement) {
   assert.ok(document.activeElement === target);
 }
 
+async function prepareRepair(world: ReturnType<typeof editorWorld>) {
+  await act(async () => world.externalChange({ "contact.address1": "2 Example Street" }));
+  await saveEdits();
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  const list = dialog?.querySelector<HTMLElement>('[aria-label="Record review cards"]');
+  assert.ok(dialog && list);
+  const [first, second] = list.querySelectorAll<HTMLElement>("[data-review-record-id]");
+  const saved = world.page().ocr?.revision.records[0];
+  assert.ok(first && second && saved);
+  await act(async () => changeInput(first, "contactAddress.fields.address1", "2 Example Street"));
+  await saveEdits();
+  assert.match(dialog.textContent ?? "", /Select the contact address mode/u);
+  assert.equal(button(dialog, "Approve records").disabled, true);
+  await act(async () => changeInput(second, "contact.name", "Updated Fixture Contact"));
+  await saveEdits();
+  assert.equal(world.commands.length, 0);
+  return { dialog, list, first, second, saved };
+}
+
 async function discardInDialog(moveFocus: boolean) {
   stubEditorGlobals();
   vi.useFakeTimers();
@@ -29,22 +48,7 @@ async function discardInDialog(moveFocus: boolean) {
     await act(async () => root.render(createElement(ReviewDialog, {
       open: true, onOpenChange: () => assert.fail("Review closed"), subject: "Emergency Contact", children: createElement(world.Harness),
     })));
-    await act(async () => world.externalChange({ "contact.address1": "2 Example Street" }));
-    await saveEdits();
-    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-    const list = dialog?.querySelector<HTMLElement>('[aria-label="Record review cards"]');
-    assert.ok(dialog && list);
-    const [first, second] = list.querySelectorAll<HTMLElement>("[data-review-record-id]");
-    const saved = world.page().ocr?.revision.records[0];
-    assert.ok(first && second && saved);
-    await act(async () => changeInput(first, "contactAddress.fields.address1", "2 Example Street"));
-    await saveEdits();
-    assert.match(dialog.textContent ?? "", /Select the contact address mode/u);
-    assert.equal(button(dialog, "Approve records").disabled, true);
-    await act(async () => changeInput(second, "contact.name", "Updated Fixture Contact"));
-    await saveEdits();
-    assert.equal(world.commands.length, 0);
-
+    const { dialog, list, first, second, saved } = await prepareRepair(world);
     const discard = button(dialog, "Discard changes");
     list.scrollTop = 137;
     discard.focus();
