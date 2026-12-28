@@ -166,7 +166,7 @@ export function createTurnQueue(ctx: ControllerContext) {
     if (owner !== ctx.binding) {
       if (!owner.session || owner.session !== ctx.binding.session) return undefined;
       settleReceived(tracking, view);
-      ctx.title?.read(view);
+      if (history.observe(view)) ctx.title?.read(view);
       return { view, shown: false };
     }
     if (!history.observe(view)) return undefined;
