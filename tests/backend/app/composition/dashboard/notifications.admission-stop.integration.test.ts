@@ -29,7 +29,6 @@ function holdReady(marker: string, outcome: Outcome, registryFault?: string, reg
     let crossed = false;
     let readingRegistry = false;
     if (registryFault !== undefined) {
-      await import(${JSON.stringify(import.meta.resolve("tsx"))});
       const { RuntimeAdmission } = await import(${JSON.stringify(new URL("../../../../../src/backend/storage/admission/admission.ts", import.meta.url).href)});
       const read = RuntimeAdmission.prototype.readProfileRegistry;
       RuntimeAdmission.prototype.readProfileRegistry = function () {
@@ -40,6 +39,8 @@ function holdReady(marker: string, outcome: Outcome, registryFault?: string, reg
     }
     process.on("message", message => { if (message.kind === "admit") granted = true; });
     const open = fs.openSync;
+    const readFile = fs.readFileSync;
+    let registryDescriptor;
     fs.openSync = function (path, ...args) {
       if (registryFault !== undefined && granted && readingRegistry && !crossed && path === registryPath) {
         crossed = true;
@@ -53,13 +54,19 @@ function holdReady(marker: string, outcome: Outcome, registryFault?: string, reg
         }
         if (registryFault === "observation-changed") {
           writeFileSync(join(dirname(dirname(path)), "synthetic-registry-change"), "");
-        } else {
-          const error = new Error(registryFault);
-          error.stack = "runtime-control: profile-registry-observation-changed";
-          throw error;
         }
       }
-      return open.call(this, path, ...args);
+      const descriptor = open.call(this, path, ...args);
+      if (readingRegistry && path === registryPath) registryDescriptor = descriptor;
+      return descriptor;
+    };
+    fs.readFileSync = function (path, ...args) {
+      if (readingRegistry && path === registryDescriptor && registryFault !== "observation-changed") {
+        const error = new Error(registryFault);
+        error.stack = "runtime-control: profile-registry-observation-changed";
+        throw error;
+      }
+      return readFile.call(this, path, ...args);
     };
     syncBuiltinESMExports();
     process.send = function (message, ...args) {
