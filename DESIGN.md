@@ -681,9 +681,10 @@ Built in `surfaces/explorer/`.
 Explorer is a generated review spec of what a workflow does. It never shows simulated runs or action buttons.
 
 - Run options sit above the step list as a "Run options" section: a label above each select, in one row.
-- At rest, the workflow picker and every Run options select use the panel fill. Their borders mix
-  `--ui-stroke-control` toward `--ui-panel` by 5% in light mode and 16% in dark mode for at least
-  3:1 contrast against both the fill and the canvas. Hover strengthens the edge and keyboard focus uses the blue ring.
+- At rest, the workflow picker, Run options and step decisions use the panel fill and the card stroke
+  (`--ui-stroke`) on the top and sides. The bottom edge mixes `--ui-stroke-control` toward `--ui-panel`
+  by 5% in light mode and 16% in dark mode for at least 3:1 contrast against the fill and canvas.
+  Hover strengthens the full border and keyboard focus uses the blue ring.
 - A same-authority refresh keeps the mounted definition, choices and focus. A passive recovery moves focus to the definition when it removes the focused Retry.
 - Step 1 is "Open browser sessions", with a chip for each system the run signs in to. Logs never show this step.
 - A step reads: title and system, page cards, clicks as plain lines ("Clicks Search"). Its description and checks are in the hover label of the info button beside the title, never on the page.

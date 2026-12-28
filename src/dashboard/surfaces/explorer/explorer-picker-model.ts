@@ -6,6 +6,7 @@ export type ExplorerPickerEntry = Readonly<{ id: string; title: string; depth: n
 export const explorerPicker = [
   "[&:enabled:not(:focus-visible,[aria-invalid=true])]:[--ds-picker-bg:var(--ui-panel)]",
   "[--ds-control-border:light-dark(color-mix(in_srgb,var(--ui-stroke-control)_95%,var(--ui-panel)),color-mix(in_srgb,var(--ui-stroke-control)_84%,var(--ui-panel)))]",
+  "[&:enabled:not(:hover,:focus-visible,[aria-invalid=true])]:[border-color:var(--ui-stroke)_var(--ui-stroke)_var(--ds-control-border)]!",
   "[&:where(:enabled:hover)]:[--ds-control-border:color-mix(in_srgb,var(--ui-stroke-control)_88%,var(--ui-muted))]",
   "focus-visible:[--ds-control-border:var(--ui-info)]",
   "disabled:[--ds-control-border:var(--ui-stroke-control)]",
