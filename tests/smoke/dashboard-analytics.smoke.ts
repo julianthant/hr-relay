@@ -11,6 +11,29 @@ for (const viewport of DESKTOP_VIEWPORTS) {
   test.describe(`analytics at ${String(viewport.width)}x${String(viewport.height)}`, () => {
     test.use({ viewport });
 
+    test("sticks Workflows headings to the Settings scrollport in both shells", async ({ dashboard, page, failures }) => {
+      failures.allow(SEEDED_PREFERENCE_WRITE, "the seeded backend cannot save the chosen workflow");
+      await dashboard.open();
+      await dashboard.openDataPage("Analytics");
+      const table = page.getByRole("table", { name: "Workflows", exact: true });
+      await expect(table.getByRole("columnheader", { name: "Workflow", exact: true })).toBeVisible();
+      for (const mac of [false, true]) {
+        await page.evaluate(enabled => { document.body.toggleAttribute("data-mac-window", enabled); }, mac);
+        const offsets = await table.evaluate(node => {
+          const port = node.closest<HTMLElement>(".settings-content");
+          if (!port) throw new Error("Missing Settings scroller");
+          const edge = port.getBoundingClientRect().top + port.clientTop;
+          port.scrollTop += node.getBoundingClientRect().top - edge + 64;
+          return {
+            past: edge - node.getBoundingClientRect().top,
+            headings: [...node.querySelectorAll("thead th")].map(cell => Math.round(cell.getBoundingClientRect().top - edge)),
+          };
+        });
+        expect(offsets.past).toBeGreaterThan(36);
+        expect(offsets.headings).toEqual([0, 0, 0, 0, 0, 0, 0]);
+      }
+    });
+
     test("changes only the focused period and keeps the export on Runs", async ({ dashboard, page, failures }) => {
       failures.allow(SEEDED_PREFERENCE_WRITE, "the seeded backend cannot save the chosen workflow");
       await dashboard.open();
