@@ -14,7 +14,7 @@ import { ActorIdSchema } from "../../../../../../src/rules/identity/ids.js";
 import type { DashboardAuthority } from "../../../../../../src/dashboard/app/dashboard-app-model.js";
 import { LOADING } from "../../../../../../src/dashboard/state/async-resource.js";
 import { PersonPreferencesContext } from "../../../../../../src/dashboard/lib/person-preferences.js";
-import { createPersonPreferences } from "../../../../../../src/dashboard/state/person-preferences-model.js";
+import { createPersonPreferences, type PersonPreferencesOwner } from "../../../../../../src/dashboard/state/person-preferences-model.js";
 import bootstrapJson from "../../../../fixtures/dashboard/settings-story-bootstrap.json" with { type: "json" };
 import { useEditableSettings } from "../../../../../../src/dashboard/surfaces/settings/editor/settings-editor-model.js";
 import { SettingsPage, type SettingsPageProps } from "../../../../../../src/dashboard/surfaces/settings/settings.js";
@@ -25,10 +25,9 @@ import type { RowStoreWriter } from "../../../../../../src/dashboard/client/inde
 const noop = () => undefined;
 const ACTOR = "local-operator";
 const BOOTSTRAP = FrontendBootstrapWireSchema.parse(bootstrapJson);
-function StoryCommandBinding({ children, rows }: { children: ReactNode; rows: RowStoreWriter }) {
+function StoryCommandBinding({ children, rows, preferences }: { children: ReactNode; rows: RowStoreWriter; preferences: PersonPreferencesOwner }) {
   const client = useDashboardClient();
   const executor = useDashboardCommandExecutor();
-  const preferences = useMemo(() => createPersonPreferences("person"), [client]);
   const binding = useMemo(() => {
     const epoch = Object.freeze({ client, bootstrap: BOOTSTRAP });
     const request = Object.freeze({ client, revision: 0 });
@@ -94,6 +93,7 @@ export function accountPageStub(stub: AccountStub = {}): AccountPage {
 }
 
 export interface SettingsHostProps {
+  readonly personMotion?: boolean;
   readonly windowNotices?: ReactNode;
   readonly access?: ContextType<typeof DashboardAccessContext>;
   readonly server: SettingsStoryServer;
@@ -117,8 +117,9 @@ function RereadOnceLoaded() {
   return null;
 }
 
-export function SettingsHost({ windowNotices, server, section, searchTarget, backToRun, account, chatGpt, assistantAccess,
+export function SettingsHost({ personMotion, windowNotices, server, section, searchTarget, backToRun, account, chatGpt, assistantAccess,
   checkingKey, deleteAccount, rereadOnceLoaded, mac = false, access = "installed" }: SettingsHostProps) {
+  const preferences = useMemo(() => createPersonPreferences("person"), [server.client]);
   const port = useMemo(() => {
     if (chatGpt === undefined) return undefined;
     const accountPort = chatGptPort(chatGpt, assistantAccess);
@@ -130,7 +131,8 @@ export function SettingsHost({ windowNotices, server, section, searchTarget, bac
     profile={{ actorId: ACTOR, profileName: account?.blank ? "Local operator" : ACCOUNT.name, descriptorFingerprint: "d".repeat(64), accountPage: page,
       deleteAccount: { owner: ACTOR, presentation: deleteAccount ?? { state: "unavailable" } } }}
     save={save} appearance={<AppearanceSettings theme="dark" onToggleTheme={noop} />} />}</ToastProviderBridge></DashboardAccessContext.Provider>;
-  return <StoryFrame mac={mac || windowNotices !== undefined}><DashboardClientProvider client={server.client}><StoryCommandBinding rows={server.rows}>
+  return <StoryFrame mac={mac || windowNotices !== undefined} preferences={personMotion ? preferences : undefined}>
+    <DashboardClientProvider client={server.client}><StoryCommandBinding rows={server.rows} preferences={preferences}>
     {port === undefined ? settings : <ChatGptAccountContext.Provider value={port}>{settings}</ChatGptAccountContext.Provider>}
     {rereadOnceLoaded === true && <RereadOnceLoaded />}
   </StoryCommandBinding></DashboardClientProvider>{windowNotices}</StoryFrame>;
