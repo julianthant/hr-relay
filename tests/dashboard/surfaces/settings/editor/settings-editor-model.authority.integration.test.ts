@@ -462,6 +462,7 @@ it.each(["failed", "unchanged", "missing", "mismatch", "identical", "skipped", "
     await act(async () => retry());
     assert.equal(checks, 2);
     assert.equal(retained()?.outcome?.kind, "confirmed");
+    assert.equal(retained()?.outcome?.reply, receipt);
     assert.equal(control().locked, false);
     const editor = h.controller().editor;
     assert.ok(editor.state === "loaded");
@@ -517,7 +518,10 @@ it.each(["identical", "skipped", "unavailable", "mismatch", "stale"] as const)(
   assert.equal(h.writes.length, 1);
 });
 
-it.each([true, false])("requires the exact protected command identity for a refusal with matching ID %s", async matches => {
+it("keeps an exact refusal editable without allowing replay", () => checkRefusal(true));
+it("holds a foreign refusal without allowing replay", () => checkRefusal(false));
+
+async function checkRefusal(matches: boolean) {
   const h = await setup();
   const client = { ...h.client, executeCommand: async (request: unknown) => {
     h.writes.push(request);
@@ -535,8 +539,10 @@ it.each([true, false])("requires the exact protected command identity for a refu
   assert.equal(control().locked, !matches);
   assert.equal(control().verification?.retry, undefined);
   assert.deepEqual(h.problems, matches ? ["Credentials not saved, your draft is kept"] : []);
+  const replay = await h.binding().executor.replay(attempt.request.commandId, { scope: attempt.scope, readback: async () => assert.fail("unexpected replay") });
+  assert.ok(replay.kind === "refused" && replay.reason === "locked");
   assert.equal(h.writes.length, 1);
-});
+}
 
 it("masks a pending save from another actor and rejects stale verification until the original actor returns", async () => {
   const h = await setup();

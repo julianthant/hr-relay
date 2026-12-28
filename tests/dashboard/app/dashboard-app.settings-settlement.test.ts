@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, describe, it, vi } from "vitest";
+import { CommandExecutor } from "../../../src/dashboard/app/commands/command-executor.js";
 import { createPersonPreferences } from "../../../src/dashboard/state/person-preferences-model.js";
 import { ProtectedSettingsApplyInputSchema } from "../../../src/models/config/protected-settings.js";
 import { CommandRequestSchema, deriveSettingsCommandFingerprint, ProtectedSettingsCommandRequestSchema } from "../../../src/rules/commands/commands.js";
@@ -202,7 +203,12 @@ describe("real mounted dashboard through the typed mock transport", () => {
     assert.equal(liveToasts().length, 0);
   });
 
-  it.each(["stored loss", "unstored loss", "confirmed", "refused"])("settles credentials by exact reply evidence for %s", async mode => {
+  it.each(["stored loss", "unstored loss"] as const)("holds credentials without resending after %s", async mode => credentialSettlement(mode));
+  it.each(["confirmed", "refused"] as const)("allows a new save but blocks replay after a %s credential reply", async mode => credentialSettlement(mode));
+
+  async function credentialSettlement(mode: "stored loss" | "unstored loss" | "confirmed" | "refused") {
+    const execute = vi.spyOn(CommandExecutor.prototype, "execute");
+    disposers.push(() => { execute.mockRestore(); });
     const commands: unknown[] = [];
     const authority = await syntheticSettingsAuthority(); disposers.push(authority.close);
     let readbackStarted = false;
@@ -282,7 +288,15 @@ describe("real mounted dashboard through the typed mock transport", () => {
     await settledToast(/Saved UCSD username/u);
     assert.equal(saveRows().length, 0, "a save that works takes the row away");
     assert.equal(commands.length, 2, "only a definitive result frees the next write");
-  });
+    const first = ProtectedSettingsCommandRequestSchema.parse(commands[0]);
+    const executor = execute.mock.contexts.find(context => context instanceof CommandExecutor);
+    assert.ok(executor instanceof CommandExecutor);
+    const saved = executor.retainedAttempts().find(item => item.request.commandId === first.commandId);
+    assert.ok(saved);
+    const replay = await executor.replay(first.commandId, { scope: saved.scope, readback: async () => assert.fail("unexpected replay") });
+    assert.ok(replay.kind === "refused" && replay.reason === "locked");
+    assert.equal(commands.length, 2);
+  }
   it("settles a lost ordinary save and a lost credentials save independently, each with its own result", async () => {
     const commands: ReturnType<typeof CommandRequestSchema.parse>[] = [];
     const authority = await syntheticSettingsAuthority(); disposers.push(authority.close);
