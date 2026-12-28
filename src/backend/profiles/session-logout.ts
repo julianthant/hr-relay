@@ -1,4 +1,4 @@
-import { type ProfileRegistryRow, type LogoutOperation, LogoutOperationSchema } from "../../models/profiles/profile.js";
+import { logoutContinuationRow, type LogoutOperation, LogoutOperationSchema } from "../../models/profiles/profile.js";
 import type { SessionContext } from "./session-context.js";
 import type { ProfileLogoutResult, ProfileCancelling, ProfileRefusal } from "./profile-session.js";
 import { refusal, quiescence, writeOperation, cancelling, requireSession, storeFor, openLogout, readOperations, releaseOrdinary, releaseSettlement } from "./session-authority.js";
@@ -18,21 +18,13 @@ export function assertErasureSettled(ctx: SessionContext): void {
   catch (cause) { throw new ProfileSessionRefusedError("PROFILE_ACCOUNT_DELETION_REFUSED", { cause }); }
 }
 
-function logoutRowCanSettle(row: ProfileRegistryRow | undefined, operation: LogoutOperation): boolean {
-  return row?.lifecycle === "cancelling" || row?.lifecycle === "ready"
-    && (operation.settlement === undefined || operation.settlement.phase === "done");
-}
-
 function continueLogout(ctx: SessionContext, operation: LogoutOperation): { readonly state: "signed-out" } | ProfileLogoutResult | ProfileCancelling {
   ctx.admission.assertWritable();
   const profileId = operation.profileId, selection = ctx.registry.read();
-  const row = selection.profiles.find(row => row.profileId === profileId);
-  const before = operation.settlement === undefined && selection.sessionGeneration === operation.sessionGeneration && selection.activeProfileId === profileId && row?.lifecycle === "ready";
-  const revoked = selection.sessionGeneration === operation.sessionGeneration + 1 && selection.activeProfileId === null
-    && logoutRowCanSettle(row, operation);
-  if (!before && !revoked) return refusal("PROFILE_TRANSITION_BLOCKED", operation.operationId);
-  if (before) ctx.registry.advanceSession(null, "profile-logout-continuation");
-  if (row?.lifecycle !== "cancelling" && operation.settlement?.phase !== "done") ctx.registry.update(profileId, { lifecycle: "cancelling" });
+  const row = logoutContinuationRow(selection, operation);
+  if (!row) return refusal("PROFILE_TRANSITION_BLOCKED", operation.operationId);
+  if (selection.activeProfileId !== null) ctx.registry.advanceSession(null, "profile-logout-continuation");
+  if (row.lifecycle !== "cancelling" && operation.settlement?.phase !== "done") ctx.registry.update(profileId, { lifecycle: "cancelling" });
   return drainContinuation(ctx, operation);
 }
 

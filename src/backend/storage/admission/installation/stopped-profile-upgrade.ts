@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
-import { LogoutOperationSchema, ProfileOperationSchema, type ProfileRegistryDocument, type SignUpOperationSchema } from "../../../../models/profiles/profile.js";
+import { logoutContinuationRow, LogoutOperationSchema, ProfileOperationSchema, type ProfileRegistryDocument, type SignUpOperationSchema } from "../../../../models/profiles/profile.js";
 import { credentialHeadStateOf } from "../../../../rules/storage/credential-head.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { CanonicalCredentialHeadSchema, CanonicalCredentialOperationSchema } from "../../configuration/canonical-credential-store.js";
@@ -133,7 +133,9 @@ export function movingProfileIds(stateRoot: string, control: string, installatio
   for (const plan of plans) {
     const pending = logouts.filter(row => row.profileId === plan.profileId);
     if (canonicalJsonStringify(pending) !== canonicalJsonStringify(plan.logout ? [plan.logout] : [])) fail("fixed-layout-logout-changed");
-    if (plan.logout) assertNativeLogoutSource(locator, plan.logout);
+    if (!plan.logout) continue;
+    if (!logoutContinuationRow(registry.document, plan.logout)) fail("fixed-layout-logout-session-changed");
+    assertNativeLogoutSource(locator, plan.logout);
   }
   return startupIds(stateRoot, registry.document, operations);
 }
