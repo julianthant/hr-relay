@@ -1,7 +1,7 @@
 import { Tooltip } from "../../ds/ui.js";
 import { StatusBadge } from "../shared/status/status.js";
 import { dsStatusOf } from "../shared/status/status-model.js";
-import { NEEDS_DUO_LABEL, NEEDS_DUO_MEANING, STARTING_LABEL, isNeedsDuo, isStarting, type QueueSurfaceWire } from "../queue/queue-model.js";
+import { STARTING_LABEL, isNeedsDuo, isStarting, type QueueSurfaceWire } from "../queue/queue-model.js";
 import { useContext } from "react";
 import { OperatorLabelContext, startedByText } from "../../state/operator-label.js";
 import { cn } from "../../lib/class-names.js";
@@ -29,7 +29,7 @@ export function RunStateChips({ row }: { row: QueueSurfaceWire }) {
   const status = dsStatusOf(row.status);
   return <>
     {row.dryRun && <DryRunMark />}
-    <StatusBadge status={status} pauseControl={row.pauseControl} interrupt={row.interrupt} cancelledBy={row.cancelledBy}
-      {...(isNeedsDuo(row) ? { label: NEEDS_DUO_LABEL, meaning: NEEDS_DUO_MEANING } : isStarting(row) ? { label: STARTING_LABEL } : heldResumeReason(row) !== undefined ? { meaning: heldResumeReason(row) } : {})} />
+    {!isNeedsDuo(row) && <StatusBadge status={status} pauseControl={row.pauseControl} interrupt={row.interrupt} cancelledBy={row.cancelledBy}
+      {...(isStarting(row) ? { label: STARTING_LABEL } : heldResumeReason(row) !== undefined ? { meaning: heldResumeReason(row) } : {})} />}
   </>;
 }

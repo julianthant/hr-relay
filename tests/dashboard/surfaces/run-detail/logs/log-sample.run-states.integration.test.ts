@@ -32,7 +32,11 @@ function assertDuoTimeline(text: string) {
   assert.equal(panel.querySelectorAll("nav [data-duo-wait]").length, 1);
   assert.equal(step("Duo")?.querySelector(".log-word")?.textContent, SEARCH);
   assert.equal(text.match(/Duo ·/gu)?.length, 1);
-  assert.match(panel.querySelector("header")?.textContent ?? "", /Needs Duo/u);
+  const header = panel.querySelector("header");
+  assert.ok(header);
+  assert.ok(header.querySelector("h2")?.textContent);
+  assert.doesNotMatch(header.textContent ?? "", /Needs Duo/u);
+  assert.ok(header.querySelector(".log-status:empty"));
   assert.doesNotMatch(panel.querySelector('[aria-label="Run logs"]')?.textContent ?? "", /Duo ·/u);
   const times = panel.querySelectorAll('[aria-label="Run logs"] time');
   assert.ok(times.length);

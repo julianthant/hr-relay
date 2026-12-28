@@ -51,7 +51,7 @@ function LogHeader({ title, status, subtitle, notices, refreshing, searching, la
       <Tooltip content={title} whenCut variant="wrap">
         <h2 ref={heading} className={cn("m-0 truncate text-heading", searching ? "min-w-24 max-w-[calc(100cqi-640px)]" : "min-w-16")}>{title}</h2>
       </Tooltip>
-      {status && <span className="log-status flex shrink-0 items-center gap-2">{status}</span>}
+      {status && <span className="log-status flex shrink-0 items-center gap-2 empty:hidden">{status}</span>}
       <LogHeaderCompact.Provider value={compact}>
         <span className={cn("relative ml-auto flex items-center", compact ? "gap-0.5" : "gap-2",
           searching ? "min-w-0 flex-1 [&>:not([role=search])]:shrink-0" : "shrink-[9999] [&>:not(.log-group-back)]:shrink-0")}>
