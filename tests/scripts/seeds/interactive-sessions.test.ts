@@ -112,9 +112,9 @@ it("closes without waiting once the host has stopped", async () => {
 it("answers a typed name with the sample guest and stores nothing about the input", async () => {
   const { driver } = await ucpath();
   const found = await driver.searchPersonOrg({ kind: "by-name", name: "Lee, Jordan", keepNonHdh: false });
-  expect(found.selection.selected).toMatchObject({ name: "Synthetic Guest", emplId: "10000042" });
+  expect(found.selection.selected).toMatchObject({ name: "Synthetic Guest", emplId: "10000022" });
   const match = await driver.searchPersonMatch({ lastName: "Lee", firstName: "Jordan" });
-  expect(match).toEqual({ hits: [{ emplId: "10000042", name: "Synthetic Guest" }], confirmed: [{ emplId: "10000042", name: "Synthetic Guest" }], dropped: [] });
+  expect(match).toEqual({ hits: [{ emplId: "10000022", name: "Synthetic Guest" }], confirmed: [{ emplId: "10000022", name: "Synthetic Guest" }], dropped: [] });
   expect(readdirSync(workspace)).toEqual([]);
 });
 

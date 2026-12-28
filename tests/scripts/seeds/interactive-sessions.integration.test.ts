@@ -28,14 +28,15 @@ afterEach(async () => {
 function sampleId(name: string): string {
   const person = demoPeople.find(([sampleName]) => sampleName === name);
   assert.ok(person);
-  return `10${person[1].slice(2)}`;
+  return person[1];
 }
 
 const tick = () => new Promise<void>(resolve => { setImmediate(resolve); });
 
-function lookup(emplId: string) {
+function lookup(search: string) {
+  const subject: Readonly<Record<string, string>> = /^\d{8}$/u.test(search) ? { emplId: search } : { name: search };
   const run = RunRecordSchema.parse(personLookupQueuedRun({ runId: randomUUID(), itemId: randomUUID() }));
-  const value = { mode: "search", emplId, crmCheck: true, keepNonHdh: false, includeCrmDates: true };
+  const value = { mode: "search", ...subject, crmCheck: true, keepNonHdh: false, includeCrmDates: true };
   return { ...run, input: { ...run.input, parsed: { ...run.input.parsed, value } } };
 }
 
@@ -69,8 +70,8 @@ async function preview() {
   };
   return {
     database, lifecycle, holds, read, until,
-    start(emplId: string) {
-      const run = lookup(emplId);
+    start(search: string) {
+      const run = lookup(search);
       database.authority.runs.enqueue(run);
       return run.envelope.runId;
     },
@@ -92,12 +93,15 @@ async function preview() {
 }
 
 it.each([
-  { emplId: "10000001", name: "Synthetic Sam" },
-  { emplId: "10873698", name: "Synthetic Guest" },
-])("finishes an ordinary lookup of $emplId as $name with matching UCPath and CRM facts", async ({ emplId, name }) => {
+  { search: "10000001", emplId: "10000001", name: "Synthetic Sam" },
+  { search: "Sam, Synthetic", emplId: "10000001", name: "Synthetic Sam" },
+  { search: "10000042", emplId: "10000042", name: "Synthetic Morgan" },
+  { search: "10873698", emplId: "10873698", name: "Synthetic Guest" },
+  { search: "Lee, Jordan", emplId: "10000022", name: "Synthetic Guest" },
+])("finishes an ordinary lookup of $search as $name with matching UCPath and CRM facts", async ({ search, emplId, name }) => {
   const app = await preview();
   try {
-    const runId = app.start(emplId);
+    const runId = app.start(search);
     await app.until(app.ended(runId, "done"));
     const { activeStatus, crmDates } = app.result(runId);
     assert.equal(activeStatus.state, "active");
@@ -105,15 +109,16 @@ it.each([
     assert.equal(activeStatus.details.eid, emplId);
     assert.equal(activeStatus.details.crm, "Found");
     assert.ok(crmDates.state === "included");
+    assert.equal(crmDates.dates.emplId, emplId);
     assert.equal(crmDates.dates.employmentDate, "2026-09-01");
     assert.deepEqual(app.database.authority.failures.listByRun(runId), []);
   } finally { await app.stop(); }
 });
 
-it("finishes the absent person as not found without reading CRM dates", async () => {
+it.each(["10000123", "Synthetic Nobody"])("finishes the absent person %s as not found without reading CRM dates", async search => {
   const app = await preview();
   try {
-    const runId = app.start("10000077");
+    const runId = app.start(search);
     await app.until(app.ended(runId, "done"));
     const { activeStatus, crmDates } = app.result(runId);
     assert.equal(activeStatus.state, "not-found");
