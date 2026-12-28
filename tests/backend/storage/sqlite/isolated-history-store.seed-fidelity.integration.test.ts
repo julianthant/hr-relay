@@ -163,7 +163,7 @@ it("replaces and removes seed checkpoints while preserving imported checkpoints"
 
   writeCopyHistorySeed(local, path, binding, true, checkpointSeed(history, "replacement"));
   const refreshed = readCheckpoints(path);
-  expect(refreshed).toHaveLength(3);
+  expect(refreshed).toHaveLength(retained.length + 1);
   expect(refreshed.filter(checkpoint => checkpoint.runId !== seeded.runId || checkpoint.nodeId !== seeded.nodeId)).toEqual(retained);
   expect(refreshed.find(checkpoint => checkpoint.runId === seeded.runId && checkpoint.nodeId === seeded.nodeId)?.output.value).toEqual({ reviewed: false });
 
