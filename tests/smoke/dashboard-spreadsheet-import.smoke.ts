@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { failMappingReadback, mappingFocusCsv, saveRoster, selectFilteredRows } from "../support/fixtures/dashboard/spreadsheet-focus-fixtures.js";
+import { checkWorkbookCorner, failMappingReadback, mappingFocusCsv, saveRoster, selectFilteredRows } from "../support/fixtures/dashboard/spreadsheet-focus-fixtures.js";
 import { DESKTOP_VIEWPORTS, type DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
@@ -11,7 +11,6 @@ test("imports both CSV sizes, opens their saved rows, and picks both as run refe
   await dashboard.open();
   await dashboard.openDataPage("Spreadsheets");
   await expect(page.getByText("No spreadsheets yet", { exact: true })).toBeVisible();
-
   const file = page.locator('input[type="file"][aria-label="Spreadsheet file"]').first();
   const inputs = [
     { name: "Small smoke roster", rows: 3, windowed: false },
@@ -48,6 +47,7 @@ async function checkDraftName(page: Page, current: Locator, name: string) {
   expect(await current.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
   await page.setViewportSize(DESKTOP_VIEWPORTS[1]);
   expect(await current.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  await checkWorkbookCorner(page, false);
   await expect(current).toHaveAccessibleName(longName);
   expect(await current.evaluate(node => node.tabIndex)).toBe(-1);
   await current.hover();
@@ -73,12 +73,12 @@ async function importRoster(page: Page, dashboard: DashboardPage, file: Locator,
   await checkDraftName(page, current, name);
   await expect(page.getByRole("button", { name: "Add to library", exact: true })).toBeVisible();
   await expect(page.getByRole("listitem", { name, exact: true })).toHaveCount(0);
-
   await saveRoster(page);
   const entry = page.getByRole("listitem", { name, exact: true });
   await expect(entry).toHaveCount(1);
   await entry.click();
   await expect(dashboard.pageHeading(name)).toBeVisible();
+  await checkWorkbookCorner(page, true);
   await expect(current).toHaveAccessibleName(name);
   expect(await current.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   await current.hover();
