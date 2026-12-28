@@ -26,7 +26,6 @@ import { ProfileDuoKeysReadSchema, PublicProfileStateSchema } from "../../../../
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, windowsLocalApplicationData, workerBootstrapEnvironment } from "../../../../../src/models/config/secrets.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { projectRunLogs, readRunLogs } from "../../../../../src/dashboard/state/run-log-adapter.js";
-import { rowPresentation } from "../../../../../src/dashboard/surfaces/queue/queue-row-model.js";
 import { previewRerunSeedPath } from "./preview-rerun-seed.js";
 import type { SampleReader } from "./seeded-timelines.js";
 
@@ -232,6 +231,7 @@ function sampleReader(base: string, queue: readonly QueueSurfaceWire[]): SampleR
 }
 
 async function assertRunningSamples(sample: SampleReader) {
+  const { rowPresentation } = await import("../../../../../src/dashboard/surfaces/queue/queue-row-model.js");
   const running = [
     ["person-lookup", 2, 4], ["ucpath-transaction-lookup", 1, 1], ["onbase-lookup", 1, 1], ["separations", 2, 7], ["i9-check-start", 2, 4],
     ["onboarding", 5, 7], ["work-study", 1, 2], ["emergency-contact", 1, 2], ["oath-signature", 2, 3], ["oath-upload", 1, 3],
@@ -452,9 +452,9 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     const queue = DashboardDayWireSchema.parse(await read(`/api/v1/dashboard?day=${day}`));
     const source = queue.queueSurfaces.find(row => row.status === "done" && row.workflowId === "person-lookup" && row.session.state === "absent");
     const sample = sampleReader(base, queue.queueSurfaces);
+    await (await import("./seeded-timelines.js")).assertSeededTimelines(base, sample);
     await assertRunningSamples(sample);
     await assertCompletedOnboarding(sample);
-    await (await import("./seeded-timelines.js")).assertSeededTimelines(base, sample);
     assert.ok(source, "everyday seeded must have a completed standalone Person Lookup run");
     const rerun = RerunValuesResponseSchema.parse(await read(`/api/v1/runs/${source.runId}/rerun-values?expectedVersion=${String(source.rowRevision)}`));
     assert.equal(rerun.state, "available");

@@ -2,22 +2,24 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { withScopedDom } from "./compose.assistant-dom.js";
 import type { RunLogProjection, RunLogSnapshot } from "../../../../../src/dashboard/state/run-log-adapter.js";
-import { runStatusTimeline, type LogTimelineStage } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
+import type { LogTimelineStage, runStatusTimeline } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
 import type { QueueSurfaceWire } from "../../../../../src/models/dashboard/projection.js";
 
 type Sample = RunLogProjection & Readonly<{ row: QueueSurfaceWire; snapshot: RunLogSnapshot }>;
+type StageReader = (present: typeof runStatusTimeline) => readonly LogTimelineStage[];
 export type SampleReader = (workflow: string, status: QueueSurfaceWire["status"]) => Promise<Sample>;
 
-async function withTimeline(base: string, stages: readonly LogTimelineStage[], check: (host: HTMLElement) => void | Promise<void>) {
+async function withTimeline(base: string, stages: StageReader, check: (host: HTMLElement) => void | Promise<void>) {
   await withScopedDom({ html: '<div id="root"></div>', url: base, resizeObserver: true }, () => createElement("div"), async ({ host, root }) => {
+    const model = await import("../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js");
     const { LogTimeline } = await import("../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline.js");
     const { TooltipProvider } = await import("../../../../../src/dashboard/ds/ui.js");
-    await act(async () => root.render(createElement(TooltipProvider, null, createElement(LogTimeline, { stages, onJump: () => undefined }))));
+    await act(async () => root.render(createElement(TooltipProvider, null, createElement(LogTimeline, { stages: stages(model.runStatusTimeline), onJump: () => undefined }))));
     await check(host);
   });
 }
 
-const statusStages = ({ row, snapshot, timeline }: Sample) => runStatusTimeline(timeline, row.status, snapshot.detail.decision?.type);
+const statusStages = ({ row, snapshot, timeline }: Sample): StageReader => present => present(timeline, row.status, snapshot.detail.decision?.type);
 const stageStates = (host: HTMLElement) => Array.from(host.querySelectorAll("nav [data-stage]"), cell => cell.getAttribute("data-stage"));
 
 async function assertSeparationTimeline(base: string, sample: SampleReader) {
@@ -78,7 +80,7 @@ async function assertOnboardingTimeline(base: string, sample: SampleReader) {
   assert.ok(fields.some(field => field.label === "Hire match" && field.value === "Existing person"));
   assert.ok(fields.some(field => field.label === "I-9 lookup" && field.value === "Not required"));
   assert.ok(!fields.some(field => field.label === "I-9 status"));
-  await withTimeline(base, timeline, host => {
+  await withTimeline(base, () => timeline, host => {
     assert.deepEqual(stageStates(host), ["completed", "completed", "completed", "completed", "active", "pending", "pending"]);
   });
   const completed = await sample("onboarding", "done");
