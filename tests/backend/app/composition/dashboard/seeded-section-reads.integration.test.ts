@@ -247,15 +247,14 @@ async function assertRunningSamples(sample: SampleReader) {
 
 async function assertCompletedOnboarding(sample: SampleReader) {
   const { row, snapshot, timeline } = await sample("onboarding", "done");
-  assert.deepEqual(row.pipeline.map(step => step.state), row.pipeline.map(() => "done"));
-  assert.deepEqual(timeline.map(step => step.state), row.pipeline.map(() => "completed"));
+  assert.deepEqual(row.pipeline.map(step => step.state), ["done", "done", "done", "done", "done", "pending", "pending"]);
+  assert.deepEqual(timeline.map(step => step.state), ["completed", "completed", "completed", "completed", "completed", "pending", "pending"]);
   assert.deepEqual(timeline.slice(4).map(stage => stage.substeps.map(step => [step.id, step.state])), [
-    [["write-plan", "completed"], ["reference-fields-write-plan", "completed"], ["reference-field-review-write-plan", "skipped"], ["i9-route", "completed"],
+    [["write-plan", "completed"], ["reference-fields-write-plan", "skipped"], ["reference-field-review-write-plan", "skipped"], ["i9-route", "completed"],
       ["i9-profile-plan", "completed"], ["i9-profile-save", "skipped"], ["i9-remote-create", "skipped"]],
     [["hire-create", "skipped"], ["hire-receipt", "skipped"], ["reference-fields-hire-receipt", "skipped"], ["reference-field-review-hire-receipt", "skipped"],
-      ["concurrent-hire-create", "completed"], ["concurrent-hire-receipt", "completed"], ["reference-fields-concurrent-hire-receipt", "completed"],
-      ["reference-field-review-concurrent-hire-receipt", "skipped"]],
-    [["master-results", "skipped"], ["concurrent-master-results", "completed"]],
+      ["concurrent-hire-create", "pending"], ["concurrent-hire-receipt", "pending"], ["reference-fields-concurrent-hire-receipt", "pending"]],
+    [["master-results", "skipped"], ["concurrent-master-results", "pending"]],
   ]);
   const unselected = snapshot.detail.timeline.events.filter(event => event.notRun.state === "present" && event.notRun.reason === "branch-not-selected");
   assert.deepEqual(unselected.map(event => event.native?.nodeId).sort(), ["hire-create", "hire-receipt", "i9-profile-save", "i9-remote-create", "master-results",

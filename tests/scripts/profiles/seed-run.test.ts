@@ -1,0 +1,118 @@
+import { expect, it } from "vitest";
+import { planCopySeed } from "../../../scripts/profiles/seed-copy.js";
+import { previewSeedPlan } from "../../../scripts/seeds/everyday-runs.js";
+import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
+import { taskSpanPath } from "../../../src/backend/logs/span-emitter.js";
+import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
+import { NodeIdSchema } from "../../../src/rules/identity/ids.js";
+import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
+
+type SeedRow = ReturnType<typeof planCopySeed>["runs"][number];
+const instants = ["2026-11-24T08:00:30.000Z", "2026-11-24T08:05:00.000Z", "2026-11-24T20:00:00.000Z", "2026-11-25T07:59:30.000Z", "2026-03-08T08:05:00.000Z"];
+const planAt = (at: string) => planCopySeed({ now: new Date(at), existing: [], modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,
+  profileId: "11111111-1111-4111-8111-111111111111", buildId: COPY_HISTORY_SEED_BUILD });
+const midday = planAt("2026-11-24T20:00:00.000Z");
+const label = ({ workflow, state, day }: SeedRow) => `${workflow.id} ${state} ${day}`;
+
+function nodeOutcomes({ workflow, run, events }: SeedRow) {
+  const outcomes = new Map<string, string>();
+  for (const node of descriptorRuntimeNodes(workflow)) {
+    const path = taskSpanPath(run.envelope.traceId, NodeIdSchema.parse(node.id), 1, 1);
+    const mine = events.filter(event => event.t !== "transaction.previewed" && "spanPath" in event
+      && (event.spanPath === path || event.spanPath.startsWith(`${run.envelope.traceId}/${node.id}#join-`)));
+    const ended = mine.find(event => event.t === "span.ended");
+    if (events.some(event => event.t === "transaction.previewed" && event.node === node.id)) outcomes.set(node.id, "previewed");
+    else if (ended?.t === "span.ended") outcomes.set(node.id, `${ended.outcome}${"notRunReason" in ended ? ` ${String(ended.notRunReason)}` : ""}`);
+    else if (mine.length > 0) outcomes.set(node.id, "open");
+  }
+  return outcomes;
+}
+
+function completed(workflowId: string) {
+  const row = midday.runs.find(candidate => candidate.workflow.id === workflowId && candidate.state === "succeeded");
+  if (row === undefined) throw new Error(`completed sample missing: ${workflowId}`);
+  return nodeOutcomes(row);
+}
+
+it.each([
+  ["person-lookup", "crm-dates", "skipped condition-false"],
+  ["oath-signature", "skipped-signature", "skipped branch-not-selected"],
+  ["oath-signature", "signature-save", "previewed"],
+  ["oath-upload", "submit-inquiry", "previewed"],
+  ["separations", "file-termination", "previewed"],
+  ["separations", "finalize-kuali", "previewed"],
+  ["onboarding", "hire-create", "skipped branch-not-selected"],
+  ["onboarding", "concurrent-hire-create", "previewed"],
+  ["onboarding", "concurrent-hire-receipt", undefined],
+  ["onboarding", "concurrent-master-results", undefined],
+  ["work-study", "save-transaction", "previewed"],
+  ["i9-check-start", "save-workbook", undefined],
+])("records a completed %s sample's %s action as %s", (workflow, node, outcome) => {
+  expect(completed(workflow).get(node)).toBe(outcome);
+});
+
+it("starts no action before every action it depends on has settled", () => {
+  for (const row of midday.runs) {
+    const outcomes = nodeOutcomes(row);
+    for (const node of descriptorRuntimeNodes(row.workflow)) {
+      if (!["open", "done"].some(state => outcomes.get(node.id)?.startsWith(state) === true)) continue;
+      for (const dependency of node.dependsOn) {
+        expect(outcomes.get(dependency) ?? "missing", `${label(row)} ${node.id} after ${dependency}`).toMatch(/^(?:done|skipped)/u);
+      }
+    }
+  }
+});
+
+it("records no save as finished in a dry run", () => {
+  for (const row of midday.runs.filter(({ run }) => run.envelope.dryRun)) {
+    const outcomes = nodeOutcomes(row);
+    const saves = descriptorRuntimeNodes(row.workflow).filter(node => node.kind === "transaction");
+    expect(saves.filter(node => outcomes.get(node.id) === "done").map(node => node.id), label(row)).toEqual([]);
+  }
+});
+
+it("waits only at a declared gate whose comparison finished and asked for a review", () => {
+  const waiting = previewSeedPlan(midday).runs.filter(({ state }) => state === "waiting");
+  expect(new Set(waiting.map(row => row.workflow.id)))
+    .toEqual(new Set(["person-lookup", "separations", "onboarding", "work-study", "oath-signature"]));
+  for (const row of waiting) {
+    const { lifecycle, envelope } = row.run;
+    if (lifecycle.state !== "parked-gate") throw new Error(`${label(row)} is not waiting at a gate`);
+    const nodes = descriptorRuntimeNodes(row.workflow);
+    const index = nodes.findIndex(node => node.id === lifecycle.gateId);
+    expect(nodes[index]?.kind, label(row)).toBe("gate");
+    expect(lifecycle.resumeAt).toBe(nodes[index + 1]?.id ?? lifecycle.gateId);
+    expect(row.checkpoints).toHaveLength(1);
+    const comparison = lifecycle.gateId.replace("reference-field-review-", "reference-fields-");
+    expect(row.checkpoints[0]).toMatchObject({ runId: envelope.runId, nodeId: comparison, output: { value: { review: true } } });
+    expect(nodeOutcomes(row).get(comparison), label(row)).toBe("done");
+  }
+});
+
+it("plans no root run for a workflow the dashboard cannot open", () => {
+  expect(midday.runs.map(row => row.workflow.id)).not.toContain("crm-doc-download");
+});
+
+it.each(instants)("keeps every sample's times in order at %s", at => {
+  const now = Date.parse(at);
+  const plan = planAt(at);
+  for (const row of plan.runs) {
+    const { envelope, lifecycle, updatedAt } = row.run;
+    const queued = Date.parse(envelope.enqueuedAt);
+    const times = row.events.map(event => Date.parse(event.ts));
+    expect(Math.min(...times), label(row)).toBeGreaterThanOrEqual(queued);
+    expect(Math.max(...times), label(row)).toBeLessThanOrEqual(now);
+    expect(Date.parse(updatedAt), label(row)).toBeGreaterThanOrEqual(Math.max(...times));
+    expect(Date.parse(updatedAt), label(row)).toBeLessThanOrEqual(now);
+    if (lifecycle.state === "terminal") expect(Math.max(...times), label(row)).toBeGreaterThan(queued);
+  }
+  for (const { payload } of plan.sessions) {
+    const held = plan.runs.find(row => row.run.envelope.runId === payload.runId)?.run.lifecycle;
+    if (held?.state === "running") expect(Date.parse(payload.startedAt)).toBeLessThanOrEqual(Date.parse(held.claimedAt));
+  }
+  for (const notice of plan.notifications) {
+    const [link] = notice.links;
+    if (link?.kind !== "run") continue;
+    expect(notice.createdAt).toBe(plan.runs.find(row => row.run.envelope.runId === link.runId)?.run.updatedAt);
+  }
+});
