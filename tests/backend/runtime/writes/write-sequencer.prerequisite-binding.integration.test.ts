@@ -1,3 +1,4 @@
+import * as passive from "../../../../src/rules/workflow/read-replay.js";
 import * as installed from "../../../../src/backend/runs/lifecycle/held-check-retry.js";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
@@ -444,7 +445,7 @@ it.each([
   const { h, descriptor, parked, runId } = await singleReadCheck(true);
   const reads = h.stores.stores.flatMap(store => Object.values(store.tasks)).filter(task => task.impl.retry);
   assert.equal(reads.length, 1);
-  const policies = vi.spyOn(installed, "retryingReads").mockReturnValue(reads);
+  const policies = vi.spyOn(passive, "retryingReadPolicies").mockReturnValue(reads.map(task => ({ contract: task.contract, retry: task.impl.retry! })));
   try {
     await interruptedRetry({ h, descriptor, parked, runId }, stop, recovery);
   } finally { policies.mockRestore(); }
@@ -454,6 +455,8 @@ it("matches every installed read retry policy before a worker loads its stores",
   const reads = taskStoreRegistry.stores.flatMap(store => Object.values(store.tasks)).filter(task => task.impl.retry);
   assert.equal(installed.retryingReads().length, reads.length);
   for (const task of reads) assert.ok(installed.retryingReads().includes(task));
+  assert.deepEqual(passive.retryingReadPolicies().map(({ contract, retry }) => [contract, retry]),
+    installed.retryingReads().map(task => [task.contract, task.impl.retry]));
 });
 
 async function interruptedRetry({ h, descriptor, parked, runId }: Awaited<ReturnType<typeof singleReadCheck>>,
