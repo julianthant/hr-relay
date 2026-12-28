@@ -511,7 +511,7 @@ it.each([...logoutCases, ...movePrefixes, ...later, ...refusedComplete, "resync 
             assert.equal(current.version, 2);
             assert.equal(current.generation, plan.preAuthorityGeneration + 1);
           }
-          if (later.includes(point)) await checkPublication(point, target, run);
+          if (later.includes(point) || logoutCases.includes(point)) await checkPublication(point, target, run);
           else await checkCompletedRestart(point, target, run, DatabaseSync);
         }
         assert.equal(publish.mock.calls.length, 2);

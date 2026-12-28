@@ -47,6 +47,7 @@ function publishUntilContinuity(point: string, target: string, machine: ReturnTy
 }
 
 export async function checkPublication(point: string, target: string, run: Restart) {
+  if (logoutCases.includes(point)) return checkLogout(target, run);
   if (deletionCases.includes(point)) return checkDeletion(point, target, run);
   const { intent, operation, mutatingOperation, before, next } = interruptPublication(point, target, run);
   assert.ok(existsSync(intent));
@@ -123,6 +124,26 @@ export function seedLayoutLogout(target: string, point: string) {
   last.logout = logout;
   writeFileSync(join(target, ".tracker", "fixed-layout.json"), JSON.stringify({ ...changed,
     data: fixedLayoutEntries(data), control: fixedLayoutEntries(control) }) + "\n");
+}
+
+async function checkLogout(target: string, run: Restart) {
+  const logout = readFixedLayoutIntent(target)?.profiles[1]?.logout;
+  assert.ok(logout?.settlement);
+  await run.renew();
+  const before = run.evidence();
+  await run.start();
+  assert.deepEqual(run.evidence(), before);
+  await initializeRegisteredPersonStores(target, run.lifetime(), { primaryDisplay: null });
+  const machine = acquireEntrypointAdmission(target, "exclusive", run.lifetime());
+  try {
+    const registry = machine.readProfileRegistry();
+    assert.equal(registry.activeProfileId, null);
+    assert.equal(registry.sessionGeneration, logout.sessionGeneration + 1);
+    assert.equal(registry.profiles.find(row => row.profileId === logout.profileId)?.lifecycle, "ready");
+    assert.deepEqual(machine.machine.readProfileOperations(), []);
+  } finally { machine.release(); }
+  await run.renew();
+  await run.start();
 }
 
 export function changeLayoutLogout(target: string) {
