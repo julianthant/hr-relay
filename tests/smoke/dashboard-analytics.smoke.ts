@@ -153,15 +153,22 @@ async function checkSectionPeriods(page: Page) {
     await runs.getByText("7d", { exact: true }).hover();
     await expectPeriodUnderline(runs, "30d");
     await expectPeriodUnderline(workflows, null);
+    await expect(assistant.getByRole("radio", { name: "7d" })).toBeChecked();
     await expectPeriodUnderline(assistant, "7d");
   }
-  await assistant.getByRole("button", { name: / Dates$/u }).click();
+  await assistant.getByRole("button", { name: "More Dates", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "Custom date" }).click();
+  const customDates = assistant.getByRole("group", { name: "Custom dates", exact: true });
+  await expect(customDates).toBeVisible();
+  await expect(assistant.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expectPeriodUnderline(assistant, null);
+  await expect(report).toBeVisible();
+  await assistant.getByRole("button", { name: "Custom date Dates", exact: true }).click();
   await page.getByRole("menuitemradio", { name: "Last 90 days" }).click();
+  await expect(customDates).toBeHidden();
+  await expect(assistant.getByRole("button", { name: "Last 90 days Dates", exact: true })).toBeVisible();
   await expect(assistant.locator("[data-analytics-period]")).toHaveText("May 6 – Aug 3, 2026");
   await expect(month).toBeChecked();
-  await expect(report).toBeVisible();
-  await assistant.getByRole("button", { name: "Last 90 days Dates" }).click();
-  await page.getByRole("menuitemradio", { name: "Custom date" }).click();
   await expect(assistant.getByRole("radio", { checked: true })).toHaveCount(0);
   await expectPeriodUnderline(assistant, null);
   await expect(report).toBeVisible();
