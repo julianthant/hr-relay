@@ -28,12 +28,12 @@ function focusBlocker(body: HTMLElement | null, { record, approvalError }: Recor
   if (record.unconfirmed === undefined && approvalError === undefined) focusFirstProblem(reviewCard(body, record.id), '[data-review-problem="Needs review"]');
 }
 
-export function refocusRecord(review: HTMLElement | null, id: string | undefined, trigger?: HTMLElement): void {
+export function refocusRecord(review: HTMLElement | null, id: string | undefined, trigger: EventTarget): void {
   const previous = document.activeElement;
   const dialog = previous === trigger ? review?.closest('[role="dialog"]') : undefined;
   requestAnimationFrame(() => {
     const active = document.activeElement;
-    const stranded = active !== null && active === dialog && trigger?.isConnected === false;
+    const stranded = active !== null && active === dialog && previous?.isConnected === false;
     if (active === previous || active === document.body || stranded) focusRecord(review, id, HEADING, true);
   });
 }
@@ -85,6 +85,6 @@ export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[]
       const card = cards.find(candidate => candidate.record.id === id);
       if (card !== undefined) focusBlocker(body.current, card);
     },
-    refocus: () => refocusRecord(body.current, focusId.current),
+    refocus: (trigger: EventTarget) => refocusRecord(body.current, focusId.current, trigger),
   };
 }

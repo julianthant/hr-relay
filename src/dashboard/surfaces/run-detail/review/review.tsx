@@ -1,5 +1,5 @@
 import { FileText } from "lucide-react";
-import { useMemo, type KeyboardEvent } from "react";
+import { useMemo, type KeyboardEvent, type MouseEvent } from "react";
 import type { DelegatedRecordRef } from "../../../../models/workflow/delegated-record.js";
 import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { useOcrReviewEditor } from "../../../state/review-wiring-adapter.js";
@@ -81,7 +81,7 @@ const isUndoKey = (event: KeyboardEvent<HTMLElement>): boolean => !(event.defaul
 
 function ReviewFooter({ cards, approval, disabled, actions, refocus, openProblem }: {
   cards: readonly RecordReviewCard[]; approval: RecordReviewProps["approval"]; disabled: boolean;
-  actions: Pick<RecordReviewActions, "onApprove" | "onDiscard">; refocus: () => void; openProblem: (id: string) => void;
+  actions: Pick<RecordReviewActions, "onApprove" | "onDiscard">; refocus: (trigger: HTMLButtonElement) => void; openProblem: (id: string) => void;
 }) {
   const { onApprove, onDiscard } = actions;
   if (!onApprove && !onDiscard) return null;
@@ -90,9 +90,9 @@ function ReviewFooter({ cards, approval, disabled, actions, refocus, openProblem
     const needsReview = Boolean(record.blockers?.length) || approvalError !== undefined;
     return record.selected && needsReview ? [{ id: record.id, row: index + 1 }] : [];
   });
-  const settle = (act: () => void) => () => {
+  const settle = (act: () => void) => (event: MouseEvent<HTMLButtonElement>) => {
     act();
-    refocus();
+    refocus(event.currentTarget);
   };
   return <footer data-slot="dialog-footer" className="flex shrink-0 items-center gap-3 border-t border-ui-stroke bg-[var(--ds-dialog-bg)] px-[var(--ds-dialog-pad)] py-3">
     {onApprove && <div className="min-w-0 flex-1 text-caption">
@@ -134,7 +134,7 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, appro
     if (restore === undefined || !isUndoKey(event) || editableTarget(event)) return;
     event.preventDefault();
     restore();
-    focus.refocus();
+    focus.refocus(event.target);
   }} className="-mx-[var(--ds-dialog-pad)] -mb-[var(--ds-dialog-body-pb)] -mt-[var(--ds-dialog-body-pt)] flex min-h-0 min-w-0 flex-1 flex-col text-ui-primary">
     {fullscreen && <ReviewSourcePreview key={`full:${fullscreen.record.id}`} recordId={`${runId}:${fullscreen.record.id}`}
       subject={subject} pages={fullscreen.pages} recordPage={fullscreen.record.page}
