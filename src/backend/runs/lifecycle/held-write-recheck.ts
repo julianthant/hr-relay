@@ -5,6 +5,7 @@ import { appliedLifecycleCommand, checkClaimRelease, interruptEdit, authenticate
 import type { RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import type { ClaimPark } from "./held-check-replays.js";
 import { authenticatedPark } from "./held-check-park.js";
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { authenticateStoredParkedWriteRecheck } from "../../storage/sqlite/authority-run-evidence.js";
@@ -95,7 +96,7 @@ function continuationBindsIntent(request: NonNullable<ReturnType<typeof continua
     && request.startAt === intent.recheck.nodeId && request.expectedVersion === intent.recheck.expectedRunVersion;
 }
 type Check = { intent: RequestedIntent; queued: Applied & { generation: number; attemptedAt: number; verify(proved: Set<string>): boolean } };
-type CheckEnd = { descriptor: AnyWorkflowDescriptor | undefined; generation: number; recovery?: boolean; parked?: "claimed" | "interrupted";
+type CheckEnd = { descriptor: AnyWorkflowDescriptor | undefined; generation: number; recovery?: boolean; parked?: ClaimPark;
   version: number; continuation: Applied["continuation"]; pause: RunRecord["pause"] };
 
 function continuationQueuedRun(repositories: AuthorityRepositories, run: RunRecord, intent: RequestedIntent, end: CheckEnd): Check["queued"] | undefined {
@@ -247,8 +248,12 @@ function priorCheck(current: RequestedIntent, history: RequestedIntent[], renewe
 
 function originalPark(repositories: AuthorityRepositories, intent: RequestedIntent, event: TimelineEvent) {
   const attempt = repositories.writeAttempts.get(intent.currentAttemptId);
-  const outcome = attempt?.outcome;
-  return outcome?.state === "parked" && attempt?.recordedAt === event.occurredAt
+  const listed = repositories.writeAttempts.listByIntent(intent.writeIntentId);
+  const latest = listed.at(-1);
+  if (!attempt || !latest || canonicalJsonStringify(latest) !== canonicalJsonStringify(attempt)
+    || listed.slice(0, -1).some(row => row.generation >= intent.generation || row.writeAttemptId === intent.currentAttemptId)) return false;
+  const outcome = attempt.outcome;
+  return outcome.state === "parked" && attempt.recordedAt === event.occurredAt
     && outcome.code === intent.parkedCode && outcome.message === intent.message
     && canonicalJsonStringify(outcome.authorityReason) === canonicalJsonStringify(intent.authorityReason);
 }
@@ -271,7 +276,7 @@ function parkedEdit(repositories: AuthorityRepositories, runId: string, version:
 }
 
 function priorClaim(park: ReturnType<typeof authenticatedPark>) {
-  return park === "claimed" || park === "interrupted" ? park : undefined;
+  return park && park !== "queued" ? park : undefined;
 }
 
 function authenticatedLatestPark(repositories: AuthorityRepositories, run: RunRecord,

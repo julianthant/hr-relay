@@ -993,13 +993,23 @@ node before checking the condition. A false condition there needs one transition
 skipped step. Each attempt needs its own transition and ordered start and finish facts.
 Relay matches each executed step within its claim. A replay cannot also finish a read
 attempt. A skip may be silent. Child joins and transaction steps keep their own identities.
-If a worker exits or loses its claim during a Check, recovery can leave one final
-probe start without a finish. Relay verifies the recovery command and park reason,
-the running transaction, run attempt, trace, claim generation and probe ordinal.
-The start must fall between entry to that node and release of the claim. A second
-start for that transaction or later work in the claim blocks restoration. The start
-supplies no result or checkpoint. A fresh Check still needs the earlier read proofs
-and an operator answer. An ordinary worker park or Pause still requires paired steps.
+If a worker exits or loses its claim during a Check, Relay verifies the recovery command
+and park reason before accepting a final start without a finish. The run attempt, trace,
+node and claim must match. For **Not saved**, a scheduled read can stop on its last
+started attempt. The worker timestamps that start before recording the transition into
+the attempt. Each preceding attempt must have failed and allowed another try.
+
+A transaction can stop in its probe or, for **Not saved**, during preparation before
+the next write fence. Relay checks the probe ordinal and requires a matching completed
+probe immediately before preparation. Each transaction step starts after node entry.
+The interrupted step must be last, without a result, checkpoint or later write attempt.
+The original parked attempt remains unchanged. An ordinary worker park or Pause still
+requires paired steps.
+
+When a read fails without a retry, Relay checks the executor’s renewed park for that
+failed prerequisite. When the operator stops a lookup, Relay matches the dashboard
+Stop command, run, version change and audit to the cancellation request and the
+worker’s subsequent park. Neither path completes the read or permits a new save.
 
 Only failed attempts can precede a retry. A failed attempt can end in backoff only
 when that exact read implementation permits another attempt. Completion needs a fresh checkpoint with the

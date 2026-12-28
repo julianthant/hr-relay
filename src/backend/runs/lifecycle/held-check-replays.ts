@@ -15,7 +15,9 @@ import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 
 export type CheckAnswer = { proved: Set<string>; absent: boolean; fencedAt: string; requestedAt: string; writeIntentId: string; intentGeneration: number };
-export type CheckClaim = CheckAnswer & { continuation: RunRecord["envelope"]["continuation"]; validating: string | undefined; running: string | undefined; released: string };
+export type ClaimPark = "claimed" | "interrupted" | "failed-read" | "stopped";
+export type CheckClaim = CheckAnswer & { release: ClaimPark | "pause";
+  continuation: RunRecord["envelope"]["continuation"]; validating: string | undefined; running: string | undefined; released: string };
 type CheckpointNode = Extract<RuntimeFlowNode, { kind: "transaction" | "task" }>;
 type Events = Map<string, TimelineEventRecord>;
 type History = { events: Events; retained: Events; parked: boolean };

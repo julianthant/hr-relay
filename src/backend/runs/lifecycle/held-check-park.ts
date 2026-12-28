@@ -1,3 +1,4 @@
+import { notSavedHoldMessage } from "../decisions/decision-catalog.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -56,8 +57,18 @@ function lostClaimPark(command: ParkCommand, run: ParkOwner, version: number): b
     && request.data.claim?.workerId === run.workerId && request.data.claim.claimGeneration === Number(run.claimGeneration);
 }
 
+function workerRelease(command: ParkCommand, owner: ParkOwner, expectedVersion: number, intent: RequestedIntent) {
+  if (!recoveryReason(intent, "recheck-prerequisite-unproved")) return "claimed";
+  const identity = { runId: owner.envelope.runId, generation: owner.claimGeneration, version: expectedVersion };
+  if (command.commandId !== lifecycleCommandId("executor-transition", identity)) return false;
+  if (intent.message === notSavedHoldMessage(intent.taskId, "earlier-read")) return "failed-read";
+  if (intent.message === "The run stopped before saving again. Answer again to check it.") return "stopped";
+  return "claimed";
+}
+
 function parkKind(command: ParkCommand, owner: ParkOwner, expectedVersion: number, { intent, lifecycle }: { intent: RequestedIntent; lifecycle: ParkedLifecycle }) {
-  if (command.operation === "worker-transition") return workerPark(command, owner, lifecycle, expectedVersion) ? "claimed" : false;
+  if (command.operation === "worker-transition") return workerPark(command, owner, lifecycle, expectedVersion)
+    && workerRelease(command, owner, expectedVersion, intent);
   if (!("expectedVersion" in command.fence) || command.fence.expectedVersion !== expectedVersion || !recoveryPark(command, owner, intent, lifecycle)) return false;
   if (command.operation === "transition") return "queued";
   return recoveryReason(intent, "absence-unused-before-crash") ? "claimed" : "interrupted";

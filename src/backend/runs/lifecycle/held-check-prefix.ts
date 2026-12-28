@@ -321,17 +321,11 @@ function matchesDescriptor(run: RunRecord, descriptor: AnyWorkflowDescriptor | u
     && descriptor.contractFingerprint === run.envelope.contractFingerprint;
 }
 
-type Prefix = { parked: boolean; answer: CheckClaim; generation: number; nodes: readonly string[]; interruptedAtNode: string | undefined };
+type Prefix = { parked: boolean; answer: CheckClaim; generation: number; nodes: readonly string[]; entered: string | undefined };
 
-function interruptedProbe(run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined, prefix: Prefix, events: Walk["events"]) {
-  const { interruptedAtNode: entered, generation, nodes, answer } = prefix;
-  const { startAt, traceId } = run.envelope;
-  if (!entered || !answer.running || !startAt || nodes.at(-1) !== startAt || !matchesDescriptor(run, descriptor)
-    || Date.parse(entered) < Date.parse(answer.running) || Date.parse(entered) < Date.parse(answer.requestedAt)) return undefined;
-  const target = descriptorRuntimeNodes(descriptor).find(node => node.id === startAt);
-  if (target?.kind !== "transaction") return undefined;
-  const ordinal = target.commit.uses.id === "ucpath/save-emergency-contact" ? BigInt(generation) * 2n - 1n : generation;
-  return { execution: `${traceId}/${startAt}/probe#${ordinal}`, entered, released: answer.released, events };
+function finalNode(run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined, prefix: Prefix) {
+  if (!matchesDescriptor(run, descriptor)) return undefined;
+  return descriptorRuntimeNodes(descriptor).find(node => node.id === prefix.nodes.at(-1));
 }
 
 export function provedCheckPrefix(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined, prefix: Prefix) {
@@ -339,7 +333,8 @@ export function provedCheckPrefix(repositories: AuthorityRepositories, run: RunR
   const history = checkHistory({ repositories, run, generation, answer });
   if (!history) return false;
   if (!listedRecords(repositories, run, generation, history.events)) return false;
-  const executions = claimExecutions(repositories, run, generation, interruptedProbe(run, descriptor, prefix, history.events));
+  const node = finalNode(run, descriptor, prefix);
+  const executions = claimExecutions(repositories, run, generation, { node, answer, entered: prefix.entered, events: history.events });
   if (!executions) return false;
   if (!nodes.length && !history.events.size) return !executions.size;
   if (!planningWindow(answer)) return false;

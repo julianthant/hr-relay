@@ -26,36 +26,108 @@ function pairedExecution(start: FactRow, finish: FactRow | undefined, run: RunRe
   return finish.fact;
 }
 
-type Probe = { execution: string; entered: string; released: string; events: Steps["events"] };
+type LastNode = { node: RuntimeFlowNode | undefined; entered: string | undefined; answer: CheckClaim; events: Steps["events"] };
 
-function unfinishedProbe(run: RunRecord, steps: FactRow[], probe: Probe | undefined) {
-  const last = steps.at(-1);
-  const { runId, attempt, traceId, startAt } = run.envelope;
-  if (!probe || last?.runId !== runId || last.fact.kind !== "step-started" || last.fact.attempt !== attempt
-    || last.fact.name !== "probe" || last.fact.execution !== probe.execution) return false;
+function orderedBefore(steps: FactRow[], last: FactRow, events: Steps["events"]) {
+  if (last.fact.kind !== "step-started") return false;
   const at = Date.parse(last.fact.at);
-  if (at < Date.parse(probe.entered) || at > Date.parse(probe.released)) return false;
-  for (const event of probe.events.values()) {
+  for (const event of events.values()) {
     if (Date.parse(event.recordedAt) > at || Date.parse(event.occurredAt) > at) return false;
   }
-  return steps.slice(0, -1).every(({ fact, cursor }) => cursor < last.cursor && "execution" in fact
-    && !fact.execution.startsWith(`${traceId}/${startAt}/`) && Date.parse(fact.at) <= at);
+  return steps.every(({ fact, cursor }) => cursor < last.cursor && "execution" in fact && Date.parse(fact.at) <= at);
 }
 
-export function claimExecutions(repositories: AuthorityRepositories, run: RunRecord, generation: number, probe: Probe | undefined) {
+type Transaction = Extract<RuntimeFlowNode, { kind: "transaction" }>;
+
+function preparationBoundary(node: Transaction, end: FactRow | undefined, answer: CheckClaim) {
+  return answer.absent && node.onAbsence !== "stay-parked" && node.commit.uses.writeSafety.idempotency.recoveryAbsence.kind !== "unprovable"
+    && end?.fact.kind === "step-finished" && end.fact.outcome === "done" ? end.fact.at : undefined;
+}
+
+function transactionTail(run: RunRecord, steps: FactRow[], generation: number, { node, entered, answer, events }: LastNode) {
+  const { traceId, startAt } = run.envelope;
+  if (node?.kind !== "transaction") return false;
+  const prefix = `${traceId}/${startAt}/`;
+  const index = steps.findIndex(({ fact }) => "execution" in fact && fact.execution.startsWith(prefix));
+  if (index < 0) return steps.length % 2 === 0;
+  const tail = steps.slice(index);
+  const probe = tail[0];
+  if (!probe || index % 2 || tail.length > 4 || !orderedBefore(steps.slice(0, index), probe, events)) return false;
+  const ordinal = node.commit.uses.id === "ucpath/save-emergency-contact" ? BigInt(generation) * 2n - 1n : generation;
+  if (!validRole(run, tail.slice(0, 2), { name: "probe", execution: prefix + "probe#" + String(ordinal) }, { entered, answer })) return false;
+  if (tail.length <= 2) return true;
+  const after = preparationBoundary(node, tail[1], answer);
+  return after !== undefined && validRole(run, tail.slice(2), { name: "prepare", execution: prefix + "prepare#" + String(generation) }, { entered: after, answer });
+}
+
+function validRole(run: RunRecord, [start, finish]: FactRow[], role: { name: string; execution: string }, window: Pick<LastNode, "entered" | "answer">) {
+  const { entered, answer } = window;
+  if (start?.fact.kind !== "step-started" || start.fact.name !== role.name || start.fact.execution !== role.execution
+    || start.runId !== run.envelope.runId || start.fact.attempt !== run.envelope.attempt || !answer.running) return false;
+  const at = Date.parse(start.fact.at);
+  if (!entered || Date.parse(entered) < Date.parse(answer.running) || Date.parse(entered) < Date.parse(answer.requestedAt)) return false;
+  if (at < Date.parse(entered) || at > Date.parse(answer.released)) return false;
+  return finish ? roleFinished(run, start, finish, answer) : answer.release === "interrupted";
+}
+
+function roleFinished(run: RunRecord, start: FactRow, finish: FactRow, answer: CheckClaim) {
+  if (start.fact.kind !== "step-started") return false;
+  const at = Date.parse(start.fact.at);
+  const end = pairedExecution(start, finish, run);
+  return end !== undefined && end.notRunReason === null && ["done", "failed", "cancelled"].includes(end.outcome)
+    && Date.parse(end.at) >= at && Date.parse(end.at) <= Date.parse(answer.released);
+}
+
+function validTail(run: RunRecord, steps: FactRow[], generation: number, last: LastNode) {
+  const { node, answer } = last;
+  const row = steps.at(-1);
+  if (answer.release === "failed-read") {
+    if (!answer.absent || node?.kind !== "task" || row?.fact.kind !== "step-finished" || row.fact.outcome !== "failed") return false;
+    return row.fact.execution.startsWith(`${run.envelope.traceId}/${node.id}#${generation}.`) && failedReadWindow(steps, last);
+  }
+  if (node?.kind === "transaction" && node.id === run.envelope.startAt) return transactionTail(run, steps, generation, last);
+  if (steps.length % 2 === 0) return true;
+  return unfinishedRead(run, steps, generation, last);
+}
+
+function failedReadWindow(steps: FactRow[], { entered, events }: LastNode) {
+  const start = steps.at(-2), end = steps.at(-1);
+  return entered !== undefined && start?.fact.kind === "step-started" && end?.fact.kind === "step-finished"
+    && Date.parse(start.fact.at) <= Date.parse(entered) && Date.parse(entered) <= Date.parse(end.fact.at)
+    && orderedBefore(steps.slice(0, -2), start, events);
+}
+
+function unfinishedRead(run: RunRecord, steps: FactRow[], generation: number, { node, entered, answer, events }: LastNode) {
+  const row = steps.at(-1);
+  if (!entered || !answer.absent || answer.release !== "interrupted" || node?.kind !== "task" || row?.fact.kind !== "step-started") return false;
+  return row.fact.execution.startsWith(`${run.envelope.traceId}/${node.id}#${generation}.`)
+    && Date.parse(row.fact.at) <= Date.parse(entered) && Date.parse(entered) <= Date.parse(answer.released)
+    && orderedBefore(steps.slice(0, -1), row, events);
+}
+
+export function claimExecutions(repositories: AuthorityRepositories, run: RunRecord, generation: number, last: LastNode) {
   const rows = repositories.runStateFacts.list(run.envelope.runId);
   const claims = rows.filter(row => row.fact.kind === "claimed");
   const first = claims[generation - 1], next = claims[generation];
   if (!first) return undefined;
   const steps = rows.filter(row => row.cursor > first.cursor && (!next || row.cursor < next.cursor));
-  if (steps.length % 2) {
-    if (!unfinishedProbe(run, steps, probe)) return undefined;
-    steps.pop();
-  }
+  if (steps.some((row, index) => row.cursor <= (steps[index - 1]?.cursor ?? first.cursor))) return undefined;
+  if (!validTail(run, steps, generation, last)) return undefined;
+  if (last.node?.kind === "transaction" && last.node.id === run.envelope.startAt
+    && !missingResult({ repositories, run, generation, events: last.events }, last.node.id)) return undefined;
+  return stepExecutions(run, steps);
+}
+
+function stepExecutions(run: RunRecord, steps: FactRow[]) {
   const seen = new Set<string>();
   const executions = new Set<string>();
   for (let index = 0; index < steps.length; index += 2) {
     const start = steps[index];
+    if (index === steps.length - 1 && start?.fact.kind === "step-started") {
+      if (seen.has(start.fact.execution)) return undefined;
+      executions.add(start.fact.execution);
+      break;
+    }
     const end = start && pairedExecution(start, steps[index + 1], run);
     if (!end || seen.has(end.execution)) return undefined;
     seen.add(end.execution);
@@ -114,7 +186,7 @@ function attemptPair(walk: Steps, facts: Rows, index: number, after: number) {
   return { from, through, outcome: end.fact.outcome, execution: end.fact.execution };
 }
 
-export function observedRead(walk: Steps, node: Task, record: RunCheckpointRecord, pair: NonNullable<ReturnType<typeof attemptPair>>) {
+export function observedRead(walk: Steps, node: Task, record: RunCheckpointRecord, pair: Pick<NonNullable<ReturnType<typeof attemptPair>>, "execution" | "from">) {
   return observedFacts(node, record, pair.from) && observedOrigins(walk, node, record, pair.execution);
 }
 
@@ -162,23 +234,45 @@ function observedOrigins(walk: Steps, node: Task, record: RunCheckpointRecord, e
   });
 }
 
-function finalAttempt(pair: NonNullable<ReturnType<typeof attemptPair>>, retry: boolean, record?: RunCheckpointRecord) {
-  if (!record) return pair.outcome === "cancelled" || pair.outcome === "failed" && retry;
+function finalAttempt(answer: CheckClaim, pair: NonNullable<ReturnType<typeof attemptPair>>, retry: boolean, record?: RunCheckpointRecord) {
+  if (!record) {
+    if (answer.release === "failed-read") return pair.outcome === "failed";
+    if (pair.outcome === "cancelled") return answer.release === "pause" || answer.release === "stopped";
+    return pair.outcome === "failed" && retry && answer.release !== "claimed";
+  }
   return pair.outcome === "done" && Date.parse(record.writtenAt) >= pair.from && Date.parse(record.writtenAt) <= pair.through;
+}
+
+function unfinishedAttempt(walk: Steps, start: FactRow, after: number, record: RunCheckpointRecord | undefined) {
+  if (record || walk.answer.release !== "interrupted" || start.fact.kind !== "step-started" || start.cursor <= walk.lastStep
+    || Date.parse(start.fact.at) < after || !walk.executions.delete(start.fact.execution)) return undefined;
+  walk.lastStep = start.cursor;
+  return { execution: start.fact.execution, from: Date.parse(start.fact.at), outcome: "unfinished" as const };
+}
+
+function readStart(row: FactRow | undefined, node: Task) {
+  return row?.fact.kind === "step-started" && row.fact.name === (node.label ?? node.uses.title) ? row : undefined;
+}
+
+function readLimit(node: Task) {
+  return retryingReads().find(task => task.contract === node.uses)?.impl.retry?.attempts ?? 1;
 }
 
 export function readAttempts(walk: Steps, node: Task, observed: string[], record: RunCheckpointRecord | undefined) {
   const facts = stepFacts(walk, node);
-  if (!facts?.length || facts.length % 2 || !walk.answer.running) return undefined;
-  const count = facts.length / 2;
-  const attempts = retryingReads().find(task => task.contract === node.uses)?.impl.retry?.attempts ?? 1;
+  if (!facts?.length || !walk.answer.running) return undefined;
+  const count = Math.ceil(facts.length / 2);
+  const attempts = readLimit(node);
   if (count > attempts) return undefined;
   let after = Date.parse(walk.answer.running);
   for (let i = 0; i < count; i++) {
+    const start = readStart(facts[i * 2], node);
+    if (!start || observed.shift() !== node.id) return undefined;
+    if (i * 2 + 1 === facts.length) return unfinishedAttempt(walk, start, after, record);
     const pair = attemptPair(walk, facts, i, after);
-    if (!pair || observed.shift() !== node.id) return undefined;
+    if (!pair) return undefined;
     if (i + 1 === count) {
-      if (!finalAttempt(pair, shouldRetryTaskFailure(true, count, attempts), record)) return undefined;
+      if (!finalAttempt(walk.answer, pair, shouldRetryTaskFailure(true, count, attempts), record)) return undefined;
       return pair;
     }
     if (pair.outcome !== "failed") return undefined;
@@ -187,19 +281,31 @@ export function readAttempts(walk: Steps, node: Task, observed: string[], record
   return undefined;
 }
 
-export function interruptedRead(walk: Steps, node: Task, execution: string) {
-  const { repositories, run, generation, events, fresh } = walk;
+function missingResult({ repositories, run, generation, events }: Pick<Steps, "repositories" | "run" | "generation" | "events">, nodeId: string) {
   const { runId, workflow, itemId, attempt } = run.envelope;
-  const key = { runId, nodeId: node.id, claimGeneration: generation };
+  const key = { runId, nodeId, claimGeneration: generation };
   const checkpoint = { ...key, workflowId: workflow, itemId, attempt };
   if (repositories.timelineEvents.get(deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(checkpoint)))) return false;
-  if (events.has(node.id) || repositories.timelineEvents.get(lifecycleCommandId("timeline-checkpoint-replayed", key))
+  if (events.has(nodeId) || repositories.timelineEvents.get(lifecycleCommandId("timeline-checkpoint-replayed", key))
     || repositories.runCheckpoints.get(checkpoint)) return false;
-  const rows = repositories.runStateFacts.list(runId);
-  const next = rows.filter(row => row.fact.kind === "claimed")[generation];
-  const last = rows.filter(row => !next || row.cursor < next.cursor).slice(-2);
-  if (last[1]?.cursor !== walk.lastStep || last[0]?.fact.kind !== "step-started"
-    || last[0].fact.execution !== execution) return false;
+  return true;
+}
+
+export function interruptedRead(walk: Steps, node: Task, execution: string) {
+  const { repositories, run, generation, fresh } = walk;
+  const { runId, workflow, itemId, attempt } = run.envelope;
+  if (!missingResult(walk, node.id)) return false;
+  if (!lastReadStep(walk, execution)) return false;
   return repositories.runCheckpoints.listByRunAttempt(workflow, itemId, runId, attempt)
     .every(record => record.claimGeneration !== generation || fresh.has(record.nodeId));
+}
+
+function lastReadStep(walk: Steps, execution: string) {
+  const rows = walk.repositories.runStateFacts.list(walk.run.envelope.runId);
+  const next = rows.filter(row => row.fact.kind === "claimed")[walk.generation];
+  const last = rows.filter(row => !next || row.cursor < next.cursor).slice(-2);
+  const final = last.at(-1);
+  if (final?.cursor !== walk.lastStep) return false;
+  const start = final.fact.kind === "step-started" ? final : last[0];
+  return start?.fact.kind === "step-started" && start.fact.execution === execution;
 }
