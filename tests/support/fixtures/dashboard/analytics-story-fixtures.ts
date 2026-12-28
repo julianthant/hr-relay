@@ -25,6 +25,7 @@ export function analyticsStoryReport(options: AnalyticsStoryOptions = {}): Activ
       options.export === "never" ? new Promise(() => undefined) : Promise.reject(new Error("The export did not complete.")), []);
     const workflows = useSampleSection(periods?.workflows, scenario, held);
     const assistant = useSampleSection(periods?.assistant, scenario, held);
-    return { data, workflows, assistant, ...(browsed === undefined ? {} : { browse: browsed }), pending: held || browsePending, reading: held, exportReady: !held && !browsePending, notice, exportCsv };
+    return { data, workflows, assistant, ...(browsed === undefined ? {} : { browse: browsed }),
+      pending: held || browsePending, reading: held, exportReady: !held && !browsePending, notice, exportCsv };
   };
 }
