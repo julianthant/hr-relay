@@ -1,3 +1,6 @@
+import { createContext } from "react";
+import { activityMedian } from "../../../rules/activity/activity-stats.js";
+import type { ActivityPopulationRun } from "../../../models/dashboard/activity.js";
 import type { ActivityDateRange } from "./activity-model.js";
 import { formatDay, formatDuration, formatMonthDay, formatWeekday } from "../../lib/date-format.js";
 
@@ -7,11 +10,11 @@ export interface AnalyticsWorkflow {
   failedAt: readonly { label: string; runs: number }[]; days: readonly AnalyticsDayRow[];
 }
 export interface AnalyticsData {
-  running: number; typicalSeconds: number | null;
+  running: number; typicalSeconds: number | null; bucketTimes?: ReturnType<typeof bucketTimes>;
   workflows: readonly AnalyticsWorkflow[];
   assistant: { messages: readonly { date: string; count: number }[]; actions: readonly { date: string; proposed: number }[] };
 }
-export interface AnalyticsBucket { date: string; label: string; start: string; end: string; step: number; done: number; failed: number; attention: number; seconds: Record<string, number | null> }
+export interface AnalyticsBucket { date: string; label: string; start: string; end: string; step: number; done: number; failed: number; attention: number; typicalSeconds: number | null }
 
 const DAY = 86_400_000;
 const MAX_DAILY_BARS = 31;
@@ -26,20 +29,59 @@ export const finished = (counts: { done: number; failed: number; attention: numb
 export const RUNS_CHART_HEIGHT = 224;
 export const SMALL_LINE_HEIGHT = 48;
 export const rowTypicalSeconds = (row: AnalyticsWorkflow): number | null => finished(row) === 0 ? null : row.typicalSeconds;
-export function analyticsBuckets(range: ActivityDateRange, workflows: readonly AnalyticsWorkflow[]): AnalyticsBucket[] {
+export const RunsDateContext = createContext<((date: string | null) => void) | undefined>(undefined);
+export const share = (count: number, total: number) => total === 0 ? "—" : `${Math.round(count / total * 100)}%`;
+
+type Timing = Pick<ActivityPopulationRun, "workflowId" | "day" | "terminal" | "durationMs">;
+const bucketStep = (total: number) => total <= MAX_DAILY_BARS ? 1 : Math.max(7, Math.ceil(total / MAX_BARS));
+
+export function bucketTimes(range: ActivityDateRange, runs: readonly Timing[]) {
+  const step = bucketStep(rangeDays(range));
+  const start = parse(range.from);
+  const samples = new Map<string | undefined, Map<number, number[]>>();
+  for (const run of runs) {
+    if (!run.terminal || run.durationMs === null || run.day < range.from || run.day > range.to) continue;
+    const index = Math.floor((parse(run.day) - start) / DAY / step);
+    for (const scope of [undefined, run.workflowId]) {
+      const group = samples.get(scope) ?? new Map<number, number[]>();
+      const values = group.get(index) ?? [];
+      values.push(run.durationMs);
+      group.set(index, values);
+      samples.set(scope, group);
+    }
+  }
+  const times = new Map<string | undefined, Map<number, number>>();
+  for (const [scope, group] of samples) {
+    const seconds = new Map<number, number>();
+    for (const [index, values] of group) {
+      const { medianMs } = activityMedian(values);
+      if (medianMs.state === "present") seconds.set(index, medianMs.value / 1000);
+    }
+    times.set(scope, seconds);
+  }
+  return times;
+}
+
+export function analyticsBuckets(range: ActivityDateRange, workflows: readonly AnalyticsWorkflow[], times?: ReadonlyMap<number, number>): AnalyticsBucket[] {
   const total = rangeDays(range);
-  const step = total <= MAX_DAILY_BARS ? 1 : Math.max(7, Math.ceil(total / MAX_BARS));
+  const step = bucketStep(total);
   const buckets: AnalyticsBucket[] = [];
   for (let offset = 0; offset < total; offset += step) {
     const start = shiftDate(range.from, offset);
     const end = shiftDate(range.from, Math.min(offset + step, total) - 1);
     const label = step === 1 && total <= 7 ? `${formatWeekday(new Date(parse(start)), "UTC", "short")} ${new Date(parse(start)).getUTCDate()}` : step > 7 ? formatDay(new Date(parse(start)), "UTC") : formatMonthDay(new Date(parse(start)), "UTC", "short");
-    const bucket: AnalyticsBucket = { date: start === end ? formatDay(new Date(parse(start)), "UTC") : analyticsPeriodLabel({ from: start, to: end }), label, start, end, step, done: 0, failed: 0, attention: 0, seconds: {} };
-    for (const workflow of workflows) {
-      const days = workflow.days.filter(day => day.date >= start && day.date <= end);
-      for (const day of days) { bucket.done += day.done; bucket.failed += day.failed; bucket.attention += day.attention; }
-      const timed = days.flatMap(day => day.seconds === null ? [] : [day.seconds]);
-      bucket.seconds[workflow.id] = timed.length === 0 ? null : timed.reduce((sum, value) => sum + value, 0) / timed.length;
+    const bucket: AnalyticsBucket = {
+      date: analyticsPeriodLabel({ from: start, to: end }), label, start, end, step,
+      done: 0, failed: 0, attention: 0, typicalSeconds: null,
+    };
+    const days = workflows.flatMap(workflow => workflow.days.filter(day => day.date >= start && day.date <= end));
+    for (const day of days) {
+      bucket.done += day.done;
+      bucket.failed += day.failed;
+      bucket.attention += day.attention;
+    }
+    if (finished(bucket)) {
+      bucket.typicalSeconds = times ? times.get(buckets.length) ?? null : days.length === 1 ? days[0].seconds : null;
     }
     buckets.push(bucket);
   }

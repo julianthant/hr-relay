@@ -39,6 +39,21 @@ describe('Activity drilldown records and navigation', () => {
 beforeEach(stubActivityGlobals);
 afterEach(() => vi.unstubAllGlobals());
 
+  it("round trips independent calendar choices and a public drill origin without snapshot or search data", () => {
+    const activityPeriods = { workflows: "2026-03-01..2026-03-31", assistant: "" };
+    const activityOrigin = { section: "Workflows", period: activityPeriods.workflows } as const;
+    const activityBrowse = { metric: "completed", page: 0 } as const;
+    const view = { activityPeriods, activityOrigin, activityBrowse };
+    const search = routeToSearch({ start: false, activity: "", view });
+    assert.deepEqual(parseRoute(search).view, view);
+    for (const workflows of ["2026-02-29..2026-03-01", "2026-03-02..2026-03-01", "invalid"]) {
+      assert.equal(parseViewRoute(JSON.stringify({ activityPeriods: { ...activityPeriods, workflows } })), null);
+    }
+    for (const extra of [{ section: "Assistant" }, { period: "" }, { snapshot: "private" }, { query: "private" }]) {
+      assert.equal(parseViewRoute(JSON.stringify({ ...view, activityOrigin: { ...activityOrigin, ...extra } })), null);
+    }
+  });
+
   it('bounds and validates public Activity coordinates in the existing history schema', () => {
     const browse = { metric: 'timed', workflow: 'sample-separations', page: 1, run: 'activity-sample-4', sort: { column: 'duration', direction: 'descending' }, query: 'Jordan' } as const;
     const { query, ...publicBrowse } = browse;

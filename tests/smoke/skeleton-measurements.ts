@@ -6,7 +6,7 @@ import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.
 const SKELETON = '[data-slot="skeleton"]';
 const REPORT = 'section[aria-label="Analytics report"]';
 export const RUNS_SECTION = `${REPORT} section[aria-label="Runs"]`;
-export const REPORT_TOOLBAR = `${REPORT} .ds-toolbar-row`;
+export const REPORT_TOOLBAR = `${REPORT} [aria-label="Runs history"] .ds-toolbar-row`;
 export const OPEN_RUNS = { selector: `${REPORT} button`, text: "Open runs" };
 
 type Hold = Awaited<ReturnType<typeof holdDashboardSkeletonRead>>;

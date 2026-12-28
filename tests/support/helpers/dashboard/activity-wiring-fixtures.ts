@@ -66,7 +66,15 @@ export function browseResult(selected: ActivityPopulationSelection, browse: Acti
 }
 export function clientOf(selected: ActivityPopulationSelection): ActivityClient {
   const unavailable = async (): Promise<never> => { throw new Error("unrequested detail"); };
-  return { activityPopulation: vi.fn(async () => selected), readActivityPopulation: vi.fn<ActivityClient["readActivityPopulation"]>(async (_selection, browse) => ({ selection: selected, browse: browse === undefined ? null : browseResult(selected, browse) })), exportActivityPopulationCsv: vi.fn(async () => ({ filename: "selected.csv", mediaType: "text/csv; charset=utf-8", bytes: new ArrayBuffer(2) })), dashboardDay: vi.fn(unavailable), runDetail: vi.fn(unavailable), runSection: vi.fn(unavailable), artifactUrl: () => "unavailable" };
+  return {
+    activityReport: vi.fn(async () => selected.report),
+    activityPopulation: vi.fn(async () => selected),
+    readActivityPopulation: vi.fn<ActivityClient["readActivityPopulation"]>(async (_selection, browse) => ({
+      selection: selected, browse: browse === undefined ? null : browseResult(selected, browse),
+    })),
+    exportActivityPopulationCsv: vi.fn(async () => ({ filename: "selected.csv", mediaType: "text/csv; charset=utf-8", bytes: new ArrayBuffer(2) })),
+    dashboardDay: vi.fn(unavailable), runDetail: vi.fn(unavailable), runSection: vi.fn(unavailable), artifactUrl: () => "unavailable",
+  };
 }
 
 export function mountRunsRetry(client: ActivityClient, selected: ActivityPopulationSelection, browse: ActivityPopulationBrowse) {

@@ -53,7 +53,7 @@ it.each([
       client, range: activityRangeValue(selected.report), today: selected.report.to, onRange() {},
     })));
     const action = exportButton();
-    const previous = host.querySelector<HTMLButtonElement>('button[aria-label$=" Dates"]');
+    const previous = host.querySelector<HTMLButtonElement>('[aria-label="Runs history"] button[aria-label$=" Dates"]');
     assert.ok(action && previous);
     assert.equal(action.hasAttribute("aria-disabled"), false);
     action.focus();
@@ -181,7 +181,7 @@ it.each(["focus stays", "focus moves"] as const)("hides the Analytics report fro
     const drilldown = host.querySelector<HTMLButtonElement>('button[aria-label="Open failed runs"]');
     const exportButton = [...host.querySelectorAll("button")].find(button => button.textContent === "Export");
     assert.ok(results && details && drilldown && exportButton);
-    const period = host.querySelector<HTMLButtonElement>('button[aria-label$=" Dates"]');
+    const period = host.querySelector<HTMLButtonElement>('[aria-label="Runs history"] button[aria-label$=" Dates"]');
     assert.ok(period);
     period.focus();
     assert.equal(population.mock.calls.length, 1);
@@ -255,14 +255,14 @@ it.each([
     client, range: activityRangeValue(range), today: initial.report.to, onRange() {},
   })));
   const retryActions = () => [...host.querySelectorAll("button")].filter(button => button.textContent === "Retry");
-  const shownPeriod = () => host.querySelector("[data-analytics-period]")?.textContent;
+  const shownPeriod = () => host.querySelector('[aria-label="Runs history"] [data-analytics-period]')?.textContent;
   try {
     await render(initial.report);
     assert.ok(host.querySelector('[aria-label="Open failed runs"]'));
     assert.equal(shownPeriod(), analyticsPeriodLabel(initial.report));
     await render(requested.report);
     const results = host.querySelector<HTMLElement>('[aria-label="Analytics results"]');
-    const previousPeriod = host.querySelector<HTMLButtonElement>('button[aria-label$=" Dates"]');
+    const previousPeriod = host.querySelector<HTMLButtonElement>('[aria-label="Runs history"] button[aria-label$=" Dates"]');
     const [retry] = retryActions();
     const [alert] = summaryAlerts(host);
     assert.ok(results && previousPeriod && retry && alert);

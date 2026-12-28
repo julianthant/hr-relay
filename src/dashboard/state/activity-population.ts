@@ -3,7 +3,7 @@ import { activityWorkflowLabel } from "../../rules/activity/activity-stats.js";
 import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
 import type { ActivityRunRecord } from "../surfaces/activity/activity-drilldown-model.js";
 import type { ActivitySummary } from "../surfaces/activity/activity-view-model.js";
-import type { AnalyticsData } from "../surfaces/activity/analytics-model.js";
+import { bucketTimes, type AnalyticsData } from "../surfaces/activity/analytics-model.js";
 
 type ActivityDurations = ActivityPopulationSelection["report"]["durations"];
 type ActivityReportDuration = ActivityDurations["medianMs"] | ActivityDurations["longestMs"];
@@ -30,6 +30,7 @@ function projectAnalytics(selection: ActivityPopulationSelection): AnalyticsData
   const { report } = selection;
   return {
     running: report.inFlightRuns,
+    bucketTimes: bucketTimes(report, selection.population),
     typicalSeconds: presentSeconds(report.typicalMedian.medianMs),
     workflows: report.workflows.map(workflow => ({
       id: workflow.workflowId, label: activityWorkflowLabel(workflow.registration), ...workflow.outcomes,
@@ -37,10 +38,14 @@ function projectAnalytics(selection: ActivityPopulationSelection): AnalyticsData
       failedAt: workflow.failedAt.map(step => ({ label: step.state === "known" ? step.title : "Step not recorded", runs: step.runs })),
       days: workflow.days.map(day => ({ date: day.day, ...day.outcomes, seconds: presentSeconds(day.typicalTime.medianMs) })),
     })),
-    assistant: {
-      messages: report.assistantMessages.days.map(row => ({ date: row.day, count: row.count })),
-      actions: report.assistantActions.days.map(row => ({ date: row.day, proposed: row.proposed })),
-    },
+    assistant: projectAssistantUsage(report),
+  };
+}
+
+export function projectAssistantUsage(report: ActivityPopulationSelection["report"]): AnalyticsData["assistant"] {
+  return {
+    messages: report.assistantMessages.days.map(row => ({ date: row.day, count: row.count })),
+    actions: report.assistantActions.days.map(row => ({ date: row.day, proposed: row.proposed })),
   };
 }
 

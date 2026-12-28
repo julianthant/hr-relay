@@ -11,6 +11,53 @@ for (const viewport of DESKTOP_VIEWPORTS) {
   test.describe(`analytics at ${String(viewport.width)}x${String(viewport.height)}`, () => {
     test.use({ viewport });
 
+    test("sticks Workflows headings to the Settings scrollport in both shells", async ({ dashboard, page, failures }) => {
+      failures.allow(SEEDED_PREFERENCE_WRITE, "the seeded backend cannot save the chosen workflow");
+      await dashboard.open();
+      await dashboard.openDataPage("Analytics");
+      const table = page.getByRole("table", { name: "Workflows", exact: true });
+      await expect(table.getByRole("columnheader", { name: "Workflow", exact: true })).toBeVisible();
+      for (const mac of [false, true]) {
+        await page.evaluate(enabled => { document.body.toggleAttribute("data-mac-window", enabled); }, mac);
+        const offsets = await table.evaluate(node => {
+          const port = node.closest<HTMLElement>(".settings-content");
+          if (!port) throw new Error("Missing Settings scroller");
+          const edge = port.getBoundingClientRect().top + port.clientTop;
+          port.scrollTop += node.getBoundingClientRect().top - edge + 64;
+          return {
+            past: edge - node.getBoundingClientRect().top,
+            headings: [...node.querySelectorAll("thead th")].map(cell => Math.round(cell.getBoundingClientRect().top - edge)),
+          };
+        });
+        expect(offsets.past).toBeGreaterThan(36);
+        expect(offsets.headings).toEqual([0, 0, 0, 0, 0, 0, 0]);
+      }
+    });
+
+    test("changes only the focused period and keeps the export on Runs", async ({ dashboard, page, failures }) => {
+      failures.allow(SEEDED_PREFERENCE_WRITE, "the seeded backend cannot save the chosen workflow");
+      await dashboard.open();
+      await dashboard.openDataPage("Analytics");
+      const runs = page.getByRole("region", { name: "Runs history", exact: true });
+      const workflows = page.getByRole("region", { name: "Workflows", exact: true });
+      const assistant = page.getByRole("region", { name: "Assistant", exact: true });
+      const week = runs.getByRole("radio", { name: "7d" });
+      await week.press("ArrowRight");
+      const month = runs.getByRole("radio", { name: "30d" });
+      await expect(month).toBeChecked();
+      await expect(month).toBeFocused();
+      await expect(workflows.getByRole("radio", { name: "7d" })).toBeChecked();
+      await workflows.getByRole("button", { name: / Dates$/u }).click();
+      await page.getByRole("menuitemradio", { name: "Last 90 days" }).click();
+      await expect(workflows.getByRole("radio", { checked: true })).toHaveCount(0);
+      await expect(workflows.getByRole("button", { name: "Last 90 days Dates" })).toBeVisible();
+      await expect(assistant.getByRole("radio", { name: "7d" })).toBeChecked();
+      await expect(assistant.getByRole("button", { name: "All workflows" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Export", exact: true })).toBeEnabled();
+      const interval = await runs.locator("[data-analytics-period]").innerText();
+      await expect(page.getByText(`Full report · All workflows · ${interval}`, { exact: true })).toBeVisible();
+    });
+
     test("the page takes focus on navigation with no ring on Analytics or Spreadsheets", async ({ dashboard, failures, page }) => {
       failures.allow(SEEDED_PREFERENCE_WRITE, "the seeded backend cannot save the chosen workflow");
       await dashboard.open();

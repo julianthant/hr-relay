@@ -44,8 +44,9 @@ function dataContentOf(workspace: Workspace, section: string | undefined): React
   const { catalog: { composition, workflowCatalog }, commandScope: { client }, dayView: { today }, route, setRoute, navigation: { selectRun } } = workspace;
   if (section === "records") return <DailyRecords onOpenRun={selectRun} />;
   if (section === "activity") {
-    return <ActivityReport client={client} today={today} useReport={composition.useActivityReport} workflowSources={composition.sources} range={route.activity ?? ""}
-      onRange={next => setRoute(current => ({ ...current, settings: "activity", activity: next }))} />;
+    return <ActivityReport routed client={client} today={today} useReport={composition.useActivityReport} workflowSources={composition.sources} range={route.activity ?? ""}
+      onRange={(next, activityPeriods) => setRoute(current => ({ ...current, settings: "activity", activity: next,
+        view: { ...current.view, activityPeriods, activityOrigin: undefined, activityBrowse: undefined } }))} />;
   }
   return section === "explorer" ? <div className="codex-text"><WorkflowExplorer catalog={workflowCatalog} client={client} startingWorkflow={route.explore} /></div> : undefined;
 }

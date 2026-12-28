@@ -28,7 +28,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | ChatGPT account | `surfaces/settings/general/chatgpt-account.tsx` | `ChatGptAccountContext` with the served account port |
 | Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Served library, revision-bound mapping saves and explicit setup of missing worksheet bindings through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
 | Records | `surfaces/spreadsheets/design/daily-records.tsx` | Read-only workflow records, search and exports through `client/queries/daily-records-queries.ts`; the search text stays in memory and never enters the route |
-| Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | AP1 population and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
+| Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | Independent section periods, shared AP1 reads and one selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
 | Explorer | `surfaces/explorer/explorer.tsx`, `surfaces/explorer/explorer-spec-view.tsx` | The served review spec, options and source drawer |
 | Design-system specimen | `kit/main.tsx`, `kit/kit-page.tsx` | Real `ds/` primitives, no service data |
 
@@ -1149,6 +1149,8 @@ outlast the dashboard session.
 The displayed label is Analytics. Its source folder and route IDs are `activity`. Keyboard Retry keeps
 focus in the report results during recovery and returns to Retry on a repeated refusal of the same
 report read. The named results section accepts scripted focus and stays outside the Tab order.
+When several sections share a failed read, the first has Retry. The others name that section.
+Go to Retry moves focus to its button. Keyboard Retry keeps focus in that section’s results.
 A same-authority reset keeps the population refusal and Retry mounted. A successful passive read
 moves focus to Analytics results only when it removes the focused Retry.
 A passive refresh keeps the drilldown refusal and Retry in place until the read settles. Activating
@@ -1171,22 +1173,51 @@ selection appear only after its authoritative read settles.
 AP1 population. A harness may replace the report hook with `useActivityReport` to show sample values.
 Invalid ranges, loading, empty periods and read/refusal failures remain distinct.
 Run links show the name and date. Screen readers also announce the row number. Each link opens the exact run.
-The date controls show one validation message. Search runs keeps typed text in page memory across
+Each section shows at most one date validation message. Search runs keeps typed text in page memory across
 Logs and Back. Navigation drops the search from incoming links and never writes it into history.
 
-Dates offers the last 7, 30 or 90 days and Custom date. The interval above the chart names the
-displayed report, including both years when the range crosses New Year. The workflow picker filters
-the chart, its five figures and the Workflows table. Below the plot, Failed opens Failed runs. Needs attention
+Runs history, Workflows and Assistant each start on the last seven Pacific calendar days.
+Each has 7d and 30d buttons and a More menu for Last 90 days and Custom date. The latter two
+leave both buttons clear. Only the section being edited changes. Invalid drafts leave its last
+result in place. Its labelled dates still apply to drilldowns and export when another section changes.
+Each interval names the displayed dates, including both years across New Year.
+Runs filters the chart and its five figures. Workflows filters the table independently.
+The one Export downloads the complete Runs snapshot for all workflows, including its own
+Assistant totals, even when the Assistant section shows another interval.
+
+An `activity=from..to` link initializes all three sections. Once the periods differ, `activity`
+holds Runs and `view.activityPeriods` holds Workflows and Assistant. An empty choice follows the
+served day. An explicit choice stays fixed across midnight. `view.activityOrigin` keeps the
+source section and its concrete dates while browsing. Back and Forward restore the choices.
+Opening Analytics afresh clears both coordinates and the browse selection.
+A linked period that ends after the served day keeps its dates for correction without reading
+that interval. Correcting a drilldown link sets the period of the section that opened it.
+
+Below the plot, the period’s Failed count opens Failed runs. Needs attention
 opens Outstanding runs, which can also include runs still in progress. Screen readers announce
 each label once. The strokes are decorative. Each workflow opens to show outcome counts and
 shares, failure steps and Open runs.
 Open runs selects failures if any exist, otherwise completed runs. Assistant shows messages and
-proposed actions for the period. Runs and both Assistant charts use the same unit.
+proposed actions for its own period. Both Assistant charts use the same unit.
+Runs uses the unit for its own interval.
 Daily ticks show weekdays for up to seven days and month and day after that. Weekly ticks show
 the start date. Wider buckets use “per period” and include the year on each tick. Daily Runs cells
 and row headers use the short tick text. Assistant points give the full date. For longer intervals,
 all three charts give the full range on focus and in the screen reader table, including both years
 across New Year and the actual last day of a partial bucket.
+
+Point anywhere in a Runs column or focus it with the keyboard to see its dates and five figures
+in place. Left and Right move one column. Home and End go to the first and last. The other stacks
+dim. Leaving with the pointer returns to the keyboard selection if one remains, otherwise to the
+period. Escape and blur restore totals. On touch, tap a column to inspect it and tap away to leave.
+The inspected counts have no drilldown. Inspection leaves the workflow rows, export and reads alone.
+Each Assistant line shows its own date and count in its heading.
+
+Runs adds Done, Failed and Needs attention. Each share uses that sum for the displayed interval.
+A zero sum shows zero counts and dashes for shares and typical time. Typical time uses the lower
+median of measured terminal durations for the same dates and workflow scope. Measured zero counts.
+Missing measurements never count as zero. The dashboard groups the loaded population’s original
+milliseconds once per report and keeps only the resulting times for the plots.
 
 Browse uses the report snapshot. The server filters and sorts before 20-row paging. The view consumes
 its authoritative rows and counts once. Interrupted runs count toward Needs attention and appear in
@@ -1195,7 +1226,7 @@ controls and settled rows, mark stale authority, and refuse row navigation and e
 Analytics reuses a current report when you return to its date range. If runs changed in that range
 or the report expired, the previous figures stay visible while browsing and CSV export wait.
 While the dashboard is hidden, changes accumulate for one population read when it becomes visible.
-Leaving the range cancels that wait or its pending read. Clearing or changing a Runs selection
+The last section to leave a range cancels that wait or its pending read. Clearing or changing a Runs selection
 cancels its pending browse, day, run detail and Logs requests.
 Closing Analytics can leave a Runs list refresh in progress. Reopening the same list with the same
 client and population rejoins that request even while hidden. No new read starts while hidden.

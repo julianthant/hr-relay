@@ -59,7 +59,7 @@ afterEach_m0(_afterEachFixture1);
     const root = createRoot_m0(host);
     try {
       await act_m0(async () => { root.render(createElement_m0(TooltipProvider_m1, null, createElement_m0(ActivityReport_m0, { today: "2026-09-10", range: '', onRange: () => {} }))); });
-      assert_m0(host.querySelector('button[aria-label="Last 7 days Dates"]'), 'the dates menu shows Last 7 days');
+      assert_m0(host.querySelector('[aria-label="Runs history"] input[value="Last 7 days"]:checked'), 'the week is selected');
       assert_m0.equal(host.querySelector('[role="group"][aria-label="Custom dates"]') === null, true, 'no date fields');
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
@@ -70,10 +70,14 @@ afterEach_m0(_afterEachFixture1);
     const ranges: string[] = [];
     try {
       await act_m0(async () => { root.render(createElement_m0(TooltipProvider_m1, null, createElement_m0(ActivityReport_m0, { today: "2026-09-10", range: '', onRange: range => { ranges.push(range); } }))); });
-      await chooseRecordDates(host, 'Last 30 days');
-      await chooseRecordDates(host, 'Last 90 days');
+      const runs = host.querySelector<HTMLElement>('[aria-label="Runs history"]');
+      assert_m0(runs);
+      const month = runs.querySelector<HTMLInputElement>('input[value="Last 30 days"]');
+      assert_m0(month);
+      await act_m0(async () => month.click());
+      await chooseRecordDates(runs, 'Last 90 days');
       assert_m0.deepEqual(ranges, ['2026-08-12..2026-09-10', '2026-06-13..2026-09-10']);
-      await chooseRecordDates(host, 'Custom date');
+      await chooseRecordDates(runs, 'Custom date');
       assert_m0.equal(host.querySelectorAll('[role="group"][aria-label="Custom dates"] .ds-date-picker').length, 2);
       assert_m0.equal(ranges.length, 2);
     } finally {
