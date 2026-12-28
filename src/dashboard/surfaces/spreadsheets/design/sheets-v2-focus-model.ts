@@ -33,7 +33,7 @@ function visitedRow(shown: readonly HTMLElement[], visited?: VisitedRow): HTMLEl
 }
 
 function backButton(detail: HTMLElement | null) {
-  return detail?.querySelector<HTMLElement>('button') ?? undefined;
+  return detail?.querySelector<HTMLElement>('[data-slot="breadcrumb-link"]') ?? undefined;
 }
 
 function retryButton(detail: HTMLElement | null) {

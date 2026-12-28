@@ -120,6 +120,28 @@ it.each(['Discard', 'Spreadsheets'])('asks before %s drops an edited import draf
   assert.ok(host.querySelector('li[aria-label="Onboarding list.xlsx"]'));
 });
 
+it('returns focus to Back and keeps the edited import when discard is cancelled', async () => {
+  await openLibrary();
+  await pickFile();
+  await type(draftName(), 'December hires');
+  const trail = host.querySelector('nav[aria-label="Breadcrumb"]');
+  const back = trail?.querySelector<HTMLButtonElement>('button[aria-label="Back"]');
+  assert.ok(back);
+  await act(async () => back.focus());
+  const repeat = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+  await act(async () => { back.dispatchEvent(repeat); });
+  assert.equal(repeat.defaultPrevented, true);
+  assert.equal(dialog() === null, true);
+  await click(back);
+  const confirmation = dialog();
+  assert.ok(confirmation);
+  assert.match(confirmation.textContent ?? '', /Discard this import\?/u);
+  await click(button('Cancel', confirmation));
+  await vi.waitFor(() => assert.equal(document.activeElement === back, true));
+  assert.equal(draftName()?.value, 'December hires');
+  assert.equal(trail?.querySelector('[aria-current="page"]')?.textContent, 'December hires');
+});
+
 it('discards an unchanged import draft without a question', async () => {
   await openLibrary();
   await pickFile();

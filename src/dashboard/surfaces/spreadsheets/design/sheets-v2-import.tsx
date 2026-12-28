@@ -61,7 +61,7 @@ export function DraftDetail({ draft, bank, fields, locked, onChange, onDiscard, 
   const tagMenu = <TagMenu disabled={locked} name={draft.name || 'the new spreadsheet'} text="Add tag" tags={draft.tags} bank={bank} onChange={tags => onChange({ ...draft, tags })} />;
   const edit = (next: EditableWorkbook) => onChange({ ...draft, document: next });
   return <div className="min-w-0">
-    <LibraryLink disabled={adding} onClick={discard} />
+    <LibraryLink name={draft.name.trim() ? draft.name : 'New spreadsheet'} disabled={adding} onClick={discard} />
     <PageHeading className="mb-[var(--ds-space-page-heading-content)]"
       title={<input aria-label="Name" readOnly={locked} value={draft.name} placeholder="Name" onChange={event => onChange({ ...draft, name: event.target.value })}
         className="w-full min-w-0 rounded-sm border border-transparent bg-transparent font-[inherit] text-[length:inherit] leading-[inherit]

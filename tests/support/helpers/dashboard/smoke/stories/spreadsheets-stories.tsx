@@ -254,7 +254,7 @@ const interactions = {
   "back-unsaved": scene("Back with unsaved column changes", { server: { save: "refused" },
     ...OPEN(then(loaded, openRow(TAGLESS), pickColumn, async page => {
       await page.locator("[data-column-save]").waitFor();
-      await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button").press("Enter");
+      await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "Spreadsheets", exact: true }).press("Enter");
     })), story: { ready: "role=dialog" } }),
   "disabled-export": { ...RECORDS.empty, title: "Disabled Export label", ready: "role=tooltip",
     play: async (page: Page) => page.getByRole("group", { name: "No records yet" }).hover() },

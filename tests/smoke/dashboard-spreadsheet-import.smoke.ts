@@ -1,5 +1,5 @@
-import type { Locator, Page, Route } from "@playwright/test";
-import { failMappingReadback, mappingFocusCsv, selectFilteredRows } from "../support/fixtures/dashboard/spreadsheet-focus-fixtures.js";
+import type { Locator, Page } from "@playwright/test";
+import { failMappingReadback, mappingFocusCsv, saveRoster, selectFilteredRows } from "../support/fixtures/dashboard/spreadsheet-focus-fixtures.js";
 import { DESKTOP_VIEWPORTS, type DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
@@ -36,38 +36,28 @@ test("imports both CSV sizes, opens their saved rows, and picks both as run refe
   }, { timeout: 20_000 });
 });
 
-async function saveRoster(page: Page) {
-  const save = page.getByRole("button", { name: "Add to library", exact: true });
-  await expect(save).toBeEnabled();
-  const release = Promise.withResolvers<void>();
-  const importPath = (url: URL) => url.pathname === "/api/v1/workbooks/import";
-  let posts = 0;
-  const holdImport = async (route: Route) => {
-    if (route.request().method() !== "POST") {
-      await route.fallback();
-      return;
-    }
-    posts++;
-    await release.promise;
-    await route.continue();
-  };
-  await page.route(importPath, holdImport);
-  try {
-    const imported = page.locator('[data-slot="toast-title"]').filter({ hasText: /^Spreadsheet imported$/u });
-    await expect(imported).toBeHidden();
-    await save.click();
-    await expect.poll(() => posts, { message: "The local CSV reached the workbook import route" }).toBe(1);
-    await expect(save).toBeDisabled();
-    await expect(page.getByRole("button", { name: "Discard", exact: true })).toBeDisabled();
-    await expect(page.getByText("Spreadsheet imported", { exact: true })).toBeHidden();
-    release.resolve();
-    await expect(save).toBeHidden();
-    await expect(imported).toBeVisible();
-    expect(posts, "Exactly one POST added the roster to the library").toBe(1);
-  } finally {
-    release.resolve();
-    await page.unroute(importPath, holdImport);
-  }
+async function checkDraftName(page: Page, current: Locator, name: string) {
+  const viewport = page.viewportSize();
+  if (!viewport) throw new Error("Expected a desktop viewport");
+  await expect(current).toHaveText(name);
+  const longName = name.repeat(12);
+  const input = page.getByRole("textbox", { name: "Name", exact: true });
+  await input.fill(longName);
+  await expect(current).toHaveText(longName);
+  await expect(current).toHaveCSS("text-overflow", "ellipsis");
+  expect(await current.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  await page.setViewportSize(DESKTOP_VIEWPORTS[1]);
+  expect(await current.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  await expect(current).toHaveAccessibleName(longName);
+  expect(await current.evaluate(node => node.tabIndex)).toBe(-1);
+  await current.hover();
+  const tooltip = page.getByRole("tooltip");
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toHaveText(longName);
+  await input.hover();
+  await expect(tooltip).toBeHidden();
+  await input.fill(name);
+  await page.setViewportSize(viewport);
 }
 
 async function importRoster(page: Page, dashboard: DashboardPage, file: Locator, { name, rows, windowed }: { name: string; rows: number; windowed: boolean }) {
@@ -79,6 +69,8 @@ async function importRoster(page: Page, dashboard: DashboardPage, file: Locator,
   await page.keyboard.press("Escape");
   await file.setInputFiles({ name: `${name}.csv`, mimeType: "text/csv", buffer: Buffer.from(csv) });
   await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue(name);
+  const current = page.getByRole("navigation", { name: "Breadcrumb" }).locator('[aria-current="page"]');
+  await checkDraftName(page, current, name);
   await expect(page.getByRole("button", { name: "Add to library", exact: true })).toBeVisible();
   await expect(page.getByRole("listitem", { name, exact: true })).toHaveCount(0);
 
@@ -87,6 +79,11 @@ async function importRoster(page: Page, dashboard: DashboardPage, file: Locator,
   await expect(entry).toHaveCount(1);
   await entry.click();
   await expect(dashboard.pageHeading(name)).toBeVisible();
+  await expect(current).toHaveAccessibleName(name);
+  expect(await current.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await current.hover();
+  await page.waitForTimeout(600);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
   if (windowed) {
     const table = page.getByRole("region", { name: "Preview", exact: true }).getByRole("table");
     await expect(table).toHaveAttribute("aria-rowcount", String(rows + 1));
@@ -226,7 +223,7 @@ test("focuses Reload when a keyboard mapping loses its save reply and readback",
   await expect(page.getByText("Column save confirmed", { exact: true })).toBeVisible();
   await expect(reload).toHaveCount(0);
   await expect(updated).toBeEnabled();
-  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button")).toBeFocused();
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "Spreadsheets", exact: true })).toBeFocused();
 });
 
 for (const { wide, moveToSearch } of [
