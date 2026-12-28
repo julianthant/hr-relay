@@ -88,6 +88,29 @@ it('consumes workbook-row Enter while leaving a nested button Enter alone', asyn
   assert.equal(document.activeElement === button('Spreadsheets'), true);
 });
 
+it('names the current workbook and guards both keyboard returns while the sample opens', async () => {
+  const { client } = sheetsStoryServer();
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof client.workbookOpen>>>();
+  await render({ ...client, workbookOpen: () => pending.promise }, 'sample');
+  await enterRow();
+  const trail = host.querySelector('nav[aria-label="Breadcrumb"]');
+  assert.ok(trail);
+  assert.equal(trail.querySelector('[aria-current="page"]')?.textContent, 'Onboarding list.xlsx');
+  const arrow = trail.querySelector<HTMLButtonElement>('button[aria-label="Back"]');
+  const parent = button('Spreadsheets');
+  assert.ok(arrow && parent);
+  assert.equal(document.activeElement === parent, true);
+  assert.equal(trail.querySelector<HTMLButtonElement>('button[aria-label="Forward"]')?.disabled, true);
+  for (const control of [parent, arrow]) {
+    control.focus();
+    const repeat = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+    await act(async () => { control.dispatchEvent(repeat); });
+    assert.equal(repeat.defaultPrevented, true);
+  }
+  await click(arrow);
+  assert.equal(document.activeElement === storyRow(), true);
+});
+
 it('announces a safe open error, focuses Retry and returns to the row after recovery', async () => {
   const { client } = sheetsStoryServer();
   const cause = new DashboardClientError({ kind: 'http', status: 503, message: '/private/synthetic-workbook read failed' });

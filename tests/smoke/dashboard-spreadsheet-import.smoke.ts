@@ -59,6 +59,9 @@ async function saveRoster(page: Page) {
     await expect.poll(() => posts, { message: "The local CSV reached the workbook import route" }).toBe(1);
     await expect(save).toBeDisabled();
     await expect(page.getByRole("button", { name: "Discard", exact: true })).toBeDisabled();
+    const trail = page.getByRole("navigation", { name: "Breadcrumb" });
+    await expect(trail.getByRole("button", { name: "Back", exact: true })).toBeDisabled();
+    await expect(trail.getByRole("button", { name: "Spreadsheets", exact: true })).toBeDisabled();
     await expect(page.getByText("Spreadsheet imported", { exact: true })).toBeHidden();
     release.resolve();
     await expect(save).toBeHidden();
@@ -79,6 +82,15 @@ async function importRoster(page: Page, dashboard: DashboardPage, file: Locator,
   await page.keyboard.press("Escape");
   await file.setInputFiles({ name: `${name}.csv`, mimeType: "text/csv", buffer: Buffer.from(csv) });
   await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue(name);
+  const current = page.getByRole("navigation", { name: "Breadcrumb" }).locator('[aria-current="page"]');
+  await expect(current).toHaveText(name);
+  const longName = name.repeat(12);
+  const input = page.getByRole("textbox", { name: "Name", exact: true });
+  await input.fill(longName);
+  await expect(current).toHaveText(longName);
+  await expect(current).toHaveCSS("text-overflow", "ellipsis");
+  expect(await current.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  await input.fill(name);
   await expect(page.getByRole("button", { name: "Add to library", exact: true })).toBeVisible();
   await expect(page.getByRole("listitem", { name, exact: true })).toHaveCount(0);
 
@@ -226,7 +238,7 @@ test("focuses Reload when a keyboard mapping loses its save reply and readback",
   await expect(page.getByText("Column save confirmed", { exact: true })).toBeVisible();
   await expect(reload).toHaveCount(0);
   await expect(updated).toBeEnabled();
-  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button")).toBeFocused();
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "Spreadsheets", exact: true })).toBeFocused();
 });
 
 for (const { wide, moveToSearch } of [

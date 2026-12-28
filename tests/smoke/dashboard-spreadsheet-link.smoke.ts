@@ -77,7 +77,7 @@ async function serveFailedSync(page: Page, sample: boolean) {
 async function checkSyncFocus(page: Page) {
   const description = page.locator("#dashboard-settings-content .ds-body-scope .ds-page-heading-description");
   const status = description.getByRole("status", { name: "Sync failed", exact: true });
-  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button")).toBeFocused();
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "Spreadsheets", exact: true })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(status).toBeFocused();
   await expect(status).toHaveAccessibleDescription(/^Choose a supported workbook \(.+\)$/u);
