@@ -114,11 +114,8 @@ async function readBounded(context: TransportContext, path: string, init: Reques
       }, read.code, read.deadline, callerSignal);
       if (finalResponse(response, attempt === read.attempts)) return response;
     } catch (error) {
-      if (callerSignal?.aborted) {
-        if (!cancelledRead(error, attemptSignal)) throw error;
-        throw requestFailure(path, init, callerSignal.reason);
-      }
-      if (finalFailure(error, attempt === read.attempts)) throw error;
+      if (callerSignal?.aborted && cancelledRead(error, attemptSignal)) throw requestFailure(path, init, callerSignal.reason);
+      if (callerSignal?.aborted || finalFailure(error, attempt === read.attempts)) throw error;
     }
     await waitForRead(panel, true);
   }

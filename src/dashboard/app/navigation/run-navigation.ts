@@ -3,6 +3,7 @@ import type { RunDetailWire } from "../../../models/dashboard/run-detail.js";
 import type { NotificationTarget } from "../../../models/notifications/notification-target.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import type { DashboardClient } from "../../client/index.js";
+import { readWithDeadline } from "../../client/read-deadline.js";
 import { routeWithoutTakeovers, type AppRouteState } from "./url-state.js";
 
 export const notificationTargetUnavailable = () => formatErrorCatalogFailure(createErrorCatalogFailure("NOTIFICATION_TARGET_UNAVAILABLE", {})).text;
@@ -29,31 +30,23 @@ function visibilityChange(signal: AbortSignal): Promise<void> {
 
 export function notificationRunReads(client: NavigationClient, controller: AbortController, current: () => boolean): NavigationClient {
   const { signal } = controller;
-  const wait = async () => {
-    while (!signal.aborted && current() && document.visibilityState === "hidden") await visibilityChange(signal);
+  const wait = async (active = signal) => {
+    while (!active.aborted && current() && document.visibilityState === "hidden") await visibilityChange(active);
     if (!current()) controller.abort();
   };
-  async function read<T>(start: () => Promise<T>): Promise<T> {
+  async function read<T>(start: (request: AbortSignal) => Promise<T>): Promise<T> {
     if (document.visibilityState === "hidden") await wait();
     if (!current()) controller.abort();
-    signal.throwIfAborted();
-    const cancelled = Promise.withResolvers<never>();
-    const abort = () => cancelled.reject(signal.reason);
-    signal.addEventListener("abort", abort, { once: true });
-    try {
-      return await Promise.race([start(), cancelled.promise]);
-    } finally {
-      signal.removeEventListener("abort", abort);
-    }
+    return readWithDeadline(request => start(AbortSignal.any([signal, request])), "DASHBOARD_READ_FAILED", undefined, signal);
   }
   return {
     waitForReveal: async () => {
       await wait();
       signal.throwIfAborted();
     },
-    dashboardDay: day => read(() => client.dashboardDay(day, signal, wait)),
-    runDetail: id => read(() => client.runDetail(id, signal)),
-    runSection: (id, section) => read(() => client.runSection(id, section, { signal })),
+    dashboardDay: day => read(request => client.dashboardDay(day, request, () => wait(request))),
+    runDetail: id => read(request => client.runDetail(id, request)),
+    runSection: (id, section) => read(request => client.runSection(id, section, { signal: request })),
   };
 }
 

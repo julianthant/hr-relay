@@ -57,7 +57,6 @@ const PARTS: AssistantReplyPart[] = [
   link("Open person", { kind: "person", identityRef: { runId: PERSON, inputSchemaHash: HASH, inputFingerprint: HASH } }),
   link("Show in Queue", { kind: "queue", query: { q: "Ortega", scope: "all", facets: {} } }),
 ];
-
 type Navigation = z.input<typeof AssistantDataTargetSchema>;
 type NavigationReply = Navigation | ((message: string, worksheet?: AssistantWorksheetScope) => Navigation);
 type HistoryServer = ReturnType<typeof assistantHistoryServer>;
@@ -91,7 +90,10 @@ function workbookCatalogResponse(path: string, get: boolean): Response | undefin
     state: { libraryId, revision: 1, removed: false, pinned: false, tags: [], origin: { kind: "local" } } })));
   if (path === "/api/v1/workbooks/compatibility") return json(compatibility);
   if (path === "/api/v1/workbooks/types") return json([WORKBOOK_TYPE]);
-  if (path === "/api/v1/workbooks/list") return json([]);
+  if (path === "/api/v1/workbooks/list") return json(BOOKS.map(([libraryId, name]) => ({
+    libraryId, name, typeId: WORKBOOK_TYPE.id, version: 1, createdAt: WORKBOOK_DATE, savedAt: WORKBOOK_DATE, rowCount: 2,
+    sheets: [{ name: "Sheet 1", headerRow: 1, columns: ["Name", "Employee ID", "Notes"] }],
+  })));
   return undefined;
 }
 
@@ -338,7 +340,6 @@ it.each([false, true])("keeps each workbook's dirty columns until its own Back w
     await clickElement(notes());
     assert.ok(column("Notes"));
   };
-
   await mounted.send(`Open ${OTHER_BOOK_NAME}.`);
   assert.equal(heading(), OTHER_BOOK_NAME);
   await changeColumns();
@@ -360,7 +361,6 @@ it.each([false, true])("keeps each workbook's dirty columns until its own Back w
   assert.ok(sheets()?.querySelector('button[aria-label="Employee ID column, Notes"]'));
   await clickElement([...document.body.querySelectorAll<HTMLElement>("button")].find(button => button.textContent === "Discard edits"));
   assert.equal(heading(), "Spreadsheets");
-
   await mounted.send(`Open ${BOOK_NAME}.`);
   assert.equal(heading(), BOOK_NAME);
   assert.ok(sheets()?.querySelector('button[aria-label="Employee ID column, Notes"]'));
