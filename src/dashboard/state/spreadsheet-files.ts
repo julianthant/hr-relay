@@ -195,7 +195,6 @@ export function discardFiles(library: SpreadsheetLibrary): void {
   library.ordinaryOpen = undefined;
   if (library.panelOpen) releasePanel(library, library.panelOpen.owner);
   library.pendingList = undefined;
-
   for (const key of library.drafts.keys()) closeFile(library, key);
   publishLibrary(library, { loading: false, refreshing: false, opening: undefined });
 }
