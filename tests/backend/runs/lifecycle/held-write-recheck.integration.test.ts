@@ -359,6 +359,36 @@ it.each(["withdraw", "released", "raced", "overlap"] as const)("allows manual Re
   await resumeWithoutHold(source, boundary);
 });
 
+it("binds executor acknowledgment to the Pause remaining when the claim is released", async () => {
+  const { harness, intent } = await queueCheck("original");
+  const { database, world } = harness;
+  const attempts = database.authority.writeAttempts.listByIntent(intent.writeIntentId);
+  const transact = database.withAuthorityTransaction.bind(database);
+  const transaction = vi.spyOn(database, "withAuthorityTransaction");
+  let replacement: RunRecord | undefined;
+  try {
+    const report = await harness.resume(undefined, async () => {
+      const run = database.authority.runs.get(runId);
+      if (run?.lifecycle.state !== "validating" || run.pause) return;
+      operatorEdit(harness, "pause");
+      transaction.mockImplementationOnce(<Result>(work: (repositories: AuthorityRepositories) => Result) => {
+        operatorEdit(harness, "resume");
+        replacement = operatorEdit(harness, "pause");
+        return transact(work);
+      });
+    });
+    assert.deepEqual(report.outcomes[0], { state: "abandoned", runId, reason: "paused" });
+    assert.ok(replacement?.pause);
+    const released = database.authority.runs.get(runId);
+    assert.ok(released?.pause?.state === "paused");
+    assert.equal(released.pause.commandId, replacement.pause.commandId);
+    const expected = lifecycleCommandId("executor-pause", { runId, generation: released.claimGeneration, commandId: released.pause.commandId });
+    assert.equal(database.authority.lifecycleJournal.findRunRevision(runId, released.version)?.commandId, expected);
+    assert.deepEqual(database.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
+    assert.deepEqual(world.events, []);
+  } finally { transaction.mockRestore(); }
+});
+
 it("reads the Check version and applies validation and running under the same authority transaction", async () => {
   const { harness } = await queueCheck("original");
   const transition = RunRecordService.prototype.workerTransition;
