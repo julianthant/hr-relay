@@ -743,7 +743,7 @@ A lost or crashed recheck claim returns claimed, validating, or running executio
 An [interrupted Check](execution-and-sessions.md#113-capacity-for-a-submitted-start) supplies no
 evidence of presence or absence. A completed probe and preparation followed by
 a commit start before the fence cannot authorize another save. A pending Pause stays
-in effect across worker loss and a fresh answer until the operator chooses Resume.
+in effect across a worker park, worker loss and a fresh answer until the operator chooses Resume.
 Restoring the hold keeps the original attempt and requires a fresh operator answer.
 
 `requireWriteResolutionBinding` checks the consumed semantic surface. Exact contract-closure identity is sufficient. When the closure changes, the module checks workflow identity, descriptor version, transaction node, canonical-input schema, re-derived permanent key, and retained binding identity. Missing evidence, schema failure, and key drift remain distinct refusal categories. There is no force or waiver arm. Settling an intent does not re-plan its run onto a changed descriptor.

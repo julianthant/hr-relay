@@ -1010,8 +1010,10 @@ A transaction can stop in its probe or, for **Not saved**, during preparation or
 commit entry before the next write fence. Relay checks the probe ordinal and requires
 a matching completed probe immediately before preparation. Commit entry also needs
 completed preparation in the same claim. Only claim loss can leave that start open.
-A finished commit at this boundary needs cancellation under Pause or Stop, or a failed
-step and the executor’s matching notice that the save never started.
+A commit can also finish as failed or cancelled before the fence. The claim can then end
+through Pause, Stop, worker loss or the executor’s notice that the save never started.
+A cancelled finish needs a proved Pause or audited Stop from the same claim, recorded no
+later than that finish. A commit finished as done or any later step leaves the Check held.
 The interrupted step must be last, without a result, checkpoint or later write attempt.
 The original parked attempt remains unchanged. An ordinary worker park or Pause still
 requires paired steps.
@@ -1020,8 +1022,10 @@ When a read fails without a retry, Relay checks the executor’s renewed park fo
 failed prerequisite. When the operator stops a lookup, Relay matches the dashboard
 Stop command, run, version change and audit to the cancellation request and the
 worker’s subsequent park. If the claim is lost first, only claim renewals may
-intervene between Stop and the matching recovery park. Neither path completes the
-read or permits a new save.
+intervene between Stop and the matching recovery park. Stop can also arrive while the
+worker closes its browser after an inconclusive lookup. Relay then accepts only the park
+from that transaction. None of these paths completes the read or permits a new save.
+Stop can follow a pending Pause. The next answer clears the Stop and keeps the Pause.
 
 Only failed attempts can precede a retry. A failed attempt can end in backoff only
 when that exact read implementation permits another attempt. Completion needs a fresh checkpoint with the
@@ -1048,9 +1052,12 @@ A settled Resume captures the paused version, checkpoints and gates. Both forms 
 applied command audit and the exact run version change. Worker Resume releases only that
 worker’s pauses. A root Resume must match its pause, the descendant’s pause and the
 delegation path, with both version changes in the root audit.
-If a Check loses its worker before Pause acknowledgement, recovery settles the pending
-Pause when it parks the same write. A later answer keeps the original Pause command
-and origin. Queue offers manual Resume only after verifying that request and the
+When a Check parks the same write again, Relay settles a pending Pause in that
+transaction, whether the lookup was inconclusive, failed, stopped or lost its worker.
+A Pause requested during the original save stays pending over the unresolved write.
+The next answer settles any Pause still pending because no worker holds the run.
+Every answer keeps the original Pause command and origin. Relay carries that Pause
+from the claim that received it through each later park. Queue offers manual Resume only after verifying that request and the
 interrupted claim. The answer cannot release the Pause.
 The executor releases the claim against the request still pending at settlement. After
 withdrawal it can release without a Pause ID. Startup leaves a settled Pause for manual
