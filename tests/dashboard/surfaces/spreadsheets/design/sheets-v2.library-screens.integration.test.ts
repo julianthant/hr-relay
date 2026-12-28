@@ -76,6 +76,14 @@ async function checkpoint(stage: string, action: (at: Stage) => Promise<void>) {
   }
 }
 
+function checkWrites(at: Stage, phase: string, mutations: string[]) {
+  let history = 0;
+  for (const mutation of mutations) if (mutation === 'POST /api/v1/assistant/history') history++;
+  const counts = mutations.length ? ` [history POST=${history} other=${mutations.length - history}]` : '';
+  at(phase + ' writes' + counts);
+  assert.deepEqual(mutations, []);
+}
+
 function observe(origin: string, responses?: Promise<Response>[]) {
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   const requests: string[] = [];
@@ -101,8 +109,7 @@ function observe(origin: string, responses?: Promise<Response>[]) {
   function check(at: Stage, phase: string, expected: string[]) {
     at(phase + ' reads');
     assert.deepEqual(requests.toSorted(), expected.toSorted());
-    at(phase + ' writes');
-    assert.deepEqual(mutations, []);
+    checkWrites(at, phase, mutations);
     at(phase + ' debug posts');
     assert.deepEqual(diagnostics, []);
   }
@@ -117,6 +124,27 @@ it.each(['palette', 'run'])('keeps Assistant idle and waits for visibility in th
   await relay.client.readProfileSession();
   at('initial workbook');
   const before = await relay.client.workbookOpen(file.libraryId);
+  at('empty Assistant history');
+  const { client } = relay;
+  assert.ok(typeof client.assistantHistory === 'function');
+  assert.ok(typeof client.assistantHistoryWrite === 'function');
+  assert.ok(typeof client.assistantConversation === 'function');
+  const empty = await client.assistantHistory();
+  assert.deepEqual(empty.chats, []);
+  assert.equal(empty.selectedId, null);
+  at('blank Assistant chat');
+  const conversationId = randomUUID();
+  const title = 'New chat';
+  const saved = await client.assistantHistoryWrite({ operation: 'create', conversationId, title });
+  assert.deepEqual(saved, { state: 'saved', conversationId, revision: 1 });
+  const history = await client.assistantHistory();
+  assert.equal(history.selectedId, conversationId);
+  assert.deepEqual(history.chats.map(({ id, title, revision }) => [id, title, revision]), [[conversationId, title, 1]]);
+  const chat = await client.assistantConversation(conversationId);
+  assert.partialDeepStrictEqual(chat, { id: conversationId, title, revision: 1, draft: '', composer: '', importTotal: 0, importNotice: null });
+  assert.deepEqual(chat.messages, []);
+  assert.deepEqual(chat.sessions, []);
+  assert.deepEqual(chat.turnQueue, { revision: 0, activeId: null, items: [] });
   at('picker mount');
   const net = observe(relay.origin);
   await screen.mountSurface(net.client, createElement(DashboardApp));
@@ -183,6 +211,9 @@ it.each(['palette', 'run'])('keeps Assistant idle and waits for visibility in th
   assert.equal(relay.stored.writeIntents(), 0);
   at('write attempts');
   assert.deepEqual(relay.stored.writeAttempts(), []);
+  at('Assistant history readback');
+  assert.deepEqual(await client.assistantHistory(), history);
+  assert.deepEqual(await client.assistantConversation(conversationId), chat);
   at('workbook readback');
   assert.deepEqual(await relay.client.workbookOpen(file.libraryId), before);
 }), 180_000);
@@ -228,6 +259,9 @@ it('keeps journey and cleanup failures in order without exposing their output', 
     assert.equal(error.cause, undefined);
     return true;
   });
+  await assert.rejects(checkpoint('picker mount', async at => {
+    checkWrites(at, 'Assistant idle', ['POST /api/v1/assistant/history', 'DELETE /synthetic-private', 'POST /synthetic-private']);
+  }), { message: 'Assistant idle writes [history POST=1 other=2] failed (assertion)' });
   await assert.rejects(checkpoint('signed-out Assistant', fail), { message: 'signed-out Assistant failed' });
   await assert.rejects(steps([
     ['journey', () => Promise.reject(new Error('synthetic private response'))],
