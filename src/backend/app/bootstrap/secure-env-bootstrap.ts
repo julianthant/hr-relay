@@ -355,6 +355,10 @@ function installCrashReporting(dependencies: SecureEnvironmentBootstrapDependenc
   }
 }
 
+function prepareCopySignin(dependencies: SecureEnvironmentBootstrapDependencies, admission: RuntimeAdmission): void {
+  if (dependencies.copySignin !== undefined) dependencies.prepareCopySignin?.(admission);
+}
+
 async function dispatchAdmitted({ dependencies, lifetime, entrypoint, entrypointArgs, admission, bootDiagnostics }: {
   dependencies: SecureEnvironmentBootstrapDependencies; lifetime: RuntimeLifetime; entrypoint: SecureEnvironmentEntrypoint;
   entrypointArgs: string[]; admission: RuntimeAdmission; bootDiagnostics: boolean;
@@ -367,7 +371,7 @@ async function dispatchAdmitted({ dependencies, lifetime, entrypoint, entrypoint
       (dependencies.assertEnvironment ?? (() => assertNoMigratedEnvironmentKeys()))();
     }
     if (entrypoint === "cli") {
-      if (dependencies.copySignin !== undefined) dependencies.prepareCopySignin?.(admission);
+      prepareCopySignin(dependencies, admission);
       process.argv.splice(1, process.argv.length - 1, fileURLToPath(new URL("../../../cli.ts", import.meta.url)), ...entrypointArgs);
       const runCli = dependencies.runCli ?? (await import("../../../cli.js")).runCli;
       await runCli(admission, () => {

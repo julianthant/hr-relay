@@ -253,6 +253,22 @@ function isolateCopyProcesses(root: string, copy: string): void {
   for (const [key, value] of Object.entries(environment)) vi.stubEnv(key, value);
 }
 
+async function verifyStoppedCopy(copy: string, profileId: string, saved: ReturnType<typeof activeState>["saved"]): Promise<void> {
+  const lifetime = await stoppedLifetime(copy);
+  try {
+    const machine = acquireEntrypointAdmission(copy, "exclusive", lifetime);
+    try {
+      const person = machine.profiles.admitProfile(profileId);
+      try {
+        const opened = activeState(person);
+        expect(opened.paths.browserProfileRoot).toBe(join(person.stateRoot, "browsers"));
+        expect(opened.saved).toEqual(saved);
+        expect(opened.runs.map(run => [run.lifecycle.state, run.pause?.state, run.claimGeneration])).toEqual([["queued", "paused", 0], ["queued", "paused", 0]]);
+      } finally { person.release(); }
+    } finally { machine.release(); }
+  } finally { await lifetime.close(); }
+}
+
 it.skipIf(process.platform === "win32")("opens and reopens a disposable copy whose active settings name the installed browser folder", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-copy-reopen-"))), copy = join(root, "copy");
   fixture.home = join(root, "home");
@@ -281,19 +297,7 @@ it.skipIf(process.platform === "win32")("opens and reopens a disposable copy who
       expect(readFileSync(join(root, "isolated-finishers"), "utf8"), start).toBe("started\n".repeat(index + 1));
     }
 
-    const lifetime = await stoppedLifetime(copy);
-    try {
-      const machine = acquireEntrypointAdmission(copy, "exclusive", lifetime);
-      try {
-        const person = machine.profiles.admitProfile(profileId);
-        try {
-          const opened = activeState(person);
-          expect(opened.paths.browserProfileRoot).toBe(join(person.stateRoot, "browsers"));
-          expect(opened.saved).toEqual(before.saved);
-          expect(opened.runs.map(run => [run.lifecycle.state, run.pause?.state, run.claimGeneration])).toEqual([["queued", "paused", 0], ["queued", "paused", 0]]);
-        } finally { person.release(); }
-      } finally { machine.release(); }
-    } finally { await lifetime.close(); }
+    await verifyStoppedCopy(copy, profileId, before.saved);
     expect(before.paths.browserProfileRoot).toBe(join(source.stateRoot, "browsers"));
     expect(readFileSync(source.path).equals(bytes)).toBe(true);
   } finally {
