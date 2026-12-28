@@ -493,7 +493,7 @@ function changedStop(command: string): Damage[] {
   ];
 }
 
-const histories = ["lost read", "lost prepare", "failed read", "stopped lookup"] as const;
+const histories = ["lost read", "lost prepare", "failed read", "stopped lookup", "lost stopped lookup"] as const;
 
 function damagedRenewal(h: World["h"], { run, intent }: ReturnType<World["parked"]>, history: typeof histories[number], stop: string) {
   const runId = WRITE_FIXTURE_RUN_ID;
@@ -536,7 +536,7 @@ function damagedRenewal(h: World["h"], { run, intent }: ReturnType<World["parked
     assert.ok(row.fact.kind === "step-finished");
     return [...rows, { ...row, fact: { ...row.fact, outcome: "cancelled" } }];
   }));
-  if (history === "stopped lookup") damage.push(...changedStop(stop));
+  if (history.endsWith("stopped lookup")) damage.push(...changedStop(stop));
   return damage;
 }
 
@@ -557,13 +557,14 @@ it.each(histories.flatMap(history => (["cold", "held"] as const).map(recovery =>
     if (history === "lost read") world.onRead = hook(history, starts.crash, "worker exited");
     if (history === "lost prepare") world.onPrepare = hook(history, starts.crash, "worker exited");
     if (history === "failed read") failSourceBoundReadCalls(world, [2]);
-    if (history === "stopped lookup") world.onProbe = hook(history, () => {
+    if (history.endsWith("stopped lookup")) world.onProbe = hook(history, () => {
       const current = database.authority.runs.get(runId);
       assert.ok(current?.lifecycle.state === "running");
       const result = h.kernel.execute({ commandId: stop, family: "run", type: "cancel", source: "dashboard", requestedBy: "local-operator",
         requestedAt: clock.now().toISOString(), target: { runId, expectedVersion: current.version } });
       assert.equal(result.state, "applied");
       assert.equal(database.authority.runs.get(runId)?.version, current.version + 1);
+      if (history === "lost stopped lookup") starts.crash();
     });
     await h.resume();
     assert.deepEqual(starts.refusals, []);
