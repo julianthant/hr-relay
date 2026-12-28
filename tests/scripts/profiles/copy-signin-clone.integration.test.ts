@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, it, vi } from "vitest";
@@ -16,6 +16,7 @@ import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/life
 import { createCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
 import { startupStandingForProfile } from "../../../src/backend/storage/maintenance/startup-person-stores.js";
 import type { ProfileRegistryDocument } from "../../../src/models/profiles/profile.js";
+import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
 import { activeState, holdAdmission, queueCopiedRuns, saveSettings } from "../../support/helpers/backend/copied-profile-settings.js";
@@ -216,4 +217,31 @@ it("refuses to prepare an installation that is not the selected disposable copy"
       assert.deepEqual(readActive(machine, profileId), copied);
     });
   });
+});
+
+it.each([false, true])("stops before CLI with an empty registry and pending workspace setup %s", async pending => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "relay-empty-copy-")));
+  copy.workspace = workspace;
+  try {
+    captureBuildId();
+    let reached = false;
+    await assert.rejects(start(machine => {
+      const registry = machine.readProfileRegistry(), profiles = join(machine.stateRoot, "profiles");
+      assert.deepEqual(registry.profiles, []);
+      if (pending) machine.machine.beginProfileSignUp({
+        workspace: true, createdAt: IsoInstantSchema.parse(systemClock.now().toISOString()), commandFingerprint: "a".repeat(64),
+      });
+      const operations = machine.machine.readProfileOperations();
+      assert.equal(operations.length, pending ? 1 : 0);
+      const roots = () => existsSync(profiles) ? readdirSync(profiles) : undefined;
+      const before = roots();
+      try { adoptDisposableCopy(machine); }
+      finally {
+        assert.deepEqual(machine.readProfileRegistry(), registry);
+        assert.deepEqual(machine.machine.readProfileOperations(), operations);
+        assert.deepEqual(roots(), before);
+      }
+    }, () => { reached = true; }), { name: "CopySigninError", message: "copy-signin-owner-unselected" });
+    assert.equal(reached, false);
+  } finally { rmSync(workspace, { recursive: true, force: true }); }
 });
