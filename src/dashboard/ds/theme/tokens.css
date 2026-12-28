@@ -1160,7 +1160,7 @@ body { cursor: default; }
   --field: var(--ds-picker-bg);
   --field-foreground: var(--ds-control-fg);
   --field-placeholder: var(--ds-fg-muted);
-  --field-hover: var(--ds-picker-bg-hover);
+  --field-hover: var(--ds-picker-bg);
   --field-focus: var(--ds-control-bg);
   --field-shadow: none;
   --field-border-width: 1px;
