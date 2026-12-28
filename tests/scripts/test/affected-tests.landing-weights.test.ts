@@ -111,3 +111,27 @@ it.each(["json", "negative", "blob", "source", "duplicate", "extra", "path", "bo
     expect(planner(base, head, 2).shards).toEqual([[file]]);
   },
 );
+
+it("keeps admission and pastCap fixed when hints would change the packing budget", () => {
+  const { root, write, commit, git } = fixture({ "tests/seed.integration.test.ts": 900 });
+  const files = Array.from({ length: 13 }, (_, i) => `tests/file-${String(i).padStart(2, "0")}.integration.test.ts`);
+  write("src/source.ts", "export const value = 1;");
+  for (const file of files) write(file, 'import "../src/source.js";');
+  const base = commit();
+  write("src/source.ts", "export const value = 2;");
+  const head = commit();
+  const planner = createAffectedTestsPlanner(root);
+  const ordinary = planner(base, head, 6);
+  write("scripts/test/landing-weights.json", JSON.stringify([files[0], files[12]].map(file => ({
+    file, blob: git("rev-parse", `${head}:${file}`), weight: 0,
+    source: "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459515",
+    commit: "877dbc1831330914e538239fa904c9c6e34817e3",
+  }))));
+  const result = planner(base, head, 6);
+  expect(result.shards).not.toEqual(ordinary.shards);
+  expect(result.shards.flat().sort()).toEqual(files.slice(0, 12));
+  expect(result.pastCap).toEqual([files[12]]);
+  expect(result.shardCount).toBe(6);
+  expect(result.core).toBe(ordinary.core);
+  expect(result.shards.map(shard => shard.length)).toEqual([2, 2, 2, 2, 2, 2]);
+});
