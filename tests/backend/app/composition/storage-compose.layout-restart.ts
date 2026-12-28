@@ -6,6 +6,7 @@ import { vi } from "vitest";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { z } from "zod";
 import { advanceProfileRegistryDocument, LogoutOperationSchema, ProfileRegistryDocumentSchema } from "../../../../src/models/profiles/profile.js";
+import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { fixedLayoutBindingEntries, fixedLayoutEntries, fixedLayoutSourceFence, readFixedLayoutIntent } from "../../../../src/backend/storage/maintenance/fixed-layout.js";
@@ -47,7 +48,7 @@ function publishUntilContinuity(point: string, target: string, machine: ReturnTy
 }
 
 export async function checkPublication(point: string, target: string, run: Restart) {
-  if (logoutCases.includes(point)) return checkLogout(target, run);
+  if (logoutCases.includes(point)) return checkLogout(target, run, point);
   if (deletionCases.includes(point)) return checkDeletion(point, target, run);
   const { intent, operation, mutatingOperation, before, next } = interruptPublication(point, target, run);
   assert.ok(existsSync(intent));
@@ -86,51 +87,55 @@ export async function refuseUnsyncedJournal(target: string, run: Restart) {
   await run.renew();
 }
 
-export const logoutCases = ["done", "prepared", "commit before", "commit after", "stale done", "stale prepared", "stale commit"];
+const invalidSessions = ["wrong epoch", "wrong selection", "selected done", "selected cancelling", "ready prepared", "ready commit", "wrong epoch with lock"];
+export const logoutCases = ["selected", "revoked", "cancelling", "ready done", "done", "prepared", "commit before", "commit after",
+  "stale done", "stale prepared", "stale commit", ...invalidSessions];
 
-export function seedLayoutLogout(target: string, point: string) {
-  if (![...logoutCases, "configuring logout", "complete logout"].includes(point)) return false;
-  const journal = readFixedLayoutIntent(target);
-  assert.ok(journal);
-  const changed = structuredClone(journal), last = changed.profiles[1];
-  assert.ok(last);
-  const root = join(journal.sourceWorkspace, ".tracker"), data = join(root, "data"), control = join(root, "control");
-  const path = join(control, "profile-registry.json"), operations = join(data, "machine", "operations");
-  const witness = z.looseObject({ generation: z.number(), operations: z.array(z.strictObject({ operationId: z.uuid(), digest: z.string() })) })
-    .parse(JSON.parse(readFileSync(path, "utf8")));
-  const database = journal.data.find(row => row.path === "profiles/" + last.profileId + "/state.db");
-  assert.ok(database);
-  const registry = join(data, "machine", "profiles.json");
-  const original = ProfileRegistryDocumentSchema.parse(JSON.parse(readFileSync(registry, "utf8")));
-  assert.equal(original.activeProfileId, last.profileId);
-  const revoked = advanceProfileRegistryDocument(original, { activeProfileId: null, sessionGeneration: original.sessionGeneration + 1 });
-  const document = advanceProfileRegistryDocument(revoked, { profiles: revoked.profiles.map(row =>
-    row.profileId === last.profileId ? { ...row, lifecycle: "cancelling" } : row) });
-  writeFileSync(registry, JSON.stringify(document) + "\n");
-  const at = last.snapshot.capturedAt, operationId = randomUUID();
-  const baseline = last.preAuthorityContentFingerprint, stale = journal.profiles[0]?.preAuthorityContentFingerprint;
-  assert.ok(stale && stale !== baseline);
+const unsettled = ["selected", "revoked", "cancelling", "selected cancelling"];
+function settlementFor(point: string, baseline: string, stale: string, stoppedAt: string) {
+  if (unsettled.includes(point)) return {};
   const phase = point.includes("commit") ? "commit-intent" : point.endsWith("prepared") ? "prepared" : "done";
   const before = point === "commit after" || point === "stale prepared" || point === "stale commit" ? stale : baseline;
   const after = point === "commit before" || point.startsWith("stale") ? stale : baseline;
-  const logout = LogoutOperationSchema.parse({ schemaVersion: 3, kind: "logout", operationId, profileId: last.profileId,
-    sessionGeneration: original.sessionGeneration, source: { database: { device: database.device, inode: database.inode } }, at, phase: "admitted",
-    settlement: { phase, before, ...(phase === "prepared" ? {} : { after }), stoppedAt: at, processId: process.pid, requests: [] } });
-  mkdirSync(operations, { recursive: true, mode: 0o700 });
-  writeFileSync(join(operations, operationId + ".json"), JSON.stringify(logout) + "\n", { mode: 0o600 });
-  witness.operations.push({ operationId, digest: createHash("sha256").update(canonicalJsonStringify(logout)).digest("hex") });
-  witness.operations.sort((a, b) => a.operationId.localeCompare(b.operationId));
-  writeFileSync(path, JSON.stringify({ ...witness, revision: document.revision, generation: document.sessionGeneration,
-    digest: createHash("sha256").update(canonicalJsonStringify(document)).digest("hex") }) + "\n");
-  last.logout = logout;
-  writeFileSync(join(target, ".tracker", "fixed-layout.json"), JSON.stringify({ ...changed,
-    data: fixedLayoutEntries(data), control: fixedLayoutEntries(control) }) + "\n");
-  return point.startsWith("stale ");
+  return { settlement: { phase, before, ...(phase === "prepared" ? {} : { after }), stoppedAt, processId: process.pid, requests: [] } };
 }
 
-async function checkLogout(target: string, run: Restart) {
+export function seedLayoutLogout(target: string, point: string, lifetime: ReturnType<Restart["lifetime"]>) {
+  if (![...logoutCases, "configuring logout", "complete logout"].includes(point)) return;
+  const journal = readFixedLayoutIntent(target);
+  assert.ok(journal);
+  const changed = structuredClone(journal), last = changed.profiles[1], first = changed.profiles[0];
+  assert.ok(last && first);
+  const root = join(journal.sourceWorkspace, ".tracker"), data = join(root, "data"), control = join(root, "control");
+  const database = journal.data.find(row => row.path === "profiles/" + last.profileId + "/state.db");
+  assert.ok(database);
+  const at = last.snapshot.capturedAt, operationId = randomUUID(), baseline = last.preAuthorityContentFingerprint, stale = first.preAuthorityContentFingerprint;
+  assert.notEqual(stale, baseline);
+  const machine = acquireEntrypointAdmission(journal.sourceWorkspace, "exclusive", lifetime);
+  try {
+    const registry = createProfileRegistry(machine), original = registry.read();
+    assert.equal(original.activeProfileId, last.profileId);
+    last.logout = LogoutOperationSchema.parse({ schemaVersion: 3, kind: "logout", operationId, profileId: last.profileId,
+      sessionGeneration: original.sessionGeneration, source: { database: { device: database.device, inode: database.inode } }, at, phase: "admitted",
+      ...settlementFor(point, baseline, stale, at) });
+    machine.machine.publishProfileOperation(last.logout);
+    if (!point.startsWith("selected")) registry.advanceSession(point === "wrong selection" ? first.profileId : null);
+    if (!["selected", "selected done", "revoked"].includes(point)) registry.update(last.profileId, { lifecycle: "cancelling" });
+    if (point.startsWith("ready ")) registry.update(last.profileId, { lifecycle: "ready" });
+    if (point.startsWith("wrong epoch")) registry.advanceSession(null);
+    assert.deepEqual(machine.machine.readProfileOperations(), [last.logout]);
+  } finally { machine.release(); }
+  if (point.endsWith("with lock")) writeFileSync(join(control, "stopped-store-" + first.profileId + ".lock"), "peer", { mode: 0o600 });
+  writeFileSync(join(target, ".tracker", "fixed-layout.json"), JSON.stringify({ ...changed,
+    data: fixedLayoutEntries(data), control: fixedLayoutEntries(control) }) + "\n");
+  if (invalidSessions.includes(point)) return /fixed-layout-logout-session-changed/u;
+  if (point.startsWith("stale ")) return /profile-logout-settlement-source-changed/u;
+}
+
+async function checkLogout(target: string, run: Restart, point: string) {
   const logout = readFixedLayoutIntent(target)?.profiles[1]?.logout;
-  assert.ok(logout?.settlement);
+  assert.ok(logout);
+  assert.equal(logout.settlement === undefined, unsettled.includes(point));
   await run.renew();
   const before = run.evidence();
   await run.start();
@@ -143,17 +148,17 @@ async function checkLogout(target: string, run: Restart) {
     assert.equal(registry.sessionGeneration, logout.sessionGeneration + 1);
     assert.equal(registry.profiles.find(row => row.profileId === logout.profileId)?.lifecycle, "ready");
     assert.deepEqual(machine.machine.readProfileOperations(), []);
+    assert.equal(createProfileRegistry(machine).advanceSession(logout.profileId), logout.sessionGeneration + 2);
   } finally { machine.release(); }
   await run.renew();
+  const later = run.evidence();
   await run.start();
+  assert.deepEqual(run.evidence(), later);
 }
 
 export function changeLayoutLogout(target: string) {
-  const journal = readFixedLayoutIntent(target);
-  assert.ok(journal);
-  const changed = structuredClone(journal), last = changed.profiles[1];
-  assert.ok(last);
-  assert.ok(last.logout?.settlement);
+  const changed = structuredClone(readFixedLayoutIntent(target)), last = changed?.profiles[1];
+  assert.ok(last?.logout?.settlement);
   delete last.logout;
   writeFileSync(join(target, ".tracker", "fixed-layout.json"), JSON.stringify(changed) + "\n");
 }
