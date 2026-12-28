@@ -154,7 +154,8 @@ status `cancelled`. A cancelled filing with an unresolved save is served as `ver
 A failed run carries its failure's short title.
 A waiting run carries what the operator must do, such as "Approve or reject the match", "Pick the roster row" or "Review the hire".
 A failure without a short title reads "Open Logs for the cause", and a question without its own line reads "Answer in Logs".
-It is absent for Duo and for a paused run, because the card shows Needs Duo or Paused itself.
+The [Queue card](dashboard-surfaces.md#queue) supplies its own text for Duo and paused runs, so
+`cardLine` is absent. For a running workflow with a Duo `operatorWait`, Queue projects `awaiting-approval`.
 `liveMessage` keeps the full sentence.
 
 `QueueSurfaceWire.outcome` is an optional `{ label, tone }` value with tone `success`, `warning`, or `neutral`. The backend projects it only for a `done` run with a verified `completion.terminal-result` receipt. The receipt must match the Queue row's run, trace, attempt, workflow, descriptor, and config identities. A declared workflow outcome must match a satisfied, unredacted fact at the declared field path. A missing receipt, unverified result, or absent or unvalidated fact leaves the outcome unset. A mismatched identity or undeclared raw value throws a projection error. Served Queue wiring maps canonical outcomes by run ID to UI2's existing badge. Rows without an outcome keep the lifecycle badge.

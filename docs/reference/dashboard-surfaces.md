@@ -172,9 +172,12 @@ Logs marks later categories and later members of the failed category with no rec
 as Not reached. A parked write carries its separate confirmation state.
 
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
-identity disclosure, and available actions. The row and its open button announce Needs Duo or
-Starting when the badge shows that state. The focus toolbar sorts and filters the same row
-population. In Options, the Status menu lists Interrupted under Failed with its own count.
+identity disclosure, and available actions. During a Duo wait, the card reads “Waiting for your Duo
+approval”. The status icon’s tooltip and screen-reader text say “Needs Duo”. The accessible names
+of the row and its open button include “Needs Duo” during that wait or “Starting” during startup.
+A batch has a group label and an expand control instead of a row open button.
+
+The focus toolbar sorts and filters the same row population. In Options, the Status menu lists Interrupted under Failed with its own count.
 Focus mode and expanded wells are view coordinates; the queue has no bulk selection.
 A Queue row can carry up to three [workflow facts](workflow-model.md):
 
@@ -384,7 +387,7 @@ append a result note and may continue a preview timeline; those transitions are 
 
 `LogTimelineStage` has stable ID, label, state, optional time/duration/step target, and substeps.
 States are `completed`, `active`, `waiting`, `failed`, `pending`, `skipped`, and `cancelled`.
-The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A claimed run shows it with the first step's heading before any step logs. During a Duo wait, the step name stays above the hatched bar. One amber line below it shows “Duo · 11m 39s” with the live elapsed time. Keep the Needs Duo badge and the phone approval instruction visible. The log time column shows only the timestamp. A paused run marks the step it stopped in, or the last finished step, "Paused".
+The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A claimed run shows it with the first step's heading before any step logs. During a Duo wait, the step name stays above the hatched bar. One amber line below it shows “Duo · 11m 39s” with the live elapsed time. The Run Detail header omits the Needs Duo badge and its dot beside the name, leaving no gap. The DRY RUN badge stays visible for a dry run. The log entry under the step title reads “Approve the Duo push on your phone to sign in to &lt;system&gt;.” The log time column shows only the timestamp. A paused run marks the step it stopped in, or the last finished step, "Paused".
 
 The screenshot workspace follows the selected source when captures move. If that source disappears,
 the viewer shows the first remaining capture. Comparison needs two captures. Closing the viewer

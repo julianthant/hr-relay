@@ -505,7 +505,7 @@ The ContextMenu primitive remains available, but Queue rows do not mount row con
 
 Built in `surfaces/queue/queue.tsx` and `surfaces/queue/queue-model.ts`.
 
-The Logs header uses a plain DRY RUN badge before the status label, without an icon. A Queue row has at most one tag, DRY RUN or Test, beside the name.
+The Logs header uses a plain DRY RUN badge before the status label, without an icon. Single and grouped Queue cards show at most one tag beside the name. The tag displays “Dry run” as DRY RUN through CSS and leaves “Test” unchanged.
 
 A run in the Queue is a card with a thin outline and no fill (`surfaces/queue/queue-row.tsx` sets both). Its first line is the state mark, the name, one tag and the start time at the right. A long name is cut at its end. Under the name stand up to three facts the workflow serves (such as the employee ID and the HR status); a fact that does not fit whole is left out and takes no space, so the next one moves up, no fact ends in an ellipsis and there is never an empty line. The label on hover and on keyboard focus has them all. Below the facts stands one line that says what happened, with the step count at its right. Progress is a thin bar on the lower edge. A card has no status label.
 That line has at most 42 characters, no full stop and no advice. When the server sends a short line for the run, such as for a failed or waiting one, it is that line. The full sentence shows on hover and on keyboard focus, and a screen reader hears it with the facts (`surfaces/queue/queue-row-text.ts`, `queue-focus.tsx`). A running card always has this line: the active step, or "Running" between two steps. A queued or finished card with nothing to say stays one line high. A running card grows once, when its first fact arrives. A group's line carries its progress ("7 of 12 ended · 1 failed"). When the server sends a short line for the group itself, that line comes first ("Approve the records · 0 of 5 done"), and the number of people to check shows on hover and on keyboard focus. A batch with a
@@ -667,11 +667,11 @@ Review records opens in a dialog over the dashboard. The queue card, notificatio
 
 #### Status signals
 
-Each state has a queue badge and a timeline bar. The run header repeats the badge except while waiting for Duo. Waiting uses the warning colour of the queue's Needs you band for the hatched bar and wait label. Waiting and parked runs sit under Needs you, failed runs under Failed.
+Each state has a Queue status icon and a timeline bar. The run header shows a status badge except while waiting for Duo. Waiting uses the warning colour of the queue's Needs you band for the hatched bar and wait label. Waiting and parked runs sit under Needs you, failed runs under Failed.
 
 | State | Header and queue | Step details |
 | --- | --- | --- |
-| Waiting on Duo | Needs Duo in the queue only (`awaiting-approval`, warning colour). Leave no dot or gap beside the name in the run header. Keep Dry run when applicable. Use a hatched warning timeline bar. | Keep the step name above the bar and one amber line below it showing Duo and the live wait, such as “Duo · 11m 39s”. Keep only the timestamp in the time column. Under the step title show "Approve the Duo push on your phone to sign in to <system>." |
+| Waiting on Duo | See the [Queue status icon and labels](docs/reference/dashboard-surfaces.md#queue). | Follow the [Run Detail header, timer and phone instruction](docs/reference/dashboard-surfaces.md#logs-and-timeline). |
 | Waiting for you | Review (`waiting`), hatched warning timeline bar | "Waiting" and the wait time, warning colour |
 | Write parked or uncertain submit | Write parked (`parked`), dashed warning outline timeline bar | "Parked" and the wait time, warning colour |
 | Failed | Failed (`failed`) | "Failed", danger colour |
