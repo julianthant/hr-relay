@@ -9,6 +9,7 @@ import { launchRefusal } from "../../../../src/backend/runs/start/launch-modes.j
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { requireStoppedPool } from "../../../../src/backend/runtime/workers/worker-pool.js";
+import { IsoInstantSchema, WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { PreflightAdmissionRefusal, PreflightAdmissionScopeSchema } from "../../../../src/rules/preflight/preflight-admission.js";
 import { afterEach, it, vi } from "vitest";
@@ -144,16 +145,22 @@ async function reopenPausedCheck(origin: typeof origins[number], twice: boolean,
   return { reopened, operator, clock, world, check, prior, latest, intent, claim, cold, sibling, workers, lostClaimId, proof };
 }
 
-type Event = ReturnType<AuthorityRepositories["timelineEvents"]["page"]>[number];
+type Fact = ReturnType<AuthorityRepositories["runStateFacts"]["list"]>[number];
 
-function corruptClaim(event: Event, eventId: string, fault: string): Event[] {
-  if (event.eventId !== eventId || event.payload.kind !== "span" || event.payload.event.t !== "run.claimed") return [event];
-  if (fault === "missing event") return [];
-  if (fault === "duplicate event") return [event, event];
-  const span = event.payload.event;
-  if (fault === "wrong worker") return [{ ...event, payload: { ...event.payload, event: { ...span, workerId: "different-worker" } } }];
-  if (fault === "stale claim") return [{ ...event, payload: { ...event.payload, event: { ...span, claimGeneration: 1 } } }];
-  return [event];
+function corruptClaim(facts: Fact[], fault: string): Fact[] {
+  const latest = facts.findLast(row => row.fact.kind === "claimed");
+  assert.ok(latest?.fact.kind === "claimed");
+  if (fault === "missing fact") return facts.filter(row => row !== latest);
+  if (fault === "duplicate fact") return [...facts, latest];
+  if (fault === "wrong worker") {
+    const workerId = WorkerIdSchema.parse("different-worker");
+    return facts.map(row => row === latest ? { ...row, fact: { ...latest.fact, workerId } } : row);
+  }
+  if (fault === "stale claim") {
+    const at = IsoInstantSchema.parse("2000-01-01T00:00:00.000Z");
+    return facts.map(row => row === latest ? { ...row, fact: { ...latest.fact, at } } : row);
+  }
+  return facts;
 }
 
 function assertPauseProof(reopened: AuthorityDatabase, lifecycle: ReturnType<typeof testRunService>,
@@ -171,15 +178,13 @@ function assertPauseProof(reopened: AuthorityDatabase, lifecycle: ReturnType<typ
     assert.equal(journal.findRunRevision(runId, queued.version + 2)?.operation, "worker-transition");
     assert.equal(journal.findRunRevision(runId, pause.version - 1)?.commandId, pause.pause.commandId);
     assert.equal(journal.findRunRevision(runId, pause.version)?.operation, "acknowledge-pause");
-    const claim = journal.findRunRevision(runId, queued.version + 1);
-    assert.ok(claim);
-    const eventId = lifecycleCommandId("timeline-lifecycle", claim.commandId);
-    for (const hidden of [...proof.values(), "missing event", "wrong worker", "stale claim", "duplicate event"]) {
+    assert.equal(reopened.authority.runStateFacts.list(runId).filter(row => row.fact.kind === "claimed").length, pause.claimGeneration);
+    for (const hidden of [...proof.values(), "missing fact", "wrong worker", "stale claim", "duplicate fact"]) {
       const transaction = reopened.withAuthorityTransaction.bind(reopened);
       const intercept = vi.spyOn(reopened, "withAuthorityTransaction").mockImplementation(
         <Result>(work: (repositories: AuthorityRepositories) => Result) => transaction(repositories => work({
-          ...repositories, timelineEvents: { ...repositories.timelineEvents,
-            page: input => repositories.timelineEvents.page(input).flatMap(event => corruptClaim(event, eventId, hidden)) },
+          ...repositories, runStateFacts: { ...repositories.runStateFacts,
+            list: id => corruptClaim(repositories.runStateFacts.list(id), hidden) },
           lifecycleJournal: { ...repositories.lifecycleJournal,
             findAuditByCommand: id => id === hidden ? undefined : repositories.lifecycleJournal.findAuditByCommand(id) },
         })));

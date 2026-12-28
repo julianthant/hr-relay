@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { afterEach, it, vi } from "vitest";
+import { createDebugEventWriter } from "../../../../../src/backend/logs/debug-events.js";
 import { supervisorReporter } from "../../../../../src/backend/app/composition/dashboard/supervisor-fault.js";
 import { selectRunRuntime } from "../../../../../src/backend/runs/settings/run-settings.js";
 import { composeWorkerPool } from "../../../../../src/backend/app/composition/dashboard/worker-process.js";
@@ -62,7 +63,11 @@ async function checkStartup(mode: "throw" | "exits" | "ready" | "setup" | typeof
   });
   const requested = writes.parkedIntent(database);
   const lines: string[] = [], debug: unknown[] = [];
-  const report = supervisorReporter({ emit: event => debug.push(event) }, line => lines.push(line));
+  const writer = createDebugEventWriter({ clock, build: "fixture", enqueue: async record => {
+    debug.push(record.payload.event);
+    return "inserted";
+  } });
+  const report = supervisorReporter(writer, line => lines.push(line));
   const lateExit = late.some(value => value === mode);
   const restoredLate = mode === "unclaimed";
   let expected = queued;
@@ -203,11 +208,12 @@ async function checkStartup(mode: "throw" | "exits" | "ready" | "setup" | typeof
   assert.deepEqual(reopened.authority.lifecycleJournal.findAuditByCommand(checkId), continuation);
   assert.deepEqual(reopened.authority.lifecycleJournal.findAuditByCommand(restoreId), journal);
   assert.deepEqual(reopened.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
-  const history = reopened.authority.timelineEvents.page({ runId });
-  if (mode === "claimed") {
-    assert.deepEqual(history.slice(0, -1), timeline);
-    const payload = history.at(-1)?.payload;
-    assert.ok(payload?.kind === "span" && payload.event.t === "run.claimed");
-  } else assert.deepEqual(history, timeline);
+  assert.deepEqual(reopened.authority.timelineEvents.page({ runId }), timeline);
+  const claims = reopened.authority.runStateFacts.list(runId).filter(row => row.fact.kind === "claimed");
+  assert.equal(claims.length, expected.claimGeneration);
+  if (expected.lifecycle.state === "claimed") {
+    const owner = claims.at(-1)?.fact;
+    assert.ok(owner?.kind === "claimed" && owner.workerId === expected.lifecycle.workerId);
+  }
   assert.deepEqual(world.events, events);
 }
