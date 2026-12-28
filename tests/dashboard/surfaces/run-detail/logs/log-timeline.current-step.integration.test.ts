@@ -63,13 +63,30 @@ describe("the current step on the timeline and in Logs", () => {
     assert.deepEqual(stage("pending-termination"), ["pending", "Not recorded", "Not recorded", "Not recorded"]);
     assert.equal(currentBars().length, 1);
     const bar = document.querySelectorAll<HTMLElement>('nav button[aria-label*="Not recorded"]');
-    assert.equal(bar.length, 1);
-    await act(async () => bar[0]?.focus());
+    assert.equal(bar.length, 5);
+    await act(async () => bar[4]?.focus());
     assert.equal(document.querySelector(".log-step-card")?.textContent?.match(/Not recorded/gu)?.length, 3);
     const lines = document.querySelector('[aria-label="Run logs"]')?.textContent ?? "";
     assert.equal(lines.match(/· Not recorded/gu)?.length, 1);
     assert.equal(lines.match(/· Running/gu)?.length, 1);
     assert.equal(spinning().length, 1);
+  });
+
+  it("says Not recorded for earlier steps without a record and Upcoming only for later ones", async () => {
+    const stage = await open(FILING);
+    for (const id of ["kuali-extraction", "identity-check", "kronos-timecard", "pending-termination"]) {
+      assert.deepEqual(stage(id).slice(0, 2), ["pending", "Not recorded"], id);
+    }
+    assert.deepEqual(stage("kuali-finalization").slice(0, 2), ["pending", undefined]);
+  });
+
+  it("closes every open Logs line once the run has ended", async () => {
+    await open({ visits: [["approval"], ["file-termination"]], currentNodeId: "file-termination", cancelled: true });
+    const lines = document.querySelector('[aria-label="Run logs"]')?.textContent ?? "";
+    assert.equal(lines.match(/· Not recorded/gu)?.length, 2);
+    assert.doesNotMatch(lines, /· Running/u);
+    assert.equal(spinning().length, 0);
+    assert.equal(currentBars().filter(label => /In progress/u.test(label)).length, 0);
   });
 
   it("leaves a step Upcoming when a repeat moved the run back before reaching it", async () => {

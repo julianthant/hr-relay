@@ -30,7 +30,13 @@ const CASES: readonly Case[] = [
   { name: "finished stages before the current one", run: { visits: [["pending-set", "done"], ["clear-pending", "done"], ["file-termination"]], currentNodeId: "file-termination" },
     stages: { "pending-termination": "done", "ucpath-transaction": "active" }, active: ["file-termination"] },
   { name: "a run without a recorded position", run: { visits: FILING.visits },
-    stages: { "identity-review": "active", "ucpath-transaction": "active" }, active: ["file-termination"] },
+    stages: { "ucpath-transaction": "active" }, active: ["file-termination"] },
+  { name: "a lost end in a run without a recorded position", run: { visits: [["approval"], ["file-termination"]] },
+    stages: { "ucpath-transaction": "active" }, active: ["file-termination"] },
+  { name: "an answered review whose answer event was lost", run: { visits: [["approval", "review-answer-event-lost"], ["file-termination"]], currentNodeId: "file-termination" },
+    stages: { "ucpath-transaction": "active" }, active: ["file-termination"] },
+  { name: "a review left open by the first attempt", run: { firstAttempt: [["approval", "review-open"], ["pending-set", "failed"]], visits: [["file-termination"]], currentNodeId: "file-termination" },
+    stages: { "ucpath-transaction": "active" }, active: ["file-termination"] },
 ];
 
 describe("the current step in Queue and Run Detail", () => {
@@ -41,6 +47,17 @@ describe("the current step in Queue and Run Detail", () => {
     assert.deepEqual(started(steps.map(step => [String(step.key), step.state])), stages);
     assert.deepEqual(started((row?.pipeline ?? []).map(step => [step.id, step.state])), stages);
     assert.deepEqual(steps.flatMap(step => step.members.filter(member => member.state === "active").map(member => member.nodeId)), active);
+  });
+
+  it("keeps the stored answer of a review whose answer event was lost", async () => {
+    const { detail } = await serve({ visits: [["approval", "review-answer-event-lost"], ["file-termination"]], currentNodeId: "file-termination" });
+    const review = detail.timeline.steps?.find(step => step.key === "identity-review");
+    assert.equal(review?.members.find(member => member.nodeId === "approval")?.state, "done");
+  });
+
+  it("marks the last recorded step of a cancelled run, not an earlier lost end", async () => {
+    const { detail } = await serve({ visits: [["approval"], ["file-termination"]], currentNodeId: "file-termination", cancelled: true });
+    assert.deepEqual(detail.timeline.steps?.filter(step => step.state === "cancelled").map(step => step.key), ["ucpath-transaction"]);
   });
 
   it("keeps the finished part of a stage the run has left", async () => {

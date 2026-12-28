@@ -1,23 +1,49 @@
 import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
 import type { DelegationWaitState } from "../../../../src/models/run/summary.js";
 import type { SpanOutcomeWire } from "../../../../src/models/events/span-wire.js";
+import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
+import { IdentityApprovalResultSchema } from "../../../../src/rules/separations/index.js";
+import { HASH_A } from "../../fixtures/phase1c-contract-fixtures.js";
 import { separationsDescriptor } from "../registered-workflows.js";
-import { claimEventOf, taskEventsOf, uuidOf, type DashboardWorld } from "./dashboard-harness.js";
+import { claimEventOf, taskEventsOf, traceOf, uuidOf, type DashboardWorld } from "./dashboard-harness.js";
 import { createLogFoldedProjectionWorld } from "./log-folded-world.js";
 
-type Visit = readonly [node: string, outcome?: SpanOutcomeWire];
+type ReviewRecord = "review-open" | "review-answered" | "review-answer-event-lost";
+type Visit = readonly [node: string, outcome?: SpanOutcomeWire | ReviewRecord];
 
 export type CurrentStepRun = Readonly<{
   visits: readonly Visit[];
+  firstAttempt?: readonly Visit[];
   currentNodeId?: string;
   wait?: DelegationWaitState;
   cancelRequested?: true;
+  cancelled?: true;
 }>;
 
 type ProjectionWorld = ReturnType<typeof createLogFoldedProjectionWorld>;
 
+function recordReview(world: DashboardWorld, gate: string, attempt: number, record: ReviewRecord): void {
+  const at = () => world.clock.now().toISOString();
+  const span = { workflow: separationsDescriptor.id, runId: uuidOf(1), attempt, traceId: traceOf(1), spanPath: traceOf(1), gate };
+  world.writer.emit({ ...span, t: "gate.opened", ts: at() });
+  if (record === "review-open") return;
+  world.clock.advanceWall(1_000);
+  world.authority.putGateResult({ runId: uuidOf(1), gateId: gate, nodeId: gate, commandId: uuidOf(77), expectedVersion: 2,
+    resolvedBy: "local-operator", resolvedAt: at(), checkpointFingerprint: HASH_A,
+    result: { schemaHash: deriveSchemaHash(IdentityApprovalResultSchema, "output"), value: { decision: "approved", evidenceDigest: HASH_A } } });
+  if (record === "review-answered") world.writer.emit({ ...span, t: "gate.resolved", ts: at(), resolutionKey: "resolved", resultHash: HASH_A });
+}
+
+function recordVisits(world: DashboardWorld, visits: readonly Visit[], attempt: number): void {
+  for (const [node, outcome] of visits) {
+    world.clock.advanceWall(1_000);
+    if (outcome === "review-open" || outcome === "review-answered" || outcome === "review-answer-event-lost") recordReview(world, node, attempt, outcome);
+    else taskEventsOf(world, 1, node, outcome);
+  }
+}
+
 async function seedRun({ world, queuedEventOf, runRecordOf, CLAIM }: ProjectionWorld, run: CurrentStepRun) {
-  const { visits, currentNodeId, wait, cancelRequested } = run;
+  const { visits, firstAttempt, currentNodeId, wait, cancelRequested, cancelled } = run;
   const descriptors = { resolve: () => separationsDescriptor };
   const seeded: DashboardWorld = await world({ descriptors });
   const { id: workflow } = separationsDescriptor, runId = uuidOf(1);
@@ -26,9 +52,19 @@ async function seedRun({ world, queuedEventOf, runRecordOf, CLAIM }: ProjectionW
   if (wait !== undefined) Object.assign(seeded.authority, { delegationWait: () => wait });
   const lifecycle = wait !== undefined ? { state: "queued" }
     : { state: "running", ...CLAIM, ...(currentNodeId === undefined ? {} : { currentNodeId }) };
-  const record = runRecordOf({ seed: 1, workflow, descriptor: separationsDescriptor, lifecycle, claimGeneration: 1, version: 2 });
+  const recordOf = (attempt: number) => runRecordOf({ seed: 1, workflow, descriptor: separationsDescriptor, lifecycle, attempt, claimGeneration: 1, version: 2 });
+  if (firstAttempt !== undefined) {
+    seeded.authority.put(recordOf(1));
+    recordVisits(seeded, firstAttempt, 1);
+  }
+  const attempt = firstAttempt === undefined ? 1 : 2;
+  const record = recordOf(attempt);
   seeded.authority.put(cancelRequested === undefined ? record : { ...record, cancelRequested });
-  for (const [node, outcome] of visits) taskEventsOf(seeded, 1, node, outcome);
+  recordVisits(seeded, visits, attempt);
+  if (cancelled) {
+    seeded.authority.put(runRecordOf({ seed: 1, workflow, descriptor: separationsDescriptor, attempt, version: 3,
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: seeded.clock.now().toISOString() } }));
+  }
   const detail = buildRunDetail({ runReader: seeded.runReader, stateRoot: seeded.stateRoot, timeline: seeded.timeline,
     projection: seeded.projection, authority: seeded.authority, descriptors }, runId);
   return { detail, row: seeded.projection.queueSurface(runId) };
