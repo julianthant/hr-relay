@@ -113,7 +113,7 @@ it.each(['palette', 'run'])('keeps Assistant idle and waits for visibility in th
   assert.deepEqual(await relay.client.workbookOpen(file.libraryId), before);
 }, 180_000);
 
-it('reports every seeded store difference by change and category without revealing entry names or bytes', () => {
+it('reports every seeded store difference by change and category without revealing entry names or bytes', async () => {
   const directory = mkdtempSync(join(realpathSync(tmpdir()), 'relay-seeded-diff-'));
   try {
     const database = join(directory, 'synthetic.db');
@@ -124,13 +124,47 @@ it('reports every seeded store difference by change and category without reveali
     writeFileSync(database, 'other');
     rmSync(sidecar);
     writeFileSync(database + '-shm', 'added');
-    assert.throws(() => assertUnchanged(before, fingerprint(directory)), {
-      message: 'Seeded store changed (added SQLite shared memory, bytes changed SQLite database, removed SQLite WAL) ' +
-        '[before WAL=1 SHM=0 journal=0, after WAL=0 SHM=1 journal=0]',
-    });
+    const compare = () => assertUnchanged(before, fingerprint(directory));
+    const detail = 'Seeded store changed (added SQLite shared memory, bytes changed SQLite database, removed SQLite WAL) ' +
+      '[before WAL=1 SHM=0 journal=0, after WAL=0 SHM=1 journal=0]';
+    assert.throws(compare, { message: detail });
+    const fail = () => { throw new Error('synthetic private output'); };
+    await assert.rejects(steps([
+      ['journey', fail],
+      ['stop', () => steps([['release', fail], ['compare', compare], ['remove', fail]])],
+    ]), { message: `journey failed, stop failed (release failed, compare failed (${detail}), remove failed)` });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+it('keeps journey and cleanup failures in order without exposing their output', async () => {
+  const fail = () => { throw new Error('synthetic private output'); };
+  await assert.rejects(steps([
+    ['journey', () => Promise.reject(new Error('synthetic private response'))],
+    ['dispose', fail],
+    ['stop', () => steps([['release', fail], ['compare', fail], ['remove', fail]])],
+    ['world cleanup', fail],
+    ['restore mocks', fail],
+  ]), {
+    message: 'journey failed, dispose failed, stop failed (release failed, compare failed, remove failed), world cleanup failed, restore mocks failed',
+  });
+});
+
+it('reports readiness and confirmed release failures together without child output', async () => {
+  const failure = new Error('synthetic private output');
+  const fail = () => { throw failure; };
+  await assert.rejects(steps([['readiness', () => startOwnedChild({
+    command: process.execPath, args: ['-e', 'process.once("message", () => process.disconnect()); process.send("ready")'], stdio: 'ipc',
+    env: workerBootstrapEnvironment(), readyMs: 30_000, stopMs: 5_000,
+    async ready(child, signal) {
+      await once(child, 'message', { signal });
+      throw failure;
+    },
+    release: () => steps([['release', fail], ['compare', fail], ['remove', fail]]),
+  })]]), {
+    message: 'readiness failed, readiness failed (release failed, compare failed, remove failed)',
+  });
 });
 
 function fileCategory(entry: string) {
