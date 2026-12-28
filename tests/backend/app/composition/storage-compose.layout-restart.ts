@@ -89,6 +89,7 @@ export async function refuseUnsyncedJournal(target: string, run: Restart) {
 export const logoutCases = ["done", "prepared", "commit before", "commit after", "stale done", "stale prepared", "stale commit"];
 
 export function seedLayoutLogout(target: string, point: string) {
+  if (![...logoutCases, "configuring logout", "complete logout"].includes(point)) return false;
   const journal = readFixedLayoutIntent(target);
   assert.ok(journal);
   const changed = structuredClone(journal), last = changed.profiles[1];
@@ -124,6 +125,7 @@ export function seedLayoutLogout(target: string, point: string) {
   last.logout = logout;
   writeFileSync(join(target, ".tracker", "fixed-layout.json"), JSON.stringify({ ...changed,
     data: fixedLayoutEntries(data), control: fixedLayoutEntries(control) }) + "\n");
+  return point.startsWith("stale ");
 }
 
 async function checkLogout(target: string, run: Restart) {
@@ -262,8 +264,14 @@ async function checkDeletion(point: string, target: string, run: Restart) {
   const conflict = point.endsWith(" conflict");
   if (conflict) {
     const file = document ? join(control, "profile-registry.json") : publication;
-    const record = z.looseObject({ installationId: z.uuid() }).parse(JSON.parse(readFileSync(file, "utf8")));
-    writeFileSync(file, JSON.stringify({ ...record, installationId: randomUUID() }) + "\n");
+    const record: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (document) {
+      const witness = z.looseObject({ digest: z.string() }).parse(record);
+      writeFileSync(file, JSON.stringify({ ...witness, digest: createHash("sha256").update(canonicalJsonStringify(before)).digest("hex") }) + "\n");
+    } else {
+      const intent = z.looseObject({ prior: z.looseObject({ revision: z.number() }) }).parse(record);
+      writeFileSync(file, JSON.stringify({ ...intent, prior: { ...intent.prior, revision: intent.prior.revision + 1 } }) + "\n");
+    }
   }
   await run.renew();
   const evidence = run.evidence();

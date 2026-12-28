@@ -462,15 +462,16 @@ it.each([...logoutCases, ...movePrefixes, ...later, ...refusedComplete, "resync 
       seedLayoutPredecessor(target, first.profileId, DatabaseSync);
       if (point === "two legacy" || point === "wrong snapshot") seedLayoutPredecessor(target, last.profileId, DatabaseSync);
       const path = join(target, ".tracker", "fixed-layout.json");
-      if (logoutCases.includes(point) || point === "configuring logout" || point === "complete logout") seedLayoutLogout(target, point);
+      const staleLogout = seedLayoutLogout(target, point);
       const moving = readFixedLayoutIntent(target);
       assert.ok(moving);
       const invalidMove = damageMovingPlan(point, target, f.before);
       await lifetime.close();
       lifetime = await RuntimeLifetimeLock.acquire(0);
-      if (invalidMove || logoutCases.includes(point) && point.startsWith("stale ")) {
+      if (invalidMove || staleLogout) {
         const before = layoutEvidence(workspace, target);
-        await assert.rejects(start());
+        if (staleLogout) await assert.rejects(start(), /profile-logout-settlement-source-changed/u);
+        else await assert.rejects(start());
         assert.deepEqual(layoutEvidence(workspace, target), before);
         assert.equal(publish.mock.calls.length, 0);
         await assertRuntimeLifetimeHeld(lifetime);
