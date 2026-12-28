@@ -24,7 +24,9 @@ vi.mock("node:fs", async importOriginal => {
     realpathSync: new Proxy(actual.realpathSync, {
       apply(target, receiver, args) {
         if (overrides.inodeAlias && args[0] === overrides.inodeAlias) return overrides.alternatePath || overrides.inodeAlias;
-        return Reflect.apply(target, receiver, args);
+        const resolved: unknown = Reflect.apply(target, receiver, args);
+        assert.ok(typeof resolved === "string" || Buffer.isBuffer(resolved));
+        return resolved;
       },
     }),
   };
