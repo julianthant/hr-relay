@@ -95,20 +95,30 @@ function unreachedStage(stage: LogTimelineStage): LogTimelineStage {
   return { ...stage, statusLabel: "Not reached", substeps: stage.substeps.map(step => ({ ...step, statusLabel: "Not reached" })) };
 }
 
-type Visit = Readonly<{ stepId: string | undefined; order: number; ran: boolean }>;
+type Visit = Readonly<{ stepId: string | undefined; order: number; ran: boolean; open: boolean }>;
+type Steps = readonly LogTimelineSubstep[];
 
 function visitsOf({ timeline }: EndedRun["detail"]): readonly Visit[] {
   const members = timeline.steps?.flatMap(step => step.members) ?? [];
   return timeline.events.map(event => {
     const { nodeId, order } = requireNative(event.native);
     const owner = nodeId === undefined ? undefined : members.find(member => member.nodeId === nodeId || member.additionalNodeIds?.includes(nodeId));
-    return { stepId: owner?.nodeId, order, ran: event.state !== "skipped" };
+    return { stepId: owner?.nodeId, order, ran: event.state !== "skipped", open: event.state === "active" || event.state === "blocked" };
   });
 }
 
-function wentPast(visits: readonly Visit[], steps: readonly LogTimelineSubstep[], later: readonly LogTimelineSubstep[]): boolean {
-  const last = visits.findLast(visit => steps.some(step => step.id === visit.stepId));
-  return last !== undefined && visits.some(visit => visit.ran && visit.order > last.order && later.some(step => step.id === visit.stepId));
+function visitedAfter(visits: readonly Visit[], steps: Steps): Readonly<{ later: (others: Steps) => boolean; repeated: (others: Steps) => boolean }> {
+  const last = visits.findLast(visit => steps.some(step => step.id === visit.stepId))?.order ?? Infinity;
+  const ranAfter = (step: LogTimelineSubstep) => visits.some(visit => visit.ran && visit.order > last && visit.stepId === step.id);
+  const seenBefore = (step: LogTimelineSubstep) => visits.some(visit => visit.order < last && visit.stepId === step.id);
+  return { later: others => others.some(ranAfter), repeated: others => others.some(step => seenBefore(step) && ranAfter(step)) };
+}
+
+function stageIsOver(visits: readonly Visit[], { substeps }: LogTimelineStage, before: Steps, later: Steps): boolean {
+  const after = visitedAfter(visits, substeps);
+  if (after.later(later)) return true;
+  const mayStillWait = substeps.some(step => step.state === "pending") && visits.at(-1)?.open !== true;
+  return !mayStillWait && after.repeated(before);
 }
 
 function waitsOnChildRuns(stage: LogTimelineStage): boolean {
@@ -119,12 +129,16 @@ function waitsOnChildRuns(stage: LogTimelineStage): boolean {
 function passedTimeline(stages: readonly LogTimelineStage[], detail: EndedRun["detail"]): readonly LogTimelineStage[] {
   const visits = visitsOf(detail).toSorted((a, b) => a.order - b.order);
   return stages.map((stage, index) => {
+    const before = stages.slice(0, index).flatMap(({ substeps }) => substeps);
     const later = stages.slice(index + 1).flatMap(({ substeps }) => substeps);
     const waiting = stages.slice(index).some(waitsOnChildRuns);
-    const substeps = stage.substeps.flatMap((step, position) =>
-      waiting || wentPast(visits, [step], [...stage.substeps.slice(position + 1), ...later]) ? closeOpen([step], recordLabel) : [step]);
+    const substeps = stage.substeps.flatMap((step, position) => {
+      const after = visitedAfter(visits, [step]);
+      const over = waiting || after.later([...stage.substeps.slice(position + 1), ...later]) || after.repeated([...before, ...stage.substeps.slice(0, position)]);
+      return over ? closeOpen([step], recordLabel) : [step];
+    });
     if (substeps.every((step, position) => step === stage.substeps[position])) return stage;
-    if (stage.state !== "active" || !(waiting || wentPast(visits, stage.substeps, later))) return { ...stage, substeps };
+    if (stage.state !== "active" || !(waiting || stageIsOver(visits, stage, before, later))) return { ...stage, substeps };
     return { ...stage, state: "pending", substeps, statusLabel: stageLabel(substeps) };
   });
 }
