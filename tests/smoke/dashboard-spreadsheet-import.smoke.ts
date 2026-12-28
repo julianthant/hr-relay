@@ -36,6 +36,30 @@ test("imports both CSV sizes, opens their saved rows, and picks both as run refe
   }, { timeout: 20_000 });
 });
 
+async function checkDraftName(page: Page, current: Locator, name: string) {
+  const viewport = page.viewportSize();
+  if (!viewport) throw new Error("Expected a desktop viewport");
+  await expect(current).toHaveText(name);
+  const longName = name.repeat(12);
+  const input = page.getByRole("textbox", { name: "Name", exact: true });
+  await input.fill(longName);
+  await expect(current).toHaveText(longName);
+  await expect(current).toHaveCSS("text-overflow", "ellipsis");
+  expect(await current.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  await page.setViewportSize(DESKTOP_VIEWPORTS[1]);
+  expect(await current.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  await expect(current).toHaveAccessibleName(longName);
+  expect(await current.evaluate(node => node.tabIndex)).toBe(-1);
+  await current.hover();
+  const tooltip = page.getByRole("tooltip");
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toHaveText(longName);
+  await input.hover();
+  await expect(tooltip).toBeHidden();
+  await input.fill(name);
+  await page.setViewportSize(viewport);
+}
+
 async function importRoster(page: Page, dashboard: DashboardPage, file: Locator, { name, rows, windowed }: { name: string; rows: number; windowed: boolean }) {
   const firstEid = 10_000_001;
   const lastEid = String(firstEid + rows - 1);
@@ -46,14 +70,7 @@ async function importRoster(page: Page, dashboard: DashboardPage, file: Locator,
   await file.setInputFiles({ name: `${name}.csv`, mimeType: "text/csv", buffer: Buffer.from(csv) });
   await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue(name);
   const current = page.getByRole("navigation", { name: "Breadcrumb" }).locator('[aria-current="page"]');
-  await expect(current).toHaveText(name);
-  const longName = name.repeat(12);
-  const input = page.getByRole("textbox", { name: "Name", exact: true });
-  await input.fill(longName);
-  await expect(current).toHaveText(longName);
-  await expect(current).toHaveCSS("text-overflow", "ellipsis");
-  expect(await current.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
-  await input.fill(name);
+  await checkDraftName(page, current, name);
   await expect(page.getByRole("button", { name: "Add to library", exact: true })).toBeVisible();
   await expect(page.getByRole("listitem", { name, exact: true })).toHaveCount(0);
 
@@ -62,6 +79,11 @@ async function importRoster(page: Page, dashboard: DashboardPage, file: Locator,
   await expect(entry).toHaveCount(1);
   await entry.click();
   await expect(dashboard.pageHeading(name)).toBeVisible();
+  await expect(current).toHaveAccessibleName(name);
+  expect(await current.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await current.hover();
+  await page.waitForTimeout(600);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
   if (windowed) {
     const table = page.getByRole("region", { name: "Preview", exact: true }).getByRole("table");
     await expect(table).toHaveAttribute("aria-rowcount", String(rows + 1));
