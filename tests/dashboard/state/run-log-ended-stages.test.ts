@@ -151,6 +151,33 @@ it.each(["failed", "cancelled"] as const)("marks what a %s run never reached", s
   ]);
 });
 
+describe("a cancelled run whose stopping step was not recorded", () => {
+  const cancelled: Ending = { status: "cancelled", outcome: ended("cancelled") };
+  const later: Stage = ["later", "pending", [["later-it", "pending"]]];
+
+  const unproven: readonly Readonly<{ name: string; stages: readonly Stage[]; expected: ReturnType<typeof labels> }>[] = [
+    { name: "a parent waiting on its child runs", stages: [["read", "done", [["read-it", "done", 2]]], ["children", "cancelled", [["children-run", "pending"], ["collect", "pending"]]], later],
+      expected: [[undefined, [undefined]], [undefined, ["Not recorded", "Not recorded"]], ["Not recorded", ["Not recorded"]]] },
+    { name: "a parent that prepared its child runs in the same step", stages: [["children", "cancelled", [["approve", "done", 1], ["skip-it", "skipped", 0], ["children-run", "pending"]]], later],
+      expected: [[undefined, [undefined, undefined, "Not recorded"]], ["Not recorded", ["Not recorded"]]] },
+    { name: "a dry run past a previewed child run", stages: [["documents", "cancelled", [["documents-run", "pending"]]], ["people", "pending", [["read", "done", 1], ["people-run", "pending"]]], later],
+      expected: [[undefined, ["Not recorded"]], ["Partly recorded", [undefined, "Not recorded"]], ["Not recorded", ["Not recorded"]]] },
+  ];
+  it.each(unproven)("does not say Not reached for $name", ({ stages, expected }) => {
+    const timeline = project(cancelled, stages);
+    assert.deepEqual(labels(timeline), expected);
+    assert.deepEqual(timeline.map(stage => stage.state === "cancelled"), stages.map(([, state]) => state === "cancelled"));
+  });
+
+  it("still says Not reached after a step that was recorded as cancelled or left open", () => {
+    for (const state of ["cancelled", "active"] as const) {
+      const timeline = project(cancelled, [["stop", "cancelled", [["stopped", state, 1], ["children-run", "pending"]]], later]);
+      assert.deepEqual(labels(timeline), [[undefined, [undefined, "Not reached"]], ["Not reached", ["Not reached"]]], state);
+      assert.equal(timeline[0].durationLabel, "1s");
+    }
+  });
+});
+
 it.each(["queued", "running", "cancelling", "awaiting-approval", "blocked", "interrupted"])("labels unfinished steps after a run ends and leaves them upcoming in a %s run", status => {
   const stages: readonly Stage[] = [["read", "done", [["read-it", "done", 2]]], ["save", "pending", [["save-it", "pending"]]]];
   assert.deepEqual(labels(project(open(status), stages)), [[undefined, [undefined]], [undefined, [undefined]]]);

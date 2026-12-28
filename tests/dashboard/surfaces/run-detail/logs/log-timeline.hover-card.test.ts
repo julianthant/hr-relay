@@ -118,4 +118,15 @@ describe("Logs timeline hover card", () => {
     await focus(/Save contacts/u);
     assert.deepEqual(cardText(), [`${bar} · 3s`, "Plan the save3s", `Save${label}`]);
   });
+
+  it("does not say a cancelled parent never reached the child runs it may have started", async () => {
+    await mount(endedTimeline([
+      { id: "people", stepId: "people", label: "Save each person", state: "cancelled", time: "09:10:00", durationLabel: "2s", substeps: [
+        { id: "plan", label: "Plan the runs", state: "completed", durationLabel: "2s" }, { id: "people-run", label: "Start each person's run", state: "pending" }] },
+      { id: "file", stepId: "file", label: "File the request", state: "pending", substeps: [{ id: "file-it", label: "File it", state: "pending" }] },
+    ], endedRun("cancelled")));
+    assert.deepEqual(strip(), [["Save each person · Cancelled · 09:10:00 · 2s", "Cancelled"], ["File the request · Not recorded", "Not recorded"]]);
+    await focus(/Save each person/u);
+    assert.deepEqual(cardText(), ["Cancelled · 2s", "Plan the runs2s", "Start each person's runNot recorded"]);
+  });
 });
