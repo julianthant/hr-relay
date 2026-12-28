@@ -82,13 +82,16 @@ it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through 
     expect(workbooks).toHaveLength(7);
     expect(referenceGate).toMatchObject({ state: "open", decision: {
       title: "Legal name differs from the spreadsheet",
-      spreadsheetDifferences: [{ source: "Sample reference roster › Spring 2026, row 14", rows: [{ label: "Legal name", run: "Synthetic Casey", spreadsheet: "Synthetic Case" }] }],
+      spreadsheetDifferences: [{ source: "Sample reference roster › Spring 2026, row 14", rows: [{ label: "Legal name", run: "Synthetic Casey", spreadsheet: "Synthetic Taylor" }] }],
       options: [expect.objectContaining({ label: "Continue anyway" }), expect.objectContaining({ label: "Cancel run" })],
     } });
     expect(messageKinds).toEqual(["turn", "answer", "turn", "proposal"]);
     expect(search.length).toBeGreaterThan(0);
     expect(search.every(row => row.workflowId === "person-lookup" && row.dryRun === false && row.subject.includes("Morgan"))).toBe(true);
     expect(JSON.stringify(notices)).not.toContain("Synthetic example");
+    const runNotices = NotificationWireSchema.array().parse(notices).filter(notice => notice.link?.kind === "run");
+    expect(runNotices).toHaveLength(3);
+    expect(runNotices.every(notice => Date.parse(notice.occurredAt) < Date.parse("2026-11-24T20:00:00.000Z"))).toBe(true);
     expect(needsYouSentences(notices)).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: "run", tone: "warning", detail: "A write is parked." }),
     ]));

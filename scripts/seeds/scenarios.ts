@@ -58,21 +58,28 @@ function seedLiveNotifications(database: Parameters<Populate>[0], { now, profile
     const found = runs.find(row => row.run.envelope.runId === id);
     return found === undefined ? { state: "absent", runId: id } : { state: "present", disposition: "live", run: found.run };
   } };
-  const inbox = createNotificationInbox({ authority: database, actorId: LOCAL_OPERATOR_ACTOR_ID, runReader,
-    ids: systemIdFactory, clock: capturedInstantClock(now.toISOString()) });
-  const events: NotificationTriggerEvent[] = [];
+  const events: { at: string; event: NotificationTriggerEvent }[] = [];
   const today = runs.filter(row => "live" in row);
   const ref = (row: (typeof runs)[number]) => ({ runId: row.run.envelope.runId, workflowId: row.run.envelope.workflow });
   const waiting = today.find(row => row.run.lifecycle.state === "parked-gate");
-  if (waiting?.run.lifecycle.state === "parked-gate") events.push({ kind: "gate-opened", ...ref(waiting), gateId: waiting.run.lifecycle.gateId });
+  if (waiting?.run.lifecycle.state === "parked-gate") {
+    events.push({ at: waiting.run.lifecycle.parkedAt, event: { kind: "gate-opened", ...ref(waiting), gateId: waiting.run.lifecycle.gateId } });
+  }
   const failed = today.find(row => row.failure !== undefined);
-  if (failed?.failure !== undefined) events.push({ kind: "run-failed", ...ref(failed), failureId: failed.failure.failureId,
-    failureFingerprint: failed.failure.fingerprint, code: failed.failure.code });
+  if (failed?.failure !== undefined) {
+    const { failureId, fingerprint, code, occurredAt } = failed.failure;
+    events.push({ at: occurredAt, event: { kind: "run-failed", ...ref(failed), failureId, failureFingerprint: fingerprint, code } });
+  }
   const parked = runs.find(row => row.write !== undefined);
-  if (parked?.write !== undefined) events.push({ kind: "write-parked", ...ref(parked), writeIntentId: parked.write.intent.writeIntentId });
+  if (parked?.write !== undefined) {
+    const { writeIntentId, createdAt } = parked.write.intent;
+    events.push({ at: createdAt, event: { kind: "write-parked", ...ref(parked), writeIntentId } });
+  }
   database.withAuthorityTransaction(() => {
-    for (const event of events) {
-      if (kinds.includes(event.kind)) inbox.record(event);
+    for (const { at, event } of events.sort((left, right) => left.at.localeCompare(right.at))) {
+      if (!kinds.includes(event.kind)) continue;
+      createNotificationInbox({ authority: database, actorId: LOCAL_OPERATOR_ACTOR_ID, runReader,
+        ids: systemIdFactory, clock: capturedInstantClock(at) }).record(event);
     }
   });
 }

@@ -61,6 +61,46 @@ it("records write-free preview runs as real headless runs and leaves notificatio
   expect(preview.runs.every(row => row.run.envelope.browserMode === "headless" && row.run.displayName?.startsWith("Synthetic ") === true)).toBe(true);
 });
 
+const sheet = "Spring 2026", source = "Sample reference roster";
+const readRow = (field: string, value: string) => ({ matches: [{ sheet, row: 14, field }],
+  captured: [{ source, sheet, rows: [{ row: 14, values: [{ field, value }, { field: "fullName", value: "Synthetic Taylor" }] }] }] });
+const noRow = { captured: null, matches: [] };
+const agrees = { mismatches: [], review: null };
+const nameDiffers = (actual: string) => ({
+  mismatches: [{ source, sheet, row: 14, field: "fullName", expected: "Synthetic Taylor", actual }], review: true });
+const differs = nameDiffers("Synthetic Casey");
+
+it.each([
+  ["person-lookup", [
+    ["reference-fields-start", { ...noRow, ...agrees }],
+    ["reference-fields-matching", { ...noRow, ...agrees }],
+    ["reference-fields-search-identity", { ...readRow("eid", "10000001"), ...differs }],
+  ]],
+  ["separations", [
+    ["reference-fields-start", { ...noRow, ...agrees }],
+    ["reference-fields-document", { ...readRow("eid", "10000001"), ...differs }],
+  ]],
+  ["onboarding", [
+    ["reference-fields-start", { ...readRow("email", "casey.synthetic@example.test"), ...agrees }],
+    ["reference-fields-crm-source", { ...noRow, ...nameDiffers("Casey Synthetic") }],
+  ]],
+  ["work-study", [
+    ["reference-fields-start", { ...readRow("eid", "10000001"), ...agrees }],
+    ["reference-fields-paypath-position", { ...noRow, ...differs }],
+  ]],
+  ["oath-signature", [
+    ["reference-fields-start", { ...readRow("eid", "10000001"), ...agrees }],
+    ["reference-fields-signature-profile", { ...noRow, ...differs }],
+  ]],
+])("keeps the spreadsheet row where a waiting %s sample first knew whose row to read", (workflow, comparisons) => {
+  const preview = previewSeedPlan(demoPlan(planCopySeed({ ...seed, inputFor: demoRunInput })));
+  const waiting = preview.runs.filter(row => row.workflow.id === workflow && row.state === "waiting");
+  expect(waiting.length).toBeGreaterThan(0);
+  for (const { checkpoints } of waiting) {
+    expect(checkpoints.map(({ nodeId, output }) => [nodeId, output.value])).toEqual(comparisons);
+  }
+});
+
 it("plans an Oath Upload PDF preview without a ticket write or an approved signer", () => {
   const modules = WORKFLOW_MODULES.filter(({ descriptor }) => descriptor.id === "oath-upload");
   expect(modules).toHaveLength(1);
