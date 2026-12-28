@@ -119,16 +119,19 @@ function AssistantLoading() {
 function GeneralRegion({ focus }: { focus: RefObject<"content" | "preserve" | undefined> }) {
   const content = useCallback((node: HTMLDivElement | null) => {
     if (!node) return;
-    const initial = node.ownerDocument.activeElement;
+    const document = node.ownerDocument;
+    const shell = node.closest<HTMLElement>(".dashboard-shell");
+    const entering = (active: Element | null) => active === document.body || active?.id === SETTINGS_GEAR_ID;
     focus.current = undefined;
+    if (entering(document.activeElement)) shell?.focus({ preventScroll: true });
     return () => {
-      const active = node.ownerDocument.activeElement;
+      const active = document.activeElement;
       if (active === node) focus.current = "content";
-      else if (active !== initial) focus.current = "preserve";
+      else if (active !== shell && !entering(active)) focus.current = "preserve";
     };
   }, [focus]);
   return <div className="settings-takeover ml-[var(--ds-sidebar-width)] flex min-h-0 flex-1">
-    <div id="dashboard-settings-content" ref={content} tabIndex={-1} onFocus={() => { focus.current = "preserve"; }}
+    <div id="dashboard-settings-content" ref={content} tabIndex={-1}
       className="settings-content min-w-0 flex-1 overflow-y-auto">
       <DsBodyScope className="settings-tab-body">
         <GeneralLayout assistant={<AssistantLoading />}><GeneralSkeleton /></GeneralLayout>

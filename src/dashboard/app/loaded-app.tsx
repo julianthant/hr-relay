@@ -27,8 +27,9 @@ function WorkspaceFrame({ workspace, input }: { workspace: Workspace; input: Wor
   return (
     <div
       data-mock-ready={workspace.ready ? "true" : "loading"}
-      className="dashboard-shell relative flex min-h-0 min-w-0 flex-1 flex-col"
+      className="dashboard-shell relative flex min-h-0 min-w-0 flex-1 flex-col outline-none"
       data-settings-takeover={workspace.pageCovered}
+      tabIndex={workspace.pageCovered ? -1 : undefined}
     >
       {duoSetup ?? <AssistantAttentionContext.Provider value={attention}>
         <WorkspaceSkipLinks workspace={workspace} />

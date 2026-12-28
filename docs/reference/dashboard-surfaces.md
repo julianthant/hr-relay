@@ -867,6 +867,10 @@ in `surfaces/shared/loading/loading.tsx`. The 300 ms wait starts once when Gener
 through the editable read. Settings pages and editors load on demand. Startup includes only the storage
 notice and theme switch from the Settings pages.
 
+While General code is pending, the workspace shell takes focus from the hidden gear so Tab reaches
+Skip to content first. The shell is outside the tab order. When Settings arrives it focuses the frame
+unless the operator has moved focus. A focused loading region hands focus to the new content region.
+
 ### General and ChatGPT account
 
 General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a row that stays in view at the top of the page if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.
