@@ -1,3 +1,5 @@
+import { onbaseWorkflow } from "../../../../src/workflows/onbase/workflow.js";
+import { WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { PUBLIC_WORKFLOW_DESCRIPTORS, publicWorkflowDescriptor, readableWorkflowDescriptor } from "../../../../src/backend/app/registries/workflow-descriptors.js";
 import { EmergencyContactInputSchema } from "../../../../src/models/workflows/emergency-contact/input.js";
 import { OCR_INPUT_EXAMPLE } from "../../../../src/models/workflows/ocr/input.js";
@@ -193,6 +195,15 @@ it.each(["skip", "file"])("preserves Emergency Contact %s without offering stand
 it("limits OnBase launch to delegated filing in both modes", () => {
   const filing = readableWorkflowDescriptor("onbase");
   assert.ok(filing);
+  for (const dryRun of [true, false]) {
+    assert.equal(launchRefusal(filing, dryRun), "OnBase filing requires an Emergency Contact run");
+    assert.equal(launchRefusal(filing, dryRun, { edgeId: "other" }), "OnBase filing requires an Emergency Contact run");
+    assert.equal(launchRefusal(filing, dryRun, { edgeId: "onbase-filing" }), undefined);
+  }
+});
+
+it("retains the filing delegation restriction from the workflow definition when its ID changes", () => {
+  const filing = compileWorkflow({ ...onbaseWorkflow, id: WorkflowIdSchema.parse("filing-fixture") }).descriptor;
   for (const dryRun of [true, false]) {
     assert.equal(launchRefusal(filing, dryRun), "OnBase filing requires an Emergency Contact run");
     assert.equal(launchRefusal(filing, dryRun, { edgeId: "other" }), "OnBase filing requires an Emergency Contact run");
