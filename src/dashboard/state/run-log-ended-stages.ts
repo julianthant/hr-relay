@@ -54,13 +54,13 @@ function endedStage(stage: LogTimelineStage, labelOf: MemberLabel): LogTimelineS
 }
 
 function saveRole(event: TimelineEvent): number {
-  const role = /\/(?:reuse-)?(probe|prepare|commit|verify)#\d+$/u.exec(requireNative(event.native).spanPath)?.[1];
+  const role = /\/(?:reuse-)?(probe|prepare|commit|verify)#\d+$/u.exec(event.native?.spanPath ?? "")?.[1];
   return role === undefined ? -1 : SAVE_ROLES.indexOf(role);
 }
 
 function heldRunHere(event: TimelineEvent, next: TimelineEvent | undefined): boolean {
   const role = saveRole(event);
-  if (role >= SAVE_ROLES.indexOf("commit")) return false;
+  if (event.native?.spanPath === undefined || role >= SAVE_ROLES.indexOf("commit")) return false;
   if (event.state === "failed" || event.state === "cancelled") return true;
   return next === undefined ? event.state === "active" || event.state === "blocked" : event.state === "done" && role >= 0 && saveRole(next) > role;
 }
