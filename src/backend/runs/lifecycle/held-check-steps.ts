@@ -57,6 +57,10 @@ function attemptPair(walk: Steps, facts: Rows, index: number, after: number) {
   return { from, through, outcome: end.fact.outcome, execution: end.fact.execution };
 }
 
+export function observedRead(walk: Steps, node: Task, record: RunCheckpointRecord, pair: NonNullable<ReturnType<typeof attemptPair>>) {
+  return observedFacts(node, record, pair.from) && observedOrigins(walk, node, record, pair.execution);
+}
+
 function observedFacts(node: Task, record: RunCheckpointRecord, from: number) {
   const paths = jsonLeafPaths(record.output.value);
   const facts = new Map(record.provenance.map(fact => [String(fact.path), fact]));
@@ -117,8 +121,7 @@ export function readAttempts(walk: Steps, node: Task, observed: string[], record
     if (!pair || observed.shift() !== node.id) return undefined;
     if (i + 1 === count) {
       if (!finalAttempt(pair, shouldRetryTaskFailure(true, count, attempts), record)) return undefined;
-      if (record && (!observedFacts(node, record, pair.from) || !observedOrigins(walk, node, record, pair.execution))) return undefined;
-      return pair.execution;
+      return pair;
     }
     if (pair.outcome !== "failed") return undefined;
     after = pair.through;

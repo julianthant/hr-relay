@@ -156,19 +156,25 @@ export function authenticatedPause(repositories: AuthorityRepositories, run: Run
   if (!source || source.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || shutdown !== (source.type === "pause-all-and-quit")) return false;
   if (source.family === "run") return source.type === "pause" && authenticatedRunEdit(repositories, source, runId, expectedVersion + 1)
     && commandId === lifecycleCommandId("operator-pause", source.commandId);
+  return auditedPause(repositories, run, claim, { source, request: edit.request });
+}
+
+function auditedPause(repositories: AuthorityRepositories, run: RunRecord, claim: Claim | undefined,
+  { source, request }: { source: CommandRequest; request: Interrupt["request"] }) {
+  const { runId, expectedVersion } = request;
   const audit = repositories.commandAudits.findByCommand(source.commandId);
   if (audit?.result.state !== "applied" || audit.result.commandId !== source.commandId
     || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(source)) return false;
   const changes = audit.versionChanges.filter(({ target }) => target.family === "run" && target.runId === runId);
   const target = { family: "run", runId };
   if (canonicalJsonStringify(changes) !== canonicalJsonStringify([{ target, before: expectedVersion, after: expectedVersion + 1 }])) return false;
-  return matchesPauseSource(repositories, run, claim, { source, request: edit.request, affected: canonicalJsonStringify(audit.result.affectedTargets) });
+  return matchesPauseSource(repositories, run, claim, { source, request, affected: canonicalJsonStringify(audit.result.affectedTargets) });
 }
 
 function matchesPauseSource(repositories: AuthorityRepositories, run: RunRecord, claim: Claim | undefined,
   { source, request, affected }: { source: CommandRequest; request: NonNullable<ReturnType<typeof interruptEdit>>["request"]; affected: string }) {
   const { runId, expectedVersion, commandId } = request;
-  if (source.family === "application" && (source.type === "pause-all" || source.type === "pause-all-and-quit")) {
+  if (source.family === "application") {
     const targets = source.payload.targets.filter(target => target.runId === runId);
     return source.source === "dashboard" && targets.length === 1 && targets[0]?.expectedVersion === expectedVersion
       && commandId === applicationPauseId(repositories, run, source.commandId)

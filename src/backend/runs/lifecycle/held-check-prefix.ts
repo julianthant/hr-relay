@@ -16,7 +16,7 @@ import { jsonLeafPaths } from "../provenance/task-provenance.js";
 import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify, type JsonValue } from "../../../rules/validation/canonical-json.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { finishedControl, interruptedRead, readAttempts } from "./held-check-steps.js";
+import { finishedControl, interruptedRead, observedRead, readAttempts } from "./held-check-steps.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { continuationEvidenceDigest, readContinuationGate } from "../../storage/sqlite/run-continuation.js";
 import { AuthenticatedRunContinuation } from "../../storage/sqlite/run-continuation-delegation.js";
@@ -167,15 +167,15 @@ function freshTask(walk: Walk, node: Task, observed: string[]) {
     return !rows.length && conditionSkip(walk, node) && finishedControl(walk, node, "condition-false");
   }
   if (rows.length > 1 || !selectedRecord(walk, node)) return false;
-  const execution = readAttempts(walk, node, observed, rows[0]);
-  if (!execution) return false;
-  if (!rows.length) return !observed.length && !walk.pending && interruptedRead(walk, node, execution);
-  return completedRead(walk, node, rows[0]);
+  const pair = readAttempts(walk, node, observed, rows[0]);
+  if (!pair) return false;
+  if (!rows.length) return !observed.length && !walk.pending && interruptedRead(walk, node, pair.execution);
+  return completedRead(walk, node, rows[0], pair);
 }
 
-function completedRead(walk: Walk, node: Task, record: RunCheckpointRecord | undefined) {
-  if (!record || record.assertion
-    || Date.parse(record.writtenAt) < Date.parse(walk.answer.requestedAt) || !recordedTask(walk, node, record)) return false;
+function completedRead(walk: Walk, node: Task, record: RunCheckpointRecord | undefined, pair: NonNullable<ReturnType<typeof readAttempts>>) {
+  if (!record || record.assertion || Date.parse(record.writtenAt) < Date.parse(walk.answer.requestedAt)
+    || !recordedTask(walk, node, record) || !observedRead(walk, node, record, pair)) return false;
   walk.outputs.set(node.id, record.output.value);
   walk.fresh.add(node.id);
   walk.answer.proved.add(continuationEvidenceDigest(record));
