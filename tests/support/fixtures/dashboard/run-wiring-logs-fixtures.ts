@@ -77,3 +77,24 @@ export function runningDetail(selected: LogSelection, next: boolean) {
   }));
   return RunDetailWireSchema.parse({ ...detail(selected), timeline: { steps, events } });
 }
+
+export function restartedDetail(selected: LogSelection, finished: boolean) {
+  const current = finished ? "done" : "active";
+  const nodes = [
+    { nodeId: "previous", label: "Read file", state: "pending" },
+    { nodeId: "first", label: "Read request", state: current },
+    { nodeId: "dates", label: "Check dates", state: "active" },
+  ];
+  const steps = nodes.map(({ nodeId, label, state }) => ({
+    key: nodeId, label, state, members: [{ nodeId, categoryKey: nodeId, label, state }],
+    ...(nodeId === "first" ? { executions: 2 } : {}),
+  }));
+  const events = [nodes[0], nodes[2], nodes[1], nodes[1]].map(({ nodeId, label }, index) => {
+    const order = index + 2;
+    const native = { ...nativeOf(RUN, order, nodeId), attempt: index === 0 ? 1 : 2, spanPath: `${nodeId}/span` };
+    return { native, categoryKey: nodeId, noteId: native.eventId, sequence: order, at: AT, label,
+      state: index === 3 ? current : "active", notRun: { state: "absent", reason: "ran" } };
+  });
+  const base = detail(selected);
+  return RunDetailWireSchema.parse({ ...base, context: { ...base.context, attempts: 2 }, timeline: { steps, events } });
+}
