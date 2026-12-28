@@ -92,11 +92,15 @@ it("persists static sample workflow titles across states and serves them in Queu
   expect(projection.queueSurface(lookup.run.envelope.runId)?.title).toBe("Synthetic Penny");
   const protectedRun = population.runs.find(row => row.run.input.parsed.protectedBindings?.length);
   if (protectedRun === undefined) throw new Error("protected sample missing");
+  const storedProtectedRun = history.authority.runs.get(protectedRun.run.envelope.runId);
+  expect(storedProtectedRun?.input.parsed.protectedBindings).toEqual(protectedRun.run.input.parsed.protectedBindings);
+  expect(storedProtectedRun?.displayName).toBeDefined();
   expect(projection.queueSurface(protectedRun.run.envelope.runId)?.title).toBe("Separations");
   const unavailable = createOperatorProjection({ database: history, reader, clock, stateRoot: fixture.stateRoot,
     appVersion: "0.1.0", descriptorSetHash: descriptorSetHash([]), ledger: createTransactionHistory(history.authority),
     descriptors: { resolve: () => undefined } });
-  expect(unavailable.queueSurface(lookup.run.envelope.runId)?.title).toBe(UNAVAILABLE_WORKFLOW_LABEL);
+  expect(unavailable.queueSurface(lookup.run.envelope.runId)?.title).toBe("Synthetic Penny");
+  expect(unavailable.queueSurface(protectedRun.run.envelope.runId)?.title).toBe(UNAVAILABLE_WORKFLOW_LABEL);
 }, 120_000);
 
 it.each(["id", "version", "contractFingerprint"] as const)("refuses a sample descriptor with a foreign %s before admitting its title", async field => {
