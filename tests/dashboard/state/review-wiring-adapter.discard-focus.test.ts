@@ -93,6 +93,16 @@ it("keeps Close focused through the frame and the delayed Discard reply", () => 
 it("undoes only the second Discard when refresh removes the field reached after the first frame", () => footerDiscard("field"));
 it("returns to the first heading when Include loses focus while disabled", () => footerDiscard("include"));
 
+it("recovers Undo from the returning record 2 blocker unless focus moves on to Close", async () => {
+  await footerDiscard("blocker");
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  await footerDiscard("blocker-close");
+});
+it("undoes only record 2 after Tab from disabled Employee ID reaches the returning blocker", () => footerDiscard("field-blocker"));
+
+type DiscardOrder = "early" | "held" | "close" | "field" | "include" | "blocker" | "blocker-close" | "field-blocker";
+
 async function toggleInclude(checkbox: HTMLButtonElement) {
   checkbox.focus();
   assertFocus(checkbox);
@@ -104,23 +114,45 @@ async function toggleInclude(checkbox: HTMLButtonElement) {
   });
 }
 
-async function settleDiscard(world: ReturnType<typeof editorWorld>, release: () => void, expected: HTMLElement, second?: HTMLElement) {
+function tabTo(target: HTMLElement) {
+  const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+  if (document.activeElement?.dispatchEvent(tab)) target.focus();
+  assertFocus(target);
+}
+
+function visitBlocker(order: DiscardOrder, ui: Awaited<ReturnType<typeof excludeFirst>>) {
+  const { dialog, close } = ui;
+  const blocker = order === "blocker" || order === "blocker-close" || order === "field-blocker"
+    ? button(dialog, "Record 2 needs review") : undefined;
+  if (blocker) {
+    assert.ok(!ui.list.contains(blocker));
+    assert.ok(button(dialog, "Discard").disabled && button(dialog, "Approve records").disabled);
+    tabTo(blocker);
+    if (order === "blocker-close") tabTo(close);
+  }
+  return blocker;
+}
+
+async function settleDiscard(world: ReturnType<typeof editorWorld>, release: () => void, order: DiscardOrder, ui: Awaited<ReturnType<typeof excludeFirst>>) {
+  const second = order === "field" || order === "field-blocker" ? ui.second : undefined;
   const employee = second?.querySelector<HTMLInputElement>('input[name="employee.employeeId"]');
   if (second) {
     assert.ok(employee && !employee.disabled);
-    assert.ok(expected.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })));
-    employee.focus();
-    assertFocus(employee);
+    tabTo(employee);
   }
+  const expected = document.activeElement;
+  assert.ok(expected instanceof HTMLElement);
   await act(async () => release());
   if (second) {
     assert.ok(employee?.isConnected && employee.disabled);
     employee.blur();
     assertFocus(document.body);
   } else assertFocus(expected);
+  const blocker = visitBlocker(order, ui);
   await act(async () => world.resumeRefresh());
   await saveEdits();
   if (second) assert.ok(!employee?.isConnected);
+  if (blocker) assert.ok(!blocker.isConnected);
 }
 
 function assertInclude(world: ReturnType<typeof editorWorld>, first: HTMLElement) {
@@ -170,7 +202,7 @@ async function excludeFirst(withKeyboard: boolean) {
   return { dialog, list, close, first, second, field };
 }
 
-async function footerDiscard(order: "early" | "held" | "close" | "field" | "include") {
+async function footerDiscard(order: DiscardOrder) {
   stubEditorGlobals();
   vi.useFakeTimers();
   const world = editorWorld(false, true, undefined, true);
@@ -181,7 +213,8 @@ async function footerDiscard(order: "early" | "held" | "close" | "field" | "incl
       open: true, onOpenChange: () => assert.fail("Review closed"), subject: "Emergency Contact", children: createElement(world.Harness),
     })));
     await saveEdits();
-    const { dialog, list, close, first, second, field } = await excludeFirst(order === "include");
+    const ui = await excludeFirst(order === "include");
+    const { dialog, list, close, first, second, field } = ui;
     if (order === "include") return assertInclude(world, first);
     list.scrollTop = 137;
     field.focus();
@@ -213,22 +246,23 @@ async function footerDiscard(order: "early" | "held" | "close" | "field" | "incl
     const expected = order === "close" ? close : heading;
     await act(async () => { vi.advanceTimersToNextFrame(); });
     assertFocus(expected);
+    const onClose = order === "close" || order === "blocker-close";
     if (release) {
       assert.ok(discard.isConnected && discard.disabled);
       assert.equal(list.scrollTop, 137);
-      await settleDiscard(world, release, expected, order === "field" ? second : undefined);
+      await settleDiscard(world, release, order, ui);
       assert.ok(!discard.isConnected);
-      assertFocus(expected);
+      assertFocus(onClose ? close : heading);
     }
     assert.equal(list.scrollTop, 137);
-    await undoFromFocus(world, close, list, order === "close");
+    await undoFromFocus(world, close, list, onClose);
     assert.deepEqual(world.commands.map(request => {
       assert.ok(request.family === "ocr-review" && request.type !== "add-ocr-record");
       return [request.type, request.payload.recordId];
     }), [
       ["discard-ocr-record", first.dataset.reviewRecordId],
       ["discard-ocr-record", second.dataset.reviewRecordId],
-      ...(order === "close" ? [] : [["restore-ocr-record", second.dataset.reviewRecordId]]),
+      ...(onClose ? [] : [["restore-ocr-record", second.dataset.reviewRecordId]]),
     ]);
   } finally {
     await act(async () => root.unmount());
