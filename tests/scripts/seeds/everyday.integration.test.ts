@@ -3,6 +3,7 @@ import { demoPeople } from "../../../scripts/seeds/everyday-runs.js";
 import { demoRunInput } from "../../../scripts/seeds/everyday-inputs.js";
 import { everydayHistory, seedDemoContent } from "../../../scripts/seeds/everyday.js";
 import { planCopySeed } from "../../../scripts/profiles/seed-copy.js";
+import { createAssistantActivityQuery } from "../../../src/backend/assistant/activity.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
 import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
@@ -30,7 +31,9 @@ async function openDemo() {
   const seed = (now: Date, target = authority) => {
     seedDemoContent({ authority: target, withAuthorityTransaction: work => fixture.database.withAuthorityTransaction(work) }, { now, profileId });
   };
-  return { authority, profileId, chat, seed };
+  const activity = (now: Date) => createAssistantActivityQuery({ database: fixture.database, clock: manualClock(now), assertCurrent: () => undefined,
+    workflowLabel: id => WORKFLOW_MODULES.find(({ descriptor }) => descriptor.id === id)?.descriptor.label }).read();
+  return { authority, profileId, chat, seed, activity };
 }
 
 it("replaces the workbooks and chat an earlier demo seed left", async () => {
@@ -116,6 +119,28 @@ it("tells the sample chat in order, titled by its first question, about a docume
   expect(proposal?.snapshot.createdAt).toBe(messages[3]?.at);
   const held = everydayHistory(day, profileId).build([]).runs.map(({ run }) => run.input.raw);
   expect(held).not.toContainEqual(expect.objectContaining({ documentNumber }));
+});
+
+it.each([
+  { at: "2026-11-24T08:00:00.000Z", when: "at midnight", moments: 1 },
+  { at: "2026-11-24T08:01:00.000Z", when: "a minute after midnight", moments: 4 },
+  { at: "2026-11-24T08:05:00.000Z", when: "five minutes after midnight", moments: 4 },
+  { at: "2026-03-08T08:01:00.000Z", when: "after midnight on the day clocks go forward", moments: 4 },
+  { at: "2026-11-01T07:01:00.000Z", when: "after midnight on the day clocks go back", moments: 4 },
+])("keeps the sample chat in order on today's Pacific date when seeded $when", async ({ at, moments }) => {
+  const { authority, chat, seed, activity } = await openDemo(), now = new Date(at), today = searchPartitionDay(now);
+  seed(now);
+  const [saved] = chat(now).chats;
+  const messages = authority.assistantHistory.conversation(saved?.id ?? "", at)?.messages ?? [];
+  const times = messages.map(message => Date.parse(message.at));
+  expect(searchPartitionDay(new Date(saved?.createdAt ?? ""))).toBe(today);
+  expect(times.map(time => searchPartitionDay(new Date(time)))).toEqual([today, today, today, today]);
+  expect(times).toEqual(times.toSorted((left, right) => left - right));
+  expect(new Set(times).size).toBe(moments);
+  expect(times.at(-1)).toBeLessThanOrEqual(now.getTime());
+  const { day: shown, rows } = activity(now);
+  expect(shown).toBe(today);
+  expect(rows).toContainEqual(expect.objectContaining({ label: "Proposed: Start Separations (dry run)", at: messages[3]?.at }));
 });
 
 it("binds the lookup workbook to the run a next-day refresh keeps", async () => {
