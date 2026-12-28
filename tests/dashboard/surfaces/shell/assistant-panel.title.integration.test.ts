@@ -56,10 +56,8 @@ async function openShell(mode: string, holdSelection = false) {
       }
       if (operation.operation === 'rename') {
         renames.push(operation);
-        if (mode === 'stale' && renames.length === 1) {
-          const result = await write({ ...operation, title: 'Other window' });
-          assert.equal(result.state, 'saved');
-        }
+        if (mode === 'stale' && renames.length === 1)
+          assert.equal((await write({ ...operation, title: 'Other window' })).state, 'saved');
       }
       return write(operation, signal);
     },
@@ -167,12 +165,10 @@ it.each(['direct', 'lost', 'queue', 'stale', 'refresh', 'replacement'])('names o
     if (mode === 'replacement' || mode === 'refresh') await screen.refresh(mode === 'replacement');
     assert.deepEqual(renames, []);
     await screen.settle();
-    if (mode === 'replacement') {
-      await screen.mount('reopened');
-      await screen.waitAnswer();
-      assert.deepEqual(renames, []);
-    } else {
-      await screen.waitAnswer();
+    if (mode === 'replacement') await screen.mount('reopened');
+    await screen.waitAnswer();
+    if (mode === 'replacement') assert.deepEqual(renames, []);
+    else {
       if (mode === 'queue') {
         assert.deepEqual(renames, []);
         await relay.press(() => screen.host.querySelector('.hub-slot-header'), /^History$/u);
@@ -281,6 +277,14 @@ it.each(['eligible', 'double click', 'back', 'manual', 'read failure', 'cancel R
     }
   } finally { await screen.close(); }
 });
+function heldEditDialog() {
+  const dialog = document.querySelector('[role="dialog"]');
+  assert.ok(dialog);
+  const cancel = [...dialog.querySelectorAll('button')].find(button => button.textContent === 'Cancel'), close = dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]');
+  assert.ok(cancel && close);
+  assert.ok(cancel.disabled && dialog.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled);
+  return { dialog, cancel, close };
+}
 it.each(['rename', 'delete', 'read failure', 'concurrent rename'])('waits for the held History selection before a manual edit with %s', async mode => {
   const screen = await openShell(mode, true), { host, relay, renames, selections, clears } = screen;
   const history = () => host.querySelector('.hub-history');
@@ -298,11 +302,7 @@ it.each(['rename', 'delete', 'read failure', 'concurrent rename'])('waits for th
       await relay.press(() => document, /^Save$/u);
     }
     assert.deepEqual([renames, clears], [[], []]);
-    const dialog = document.querySelector('[role="dialog"]');
-    assert.ok(dialog);
-    const cancel = [...dialog.querySelectorAll('button')].find(button => button.textContent === 'Cancel'), close = dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]');
-    assert.ok(cancel && close);
-    assert.ok(cancel.disabled && dialog.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled);
+    const { dialog, cancel, close } = heldEditDialog();
     await act(async () => cancel.click());
     await act(async () => close.click());
     assert.ok(dialog.isConnected);
@@ -515,7 +515,7 @@ function expectedEdit({ path, repeat, aRevision, bRevision, conflict }: typeof e
 it.each(editPaths.flatMap(row => (row.path === 'cleared after confirmation' ? ['Rename', 'Delete', 'Select'] : ['Rename', 'Delete']).map(action => {
   const selecting = action === 'Select', rename = action === 'Rename', open = row.path === 'open' || row.path === 'cleared before confirmation', cleared = row.path.startsWith('cleared');
   const result = selecting || row.path === 'conflict' ? 'HUB_CHAT_UNAVAILABLE' : row.conflict ? 'This chat changed elsewhere' : rename ? 'Chat renamed.' : 'Chat deleted.';
-  return { ...row, action, selecting, rename, open, cleared, result, queue: selecting || !open && !cleared };
+  return { ...row, action, selecting, rename, open, cleared, result, confirmEarly: !open && !selecting, queue: selecting || !open && !cleared };
 })))(
   'binds History $action to the displayed revision through $path', async scenario => {
     const screen = await openShell('switch', true), { host, relay, selections, renames, clears } = screen;
@@ -534,7 +534,7 @@ it.each(editPaths.flatMap(row => (row.path === 'cleared after confirmation' ? ['
       if (!selecting) await relay.press(row, rename ? /^Rename chat New chat$/u : /^Delete chat New chat$/u);
       if (rename) await relay.type(() => document, 'Chat title', 'Kept title');
       const confirm = () => relay.press(() => document, rename ? /^Save$/u : /^Delete$/u);
-      if (!open && !selecting) await confirm();
+      if (scenario.confirmEarly) await confirm();
       assert.deepEqual([renames, clears], [[], []]);
       if (cleared) assert.deepEqual(await screen.write({ operation: 'clear', conversationId: b, expectedRevision: 3 }),
         { state: 'cleared', conversationId: b, transmissionMayHaveStarted: false });
@@ -544,8 +544,9 @@ it.each(editPaths.flatMap(row => (row.path === 'cleared after confirmation' ? ['
       assert.deepEqual([renames, clears], [[], []]);
       await screen.finishReadback();
       if (open) {
-        if (cleared) assert.ok(row()?.textContent?.includes('New chat'));
-        else await relay.waitFor(() => row()?.textContent?.includes('Other window') || undefined, 'updated row behind dialog');
+        const shows = (text: string) => row()?.textContent?.includes(text);
+        if (cleared) assert.ok(shows('New chat'));
+        else await relay.waitFor(() => shows('Other window') || undefined, 'updated row behind dialog');
         await confirm();
       }
       await relay.waitFor(() => !document.querySelector('[role="dialog"]') && host.textContent?.includes(result) || undefined, result);
