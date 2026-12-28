@@ -1,18 +1,17 @@
 import { z } from "zod";
 import { taskSpanPath } from "../../src/backend/logs/span-emitter.js";
-import { SpanEventWireSchema, type SpanEventWire } from "../../src/models/events/span-wire.js";
+import type { SpanEventWire } from "../../src/models/events/span-wire.js";
 import { RunRecordSchema, type RunRecord } from "../../src/models/run/record.js";
 import { CompareReferenceFields, referenceComparisonForGate, type ReadReferenceFieldsRequestSchema, type ReferenceSheet } from "../../src/models/processing/workbooks/reference-fields.js";
 import { deriveSchemaHash } from "../../src/models/validation/schema-bound-value.js";
 import { RunCheckpointRecordSchema } from "../../src/models/workflow/checkpoint.js";
-import { PERSON_LOOKUP_EXAMPLE_EID } from "../../src/models/workflows/person-lookup/input.js";
-import { EidSchema } from "../../src/rules/identity/ids.js";
 import { JsonValueSchema, type JsonObject, type JsonValue } from "../../src/rules/validation/canonical-json.js";
 import { compareReferenceCapture } from "../../src/workflow-kit/reference-check.js";
 import { taskImplFingerprint } from "../../src/workflow-kit/fingerprints.js";
-import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
+import { descriptorRuntimeNodes } from "../../src/workflow-kit/workflow.js";
 import type { planCopySeed } from "../profiles/seed-copy.js";
 import { previewsSaves } from "../profiles/seed-walk.js";
+import { observedEvents, sampleTaskOutputs } from "./task-outputs.js";
 
 export const demoPeople = [
   ["Synthetic Sam", "00000001", "sam.synthetic@example.test"],
@@ -38,73 +37,25 @@ function demoPerson(state: string) {
 
 export const demoPersonName = (state: string): string => demoPerson(state).name;
 
-function demoValues({ name, eid, email, first, last }: ReturnType<typeof demoPerson>): ReadonlyMap<string, string> {
-  const day = "09/01/2026";
-  return new Map([
-    ["Employee ID", eid], ["Searched Employee ID", eid], ["Name", name], ["Employee", name], ["UCPath name", name],
-    ["Document name", name], ["Kronos employee", name], ["First name", first], ["Last name", last], ["Work email", email],
-    ["Department", "Sample Department"], ["Job title", "Sample Assistant"], ["Payroll title", "Sample Assistant"],
-    ["HR status", "Active"], ["Start date", day], ["Employment date", day], ["Oath date", day], ["Effective date", day],
-    ["Last day worked", day], ["Separation date", day], ["Position", "40000001"], ["Current position pool", "A"],
-    ["Position pool", "F"], ["Position change reason", "JRL"], ["Comments", "Sample comment for the demo"],
-    ["Document number", "4510"], ["Termination type", "Voluntary"],
-  ]);
-}
+type SeedRun = ReturnType<typeof planCopySeed>["runs"][number];
 
-type TaskEnd = Extract<SpanEventWire, { t: "span.ended"; kind: "task" }>;
+const EmailInput = z.object({ email: z.email() });
 
-function onboardingValue(nodeId: string, field: string, value: string | number | boolean | undefined) {
-  if (nodeId === "hire-subject" && field === "state") return "existing-person";
-  if (nodeId === "i9-lookup") return field === "state" ? "not-required" : undefined;
-  return value;
-}
-
-function observedBy(run: RunRecord, workflow: AnyWorkflowDescriptor, ended: TaskEnd, values: ReadonlyMap<string, string>): SpanEventWire[] {
-  const node = descriptorRuntimeNodes(workflow).find(candidate =>
-    candidate.kind === "task" && taskSpanPath(run.envelope.traceId, candidate.id, 1, 1) === ended.spanPath);
-  if (node?.kind !== "task") return [];
-  const points = new Map<string, unknown>();
-  for (const field of workflow.timeline.flatMap(group => group.operatorFields ?? [])) {
-    const source = field.sources.find(candidate => candidate.kind === "output" && candidate.nodeId === node.id);
-    if (source === undefined || points.has(field.label)) continue;
-    const sample = field.display?.cases[0]?.value ?? values.get(field.label);
-    const value = workflow.id === "onboarding" ? onboardingValue(node.id, source.fieldPath, sample) : sample;
-    if (value === undefined) continue;
-    points.set(field.label, { direction: "read", field: source.fieldPath, values: [{ key: source.fieldPath, value,
-      state: "allowed", classification: "safe-diagnostic", transform: "allow" }] });
-  }
-  if (points.size === 0) return [];
-  const { ts, workflow: workflowId, pid, runId, attempt, traceId, spanPath, parentSpanPath } = ended;
-  return [SpanEventWireSchema.parse({ t: "data.observed", ts, workflow: workflowId, pid, runId, attempt, traceId, spanPath, parentSpanPath,
-    nodeId: node.id, taskId: node.uses.id, observedAt: ts, points: [...points.values()] })];
+function personFor({ run, state }: SeedRun) {
+  const input = EmailInput.safeParse(run.input.parsed.value);
+  const named = demoPeople.find(([, , email]) => input.success && email === input.data.email);
+  if (named !== undefined) return { name: named[0], eid: named[1], email: named[2] };
+  return demoPerson(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "interrupted" ? "interrupted" : state);
 }
 
 export function demoPlan(plan: ReturnType<typeof planCopySeed>): ReturnType<typeof planCopySeed> {
   const runs = plan.runs.map(row => {
-    const person = demoPerson(row.run.lifecycle.state === "terminal" && row.run.lifecycle.outcome === "interrupted" ? "interrupted" : row.state);
-    const values = demoValues(person);
-    const events = row.events.flatMap((event): SpanEventWire[] => {
-      if (event.t !== "span.ended" || event.kind !== "task" || event.outcome !== "done") return [event];
-      return [...observedBy(row.run, row.workflow, event, values), event];
-    });
-    return { ...row, events };
+    const observed = new Map(sampleTaskOutputs(row, personFor(row)).map(read => [read.ended.spanPath, observedEvents(row, read)]));
+    return { ...row, events: row.events.flatMap((event): SpanEventWire[] =>
+      event.t === "span.ended" && event.outcome === "done" ? [...observed.get(event.spanPath) ?? [], event] : [event]) };
   });
   return { ...plan, runs };
 }
-
-type SeedRun = ReturnType<typeof planCopySeed>["runs"][number];
-
-const EmployeeKeyed = z.object({ emplId: EidSchema });
-const EmailKeyed = z.object({ email: z.email() });
-const reviewed = demoPerson("waiting");
-
-const resolvedSources: ReadonlyMap<string, (input: JsonValue) => JsonObject> = new Map<string, (input: JsonValue) => JsonObject>([
-  ["person-lookup", () => ({ "search-identity": { selected: { emplId: PERSON_LOOKUP_EXAMPLE_EID, name: reviewed.name } } })],
-  ["separations", () => ({ document: { employee: { eid: { value: PERSON_LOOKUP_EXAMPLE_EID }, name: { value: reviewed.name } } } })],
-  ["onboarding", input => ({ "crm-source": { requestedEmail: EmailKeyed.parse(input).email, recordFirstName: reviewed.first, recordLastName: reviewed.last } })],
-  ["work-study", input => ({ "paypath-position": { emplId: EmployeeKeyed.parse(input).emplId, displayedName: reviewed.name } })],
-  ["oath-signature", input => ({ "signature-profile": { profile: { emplId: EmployeeKeyed.parse(input).emplId, displayedName: reviewed.name } } })],
-]);
 
 function sampleSheets({ key, keyField, columns }: z.output<typeof ReadReferenceFieldsRequestSchema>): ReferenceSheet[] {
   if (keyField === undefined) throw new Error("preview-reference-key-field-missing");
@@ -125,14 +76,14 @@ function storedComparison(run: RunRecord, { nodeId, writtenAt, value }: Readonly
   });
 }
 
-function referenceCheckpoints({ workflow, events }: SeedRun, run: RunRecord) {
+function referenceCheckpoints(row: SeedRun, run: RunRecord) {
+  const { workflow, events } = row;
   if (run.lifecycle.state !== "parked-gate") throw new Error("preview-reference-gate-missing");
   const reviewedId = referenceComparisonForGate(run.lifecycle.gateId);
-  const resolve = resolvedSources.get(workflow.id);
-  if (reviewedId === undefined || resolve === undefined) throw new Error(`preview-reference-comparison-missing: ${workflow.id}`);
+  if (reviewedId === undefined) throw new Error(`preview-reference-comparison-missing: ${workflow.id}`);
   const input = JsonValueSchema.parse(run.input.parsed.value);
   const checkpoints: ReturnType<typeof storedComparison>[] = [];
-  let outputs = resolve(input);
+  let outputs: JsonObject = Object.fromEntries(sampleTaskOutputs(row, personFor(row)).map(read => [read.nodeId, JsonValueSchema.parse(read.output)]));
   let review: true | null = null;
   for (const node of descriptorRuntimeNodes(workflow)) {
     if (node.kind !== "task" || node.uses !== CompareReferenceFields) continue;
