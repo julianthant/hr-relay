@@ -143,9 +143,9 @@ export function computeBuildId(repoRoot: string, nodeVersion: string = process.v
   }
   files.sort();
   const packages = new Set<string>(RUNTIME_LOADER_PACKAGES);
-  for (const file of files) if (/\.[cm]?tsx?$/u.test(file)) scanPackages(file, readFileSync(file, "utf8"), packages);
+  const sources = digestFiles(root, files, (file, text) => scanPackages(file, text, packages));
   return FingerprintSchema.parse(createHash("sha256").update(JSON.stringify({
-    kind: "relay-build-id", version: 1, node: nodeVersion, sources: digestFiles(root, files), dependencies: lockDependencies(root, packages),
+    kind: "relay-build-id", version: 1, node: nodeVersion, sources, dependencies: lockDependencies(root, packages),
   })).digest("hex"));
 }
 

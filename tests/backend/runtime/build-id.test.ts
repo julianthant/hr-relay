@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import fs, { cpSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, it, vi } from "vitest";
 import { productionWorkerLaunch } from "../../../src/backend/app/composition/dashboard/worker-process.js";
 import { BUILD_ID_MANIFEST, BuildIdError, bundleBuildManifest, captureBuildId, computeBuildId, currentBuildId, packageOfSpecifier, PARENT_BUILD_ID_ENV, runtimeBuildIsCurrent, runtimeLockEntries } from "../../../src/backend/runtime/build-id.js";
 
@@ -56,6 +57,58 @@ function withLock(root: string, packages: LockPackages): string {
 }
 
 describe("app build id", () => {
+  it("reads each worker input once per fresh fingerprint and refuses invalid replacements", () => {
+    const packages = { "node_modules/tsx": { version: "1" }, "node_modules/zod": { version: "2" } };
+    const root = fixtureTree(packages);
+    const task = "src/backend/systems/x/task.ts";
+    const cli = "src/cli.ts";
+    const data = "src/models/data.bin";
+    const bytes = Buffer.from('import "ignored";\r\n\xff\0', "latin1");
+    const text = "export const value = 1;\r\n";
+    writeFileSync(join(root, task), text);
+    writeFileSync(join(root, data), bytes);
+    const sha = (input: string | Buffer) => createHash("sha256").update(input).digest("hex");
+    const sources = sha([
+      task + "\0" + sha(text),
+      cli + "\0" + sha('import { z } from "zod";\n'),
+      data + "\0" + sha(bytes),
+      "",
+    ].join("\n"));
+    const expected = sha(JSON.stringify({
+      kind: "relay-build-id", version: 1, node: process.version, sources,
+      dependencies: [
+        { path: "node_modules/tsx", version: "1", integrity: null, os: null, cpu: null },
+        { path: "node_modules/zod", version: "2", integrity: null, os: null, cpu: null },
+      ],
+    }));
+    const read = vi.spyOn(fs, "readFileSync");
+    try {
+      syncBuiltinESMExports();
+      for (let pass = 0; pass < 2; pass++) {
+        read.mockClear();
+        assert.equal(computeBuildId(root), expected);
+        assert.deepEqual(read.mock.calls.map(([file]) => file), [task, cli, data, "package-lock.json"].map(file => join(root, file)));
+      }
+    } finally {
+      read.mockRestore();
+      syncBuiltinESMExports();
+    }
+    writeFileSync(join(root, task), "export const value = 2;\r\n");
+    const edited = computeBuildId(root);
+    assert.notEqual(edited, expected);
+    packages["node_modules/zod"].version = "3";
+    writeFileSync(join(root, "package-lock.json"), JSON.stringify({ lockfileVersion: 3, packages }));
+    assert.notEqual(computeBuildId(root), edited);
+    writeFileSync(join(root, task), 'import "unlisted";\n');
+    assert.throws(() => computeBuildId(root), /relay-build-id-dependency-unresolved: unlisted/u);
+    writeFileSync(join(root, task), text);
+    symlinkSync(join(root, "src/dashboard"), join(root, "src/models/link"), "junction");
+    assert.throws(() => computeBuildId(root), /relay-build-id-unavailable: build input contains an unsafe entry: link/u);
+    rmSync(join(root, "src/models/link"));
+    rmSync(join(root, cli));
+    assert.throws(() => computeBuildId(root), /relay-build-id-unavailable: src\/cli\.ts is missing/u);
+  });
+
   it("covers worker code and its runtime dependency graph, not frontend code", () => {
     const root = fixtureTree();
     const id = computeBuildId(root, "v26.0.0");
