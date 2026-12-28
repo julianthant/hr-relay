@@ -15,7 +15,8 @@ function filteredCauses(exit: unknown) {
 }
 
 function admissionOrigins(closure: AuthoritySourceClosureUnprovedError) {
-  const [release, exit, cancellation]: readonly unknown[] = closure.errors;
+  const errors: readonly unknown[] = closure.errors;
+  const [release, exit, cancellation] = errors;
   if (!(release instanceof Error) || !("witnessAdmission" in release)) return [];
   const observation = Observation.safeParse(release.witnessAdmission);
   if (!observation.success) return [];
