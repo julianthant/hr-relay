@@ -98,13 +98,17 @@ export async function write(store: HistoryStore, operation: AssistantHistoryOper
   return result;
 }
 
+function hasNewerQueue(known: AssistantM1ConversationWire, incoming: AssistantM1ConversationWire): boolean {
+  return (known.turnQueue?.revision ?? 0) > (incoming.turnQueue?.revision ?? 0);
+}
+
 export function observe(store: HistoryStore, conversation: AssistantM1ConversationWire): boolean {
   const { conversations, view } = store;
   const { id, title, revision } = conversation;
   const listed = view.chats.find(chat => chat.id === id);
   if (listed && listed.revision > revision) return false;
   const known = conversations.get(id);
-  if (known !== undefined && (known.revision > revision || (known.turnQueue?.revision ?? 0) > (conversation.turnQueue?.revision ?? 0))) return false;
+  if (known !== undefined && (known.revision > revision || hasNewerQueue(known, conversation))) return false;
   conversations.set(id, known !== undefined && store.drafts.get(id)?.inFlight === true
     ? { ...conversation, draft: known.draft, composer: known.composer } : conversation);
   if (listed && (listed.title !== title || listed.revision !== revision)) {

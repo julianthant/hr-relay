@@ -33,6 +33,10 @@ export function recoverDirect(ctx: ControllerContext, lost?: Outstanding): void 
   if (recovery !== lost && live(ctx, recovery)) return;
   const stored = history?.observedOutcome?.(recovery.messageId);
   if (!stored && !history?.sending?.(recovery.messageId)) return;
+  settleRecovery(ctx, recovery, stored);
+}
+
+function settleRecovery(ctx: ControllerContext, recovery: Outstanding, stored: AssistantMessage | undefined): void {
   recovery.onReceived?.();
   if (stored) {
     displayDirect(ctx, recovery, stored);

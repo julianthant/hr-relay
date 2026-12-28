@@ -14,21 +14,18 @@ const progressOf = ({ chain, sessions, proposals, turnQueue }: AssistantM1Conver
 function queueViewChanged(last: AssistantM1ConversationWire | undefined, view: AssistantM1ConversationWire): boolean {
   return last?.revision !== view.revision || last.turnQueue?.revision !== view.turnQueue?.revision || progressOf(last) !== progressOf(view);
 }
-
 type Unresolved = { readonly operation: Enqueue; readonly key: string; readonly onReceived?: (() => void) | undefined; receivedKey?: string };
 type QueueTracking = Readonly<{
   pending: Map<string, Binding>;
   origins: Map<string, AssistantOrigin>;
   unresolved: { current: Unresolved | undefined };
 }>;
-
 function restoreQueueView(ctx: ControllerContext, view: AssistantM1ConversationWire, origins: ReadonlyMap<string, AssistantOrigin>): void {
   const restored = restoredState(view, origins, ctx.state.messages);
   if (restored === undefined) return;
   const { draft, turn } = ctx.state;
   publish(ctx, { ...restored, draft, turn });
 }
-
 function settleReplies(tracking: QueueTracking, view: AssistantM1ConversationWire, conversationId: string, owner: Binding): void {
   if (!tracking.pending.size) return;
   for (const { id, delivery, payload } of view.messages) {
@@ -91,7 +88,6 @@ function forget({ pending, origins }: QueueTracking, messageId: string): void {
   pending.delete(messageId);
   origins.delete(messageId);
 }
-
 export function worksheetIdentity(worksheet?: AssistantWorksheetScope) {
   return worksheet === undefined ? undefined : [worksheet.kind, worksheet.libraryId, worksheet.sheetId, worksheet.rowIds];
 }
@@ -115,7 +111,6 @@ function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: 
     return submit(tracking, entry, change, onReceived);
   };
 }
-
 async function submit(tracking: QueueTracking, entry: Unresolved, change: Change, onReceived?: () => void) {
   const { messageId } = entry.operation.request;
   try { await change(entry.operation); }
@@ -127,7 +122,6 @@ async function submit(tracking: QueueTracking, entry: Unresolved, change: Change
   }
   finishEnqueue(tracking, messageId, true);
 }
-
 function settleReceived(tracking: QueueTracking, view: AssistantM1ConversationWire): void {
   const { current } = tracking.unresolved;
   if (!current || !readbackSettled(current.operation, view)) return;
@@ -151,6 +145,9 @@ async function changeTurn(ctx: ControllerContext, operation: AssistantTurnOperat
   if (result.state === 'refused') throw new CatalogedError(result.code, { disposition: 'refused', retryable: false, wireText: 'catalog' });
 }
 
+function staleQueue(ctx: ControllerContext, signal: AbortSignal, view: AssistantM1ConversationWire): boolean {
+  return ctx.retired || signal.aborted || view.id !== ctx.conversationId || view.turnQueue === undefined;
+}
 export function createTurnQueue(ctx: ControllerContext) {
   const { client, history } = ctx;
   const tracking: QueueTracking = { pending: new Map(), origins: new Map(), unresolved: { current: undefined } };
@@ -159,10 +156,20 @@ export function createTurnQueue(ctx: ControllerContext) {
   const displayedRevision = () => shown?.revision ?? restoredRevision;
   const target = (messageId: string) => ({ conversationId: ctx.conversationId, messageId });
   const revised = (messageId: string, expectedQueueRevision: number) => ({ ...target(messageId), expectedQueueRevision });
+  function showQueue(view: AssistantM1ConversationWire, owner: Binding): boolean {
+    if (ctx.outstanding !== undefined) return false;
+    if (queueViewChanged(shown, view)) {
+      restoreQueueView(ctx, view, tracking.origins);
+      shown = view;
+    }
+    ctx.title?.read(view);
+    settleReplies(tracking, view, ctx.conversationId, owner);
+    return true;
+  }
   async function readQueue(signal: AbortSignal, owner: Binding): Promise<{ view: AssistantM1ConversationWire; shown: boolean } | undefined> {
     if (ctx.retired || client.assistantConversation === undefined || history?.observe === undefined) return undefined;
     const view = await client.assistantConversation(ctx.conversationId, signal);
-    if (ctx.retired || signal.aborted || view.id !== ctx.conversationId || view.turnQueue === undefined) return undefined;
+    if (staleQueue(ctx, signal, view)) return undefined;
     if (owner !== ctx.binding) {
       if (!owner.session || owner.session !== ctx.binding.session) return undefined;
       settleReceived(tracking, view);
@@ -171,14 +178,7 @@ export function createTurnQueue(ctx: ControllerContext) {
     }
     if (!history.observe(view)) return undefined;
     settleReceived(tracking, view);
-    if (ctx.outstanding !== undefined) return { view, shown: false };
-    if (queueViewChanged(shown, view)) {
-      restoreQueueView(ctx, view, tracking.origins);
-      shown = view;
-    }
-    ctx.title?.read(view);
-    settleReplies(tracking, view, ctx.conversationId, owner);
-    return { view, shown: true };
+    return { view, shown: showQueue(view, owner) };
   }
   const refreshQueue = async (signal: AbortSignal, owner = ctx.binding) => (await readQueue(signal, owner))?.view;
   async function followQueue(signal: AbortSignal): Promise<AssistantM1ConversationWire | 'deferred' | undefined> {
