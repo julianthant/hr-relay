@@ -15,6 +15,27 @@ async function serve(origin: string, url: string, init: RequestInit | undefined,
   return response;
 }
 
+function requestBody(init: RequestInit | undefined): unknown {
+  assert.ok(typeof init?.body === 'string');
+  return JSON.parse(init.body);
+}
+
+export function workbookReports(origin: string, pending: Promise<Response>[] = []) {
+  const diagnostics: ReturnType<typeof DashboardErrorReportSchema.parse>[] = [];
+  function send(url: string, init: RequestInit | undefined) {
+    const report = DashboardErrorReportSchema.parse(requestBody(init));
+    diagnostics.push(report);
+    const receipt = serve(origin, url, init, false).then(async response => {
+      assert.equal(response.status, 201);
+      assert.deepEqual(await response.clone().json(), { state: 'recorded', reportId: report.reportId });
+      return response;
+    });
+    pending.push(receipt);
+    return receipt;
+  }
+  return { diagnostics, pending, send };
+}
+
 async function changedList(response: Response, mapping: { list: string; target: string }) {
   const records = WorkbookListWireSchema.parse(await response.json());
   const changed = records.flatMap(record => {
@@ -43,6 +64,14 @@ async function actionReply(served: Promise<Response>, action: { lose: boolean; i
   if (action.lose) throw new TypeError('lost action reply');
 }
 
+function discovery(name: Path, refresh: { failList: boolean; fail: boolean; failFull: boolean }) {
+  if (name === 'list' && refresh.failList) {
+    return Response.json({ state: 'error', code: 'DASHBOARD_READ_FAILED', message: 'List failed', retryable: false }, { status: 503 });
+  }
+  if (name === 'catalog' && refresh.fail) throw new TypeError('catalogue interrupted');
+  if (name === 'compatibility' && refresh.failFull) throw new TypeError('compatibility interrupted');
+}
+
 function replies(origin: string) {
   const pending: Promise<Response>[] = [];
   const hold = Promise.withResolvers<void>();
@@ -56,13 +85,6 @@ function replies(origin: string) {
     const served = serve(origin, url, init, wait);
     pending.push(served);
     return served;
-  }
-  function discovery(name: Path) {
-    if (name === 'list' && refresh.failList) {
-      return Response.json({ state: 'error', code: 'DASHBOARD_READ_FAILED', message: 'List failed', retryable: false }, { status: 503 });
-    }
-    if (name === 'catalog' && refresh.fail) throw new TypeError('catalogue interrupted');
-    if (name === 'compatibility' && refresh.failFull) throw new TypeError('compatibility interrupted');
   }
   async function overlay(served: Promise<Response>, name?: Path) {
     if (name === 'catalog' && refresh.remove) {
@@ -79,7 +101,7 @@ function replies(origin: string) {
     const { pathname } = new URL(url);
     if (pathname.endsWith('/save')) return saveReply(mapping.reply, refresh.pauseSave ? save.promise : undefined, () => fetchReply(url, init, false));
     if (name === 'list' && refresh.pauseList) await list.promise;
-    const failed = name && discovery(name);
+    const failed = name && discovery(name, refresh);
     if (failed) return failed;
     const wait = shouldHold(pathname, name);
     const served = fetchReply(url, init, wait);
@@ -104,14 +126,14 @@ export function libraryTraffic(origin: string) {
   const writes: string[] = [];
   const copies: ReturnType<typeof WorkbookCopyMappingRequestSchema.parse>[] = [];
   const other: string[] = [];
-  const diagnostics: ReturnType<typeof DashboardErrorReportSchema.parse>[] = [];
+  const reports = workbookReports(origin, controls.pending);
   const client = createDashboardClient({ baseUrl: origin, surface: () => 'settings', fetchImpl: async (url, init) => {
     const { pathname, search } = new URL(url);
     const method = init?.method ?? 'GET';
     const name = paths.find(key => pathname + search === '/api/v1/workbooks/' + key);
-    if (method === 'POST' && pathname.endsWith('/copy-mapping')) copies.push(WorkbookCopyMappingRequestSchema.parse(JSON.parse(String(init?.body))));
-    if (pathname === '/api/v1/debug/errors') diagnostics.push(DashboardErrorReportSchema.parse(JSON.parse(String(init?.body))));
-    else if (method !== 'GET') writes.push(method + ' ' + pathname + search);
+    if (method === 'POST' && pathname.endsWith('/copy-mapping')) copies.push(WorkbookCopyMappingRequestSchema.parse(requestBody(init)));
+    if (method === 'POST' && pathname + search === '/api/v1/debug/errors') return reports.send(url, init);
+    if (method !== 'GET') writes.push(method + ' ' + pathname + search);
     else if (name) {
       counts[name]++;
       assert.ok(init?.signal);
@@ -123,7 +145,7 @@ export function libraryTraffic(origin: string) {
   function check(list: number, catalog: number, compatibility = catalog, types = compatibility) {
     assert.deepEqual(counts, { list, catalog, compatibility, types });
   }
-  return { client, ...controls, check, busy, signals, writes, copies, other, diagnostics };
+  return { client, ...controls, check, busy, signals, writes, copies, other, diagnostics: reports.diagnostics };
 }
 
 export function mappingOutcome(change: string) {

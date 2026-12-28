@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { act, createElement, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, it, vi } from 'vitest';
-import { DashboardErrorReportSchema } from '../../../../../src/models/events/debug-report.js';
+import { workbookReports } from '../../../../support/helpers/dashboard/idle-library-traffic.js';
 import { WorkbookLibraryActionResultSchema } from '../../../../../src/models/dashboard/workbook-library.js';
 import { decodeSavedWorkbook } from '../../../../../src/models/dashboard/workbooks.js';
 import { ViewNavigationContext } from '../../../../../src/dashboard/app/navigation/view-route-model.js';
@@ -41,7 +41,7 @@ function requests(origin: string, ids: string[]) {
   const statuses: string[] = [];
   const queries: string[] = [];
   const writes: string[] = [];
-  const diagnostics: ReturnType<typeof DashboardErrorReportSchema.parse>[] = [];
+  const reports = workbookReports(origin);
   const reads: { id: string; signal: AbortSignal; reply: PromiseWithResolvers<Response>; served: Promise<Response> }[] = [];
   function trackReads(route: string, method: string, pathname: string, search: string) {
     for (const name of ['list', 'catalog', 'compatibility', 'types'] as const) {
@@ -56,8 +56,8 @@ function requests(origin: string, ids: string[]) {
     headers.set('origin', origin);
     const method = init?.method ?? 'GET';
     const route = method + ' ' + pathname + search;
-    if (route === 'POST /api/v1/debug/errors') diagnostics.push(DashboardErrorReportSchema.parse(JSON.parse(String(init?.body))));
-    else if (method !== 'GET') writes.push(route);
+    if (route === 'POST /api/v1/debug/errors') return reports.send(url, init);
+    if (method !== 'GET') writes.push(route);
     if (route === 'POST ' + detail(ids[0]) + '/library-actions') {
       const response = await fetch(url, { ...init, headers });
       action.resolve(response.clone());
@@ -77,7 +77,7 @@ function requests(origin: string, ids: string[]) {
     reads.push({ id, signal: init.signal, reply, served: fetch(url, { ...init, headers, signal: null }) });
     return reply.promise;
   } });
-  return { create, reads, writes, diagnostics, action, secondAction, release, statuses, queries, refreshes };
+  return { create, reads, writes, diagnostics: reports.diagnostics, receipts: reports.pending, action, secondAction, release, statuses, queries, refreshes };
 }
 
 async function library(strict = true) {
@@ -132,6 +132,8 @@ async function library(strict = true) {
   }
   async function unchanged(expectedWrites: string[] = [], expectedFirst = first) {
     await Promise.all(reads.map(read => read.served));
+    await Promise.all(traffic.receipts);
+    assert.equal(traffic.receipts.length, traffic.diagnostics.length);
     assert.deepEqual(writes, expectedWrites);
     assert.deepEqual(statuses, []);
     assert.deepEqual(queries, []);
@@ -308,9 +310,7 @@ async function pinAndLeave() {
 it.each(['held', 'refused'])('retains a %s selection while the previous workbook confirms its pin', async state => {
   const { refreshed, reads, adapter, a, b, relay, record, release, unchanged, diagnostics } = await pinAndLeave();
   if (state === 'refused') {
-    await act(async () => reads[1].reply.resolve(Response.json({
-      state: 'error', code: 'DASHBOARD_READ_FAILED', message: 'unavailable', retryable: false,
-    }, { status: 503 })));
+    await act(async () => reads[1].reply.resolve(unavailable()));
     assert.match(document.body.textContent ?? '', /Could not open this spreadsheet/u);
   }
   const failure = adapter().snapshot().openFailure;
@@ -337,8 +337,7 @@ it.each(['held', 'refused'])('retains a %s selection while the previous workbook
   assert.ok(document.querySelector('section[aria-label="Preview"]'));
   assert.equal(adapter().draft(b)?.opened?.version, 1);
   assert.equal(adapter().snapshot().openFailure, undefined);
-  assert.deepEqual(diagnostics.map(({ route, code, status, reason }) => [route, code, status, reason]),
-    state === 'held' ? [] : [['/api/v1/workbooks', 'DASHBOARD_READ_FAILED', 503, 'operation-failed']]);
+  verifyRefusal(diagnostics, state === 'refused');
   assert.deepEqual(await relay.client.workbookLibraryActionStatus(a, record.action.operationId), { state: 'recorded', record });
   await unchanged(['POST ' + detail(a) + '/library-actions']);
 }, 180_000);
@@ -364,9 +363,7 @@ it.each([
   assert.equal(adapter().snapshot().opening, a);
   assert.equal(adapter().draft(a), undefined);
   const refused = outcome === 'refused';
-  const current = refused ? Response.json({
-    state: 'error', code: 'DASHBOARD_READ_FAILED', message: 'unavailable', retryable: false,
-  }, { status: 503 }) : await reads[3].served;
+  const current = refused ? unavailable() : await reads[3].served;
   if (order === 'ordinary first') {
     await act(async () => reads[2].reply.resolve(older));
     await refreshed(2, 2);
@@ -376,9 +373,7 @@ it.each([
     assert.ok(!document.querySelector('section[aria-label="Preview"]'));
   }
   await act(async () => reads[3].reply.resolve(current));
-  const failure = adapter().snapshot().openFailure;
-  assert.equal(failure?.id, refused ? a : undefined);
-  assert.equal(adapter().draft(a)?.opened?.version, refused ? undefined : 2);
+  const failure = verifyPanelReply(adapter(), a, refused);
   if (order === 'panel first') await act(async () => reads[2].reply.resolve(older));
   await refreshed(2, 2);
   await act(async () => reads[1].reply.resolve(await reads[1].served));
@@ -408,12 +403,23 @@ it.each([
   assert.deepEqual(adapter().snapshot().pendingLibraries, []);
   assert.equal(adapter().snapshot().catalog.find(entry => entry.libraryId === a)?.state.pinned, true);
   assert.deepEqual(reads.map(read => read.id), refused ? [a, b, a, a, a] : [a, b, a, a]);
-  assert.deepEqual(diagnostics.map(({ route, code, status, reason }) => [route, code, status, reason]),
-    refused ? [['/api/v1/workbooks', 'DASHBOARD_READ_FAILED', 503, 'operation-failed']] : []);
+  verifyRefusal(diagnostics, refused);
   assert.deepEqual(await relay.client.workbookLibraryActionStatus(a, record.action.operationId), { state: 'recorded', record });
   assert.deepEqual(await relay.client.workbookSaveState(a), { libraryId: a, version: 2, createdAt: latest.createdAt, hasQueuedOperation: false });
   await unchanged(['POST ' + detail(a) + '/library-actions'], latest);
 }, 180_000);
+
+function verifyPanelReply(session: ReturnType<PinPanel['adapter']>, a: string, refused: boolean) {
+  const failure = session.snapshot().openFailure;
+  assert.equal(failure?.id, refused ? a : undefined);
+  assert.equal(session.draft(a)?.opened?.version, refused ? undefined : 2);
+  return failure;
+}
+
+function verifyRefusal(diagnostics: PinPanel['diagnostics'], refused: boolean) {
+  assert.deepEqual(diagnostics.map(({ route, code, status, reason }) => [route, code, status, reason]),
+    refused ? [['/api/v1/workbooks', 'DASHBOARD_READ_FAILED', 503, 'operation-failed']] : []);
+}
 
 function unavailable() {
   return Response.json({ state: 'error', code: 'DASHBOARD_READ_FAILED', message: 'unavailable', retryable: false }, { status: 503 });
@@ -474,8 +480,7 @@ it.each([
   assert.deepEqual(reads.map(read => read.id), refused ? [a, a, a] : [a, a]);
   assert.equal(reads[0].signal.aborted, true);
   assert.equal(reads[1].signal.aborted, false);
-  assert.deepEqual(diagnostics.map(({ route, code, status, reason }) => [route, code, status, reason]),
-    refused ? [['/api/v1/workbooks', 'DASHBOARD_READ_FAILED', 503, 'operation-failed']] : []);
+  verifyRefusal(diagnostics, refused);
   await refreshed(2, 1);
   assert.deepEqual(await relay.client.workbookSaveState(a), { libraryId: a, version: 2, createdAt: latest.createdAt, hasQueuedOperation: false });
   await unchanged([], latest);
@@ -537,8 +542,7 @@ it.each(['held', 'refused'])('keeps the mounted B pin refresh %s across late A s
   assert.equal(adapter().snapshot().openFailure, undefined);
   assert.deepEqual(adapter().snapshot().pendingLibraries, []);
   assert.deepEqual(reads.map(read => read.id), refused ? [a, b, b, a, b] : [a, b, b, a]);
-  assert.deepEqual(diagnostics.map(({ route, code, status, reason }) => [route, code, status, reason]),
-    refused ? [['/api/v1/workbooks', 'DASHBOARD_READ_FAILED', 503, 'operation-failed']] : []);
+  verifyRefusal(diagnostics, refused);
   await verifyPins(adapter(), relay, [record, second]);
   await unchanged(['POST ' + detail(a) + '/library-actions', 'POST ' + detail(b) + '/library-actions']);
 }, 180_000);
