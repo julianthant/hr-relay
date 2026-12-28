@@ -98,15 +98,17 @@ function preventRunActivation(event: KeyboardEvent<HTMLButtonElement>) {
   if (event.key === "Enter" || event.key === " ") event.preventDefault();
 }
 
-function Figure({ label, status, value, note, onOpen, locked = false }: { label: string; status?: DsStatus; value: string; note?: string; onOpen?: () => void; locked?: boolean }) {
+function Figure({ label, status, value, note, onOpen, locked = false, inspecting = false }: {
+  label: string; status?: DsStatus; value: string; note?: string; onOpen?: () => void; locked?: boolean; inspecting?: boolean;
+}) {
   const number = <span className={`${dsText.section} tabular-nums text-ui-primary`}>{value}</span>;
   const mark = <span aria-hidden className="pointer-events-none absolute left-0 top-0 flex h-10 w-1 rounded-full">
     {status ? <StatusDot status={status} className={`h-full w-full border-0 ${DS_STATUS[status].dot}`} />
       : <span className="w-full rounded-full bg-ui-muted" />}
   </span>;
-  const displayValue = onOpen ? <button type="button" aria-label={`Open ${label.toLowerCase()} runs`} aria-disabled={locked || undefined}
-      className={`cursor-pointer rounded-sm border-0 bg-transparent p-0 underline-offset-4 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ds-accent)] ${unavailableActionClass}`}
-      onKeyDown={locked ? preventRunActivation : undefined} onClick={locked ? undefined : onOpen}>{number}</button> : number;
+  const displayValue = onOpen ? <button type="button" aria-label={`Open ${label.toLowerCase()} runs`} disabled={inspecting} aria-disabled={locked || undefined}
+      className={`enabled:cursor-pointer rounded-sm border-0 bg-transparent p-0 underline-offset-4 outline-none enabled:hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ds-accent)] ${unavailableActionClass}`}
+      onKeyDown={locked ? preventRunActivation : undefined} onClick={locked || inspecting ? undefined : onOpen}>{number}</button> : number;
   return <div className="relative min-w-0 pl-3.5">
     <dt className="text-control text-ui-secondary">{mark}{label}</dt>
     <dd className="m-0 flex flex-wrap items-baseline gap-x-2">
@@ -217,14 +219,14 @@ export function AnalyticsRuns({ data, range, inspection, workflow, onOpenRuns, o
   const renderLegend = (index: number | null) => {
     const counts = index === null ? { ...totals, typicalSeconds: typical } : buckets[index];
     const total = finished(counts);
-    const opens = (metric: "failed" | "outstanding") => index === null && onOpenRuns && openRunsState !== "held-period" ? () => onOpenRuns(metric, scope) : undefined;
+    const opens = (metric: "failed" | "outstanding") => onOpenRuns && openRunsState !== "held-period" ? () => onOpenRuns(metric, scope) : undefined;
     return <dl className="analytics-legend m-0 mt-5 grid grid-cols-3 gap-x-4 gap-y-3">
       <Figure label="Runs" value={String(total)} />
       <Figure label="Done" status="verifiedDone" value={String(counts.done)} note={share(counts.done, total)} />
       <Figure label="Failed" status="failed" value={String(counts.failed)} note={share(counts.failed, total)}
-        onOpen={counts.failed ? opens("failed") : undefined} locked={locked} />
+        onOpen={totals.failed ? opens("failed") : undefined} locked={locked} inspecting={index !== null} />
       <Figure label="Needs attention" status="parked" value={String(counts.attention)} note={share(counts.attention, total)}
-        onOpen={counts.attention ? opens("outstanding") : undefined} locked={locked} />
+        onOpen={totals.attention ? opens("outstanding") : undefined} locked={locked} inspecting={index !== null} />
       <Figure label="Typical time" value={analyticsClock(counts.typicalSeconds)} />
     </dl>;
   };
