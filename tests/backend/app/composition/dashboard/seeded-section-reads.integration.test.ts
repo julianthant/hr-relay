@@ -6,7 +6,6 @@ import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "vitest";
-import { assertSeededTimelines } from "./seeded-timelines.js";
 import { z } from "zod";
 import { reserveSeededFolders, validateSeededStoreDirectory } from "../../../../../src/backend/app/config/launch-workspace.js";
 import { RuntimeAlreadyRunningError, RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
@@ -16,7 +15,7 @@ import { ChatGptAccountStatusSchema } from "../../../../../src/models/dashboard/
 import { DashboardEnvironmentSchema } from "../../../../../src/models/dashboard/environment.js";
 import { DailyRecordsWireSchema } from "../../../../../src/models/dashboard/daily-records.js";
 import { WorkflowExplorerWireSchema } from "../../../../../src/models/dashboard/explorer.js";
-import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/projection.js";
+import { DashboardDayWireSchema, type QueueSurfaceWire } from "../../../../../src/models/dashboard/projection.js";
 import { RerunValuesResponseSchema } from "../../../../../src/models/dashboard/rerun-values.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { EditableSettingsWireSchema, LaunchSettingsWireSchema } from "../../../../../src/models/dashboard/settings-editor.js";
@@ -25,7 +24,11 @@ import { WorkbookLibraryCatalogSchema } from "../../../../../src/models/dashboar
 import { DASHBOARD_UNHANDLED_ERROR } from "../../../../../src/models/events/debug-report.js";
 import { ProfileDuoKeysReadSchema, PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, windowsLocalApplicationData, workerBootstrapEnvironment } from "../../../../../src/models/config/secrets.js";
+import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
+import { projectRunLogs, readRunLogs } from "../../../../../src/dashboard/state/run-log-adapter.js";
+import { rowPresentation } from "../../../../../src/dashboard/surfaces/queue/queue-row-model.js";
 import { previewRerunSeedPath } from "./preview-rerun-seed.js";
+import type { SampleReader } from "./seeded-timelines.js";
 
 function thrown(value: unknown): Error {
   return value instanceof Error ? value : new Error("seeded did not become ready", { cause: value });
@@ -218,6 +221,47 @@ async function notificationStatus(base: string, day: string): Promise<string> {
   return stream;
 }
 
+function sampleReader(base: string, queue: readonly QueueSurfaceWire[]): SampleReader {
+  const client = createDashboardClient({ baseUrl: base });
+  return async (workflow, status) => {
+    const row = queue.find(candidate => candidate.workflowId === workflow && candidate.status === status && candidate.operatorWait.state === "absent");
+    assert.ok(row, `${workflow} ${status}`);
+    const snapshot = await readRunLogs(client, { row, workflowLabel: workflow }, new AbortController().signal);
+    return { row, snapshot, ...projectRunLogs(snapshot, client) };
+  };
+}
+
+async function assertRunningSamples(sample: SampleReader) {
+  const running = [
+    ["person-lookup", 2, 4], ["ucpath-transaction-lookup", 1, 1], ["onbase-lookup", 1, 1], ["separations", 2, 7], ["i9-check-start", 2, 4],
+    ["onboarding", 5, 7], ["work-study", 1, 2], ["emergency-contact", 1, 2], ["oath-signature", 2, 3], ["oath-upload", 2, 3],
+  ] as const;
+  for (const [workflow, current, total] of running) {
+    const { row, timeline } = await sample(workflow, "running");
+    assert.equal(rowPresentation(row).steps?.count, `${String(current)} of ${String(total)}`, workflow);
+    assert.deepEqual(row.pipeline.flatMap((step, i) => step.state === "active" ? [i + 1] : []), [current], workflow);
+    assert.deepEqual(timeline.flatMap((step, i) => step.state === "active" ? [i + 1] : []), [current], workflow);
+    assert.equal(timeline[current - 1].substeps.filter(step => step.state === "active").length, 1, workflow);
+  }
+}
+
+async function assertCompletedOnboarding(sample: SampleReader) {
+  const { row, snapshot, timeline } = await sample("onboarding", "done");
+  assert.deepEqual(row.pipeline.map(step => step.state), row.pipeline.map(() => "done"));
+  assert.deepEqual(timeline.map(step => step.state), row.pipeline.map(() => "completed"));
+  assert.deepEqual(timeline.slice(4).map(stage => stage.substeps.map(step => [step.id, step.state])), [
+    [["write-plan", "completed"], ["reference-fields-write-plan", "completed"], ["reference-field-review-write-plan", "skipped"], ["i9-route", "completed"],
+      ["i9-profile-plan", "completed"], ["i9-profile-save", "skipped"], ["i9-remote-create", "skipped"]],
+    [["hire-create", "skipped"], ["hire-receipt", "skipped"], ["reference-fields-hire-receipt", "skipped"], ["reference-field-review-hire-receipt", "skipped"],
+      ["concurrent-hire-create", "completed"], ["concurrent-hire-receipt", "completed"], ["reference-fields-concurrent-hire-receipt", "completed"],
+      ["reference-field-review-concurrent-hire-receipt", "skipped"]],
+    [["master-results", "skipped"], ["concurrent-master-results", "completed"]],
+  ]);
+  const unselected = snapshot.detail.timeline.events.filter(event => event.notRun.state === "present" && event.notRun.reason === "branch-not-selected");
+  assert.deepEqual(unselected.map(event => event.native?.nodeId).sort(), ["hire-create", "hire-receipt", "i9-profile-save", "i9-remote-create", "master-results",
+    "reference-field-review-hire-receipt", "reference-fields-hire-receipt"]);
+}
+
 const exitFailureEntry = `
   process.once("message", message => {
     if (message === "stop") process.once("exit", code => { if (code === 0) process.exitCode = 17; });
@@ -408,7 +452,10 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     const day = searchPartitionDay(new Date());
     const queue = DashboardDayWireSchema.parse(await read(`/api/v1/dashboard?day=${day}`));
     const source = queue.queueSurfaces.find(row => row.status === "done" && row.workflowId === "person-lookup" && row.session.state === "absent");
-    await assertSeededTimelines(base, queue.queueSurfaces);
+    const sample = sampleReader(base, queue.queueSurfaces);
+    await assertRunningSamples(sample);
+    await assertCompletedOnboarding(sample);
+    await (await import("./seeded-timelines.js")).assertSeededTimelines(base, sample);
     assert.ok(source, "everyday seeded must have a completed standalone Person Lookup run");
     const rerun = RerunValuesResponseSchema.parse(await read(`/api/v1/runs/${source.runId}/rerun-values?expectedVersion=${String(source.rowRevision)}`));
     assert.equal(rerun.state, "available");

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { withScopedDom } from "./compose.assistant-dom.js";
-import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
-import { projectRunLogs, readRunLogs } from "../../../../../src/dashboard/state/run-log-adapter.js";
+import type { RunLogProjection, RunLogSnapshot } from "../../../../../src/dashboard/state/run-log-adapter.js";
 import { runStatusTimeline, type LogTimelineStage } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
 import type { QueueSurfaceWire } from "../../../../../src/models/dashboard/projection.js";
-import { rowPresentation } from "../../../../../src/dashboard/surfaces/queue/queue-row-model.js";
+
+type Sample = RunLogProjection & Readonly<{ row: QueueSurfaceWire; snapshot: RunLogSnapshot }>;
+export type SampleReader = (workflow: string, status: QueueSurfaceWire["status"]) => Promise<Sample>;
 
 async function withTimeline(base: string, stages: readonly LogTimelineStage[], check: (host: HTMLElement) => void | Promise<void>) {
   await withScopedDom({ html: '<div id="root"></div>', url: base, resizeObserver: true }, () => createElement("div"), async ({ host, root }) => {
@@ -16,16 +17,15 @@ async function withTimeline(base: string, stages: readonly LogTimelineStage[], c
   });
 }
 
-async function assertSeparationTimeline(base: string, queue: readonly QueueSurfaceWire[]) {
-  const row = queue.find(candidate => candidate.workflowId === "separations" && candidate.status === "blocked");
-  assert.ok(row);
-  const client = createDashboardClient({ baseUrl: base });
-  const snapshot = await readRunLogs(client, { row, workflowLabel: "Separations" }, new AbortController().signal);
-  const { timeline, steps } = projectRunLogs(snapshot, client);
+const statusStages = ({ row, snapshot, timeline }: Sample) => runStatusTimeline(timeline, row.status, snapshot.detail.decision?.type);
+const stageStates = (host: HTMLElement) => Array.from(host.querySelectorAll("nav [data-stage]"), cell => cell.getAttribute("data-stage"));
+
+async function assertSeparationTimeline(base: string, sample: SampleReader) {
+  const parked = await sample("separations", "blocked");
+  const { row, snapshot, timeline, steps } = parked;
   assert.deepEqual(row.pipeline.map(step => step.state), ["done", "done", "done", "done", "done", "active", "pending"]);
   assert.ok(steps.some(step => step.entries.some(entry => entry.kind === "decision" && entry.decision.state === "parked")));
-  const stages = runStatusTimeline(timeline, row.status, snapshot.detail.decision?.type);
-  await withTimeline(base, stages, async host => {
+  await withTimeline(base, statusStages(parked), async host => {
     const cells = Array.from(host.querySelectorAll("nav [data-stage]"));
     assert.deepEqual(cells.slice(1, 6).map(cell => [cell.querySelector("[data-one-line]")?.textContent, cell.getAttribute("data-stage")]), [
       ["Check", "completed"], ["Timecard", "completed"], ["Approve", "completed"], ["Terminations", "completed"], ["UCPath", "active"],
@@ -52,67 +52,75 @@ async function assertSeparationTimeline(base: string, queue: readonly QueueSurfa
   assert.deepEqual(timeline[5].substeps.map(step => step.state), ["active", "pending"]);
 }
 
-const running = [
-  ["person-lookup", 2, 4], ["ucpath-transaction-lookup", 1, 1], ["onbase-lookup", 1, 1], ["separations", 2, 7],
-  ["i9-check-start", 2, 4], ["onboarding", 5, 7], ["work-study", 1, 2], ["emergency-contact", 1, 2],
-  ["oath-signature", 2, 3], ["oath-upload", 2, 3],
-] as const;
-
-export async function assertSeededTimelines(base: string, queue: readonly QueueSurfaceWire[]) {
-  await assertSeparationTimeline(base, queue);
-  const client = createDashboardClient({ baseUrl: base });
-  for (const [workflow, current, total] of running) {
-    const row = queue.find(candidate => candidate.workflowId === workflow && candidate.status === "running");
-    assert.ok(row, workflow);
-    assert.equal(rowPresentation(row).steps?.count, `${String(current)} of ${String(total)}`, workflow);
-    assert.deepEqual(row.pipeline.flatMap((step, i) => step.state === "active" ? [i + 1] : []), [current], workflow);
-    const snapshot = await readRunLogs(client, { row, workflowLabel: workflow }, new AbortController().signal);
-    const { timeline, steps } = projectRunLogs(snapshot, client);
-    assert.deepEqual(timeline.flatMap((step, i) => step.state === "active" ? [i + 1] : []), [current], workflow);
-    const active = timeline[current - 1].substeps.filter(step => step.state === "active");
-    assert.equal(active.length, 1, workflow);
-    if (workflow === "i9-check-start") {
-      assert.equal(active[0].label, "Match selected roster rows");
-      assert.ok(timeline[0].substeps.some(step => step.id === "read-documents" && step.state === "completed"));
-    }
-    if (workflow === "oath-upload") {
-      assert.equal(active[0].label, "Verify every approved signer");
-      assert.deepEqual(timeline[0].substeps.map(step => step.state), ["skipped", "completed", "completed", "completed"]);
-      assert.ok(timeline[1].substeps.some(step => step.id === "members" && step.state === "completed"));
-    }
-    if (workflow === "onboarding") {
-      assert.ok(active[0].id.startsWith("reference-fields-"));
-      assert.ok(timeline[4].substeps.some(step => step.state === "pending"));
-      const prior = timeline.slice(0, 4).flatMap(step => step.substeps);
-      assert.deepEqual(prior.filter(step => ["roster-choice", "i9-lookup-child", "hire-review"].includes(step.id)).map(step => [step.id, step.state]),
-        [["roster-choice", "skipped"], ["i9-lookup-child", "skipped"], ["hire-review", "skipped"]]);
-      const fields = steps.flatMap(step => step.entries.flatMap(entry => entry.kind === "fields" ? entry.fields : []));
-      assert.ok(fields.some(field => field.label === "Hire match" && field.value === "Existing person"));
-      assert.ok(fields.some(field => field.label === "I-9 lookup" && field.value === "Not required"));
-      assert.ok(!fields.some(field => field.label === "I-9 status"));
-      await withTimeline(base, timeline, host => {
-        assert.deepEqual(Array.from(host.querySelectorAll("nav [data-stage]"), cell => cell.getAttribute("data-stage")),
-          ["completed", "completed", "completed", "completed", "active", "pending", "pending"]);
-      });
-    }
-  }
-  await assertOpenReview(base, queue);
+async function assertRunningActions(sample: SampleReader) {
+  const check = (await sample("i9-check-start", "running")).timeline;
+  assert.equal(check[1].substeps.find(step => step.state === "active")?.label, "Match selected roster rows");
+  assert.ok(check[0].substeps.some(step => step.id === "read-documents" && step.state === "completed"));
+  const upload = (await sample("oath-upload", "running")).timeline;
+  assert.equal(upload[1].substeps.find(step => step.state === "active")?.label, "Verify every approved signer");
+  assert.deepEqual(upload[0].substeps.map(step => step.state), ["skipped", "completed", "completed", "completed"]);
+  assert.ok(upload[1].substeps.some(step => step.id === "members" && step.state === "completed"));
 }
 
-async function assertOpenReview(base: string, queue: readonly QueueSurfaceWire[]) {
-  const client = createDashboardClient({ baseUrl: base });
-  const row = queue.find(candidate => candidate.workflowId === "separations" && candidate.status === "awaiting-approval" && candidate.operatorWait.state === "absent");
-  assert.ok(row);
-  const snapshot = await readRunLogs(client, { row, workflowLabel: "Separations" }, new AbortController().signal);
-  const { timeline } = projectRunLogs(snapshot, client);
+async function assertOnboardingTimeline(base: string, sample: SampleReader) {
+  const { timeline, steps } = await sample("onboarding", "running");
+  assert.ok(timeline[4].substeps.find(step => step.state === "active")?.id.startsWith("reference-fields-"));
+  assert.ok(timeline[4].substeps.some(step => step.state === "pending"));
+  const prior = timeline.slice(0, 4).flatMap(step => step.substeps);
+  assert.deepEqual(prior.filter(step => ["roster-choice", "i9-lookup-child", "hire-review"].includes(step.id)).map(step => [step.id, step.state]),
+    [["roster-choice", "skipped"], ["i9-lookup-child", "skipped"], ["hire-review", "skipped"]]);
+  const fields = steps.flatMap(step => step.entries.flatMap(entry => entry.kind === "fields" ? entry.fields : []));
+  assert.ok(fields.some(field => field.label === "Hire match" && field.value === "Existing person"));
+  assert.ok(fields.some(field => field.label === "I-9 lookup" && field.value === "Not required"));
+  assert.ok(!fields.some(field => field.label === "I-9 status"));
+  await withTimeline(base, timeline, host => {
+    assert.deepEqual(stageStates(host), ["completed", "completed", "completed", "completed", "active", "pending", "pending"]);
+  });
+  const completed = await sample("onboarding", "done");
+  await withTimeline(base, statusStages(completed), host => {
+    assert.deepEqual(stageStates(host), completed.timeline.map(() => "completed"));
+  });
+}
+
+const unselectedActions = [
+  ["onboarding", ["i9-profile-save", "i9-remote-create", "hire-create", "hire-receipt", "reference-fields-hire-receipt", "master-results"]],
+  ["oath-signature", ["skipped-signature"]],
+] as const;
+
+async function assertStoppedBranches(sample: SampleReader) {
+  for (const [workflow, unselected] of unselectedActions) {
+    for (const [status, stopped] of [["failed", "failed"], ["cancelled", "cancelled"], ["interrupted", "waiting"]] as const) {
+      const actions = (await sample(workflow, status)).timeline.flatMap(stage => stage.substeps);
+      assert.equal(actions.filter(step => step.state === stopped).length, 1, `${workflow} ${status}`);
+      const excluded = actions.filter(step => unselected.some(id => id === step.id));
+      assert.ok(excluded.every(step => step.state === "skipped" || step.state === "pending"), `${workflow} ${status}`);
+    }
+  }
+  const signed = (await sample("oath-signature", "done")).timeline;
+  assert.deepEqual(signed.map(stage => stage.state), ["completed", "completed", "completed"]);
+  assert.deepEqual(signed[1].substeps.map(step => [step.id, step.state]),
+    [["signer-route", "completed"], ["signer-employment", "completed"], ["employment-plan", "completed"], ["skipped-signature", "skipped"]]);
+}
+
+async function assertOpenReview(base: string, sample: SampleReader) {
+  const review = await sample("separations", "awaiting-approval");
+  const { row, snapshot, timeline } = review;
   assert.equal(snapshot.detail.gate.state, "open");
   assert.equal(row.pipeline[0].state, "blocked");
   assert.equal(timeline[0].state, "waiting");
   assert.equal(timeline[3].state, "pending");
   assert.ok(timeline[0].substeps.some(step => step.state === "waiting"));
-  await withTimeline(base, runStatusTimeline(timeline, row.status, snapshot.detail.decision?.type), host => {
+  await withTimeline(base, statusStages(review), host => {
     assert.ok(host.querySelector('nav [data-stage="waiting"] [aria-current="step"] [data-step="Extract"]'));
     assert.ok(host.querySelector('nav [data-stage="pending"] [data-one-line]') !== null);
     assert.equal(host.querySelectorAll('nav [data-stage="active"]').length, 0);
   });
+}
+
+export async function assertSeededTimelines(base: string, sample: SampleReader) {
+  await assertSeparationTimeline(base, sample);
+  await assertRunningActions(sample);
+  await assertOnboardingTimeline(base, sample);
+  await assertStoppedBranches(sample);
+  await assertOpenReview(base, sample);
 }
