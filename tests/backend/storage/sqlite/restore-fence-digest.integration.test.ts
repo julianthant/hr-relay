@@ -95,6 +95,11 @@ function insert(start: number, end: number) {
     SELECT CAST(i AS TEXT),'generated',CAST(i AS TEXT),1,'{}','2026-11-02T12:00:00.000Z' FROM n`;
 }
 
+function scratchArtifact(id: string, version = 1) {
+  return `INSERT INTO artifacts(id,kind,workflow,source_sha256,version,payload_json,created_at)
+    VALUES('${id}','imported','synthetic','${"a".repeat(64)}',${version},'{}','2026-11-02T12:00:00.000Z')`;
+}
+
 function artifactWriter(database: ReturnType<typeof AuthorityDatabase.open>, at: string, calls: Parameters<typeof witness.beginStoreWitness>[]) {
   return (occurrence: number, edit?: (raw: DatabaseSync) => void) => database.withAuthorityTransaction(repositories => {
     const call = calls.at(-1);
@@ -224,7 +229,10 @@ it.each([32, 2048, 8191, 8192, 8193])("updates only changed paths on an enrolled
     try {
       const existing = readFenceTree(database).root?.leaves ?? 0;
       assert.ok(existing < count);
-      save(insert(1, count - existing));
+      save(`${insert(3, count - existing)}; ${scratchArtifact("1")}; ${scratchArtifact("2")}`);
+      assert.equal(readFenceTree(database).root?.leaves, count);
+      const retained = database.prepare("SELECT * FROM artifacts WHERE id='3'").get();
+      assert.equal(retained?.kind, "generated");
       let prior = check();
       const point = 'SELECT * FROM artifacts WHERE "id"=?';
       for (const sql of [insert(count + 1, count + 1), "UPDATE artifacts SET version=2 WHERE id='1'",
@@ -235,9 +243,12 @@ it.each([32, 2048, 8191, 8192, 8193])("updates only changed paths on an enrolled
         prior = next;
       }
       assert.deepEqual(observedSave(() => save(`SAVEPOINT nested;
-        UPDATE artifacts SET id='discarded' WHERE id='1'; ROLLBACK TO nested; RELEASE nested;
-        UPDATE artifacts SET id='moved' WHERE id='1'`)), [point, point, point]);
-      check();
+        ${scratchArtifact("discarded")}; ROLLBACK TO nested; RELEASE nested;
+        DELETE FROM artifacts WHERE id='1'; ${scratchArtifact("moved", 3)}`)), [point, point, point]);
+      assert.equal(database.prepare("SELECT id FROM artifacts WHERE id IN ('1','2','discarded')").all().length, 0);
+      assert.equal(database.prepare("SELECT version FROM artifacts WHERE id='moved'").get()?.version, 3);
+      const moved = check();
+      assert.notEqual(moved, prior);
       const edit = "UPDATE artifacts SET version=version+1 WHERE id='moved'";
       if (count === 8193) {
         for (const gap of [true, false]) {
@@ -251,6 +262,8 @@ it.each([32, 2048, 8191, 8192, 8193])("updates only changed paths on an enrolled
       }
       assert.deepEqual(observedSave(() => save(edit)), [point]);
       check();
+      assert.deepEqual(database.prepare("SELECT * FROM artifacts WHERE id='3'").get(), retained);
+      assert.equal(readFenceTree(database).root?.leaves, count);
     } finally { closeFenceWriter(database); }
   } finally { await profile.close(); }
 });
@@ -272,8 +285,9 @@ it.each(["rollback", "unsettled commit"])("discards modified paths after %s and 
     db.exec("BEGIN IMMEDIATE");
     const write = prepareFenceCommit(db, 1, 1);
     assert.equal(write.publication, "original");
-    db.exec("UPDATE run_batches SET id='changed' WHERE id='1'");
+    assert.equal(db.prepare("UPDATE run_batches SET id='changed' WHERE id='1'").run().changes, 1);
     const next = write.finish(2);
+    assert.notEqual(next.digest, original.digest);
     assert.equal(next.digest, readFenceTree(db).digest);
     db.exec(outcome === "rollback" ? "ROLLBACK" : "COMMIT");
     releaseFenceRows(db);
