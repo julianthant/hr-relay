@@ -1,9 +1,8 @@
 import type { TypedStepView } from "./run-detail/typed-values.js";
 import { TimelineStepWireSchema, type TimelineDuration, type TimelineStepWire } from "../../../models/dashboard/run-detail.js";
-import type { DelegationWaitState } from "../../../models/run/summary.js";
 import type { RunFoldRecord } from "../projections/run-queue-projection.js";
 import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
-import { foldCategoryState, taskStateOf, type TaskSpanOutcome } from "../../../rules/runs/run-status.js";
+import { foldCategoryState, stageStateAt, stepStateAt, taskStateOf, type RunPosition, type TaskSpanOutcome } from "../../../rules/runs/run-status.js";
 import { ProjectionDegradedError } from "../commands/refusals.js";
 import { referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
 import { referenceStageSource, type projectRunTimeline } from "../../../workflow-kit/workflow-definition.js";
@@ -51,10 +50,9 @@ type StepInput = {
   timeline: ReturnType<typeof projectRunTimeline>;
   row: RunFoldRecord;
   attempt: number;
-  runTerminal: boolean;
+  position: RunPosition;
   runCancelled: boolean;
   replaySource: (nodeId: string) => { attempt: number; claimGeneration?: number } | undefined;
-  wait: DelegationWaitState | null | undefined;
   typed: ReadonlyMap<string, TypedStepView>;
   referenceReviews: ReadonlySet<string>;
 };
@@ -172,10 +170,10 @@ function stepMembers(category: StepInput["timeline"][number], members: Member[])
 }
 
 export function buildTimelineSteps(input: StepInput): TimelineStepWire[] {
-  const { runTerminal, runCancelled, wait, typed, referenceReviews } = input;
+  const { position, runCancelled, typed, referenceReviews } = input;
   const memberOf = memberReader(input);
   const steps = input.timeline.flatMap((category) => {
-    const members = category.nodes.map(memberOf).filter(member =>
+    const members = category.nodes.map(memberOf).map(member => ({ ...member, state: stepStateAt(member.state, member.nodeId, position) })).filter(member =>
       referenceComparisonForGate(member.nodeId) === undefined
       || referenceReviews.has(member.nodeId) || member.state === "skipped");
     if (members.length === 0) return [];
@@ -186,8 +184,7 @@ export function buildTimelineSteps(input: StepInput): TimelineStepWire[] {
       key: category.key,
       label: category.label,
       ...(category.system === undefined ? {} : { system: category.system }),
-      state: wait != null && (category.key === wait.nodeId || category.nodes.some(node => node.id === wait.nodeId))
-        ? wait.state === "blocked" ? "blocked" : "active" : foldCategoryState(members.map((member) => member.state), runTerminal),
+      state: stageStateAt(category, members.map((member) => member.state), position),
       ...(measured.length > 0 ? { durationSec: Math.round(totalMs / 1000) } : {}),
       ...(maxExecutions >= 2 ? { executions: maxExecutions } : {}),
       members: stepMembers(category, members),

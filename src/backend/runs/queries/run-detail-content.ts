@@ -106,11 +106,10 @@ export function detailTimeline(facts: DetailFacts, events: ReturnType<typeof pro
       steps: buildTimelineSteps({
         timeline: facts.timeline, row,
         attempt: authority.envelope.attempt,
-        runTerminal: authority.lifecycle.state === "terminal",
+        position: runPositionOf(authority.lifecycle, delegationWait, facts.timeline),
         runCancelled: authority.lifecycle.state === "terminal" && authority.lifecycle.outcome === "cancelled",
         replaySource: replayPresentation(authority, { readReplayEvent,
           readRunResult: runId => evidence.readRunResult?.(runId) }, readCheckpoints),
-        wait: delegationWait,
         typed: canonical === undefined ? new Map() : projectTypedSteps(authority, canonical.descriptors.resolve(authority.envelope.workflow)),
         referenceReviews,
       }),

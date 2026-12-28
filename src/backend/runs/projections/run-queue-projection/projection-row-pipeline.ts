@@ -2,7 +2,7 @@ import type { QueueSurfaceWire } from "../../../../models/dashboard/projection.j
 import { referenceComparisonForGate } from "../../../../models/processing/workbooks/reference-fields.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { DelegationWaitState } from "../../../../models/run/summary.js";
-import { foldCategoryState, taskStateOf, type TaskExecutionState } from "../../../../rules/runs/run-status.js";
+import { runPositionOf, stageStateAt, stepStateAt, taskStateOf, type RunPosition, type TaskExecutionState } from "../../../../rules/runs/run-status.js";
 import { runTimelineOwnerResolver } from "../../../../rules/runs/run-timeline-owner.js";
 import { projectRunTimeline } from "../../../../workflow-kit/workflow-definition.js";
 import { nodeIdOfTaskSpanPath } from "../../lifecycle/support.js";
@@ -79,16 +79,15 @@ function projectCategory(input: Readonly<{
   spanByNode: ReadonlyMap<string, StepPresentation>;
   measure: (nodeId: string) => Measure;
   replayed: (nodeId: string) => boolean;
-  wait: DelegationWaitState | null | undefined;
-  runTerminal: boolean;
+  position: RunPosition;
 }>): PipelineStep {
-  const { category, openGates, resolvedGates, spanByNode, measure, replayed, wait, runTerminal } = input;
+  const { category, openGates, resolvedGates, spanByNode, measure, replayed, position } = input;
   const members = category.nodes.filter(({ id }) =>
     referenceComparisonForGate(id) === undefined || openGates.has(id) || resolvedGates.has(id) || spanByNode.get(id)?.outcome === "skipped");
   const states = members.map(({ id }) => {
     if (openGates.has(id)) return "blocked";
     const span = spanByNode.get(id);
-    if (span !== undefined) return stepState(span);
+    if (span !== undefined) return stepStateAt(stepState(span), id, position);
     return resolvedGates.has(id) || replayed(id) ? "done" : "pending";
   });
   const measurements = members.map(({ id }) => measure(id));
@@ -102,8 +101,7 @@ function projectCategory(input: Readonly<{
   return {
     id: String(category.key),
     label: category.label,
-    state: wait !== null && wait !== undefined && (String(category.key) === wait.nodeId || category.nodes.some(node => String(node.id) === wait.nodeId))
-      ? wait.state === "blocked" ? "blocked" : "active" : foldCategoryState(states, runTerminal),
+    state: stageStateAt(category, states, position),
     ...(measured.length > 0 ? { durationSec: Math.round(durationMs / 1000) } : {}),
     ...(executions === undefined ? {} : { executions }),
   };
@@ -119,7 +117,6 @@ export function projectQueuePipeline(input: Readonly<{
   const { run, state, wait, descriptors } = input;
   if (state.revision === 0) return [];
   const { workflow, attempt } = run.envelope;
-  const runTerminal = run.lifecycle.state === "terminal";
   const openGates = new Set<string>(run.lifecycle.state === "parked-gate" ? [run.lifecycle.gateId] : []);
   const descriptor = descriptors.resolve(workflow);
   const resolvedGates = new Set<string>(readStoredGateRecords(input, run, storedWorkflowView(() => descriptor, workflow)).map(result => result.gateId));
@@ -135,6 +132,7 @@ export function projectQueuePipeline(input: Readonly<{
   const source = replayPresentation(run, input.authority, () =>
     input.authority.listCheckpoints(run.envelope.workflow, run.envelope.itemId, run.envelope.runId));
   const replayed = (id: string) => source(id) !== undefined;
-  return projectRunTimeline(descriptor, recorded).map(category =>
-    projectCategory({ category, openGates, resolvedGates, spanByNode, measure, replayed, wait, runTerminal }));
+  const timeline = projectRunTimeline(descriptor, recorded);
+  const position = runPositionOf(run.lifecycle, wait, timeline);
+  return timeline.map(category => projectCategory({ category, openGates, resolvedGates, spanByNode, measure, replayed, position }));
 }
