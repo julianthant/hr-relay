@@ -42,8 +42,7 @@ function dataSectionOf({ takeover, route }: Workspace): string | undefined {
 
 function pendingActivityDay({ revealed, dayView }: Workspace) {
   if (revealed) return undefined;
-  if (dayView.requested !== undefined) return dayView.loading ? dayView.requested : undefined;
-  return dayView.inboxState.day.state === "loading" ? dayView.inboxDay : undefined;
+  return dayView.state.openingDay ?? dayView.inboxState.openingDay;
 }
 
 function dataContentOf(workspace: Workspace, section: string | undefined): ReactNode {

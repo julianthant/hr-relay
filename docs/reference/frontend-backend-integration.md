@@ -241,8 +241,10 @@ backend paths are connected to that preview.
 
 On a cold Analytics link, intervals containing the opening queue or inbox day wait for its first
 snapshot or failure before reading. The first snapshot establishes the run revision for that day.
-Other intervals can load in parallel. Runs and Workflows share one population read per distinct
-calendar interval. Assistant reuses a
+A reset invalidates the population without reopening that wait. A new day request has its own
+first snapshot or failure. Other intervals can load in parallel.
+
+Runs and Workflows share one population read per distinct calendar interval. Assistant reuses a
 matching population, including one still loading. For a separate interval it reads the activity
 summary and keeps only the message and proposed action counts. A drilldown uses the population
 of the section that opened it. A section joining a retained population checks its snapshot lifetime.
