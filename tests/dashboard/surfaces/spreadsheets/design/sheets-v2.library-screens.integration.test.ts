@@ -172,6 +172,8 @@ it('reports every seeded store difference by change and category without reveali
 
 it('keeps journey and cleanup failures in order without exposing their output', async () => {
   const fail = () => { throw new Error('synthetic private output'); };
+  await assert.rejects(checkpoint('picker startup', fail), { message: 'picker startup failed' });
+  await assert.rejects(checkpoint('signed-out Assistant', fail), { message: 'signed-out Assistant failed' });
   await assert.rejects(steps([
     ['journey', () => Promise.reject(new Error('synthetic private response'))],
     ['dispose', fail],
@@ -184,19 +186,27 @@ it('keeps journey and cleanup failures in order without exposing their output', 
 });
 
 it('reports readiness and confirmed release failures together without child output', async () => {
-  const failure = new Error('synthetic private output');
-  const fail = () => { throw failure; };
-  await assert.rejects(steps([['readiness', () => startOwnedChild({
-    command: process.execPath, args: ['-e', 'process.once("message", () => process.disconnect()); process.send("ready")'], stdio: 'ipc',
-    env: workerBootstrapEnvironment(), readyMs: 30_000, stopMs: 5_000,
-    async ready(child, signal) {
-      await once(child, 'message', { signal });
-      throw failure;
-    },
-    release: () => finishStore(fail, fail, fail),
-  })]]), {
-    message: 'readiness failed, readiness failed (release failed, compare failed, remove failed)',
+  const fail = () => { throw new Error('synthetic private output'); };
+  const release = () => finishStore(fail, fail, fail);
+  const env = workerBootstrapEnvironment();
+  const ready = 'process.send({ type: "hrauto-dashboard-ready", backendPort: 1, lockPort: 2 })';
+  const sentinel = 'process.stderr.write("synthetic private stderr")';
+  const early = ['-e', `process.once("message", () => process.disconnect()); ${sentinel}; process.send("private invalid readiness")`];
+  const shutdown = ['-e', `process.once("message", () => { ${sentinel}; process.disconnect() }); ${ready}`];
+  const exited = ['-e', `process.once("message", () => { ${sentinel}; process.exitCode = 1; process.disconnect() }); ${ready}`];
+  const cleanup = 'release failed, compare failed, remove failed';
+  await assert.rejects(serve({ args: early, env, release }, fail), {
+    message: `readiness failed, readiness failed (${cleanup}) [stderr present]`,
   });
+  await assert.rejects(serve({ args: exited, env, release }, () => checkpoint('hidden UI', fail)), {
+    message: `journey failed (hidden UI failed), stop failed (ChildExitError), stop failed (${cleanup}) [stderr present]`,
+  });
+  const normal = { args: shutdown, env, release: () => Promise.resolve() };
+  assert.equal(await serve(normal, () => Promise.resolve()), 'stderr present');
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('synthetic private response', { status: 503 }));
+  await assert.rejects(serve(normal, async net => {
+    await assert.rejects(net.client.readProfileSession());
+  }), { message: 'seeded responses failed (HTTP 5xx) [stderr present]' });
 });
 
 function fileCategory(entry: string) {
