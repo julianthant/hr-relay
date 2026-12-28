@@ -8,7 +8,8 @@ export const ANALYTICS_STORY_RANGE = `${ACTIVITY_SAMPLE_RANGE.from}..${ACTIVITY_
 
 export const LONG_LOG_PATH = {
   workflowLabel: "Person lookup for academic employees with concurrent appointments across multiple departments, campuses and medical centers",
-  subject: "Morrow-Rivera, Bea Alexandra María Chen 王小明 · Visiting Scholar and Research Associate · Department of Environmental Sciences",
+  subject: "Morrow-Rivera, Bea Alexandra María Chen 王小明 · Visiting Scholar and Research Associate · Department of Environmental Sciences" +
+    " · Joint appointment with the Center for Marine Research and the Institute for Coastal Studies",
 };
 
 export type AnalyticsExport = "never" | "fail";

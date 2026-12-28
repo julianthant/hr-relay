@@ -135,13 +135,15 @@ async function inspectLogPath(page: Page) {
   const first = path.getByRole("button", { name: "Analytics", exact: true });
   const title = `${LONG_LOG_PATH.workflowLabel} · done runs`;
   const parent = path.getByRole("button", { name: title, exact: true });
-  const current = path.getByRole("group", { name: LONG_LOG_PATH.subject, exact: true });
+  const current = path.locator('[aria-current="page"]');
   const logs = page.getByRole("region", { name: "Selected run logs" });
   const heading = logs.getByRole("heading", { level: 2, name: LONG_LOG_PATH.subject, exact: true });
   await heading.waitFor();
   await page.evaluate(() => document.fonts.ready);
   const before = await heading.boundingBox();
-  if (!before || await current.evaluate(node => node.tabIndex >= 0)) throw new Error("Expected visible Logs and a static current label");
+  const staticLabel = await current.evaluate((node, text) => node.textContent === text && node.tabIndex === -1 &&
+    !node.hasAttribute("role") && !node.hasAttribute("aria-label"), LONG_LOG_PATH.subject);
+  if (!before || !staticLabel) throw new Error("Expected visible Logs and the full current label as plain text");
   for (const item of [parent, current]) {
     const clipped = await item.evaluate(node => node.clientWidth > 0 && node.scrollWidth > node.clientWidth && getComputedStyle(node).textOverflow === "ellipsis");
     if (!clipped) throw new Error("Expected both long path labels to truncate");
@@ -153,6 +155,7 @@ async function inspectLogPath(page: Page) {
       node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight, name);
     if (!fits) throw new Error("The visible tooltip must show the whole name");
     const box = await tip.boundingBox();
+    if (name === LONG_LOG_PATH.subject && box && box.height <= 28) throw new Error("Expected a wrapped run name");
     const nav = await path.boundingBox();
     const after = await heading.boundingBox();
     const viewport = page.viewportSize();
