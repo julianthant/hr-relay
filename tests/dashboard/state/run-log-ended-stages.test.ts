@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { describe, it } from "vitest";
+import { NotePageSchema, RunDetailWireSchema } from "../../../src/models/dashboard/run-detail.js";
+import { projectRunLogs } from "../../../src/dashboard/state/run-log-projection.js";
+import { AT, detail, nativeOf, OTHER, page, RUN } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
+
+type State = "pending" | "done" | "skipped" | "failed" | "cancelled" | "active";
+type Member = readonly [nodeId: string, state: State, durationSec?: number];
+type Stage = readonly [key: string, state: State, members: readonly Member[]];
+type Preview = Readonly<{ id: string; state: "exercised" | "unavailable" | "skipped"; detail: string; submitNotClicked?: true }>;
+type Ending = Readonly<{ status: string; outcome: unknown }>;
+
+const ended = (result: string, rehearsal?: true) => ({ state: "terminal", result, completedAt: AT, ...(rehearsal && { rehearsal }) });
+const dryRun: Ending = { status: "done", outcome: ended("partial", true) };
+const liveRun: Ending = { status: "done", outcome: ended("done-with-warnings") };
+const open = (status: string): Ending => ({ status, outcome: { state: "absent", reason: `run is ${status}` } });
+const childPreview = { state: "exercised", detail: "Previewed child changes without saving." } as const;
+const needsLiveRun = { state: "unavailable", detail: "Needs a result from a live run" } as const;
+
+function project({ status, outcome }: Ending, stages: readonly Stage[], logs: Readonly<{ preview?: readonly Preview[]; loggedNode?: string }> = {}) {
+  const base = detail();
+  const steps = stages.map(([key, state, members]) => ({ key, label: key, state,
+    ...(members.some(([, , seconds]) => seconds !== undefined) && { durationSec: members.reduce((sum, [, , seconds = 0]) => sum + seconds, 0) }),
+    members: members.map(([nodeId, memberState, durationSec]) => ({ nodeId, categoryKey: key, label: nodeId, state: memberState,
+      ...(durationSec !== undefined && { durationSec }) })) }));
+  const events = stages.flatMap(([key, , members]) => members.flatMap(([nodeId, state]) => state === "pending" ? [] : [{ key, nodeId, state }]))
+    .map(({ key, nodeId, state }, index) => {
+      const native = nativeOf(RUN, index + 10, nodeId);
+      return { native, categoryKey: key, noteId: native.eventId, sequence: index, at: AT, label: nodeId, state,
+        notRun: state === "skipped" ? { state: "present", reason: "condition-false" } : { state: "absent", reason: "ran" } };
+    });
+  const served = RunDetailWireSchema.parse({ ...base, header: { ...base.header, status }, outcome, timeline: { steps, events } });
+  const { loggedNode, preview } = logs;
+  const native = nativeOf(RUN, 90, loggedNode);
+  const note = { native, noteId: OTHER, runId: RUN, sequence: 0, at: AT, level: "warning", message: "Recorded on this step" };
+  const rows = loggedNode === undefined ? [] : [{ kind: "note", native, logId: OTHER, sequence: 0, note }];
+  const shown = NotePageSchema.parse({ ...page(), rows, notes: rows.map(row => row.note),
+    ...(preview && { dryRunPreview: { state: "available", coverage: "full", stages: preview.map(stage => ({ label: stage.id, ...stage })) } }) });
+  return projectRunLogs({ detail: served, logs: shown, sections: [], unavailableEvidence: [] }, { artifactUrl: id => id }).timeline;
+}
+
+const labels = (timeline: ReturnType<typeof project>) => timeline.map(stage => [stage.statusLabel, stage.substeps.map(step => step.statusLabel)]);
+const partStage: Stage = ["write", "pending", [["plan", "done", 3], ["save", "pending"]]];
+const unrunStage: Stage = ["file", "pending", [["other-path", "skipped", 0], ["file-it", "pending"]]];
+
+describe("the timeline of a finished dry run", () => {
+  it("says Not run for steps nothing ran and Partly run beside recorded work", () => {
+    const timeline = project(dryRun, [["read", "done", [["read-it", "done", 2]]], partStage, unrunStage]);
+    assert.deepEqual(labels(timeline), [[undefined, [undefined]], ["Partly run", [undefined, "Not run"]], ["Not run", [undefined, "Not run"]]]);
+    assert.deepEqual(timeline.map(stage => stage.state), ["completed", "pending", "pending"]);
+  });
+
+  it("keeps the time of a partly run step and shows none for a step that never ran", () => {
+    const [part, unrun] = project(dryRun, [partStage, unrunStage]);
+    assert.equal(part.durationLabel, "3s");
+    assert.ok(part.time !== undefined);
+    assert.equal(unrun.durationLabel, undefined);
+    assert.equal(unrun.time, undefined);
+    assert.ok(unrun.stepId !== undefined, "the recorded skip stays one click away");
+  });
+
+  it.each([
+    { name: "a previewed child run", preview: childPreview, label: "Previewed" },
+    { name: "a prepared publication", preview: { state: "exercised", detail: "Prepared and checked without saving. Historical partial preview; later stages were not recorded." }, label: "Previewed" },
+    { name: "a filled form", preview: { state: "exercised", detail: "Filled, verified and captured without submitting", submitNotClicked: true }, label: "Previewed" },
+    { name: "a step that needs a live result", preview: needsLiveRun, label: "Not run" },
+    { name: "a skipped step", preview: { state: "skipped", detail: "Not needed for this run" }, label: "Not run" },
+    { name: "a completed step without a record", preview: { state: "exercised", detail: "Completed from recorded workflow evidence." }, label: "Not recorded" },
+    { name: "an unreadable save preview", preview: { state: "unavailable", detail: "Save preview unavailable" }, label: "Not recorded" },
+  ] as const)("reads $name as $label", ({ preview, label }) => {
+    const timeline = project(dryRun, [["save", "pending", [["save-it", "pending"]]]], { preview: [{ id: "save-it", ...preview }] });
+    assert.deepEqual(labels(timeline), [[label, [label]]]);
+  });
+
+  it("separates a stage that was only previewed from one that also needed a live result", () => {
+    const timeline = project(dryRun, [
+      ["children", "pending", [["approve", "done", 1], ["children-run", "pending"]]],
+      ["publish", "pending", [["publish-it", "pending"], ["receipt", "pending"]]],
+    ], { preview: [{ id: "children-run", ...childPreview }, { id: "publish-it", ...childPreview }, { id: "receipt", ...needsLiveRun }] });
+    assert.deepEqual(labels(timeline), [["Previewed", [undefined, "Previewed"]], ["Partly run", ["Previewed", "Not run"]]]);
+  });
+
+  it("does not claim Not run for a step with a log line when the preview cannot be read", () => {
+    const timeline = project(dryRun, [["save", "pending", [["save-it", "pending"]]]], { loggedNode: "save-it" });
+    assert.deepEqual(labels(timeline), [["Not recorded", ["Not recorded"]]]);
+    assert.ok(timeline[0].time !== undefined);
+  });
+});
+
+it("says a finished live run has no record instead of claiming its save never ran", () => {
+  assert.deepEqual(labels(project(liveRun, [partStage, unrunStage])),
+    [["Partly recorded", [undefined, "Not recorded"]], ["Not recorded", [undefined, "Not recorded"]]]);
+});
+
+it.each(["failed", "cancelled"] as const)("marks what a %s run never reached", status => {
+  const timeline = project({ status, outcome: ended(status) }, [
+    partStage, ["stop", status, [["before", "pending"], ["stopped", status, 1], ["after", "pending"]]], ["later", "pending", [["later-it", "pending"]]],
+  ]);
+  assert.deepEqual(labels(timeline), [
+    ["Partly recorded", [undefined, "Not recorded"]], [undefined, [undefined, undefined, "Not reached"]], ["Not reached", ["Not reached"]],
+  ]);
+});
+
+it.each(["queued", "running", "cancelling", "awaiting-approval", "blocked", "interrupted"])("keeps future steps of a %s run upcoming", status => {
+  const timeline = project(open(status), [["read", "done", [["read-it", "done", 2]]], ["save", "pending", [["save-it", "pending"]]]]);
+  assert.deepEqual(labels(timeline), [[undefined, [undefined]], [undefined, [undefined]]]);
+});

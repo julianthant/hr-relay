@@ -42,6 +42,9 @@ describe("the logs of a separations dry run", () => {
     assert.ok(preview.querySelector('[aria-label="Dry-run sample"]'), "a made-up transaction number is marked as a sample");
     const details = [...preview.querySelectorAll("dt span")].map(span => span.textContent);
     assert.equal(details.filter(detail => detail === "Filled, verified and captured without submitting").length, 3);
+    const names = [...logs()?.querySelectorAll('[aria-label="Run timeline"] [data-stage] [aria-label]') ?? []].map(step => step.getAttribute("aria-label") ?? "");
+    assert.deepEqual(names.filter(name => name.includes("Upcoming")), []);
+    assert.deepEqual(names.slice(-2).map(name => name.split(" · ").includes("Partly run")), [true, true], names.join("\n"));
     const lastTime = [...feed()?.querySelectorAll("time") ?? []].at(-1);
     assert.ok(lastTime);
     assert.equal(lastTime.compareDocumentPosition(preview), Node.DOCUMENT_POSITION_FOLLOWING, "the result comes after the last step");

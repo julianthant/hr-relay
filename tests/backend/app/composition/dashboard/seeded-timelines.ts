@@ -125,10 +125,49 @@ async function assertOpenReview(base: string, sample: SampleReader) {
   });
 }
 
+const endings = [
+  ["separations", "done", ["Partly run", "Not run", "Not run"]],
+  ["onboarding", "done", ["Not run", "Not run"]],
+  ["work-study", "done", ["Partly run"]],
+  ["i9-check-start", "done", ["Not run"]],
+  ["emergency-contact", "done", ["Not run"]],
+  ["oath-signature", "done", ["Partly run"]],
+  ["oath-upload", "done", ["Not run", "Not run"]],
+  ["person-lookup", "cancelled", ["Not reached"]],
+  ["person-lookup", "interrupted", ["Upcoming", "Upcoming"]],
+] as const;
+
+function openStage(cell: Element) {
+  const name = cell.querySelector("[aria-label]")?.getAttribute("aria-label") ?? "";
+  const status = /(?:Upcoming|Not reached|Not run|Partly run)/u.exec(name)?.[0];
+  return { status, visible: cell.querySelector(".log-meta > span")?.textContent, timed: /\d{1,2}:\d{2}:\d{2}|\d+s/u.test(name) };
+}
+
+async function assertEndedTimelines(base: string, sample: SampleReader) {
+  for (const [workflow, status, expected] of endings) {
+    const ended = await sample(workflow, status);
+    await withTimeline(base, statusStages(ended), host => {
+      const stages = Array.from(host.querySelectorAll('nav [data-stage="pending"]'), openStage);
+      assert.deepEqual(stages, expected.map(label => ({ status: label, visible: label === "Upcoming" ? undefined : label, timed: label === "Partly run" })), `${workflow} ${status}`);
+    });
+  }
+  const hire = await sample("onboarding", "done");
+  await withTimeline(base, statusStages(hire), async host => {
+    const stage = host.querySelector<HTMLElement>('nav [data-stage="pending"] [aria-label]');
+    assert.ok(stage);
+    await act(async () => stage.focus());
+    const card = host.ownerDocument.querySelector(".log-step-card");
+    assert.equal(card?.querySelector(".log-step-card-meta")?.textContent, "Not run");
+    const unrun = Array.from(card?.querySelectorAll(".log-step-card-rows li") ?? []).filter(row => row.querySelector("svg.lucide-circle") !== null);
+    assert.deepEqual(unrun.map(row => row.querySelector("span:last-child")?.textContent), ["Not run", "Not run", "Not run"]);
+  });
+}
+
 export async function assertSeededTimelines(base: string, sample: SampleReader) {
   await assertSeparationTimeline(base, sample);
   await assertRunningActions(sample);
   await assertOnboardingTimeline(base, sample);
   await assertStoppedBranches(sample);
   await assertOpenReview(base, sample);
+  await assertEndedTimelines(base, sample);
 }

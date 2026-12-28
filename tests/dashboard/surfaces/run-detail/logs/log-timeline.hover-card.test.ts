@@ -77,4 +77,19 @@ describe("Logs timeline hover card", () => {
     assert.equal(card.querySelectorAll("li").length, 0);
     assert.match(card.textContent ?? "", /Write record/u);
   });
+
+  it("shows how an ended step finished in its bar, name and card", async () => {
+    await mount([
+      { id: "part", stepId: "part", label: "Save contacts", state: "pending", statusLabel: "Partly run", time: "09:10:00", durationLabel: "3s", substeps: [
+        { id: "plan", label: "Plan the save", state: "completed", durationLabel: "3s" }, { id: "save", label: "Save", state: "pending", statusLabel: "Not run" }] },
+      { id: "unrun", stepId: "unrun", label: "File the request", state: "pending", statusLabel: "Not run", substeps: [] },
+      stages[1],
+    ]);
+    const buttons = Array.from(document.querySelectorAll("nav button"));
+    assert.deepEqual(buttons.map(button => button.ariaLabel), ["Save contacts · Partly run · 09:10:00 · 3s", "File the request · Not run", "Write record · Upcoming"]);
+    assert.deepEqual(buttons.map(button => button.querySelector(".log-meta > span")?.textContent), ["Partly run", "Not run", undefined]);
+    await focus(/Save contacts/u);
+    assert.equal(document.querySelector(".log-step-card-meta")?.textContent, "Partly run · 3s");
+    assert.deepEqual(Array.from(document.querySelectorAll(".log-step-card-rows li"), row => row.textContent), ["Plan the save3s", "SaveNot run"]);
+  });
 });

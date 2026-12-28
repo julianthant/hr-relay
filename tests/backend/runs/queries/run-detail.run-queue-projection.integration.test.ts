@@ -320,12 +320,12 @@ describe("settled run presentation retains skip reasons and measured timing", ()
   });
 
   it.each([
-    { phase: "running", crm: "active", dates: "pending", replay: false },
-    { phase: "running", crm: "active", dates: "replayed", replay: true },
-    { phase: "failed", crm: "failed", dates: "pending", replay: false },
-    { phase: "done", crm: "done", dates: "pending", replay: false },
-    { phase: "done", crm: "done", dates: "replayed", replay: true },
-  ] as const)("keeps skips, $phase work, and replay evidence aligned in Queue and Logs (authenticated=$replay)", async ({ phase, crm, dates, replay }) => {
+    { phase: "running", crm: "active", dates: "pending", replay: false, ended: undefined },
+    { phase: "running", crm: "active", dates: "replayed", replay: true, ended: undefined },
+    { phase: "failed", crm: "failed", dates: "pending", replay: false, ended: "Not reached" },
+    { phase: "done", crm: "done", dates: "pending", replay: false, ended: "Not recorded" },
+    { phase: "done", crm: "done", dates: "replayed", replay: true, ended: undefined },
+  ] as const)("keeps skips, $phase work, and replay evidence aligned in Queue and Logs (authenticated=$replay)", async ({ phase, crm, dates, replay, ended }) => {
     const { w, descriptors, runId, endedAt } = await seedChecklistPhase(phase, replay);
     const detail = buildRunDetail({ runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline,
       projection: w.projection, authority: w.authority, descriptors }, runId);
@@ -346,7 +346,7 @@ describe("settled run presentation retains skip reasons and measured timing", ()
     assert.equal(detail.timeline.events.some(event => event.native?.nodeId === "crm-dates"), false);
     const rendered = projectRunLogs({ detail, logs: { runId: detail.runId, rows: [], notes: [], nextCursor: { state: "absent", reason: "end-of-page" } },
       sections: [], unavailableEvidence: [] }, { artifactUrl: () => "unused" });
-    assert.equal(rendered.timeline.find(stage => stage.id === "crm-dates")?.statusLabel, phase === "failed" ? "Not reached" : undefined);
+    assert.equal(rendered.timeline.find(stage => stage.id === "crm-dates")?.statusLabel, ended);
     assertFailedSubsteps(rendered, phase);
     if (phase === "running" && !replay) assert.deepEqual(await assistantLogsOf(() => detail, runId)(), { total: 3, steps: [
       { at: endedAt, label: "searching", stepLabel: "Search for person", state: "done", skipped: null },
