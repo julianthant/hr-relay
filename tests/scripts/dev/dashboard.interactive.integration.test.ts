@@ -1,38 +1,21 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, rmSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { runDevDashboard } from "../../../scripts/dev/dashboard.js";
-import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
-import { runEntry } from "../seeds/node-child.js";
-
-async function freePorts(): Promise<readonly number[]> {
-  const locks = await Promise.all([0, 0, 0].map(port => RuntimeLifetimeLock.acquire(port)));
-  const ports = locks.map(lock => lock.port);
-  await Promise.all(locks.map(lock => lock.close()));
-  return ports;
-}
+import { rehearsalEnvironment, rehearsalFolder, seedRehearsal } from "./interactive-rehearsal.js";
 
 it("serves an interactive rehearsal that names itself, refuses outside work and closes cleanly", async () => {
-  const temporary = mkdtempSync(join(realpathSync(tmpdir()), "relay-interactive-")), storeDirectory = join(temporary, "store");
+  const temporary = rehearsalFolder();
   try {
-    mkdirSync(storeDirectory, { mode: 0o700 });
-    await runEntry(["scripts/seeds/scenarios.ts", "everyday", storeDirectory], "development");
-    const [backendPort, lockPort, frontendPort] = await freePorts();
-    assert.ok(backendPort && lockPort && frontendPort);
-    const signals = new EventEmitter(), errors: string[] = [], origin = `http://127.0.0.1:${String(frontendPort)}`;
-    const done = runDevDashboard({ seeded: { storeDirectory, backendPort, lockPort, frontendPort }, interactive: true, signals,
+    const { launch, origin } = await seedRehearsal(temporary);
+    const signals = new EventEmitter(), errors: string[] = [];
+    const done = runDevDashboard({ seeded: launch, interactive: true, signals,
       writeError: error => { errors.push(error); } });
     try {
       const environment = await Promise.race([
         done.then(code => { throw new Error(`interactive exited ${String(code)}: ${errors.join("")}`); }),
-        vi.waitFor(async () => {
-          const response = await fetch(`${origin}/api/v1/environment`);
-          assert.equal(response.status, 200);
-          return await response.json() as unknown;
-        }, { timeout: 18_000 }),
+        vi.waitFor(() => rehearsalEnvironment(origin), { timeout: 18_000 }),
       ]);
       expect(environment).toEqual({ kind: "installed", profile: "development", scenario: "everyday", interactive: true });
       const state = await (await fetch(`${origin}/api/v1/profile/state`)).json() as unknown;
@@ -44,6 +27,6 @@ it("serves an interactive rehearsal that names itself, refuses outside work and 
       }
     } finally { signals.emit("SIGTERM"); }
     assert.equal(await done, 0, errors.join(""));
-    assert.equal(existsSync(`${storeDirectory}.seeded-running`), false);
+    assert.equal(existsSync(`${launch.storeDirectory}.seeded-running`), false);
   } finally { rmSync(temporary, { recursive: true, force: true }); }
 }, 60_000);
