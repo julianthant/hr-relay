@@ -34,7 +34,6 @@ import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixt
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { restoreSchema20CompletionFixture } from "../../../support/fixtures/storage/historical-run-schema.js";
 import { stoppedLoginStore } from "../../../support/fixtures/storage/stopped-login.js";
-
 const marker10States = ["missing", "damaged", "handoff", "interrupted", "seal", "registry", "witness", "credential", "browser", "missing-backup"] as const;
 type Marker10State = typeof marker10States[number];
 function makeMarker10StoreUnavailable(state: Marker10State, path: string, paths: ReturnType<typeof stoppedLoginStore>, credentials: string) {
@@ -44,7 +43,6 @@ function makeMarker10StoreUnavailable(state: Marker10State, path: string, paths:
   if (state === "registry") writeFileSync(paths.registry, JSON.stringify({ ...paths.prior, revision: paths.prior.revision + 1 }));
   if (state === "credential") writeFileSync(credentials, "incompatible synthetic credential");
 }
-
 function assertMarker10Refused({ state, path, journalPath, paths, credentials, browserCalls, before }: {
   state: Marker10State; path: string; journalPath: string; paths: ReturnType<typeof stoppedLoginStore>; credentials: string;
   browserCalls: number | undefined; before: Readonly<{ registry: Buffer; witness: Buffer; credentials: Buffer }>;
@@ -59,7 +57,6 @@ function assertMarker10Refused({ state, path, journalPath, paths, credentials, b
   assert.deepEqual(readFileSync(credentials), before.credentials);
   assert.deepEqual(JSON.parse(readFileSync(paths.marker, "utf8")), { schemaVersion: 10 });
 }
-
 async function interruptMarker10Settlement(start: () => Promise<void>, registry: string, journal: string) {
   const rename = fs.renameSync;
   const interrupt = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
@@ -73,7 +70,6 @@ async function interruptMarker10Settlement(start: () => Promise<void>, registry:
     syncBuiltinESMExports();
   }
 }
-
 async function exercisePredecessorHandoff({ workspace, lifetime, clock, control, profileId }: {
   workspace: string; lifetime: RuntimeLifetimeLock; clock: TestClock; control: string; profileId: string;
 }) {
@@ -532,6 +528,10 @@ it("opens at startup and restore exactly the upgradeable stopped versions plus t
   assert.equal(SUPPORTED_STOPPED_AUTHORITY_SCHEMA_VERSIONS.at(-1), CURRENT_AUTHORITY_SCHEMA_VERSION - 1);
 });
 
+const projectionSqlite = {
+  open: (path: string) => new DatabaseSync(path),
+  close: (database: DatabaseSync) => DatabaseSync.prototype.close.call(database),
+};
 function verifyProjectionRecovery(path: string, lifetime: RuntimeLifetimeLock, proof: ReturnType<typeof projectionWitness>) {
   assert.equal(startupStandingForProfile(lifetime, proof.profileId)?.standing, "open");
   assertRepairedDatabase(path, undefined);
@@ -552,7 +552,7 @@ it.each([
   const backup = vi.spyOn(AuthorityBackupService.prototype, "request");
   const start = (lifetime: RuntimeLifetimeLock) => initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock);
   try {
-    const proof = projectionWitness(f, version, database => damageAuthority(database, "projection-missing", ""));
+    const proof = projectionWitness(f, version, database => damageAuthority(database, "projection-missing", ""), projectionSqlite);
     f.machine.release();
     proof.disturb(scenario);
     const before = proof.snapshot();
@@ -589,7 +589,7 @@ it.each(["rollback", "close", "both", "committed", "after-commit"] as const)("re
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
   try {
     createProfileRegistry(f.machine).advanceSession(null);
-    const proof = projectionWitness(f, 2, database => damageAuthority(database, "projection-missing", ""));
+    const proof = projectionWitness(f, 2, database => damageAuthority(database, "projection-missing", ""), projectionSqlite);
     f.machine.release();
     const other = await createBoundProfileFixture({ workspace: f.workspace, lifetime: f.lifetime, email: "second@ucsd.edu" });
     await other.closeController();

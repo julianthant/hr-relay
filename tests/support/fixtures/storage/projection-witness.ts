@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { vi } from "vitest";
 import { publish } from "../../../../src/backend/storage/admission/store-witness-publication.js";
 import * as privatePath from "../../../../src/backend/storage/private-path.js";
@@ -23,9 +22,11 @@ import type { createBoundProfileFixture } from "../../helpers/admission-fixture.
 const { inspectStoppedStore, requireStoreWitness, storeOwner } = witnesses;
 type Fixture = Awaited<ReturnType<typeof createBoundProfileFixture>>;
 type Store = ReturnType<typeof storeOwner>;
+type Database = Parameters<typeof witnesses.withProjectionWitness>[1];
+type Sqlite = Readonly<{ open(path: string): Database; close(database: Database): void }>;
 
-function changeExport(path: string, prior: ReturnType<typeof requireStoreWitness>) {
-  using database = new DatabaseSync(path);
+function changeExport(path: string, prior: ReturnType<typeof requireStoreWitness>, sqlite: Sqlite) {
+  using database = sqlite.open(path);
   const exports = createGeneratedArtifactRepository({ database, mutate: work => work().result }).exports;
   exports.register({
     exportId: randomUUID(), requestedBy: LOCAL_OPERATOR_ACTOR_ID, requestedAt: "2026-11-02T12:00:00.000Z",
@@ -45,7 +46,7 @@ function interruptPublication(store: Store, pin: string) {
   finally { hook.mockRestore(); }
 }
 
-export function projectionWitness(f: Fixture, version: 1 | 2, removeSearch: (database: DatabaseSync) => void) {
+export function projectionWitness(f: Fixture, version: 1 | 2, removeSearch: (database: Database) => void, sqlite: Sqlite) {
   const { path, stateRoot } = f, profileId = f.admission.profileBinding.profileId;
   const store = storeOwner(f.machine, profileId), machine = join(store.stateRoot, "machine");
   const name = "stopped-store-" + profileId, pin = join(store.control, name + ".pin"), witness = join(machine, name + ".json");
@@ -63,7 +64,7 @@ export function projectionWitness(f: Fixture, version: 1 | 2, removeSearch: (dat
   const prior = requireStoreWitness(store, path);
   assert.equal(prior.version, version);
   {
-    using database = new DatabaseSync(path);
+    using database = sqlite.open(path);
     assert.equal(witnessDigest(database, version), prior.fences);
     removeSearch(database);
   }
@@ -74,8 +75,9 @@ export function projectionWitness(f: Fixture, version: 1 | 2, removeSearch: (dat
     .flatMap(base => ["-wal", "-shm", "-journal"].map(suffix => join(stateRoot, base + suffix)))];
   return {
     store, profileId, prior,
+    closeDatabase: (database: Database) => sqlite.close(database),
     disturb(scenario: string) {
-      if (scenario === "changed") changeExport(path, prior);
+      if (scenario === "changed") changeExport(path, prior, sqlite);
       if (scenario === "pending") interruptPublication(store, pin);
       if (scenario === "missing") unlinkSync(witness);
       if (scenario === "locked") writeFileSync(lock, JSON.stringify({ nonce: randomUUID() }), { flag: "wx", mode: 0o600 });
@@ -190,7 +192,7 @@ export async function checkProjectionCleanup(f: Fixture, fault: Fault, proof: Re
     const owners = retain.mock.calls.find(([, owner]) => owner.admission && "owned" in owner.admission)?.[1].admission;
     const child = repair.mock.calls[0]?.[0];
     for (const spy of [inspect, repair, restore, backup, retain, injected.check]) spy.mockRestore();
-    if (database?.isOpen) DatabaseSync.prototype.close.call(database);
+    if (database?.isOpen) proof.closeDatabase(database);
     await releaseProjectionCustody(owners, child, injected.errors[0]);
   }
 }
