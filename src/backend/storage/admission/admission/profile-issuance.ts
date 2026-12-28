@@ -5,7 +5,7 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION, OPENABLE_AUTHORITY_SCHEMA_VERSIONS, t
 import { SignUpOperationSchema, type ProfileDatabaseBinding } from "../../../../models/profiles/profile.js";
 import { ensureChildDirectory, noSymlinkAncestry, outermostOperationProof, readPrivateFile, type DirectoryIdentity } from "../../configuration/credential-safe-file.js";
 import { assertMaintenanceCustodyAvailable } from "../../maintenance/custody-availability.js";
-import { readLiveAuthorityMeta } from "../../sqlite/live-authority-read.js";
+import { readLiveAuthorityMeta, readSeededAuthorityMeta } from "../../sqlite/live-authority-read.js";
 import { assertCanonicalProfileBinding, assertLiveProfileDatabaseBinding, assertProfileRestoreDatabaseBinding, readProfileDatabaseBinding } from "../../sqlite/profile-local-databases.js";
 import type { RuntimeAdmission } from "../admission.js";
 import { assertInstallationLease, PROFILE_CUSTODY_PROOF, type InstallationLease, type ProfilePublicationRead } from "../installation.js";
@@ -22,6 +22,7 @@ import { profileRestoreCustody } from "./profile-restore.js";
 type ProfileIssueOptions = Readonly<{
   maintenance?: OfflineMaintenanceOperation;
   publication?: boolean;
+  seeded?: true;
   stoppedPurpose?: "repair" | "backup" | "settings";
 }>;
 
@@ -102,7 +103,10 @@ function verifyProfileDatabase(machine: RuntimeAdmission, root: string, claim: P
   const { maintenance, publication, stoppedPurpose } = options;
   const path = join(root, "state.db");
   const binding = (): ProfileDatabaseBinding => ({ installationId: machine.locator.installationId, profileId: claim.profileId });
-  if (claim.phase === "setup" && !publication) {
+  if (options.seeded) {
+    if (claim.phase !== "runtime") throw new Error("seeded-profile-not-ready");
+    requireStoreWitness(storeOwner(machine, claim.profileId), path, source => readSeededAuthorityMeta(source, binding()));
+  } else if (claim.phase === "setup" && !publication) {
     const base = recordOf(machine).stateRoot;
     ensureChildDirectory(base, join(base, "profiles"), "profiles", { creationMode: 0o700, requiredMode: 0o700 });
     ensureChildDirectory(join(base, "profiles"), root, "profile", { creationMode: 0o700, requiredMode: 0o700 });
@@ -209,6 +213,14 @@ export function createProfiles(self: RuntimeAdmission, issue: IssueAdmission) {
     admitProfile: (profileId: string) => {
       assertMachineRuntime(self);
       return admitProfile(self, issue, captureProfileAccess(self, profileId));
+    },
+    admitSeededProfile: (profileId: string) => {
+      assertMachineRuntime(self);
+      try { return admitProfile(self, issue, captureProfileAccess(self, profileId), { seeded: true }); }
+      catch (error) {
+        self.retainSourceClosure(error);
+        throw error;
+      }
     },
     admitProfilePublication: (operationId: string) => admitProfilePublication(self, issue, operationId),
     admitProfileAbort: (operationId: string) => admitProfileAbort(self, issue, operationId),

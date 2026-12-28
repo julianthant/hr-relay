@@ -1,7 +1,9 @@
 import { lstatSync } from "node:fs";
+import type { ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
 import { retainAuthoritySourceClosure } from "../source-closure.js";
 import { readMetaRow } from "./authority-connection.js";
-import { openReadOnlyDatabase } from "./readonly-authority-snapshot.js";
+import { assertLiveProfileDatabaseBinding } from "./profile-local-databases.js";
+import { openReadOnlyDatabase, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 
 const LIVE_READ_BUSY_TIMEOUT_MS = 5000;
@@ -27,4 +29,13 @@ export function readLiveAuthorityMeta(path: string): ReturnType<typeof readMetaR
   if (failures.length > 0) throw failures[0];
   if (meta === undefined) throw new Error("live-authority-result-missing");
   return meta;
+}
+
+export function readSeededAuthorityMeta(path: string, binding: ProfileDatabaseBinding) {
+  return withReadonlyAuthoritySnapshot(path, database => {
+    const copy = database.location();
+    if (copy === null || copy === path) throw new Error("seeded-authority-copy-required");
+    assertLiveProfileDatabaseBinding(copy, binding);
+    return readMetaRow(database);
+  }, LIVE_READ_BUSY_TIMEOUT_MS, "reader");
 }

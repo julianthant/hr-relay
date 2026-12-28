@@ -24,7 +24,7 @@ export function openSeededStore(workspace: string, lock: RuntimeLifetimeLock, cl
   }
   const row = registry.profiles.find(person => person.profileId === registry.activeProfileId);
   if (row?.lifecycle !== "ready") throw new Error("seeded-profile-not-ready");
-  const admission = machine.profiles.admitProfile(row.profileId);
+  const admission = machine.profiles.admitSeededProfile(row.profileId);
   cleanups.push(() => admission.release());
   const retain = (resource: Readonly<{ close(): void }>) => { cleanups.push(() => resource.close()); };
   const { lane, native: database, history, logs, presentationTimeline, activityTiming } = openPreviewReadLane(admission, retain);
