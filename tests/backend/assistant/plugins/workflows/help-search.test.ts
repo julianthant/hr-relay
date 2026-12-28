@@ -125,7 +125,8 @@ it.each([
   const { detail } = topic(title);
   for (const label of labels) {
     assert.ok(detail.includes(label), `help for ${title} quotes ${label}`);
-    assert.match(rendered, new RegExp(`["'>]${label}["'<]`, "u"), `${file} renders ${label}`);
+    const literal = new RegExp(String.raw`"${label}"|'${label}'|>(?:\r?\n[ \t]*)?${label}(?:\r?\n[ \t]*)?<`, "u");
+    assert.match(rendered, literal, `${file} renders ${label}`);
   }
 });
 
