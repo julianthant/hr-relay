@@ -242,7 +242,11 @@ backend paths are connected to that preview.
 Runs and Workflows share one population read per distinct calendar interval. Assistant reuses a
 matching population, including one still loading. For a separate interval it reads the activity
 summary and keeps only the message and proposed action counts. A drilldown uses the population
-of the section that opened it. CSV export always uses the complete Runs population.
+of the section that opened it. A section joining a retained population checks its snapshot lifetime.
+An expired population keeps its figures visible with drilldowns and export disabled while one
+refresh waits for visibility or completes. Rejoining a pending read leaves it running.
+CSV export uses the complete Runs population. Leaving that snapshot discards a pending
+download even if Runs returns to it while Workflows still holds it.
 
 `POST /api/v1/reports/activity/population/selected` accepts up to 16 KiB of same-origin loopback JSON.
 The body carries the report dates, snapshot token and optional browse selection. Search text stays out of request URLs, grouping keys and diagnostics.

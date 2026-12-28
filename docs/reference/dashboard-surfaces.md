@@ -1149,6 +1149,8 @@ outlast the dashboard session.
 The displayed label is Analytics. Its source folder and route IDs are `activity`. Keyboard Retry keeps
 focus in the report results during recovery and returns to Retry on a repeated refusal of the same
 report read. The named results section accepts scripted focus and stays outside the Tab order.
+When several sections share a failed read, the first has Retry. The others name that section.
+Go to Retry moves focus to its button. Keyboard Retry keeps focus in that section’s results.
 A same-authority reset keeps the population refusal and Retry mounted. A successful passive read
 moves focus to Analytics results only when it removes the focused Retry.
 A passive refresh keeps the drilldown refusal and Retry in place until the read settles. Activating
@@ -1177,7 +1179,8 @@ Logs and Back. Navigation drops the search from incoming links and never writes 
 Runs history, Workflows and Assistant each start on the last seven Pacific calendar days.
 Each has 7d and 30d buttons and a More menu for Last 90 days and Custom date. The latter two
 leave both buttons clear. Only the section being edited changes. Invalid drafts leave its last
-result in place. Each interval names the displayed dates, including both years across New Year.
+result in place. Its labelled dates still apply to drilldowns and export when another section changes.
+Each interval names the displayed dates, including both years across New Year.
 Runs filters the chart and its five figures. Workflows filters the table independently.
 The one Export downloads the complete Runs snapshot for all workflows, including its own
 Assistant totals, even when the Assistant section shows another interval.
@@ -1187,6 +1190,8 @@ holds Runs and `view.activityPeriods` holds Workflows and Assistant. An empty ch
 served day. An explicit choice stays fixed across midnight. `view.activityOrigin` keeps the
 source section and its concrete dates while browsing. Back and Forward restore the choices.
 Opening Analytics afresh clears both coordinates and the browse selection.
+A linked period that ends after the served day keeps its dates for correction without reading
+that interval. Correcting a drilldown link sets the period of the section that opened it.
 
 Below the plot, the period’s Failed count opens Failed runs. Needs attention
 opens Outstanding runs, which can also include runs still in progress. Screen readers announce
