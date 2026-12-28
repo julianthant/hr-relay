@@ -52,8 +52,7 @@ function stageWal(path: string, change: "valid" | "binding" | "generation" | "sc
 
 const snapshots = () => readdirSync(tmpdir()).filter(name => name.startsWith(`${readonlyAuthorityCopyPrefix}${process.pid}-`)).sort();
 
-async function drain(cleanups: StartupCleanup[]) {
-  const failures: unknown[] = [];
+async function drain(cleanups: StartupCleanup[], failures: unknown[] = []) {
   for (const close of cleanups.reverse()) {
     try { await close(); }
     catch (error) { failures.push(error); }
@@ -66,6 +65,7 @@ async function checkStartup(workspace: string, refusal?: RegExp) {
   const copies = snapshots();
   const lock = await RuntimeLifetimeLock.acquire(0);
   const cleanups: StartupCleanup[] = [() => lock.close()];
+  const failures: unknown[] = [];
   const open = () => openSeededStore(workspace, lock, cleanups);
   let preview: string | undefined;
   try {
@@ -78,10 +78,12 @@ async function checkStartup(workspace: string, refusal?: RegExp) {
       assert.ok(existsSync(preview));
     }
     assert.equal(fingerprint(workspace), before);
+  } catch (error) {
+    failures.push(error);
   } finally {
-    const failures = await drain(cleanups);
-    if (failures.length) throw new AggregateError(failures);
+    await drain(cleanups, failures);
   }
+  if (failures.length) throw new AggregateError(failures);
   assert.equal(fingerprint(workspace), before);
   assert.deepEqual(snapshots(), copies);
   if (preview) assert.equal(existsSync(preview), false);
@@ -96,6 +98,7 @@ it.each([
   { change: "malformed", refusal: /profile-database-companion-malformed/u },
 ] as const)("preserves a settled seed and its subsequent $change WAL at admission and closure", async ({ change, refusal }) => {
   const fixture = await createBoundProfileFixture();
+  const failures: unknown[] = [];
   try {
     AuthorityDatabase.open({ path: fixture.path, busyTimeoutMs: 500, migrationOwner: "preview-fixture" }).close();
     await fixture.closeController();
@@ -105,7 +108,14 @@ it.each([
     if (change === "malformed") writeFileSync(fixture.path + "-wal", "invalid", { mode: 0o600, flag: "wx" });
     else stageWal(fixture.path, change);
     await checkStartup(fixture.workspace, refusal);
-  } finally { await fixture.close(); }
+  } catch (error) {
+    const causes: unknown[] = error instanceof AggregateError ? error.errors : [];
+    if (causes.length) failures.push(...causes);
+    else failures.push(error);
+  } finally {
+    await drain([() => fixture.close()], failures);
+  }
+  if (failures.length) throw new AggregateError(failures);
 });
 
 it("refuses seeded admission during profile setup without creating an authority", async () => {
@@ -121,6 +131,7 @@ it("refuses seeded admission during profile setup without creating an authority"
 it.each(["generation WAL", "replacement identity"])("refuses a %s installed after witness verification as preview copying starts", async change => {
   const fixture = await createBoundProfileFixture({ sharedMachine: true });
   const cleanups: StartupCleanup[] = [];
+  const failures: unknown[] = [];
   try {
     AuthorityDatabase.open({ path: fixture.path, busyTimeoutMs: 500, migrationOwner: "preview-fixture" }).close();
     assert.equal(existsSync(fixture.path + "-wal"), false);
@@ -142,12 +153,18 @@ it.each(["generation WAL", "replacement identity"])("refuses a %s installed afte
       assert.ok(changed);
       assert.equal(fingerprint(fixture.workspace), changed);
     } finally {
-      const failures = await drain(cleanups);
-      if (failures.length) throw new AggregateError(failures);
+      await drain(cleanups, failures);
     }
-    assert.throws(() => admission.assertLive(), /missing or released admission/u);
-    assert.equal(fingerprint(fixture.workspace), changed);
-  } finally { await fixture.close(); }
+    if (failures.length === 0) {
+      assert.throws(() => admission.assertLive(), /missing or released admission/u);
+      assert.equal(fingerprint(fixture.workspace), changed);
+    }
+  } catch (error) {
+    failures.unshift(error);
+  } finally {
+    await drain([() => fixture.close()], failures);
+  }
+  if (failures.length) throw new AggregateError(failures);
 });
 
 it("reports the retained lane failure on release and still closes the preview and profile", async () => {
@@ -180,46 +197,55 @@ it("reports the retained lane failure on release and still closes the preview an
 it.each(["generation", "valid"] as const)("rejects a transient %s WAL copied and removed before the final source check", async change => {
   const fixture = await createBoundProfileFixture({ sharedMachine: true });
   const cleanups: StartupCleanup[] = [];
+  const failures: unknown[] = [];
   try {
     AuthorityDatabase.open({ path: fixture.path, busyTimeoutMs: 500, migrationOwner: "preview-fixture" }).close();
     const before = fingerprint(fixture.workspace);
     const admission = fixture.machine.profiles.admitSeededProfile(fixture.admission.profileBinding.profileId);
     cleanups.push(() => admission.release());
-    const wal = fixture.path + "-wal";
-    const copy = fs.copyFileSync;
-    const steps: string[] = [];
+    const restore: StartupCleanup[] = [];
     let preview: string | undefined;
-    const spy = vi.spyOn(fs, "copyFileSync").mockImplementation((source, destination, mode) => {
-      copy(source, destination, mode);
-      if (source === fixture.path && preview === undefined) {
-        preview = dirname(String(destination));
-        stageWal(fixture.path, change);
-        steps.push("installed");
-      } else if (source === wal) {
-        assert.ok(readFileSync(destination).equals(readFileSync(wal)));
-        steps.push("copied");
-      } else if (source === join(fixture.stateRoot, "timeline.db")) {
-        rmSync(wal);
-        if (change === "valid") rmSync(fixture.path + "-shm");
-        steps.push("removed");
-      }
-    });
-    syncBuiltinESMExports();
     try {
+      const wal = fixture.path + "-wal";
+      const copy = fs.copyFileSync;
+      const steps: string[] = [];
+      const spy = vi.spyOn(fs, "copyFileSync");
+      restore.push(syncBuiltinESMExports, () => spy.mockRestore());
+      spy.mockImplementation((source, destination, mode) => {
+        copy(source, destination, mode);
+        if (source === fixture.path && preview === undefined) {
+          preview = dirname(String(destination));
+          stageWal(fixture.path, change);
+          steps.push("installed");
+        } else if (source === wal) {
+          assert.ok(readFileSync(destination).equals(readFileSync(wal)));
+          steps.push("copied");
+        } else if (source === join(fixture.stateRoot, "timeline.db")) {
+          rmSync(wal);
+          if (change === "valid") rmSync(fixture.path + "-shm");
+          steps.push("removed");
+        }
+      });
+      syncBuiltinESMExports();
       assert.throws(() => openPreviewReadLane(admission, resource => cleanups.push(() => resource.close())), /authority-readonly-source-changed/u);
       assert.deepEqual(steps, ["installed", "copied", "removed"]);
       assert.ok(preview);
       assert.ok(existsSync(join(preview, "state.db-wal")));
       assert.equal(fingerprint(fixture.workspace), before);
     } finally {
-      spy.mockRestore();
-      syncBuiltinESMExports();
-      const failures = await drain(cleanups);
-      if (failures.length) throw new AggregateError(failures);
+      await drain(restore, failures);
+      await drain(cleanups, failures);
     }
-    assert.equal(existsSync(preview), false);
-    assert.equal(fingerprint(fixture.workspace), before);
-  } finally { await fixture.close(); }
+    if (failures.length === 0) {
+      assert.equal(existsSync(preview), false);
+      assert.equal(fingerprint(fixture.workspace), before);
+    }
+  } catch (error) {
+    failures.unshift(error);
+  } finally {
+    await drain([() => fixture.close()], failures);
+  }
+  if (failures.length) throw new AggregateError(failures);
 });
 
 it("refuses a different opened generation and drains the partial preview despite a reader close error", async () => {
