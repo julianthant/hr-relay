@@ -284,3 +284,17 @@ test("keeps the card edge around search and pickers through hover and opening", 
   await expect(page.getByRole("listbox")).toBeVisible();
   await expectCardEdge(workflow);
 });
+
+test("Hire keeps full step names on one line across four Run options columns", async ({ page }) => {
+  await mount(page, "explorer/load/ready");
+  const options = page.getByRole("region", { name: "Run options" });
+  await options.evaluate(node => { node.style.width = "828px"; });
+  for (const label of ["Create or reuse the I-9 record", "File and verify the UCPath hire"]) {
+    const text = options.getByText(label, { exact: true });
+    await expect(text).toHaveCSS("white-space", "nowrap");
+    expect(await text.evaluate(node => node.scrollWidth <= node.clientWidth && node.clientWidth === 195)).toBe(true);
+    const picker = options.getByRole("combobox", { name: `Step: ${label}`, exact: true });
+    await expect(picker).toHaveText("Included");
+    await expectCardEdge(picker);
+  }
+});
