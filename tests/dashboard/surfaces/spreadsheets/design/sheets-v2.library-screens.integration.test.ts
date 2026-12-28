@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { act, createElement } from 'react';
@@ -112,6 +112,25 @@ it.each(['palette', 'run'])('keeps Assistant idle and waits for visibility in th
   assert.deepEqual(relay.stored.writeAttempts(), []);
   assert.deepEqual(await relay.client.workbookOpen(file.libraryId), before);
 }, 180_000);
+
+it('reports every seeded store difference by change and category without revealing entry names or bytes', () => {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), 'relay-seeded-diff-'));
+  try {
+    const database = join(directory, 'synthetic.db');
+    const sidecar = database + '-wal';
+    writeFileSync(database, 'first');
+    writeFileSync(sidecar, 'removed');
+    const before = fingerprint(directory);
+    writeFileSync(database, 'other');
+    rmSync(sidecar);
+    writeFileSync(database + '-shm', 'added');
+    assert.throws(() => assertUnchanged(before, fingerprint(directory)), {
+      message: 'Seeded store changed (added SQLite shared memory, bytes changed SQLite database, removed SQLite WAL)',
+    });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 function fingerprint(directory: string) {
   const digest = createHash('sha256');
