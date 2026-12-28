@@ -12,7 +12,7 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 if (typeof Element.prototype.scrollIntoView !== "function") Element.prototype.scrollIntoView = () => {};
 
-export function dashboardServer(onSnapshot?: (reset: () => void) => void) {
+export function dashboardServer(onSnapshot?: (reset: () => void) => void, deferred?: (publish: (count?: number) => void) => void) {
   const { app } = createFixtureBff();
   return (url: string, init?: RequestInit): Response | Promise<Response> => {
     if (!url.includes("/events/v1?")) return app.request(url, init);
@@ -20,7 +20,13 @@ export function dashboardServer(onSnapshot?: (reset: () => void) => void) {
     const body = new ReadableStream<Uint8Array>({ start(controller) {
       const send = (message: unknown) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(message)}\n\n`));
       send({ type: "hello", wireVersion: 1, descriptorHash: day.descriptorHash, projectionGeneration: day.projectionGeneration, cursor: day.snapshotCursor });
-      send({ type: "snapshot", topic: "dashboard-day", rows: [], position: 0, cursor: day.snapshotCursor, payload: day });
+      send({ type: "snapshot", topic: "dashboard-day", rows: [], position: 0, cursor: day.snapshotCursor,
+        ...(deferred ? { monthCountsPending: true, payload: { ...day, monthCounts: [] } } : { payload: day }) });
+      let cursor = 1;
+      deferred?.(count => {
+        const monthCountResult = count === undefined ? { state: "unavailable", code: "DASHBOARD_READ_FAILED" } : { state: "available", value: [{ day: day.day, count }] };
+        send({ type: "change", topic: "dashboard-day", rows: [], position: 0, after: `pc:${cursor}`, cursor: `pc:${++cursor}`, monthCountResult });
+      });
       onSnapshot?.(() => send({ type: "reset-required", reason: "cursor-expired", cursor: day.snapshotCursor }));
       init?.signal?.addEventListener("abort", () => { try { controller.close(); } catch { return; } }, { once: true });
     } });
