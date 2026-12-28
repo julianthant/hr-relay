@@ -186,6 +186,7 @@ const claimFaults = ["missing fact", "wrong worker", "stale claim", "duplicate f
 function corruptClaim(facts: Fact[], fault: string, generation?: number): Fact[] {
   const latest = facts.filter(row => row.fact.kind === "claimed").at(generation === undefined ? -1 : generation - 1);
   assert.ok(latest?.fact.kind === "claimed");
+  if (fault === "missing probe finish") return facts.slice(0, -1);
   if (fault === "missing fact") return facts.filter(row => row !== latest);
   if (fault === "duplicate fact") return [...facts, latest];
   if (fault === "wrong worker") {
@@ -421,7 +422,7 @@ async function resumeWithoutHold(source: PauseOrigin, boundary: Boundary) {
 }
 async function exerciseCheck(origin: typeof origins[number], twice: boolean, boundary?: Boundary, source: PauseOrigin = "shutdown") {
   const fixture = await reopenPausedCheck(origin, twice, boundary, { source });
-  const { reopened, operator, clock, check, prior, latest, intent, claim, cold, lostClaimId, proof } = fixture;
+  const { reopened, operator, clock, check, prior, latest, intent, claim, cold, lostClaimId, proof, workers, sibling, world } = fixture;
   const { runs, writeAttempts, commandAudits, timelineEvents } = reopened.authority;
   const paused = runs.get(runId);
   assert.ok(paused?.pause?.origin === source);
@@ -458,7 +459,7 @@ async function exerciseCheck(origin: typeof origins[number], twice: boolean, bou
       assert.deepEqual(runs.get(runId), resumed);
       assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
       assert.deepEqual(runs.get(fixture.sibling.envelope.runId), fixture.sibling);
-      assert.deepEqual(fixture.world.events, []);
+      assert.deepEqual(world.events, origin === "probe" ? ["probe"] : []);
     } finally { intercept.mockRestore(); }
   }
   if (boundary === "running" || boundary === "withdraw" || boundary === "raced") assert.deepEqual(claim(), { state: "refused", refusal: { reason: "none-eligible" } });
@@ -496,8 +497,7 @@ async function exerciseCheck(origin: typeof origins[number], twice: boolean, bou
   else hiddenAudits.set("owner", lifecycleCommandId("sequencer-transition", { runId, generation: latest.claimGeneration, version: latest.version - 1 }));
   const resumeAudit = commandAudits.findByCommand(resume.commandId);
   assert.ok(resumeAudit?.result.state === "applied");
-  const { workers, sibling, world } = fixture;
-  for (const fault of ["missing", "stale", "shared", "cancelled", "hidden park", ...claimFaults, ...hiddenAudits.keys()]) {
+  for (const fault of ["missing", "stale", "shared", "cancelled", "hidden park", ...claimFaults, ...hiddenAudits.keys(), ...(origin === "probe" ? ["missing probe finish"] : [])]) {
     const hidden = hiddenAudits.get(fault);
     const intercept = vi.spyOn(reopened, "withAuthorityTransaction").mockImplementation(
       <Result>(work: (repositories: AuthorityRepositories) => Result) => transaction(repositories => work({
