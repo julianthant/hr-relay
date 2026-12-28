@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { afterEach, it, vi } from "vitest";
 import { adoptDisposableCopy } from "../../../scripts/profiles/copy-signin-clone.js";
 import { copyDisposableProfile, rebindControlWorkspace } from "../../../scripts/verify/prelogin-rehearsal.js";
@@ -280,16 +280,25 @@ it("refuses a linked parent of a missing reports folder on reopen", async () => 
   }, "shutdown", workspace => ({ reportsDir: join(workspace, "output", "reports") }));
 });
 
-it("allows a regular tracker then refuses its replacement by a link without changing saved evidence", async () => {
+it.each(["symbolic", "hard"])("allows a regular tracker then refuses its replacement by a %s link without changing saved evidence", async kind => {
   await withStoppedCopy(async ({ profileId, root }) => {
     const tracker = join(root, "copy", "tracker.xlsx"), outside = join(root, "original.xlsx");
     writeFileSync(tracker, "copy");
     await start(adoptDisposableCopy, mount);
     writeFileSync(outside, "original");
     rmSync(tracker);
-    symlinkSync(outside, tracker, "file");
+    if (kind === "hard") linkSync(outside, tracker);
+    else symlinkSync(outside, tracker, "file");
     const { saved } = await refuseLaunch(profileId, "copy-signin-external-settings-path-refused");
     assert.equal(saved.paths?.i9CheckTrackerPath, tracker);
     assert.equal(readFileSync(outside, "utf8"), "original");
   }, "shutdown", workspace => ({ i9CheckTrackerPath: join(workspace, "tracker.xlsx") }));
+});
+
+it("refuses a noncanonical saved path before first activation", async () => {
+  const reports = (workspace: string) => [workspace, "output", "..", "reports"].join(sep);
+  await withStoppedCopy(async ({ profileId, root }) => {
+    const { saved } = await refuseLaunch(profileId, "copy-signin-external-settings-path-refused");
+    assert.equal(saved.paths?.reportsDir, reports(join(root, "copy")));
+  }, "shutdown", workspace => ({ reportsDir: reports(workspace) }));
 });
