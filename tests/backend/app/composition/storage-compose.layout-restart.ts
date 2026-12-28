@@ -6,6 +6,7 @@ import { vi } from "vitest";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { z } from "zod";
 import { advanceProfileRegistryDocument, LogoutOperationSchema, ProfileRegistryDocumentSchema } from "../../../../src/models/profiles/profile.js";
+import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { fixedLayoutBindingEntries, fixedLayoutEntries, fixedLayoutSourceFence, readFixedLayoutIntent } from "../../../../src/backend/storage/maintenance/fixed-layout.js";
 import * as privatePath from "../../../../src/backend/storage/private-path.js";
@@ -46,6 +47,7 @@ function publishUntilContinuity(point: string, target: string, machine: ReturnTy
 }
 
 export async function checkPublication(point: string, target: string, run: Restart) {
+  if (deletionCases.includes(point)) return checkDeletion(point, target, run);
   const { intent, operation, mutatingOperation, before, next } = interruptPublication(point, target, run);
   assert.ok(existsSync(intent));
   if (point === "later conflict") writeFileSync(join(target, ".tracker", "data", "machine", "profiles.json"), JSON.stringify(before));
@@ -180,4 +182,84 @@ export function seedBystander(target: string, point: string) {
     lock = "stopped-store-" + profileId + ".lock";
   }
   writeFileSync(join(control, lock), JSON.stringify({ nonce: randomUUID() }), { mode: 0o600 });
+}
+
+export const deletionCases = ["operation", "session", "registry", "document"].flatMap(step => ["erase " + step, "erase " + step + " conflict"]);
+
+function stopDeletion(point: string, target: string, machine: ReturnType<typeof acquireEntrypointAdmission>) {
+  const control = join(target, ".tracker", "control"), publication = join(control, "profile-publication.json");
+  const before = machine.readProfileRegistry(), profileId = before.activeProfileId;
+  assert.ok(profileId);
+  const layout = readFixedLayoutIntent(target);
+  const database = layout?.data.find(entry => entry.path === "profiles/" + profileId + "/state.db");
+  const plan = layout?.profiles.find(entry => entry.profileId === profileId);
+  assert.ok(database && plan);
+  const attempt = machine.machine.prepareProfileAccountDeletion(profileId, before.sessionGeneration, "not-needed");
+  const operation = LogoutOperationSchema.parse({ schemaVersion: 3, kind: "logout", operationId: attempt.operationId, profileId,
+    sessionGeneration: before.sessionGeneration, at: plan.snapshot.capturedAt, phase: "admitted",
+    source: { database: { device: database.device, inode: database.inode } } });
+  const revoked = advanceProfileRegistryDocument(before, { activeProfileId: null, sessionGeneration: before.sessionGeneration + 1 });
+  const document = point.startsWith("erase document"), path = join(machine.stateRoot, "machine", "profiles.json");
+  try {
+    if (!document && !point.startsWith("erase operation")) machine.machine.publishProfileOperation(operation);
+    if (document || point.startsWith("erase registry")) machine.machine.publishProfileRegistry(before, revoked, "profile-logout-requested");
+    const replace = privatePath.replacePrivateFile;
+    let interrupted = false;
+    const stop = vi.spyOn(privatePath, "replacePrivateFile").mockImplementation((source, destination) => {
+      replace(source, destination);
+      if (destination !== (document ? path : publication)) return;
+      interrupted = true;
+      throw new Error("interrupt deletion");
+    });
+    try {
+      assert.throws(() => {
+        if (document) machine.machine.deleteProfileAccount(profileId, revoked.sessionGeneration, attempt);
+        else if (point.startsWith("erase operation")) machine.machine.publishProfileOperation(operation);
+        else if (point.startsWith("erase session")) machine.machine.publishProfileRegistry(before, revoked, "profile-logout-requested");
+        else machine.machine.publishProfileRegistry(revoked, advanceProfileRegistryDocument(revoked, {
+          profiles: revoked.profiles.map(row => row.profileId === profileId ? { ...row, lifecycle: "cancelling" } : row),
+        }));
+      });
+    } finally { stop.mockRestore(); }
+    assert.ok(interrupted);
+    return { control, publication, profileId, document, path, before };
+  } finally { attempt.release(); }
+}
+
+async function checkDeletion(point: string, target: string, run: Restart) {
+  const machine = acquireEntrypointAdmission(target, "exclusive", run.lifetime());
+  const prefix = (() => {
+    try { return stopDeletion(point, target, machine); }
+    finally { machine.release(); }
+  })();
+  const { control, publication, profileId, document, path, before } = prefix;
+  const journal = join(control, "account-deletion.json"), root = join(target, ".tracker", "data", "profiles", profileId);
+  assert.ok(existsSync(journal));
+  assert.equal(existsSync(publication), !document);
+  assert.equal(existsSync(root), !document);
+  assert.equal(ProfileRegistryDocumentSchema.parse(JSON.parse(readFileSync(path, "utf8"))).profiles.some(row => row.profileId === profileId), !document);
+  const conflict = point.endsWith(" conflict");
+  if (conflict) {
+    const file = document ? join(control, "profile-registry.json") : publication;
+    const record = z.looseObject({ installationId: z.uuid() }).parse(JSON.parse(readFileSync(file, "utf8")));
+    writeFileSync(file, JSON.stringify({ ...record, installationId: randomUUID() }) + "\n");
+  }
+  await run.renew();
+  const evidence = run.evidence();
+  if (conflict) await assert.rejects(run.start());
+  else await run.start();
+  assert.deepEqual(run.evidence(), evidence);
+  await assertRuntimeLifetimeHeld(run.lifetime());
+  if (conflict) return;
+  await initializeRegisteredPersonStores(target, run.lifetime(), { primaryDisplay: null });
+  assert.equal(existsSync(journal), false);
+  assert.equal(existsSync(publication), false);
+  assert.equal(existsSync(root), false);
+  await run.renew();
+  await run.start();
+  const resumed = acquireEntrypointAdmission(target, "exclusive", run.lifetime());
+  try {
+    assert.deepEqual(resumed.readProfileRegistry().profiles, before.profiles.filter(row => row.profileId !== profileId));
+    assert.deepEqual(resumed.machine.readProfileOperations(), []);
+  } finally { resumed.release(); }
 }

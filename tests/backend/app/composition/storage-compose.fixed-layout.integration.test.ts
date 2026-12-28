@@ -1,4 +1,4 @@
-import { logoutCases, changeLayoutLogout, checkPublication, refuseUnsyncedJournal, seedLayoutLogout, movePrefixes, seedMovePrefix, seedBystander } from "./storage-compose.layout-restart.js";
+import { deletionCases, logoutCases, changeLayoutLogout, checkPublication, refuseUnsyncedJournal, seedLayoutLogout, movePrefixes, seedMovePrefix, seedBystander } from "./storage-compose.layout-restart.js";
 import { once } from "node:events";
 import { startOwnedChild } from "../../../support/helpers/owned-child.js";
 import { collideActivation, checkCompletedRestart, damageMovingPlan, damageActivatedLayout, damageLayoutPeer, assertInterruptedLayout,
@@ -436,7 +436,7 @@ function layoutEvidence(workspace: string, target: string) {
   return [workspace, target].map(root => fixedLayoutEntries(join(root, ".tracker")));
 }
 
-const later = ["later registry", "later session", "later operation", "later removal", "later continuity", "later conflict"];
+const later = [...deletionCases, "later registry", "later session", "later operation", "later removal", "later continuity", "later conflict"];
 const refusedComplete = ["wrong snapshot", "complete logout", "complete bystander", "complete new peer", "complete backup"];
 it.each([...logoutCases, ...movePrefixes, ...later, ...refusedComplete, "resync moving", "resync configuring", "configuring logout", "committed first", "two legacy", "mixed complete", "missing database", "unusable database", "restore interrupted", "prior lock", "pending lock", "unknown pin",
   "normal pending", "altered enrollment", "missing enrollment", "stale v2", "old enrollment", "sync fault", "omitted plan", "moving duplicate", "moving fingerprint", "moving provenance", "moving logout", "moving snapshot", "moving command", "moving audit", "moving foreign", "moving invalid",
