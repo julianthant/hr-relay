@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { it, vi } from "vitest";
 import { useActivityWiring } from "../../../src/dashboard/state/activity-wiring-adapter.js";
+import { createServedClock, ServedClockContext, type ServedClock } from "../../../src/dashboard/state/served-clock.js";
 import { clientOf, selection, sources } from "../../support/helpers/dashboard/activity-wiring-fixtures.js";
 
 it("keeps a pending population for its last reader and discards a departed range's late reply", async () => {
@@ -52,7 +53,7 @@ it("keeps a pending population for its last reader and discards a departed range
   }
 });
 
-function retainedWeek() {
+function retainedWeek(served?: ServedClock) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const week = selection();
   const other = selection([], "2026-08-02");
@@ -68,7 +69,7 @@ function retainedWeek() {
     return null;
   }
   const show = async (runs: typeof week) => {
-    await act(async () => root.render(createElement(Probe, { runs })));
+    await act(async () => root.render(createElement(ServedClockContext.Provider, { value: served }, createElement(Probe, { runs }))));
     return state;
   };
   const dispose = async () => {
@@ -131,6 +132,62 @@ it("holds an expired shared week on reentry until one visible refresh replaces b
   } finally {
     visibility.mockRestore();
     clock.mockRestore();
+    await dispose();
+  }
+});
+
+it("locks a shared week after 16 other ranges evict its lifetime and refreshes once when visible", async () => {
+  const { week, other, show, reads, dispose } = retainedWeek();
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const refresh = Promise.withResolvers<typeof week>();
+  try {
+    await show(week);
+    await show(other);
+    for (let day = 16; day <= 30; day++) {
+      const range = { ...other, report: { ...other.report, from: `2026-07-${day}` } };
+      reads.mockResolvedValueOnce(range);
+      await show(range);
+    }
+    reads.mockReturnValueOnce(refresh.promise);
+    visibility.mockReturnValue("hidden");
+    const held = await show(week);
+    assert.ok(held.data.state === "loaded" && held.data.report.total === 3);
+    assert.ok(held.reading && held.workflows.blocked && !held.exportReady);
+    await assert.rejects(held.exportCsv());
+    assert.equal(reads.mock.calls.length, 17);
+    visibility.mockReturnValue("visible");
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    assert.equal(reads.mock.calls.length, 18);
+    assert.ok((await show(week)).workflows.blocked);
+    await act(async () => refresh.resolve(selection([])));
+    const fresh = await show(week);
+    assert.ok(fresh.data.state === "loaded" && fresh.data.report.total === 0);
+    assert.ok(fresh.exportReady && !fresh.workflows.blocked);
+    assert.equal(reads.mock.calls.length, 18);
+  } finally {
+    visibility.mockRestore();
+    await dispose();
+  }
+});
+
+it("reuses a seven-minute-old population only until its signed expiry on the served clock", async () => {
+  const elapsed = vi.spyOn(performance, "now").mockReturnValue(0);
+  const { week, other, show, reads, dispose } = retainedWeek(createServedClock("2026-08-07T12:07:00Z"));
+  const refresh = Promise.withResolvers<typeof week>();
+  reads.mockReturnValueOnce(refresh.promise);
+  try {
+    await show(week);
+    await show(other);
+    elapsed.mockReturnValue(479_999);
+    assert.ok((await show(week)).exportReady);
+    assert.equal(reads.mock.calls.length, 2);
+    await show(other);
+    elapsed.mockReturnValue(480_000);
+    const expired = await show(week);
+    assert.ok(expired.reading && expired.workflows.blocked && !expired.exportReady);
+    assert.equal(reads.mock.calls.length, 3);
+  } finally {
+    elapsed.mockRestore();
     await dispose();
   }
 });
