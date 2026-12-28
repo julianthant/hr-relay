@@ -104,7 +104,6 @@ function SectionResults(props: SectionProps) {
   const inspection = useRunsInspection(inspectionSource(props, state), shown, range, workflow);
   if (selection && name !== "Runs") return null;
   return <section aria-label={name === "Runs" ? "Runs history" : name} className="grid min-w-0 gap-4">
-    {!target && name !== "Runs" && <h2 className="m-0 text-section font-medium">{name}</h2>}
     {!target && <AnalyticsToolbar section={name} period={period} shown={shown} inspected={inspection.active?.day.date} reading={reading}
       toolbarFocus={selection ? toolbarFocus : undefined} workflows={workflows} workflow={workflow} onWorkflow={setWorkflow} />}
     {messages.notice && <ReportNotices notice={messages.notice} />}
