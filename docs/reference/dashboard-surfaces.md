@@ -1033,7 +1033,7 @@ selection digest before saving. OCR Records remains in run review.
 
 A saved worksheet without column bindings keeps its preview and picker. Set up columns is
 available with write access. Field pickers return after readback confirms the saved setup.
-When column edits did not save, Back asks before it discards them.
+When column edits did not save, Back and Spreadsheets ask before discarding them.
 If a mapping save or copy remains unconfirmed, Back and the Spreadsheets breadcrumb return to the
 library and restore focus to the workbook row. Other workbooks remain readable. Reopening the
 pending workbook in the same dashboard session restores its draft and read-only mapping preview.
@@ -1083,7 +1083,10 @@ If a catalog refresh fails, the last loaded entries, search and list actions sta
 A retained entry cannot authorize a change until a current list is served. A rename completion
 closes only the dialog that submitted it, and preserves any newer typed value.
 
-Opening a row moves focus to Back. Repeated Enter keydowns on Back, list rows and the failed-open Retry are consumed.
+Opening a row moves focus to Spreadsheets in the breadcrumb. Back uses the same return action.
+Forward stays disabled at the end of the path. The current workbook or draft name stays available
+to screen readers when it truncates. During import, Back and Spreadsheets follow Discard and lock
+while Add to library saves. Holding Enter cannot activate either return control, list rows or the failed-open Retry.
 A failed open announces the problem and offers Retry.
 Back and the breadcrumb restore the list's search, filters, ordering, scroll position and focused row.
 When the row is gone, focus goes to a nearby visible row or the search field. A late reply leaves
