@@ -82,8 +82,11 @@ It releases both locks before printing the path and exits without starting Relay
 
 For a guarded upgrade, keep that copy and use the same code for both starts. Follow the
 [disposable Development instructions](#open-a-copy-for-verification) with
-`--skip-queued-restore` on the first start and again on reopen. Wait for the copy's
-shutdown backup and lock release between starts. On Windows, run
+`--skip-queued-restore` on the first start and again on reopen. The copied settings still
+name Development's browser folder, so the first start points them at the copy's own folder
+after the upgrade, its backup and startup checks finish and before the workspace opens.
+Development and the saved settings stay unchanged, and reopen has nothing left to change.
+Wait for the copy's shutdown backup and lock release between starts. On Windows, run
 `npm run build:observer-policy` before launching.
 
 Without `--copy-only`, the command starts the ordinary backend on port 3940 after copying.
@@ -118,6 +121,18 @@ absolute workspace path. From the development copy checkout, run
 The launcher pauses copied queued jobs and keeps shutdown-paused runs parked before startup completes. Use **Start dry run**
 to queue the approved run. If university sign-in requires Duo, have the operator disable Fast Duo in the
 clone’s settings and approve the prompt.
+
+The launcher makes that browser folder change only with `--skip-queued-restore`, on a marked
+copy of installed Development. Any other outside browser folder still stops the workspace with
+`PROFILE_BROWSER_ROOT_REFUSED`. Two refusals stop the launch and leave the copied settings as they were:
+
+| Refusal | Meaning |
+| --- | --- |
+| `copy-signin-external-settings-path-refused` | A saved path, such as the downloads folder, is outside the copy. The launcher never clears it. |
+| `copy-signin-admission-held` | The copy holds new runs for a reason other than shutdown. The hold stays in place. |
+
+Backups made before the change keep Development's browser folder. Make a fresh copy instead of
+restoring one of them.
 
 ## Seeded dashboards for documentation
 

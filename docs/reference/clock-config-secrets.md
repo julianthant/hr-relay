@@ -344,6 +344,12 @@ supplies the default browser root `<stateRoot>/browsers`. A saved browser root c
 
 The first four paths and extension path are ordinary settings. State, evidence, and browser roots are fixed. `paths.browserProfileRoot` remains in serialized settings and accepted command history; new edits refuse, and the resolver requires the admitted person root. `paths.duoCredential` remains in the strict serialized configuration and catalog because accepted snapshots and their fingerprints retain that deployment fact. New edits refuse as a retired input; it grants no file access, picker or authentication authority. Removing the persisted field requires the complete snapshot forward conversion.
 
+A stopped copy keeps the source's active settings until its first start. For a marked copy of installed Development opened with
+`copy-signin.ts --skip-queued-restore`, `scripts/profiles/copy-signin-clone.ts` activates the unchanged saved settings against the copy's
+own roots when the active browser root is exactly the one Development uses for that person. It runs after the upgrade, backup and startup
+classification and before the workspace opens. It refuses a saved path outside the copy and any admission hold other than shutdown.
+Every other outside browser root still fails with `PROFILE_BROWSER_ROOT_REFUSED`.
+
 `ordinary-path-validator.ts` validates the owned unpacked MV3 extension directory and manifest. The native picker accepts ordinary folders, tracker files, and the extension directory; state, evidence, and browser roots are absent from its request schema. `OrdinaryPathValidationError` becomes `invalid-value` before snapshot activation.
 
 `POST /api/v1/settings/path-picker` accepts `NativePathPickerRequestSchema` and returns a selected
