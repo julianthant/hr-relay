@@ -112,6 +112,16 @@ export const childSaveAndFileBatch = compileWorkflow(defineWorkflow({ ...crashCo
     return { steps: [[{ key: "member", label: "Save and file" }, [member]]], result: result(Plan1Input, [], ({ input }) => input) };
   } }));
 
+export const childSaveAndFilePair = compileWorkflow(defineWorkflow({ ...crashCommon,
+  id: "fixture-child-save-and-file-pair", code: "fcsp", input: Plan1Input, canonicalInput: Plan1CanonicalInput,
+  identity: { matchKey: value => value.emplId }, steps: ({ delegate, result }) => {
+    const members = delegate({ id: "members", target: { id: childPrerequisiteRoot.descriptor.id, input: Plan1Input, result: Plan1Output },
+      edgeId: "members", cardinality: "many", await: "terminal", join: "all",
+      policy: { cascadeCancel: "cascade", onChildFailed: "block-parent", afterChildRetry: "resume-parent", visibility: "inline" } }, [],
+    { bind: ({ input }) => [input, { ...input, emplId: EidSchema.parse("10800001") }], deriveChildItemId: (_input, identity) => identity.canonicalItemId });
+    return { steps: [[{ key: "members", label: "Save and file" }, [members]]], result: result(Plan1Input, [], ({ input }) => input) };
+  } }));
+
 export function childSaveAndFileOwner(cascadeCancel: "cascade" | "independent") {
   return compileWorkflow(defineWorkflow({ ...crashCommon,
     id: `fixture-child-save-and-file-owner-${cascadeCancel}`, code: "fco", input: Plan1Input, canonicalInput: Plan1CanonicalInput,
