@@ -1148,7 +1148,10 @@ and checks its identity and exact bytes through replacement. If the moving or co
 is already visible on restart, startup syncs its directory before moving data or activating settings.
 Before moving either tree, startup derives the four binding images from the installation and original roots.
 It checks each person’s registry membership, pending logout, backup files, signed witness, settings and planned
-snapshot, then repeats those checks under custody. An unknown source locator digest stops the move.
+snapshot, then repeats those checks under custody. The verified backup must match the logout’s
+before image for a prepared settlement or its after image for a finished settlement. A commit intent
+can match either image.
+An unknown source locator digest stops the move.
 The lifetime owner consumes its issued publication proof and transfers the same held
 listener after source admissions and operations close. It never releases and reacquires the port.
 
@@ -1181,7 +1184,10 @@ After conversion, startup accepts new people and checks a removed person’s ret
 against the original plan without opening a deleted database. A later signed version 2 pending publication
 stays with ordinary stopped recovery. A later registry or operation write can be ahead of its continuity
 record. Layout startup validates the publication intent against the visible files without replaying it.
-Ordinary admission finishes the publication. Missing original enrollment evidence refuses startup.
+Ordinary admission finishes the publication. For an interrupted account deletion, layout startup also
+recognizes an unapplied logout publication or a deleted person’s registry change ahead of continuity.
+It checks the deletion evidence without retiring the intent or publishing continuity. Ordinary deletion
+recovery owns both steps. Missing original enrollment evidence refuses startup.
 Command identity checks authenticate protected history through the exact stopped layout admission.
 Retained run snapshots remain immutable. Named output publication binds their former person root to
 the completed same-person layout plan before resolving the moved physical destination; external
