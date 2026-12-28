@@ -22,9 +22,11 @@ import { CopySampleSessionSchema, SAMPLE_WORKER_ORDINAL_FLOOR, sampleWorkerId, t
 import configuredWorkflowSources from "../../config/dashboard-workflow-sources.json" with { type: "json" };
 import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../src/models/config/dashboard-workflow-sources.js";
 import { liveStates, seedDigest, seedNamespace, seedRun, seedStates, type SeedSlot } from "./seed-run.js";
+import { seedWaitGate } from "./seed-walk.js";
 
 type SeedState = typeof seedStates[number];
 type LiveState = typeof liveStates[number];
+const reaches = (workflow: AnyWorkflowDescriptor, state: SeedState | LiveState) => state !== "waiting" || seedWaitGate(workflow.id) !== undefined;
 const dayMs = 86_400_000;
 const workflowSources = WorkflowSourcePolicySchema.parse(configuredWorkflowSources);
 
@@ -77,6 +79,7 @@ function seedCoverage(now: Date, existing: readonly RunRecord[], descriptors: re
 function planSeedRuns(now: Date, existing: readonly RunRecord[], descriptors: readonly AnyWorkflowDescriptor[]): readonly SeedSlot[] {
   const { days, presentDays, presentWeeks, recentStates } = seedCoverage(now, existing, descriptors);
   const slots: SeedSlot[] = [];
+  presentDays.add(days[0]);
   const add = (workflow: SeedSlot["workflow"], state: SeedState, day: string) => {
     slots.push({ workflow, state, day });
     presentDays.add(day);
@@ -84,7 +87,7 @@ function planSeedRuns(now: Date, existing: readonly RunRecord[], descriptors: re
   const settled = ["succeeded", "succeeded", "failed", "cancelled", "needs-review"] as const;
   for (const [index, descriptor] of descriptors.entries()) {
     for (const [stateIndex, state] of seedStates.entries()) {
-      if (!recentStates.get(descriptor.id)?.has(state)) add(descriptor, state, days[1 + (index + stateIndex) % 6]);
+      if (reaches(descriptor, state) && !recentStates.get(descriptor.id)?.has(state)) add(descriptor, state, days[1 + (index + stateIndex) % 6]);
     }
     for (let offset = 7; offset < days.length; offset += 7) {
       if (presentWeeks.get(descriptor.id)?.has(offset / 7)) continue;
@@ -97,7 +100,8 @@ function planSeedRuns(now: Date, existing: readonly RunRecord[], descriptors: re
     add(descriptors[offset % descriptors.length], settled[offset % settled.length], day);
   }
   for (const [index, state] of seedStates.entries()) {
-    if (!slots.some(slot => slot.state === state)) add(descriptors[index % descriptors.length], state, days[index]);
+    const able = descriptors.filter(descriptor => reaches(descriptor, state));
+    if (able.length > 0 && !slots.some(slot => slot.state === state)) add(able[index % able.length], state, days[1 + index]);
   }
   return slots;
 }
@@ -116,7 +120,7 @@ function planLiveRuns(now: Date, descriptors: readonly AnyWorkflowDescriptor[], 
   for (const workflow of descriptors) {
     const browsers = workflowProjections(workflow).systems.length > 0;
     for (const [order, state] of liveStates.entries()) {
-      if (state === "needs-duo" && !browsers) continue;
+      if (state === "needs-duo" && !browsers || !reaches(workflow, state)) continue;
       const held = heldBy(state);
       if (held === undefined) { slots.push({ workflow, state, day, live: { order } }); continue; }
       const session = { workflow: workflow.id, ordinal: ++ordinal, state: held, startedAt: now.toISOString() };
@@ -137,12 +141,12 @@ function planLiveRuns(now: Date, descriptors: readonly AnyWorkflowDescriptor[], 
   return { slots, sessions, batches };
 }
 
-function sampleSession({ session, state, workflow }: ReturnType<typeof planLiveRuns>["sessions"][number], runId: string | undefined): CopySampleSession {
+function sampleSession({ session, state, workflow }: ReturnType<typeof planLiveRuns>["sessions"][number], run: RunRecord | undefined): CopySampleSession {
   const systems = BrowserSystemIdSchema.array().parse(workflowProjections(workflow).systems);
   const browsers = systems.map((system, index) => ({ system, duo: state === "needs-duo" && index === 0,
     health: index > 0 || state === "idle" || state === "stopped" ? "authenticated" as const
       : state === "needs-duo" || state === "starting" || state === "waiting" ? "starting" as const : "unknown" as const }));
-  return CopySampleSessionSchema.parse({ ...session, ...(runId === undefined ? {} : { runId }), browsers });
+  return CopySampleSessionSchema.parse({ ...session, ...(run === undefined ? {} : { runId: run.envelope.runId, startedAt: run.envelope.enqueuedAt }), browsers });
 }
 
 const seedInputs = new Map<string, unknown>([
@@ -151,7 +155,6 @@ const seedInputs = new Map<string, unknown>([
   ["onboarding", ONBOARDING_INPUT_EXAMPLE],
   ["work-study", canonicalInputSamples(WorkStudyCanonicalInput)[0]],
   ["i9-check-start", I9_CHECK_START_EXAMPLE],
-  ["crm-doc-download", { people: "fixture@example.test" }],
   ["oath-upload", canonicalInputSamples(OathUploadCanonicalInput)[0]],
   ["emergency-contact", {
     document: OCR_INPUT_EXAMPLE.document, readingId: OCR_INPUT_EXAMPLE.readingId, reading: OCR_INPUT_EXAMPLE.reading,
@@ -178,30 +181,34 @@ function seedInput(workflow: AnyWorkflowDescriptor, raw = seedInputs.get(workflo
 }
 
 function seedNotifications(runs: readonly ReturnType<typeof seedRun>[], profileId: string, now: Date) {
+  const latest = new Date(Math.min(now.getTime(), Date.parse(`${searchPartitionDay(now)}T20:00:00.000Z`))).toISOString();
   const example = (state: SeedState) => {
     const found = runs.find(row => row.state === state);
     if (found === undefined) throw new Error(`seed-copy-notification-missing-example: ${state}`);
-    return found.run.envelope.runId;
+    return { links: [{ kind: "run", runId: found.run.envelope.runId }], at: found.run.updatedAt };
   };
-  const links = {
-    failed: [{ kind: "run", runId: example("failed") }],
-    "gate-waiting": [{ kind: "run", runId: example("waiting") }],
-    "write-parked": [{ kind: "run", runId: example("needs-review") }],
-    repeating: [{ kind: "run", runId: example("failed") }],
-    storage: [{ kind: "storage", diagnosticFingerprint: seedDigest }],
-    "verified-done": [{ kind: "run", runId: example("succeeded") }],
-    "operator-confirmed": [{ kind: "run", runId: example("succeeded") }],
-    "backfill-gap": [],
-    command: [{ kind: "command-result", commandId: deriveStableUuid(seedNamespace, `command/${profileId}`) }],
-  } as const;
-  const at = new Date(Math.min(now.getTime(), Date.parse(`${searchPartitionDay(now)}T20:00:00.000Z`))).toISOString();
-  return NotificationTriggerSchema.options.map(trigger => {
+  const waits = runs.some(row => row.state === "waiting");
+  const sources = {
+    failed: example("failed"),
+    "gate-waiting": waits ? example("waiting") : undefined,
+    "write-parked": example("needs-review"),
+    repeating: example("failed"),
+    storage: { links: [{ kind: "storage", diagnosticFingerprint: seedDigest }], at: latest },
+    "verified-done": example("succeeded"),
+    "operator-confirmed": example("succeeded"),
+    "backfill-gap": { links: [], at: latest },
+    command: { links: [{ kind: "command-result", commandId: deriveStableUuid(seedNamespace, `command/${profileId}`) }], at: latest },
+  };
+  return NotificationTriggerSchema.options.flatMap(trigger => {
+    const source = sources[trigger];
+    if (source === undefined) return [];
+    const { links, at } = source;
     const key = `notification/${profileId}/${trigger}`;
     const count = trigger === "repeating" ? 3 : 1;
     return NotificationRecordSchema.parse({
       notificationId: deriveStableUuid(seedNamespace, key), actorId: LOCAL_OPERATOR_ACTOR_ID, dedupeFingerprint: sha256Hex(key),
       trigger, channel: trigger === "verified-done" || trigger === "operator-confirmed" ? "inbox" : "ping", status: "unread", snooze: { state: "not-snoozed" },
-      title: `Synthetic ${notificationTitle(trigger)}`, summary: `Synthetic example for ${notificationTitle(trigger).toLowerCase()}.`, links: links[trigger],
+      title: `Synthetic ${notificationTitle(trigger)}`, summary: `Synthetic example for ${notificationTitle(trigger).toLowerCase()}.`, links,
       count, lastSeenAt: at, version: count, createdAt: at, updatedAt: at,
     });
   });
@@ -212,8 +219,8 @@ type SeedModule = Readonly<{ descriptor: AnyWorkflowDescriptor }>;
 export function planCopySeed(input: Readonly<{ now: Date; existing: readonly RunRecord[]; modules: readonly SeedModule[];
   capabilities: QueueCapabilities; profileId: string; buildId: string; inputFor?: (workflowId: string, state: LiveState) => unknown }>) {
   const { now, profileId } = input;
-  const descriptors = input.modules.map(({ descriptor }) => descriptor);
-  const live = planLiveRuns(now, descriptors.filter(descriptor => servesWorkflowRuns(workflowSources[descriptor.id])), input.capabilities, profileId);
+  const descriptors = input.modules.map(({ descriptor }) => descriptor).filter(descriptor => servesWorkflowRuns(workflowSources[descriptor.id]));
+  const live = planLiveRuns(now, descriptors, input.capabilities, profileId);
   const todayStart = pacificDayStart(now);
   const seedInputsByWorkflow = new Map<AnyWorkflowDescriptor, RunRecord["input"]>();
   const runs = [...planSeedRuns(now, input.existing, descriptors), ...live.slots].map(slot => {
@@ -245,7 +252,7 @@ export function planCopySeed(input: Readonly<{ now: Date; existing: readonly Run
     const workerId = sampleWorkerId(planned.session);
     const run = runs.find(row => row.run.lifecycle.state === "running" && row.run.lifecycle.workerId === workerId);
     sessionsByState[planned.state] = (sessionsByState[planned.state] ?? 0) + 1;
-    return { workerId, payload: sampleSession(planned, run?.run.envelope.runId) };
+    return { workerId, payload: sampleSession(planned, run?.run) };
   });
   return { runs, notifications, batches, sessions, counts: { byState, todayByState, sessionsByState, byNotificationKind } };
 }

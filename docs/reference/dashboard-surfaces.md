@@ -181,8 +181,9 @@ In the [seeded dashboard](../../scripts/profiles/README.md#seeded-dashboards-for
 at the boundary between actions. In Separations, open Confirm the save and focus Approve. Identity
 Approval shows a skip while UCPath still needs confirmation. The separate spreadsheet review waits
 at Extract. In Onboarding, the running example shows step 5 of 7 and keeps later actions pending.
-The Onboarding examples follow an existing person, so the completed one files the concurrent hire and
-marks the new-hire actions as Skipped · Another path was selected. Oath Signature examples follow a
+The Onboarding examples follow an existing person, so the completed one previews the concurrent hire,
+leaves the actions that need its receipt pending and marks the new-hire actions as
+Skipped · Another path was selected. Oath Signature examples follow a
 signed oath and skip the unsigned path the same way.
 
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,

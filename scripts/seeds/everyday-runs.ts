@@ -7,6 +7,7 @@ import { RunCheckpointRecordSchema } from "../../src/models/workflow/checkpoint.
 import { taskImplFingerprint } from "../../src/workflow-kit/fingerprints.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
 import type { planCopySeed } from "../profiles/seed-copy.js";
+import { previewsSaves } from "../profiles/seed-walk.js";
 
 export const demoPeople = [
   ["Synthetic Sam", "00000001", "sam.synthetic@example.test"],
@@ -88,10 +89,10 @@ export function demoPlan(plan: ReturnType<typeof planCopySeed>): ReturnType<type
 
 type SeedRun = ReturnType<typeof planCopySeed>["runs"][number];
 
-function caseyReferenceCheckpoint(run: RunRecord) {
-  if (run.lifecycle.state !== "parked-gate") throw new Error("preview-casey-reference-gate-missing");
+function referenceCheckpoint(run: RunRecord) {
+  if (run.lifecycle.state !== "parked-gate") throw new Error("preview-reference-gate-missing");
   const nodeId = referenceComparisonForGate(run.lifecycle.gateId);
-  if (nodeId === undefined) throw new Error("preview-casey-reference-comparison-missing");
+  if (nodeId === undefined) throw new Error("preview-reference-comparison-missing");
   const { runId, itemId, workflow, attempt, descriptorVersion, contractFingerprint } = run.envelope;
   const value = CompareReferenceFields.output.parse({ captured: null, matches: [], review: true, mismatches: [{
     source: "Sample reference roster", sheet: "Spring 2026", row: 14,
@@ -105,16 +106,13 @@ function caseyReferenceCheckpoint(run: RunRecord) {
 }
 
 function previewRun(row: SeedRun) {
-  const writeFree = row.write === undefined && !descriptorRuntimeNodes(row.workflow).some(node => node.kind === "transaction");
+  const writeFree = row.write === undefined && !previewsSaves(row.workflow);
   const run = RunRecordSchema.parse({ ...row.run, envelope: { ...row.run.envelope, browserMode: "headless", ...(writeFree ? { dryRun: false } : {}) } });
-  if ("live" in row && row.workflow.id === "person-lookup" && row.state === "waiting") {
-    return { ...row, run, checkpoints: [caseyReferenceCheckpoint(run)] };
-  }
-  return { ...row, run };
+  return { ...row, run, checkpoints: row.state === "waiting" ? [referenceCheckpoint(run)] : [] };
 }
 
 export function previewSeedPlan(plan: ReturnType<typeof planCopySeed>) {
   const runs = plan.runs.map(previewRun);
-  const readOnlyWorkflows = [...new Set(runs.flatMap(row => descriptorRuntimeNodes(row.workflow).some(node => node.kind === "transaction") ? [] : [row.workflow.id]))];
+  const readOnlyWorkflows = [...new Set(runs.flatMap(row => previewsSaves(row.workflow) ? [] : [row.workflow.id]))];
   return { ...plan, runs, notifications: [], readOnlyWorkflows };
 }
