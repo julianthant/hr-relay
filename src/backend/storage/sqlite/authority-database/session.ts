@@ -1,5 +1,5 @@
 import { CommandAuditRecordSchema, CommandRequestSchema } from "../../../../rules/commands/commands.js";
-import { createBulkReservationReads } from "../authority-repositories/command-journal.js";
+import { stoppedLayoutParentsOf } from "./session-repositories.js";
 import type { ArtifactRef } from "../../../../models/artifacts/artifacts.js";
 import type { CredentialStore } from "../../../../models/config/credential-store.js";
 import type { Clock } from "../../../../rules/time/clock.js";
@@ -117,8 +117,8 @@ export function stoppedLayoutRecordReader(database: OpenedAuthority["database"])
 
 export function stoppedLayoutCommandReserved(database: OpenedAuthority["database"], command: { commandId: string; auditId: string }) {
   const read = stoppedLayoutRecordReader(database);
-  const reservations = createBulkReservationReads({ prepare: database.prepare.bind(database), savepointRollbacks: () => 0 });
+  const parentsOf = stoppedLayoutParentsOf(database.prepare.bind(database));
   return read("commands", command.commandId, CommandRequestSchema) !== undefined
     || read("command_audits", command.auditId, CommandAuditRecordSchema) !== undefined
-    || reservations.parentsOf(command.commandId).length !== 0;
+    || parentsOf(command.commandId).length !== 0;
 }
