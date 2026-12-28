@@ -440,6 +440,9 @@ shows its data with no placeholder frame.
   with 8px padding and a 1px border on each side (270px overall). The Today shortcut sits below a hairline.
 - Compact date and range inputs (`ds-calendar-compact`) keep a 224px calendar: seven 32px columns, two-letter weekdays at 11px muted, 13px day numbers with tabular figures and a 13px medium heading. A range month centres the heading between two 24px arrows; its range is one `--ds-accent-quiet` band 28px high with 8px caps at its start, its end and every row and month edge, and a solid accent start and end. Today is the accent colour, semibold, with a 3px dot under the number. Days of other months are not drawn. A day that cannot be chosen is muted at 45% opacity; nothing else uses that look. Hover is `ui-selected`. Transitions use `--ds-dur-1`, so reduced motion removes them.
 
+In forced colors, Queue and compact calendars show selected days and range endpoints in
+`HighlightText` on `Highlight`. Keyboard focus remains a separate outline.
+
 ### Time
 
 Every date and time goes through `lib/date-format.ts`: `formatTime` "1:55 PM",
