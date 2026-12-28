@@ -39,7 +39,7 @@ async function saveSelection(store: HistoryStore, id: string) {
   return result.revision;
 }
 
-type Selection = { id: string; navigation: AbortSignal | undefined };
+type Selection = { id: string; navigation: AbortSignal | undefined; visit: AbortSignal | undefined };
 type Readback = Promise<number | undefined>;
 
 async function selectChat(store: HistoryStore, selection: Selection, served: ServedChanges | undefined, previous?: Readback) {
@@ -48,6 +48,7 @@ async function selectChat(store: HistoryStore, selection: Selection, served: Ser
   title?.holdSelection();
   try {
     if (previous) await previous;
+    if (selection.visit?.aborted) return;
     const revision = await saveSelection(store, id);
     const loaded = store.conversations.has(id);
     const changes = served?.();
@@ -72,13 +73,13 @@ function chatSelections(store: HistoryStore, served?: ServedChanges) {
   let last: { selection: Selection; ready: Readback } | undefined;
   let editing: { id: string; ready: Readback } | undefined;
   return {
-    async select(id: string, navigation?: AbortSignal) {
-      if (last?.selection.id === id) {
+    async select(id: string, navigation?: AbortSignal, visit?: AbortSignal) {
+      if (last?.selection.id === id && last.selection.visit === visit) {
         last.selection.navigation = navigation;
         await last.ready;
         return;
       }
-      const selection = { id, navigation };
+      const selection = { id, navigation, visit };
       const ready = selectChat(store, selection, served, last?.ready);
       last = { selection, ready };
       pending.set(id, ready);

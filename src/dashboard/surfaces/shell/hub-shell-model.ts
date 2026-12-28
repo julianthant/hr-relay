@@ -10,7 +10,7 @@ export interface HubChatsPort {
   remove(id: string): Promise<void>;
   create(): Promise<HubChat>;
   selectedId?(): string | undefined;
-  select?(id: string, navigation?: AbortSignal): Promise<void>;
+  select?(id: string, navigation?: AbortSignal, visit?: AbortSignal): Promise<void>;
   subscribe?(this: void, listener: () => void): () => void;
   version?(this: void): unknown;
 }
@@ -61,7 +61,15 @@ export function useHubChats(supplied?: HubChatsPort, browsing = false) {
   const [error, setError] = useState('');
   const selection = useRef<AbortController | undefined>(undefined);
   const cancelSelection = useCallback(() => selection.current?.abort(), []);
-  const listRef = useCallback(() => cancelSelection, [cancelSelection]);
+  const visit = useRef<AbortSignal | undefined>(undefined);
+  const listRef = useCallback(() => {
+    const list = new AbortController();
+    visit.current = list.signal;
+    return () => {
+      list.abort();
+      cancelSelection();
+    };
+  }, [cancelSelection]);
   const settle = async (work: () => Promise<void>, fallback: string) => {
     const result = await attempt(work);
     setError(refusalText(result, fallback));
@@ -71,10 +79,11 @@ export function useHubChats(supplied?: HubChatsPort, browsing = false) {
   return { chats, currentId, error, source: port.source,
     listRef: browsing ? listRef : undefined, cancelSelection,
     async select(id: string, reveal: () => void) {
+      if (!visit.current || visit.current.aborted) return;
       cancelSelection();
       const navigation = new AbortController();
       selection.current = navigation;
-      const result = await attempt(async () => port.select?.(id, navigation.signal));
+      const result = await attempt(async () => port.select?.(id, navigation.signal, visit.current));
       if (navigation.signal.aborted) return;
       setError(refusalText(result, 'Chat could not be opened.'));
       if (!result.saved) return;
