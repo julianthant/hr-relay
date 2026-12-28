@@ -1,7 +1,7 @@
 import * as installed from "../../../../src/backend/runs/lifecycle/held-check-retry.js";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
-import { changedRead, substituteCheckpoint, earlierAnswerDamage, refuseDamagedHistory, interruptedBinding, rejectChangedRead, rejectCheckDamage, requireReplayProof } from "../../../support/helpers/backend/held-check-replays.js";
+import { contradictoryRead, changedRead, substituteCheckpoint, earlierAnswerDamage, refuseDamagedHistory, interruptedBinding, rejectChangedRead, rejectCheckDamage, requireReplayProof } from "../../../support/helpers/backend/held-check-replays.js";
 import { timelineCheckpointReference } from "../../../../src/models/events/timeline.js";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { WORK_CONTROL_POLL_MS } from "../../../../src/backend/runtime/workers/worker-loop.js";
@@ -215,7 +215,8 @@ it.each(["cold", "held"] as const)("restores Not saved after one fresh prerequis
   await pauseAtPrerequisite(h.kernel, h.clock, ["eligible", "eligible"], () => h.resume());
   const { database } = h.restart();
   requireTaskProof({ database, clock: h.clock }, descriptor, parked, "eligible");
-  recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
+  const beforeRestore = refuseDamagedHistory({ database, clock: h.clock }, descriptor, WRITE_FIXTURE_RUN_ID, [contradictoryRead(WRITE_FIXTURE_RUN_ID)]);
+  recoverInterruptedCheck({ ...h, database, beforeRestore }, parked, descriptor, recovery);
   assert.deepEqual(h.world.events, ["read:absent"]);
 });
 

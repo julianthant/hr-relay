@@ -1,3 +1,4 @@
+import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import type { RunCheckpointRecord } from "../../../../src/models/workflow/checkpoint.js";
 import * as launch from "../../../../src/backend/runs/start/launch-modes.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
@@ -212,4 +213,22 @@ export function substituteCheckpoint(database: AuthorityDatabase, runId: string,
   assert.ok(original);
   assert.equal(runCheckpoints.insert({ ...original, claimGeneration: Number(original.claimGeneration) + 1,
     output: { ...original.output, value: { eid } } }).state, "inserted");
+}
+
+export function contradictoryRead(runId: string): DamageCase {
+  return ({ runs, runStateFacts }) => {
+    const run = runs.get(runId);
+    assert.ok(run);
+    const rows = runStateFacts.list(runId);
+    const last = rows.at(-1);
+    const execution = `${run.envelope.traceId}/eligible#${run.claimGeneration}.1`;
+    const pair = rows.filter(({ fact }) => "execution" in fact && fact.execution === execution);
+    assert.ok(last && pair.length === 2 && pair[0]?.fact.kind === "step-started" && pair[1]?.fact.kind === "step-finished" && pair[1].fact.outcome === "done");
+    const extra = pair.map((row, index) => {
+      const fact = row.fact;
+      assert.ok("execution" in fact);
+      return { ...row, cursor: PositiveIntSchema.parse(last.cursor + index + 1), fact: { ...fact, execution: execution.replace("/eligible#", "/confirmed#") } };
+    });
+    return { runStateFacts: { ...runStateFacts, list: id => id === runId ? [...rows, ...extra] : runStateFacts.list(id) } };
+  };
 }
