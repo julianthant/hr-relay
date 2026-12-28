@@ -1,12 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
 import { vi } from "vitest";
 import { lifecycleCommandId, RunLifecycleRefusedError, type RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import type { AuthorityDatabase } from "../synthetic-storage-admission.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { IsoInstantSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
-import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import type { WriteIntentRecord } from "../../../../src/rules/write-safety/write-safety.js";
 import type { refuseDamagedHistory } from "./held-check-replays.js";
 import { WRITE_FIXTURE_RUN_ID } from "../../fixtures/write-sequencer-contracts.js";
@@ -193,17 +191,6 @@ export function interruptDamage(): Damage[] {
     ({ lifecycleJournal }) => ({ lifecycleJournal: { ...lifecycleJournal, findRunPause: () => undefined } }),
     ({ commands }) => ({ commands: { ...commands, listRunPauses: () => [] } }),
   ];
-}
-
-export function restoreDevelopmentPause(path: string, run: RunRecord) {
-  assert.ok(run.lifecycle.state === "queued" && run.pause?.state === "paused");
-  const { pausedAt: _settled, ...pause } = run.pause;
-  const row = runRecordColumns({ ...run, pause: { ...pause, state: "requested" } });
-  const raw = new DatabaseSync(path);
-  try {
-    const update = raw.prepare("UPDATE runs SET pause_state=?, lifecycle_json=? WHERE id=? AND version=?");
-    assert.equal(update.run(row.pause_state, row.lifecycle_json, run.envelope.runId, run.version).changes, 1);
-  } finally { raw.close(); }
 }
 
 export async function beforeHold(database: AuthorityDatabase, role: "probe" | "commit", act: () => void, execute: () => Promise<unknown>) {

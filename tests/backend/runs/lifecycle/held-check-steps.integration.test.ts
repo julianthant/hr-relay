@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
+import type { RunRecord } from "../../../../src/models/run/record.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
 import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
@@ -14,7 +17,7 @@ import { absentProbeEvidence, WRITE_FIXTURE_RUN_ID as runId } from "../../../sup
 import { writeFixtureDescriptor as descriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { operatorEdit, recoverInterruptedCheck, resumeCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
 import {
-  beforeHold, commitFinishDamage, interruptDamage, probeFinishDamage, restoreDevelopmentPause, unauditedCancellation,
+  beforeHold, commitFinishDamage, interruptDamage, probeFinishDamage, unauditedCancellation,
 } from "../../../support/helpers/backend/held-check-renewal.js";
 import { refuseDamagedHistory } from "../../../support/helpers/backend/held-check-replays.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
@@ -420,6 +423,17 @@ it.each(aborts.flatMap(abort => (["exit", "startup"] as const).flatMap(loss => r
     await restoreAfterResume(h, parked, changes, recovery);
     assert.equal(clicks(), before);
   });
+
+function restoreDevelopmentPause(path: string, run: RunRecord) {
+  assert.ok(run.lifecycle.state === "queued" && run.pause?.state === "paused");
+  const { pausedAt: _settled, ...pause } = run.pause;
+  const row = runRecordColumns({ ...run, pause: { ...pause, state: "requested" } });
+  const raw = new DatabaseSync(path);
+  try {
+    const update = raw.prepare("UPDATE runs SET pause_state=?, lifecycle_json=? WHERE id=? AND version=?");
+    assert.equal(update.run(row.pause_state, row.lifecycle_json, run.envelope.runId, run.version).changes, 1);
+  } finally { raw.close(); }
+}
 
 async function developmentQueue(answered: Parameters<typeof answer>[1]) {
   const h = await roundTrip();
