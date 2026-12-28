@@ -8,7 +8,7 @@ import { DS_STATUS } from "../../ds/primitives/status-model.js";
 import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { DateRangeChoice, DateRangeProblem } from "../shared/date-range-choice.js";
 import { customDatesProblem, useDateRangeChoice } from "../shared/date-range-choice-model.js";
-import { ChartHeading, SmallLine, StackedBars, type ChartDay } from "./analytics-charts.js";
+import { ChartHeading, SmallLine, StackedBars } from "./analytics-charts.js";
 import { isActivityCalendarDate, type ActivityDateRange } from "./activity-model.js";
 import {
   analyticsBuckets, analyticsClock, analyticsPeriodLabel, bucketCounts, finished, rowTypicalSeconds, shiftDate,
@@ -178,18 +178,17 @@ function WorkflowTable({ rows, open, toggle, onOpenRuns, openRunsState }: Readon
 
 const noun = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-function AssistantCharts({ data, buckets, days }: Readonly<{ data: AnalyticsData; buckets: readonly AnalyticsBucket[]; days: readonly ChartDay[] }>) {
+function AssistantCharts({ data, buckets }: Readonly<{ data: AnalyticsData; buckets: readonly AnalyticsBucket[] }>) {
   const messages = bucketCounts(buckets, data.assistant.messages), proposed = bucketCounts(buckets, data.assistant.actions.map(row => ({ date: row.date, count: row.proposed })));
   const messageTotal = messages.reduce((n, value) => n + value, 0), proposedTotal = proposed.reduce((n, value) => n + value, 0);
   if (messageTotal + proposedTotal === 0) return <p className="m-0 text-body text-ui-secondary">No assistant use in this period</p>;
-  const step = buckets[0].step;
-  const unit = step === 1 ? "Day" : step === 7 ? "Week" : "Period";
-  const smallDays = step === 1 && days.length <= 7 ? days.map(day => ({ ...day, label: day.label.split(" ")[0] ?? day.label })) : days;
+  const smallDays = buckets[0].step === 1 && buckets.length <= 7
+    ? buckets.map(({ date, label, step }) => ({ date, label: label.split(" ")[0] ?? label, step })) : buckets;
   const messagesHeader = <ChartHeading label="Messages" value={String(messageTotal)} />;
   const proposedHeader = <ChartHeading label="Proposed actions" value={String(proposedTotal)} />;
   return <div className="grid grid-cols-2 gap-10">
-    <SmallLine label="Messages" unit={unit} name="Messages" days={smallDays} values={messages} summary={index => noun(messages[index] ?? 0, "message", "messages")} header={messagesHeader} />
-    <SmallLine label="Proposed actions" unit={unit} name="Proposed" days={smallDays} values={proposed} summary={index => noun(proposed[index] ?? 0, "action", "actions")} header={proposedHeader} />
+    <SmallLine label="Messages" name="Messages" days={smallDays} values={messages} summary={index => noun(messages[index] ?? 0, "message", "messages")} header={messagesHeader} />
+    <SmallLine label="Proposed actions" name="Proposed" days={smallDays} values={proposed} summary={index => noun(proposed[index] ?? 0, "action", "actions")} header={proposedHeader} />
   </div>;
 }
 
@@ -209,7 +208,6 @@ export function AnalyticsSections({ data, range, workflow, onOpenRuns, openRunsS
   const buckets = analyticsBuckets(range, shown);
   const totals = { done: shown.reduce((n, r) => n + r.done, 0), failed: shown.reduce((n, r) => n + r.failed, 0), attention: shown.reduce((n, r) => n + r.attention, 0) };
   const total = finished(totals);
-  const days = buckets.map(bucket => ({ label: bucket.label, date: bucket.date }));
   const series = OUTCOMES.map(outcome => ({ id: outcome.key, label: outcome.label, status: outcome.status, color: outcome.color, values: buckets.map(bucket => bucket[outcome.key]) }));
   const typical = workflow === "all" ? (total === 0 ? null : data.typicalSeconds) : shown[0] ? rowTypicalSeconds(shown[0]) : null;
   const opens = (metric: "failed" | "outstanding", id?: string) => onOpenRuns && openRunsState !== "held-period" ? () => onOpenRuns(metric, id) : undefined;
@@ -228,14 +226,14 @@ export function AnalyticsSections({ data, range, workflow, onOpenRuns, openRunsS
     <WorkflowTable rows={active} open={open} toggle={toggle} onOpenRuns={onOpenRuns} openRunsState={openRunsState} />;
   return <div className="analytics-sections grid min-w-0 gap-9">
     <section aria-label="Runs" className="min-w-0">
-      <StackedBars label="Runs per day" days={days} series={series} unit={["run", "runs"]}
+      <StackedBars label="Runs" days={buckets} series={series} unit={["run", "runs"]}
         footer={legend} />
     </section>
     <BodySection title="Workflows" className="min-w-0">
       {workflowContent}
     </BodySection>
     <BodySection title="Assistant" className="min-w-0">
-      <AssistantCharts data={data} buckets={buckets} days={days} />
+      <AssistantCharts data={data} buckets={buckets} />
     </BodySection>
   </div>;
 }
