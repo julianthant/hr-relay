@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { act } from "react";
 import { it, vi } from "vitest";
+import { chatGptStatusFixture } from "../../../support/helpers/chatgpt-status-fixture.js";
 
 const form = '#dashboard-settings-content .settings-compact-form';
 const leaf = '[data-slot="skeleton"]';
@@ -27,13 +28,18 @@ async function advance(ms: number) {
   await act(async () => vi.advanceTimersByTimeAsync(ms));
 }
 
-it.each([250, 299, 300])("keeps the General opening delay when Settings code arrives at %i ms", async handoff => {
+function deferSettingsCode() {
   vi.resetModules();
   const code = Promise.withResolvers<void>();
   vi.doMock(import("../../../../src/dashboard/surfaces/settings/settings.js"), async importOriginal => {
     await code.promise;
     return importOriginal();
   });
+  return code;
+}
+
+it.each([250, 299, 300])("keeps the General opening delay when Settings code arrives at %i ms", async handoff => {
+  const code = deferSettingsCode();
   const { active, dashboardServer, start } = await import("./startup-harness.js");
   const server = dashboardServer();
   const read = Promise.withResolvers<void>();
@@ -99,6 +105,77 @@ it.each([250, 299, 300])("keeps the General opening delay when Settings code arr
     code.resolve();
     read.resolve();
     refresh.resolve();
+    vi.useRealTimers();
+    await app.stop();
+    vi.doUnmock("../../../../src/dashboard/surfaces/settings/settings.js");
+  }
+});
+
+function assistantLayout(host: HTMLElement, rows: number) {
+  const group = host.querySelector('#dashboard-settings-content .ds-form-group[aria-label="Assistant"]');
+  assert.ok(group);
+  assert.equal(group.querySelectorAll(":scope > .settings-compact-row").length, rows);
+  assert.equal(group.firstElementChild?.textContent?.includes("Connection"), rows === 3);
+}
+
+it.each([
+  { section: "display", deepLink: false, rows: 2 },
+  { section: "display", deepLink: false, rows: 3 },
+  { section: "annual-dates", deepLink: true, rows: 2 },
+  { section: "annual-dates", deepLink: true, rows: 3 },
+])("keeps $rows Assistant rows across $section code and editor loading", async ({ section, deepLink, rows }) => {
+  const code = deferSettingsCode();
+  const { active, dashboardServer, start } = await import("./startup-harness.js");
+  const server = dashboardServer();
+  const read = Promise.withResolvers<void>();
+  const status = chatGptStatusFixture({ state: "signed-out" });
+  const account = rows === 2 ? status : { ...status, assistantAccess: { mode: "subscription", apiKeyAvailable: false } };
+  const route = "/?settings=" + section;
+  const app = await start({
+    "/api/v1/profile/state": () => Response.json(active),
+    "/api/v1/settings/chatgpt-account": () => Response.json(account),
+  }, async (url, init) => {
+    const { pathname, search } = new URL(url);
+    if (pathname === "/api/v1/settings/editable" && !search) await read.promise;
+    return server(url, init);
+  }, deepLink ? route : "/");
+  const { host } = app;
+  try {
+    if (deepLink) {
+      await vi.waitFor(() => assistantLayout(host, rows), { timeout: 10_000 });
+      assert.deepEqual(app.frames, ["loading"]);
+    } else {
+      await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000 });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const state: unknown = window.history.state;
+      await act(async () => {
+        window.history.pushState(state, "", route);
+        window.dispatchEvent(new PopStateEvent("popstate", { state }));
+      });
+      await advance(250);
+      generalLoading(host, true);
+      assistantLayout(host, rows);
+    }
+    await act(async () => {
+      code.resolve();
+      await vi.dynamicImportSettled();
+    });
+    assistantLayout(host, rows);
+    assert.ok(host.querySelector(form + "[data-loading-layout]"));
+    if (deepLink) assert.deepEqual(app.frames, ["loading"]);
+    else {
+      await advance(49);
+      generalLoading(host, true);
+      await advance(1);
+      generalLoading(host, false);
+    }
+    await act(async () => read.resolve());
+    assert.ok(host.querySelector("form.settings-compact-form"));
+    assistantLayout(host, rows);
+    if (deepLink) assert.deepEqual(app.frames, ["loading", "dashboard"]);
+  } finally {
+    code.resolve();
+    read.resolve();
     vi.useRealTimers();
     await app.stop();
     vi.doUnmock("../../../../src/dashboard/surfaces/settings/settings.js");
