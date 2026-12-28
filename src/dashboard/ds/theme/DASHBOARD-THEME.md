@@ -17,7 +17,7 @@ name is also a Tailwind utility, such as `bg-ui-panel`, `text-ui-secondary` or `
 | `ui-fill` | Fields, soft buttons, wells and row hover | `#efeff2` | `#212125` |
 | `ui-selected` | The chosen row or segment, and hover on a filled control | `#e6e6ea` | `#2a2a2f` |
 | `ui-stroke` | Every hairline | `#e1e1e5` | `#2a2a2f` |
-| `ui-stroke-control` | The edge of a field and a switch that is off | `#86868c` | `#74747d` |
+| `ui-stroke-control` | Unchecked boxes, radio buttons and switches that are off | `#86868c` | `#74747d` |
 | `ui-primary` | Main text | `#1b1b1b` | `#e3e4e6` |
 | `ui-secondary` | Supporting text | `#4d4d52` | `#bcbcc2` |
 | `ui-muted` | Labels, times, metadata and placeholders | `#66666b` | `#9c9ca3` |
@@ -29,6 +29,16 @@ name is also a Tailwind utility, such as `bg-ui-panel`, `text-ui-secondary` or `
 A dialog, menu, popover, hover label or toast stands on `ui-raised`. In the dark theme the names inside it
 move one step up: `ui-panel` is `#212125`, `ui-fill` is `#2a2a2f`, `ui-selected` and `ui-stroke` are
 `#333339`. A part therefore uses the same names on a page and in a dialog.
+
+Bordered buttons and fields use `ui-stroke` on every side at rest, on hover and while open.
+The fill, label, value, placeholder or icon identifies the control. Keep invalid and selected states
+distinct. Keyboard focus adds a separate 2px `ui-info` outline with a 1px offset.
+
+Using the palette test’s relative luminance formula, the hairline against panel / fill measures
+1.30:1 / 1.14:1 in Paper Ink, 1.24:1 / 1.12:1 in Graphite and 1.28:1 / 1.14:1 in raised Graphite.
+These decorative edges fall below 3:1. Never rely on the hairline alone to identify a control.
+The focus outline reaches at least 5.38:1 across the tested surfaces. Keep `ui-stroke-control`
+for semantic boundaries, where the palette test requires 3:1 against canvas, panel and fill.
 
 A tag or a status mark takes its hue as text and the matching `--ui-tint-*` as fill: 10% of the
 hue in the light theme and 14% in the dark theme, mixed into the panel. A control that rests on `ui-fill`

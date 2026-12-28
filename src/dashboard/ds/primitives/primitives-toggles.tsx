@@ -21,7 +21,7 @@ export function Checkbox({
         aria-labelledby={labelId}
         className={cn(
           "ds-checkbox-control mt-px inline-flex size-4 shrink-0 cursor-pointer items-center justify-center border",
-          "border-[color:var(--ds-control-border)] bg-[var(--ds-surface-2)]",
+          "border-[color:var(--ds-border-strong)] bg-[var(--ds-surface-2)]",
           "data-[state=checked]:border-transparent data-[state=checked]:bg-[var(--ds-accent)]",
           "data-[state=indeterminate]:border-transparent data-[state=indeterminate]:bg-[var(--ds-accent)]",
           "disabled:opacity-50",
@@ -90,7 +90,7 @@ export function RadioGroup<T extends string>({
           <HeroRadio.Control
             className={cn(
               "ds-radio-control mt-px size-4 shrink-0 cursor-pointer appearance-none rounded-full border",
-              "border-[color:var(--ds-control-border)] bg-[var(--ds-surface-2)]",
+              "border-[color:var(--ds-border-strong)] bg-[var(--ds-surface-2)]",
               "group-data-[selected]:border-[length:var(--ds-border-w-emphasis)] group-data-[selected]:border-[color:var(--ds-accent)]",
               "group-data-[selected]:bg-[var(--ds-surface-page)]",
               dsFocus,

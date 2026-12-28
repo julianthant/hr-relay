@@ -61,10 +61,7 @@ export function ValueField({
           "text-[color:var(--ds-fg)]",
           dirty
             ? "border-[color:var(--ds-status-waiting-border)] bg-[var(--ds-status-waiting-bg)]"
-            : cn(
-                "border-[color:var(--ds-control-border)] bg-[var(--ds-surface-2)]",
-                "hover:border-[color:var(--ds-border-loud)] focus:border-[color:var(--ds-border-loud)]",
-              ),
+            : "border-[color:var(--ds-control-border)] bg-[var(--ds-surface-2)] enabled:hover:bg-ui-selected",
         )}
       />
       <Pencil

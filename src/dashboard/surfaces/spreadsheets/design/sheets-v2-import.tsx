@@ -65,7 +65,7 @@ export function DraftDetail({ draft, bank, fields, locked, onChange, onDiscard, 
     <PageHeading className="mb-[var(--ds-space-page-heading-content)]"
       title={<input aria-label="Name" readOnly={locked} value={draft.name} placeholder="Name" onChange={event => onChange({ ...draft, name: event.target.value })}
         className="w-full min-w-0 rounded-sm border border-transparent bg-transparent font-[inherit] text-[length:inherit] leading-[inherit]
-          outline-none placeholder:text-ui-muted focus-visible:border-[color:var(--ds-field-focus-edge)]" />}
+          ds-focus outline-none placeholder:text-ui-muted" />}
       description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
         <DraftNote pending={draft.pendingNote} unusable={unusable} />
         {draft.tags.map(tag => <Tag key={tag} onRemove={locked ? undefined : () => onChange({ ...draft, tags: draft.tags.filter(item => item !== tag) })}>{tag}</Tag>)}

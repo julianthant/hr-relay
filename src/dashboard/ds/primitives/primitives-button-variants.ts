@@ -83,7 +83,7 @@ export const iconButtonVariants = cva(
         ),
         outline: cn(
           "bg-transparent text-[color:var(--ds-fg-secondary)]",
-          "border-[color:var(--ds-border-strong)]",
+          "border-[color:var(--ds-control-border)]",
           "hover:bg-[var(--ds-surface-selected)] hover:text-[color:var(--ds-fg)]",
           PRESS,
         ),
@@ -92,7 +92,7 @@ export const iconButtonVariants = cva(
           "hover:bg-[var(--ds-danger-quiet)] hover:text-[color:var(--ds-danger)]",
         ),
         "danger-outline": cn(
-          "bg-transparent border-[color:var(--ds-border-strong)] text-[color:var(--ds-fg-secondary)]",
+          "bg-transparent border-[color:var(--ds-control-border)] text-[color:var(--ds-fg-secondary)]",
           "hover:bg-[var(--ds-danger-quiet)] hover:text-[color:var(--ds-danger)]",
         ),
       },
