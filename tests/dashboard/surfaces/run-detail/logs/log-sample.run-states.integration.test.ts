@@ -25,6 +25,20 @@ function duoWait() {
   return { seconds: value, text: line.textContent };
 }
 
+function assertDuoTimeline(text: string) {
+  assert.equal(step("Duo")?.getAttribute("aria-current"), "step");
+  const panel = logs();
+  assert.ok(panel);
+  assert.equal(panel.querySelectorAll("nav [data-duo-wait]").length, 1);
+  assert.equal(step("Duo")?.querySelector(".log-word")?.textContent, SEARCH);
+  assert.equal(text.match(/Duo ·/gu)?.length, 1);
+  assert.match(panel.querySelector("header")?.textContent ?? "", /Needs Duo/u);
+  assert.doesNotMatch(panel.querySelector('[aria-label="Run logs"]')?.textContent ?? "", /Duo ·/u);
+  const times = panel.querySelectorAll('[aria-label="Run logs"] time');
+  assert.ok(times.length);
+  for (const time of times) assert.match(time.textContent ?? "", /^\d{1,2}:\d{2}:\d{2}(?: [AP]M)?$/u);
+}
+
 describe("a run that has not finished", () => {
   it("pauses during a step from the Queue row and finishes after Resume", async () => {
     const relay = await world.open();
@@ -64,15 +78,7 @@ describe("a run that has not finished", () => {
     assert.match(text, /Approve the Duo push on your phone to sign in to UCPath\./u);
     assert.doesNotMatch(text, /· Running/u);
     const first = await relay.waitFor(duoWait, "the time spent waiting");
-    assert.equal(step("Duo")?.getAttribute("aria-current"), "step");
-    assert.equal(logs()?.querySelectorAll("nav [data-duo-wait]").length, 1);
-    assert.equal(step("Duo")?.querySelector(".log-word")?.textContent, SEARCH);
-    assert.equal(text.match(/Duo ·/gu)?.length, 1);
-    assert.match(logs()?.querySelector("header")?.textContent ?? "", /Needs Duo/u);
-    assert.doesNotMatch(logs()?.querySelector('[aria-label="Run logs"]')?.textContent ?? "", /Duo ·/u);
-    const times = logs()?.querySelectorAll('[aria-label="Run logs"] time');
-    assert.ok(times?.length);
-    for (const time of times) assert.match(time.textContent ?? "", /^\d{1,2}:\d{2}:\d{2}(?: [AP]M)?$/u);
+    assertDuoTimeline(text);
     await relay.waitFor(() => {
       const next = duoWait();
       return next && next.seconds > first.seconds && next.text !== first.text ? true : undefined;

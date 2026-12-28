@@ -59,6 +59,11 @@ function stepTrigger(stage: LogTimelineStage, name: string, label: string, timer
   return { trigger: { id, "aria-label": aria, "aria-labelledby": labelledBy }, details };
 }
 
+function stepMeta(stage: LogTimelineStage, label: string) {
+  if (stage.state === "completed") return stage.durationLabel;
+  return stage.state === "pending" ? undefined : label;
+}
+
 function TimelineCell({ stage, current, align, panel, onJump, timerId }: {
   timerId: string;
   stage: LogTimelineStage;
@@ -75,7 +80,7 @@ function TimelineCell({ stage, current, align, panel, onJump, timerId }: {
   const wait = current && stage.state === "waiting" ? stage.duoWait : undefined;
   const { trigger, details } = stepTrigger(stage, name, label, wait && timerId);
   const active = current ? "step" as const : undefined;
-  const meta = stage.state === "completed" ? stage.durationLabel : stage.state === "pending" ? undefined : label;
+  const meta = stepMeta(stage, label);
   const body = <>
     <span className={cn("log-word text-caption", style.color)}>
       <span ref={fitWord} data-one-line>{short}</span>
