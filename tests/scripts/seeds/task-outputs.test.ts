@@ -10,6 +10,7 @@ import { projectObservedOperatorFields } from "../../../src/backend/runs/queries
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
 import { CANONICAL_FIELDS } from "../../../src/models/fields/registry.js";
 import { UcpathSearchTransactions } from "../../../src/models/systems/ucpath/search-transactions.js";
+import { ProtectedInputBindingSchema, retainedRunProtectedBindings } from "../../../src/models/write-safety/protected-input.js";
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 
 const seed = { existing: [], modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,
@@ -150,7 +151,7 @@ it("covers both kinds of OnBase and UCPath Check request", () => {
 
 function valuesNamed(value: unknown, keys: ReadonlySet<string>): unknown[] {
   if (Array.isArray(value)) return value.flatMap(member => valuesNamed(member, keys));
-  if (value === null || typeof value !== "object") return [];
+  if (value === null || typeof value !== "object" || ProtectedInputBindingSchema.safeParse(value).success) return [];
   return Object.entries(value).flatMap(([key, member]: [string, unknown]) => {
     if (!keys.has(key)) return valuesNamed(member, keys);
     if (member === null || typeof member !== "object") return [member];
@@ -176,6 +177,17 @@ it.each([
     }
   }
   expect([...reading].toSorted()).toEqual(workflows);
+});
+
+it("keeps a Separations sample's timekeeper as its protected binding, which no name check reads as a person", () => {
+  for (const { row, output } of outputRows("separations", "comparison")) {
+    const binding = retainedRunProtectedBindings(row.run).find(({ inputPath }) => inputPath === "timekeeperName");
+    const { name } = personIn(row), names = new Set(["name"]);
+    expect(output).toMatchObject({ packet: { documentName: name, plan: { document: { timekeeperName: binding } } } });
+    expect(valuesNamed({ timekeeperName: binding }, names)).toEqual([]);
+    expect(valuesNamed({ timekeeperName: { ...binding, name } }, names)).toEqual([name]);
+    expect(valuesNamed({ timekeeperName: { name: "timekeeperName" } }, names)).toEqual(["timekeeperName"]);
+  }
 });
 
 it("binds an Onboarding sample's hire plan to the roster row its request selected", () => {
