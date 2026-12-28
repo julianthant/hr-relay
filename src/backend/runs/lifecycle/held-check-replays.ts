@@ -1,7 +1,7 @@
 import { continuationEvidenceDigest, ownRunCheckpoint } from "../../storage/sqlite/run-continuation.js";
 import { validateConfirmationPublication } from "../../../models/events/confirmed-operation.js";
 import { IdempotencyKeySchema } from "../../../rules/write-safety/write-safety.js";
-import { matchesFencedKey } from "../../runtime/writes/write-input-rebuild.js";
+import { matchesFencedKey } from "../../../rules/write-safety/fenced-key.js";
 import { timelineCheckpointReference, type TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
