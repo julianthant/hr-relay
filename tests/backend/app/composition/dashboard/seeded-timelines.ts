@@ -31,8 +31,8 @@ async function assertSeparationTimeline(base: string, sample: SampleReader) {
       ["Check", "completed"], ["Timecard", "completed"], ["Approve", "completed"], ["Terminations", "completed"], ["UCPath", "active"],
     ]);
     assert.ok(timeline.slice(1, 5).every(stage => stage.durationLabel !== undefined));
-    assert.equal(cells[5].querySelector("[data-step]")?.textContent, "In progress");
-    assert.deepEqual(cells.slice(1, 5).map(cell => cell.querySelector("[data-step]")?.textContent),
+    assert.equal(cells[5].querySelector(".log-meta > span")?.textContent, "In progress");
+    assert.deepEqual(cells.slice(1, 5).map(cell => cell.querySelector(".log-meta > span")?.textContent),
       timeline.slice(1, 5).map(stage => stage.durationLabel));
     assert.equal(host.querySelector('[aria-current="step"] [data-one-line]')?.textContent, "UCPath");
     const approve = cells[3].querySelector("button");
@@ -111,7 +111,7 @@ async function assertOpenReview(base: string, sample: SampleReader) {
   assert.equal(timeline[3].state, "pending");
   assert.ok(timeline[0].substeps.some(step => step.state === "waiting"));
   await withTimeline(base, statusStages(review), host => {
-    assert.ok(host.querySelector('nav [data-stage="waiting"] [aria-current="step"] [data-step="Extract"]'));
+    assert.equal(host.querySelector('nav [data-stage="waiting"] [aria-current="step"] [data-one-line]')?.textContent, "Extract");
     assert.ok(host.querySelector('nav [data-stage="pending"] [data-one-line]') !== null);
     assert.equal(host.querySelectorAll('nav [data-stage="active"]').length, 0);
   });
