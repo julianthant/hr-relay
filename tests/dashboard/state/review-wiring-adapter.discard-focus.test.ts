@@ -105,6 +105,8 @@ it("recovers Undo from the returning record 2 blocker unless focus moves on to C
 });
 it("undoes only record 2 after Tab from disabled Employee ID reaches the returning blocker", () => footerDiscard("field-blocker"));
 
+it.each(["immediate", "deferred"] as const)("keeps heading 2 through the record 1 warning and restores both records after %s Discard", order => footerDiscard(order));
+
 type DiscardOrder = "early" | "held" | "close" | "field" | "include" | "blocker" | "blocker-close" | "field-blocker";
 
 async function toggleInclude(checkbox: HTMLButtonElement) {
@@ -172,9 +174,14 @@ function assertInclude(world: ReturnType<typeof editorWorld>, first: HTMLElement
   assert.equal(request.payload.recordId, first.dataset.reviewRecordId);
 }
 
-async function undoFromFocus(world: ReturnType<typeof editorWorld>, close: HTMLButtonElement, list: HTMLElement, onClose: boolean) {
+async function undoAtFocus() {
   const undo = new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true });
   await act(async () => { document.activeElement?.dispatchEvent(undo); });
+  return undo;
+}
+
+async function undoFromFocus(world: ReturnType<typeof editorWorld>, close: HTMLButtonElement, list: HTMLElement, onClose: boolean) {
+  const undo = await undoAtFocus();
   if (onClose) {
     assert.ok(!undo.defaultPrevented);
     await saveEdits();
@@ -192,12 +199,18 @@ async function undoFromFocus(world: ReturnType<typeof editorWorld>, close: HTMLB
   }
 }
 
-async function excludeFirst(withKeyboard: boolean) {
+function dialogCards() {
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
   const list = dialog?.querySelector<HTMLElement>('[aria-label="Record review cards"]');
   const close = dialog?.querySelector<HTMLButtonElement>('button[aria-label="Close"]');
   assert.ok(dialog && list && close);
   const [first, second] = list.querySelectorAll<HTMLElement>("[data-review-record-id]");
+  return { dialog, list, close, first, second };
+}
+
+async function excludeFirst(withKeyboard: boolean) {
+  const ui = dialogCards();
+  const { first, second } = ui;
   const checkbox = first.querySelector<HTMLButtonElement>('[role="checkbox"]');
   const field = second.querySelector<HTMLInputElement>('input[name="contact.name"]');
   assert.ok(checkbox && field);
@@ -205,10 +218,74 @@ async function excludeFirst(withKeyboard: boolean) {
   else await act(async () => checkbox.click());
   await saveEdits();
   await act(async () => { vi.advanceTimersToNextFrame(); });
-  return { dialog, list, close, first, second, field };
+  return { ...ui, field };
 }
 
-async function footerDiscard(order: DiscardOrder) {
+function recordCommands(world: ReturnType<typeof editorWorld>) {
+  return world.commands.map(request => {
+    assert.ok(request.family === "ocr-review" && request.type !== "add-ocr-record");
+    return [request.type, request.payload.recordId];
+  });
+}
+
+async function enterDiscard(discard: HTMLButtonElement, blocker: HTMLButtonElement, blur: boolean) {
+  await act(async () => {
+    assert.ok(discard.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    flushSync(() => discard.click());
+    assert.ok(!blocker.isConnected);
+    if (blur) {
+      assert.ok(discard.isConnected && discard.disabled);
+      discard.blur();
+    }
+  });
+}
+
+async function discardPastWarning(world: ReturnType<typeof editorWorld>, deferred: boolean) {
+  const { dialog, first, second, close } = dialogCards();
+  const one = first.dataset.reviewRecordId;
+  const two = second.dataset.reviewRecordId;
+  assert.ok(one && two && one !== two);
+  await act(async () => changeInput(second, "employee.employeeId", "10800000"));
+  await saveEdits();
+  const country = second.querySelector<HTMLInputElement>('input[name="contactAddress.fields.country"]');
+  assert.ok(country);
+  country.focus();
+  assertFocus(country);
+  assert.equal(dialog.querySelectorAll('[aria-label="Blocking records"] button').length, 1);
+  const blocker = button(dialog, "Record 1 needs review");
+  tabTo(blocker);
+  const discard = button(dialog, "Discard");
+  tabTo(discard);
+  const release = deferred ? world.holdReplies() : undefined;
+  if (release) world.pauseRefresh();
+  await enterDiscard(discard, blocker, true);
+  await saveEdits();
+  const heading = second.querySelector<HTMLElement>("[data-ocr-review-heading]");
+  assert.ok(heading);
+  assertFocus(heading);
+  if (release) {
+    await act(async () => release());
+    await act(async () => world.resumeRefresh());
+  }
+  await saveEdits();
+  await saveEdits();
+  assert.ok(!discard.isConnected);
+  assertFocus(heading);
+  const undo = await undoAtFocus();
+  assert.ok(undo.defaultPrevented);
+  close.focus();
+  assertFocus(close);
+  await saveEdits();
+  await saveEdits();
+  assertFocus(close);
+  assert.deepEqual(world.page().ocr?.revision.records.map(record => record.discarded), [false, false]);
+  assert.deepEqual(recordCommands(world), [
+    ["correct-ocr-record", two], ["discard-ocr-record", one], ["discard-ocr-record", two],
+    ["restore-ocr-record", one], ["restore-ocr-record", two],
+  ]);
+}
+
+async function footerDiscard(order: DiscardOrder | "immediate" | "deferred") {
   stubEditorGlobals();
   vi.useFakeTimers();
   const world = editorWorld(false, true, undefined, true);
@@ -219,60 +296,54 @@ async function footerDiscard(order: DiscardOrder) {
       open: true, onOpenChange: () => assert.fail("Review closed"), subject: "Emergency Contact", children: createElement(world.Harness),
     })));
     await saveEdits();
-    const ui = await excludeFirst(order === "include");
-    const { dialog, list, close, first, second, field } = ui;
-    if (order === "include") return assertInclude(world, first);
-    list.scrollTop = 137;
-    field.focus();
-    assertFocus(field);
-    const discard = button(dialog, "Discard");
-    const blocker = button(dialog, "Record 2 needs review");
-    assert.equal(button(dialog, "Approve records").disabled, true);
-    assert.deepEqual(world.page().ocr?.revision.records.map(record => record.discarded), [true, false]);
-    const release = order === "early" ? undefined : world.holdReplies();
-    if (release) world.pauseRefresh();
-    discard.focus();
-    assertFocus(discard);
-    await act(async () => {
-      assert.ok(discard.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
-      flushSync(() => discard.click());
-      assert.ok(!blocker.isConnected);
-      if (release) {
-        assert.ok(discard.isConnected && discard.disabled);
-        discard.blur();
-      }
-    });
-    await act(async () => { await vi.advanceTimersByTimeAsync(5); });
-    assert.equal(discard.isConnected, Boolean(release));
-    assertFocus(dialog);
-    assert.deepEqual(world.page().ocr?.revision.records.map(record => record.discarded), [true, true]);
-    const heading = second.querySelector<HTMLElement>("[data-ocr-review-heading]");
-    assert.ok(heading);
-    if (order === "close") close.focus();
-    const expected = order === "close" ? close : heading;
-    await act(async () => { vi.advanceTimersToNextFrame(); });
-    assertFocus(expected);
-    const onClose = order === "close" || order === "blocker-close";
-    if (release) {
-      assert.ok(discard.isConnected && discard.disabled);
-      assert.equal(list.scrollTop, 137);
-      await settleDiscard(world, release, order, ui);
-      assert.ok(!discard.isConnected);
-      assertFocus(onClose ? close : heading);
-    }
-    assert.equal(list.scrollTop, 137);
-    await undoFromFocus(world, close, list, onClose);
-    assert.deepEqual(world.commands.map(request => {
-      assert.ok(request.family === "ocr-review" && request.type !== "add-ocr-record");
-      return [request.type, request.payload.recordId];
-    }), [
-      ["discard-ocr-record", first.dataset.reviewRecordId],
-      ["discard-ocr-record", second.dataset.reviewRecordId],
-      ...(onClose ? [] : [["restore-ocr-record", second.dataset.reviewRecordId]]),
-    ]);
+    if (order === "immediate" || order === "deferred") return await discardPastWarning(world, order === "deferred");
+    await discardSecond(world, order);
   } finally {
     await act(async () => root.unmount());
     await vi.advanceTimersByTimeAsync(0);
     host.remove();
   }
+}
+
+async function discardSecond(world: ReturnType<typeof editorWorld>, order: DiscardOrder) {
+  const ui = await excludeFirst(order === "include");
+  const { dialog, list, close, first, second, field } = ui;
+  if (order === "include") return assertInclude(world, first);
+  list.scrollTop = 137;
+  field.focus();
+  assertFocus(field);
+  const discard = button(dialog, "Discard");
+  const blocker = button(dialog, "Record 2 needs review");
+  assert.equal(button(dialog, "Approve records").disabled, true);
+  assert.deepEqual(world.page().ocr?.revision.records.map(record => record.discarded), [true, false]);
+  const release = order === "early" ? undefined : world.holdReplies();
+  if (release) world.pauseRefresh();
+  discard.focus();
+  assertFocus(discard);
+  await enterDiscard(discard, blocker, Boolean(release));
+  await act(async () => { await vi.advanceTimersByTimeAsync(5); });
+  assert.equal(discard.isConnected, Boolean(release));
+  assertFocus(dialog);
+  assert.deepEqual(world.page().ocr?.revision.records.map(record => record.discarded), [true, true]);
+  const heading = second.querySelector<HTMLElement>("[data-ocr-review-heading]");
+  assert.ok(heading);
+  if (order === "close") close.focus();
+  const expected = order === "close" ? close : heading;
+  await act(async () => { vi.advanceTimersToNextFrame(); });
+  assertFocus(expected);
+  const onClose = order === "close" || order === "blocker-close";
+  if (release) {
+    assert.ok(discard.isConnected && discard.disabled);
+    assert.equal(list.scrollTop, 137);
+    await settleDiscard(world, release, order, ui);
+    assert.ok(!discard.isConnected);
+    assertFocus(onClose ? close : heading);
+  }
+  assert.equal(list.scrollTop, 137);
+  await undoFromFocus(world, close, list, onClose);
+  assert.deepEqual(recordCommands(world), [
+    ["discard-ocr-record", first.dataset.reviewRecordId],
+    ["discard-ocr-record", second.dataset.reviewRecordId],
+    ...(onClose ? [] : [["restore-ocr-record", second.dataset.reviewRecordId]]),
+  ]);
 }
