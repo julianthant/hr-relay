@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, it, vi } from "vitest";
@@ -75,9 +75,14 @@ async function start(prepareCopySignin: ((machine: RuntimeAdmission) => void) | 
 async function refuseLaunch(profileId: string, message: string): Promise<ReturnType<typeof readActive>> {
   let before: ReturnType<typeof readActive> | undefined, after: ReturnType<typeof readActive> | undefined, reached = false;
   await assert.rejects(start(machine => {
+    const operations = machine.machine.readProfileOperations(), standing = startupStandingForProfile(machine.lifetime, profileId);
     before = readActive(machine, profileId);
     try { adoptDisposableCopy(machine); }
-    finally { after = readActive(machine, profileId); }
+    finally {
+      after = readActive(machine, profileId);
+      assert.deepEqual(machine.machine.readProfileOperations(), operations);
+      assert.deepEqual(startupStandingForProfile(machine.lifetime, profileId), standing);
+    }
   }, () => { reached = true; }), { name: "CopySigninError", message });
   assert.equal(reached, false);
   assert.ok(before && after);
@@ -87,7 +92,8 @@ async function refuseLaunch(profileId: string, message: string): Promise<ReturnT
   return after;
 }
 
-async function withStoppedCopy(work: (stopped: Readonly<{ profileId: string; root: string }>) => Promise<void>, hold: "shutdown" | "update" = "shutdown"): Promise<void> {
+async function withStoppedCopy(work: (stopped: Readonly<{ profileId: string; root: string }>) => Promise<void>, hold: "shutdown" | "update" = "shutdown",
+  paths?: (workspace: string) => Record<string, string>): Promise<void> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-signin-copy-")));
   const host = process.platform === "win32" ? { platform: "win32", localAppData: root } as const : { platform: "darwin", homeDirectory: root } as const;
   const installed = launch.installedApplicationDataWorkspace(host, "development"), workspace = join(root, "copy");
@@ -95,7 +101,7 @@ async function withStoppedCopy(work: (stopped: Readonly<{ profileId: string; roo
   const source = await createBoundProfileFixture({ workspace: installed });
   try {
     const { profileId } = source.admission.profileBinding;
-    saveSettings(source.admission, {});
+    saveSettings(source.admission, paths?.(workspace) ?? {});
     queueCopiedRuns(source.admission);
     holdAdmission(source.admission, hold);
     await source.closeController();
@@ -244,4 +250,46 @@ it.each([false, true])("stops before CLI with an empty registry and pending work
     }, () => { reached = true; }), { name: "CopySigninError", message: "copy-signin-owner-unselected" });
     assert.equal(reached, false);
   } finally { rmSync(workspace, { recursive: true, force: true }); }
+});
+
+it.each(["first start", "reopen"])("refuses a linked downloads folder on %s without changing the copy", async stage => {
+  await withStoppedCopy(async ({ profileId, root }) => {
+    const downloads = join(root, "copy", "downloads"), outside = join(root, "outside");
+    mkdirSync(downloads, { mode: 0o700 });
+    mkdirSync(outside, { mode: 0o700 });
+    if (stage === "reopen") await start(adoptDisposableCopy, mount);
+    rmSync(downloads, { recursive: true });
+    symlinkSync(outside, downloads, "junction");
+    const { saved } = await refuseLaunch(profileId, "copy-signin-external-settings-path-refused");
+    assert.equal(saved.paths?.downloadsDir, downloads);
+    assert.deepEqual(readdirSync(outside), []);
+  }, "shutdown", workspace => ({ downloadsDir: join(workspace, "downloads") }));
+});
+
+it("refuses a linked parent of a missing reports folder on reopen", async () => {
+  await withStoppedCopy(async ({ profileId, root }) => {
+    const parent = join(root, "copy", "output");
+    await start(adoptDisposableCopy, mount);
+    assert.equal(existsSync(parent), false);
+    const outside = join(root, "outside");
+    mkdirSync(outside, { mode: 0o700 });
+    symlinkSync(outside, parent, "junction");
+    const { saved } = await refuseLaunch(profileId, "copy-signin-external-settings-path-refused");
+    assert.equal(saved.paths?.reportsDir, join(parent, "reports"));
+    assert.equal(existsSync(join(outside, "reports")), false);
+  }, "shutdown", workspace => ({ reportsDir: join(workspace, "output", "reports") }));
+});
+
+it("allows a regular tracker then refuses its replacement by a link without changing saved evidence", async () => {
+  await withStoppedCopy(async ({ profileId, root }) => {
+    const tracker = join(root, "copy", "tracker.xlsx"), outside = join(root, "original.xlsx");
+    writeFileSync(tracker, "copy");
+    await start(adoptDisposableCopy, mount);
+    writeFileSync(outside, "original");
+    rmSync(tracker);
+    symlinkSync(outside, tracker, "file");
+    const { saved } = await refuseLaunch(profileId, "copy-signin-external-settings-path-refused");
+    assert.equal(saved.paths?.i9CheckTrackerPath, tracker);
+    assert.equal(readFileSync(outside, "utf8"), "original");
+  }, "shutdown", workspace => ({ i9CheckTrackerPath: join(workspace, "tracker.xlsx") }));
 });
