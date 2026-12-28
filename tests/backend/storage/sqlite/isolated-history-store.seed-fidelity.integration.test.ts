@@ -153,9 +153,14 @@ it("replaces and removes seed checkpoints while preserving imported checkpoints"
   const runs = readRuns(path);
   const retained = checkpoints.filter(checkpoint => checkpoint !== seeded);
   const reviews = retained.filter(checkpoint => checkpoint.runId !== imported.runId);
+  const review = reviews.find(({ workflowId, output }) =>
+    workflowId === "person-lookup" && CompareReferenceFields.output.parse(output.value).review === true);
   const waiting = runs.filter(run => run.lifecycle.state === "parked-gate" && run.envelope.runId !== imported.runId);
   expect(retained).toHaveLength(reviews.length + 1);
   expect(retained).toContainEqual(imported);
+  expect(runs.find(run => run.envelope.runId === review?.runId)).toMatchObject({
+    displayName: "Synthetic Casey", envelope: { workflow: "person-lookup" }, lifecycle: { state: "parked-gate" },
+  });
   const comparisons = reviews.map(({ runId, output }) => ({ runId, ...CompareReferenceFields.output.parse(output.value) }));
   const waitingIds = waiting.map(run => run.envelope.runId).sort();
   expect(comparisons.filter(({ review }) => review === true).map(({ runId }) => runId).sort()).toEqual(waitingIds);
