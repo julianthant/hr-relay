@@ -76,6 +76,14 @@ async function checkpoint(stage: string, action: (at: Stage) => Promise<void>) {
   }
 }
 
+function checkReads(at: Stage, phase: string, requests: string[], expected: string[]) {
+  const known = [...full, 'list'];
+  const kinds = known.filter(kind => requests.includes(kind));
+  if (requests.some(request => !known.includes(request))) kinds.push('other');
+  at(phase + ' reads' + (kinds.length ? ' [' + kinds.join(', ') + ']' : ''));
+  assert.deepEqual(requests.toSorted(), expected.toSorted());
+}
+
 function checkWrites(at: Stage, phase: string, mutations: string[]) {
   let history = 0;
   for (const mutation of mutations) if (mutation === 'POST /api/v1/assistant/history') history++;
@@ -107,8 +115,7 @@ function observe(origin: string, responses?: Promise<Response>[]) {
     document.dispatchEvent(new Event('visibilitychange'));
   });
   function check(at: Stage, phase: string, expected: string[]) {
-    at(phase + ' reads');
-    assert.deepEqual(requests.toSorted(), expected.toSorted());
+    checkReads(at, phase, requests, expected);
     checkWrites(at, phase, mutations);
     at(phase + ' debug posts');
     assert.deepEqual(diagnostics, []);
@@ -185,8 +192,8 @@ it.each(['palette', 'run'])('keeps Assistant idle and waits for visibility in th
     await relay.waitFor(() => [...document.querySelectorAll('.search-palette-row-label')].find(row => row.textContent === name), 'matching workbook');
   } else {
     at('run launcher');
-    await relay.press(() => document, /^Start run$/u);
     await net.show('hidden');
+    await relay.press(() => document, /^Start run$/u);
     at('initial Run workflow');
     const selected = () => dialog()?.querySelector('button[aria-current="page"]')?.getAttribute('aria-label');
     await relay.waitFor(selected, 'initial Run workflow');
@@ -265,6 +272,9 @@ it('keeps journey and cleanup failures in order without exposing their output', 
     assert.equal(error.cause, undefined);
     return true;
   });
+  await assert.rejects(checkpoint('run launcher', async at => {
+    checkReads(at, 'hidden Run launcher', ['types', 'catalog', 'catalog', 'synthetic-private?value=secret', 'compatibility', 'list'], []);
+  }), { message: 'hidden Run launcher reads [catalog, compatibility, types, list, other] failed (assertion)' });
   await assert.rejects(checkpoint('picker mount', async at => {
     checkWrites(at, 'Assistant idle', ['POST /api/v1/assistant/history', 'DELETE /synthetic-private', 'POST /synthetic-private']);
   }), { message: 'Assistant idle writes [history POST=1 other=2] failed (assertion)' });
