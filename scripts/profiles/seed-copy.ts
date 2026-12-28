@@ -14,10 +14,10 @@ import { WorkStudyCanonicalInput } from "../../src/models/workflows/work-study/i
 import { onbaseLookupWorkflow } from "../../src/workflows/onbase-lookup/workflow.js";
 import { ucpathCheckWorkflow } from "../../src/workflows/ucpath-check/workflow.js";
 import { ucpathTransactionLookupWorkflow } from "../../src/workflows/ucpath-transaction-lookup/workflow.js";
-import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
+import { deriveItemId, deriveStableUuid } from "../../src/rules/identity/identifiers.js";
 import { BrowserSystemIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../src/rules/identity/ids.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
-import { workflowProjections, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
+import { workflowPlanning, workflowProjections, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
 import { CopySampleSessionSchema, SAMPLE_WORKER_ORDINAL_FLOOR, sampleWorkerId, type CopySampleSession } from "../../src/backend/app/composition/dashboard/copy-samples.js";
 import configuredWorkflowSources from "../../config/dashboard-workflow-sources.json" with { type: "json" };
 import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../src/models/config/dashboard-workflow-sources.js";
@@ -219,24 +219,48 @@ function seedNotifications(runs: readonly ReturnType<typeof seedRun>[], profileI
   });
 }
 
+type SeedOptions = Parameters<typeof seedRun>[1];
+type RunInputFor = (slot: SeedSlot) => unknown;
+
+function boundInputs(slots: readonly SeedSlot[], inputFor: RunInputFor | undefined) {
+  const shared = new Map<AnyWorkflowDescriptor, RunRecord["input"]>();
+  return slots.map((slot): Readonly<{ slot: SeedSlot; bound: Pick<SeedOptions, "input" | "itemId"> }> => {
+    const { workflow } = slot;
+    const sample = inputFor?.(slot);
+    if (sample !== undefined) {
+      const input = seedInput(workflow, sample);
+      return { slot, bound: { input, itemId: deriveItemId(workflow.id, workflowPlanning(workflow).matchKey(input.parsed.value)) } };
+    }
+    const input = shared.get(workflow) ?? seedInput(workflow);
+    shared.set(workflow, input);
+    return { slot, bound: { input } };
+  });
+}
+
+function seedRuns(slots: readonly SeedSlot[], options: Omit<SeedOptions, "input" | "itemId" | "attempt">, inputFor: RunInputFor | undefined) {
+  const planned = boundInputs(slots, inputFor).map(({ slot, bound }) => ({ slot, bound, row: seedRun(slot, { ...options, ...bound }) }));
+  const latest = new Map<string, number>(), attempts = new Map<string, number>();
+  const inOrder = planned.map(({ row }) => row.run.envelope).sort((left, right) => left.enqueuedAt.localeCompare(right.enqueuedAt));
+  for (const { runId, itemId } of inOrder) {
+    const attempt = (latest.get(itemId) ?? 0) + 1;
+    latest.set(itemId, attempt);
+    attempts.set(runId, attempt);
+  }
+  return planned.map(({ slot, bound, row }) => {
+    const attempt = attempts.get(row.run.envelope.runId);
+    return attempt === 1 ? row : seedRun(slot, { ...options, ...bound, attempt });
+  });
+}
+
 type SeedModule = Readonly<{ descriptor: AnyWorkflowDescriptor }>;
 
 export function planCopySeed(input: Readonly<{ now: Date; existing: readonly RunRecord[]; modules: readonly SeedModule[];
-  capabilities: QueueCapabilities; profileId: string; buildId: string; inputFor?: (workflowId: string, state: LiveState) => unknown }>) {
+  capabilities: QueueCapabilities; profileId: string; buildId: string; inputFor?: RunInputFor }>) {
   const { now, profileId } = input;
   const descriptors = input.modules.map(({ descriptor }) => descriptor).filter(descriptor => servesWorkflowRuns(workflowSources[descriptor.id]));
   const live = planLiveRuns(now, descriptors, input.capabilities, profileId);
   const todayStart = pacificDayStart(now);
-  const seedInputsByWorkflow = new Map<AnyWorkflowDescriptor, RunRecord["input"]>();
-  const runs = [...planSeedRuns(now, input.existing, descriptors), ...live.slots].map(slot => {
-    const sample = input.inputFor?.(slot.workflow.id, slot.state);
-    let canonical = sample === undefined ? seedInputsByWorkflow.get(slot.workflow) : seedInput(slot.workflow, sample);
-    if (canonical === undefined) {
-      canonical = seedInput(slot.workflow);
-      seedInputsByWorkflow.set(slot.workflow, canonical);
-    }
-    return seedRun(slot, { profileId, now, buildId: input.buildId, input: canonical, todayStart });
-  });
+  const runs = seedRuns([...planSeedRuns(now, input.existing, descriptors), ...live.slots], { profileId, now, buildId: input.buildId, todayStart }, input.inputFor);
   const notifications = seedNotifications(runs, profileId, now);
   const batches = live.batches.map(({ sessionId, workflow }) => {
     const startedAt = runs.find(row => row.run.sessionId === sessionId)?.run.envelope.enqueuedAt;
