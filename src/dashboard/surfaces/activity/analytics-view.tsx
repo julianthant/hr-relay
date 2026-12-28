@@ -200,7 +200,8 @@ export function AnalyticsSections({ data, range, requested = range, workflow, on
   const shown = data.workflows.filter(row => workflow === "all" || row.id === workflow);
   const active = shown.filter(row => finished(row) > 0);
   const scope = workflow === "all" ? undefined : workflow;
-  const buckets = analyticsBuckets(range, shown, data.bucketTimes?.get(scope));
+  const times = data.bucketTimes && (data.bucketTimes.get(scope) ?? new Map<number, number>());
+  const buckets = analyticsBuckets(range, shown, times);
   const totals = { done: shown.reduce((n, r) => n + r.done, 0), failed: shown.reduce((n, r) => n + r.failed, 0), attention: shown.reduce((n, r) => n + r.attention, 0) };
   const typical = workflow === "all" ? (finished(totals) === 0 ? null : data.typicalSeconds) : shown[0] ? rowTypicalSeconds(shown[0]) : null;
   const locked = openRunsState === "unavailable";
