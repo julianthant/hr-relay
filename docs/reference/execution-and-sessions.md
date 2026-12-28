@@ -196,7 +196,9 @@ An already resumed run stays queued if Relay starts again before a worker claims
 A pending save check stays paused across startup. Queue offers Resume only when the original
 attempt, answer and every later run revision are proved. A rename or priority change needs
 both the operator audit and its lifecycle transition. Pause and Resume must alternate with
-matching version fences and continuation evidence. A gap leaves the check on hold. Relay
+matching version fences and continuation evidence. Closing again while paused records
+a Pause acknowledgment at the same version. Queue and Resume require its command and
+audit to match the unchanged result and a unique advancing command. A gap leaves the check on hold. Relay
 refuses new operator pauses, renames and priority changes while the check waits.
 
 ### 3.1 Dispatch and fairness
