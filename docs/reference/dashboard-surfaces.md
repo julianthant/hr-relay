@@ -177,7 +177,10 @@ Logs marks later categories and later members of the failed category with no rec
 as Not reached. A parked write carries its separate confirmation state.
 
 In the [seeded dashboard](../../scripts/profiles/README.md#seeded-dashboards-for-documentation),
-[the sample generator](../../scripts/profiles/seed-run.ts) records conditional skips, unselected branches and child joins
+sample admission titles use the matching static workflow descriptor label after checking its workflow ID,
+version and contract fingerprint. The queued event remains `Run queued`. Subject and result titles
+keep their precedence, and protected and unavailable workflow reads keep their existing restrictions.
+[The sample generator](../../scripts/profiles/seed-run.ts) records conditional skips, unselected branches and child joins
 at the boundary between actions. In Separations, open Confirm the save and focus Approve. Identity
 Approval shows a skip while UCPath still needs confirmation. The separate spreadsheet review waits
 at Extract. In Onboarding, the running example shows step 5 of 7 and keeps later actions pending.
