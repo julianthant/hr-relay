@@ -7,7 +7,7 @@ import { ActivityView } from "../../../../src/dashboard/surfaces/activity/activi
 import { ACTIVITY_SAMPLE_RANGE, activitySample } from "../../../support/fixtures/dashboard/activity-sample.js";
 import { useActivityWiring } from "../../../../src/dashboard/state/activity-wiring-adapter.js";
 import { clientOf, selection, sources } from "../../../support/helpers/dashboard/activity-wiring-fixtures.js";
-import { AnalyticsSections } from "../../../../src/dashboard/surfaces/activity/analytics-view.js";
+import { AnalyticsRuns, AssistantCharts } from "../../../../src/dashboard/surfaces/activity/analytics-view.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -23,9 +23,9 @@ it.each([
   const root = createRoot(host);
   const assistant = { messages: [{ date: to, count: 3 }], actions: [{ date: to, proposed: 2 }] };
   try {
-    await act(async () => root.render(createElement(AnalyticsSections, {
+    await act(async () => root.render(createElement("section", { "aria-label": "Runs" }, createElement(AnalyticsRuns, {
       data: { running: 1, typicalSeconds: null, workflows: [], assistant }, range: { from, to }, workflow: "all", openRunsState: "current",
-    })));
+    }), createElement(AssistantCharts, { range: { from, to }, assistant }))));
     const runs = host.querySelector(`figure[aria-label="Runs per ${unit}"]`);
     assert.ok(runs);
     assert.equal(runs.querySelector('[role="grid"]')?.getAttribute("aria-label"), `Runs per ${unit}`);
@@ -87,7 +87,7 @@ it("inspects a Runs bucket in place and restores the right scope after pointer a
   try {
     await show(data);
     const cells = host.querySelectorAll<HTMLElement>('section[aria-label="Runs"] [role="gridcell"]');
-    const heading = () => host.querySelector("[data-analytics-period]")?.textContent;
+    const heading = () => host.querySelector('[aria-label="Runs history"] [data-analytics-period]')?.textContent;
     const figures = () => [...host.querySelectorAll(".analytics-legend dd")].map(item => [...item.children].map(child => child.textContent).join(" "));
     const totals = figures();
     const table = host.querySelector('table[aria-label="Workflows"]')?.textContent;
@@ -164,7 +164,7 @@ it("reads the report once and inspects its measured terminal samples without bro
     const day = host.querySelector<HTMLElement>('section[aria-label="Runs"] [role="gridcell"][aria-label*="Done 1"]');
     assert.ok(day);
     await act(async () => day.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })));
-    assert.equal(host.querySelector("[data-analytics-period]")?.textContent, "Aug 3, 2026");
+    assert.equal(host.querySelector('[aria-label="Runs history"] [data-analytics-period]')?.textContent, "Aug 3, 2026");
     assert.equal(host.querySelector(".analytics-legend > :last-child dd")?.textContent, "<1s");
     await act(async () => day.dispatchEvent(new MouseEvent("pointerout", { bubbles: true })));
     assert.equal(vi.mocked(client.activityPopulation).mock.calls.length, 1);
@@ -184,9 +184,9 @@ it("clears inspection on an equal-length range or workflow change and keeps miss
   const sample = activitySample(ACTIVITY_SAMPLE_RANGE, "normal");
   assert.ok(sample.state === "loaded");
   const data = { ...sample.report.analytics, bucketTimes: new Map<string | undefined, Map<number, number>>([[undefined, new Map([[1, 60]])]]) };
-  const show = (workflow: string, range = ACTIVITY_SAMPLE_RANGE) => act(async () => root.render(createElement(AnalyticsSections, {
+  const show = (workflow: string, range = ACTIVITY_SAMPLE_RANGE) => act(async () => root.render(createElement("section", { "aria-label": "Runs" }, createElement(AnalyticsRuns, {
     data, range, workflow, openRunsState: "current",
-  })));
+  }))));
   const cells = () => host.querySelectorAll<HTMLElement>('section[aria-label="Runs"] [role="gridcell"]');
   const time = () => host.querySelector(".analytics-legend > :last-child dd")?.textContent;
   try {

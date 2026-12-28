@@ -1,13 +1,17 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act, createElement, useState } from "react";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { ActivityReport } from "../../../../src/dashboard/surfaces/activity/activity.js";
 import { createDashboardAppMount } from "../../../support/helpers/dashboard/dashboard-app-mount.js";
 import { chooseRecordDates } from "../../../support/helpers/dashboard/records-dates.js";
-import { createRunJourneyWorld } from "../../../support/helpers/dashboard/run-journey-world.js";
+import { ActivityPopulationSelectedRequestSchema } from "../../../../src/models/dashboard/activity.js";
+import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
+import { shiftDate } from "../../../../src/dashboard/surfaces/activity/analytics-model.js";
+import { EXECUTOR_EID } from "../../../support/helpers/executor-sessions.js";
+import { buttonsIn, createRunJourneyWorld } from "../../../support/helpers/dashboard/run-journey-world.js";
 
 const world = createRunJourneyWorld();
 const screen = createDashboardAppMount();
@@ -56,8 +60,8 @@ it("shares one pending week across sections and reads only distinct Pacific peri
   try {
     await screen.mountSurface(client, createElement(TooltipProvider, null, createElement(Page)));
     await relay.waitFor(() => reads.length || undefined, "shared week");
-    await choose("Runs", 30);
-    await relay.waitFor(() => section("Runs").textContent?.includes("No runs in this period") || undefined, "month");
+    await choose("Runs history", 30);
+    await relay.waitFor(() => section("Runs history").textContent?.includes("No runs in this period") || undefined, "month");
     assert.equal(first?.aborted, false);
     release.resolve();
     await relay.waitFor(() => section("Assistant").textContent?.includes("No assistant use") || undefined, "week");
@@ -69,11 +73,85 @@ it("shares one pending week across sections and reads only distinct Pacific peri
     await relay.waitFor(() => reads.length === 3 && !section("Assistant").querySelector("[aria-busy=true]") || undefined, "usage");
     assert.equal(reads[2], "activity 2025-12-10 2026-03-09");
     assert.equal(section("Assistant").querySelector("input:checked") === null, true);
-    assert.equal(section("Runs").querySelector<HTMLInputElement>("input:checked")?.value, "Last 30 days");
+    assert.equal(section("Runs history").querySelector<HTMLInputElement>("input:checked")?.value, "Last 30 days");
     assert.deepEqual(relay.stored.runs(), []);
     assert.equal(relay.stored.writeIntents(), 0);
   } finally {
     release.resolve();
+    await screen.dispose();
+  }
+}, 180_000);
+
+it("exports all Runs while a filtered workflow opens its own month and returns to both periods", async () => {
+  const relay = await world.open();
+  const runId = await relay.start("person-lookup", { mode: "search", crmCheck: true, keepNonHdh: false, includeCrmDates: true, emplId: EXECUTOR_EID });
+  await relay.ends(runId, "done");
+  const exports: string[] = [];
+  const selections: string[] = [];
+  const client = createDashboardClient({ baseUrl: relay.origin, fetchImpl: async (url, init) => {
+    const request = new URL(url);
+    if (request.pathname.endsWith("population.csv")) exports.push(request.searchParams.get("from") ?? "");
+    if (request.pathname.endsWith("population/selected")) {
+      assert.equal(typeof init?.body, "string");
+      const input = ActivityPopulationSelectedRequestSchema.parse(JSON.parse(String(init?.body)));
+      assert.deepEqual(input.browse, { workflow: "person-lookup", metric: "completed", page: 0 });
+      selections.push(input.from);
+    }
+    const headers = new Headers(init?.headers);
+    headers.set("origin", relay.origin);
+    return fetch(url, { ...init, headers });
+  } });
+  await client.readProfileSession();
+  const today = searchPartitionDay(new Date((await client.bootstrap()).serverClock.now));
+  const downloads: string[] = [];
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    downloads.push(this.download);
+  });
+  const original = URL.createObjectURL;
+  URL.createObjectURL = () => "blob:synthetic";
+  const revoke = URL.revokeObjectURL;
+  URL.revokeObjectURL = () => undefined;
+  try {
+    const page = createElement(ActivityReport, { client, today, range: "", onRange() {} });
+    await screen.mountSurface(client, createElement(TooltipProvider, null, page));
+    const workflows = section("Workflows");
+    await relay.waitFor(() => workflows.querySelector("table"), "workflow totals");
+    await choose("Workflows", 30);
+    await relay.waitFor(() => workflows.querySelector("[aria-busy=true]") ? undefined : workflows.querySelector("table"), "workflow month");
+    const filter = buttonsIn(workflows).find(button => button.textContent === "All workflows");
+    assert.ok(filter);
+    await act(async () => filter.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown" })));
+    const option = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(item => item.textContent === "Person Lookup");
+    assert.ok(option);
+    await act(async () => option.click());
+    assert.equal(workflows.querySelector("tbody td:nth-child(3)")?.textContent, "1");
+    assert.equal(section("Runs history").querySelector(".analytics-legend dd")?.textContent, "1");
+    assert.ok(buttonsIn(section("Runs history")).some(button => button.textContent === "All workflows"));
+    const download = buttonsIn(document).find(button => button.textContent === "Export");
+    assert.ok(download);
+    await act(async () => download.click());
+    await relay.waitFor(() => downloads.length || undefined, "complete CSV");
+    assert.deepEqual(exports, [shiftDate(today, -6)]);
+    assert.deepEqual(downloads, [`activity-${shiftDate(today, -6)}_${today}.csv`]);
+    const expand = workflows.querySelector<HTMLButtonElement>("tbody button");
+    assert.ok(expand);
+    await act(async () => expand.click());
+    const open = buttonsIn(workflows).find(button => button.textContent === "Open runs");
+    assert.ok(open);
+    await act(async () => open.click());
+    await relay.waitFor(() => document.querySelector('[aria-label="Analytics runs"] tbody tr'), "matching runs");
+    assert.deepEqual(selections, [shiftDate(today, -29)]);
+    const back = buttonsIn(document).find(button => button.textContent === "Analytics");
+    assert.ok(back);
+    await act(async () => back.click());
+    assert.equal(section("Workflows").querySelector<HTMLInputElement>("input:checked")?.value, "Last 30 days");
+    assert.equal(section("Runs history").querySelector<HTMLInputElement>("input:checked")?.value, "Last 7 days");
+    assert.deepEqual(relay.stored.runs(), [{ runId, state: "terminal", outcome: "done" }]);
+    assert.equal(relay.stored.writeIntents(), 0);
+  } finally {
+    click.mockRestore();
+    URL.createObjectURL = original;
+    URL.revokeObjectURL = revoke;
     await screen.dispose();
   }
 }, 180_000);

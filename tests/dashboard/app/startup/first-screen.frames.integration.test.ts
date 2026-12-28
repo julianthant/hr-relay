@@ -21,7 +21,7 @@ afterEach(disposeHttpRouteHarness);
 const servedAnalytics: typeof MOCK_WORKFLOW_COMPOSITION = workflows => ({ ...MOCK_WORKFLOW_COMPOSITION(workflows), useActivityReport: undefined });
 
 async function focusWorkflowMenu(app: ParentNode, toolbar: HTMLElement): Promise<HTMLElement> {
-  const trigger = [...app.querySelectorAll("button")].find(button => button.textContent === "All workflows");
+  const trigger = [...app.querySelectorAll<HTMLButtonElement>('[aria-label="Runs history"] button')].find(button => button.textContent === "All workflows");
   assert(trigger);
   await act(async () => {
     trigger.focus();
@@ -93,7 +93,7 @@ it.each([
     });
     assert.equal(document.activeElement === region, true);
     assert.equal(region.getAttribute("aria-busy"), "true");
-    const period = app.host.querySelector<HTMLButtonElement>('button[aria-label$=" Dates"]');
+    const period = app.host.querySelector<HTMLButtonElement>('[aria-label="Runs history"] button[aria-label$=" Dates"]');
     assert.ok(period);
     const toolbar = period.closest<HTMLElement>(".ds-toolbar-row");
     assert(toolbar);

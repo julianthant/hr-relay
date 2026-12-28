@@ -62,14 +62,15 @@ it('resets the workflow filter to All when the selected workflow leaves the peri
   const [first, second] = data.report.analytics.workflows;
   assert(first && second);
   await render(data);
-  const trigger = [...document.querySelectorAll('button')].find(item => item.textContent === 'All workflows'); assert(trigger);
+  const trigger = [...document.querySelectorAll('[aria-label="Runs history"] button')].find(item => item.textContent === 'All workflows');
+  assert(trigger);
   await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' })); });
   const option = [...document.querySelectorAll('[role="menuitemradio"]')].find(item => item.textContent === first.label) as HTMLElement | undefined; assert(option);
   await act(async () => option.click());
   assert.equal(trigger.getAttribute("aria-expanded"), "false");
-  assert(![...document.querySelectorAll('button')].some(item => item.textContent === 'All workflows'));
+  assert(![...document.querySelectorAll('[aria-label="Runs history"] button')].some(item => item.textContent === 'All workflows'));
   await render(loaded({ ...data, report: { ...data.report, analytics: { ...data.report.analytics, workflows: [second] } } }));
-  assert([...document.querySelectorAll('button')].some(item => item.textContent === 'All workflows'));
+  assert([...document.querySelectorAll('[aria-label="Runs history"] button')].some(item => item.textContent === 'All workflows'));
   assert.doesNotMatch(document.body.textContent, /No finished runs in this period/);
 });
 const figure = (label: string) => Number([...document.querySelectorAll('section[aria-label="Runs"] dl dt')].find(item => item.textContent?.endsWith(label))?.nextElementSibling?.querySelector('span')?.textContent);
@@ -140,7 +141,7 @@ it('says one plain sentence for an empty period and keeps the period control', a
   await render(activitySample(ACTIVITY_SAMPLE_RANGE, 'empty'));
   assert.match(document.body.textContent, /No runs in this period/);
   assert.doesNotMatch(document.body.textContent, /0 runs in this period|Open a row to see what went wrong/);
-  assert(document.querySelector('button[aria-label="Last 7 days Dates"]'));
+  assert(document.querySelector('[aria-label="Runs history"] input[value="Last 7 days"]:checked'));
   assert.equal(button().getAttribute('aria-disabled'), 'true');
   assert.match(document.querySelector('[class*="min-h-[60vh]"]')?.textContent ?? '', /No runs in this period/);
 });
@@ -163,7 +164,7 @@ it.each(['not-a-range', '2026-09-20..2026-09-21..not-a-range'])('a bad range %s 
   assert.doesNotMatch(document.body.textContent, /not-a-range/);
   assert.equal(document.querySelector('[role="status"]')?.textContent, 'Choose both dates');
   assert.doesNotMatch(document.body.textContent, /Choose a valid date range/u);
-  assert(document.querySelector('button[aria-label="Custom date Dates"]'));
+  assert(document.querySelector('[aria-label="Runs history"] button[aria-label="Custom date Dates"]'));
 });
 
 it('lists only workflows with a finished run in the period', async () => {
@@ -244,7 +245,7 @@ it('while another range loads, keeps the last report under its own period with E
   assert.equal(props.onExport.mock.calls.length, 0);
   const spinner = document.querySelector('[data-analytics-reading] > *'); assert(spinner);
   const slot = spinner.parentElement;
-  const dates = document.querySelector('button[aria-label$=" Dates"]');
+  const dates = document.querySelector('[aria-label="Runs history"] button[aria-label$=" Dates"]');
   assert(slot && dates);
   assert(dates.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING);
   assert.equal(dates.parentElement?.contains(slot), false);
@@ -365,7 +366,7 @@ it('labels the first, middle and last days of a month while keeping every day na
   await act(async () => first.focus());
   await act(async () => first.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
   assert.ok(document.activeElement === cells[29]);
-  assert.equal(document.querySelector('[data-analytics-period]')?.textContent, 'Sep 26, 2026');
+  assert.equal(document.querySelector('[aria-label="Runs history"] [data-analytics-period]')?.textContent, 'Sep 26, 2026');
   assert.ok(!chart.querySelector('.ds-chart-tip, .ds-chart-guide'));
   assert.equal(figure('Runs'), 8);
 });
