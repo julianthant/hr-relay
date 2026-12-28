@@ -83,7 +83,7 @@ const BANNER = {
     render: () => <StoryFrame><LateNotice tone="success" title="Reconnected" /></StoryFrame> },
   lifecycle: problemRow("Reopen the app to pause or quit Relay"),
   unreachable: { title: "Could not reach Relay, reconnecting", ready: 'text="Could not reach Relay, reconnecting"',
-    render: () => <StoryFrame><LateNotice tone="warning" sticky title="Could not reach Relay, reconnecting" /></StoryFrame> },
+    render: () => <StoryFrame><LateNotice tone="warning" sticky="pinned" title="Could not reach Relay, reconnecting" /></StoryFrame> },
   quitting: problemRow("Relay quits after runs pause"),
   "no-worker": { title: noWorkerTitle, render: () => <StoryFrame>
     <div className="workspace-notices">{noWorkerRow}</div>

@@ -31,6 +31,7 @@ for (const width of [1024, 1440]) {
     await warning.click({ trial: true });
     await page.keyboard.press("Enter");
     await expect(warning).toHaveCount(0);
+    await expect(stack.nth(1)).toBeFocused();
     await expect(stack).toHaveText(["Third", "Second", "First"]);
     await details.click();
     await page.keyboard.press("Escape");

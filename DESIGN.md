@@ -411,8 +411,10 @@ when it changes what the operator should do.
   A toast dismisses itself after 3s, a danger toast after 12s and a `Notice` after 6s; `sticky`
   keeps it until closed. A new toast with the same `key` (the title by default) replaces the
   earlier one (`ds/primitives/primitives-toast.tsx`, `ds/primitives/base-toast.tsx`).
-  “Could not reach Relay, reconnecting” is a sticky warning toast. It clears when the day fails to load
-  or the stream recovers. “Reconnected” appears briefly on recovery.
+  “Could not reach Relay, reconnecting” uses `sticky="pinned"`. If three newer toasts arrive, the warning
+  keeps the third slot and the displaced toast stays in the stack. Hover or focus expands the stack.
+  A dialog hides the stack without restarting notices. The warning clears on dismissal, a failed day or
+  recovery. “Reconnected” starts its brief display period on recovery, even behind a dialog.
 - A refresh shows a spinner only; the word "Updating" never appears in the dashboard
   (`tests/architecture/dashboard/dashboard-design-rules.test.ts`).
 

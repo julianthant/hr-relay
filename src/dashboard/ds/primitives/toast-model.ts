@@ -9,7 +9,7 @@ export interface DsToast {
   description?: never;
   name?: string;
   duration?: number;
-  sticky?: boolean;
+  sticky?: boolean | "pinned";
   key?: string;
 }
 
