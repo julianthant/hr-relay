@@ -233,7 +233,9 @@ it("refuses a future Workflows drill origin before any read and corrects only it
     assert.deepEqual(reads, []);
     assert.deepEqual(bounds("Runs history"), ["2026-03-01", "2026-03-10"]);
     assert.match(section("Runs history").textContent ?? "", /End is after today/);
-    await choose("Runs history", 30);
+    const month = section("Runs history").querySelector<HTMLInputElement>('input[value="Last 30 days"]');
+    assert.ok(month);
+    await act(async () => month.click());
     await relay.waitFor(() => section("Workflows").textContent?.includes("No finished runs") && section("Assistant").textContent?.includes("No assistant use") || undefined, "summary");
     assert.equal(section("Workflows").querySelector<HTMLInputElement>("input:checked")?.value, "Last 30 days");
     assert.equal(section("Runs history").querySelector<HTMLInputElement>("input:checked")?.value, "Last 7 days");
