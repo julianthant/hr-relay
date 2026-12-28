@@ -6,6 +6,7 @@ import { afterEach, it, vi } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { PRODUCT_WORKFLOW_COMPOSITION } from "../../../src/dashboard/app/workflow-sources.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
+import { readDeadlineExpired, SETTINGS_READ_DEADLINE_MS } from "../../../src/dashboard/client/read-deadline.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { LocalDateSchema, RunIdSchema } from "../../../src/rules/identity/ids.js";
 import { FIXTURE_IDS } from "../../support/fixtures/dashboard/fixture-queue.js";
@@ -135,6 +136,31 @@ async function inbox(day: () => Promise<Response>, hold?: Hold, search = false) 
 
 const busy = async () => Response.json({ state: "error", code: "STORAGE_SNAPSHOT_CHANGED", message: "changed", retryable: true }, { status: 503 });
 const advance = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+it.each(["fetch", "body"])("refuses an expired historical day during %s and ignores a late answer", async phase => {
+  const held = Promise.withResolvers<void>();
+  const response = Response.json(FIXTURE_DAY_WIRE);
+  const json = response.json.bind(response);
+  const body = vi.spyOn(response, "json").mockImplementation(async () => {
+    await held.promise;
+    return json();
+  });
+  const { days, details, writes, route, listeners } = await inbox(async () => {
+    if (phase === "fetch") await held.promise;
+    return response;
+  });
+  assert.equal(body.mock.calls.length, phase === "fetch" ? 0 : 1);
+  await advance(SETTINGS_READ_DEADLINE_MS);
+  assert.equal(days[0]?.aborted, true);
+  assert.ok(readDeadlineExpired(days[0]?.reason));
+  assert(document.body.textContent?.includes("Could not open this run"));
+  assert.deepEqual(listeners(), { history: 0, visibility: 0 });
+  await act(async () => held.resolve());
+  assert.equal(days.length, 1);
+  assert.equal(details.length, 0);
+  assert.equal(writes.length, 0);
+  assert.equal(location.search, route);
+});
 
 it("resumes one historical retry after reveal and keeps the original three-attempt refusal", async () => {
   const { days, show, details, writes } = await inbox(busy);
