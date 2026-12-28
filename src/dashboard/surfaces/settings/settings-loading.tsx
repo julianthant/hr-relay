@@ -1,6 +1,6 @@
 import "./settings-data.css";
 import "./hub-settings.css";
-import { createContext, useContext, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useContext, type ReactNode, type RefObject } from "react";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { SkeletonWaitContext, useSkeletonWait } from "../../ds/primitives/skeleton-wait-model.js";
 import { BodySection, DsBodyScope, FormGroup, PageHeading, ResultRow } from "../../ds/ui.js";
@@ -34,14 +34,14 @@ function AssistantLoading() {
 }
 
 export function GeneralCodeLoading({ focus }: { focus: RefObject<"content" | "preserve" | undefined> }) {
-  const content = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const node = content.current;
-    const initial = document.activeElement;
+  const content = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    const initial = node.ownerDocument.activeElement;
     focus.current = undefined;
     return () => {
-      if (node && document.activeElement === node) focus.current = "content";
-      else if (document.activeElement !== initial) focus.current = "preserve";
+      const active = node.ownerDocument.activeElement;
+      if (active === node) focus.current = "content";
+      else if (active !== initial) focus.current = "preserve";
     };
   }, [focus]);
   return <div className="settings-takeover ml-[var(--ds-sidebar-width)] flex min-h-0 flex-1">
