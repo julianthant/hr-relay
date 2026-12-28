@@ -11,8 +11,14 @@ import { ManualScheduler } from "../../../support/helpers/phase1f-executor-harne
 import { childWaitModules } from "../../../support/fixtures/child-execution-workflows.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
-import { writeFixtureDescriptor, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { writeFixtureDescriptor, writeFixtureSaveDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import type { BoundProfileStorageFixture } from "../../../support/helpers/admission-fixture.js";
+import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
+import { PreflightAdmissionRefusal, PreflightAdmissionScopeSchema } from "../../../../src/rules/preflight/preflight-admission.js";
+import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { PreflightCheckIdSchema } from "../../../../src/models/preflight/preflight-contract.js";
+import { PreflightRunnerTimeoutError, preflightRunnerTimeout } from "../../../../src/models/preflight/preflight.js";
+import { lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { composeWorkerPool } from "../../../../src/backend/app/composition/dashboard/worker-process.js";
 import { createDashboardCommandService } from "../../../../src/backend/runs/commands/command-service.js";
 import type { CommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
@@ -40,22 +46,23 @@ const onboarding = createOnboardingRunWorld();
 afterEach(onboarding.cleanup);
 
 function coldPool({ database, clock, profile }: Pick<ControlHarness, "database" | "clock"> & { profile: BoundProfileStorageFixture },
-  lifecycle: ReturnType<typeof testRunService>, maxWorkers = 1) {
+  lifecycle: ReturnType<typeof testRunService>, maxWorkers = 1,
+  options: Partial<Pick<Parameters<typeof composeWorkerPool>[0], "preflight" | "spawn">> = {}) {
   const lock = profile.admission.lifetime; assert.ok(lock instanceof RuntimeLifetimeLock);
   const scheduler = new ManualScheduler(clock), children: ScriptedWorkerChild[] = [], failures: Error[] = [];
   const workers = composeWorkerPool({
     admission: profile.admission, sessionGeneration: profile.machine.readProfileRegistry().sessionGeneration,
     profileRoot: join(profile.stateRoot, "browsers"), database, clock, scheduler, maxWorkers, ids: { uuid: randomUUID }, lifecycle,
     launch: { command: process.execPath, cwd: profile.workspace, prefixArgs: [], environment: {} },
-    spawn: scriptedWorkerSpawner(children), onFault: error => { failures.push(error); },
+    spawn: scriptedWorkerSpawner(children), ...options, onFault: error => { failures.push(error); },
     settleExit: member => reconcileExitedWorker({ machine: profile.machine, admission: profile.admission, database,
       lifecycle, clock, lock, workerId: member.workerId }),
   });
-  const service = (kernel: CommandKernel) => {
-    const capacity = createRunWorkerCapacity({ kernel, authority: database.authority, clock,
+  const capacity = (kernel: CommandKernel) => createRunWorkerCapacity({ kernel, authority: database.authority, clock,
       nextRosterSize: workers.nextRosterSize, ensureRunning: workers.ensureRunning,
       own: workers.own, reportDetachedFailure: error => { failures.push(error); }, startupPendingChanged: () => {} });
-    return createDashboardCommandService({ kernel, startWorkerCapacity: capacity,
+  const service = (kernel: CommandKernel) => {
+    return createDashboardCommandService({ kernel, startWorkerCapacity: capacity(kernel),
       projection: { ingestAuthority() {}, refreshRun() {} } });
   };
   const envelope = () => ({ commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard" });
@@ -85,7 +92,7 @@ function coldPool({ database, clock, profile }: Pick<ControlHarness, "database" 
       runtimeConfig: selectRunRuntime(database.authority) }), { state: "refused", refusal: { reason: "none-eligible", cancellationSettled: true } });
   };
   const close = async () => { requireStoppedPool(await workers.pool.stopAll("shutdown")); };
-  return { workers, service, envelope, expire, claim, settle, close, children, failures };
+  return { workers, capacity, service, envelope, expire, claim, settle, close, children, failures };
 }
 
 async function delegatedFixture(workflows: ReturnType<typeof childWaitModules>, mode: "ok" | "fail", maxWorkers = 1) {
@@ -341,3 +348,162 @@ async function expireWorker(h: ControlHarness, workerId: string = WORKER_1) {
   assert.ok(exit?.outcome === "stopped" && exit.reason === "idle");
   assert.equal(h.children.length, 1);
 }
+
+it.each([["recheck-write", "blocked"], ["resolve-write-absent", "blocked"], ["recheck-write", "timeout"]] as const)(
+  "restores an audited %s when cold Preflight is %s before spawn", async (type, mode) => {
+  const descriptor = writeFixtureDescriptor;
+  const f = await writes.roundTrip();
+  const { database, clock, kernel, world } = f;
+  await f.park(true);
+  const { runs, writeAttempts, commandAudits, lifecycleJournal, timelineEvents } = database.authority;
+  const parked = runs.get(WRITE_FIXTURE_RUN_ID), intent = writes.parkedIntent(database);
+  assert.ok(parked?.lifecycle.state === "parked-write" && intent.status === "parked");
+  const attempts = writeAttempts.listByIntent(intent.writeIntentId), events = [...world.events];
+  const timeline = timelineEvents.page({ runId: WRITE_FIXTURE_RUN_ID });
+  const sibling = RunRecordSchema.parse(writeFixtureQueuedRun({ runId: randomUUID(), itemId: randomUUID(), dryRun: true }));
+  const independent = RunRecordSchema.parse({ ...sibling, envelope: { ...sibling.envelope,
+    configSnapshotId: parked.envelope.configSnapshotId, configFingerprint: parked.envelope.configFingerprint } });
+  assert.equal(runs.enqueue(independent).state, "inserted");
+  const scope = PreflightAdmissionScopeSchema.parse({ configSnapshotId: parked.envelope.configSnapshotId,
+    configFingerprint: parked.envelope.configFingerprint, descriptorFingerprint: descriptor.contractFingerprint, requestedCapabilities: ["executor.run"] });
+  const timeout = new PreflightRunnerTimeoutError(PreflightCheckIdSchema.parse("authority.health"), 1_000);
+  const refusal = new PreflightAdmissionRefusal("blocked", "Fixture cold Preflight refused.", mode === "timeout" ? { cause: timeout } : undefined);
+  const request = writes.resolutionCommand(type, { runId: parked.envelope.runId, expectedVersion: parked.version,
+    writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
+  const continuationId = lifecycleCommandId("write-recheck", request.commandId);
+  let preparations = 0;
+  let audit: ReturnType<typeof commandAudits.findByCommand>;
+  let continuation: ReturnType<typeof lifecycleJournal.findAuditByCommand>;
+  using logs = bindFixtureLogFiles(database, f.profile);
+  const cold = coldPool(f, testRunService(database, clock), 1, { preflight: { currentScope: () => scope,
+    admission: { async prepare() {
+      if (preparations === 0) {
+        audit = commandAudits.findByCommand(request.commandId);
+        continuation = lifecycleJournal.findAuditByCommand(continuationId);
+      }
+      preparations += 1;
+    }, assertReady() { throw refusal; } } } });
+  try {
+    const commands = cold.service(kernel);
+    assert.equal((await commands.submit(request)).state, "applied");
+    await vi.waitFor(() => assert.equal(cold.failures.length, 1));
+    const failure = cold.failures[0];
+    assert.ok(failure?.cause instanceof Error);
+    assert.equal(failure.cause.cause, refusal);
+    assert.equal(preflightRunnerTimeout(failure), mode === "timeout" ? timeout : undefined);
+    const restored = runs.get(parked.envelope.runId);
+    assert.ok(restored?.lifecycle.state === "parked-write");
+    assert.deepEqual(restored.lifecycle, parked.lifecycle);
+    assert.equal(restored.version, parked.version + 2);
+    assert.equal(restored.claimGeneration, parked.claimGeneration);
+    const released = writes.parkedIntent(database);
+    assert.ok(released.status === "parked");
+    assert.equal(released.recheck, undefined);
+    assert.equal(released.currentAttemptId, intent.currentAttemptId);
+    assert.equal(released.generation, intent.generation);
+    assert.equal(released.writeIntentId, intent.writeIntentId);
+    assert.equal(released.bindingProofDigest, intent.bindingProofDigest);
+    assert.equal(released.idempotencyKeyDigest, intent.idempotencyKeyDigest);
+    assert.deepEqual(restored.envelope, parked.envelope);
+    assert.deepEqual(released.authorityReason, intent.authorityReason);
+    assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
+    assert.ok(audit && continuation);
+    assert.deepEqual(commandAudits.findByCommand(request.commandId), audit);
+    assert.deepEqual(lifecycleJournal.findAuditByCommand(continuationId), continuation);
+    const restoreId = lifecycleCommandId("held-write-recheck", { runId: parked.envelope.runId, version: parked.version + 1 });
+    assert.ok(lifecycleJournal.findAuditByCommand(restoreId));
+    const afterTimeline = timelineEvents.page({ runId: WRITE_FIXTURE_RUN_ID });
+    assert.deepEqual(afterTimeline.filter(event => event.payload.kind === "write-parked"), timeline.filter(event => event.payload.kind === "write-parked"));
+    if (mode === "timeout") assert.ok(logs.reader.page({ runId: WRITE_FIXTURE_RUN_ID }).some(event =>
+      event.payload.kind === "note" && event.payload.note.level === "warn" && /PREFLIGHT_TIMEOUT.*authority\.health/u.test(event.payload.note.message)));
+    assert.deepEqual(runs.get(independent.envelope.runId), independent);
+    assert.deepEqual(database.authority.writeIntents.listByRun(independent.envelope.runId), []);
+    assert.deepEqual(world.events, events);
+    assert.deepEqual(cold.children, []);
+    assert.equal((await commands.submit(request)).state, "already-applied");
+    assert.equal(preparations, mode === "timeout" ? 2 : 1);
+    assert.deepEqual(commandAudits.findByCommand(request.commandId), audit);
+    assert.deepEqual(lifecycleJournal.findAuditByCommand(continuationId), continuation);
+    assert.deepEqual(runs.get(parked.envelope.runId), restored);
+  } finally { await cold.close(); }
+}, 15_000);
+
+it.each(["generic error", "aborted starts", "worker starts polling"] as const)("preserves the queued recheck through %s until startup cannot spawn a worker", async mode => {
+  const f = await writes.roundTrip(writeFixtureDescriptor, undefined, writeFixtureDescriptor);
+  await f.park(true);
+  const { database, clock, kernel, world } = f;
+  const { runs, writeAttempts, commandAudits, lifecycleJournal, timelineEvents, workerSlots } = database.authority;
+  const parked = runs.get(WRITE_FIXTURE_RUN_ID), intent = writes.parkedIntent(database);
+  assert.ok(parked?.lifecycle.state === "parked-write" && intent.status === "parked");
+  const workflow = parked.envelope.workflow;
+  const [slot] = workerSlots.active(workflow);
+  assert.ok(slot);
+  const request = writes.resolutionCommand("recheck-write", { runId: parked.envelope.runId, expectedVersion: parked.version,
+    writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
+  assert.equal(kernel.execute(request).state, "applied");
+  const queued = runs.get(WRITE_FIXTURE_RUN_ID), requested = writes.parkedIntent(database);
+  assert.ok(queued?.lifecycle.state === "queued" && requested.status === "parked" && requested.recheck?.commandId === request.commandId);
+  const attempts = writeAttempts.listByIntent(intent.writeIntentId), events = [...world.events];
+  const timeline = timelineEvents.page({ runId: WRITE_FIXTURE_RUN_ID });
+  const audit = commandAudits.findByCommand(request.commandId);
+  const continuationId = lifecycleCommandId("write-recheck", request.commandId);
+  const continuation = lifecycleJournal.findAuditByCommand(continuationId);
+  assert.ok(audit && continuation);
+  const scope = PreflightAdmissionScopeSchema.parse({ configSnapshotId: queued.envelope.configSnapshotId,
+    configFingerprint: queued.envelope.configFingerprint, descriptorFingerprint: writeFixtureDescriptor.contractFingerprint,
+    requestedCapabilities: ["executor.run"] });
+  const refusal = mode === "generic error" ? new Error("Fixture Preflight error") :
+    new PreflightAdmissionRefusal("blocked", "Fixture cold Preflight refused.");
+  const cold = coldPool(f, testRunService(database, clock), 1, { preflight: { currentScope: () => scope,
+    admission: { async prepare(_scope, signal): Promise<void> {
+      assert.equal(signal.aborted, false);
+      if (mode === "aborted starts") {
+        await cold.close();
+        assert.equal(signal.aborted, true);
+      }
+      if (mode === "worker starts polling") {
+        await cold.workers.pool.start(workerPoolMember(slot));
+        assert.equal(cold.workers.running(workflow), true);
+      }
+      throw refusal;
+    }, assertReady: () => assert.fail("failed Preflight cannot assert readiness") } } });
+  try {
+    await assert.rejects(cold.workers.ensureRunning(workflow), error =>
+      mode === "generic error" ? error === refusal : error instanceof Error && error.cause === refusal);
+    assert.deepEqual(runs.get(WRITE_FIXTURE_RUN_ID), queued);
+    assert.deepEqual(writes.parkedIntent(database), requested);
+    assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
+    assert.deepEqual(commandAudits.findByCommand(request.commandId), audit);
+    assert.deepEqual(lifecycleJournal.findAuditByCommand(continuationId), continuation);
+    const restoreId = lifecycleCommandId("held-write-recheck", { runId: WRITE_FIXTURE_RUN_ID, version: queued.version });
+    assert.equal(lifecycleJournal.findAuditByCommand(restoreId), undefined);
+    assert.deepEqual(timelineEvents.page({ runId: WRITE_FIXTURE_RUN_ID }), timeline);
+    assert.equal(kernel.execute(request).state, "already-applied");
+    assert.deepEqual(world.events, events);
+    assert.equal(cold.children.length, mode === "worker starts polling" ? 1 : 0);
+  } finally { await cold.close(); }
+
+  const spawnFailure = new Error("Fixture worker could not start");
+  const startup = coldPool(f, testRunService(database, clock), 1, { spawn: () => { throw spawnFailure; } });
+  try {
+    const capacity = startup.capacity(kernel);
+    const workflows = startup.workers.queuedWorkflows([workflow]);
+    assert.deepEqual(workflows, [workflow]);
+    capacity.restore(workflows, queued.envelope.configSnapshotId, clock.now());
+    await vi.waitFor(() => assert.equal(startup.failures.length, 2));
+    assert.equal(capacity.startupPending(workflow), false);
+    assert.equal(startup.failures[0], spawnFailure);
+    assert.equal(startup.failures[1]?.cause, spawnFailure);
+    const restored = runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.deepEqual(restored?.lifecycle, parked.lifecycle);
+    assert.equal(restored?.version, queued.version + 1);
+    assert.deepEqual(startup.workers.queuedWorkflows([workflow]), []);
+    assert.deepEqual(commandAudits.findByCommand(request.commandId), audit);
+    assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
+    assert.deepEqual(world.events, events);
+  } finally { await startup.close(); }
+  const reopened = f.restart().database;
+  assert.deepEqual(reopened.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.lifecycle, parked.lifecycle);
+  assert.deepEqual(reopened.authority.commandAudits.findByCommand(request.commandId), audit);
+  assert.deepEqual(reopened.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
+}, 15_000);
