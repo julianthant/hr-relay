@@ -28,14 +28,17 @@ function retryDelay(signal?: AbortSignal): Promise<void> {
   });
 }
 
+function retryableBusy(error: unknown): boolean {
+  return error instanceof DashboardClientError && error.kind === "http" && error.status === 503 && error.retryable;
+}
+
 async function requestDay(transport: DashboardTransport, day: string, signal?: AbortSignal, beforeRetry?: BeforeRetry): Promise<unknown> {
   for (let attempt = 1; ; attempt += 1) {
     if (signal?.aborted && beforeRetry) markDashboardRequestCancelled(signal.reason);
     signal?.throwIfAborted();
     try { return await transport.requestJson(`/api/v1/dashboard?day=${day}`, signal === undefined ? undefined : { signal }); }
     catch (error) {
-      const busy = error instanceof DashboardClientError && error.kind === "http" && error.status === 503 && error.retryable;
-      if (!busy || attempt === DAY_READ_ATTEMPTS) throw error;
+      if (!retryableBusy(error) || attempt === DAY_READ_ATTEMPTS) throw error;
       await retryDelay(signal);
       if (beforeRetry && !signal?.aborted) await beforeRetry();
     }
