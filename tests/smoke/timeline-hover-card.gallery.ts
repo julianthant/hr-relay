@@ -29,6 +29,26 @@ test("the current step keeps focus when Duo begins and clears", async ({ page })
   await expect(page.getByText(/Approve the Duo push|Needs Duo/u)).toHaveCount(0);
 });
 
+test("only live substeps spin and both motion preferences stop them", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await mount(page, STORY);
+  const stage = page.getByRole("button", { name: /^Read timecard · / });
+  await stage.focus();
+  const ring = page.locator(".log-step-card svg.lucide-loader-circle");
+  await expect(ring).toBeVisible();
+  await expect(ring).toHaveCSS("animation-name", "none");
+  await page.locator("html").evaluate(html => { html.dataset.motion = "on"; });
+  await expect(ring).toHaveCSS("animation-name", "spin");
+  await expect(ring).toHaveCSS("animation-iteration-count", "infinite");
+  await expect(page.locator(".log-step-card svg").last()).toHaveCSS("animation-name", "none");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(ring).toHaveCSS("animation-name", "none");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await mount(page, "run-panel/pause/paused");
+  await stage.focus();
+  await expect(ring).toHaveCSS("animation-name", "none");
+});
+
 test("the running step's card lists its substeps and a step without substeps shows its name and state", async ({ page }) => {
   await mount(page, STORY);
   const timeline = page.getByRole("navigation", { name: "Run timeline" });
