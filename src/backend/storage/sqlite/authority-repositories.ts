@@ -113,6 +113,7 @@ type RunLifecycleJournalRepository = Readonly<{
   findRunPause(runId: string, version: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
   findRunResume(runId: string, throughVersion?: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
   findDelegationParentHold(runId: string, sourceCommandId: string, appliedVersion: number): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
+  findRunRevision(runId: string, version: number): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   findRunOrigin(runId: string): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   findGatePark(runId: string, gateId: string, throughVersion: number): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   findCancellation(runId: string): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
@@ -123,7 +124,6 @@ type RunLifecycleJournalRepository = Readonly<{
   listDelegationAdmissions(runId: string, claimGeneration: number): readonly z.infer<typeof RunLifecycleCommandRecordSchema>[];
   findDelegationOwner(runId: string, claimGeneration: number, throughVersion: number): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
 }>;
-
 type RuntimeConfigRepository = Readonly<{
   matchesClaim(input: unknown): boolean;
   matchesRun(configFingerprint: string, runFingerprint: string): boolean;

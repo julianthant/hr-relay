@@ -941,8 +941,10 @@ A worker needs an active, unpaused slot and a Run directive. Relay checks again 
 Preflight and when a worker finishes stopping. Shutdown retains custody of paused work.
 The lifecycle service checks the queued version, workflow, dependencies, command audit and
 original park again in one transaction. A changed or claimed run stays with its current owner.
-After another UNKNOWN result, each later Check must trace back to the latest worker park.
-Relay verifies each earlier restoration against its own Check request, attempt and audit,
+A failed start with no poller still reports the startup failure when another slot must wait.
+Each Check must trace back to the command that parked the write, even when only one park
+appears in the timeline. Relay matches that event to the journal for the exact run version
+and verifies each earlier restoration against its own Check request, attempt and audit,
 including every intervening Pause, Resume, Rename or Run next. Missing or conflicting
 evidence leaves the check queued. Run next and Rename on a queued check return an audited
 policy refusal. Replaying either command returns the same refusal.

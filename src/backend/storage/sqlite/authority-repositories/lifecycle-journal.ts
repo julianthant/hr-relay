@@ -29,11 +29,9 @@ function lifecycleVersionOrder(left: LifecycleLookupRow, right: LifecycleLookupR
 function lifecycleCommandFromRow(row: unknown): LifecycleCommand {
   return RunLifecycleCommandRecordSchema.parse(commandFromRow(row));
 }
-
 function getCommand(connection: JournalConnection, commandId: string) {
   return connection.readProjectedCommand(commandId, () => connection.readRecord("commands", commandId, AuthorityCommandRecordSchema));
 }
-
 function findAuditByCommand(connection: JournalConnection, commandId: string) {
   return connection.readProjectedAudit(commandId, () => {
     const index = connection.runQueries.historyOwned() ? "" : " INDEXED BY command_audits_command_idx";
@@ -46,7 +44,6 @@ function findAuditByCommand(connection: JournalConnection, commandId: string) {
     return connection.parseNativeRow("command_audits",row,AuthorityCommandAuditRecordSchema);
   });
 }
-
 function auditOfCommand(connection: JournalConnection, command: LifecycleCommand): LifecycleAudit | undefined {
   const audit = findAuditByCommand(connection, command.commandId);
   if (audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle"
@@ -128,23 +125,22 @@ function findDelegationParentHold(connection: JournalConnection, hold: ParentHol
   }
   return undefined;
 }
-
 function onlyCommand(rows: readonly unknown[], ambiguity: string): LifecycleCommand | undefined {
   if (rows.length > 1) throw new Error(ambiguity);
   return rows[0] === undefined ? undefined : lifecycleCommandFromRow(rows[0]);
 }
 
-function findRunOrigin(connection: JournalConnection, runId: string) {
+function runCommandRows(connection: JournalConnection, runId: string, version: number | null) {
+  const operations = version === null ? ["create", "retry", "recover"] : ["worker-transition", "transition", "pause", "resume", "requeue", "recover-crash"];
   const id = RunIdSchema.parse(runId), projected = connection.projectedLifecycleRows(id);
-  const rows = projected === undefined ? connection.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
-            AND json_extract(request_json,'$.operation') IN ('create','retry','recover')
-            AND json_extract(outcome_json,'$.result.kind')='run'
-            AND json_extract(outcome_json,'$.result.runId')=? ORDER BY id`).all(id)
-    : projected.filter(entry => ["create", "retry", "recover"].includes(entry.operation) && entry.resultKind === "run"
-      && entry.resultRunId === id).sort(lifecycleCommandOrder).map(entry => entry.row);
-  return onlyCommand(rows, "delegation-root-origin-ambiguous");
+  return projected === undefined ? connection.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
+            AND json_extract(outcome_json,'$.result.kind')='run' AND json_extract(outcome_json,'$.result.runId')=?
+            AND json_extract(request_json,'$.operation') IN (SELECT value FROM json_each(?))
+            ${version === null ? "" : "AND target_id=? AND json_extract(outcome_json,'$.result.appliedVersion')=?"} ORDER BY id LIMIT 2`)
+    .all(id, JSON.stringify(operations), ...(version === null ? [] : [id, version]))
+    : projected.filter(entry => operations.includes(entry.operation) && entry.resultKind === "run" && entry.resultRunId === id
+      && (version === null || entry.targetId === id && entry.version === version)).sort(lifecycleCommandOrder).map(entry => entry.row);
 }
-
 function findGatePark(connection: JournalConnection, runId: string, gateId: string, throughVersion: number) {
   const id = RunIdSchema.parse(runId), gate = GateIdSchema.parse(gateId), version = PositiveIntSchema.parse(throughVersion);
   const projected = connection.projectedLifecycleRows(id);
@@ -283,7 +279,11 @@ export function createLifecycleJournalRepository(connection: JournalConnection):
     findRunResume: (runId: string, throughVersion?: number) => findInterrupt(connection, "resume", runId, throughVersion),
     findContinuationIssue: (runId: string, appliedVersion?: number) => findContinuationIssue(connection, runId, appliedVersion),
     findDelegationParentHold: (runId: string, sourceCommandId: string, appliedVersion: number) => findDelegationParentHold(connection, { runId, sourceCommandId, appliedVersion }),
-    findRunOrigin: (runId: string) => findRunOrigin(connection, runId),
+    findRunOrigin: (runId: string) => onlyCommand(runCommandRows(connection, runId, null), "delegation-root-origin-ambiguous"),
+    findRunRevision: (runId: string, version: number) => {
+      const rows = runCommandRows(connection, runId, PositiveIntSchema.parse(version));
+      return rows.length === 1 ? lifecycleCommandFromRow(rows[0]) : undefined;
+    },
     findGatePark: (runId: string, gateId: string, throughVersion: number) => findGatePark(connection, runId, gateId, throughVersion),
     findCancellation: (runId: string) => findCancellation(connection, runId),
     listDelegationRefreshes: (runId: string) => listDelegationRefreshes(connection, runId),

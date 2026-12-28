@@ -1,14 +1,13 @@
 import type { RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import type { authenticateParkedWriteRecheck } from "../../../rules/write-safety/parked-resolution.js";
-import { isFailedReadBack } from "../../../rules/write-safety/write-authority-reason.js";
+import { deriveWriteAuthorityReason } from "../../../rules/write-safety/write-authority-reason.js";
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { authenticateStoredParkedWriteRecheck } from "../../storage/sqlite/authority-run-evidence.js";
 import { readWriteAudit, recordedFailure } from "../../storage/sqlite/write-answer-authority.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
-import { CanonicalPauseRequestSchema, CanonicalWriteResolutionTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
+import { CanonicalPauseRequestSchema, CanonicalRequeueRequestSchema, CanonicalWriteResolutionTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 import { authenticatedPresentationAudit, parkedCheckSnapshot } from "../commands/command-replay.js";
 import { launchRefusal } from "../start/launch-modes.js";
 import { journalRun } from "./run-lifecycle-outcome.js";
@@ -80,12 +79,14 @@ function continuationFenceMatches(
     && command.fence.expectedVersion === intent.recheck.expectedRunVersion;
 }
 
-function appliedLifecycleCommand(repositories: AuthorityRepositories, commandId: string) {
+function appliedLifecycleCommand(repositories: AuthorityRepositories, commandId: string, owner?: ParkCommand) {
   const command = repositories.lifecycleJournal.getCommand(commandId);
   const audit = repositories.lifecycleJournal.findAuditByCommand(commandId);
   if (command === undefined || !("kind" in command) || command.kind !== "run-lifecycle" || command.commandId !== commandId
     || audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle" || audit.result.kind !== "run") return undefined;
   if (String(audit.auditId) !== commandId || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)) return undefined;
+  const revision = owner ?? repositories.lifecycleJournal.findRunRevision(audit.result.runId, audit.result.appliedVersion);
+  if (revision?.commandId !== commandId || canonicalJsonStringify(revision) !== canonicalJsonStringify(command)) return undefined;
   return { command, applied: audit.result, completedAt: audit.completedAt };
 }
 
@@ -151,7 +152,7 @@ function authenticatedEdits(repositories: AuthorityRepositories, run: RunRecord,
   let pause: ReturnType<typeof interruptEdit>;
   let continuation = queued.continuation;
   for (let version: number = queued.appliedVersion + 1; version <= end.version; version++) {
-    if (authenticatedRename(repositories, runId, version) || authenticatedBump(repositories, run, version)) continue;
+    if (authenticatedRename(repositories, runId, version, continuation) || authenticatedBump(repositories, run, version, continuation)) continue;
     const edit = interruptEdit(repositories, runId, version, pause === undefined ? "pause" : "resume");
     if (edit === undefined) return false;
     if (pause === undefined) {
@@ -166,13 +167,14 @@ function authenticatedEdits(repositories: AuthorityRepositories, run: RunRecord,
   return sameContinuation(continuation, end.continuation) && matchesPause(end, pause);
 }
 
-function authenticatedBump(repositories: AuthorityRepositories, run: RunRecord, version: number): boolean {
+function authenticatedBump(repositories: AuthorityRepositories, run: RunRecord, version: number, continuation: Applied["continuation"]): boolean {
   const { runId, priority } = run.envelope;
   return priority === "interactive" && repositories.commands.listRunBumpCommands(runId).filter(source => {
     if (!authenticatedPresentationAudit(repositories, source, runId, version) || source.type !== "bump") return false;
     const commandId = lifecycleCommandId("operator-bump", source.commandId);
     const request = { commandId, runId, expectedVersion: version - 1, priority };
-    return authenticatedVersionTransition(repositories, request) !== undefined;
+    const applied = authenticatedVersionTransition(repositories, request);
+    return applied !== undefined && sameContinuation(applied.continuation, continuation);
   }).length === 1;
 }
 
@@ -191,24 +193,58 @@ function parkedLifecycle(intent: RequestedIntent, parkedAt: TimelineEvent["occur
     parkedAt, code: intent.parkedCode, message: intent.message };
 }
 
-function authenticatedWorkerPark(repositories: AuthorityRepositories, run: RunRecord,
-  { event, lifecycle, queued }: Readonly<{ event: TimelineEvent; lifecycle: ParkedLifecycle; queued: Applied }>, version: number): boolean {
+type ParkCommand = NonNullable<ReturnType<AuthorityRepositories["lifecycleJournal"]["findRunRevision"]>>;
+
+function workerPark(command: ParkCommand, run: RunRecord, lifecycle: ParkedLifecycle, expectedVersion: number): boolean {
+  const { commandId, fence } = command;
+  if (fence.kind !== "claim" || fence.claimGeneration !== Number(run.claimGeneration)) return false;
+  const runId = run.envelope.runId, identity = { runId, generation: run.claimGeneration, version: expectedVersion };
+  const sequencer = commandId === lifecycleCommandId("sequencer-transition", identity);
+  if (!sequencer && commandId !== lifecycleCommandId("executor-transition", identity)) return false;
+  const claim = { workerId: fence.workerId, claimGeneration: fence.claimGeneration };
+  const request = { commandId, runId, claim, lifecycle, ...(sequencer ? { expectedVersion } : {}) };
+  return canonicalJsonStringify(command.request) === canonicalJsonStringify(request);
+}
+
+function recoveryReason(intent: RequestedIntent, detail: string): boolean {
+  const reason = deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", detail);
+  return intent.parkedCode === "unknown" && canonicalJsonStringify(intent.authorityReason) === canonicalJsonStringify(reason);
+}
+
+function recoveryPark(command: ParkCommand, run: RunRecord, intent: RequestedIntent, lifecycle: ParkedLifecycle): boolean {
+  const { commandId, fence, operation } = command;
   const { runId } = run.envelope;
-  for (const operation of ["sequencer-transition", "executor-transition"]) {
-    const commandId = lifecycleCommandId(operation, { runId, generation: run.claimGeneration, version: version - 1 });
-    if (event.eventId !== lifecycleCommandId("timeline-lifecycle", commandId)) continue;
-    const entry = appliedLifecycleCommand(repositories, commandId);
-    if (entry === undefined || entry.command.operation !== "worker-transition" || entry.command.fence.kind !== "claim"
-      || entry.applied.runId !== runId || entry.applied.appliedVersion !== version || entry.applied.terminal !== undefined
-      || Date.parse(event.recordedAt) > Date.parse(entry.completedAt)) return false;
-    const { workerId, claimGeneration } = entry.command.fence;
-    const request = { commandId, runId, claim: { workerId, claimGeneration }, lifecycle,
-      ...(operation === "sequencer-transition" ? { expectedVersion: version - 1 } : {}) };
-    const runClaimGeneration: number = run.claimGeneration;
-    return claimGeneration === runClaimGeneration && sameContinuation(entry.applied.continuation, queued.continuation)
-      && canonicalJsonStringify(entry.command.request) === canonicalJsonStringify(request);
+  if (operation === "transition" && fence.kind === "version") {
+    const { expectedVersion } = fence;
+    return commandId === lifecycleCommandId("recover-stopped-write", { runId, version: expectedVersion })
+      && recoveryReason(intent, "recheck-blocked-by-earlier-stop")
+      && canonicalJsonStringify(command.request) === canonicalJsonStringify({ commandId, runId, expectedVersion, lifecycle });
   }
-  return false;
+  if (operation === "recover-crash" && fence.kind === "terminal") {
+    const claim = { workerId: fence.workerId, claimGeneration: fence.claimGeneration };
+    const request = { commandId, runId, expectedVersion: fence.expectedVersion, claim, now: lifecycle.parkedAt };
+    return fence.claimGeneration === Number(run.claimGeneration) && canonicalJsonStringify(command.request) === canonicalJsonStringify(request)
+      && (recoveryReason(intent, "recheck-worker-crashed") || recoveryReason(intent, "absence-unused-before-crash"));
+  }
+  if (operation !== "requeue" || fence.kind !== "version") return false;
+  return lostClaimPark(command, run, fence.expectedVersion) && recoveryReason(intent, "recheck-claim-lost");
+}
+
+function lostClaimPark(command: ParkCommand, run: RunRecord, version: number): boolean {
+  const request = CanonicalRequeueRequestSchema.safeParse(command.request);
+  return request.success && request.data.commandId === command.commandId && request.data.runId === run.envelope.runId
+    && request.data.expectedVersion === version && request.data.claim?.claimGeneration === Number(run.claimGeneration);
+}
+
+function authenticatedPark(repositories: AuthorityRepositories, run: RunRecord,
+  { event, lifecycle, check }: { event: TimelineEvent; lifecycle: ParkedLifecycle; check: Check }, version: number): boolean {
+  const command = repositories.lifecycleJournal.findRunRevision(run.envelope.runId, version);
+  if (command === undefined || event.eventId !== lifecycleCommandId("timeline-lifecycle", command.commandId)) return false;
+  const entry = appliedLifecycleCommand(repositories, command.commandId, command);
+  if (entry === undefined || entry.applied.runId !== run.envelope.runId || entry.applied.appliedVersion !== version || entry.applied.terminal !== undefined
+    || Date.parse(event.recordedAt) > Date.parse(entry.completedAt) || !sameContinuation(entry.applied.continuation, check.queued.continuation)) return false;
+  if (command.operation === "worker-transition") return workerPark(command, run, lifecycle, version - 1);
+  return "expectedVersion" in command.fence && command.fence.expectedVersion === version - 1 && recoveryPark(command, run, check.intent, lifecycle);
 }
 
 function authenticatedVersionTransition(repositories: AuthorityRepositories, request: { commandId: string; runId: string; expectedVersion: number }): Applied | undefined {
@@ -227,13 +263,14 @@ function authenticatedPriorRestore(repositories: AuthorityRepositories, runId: s
   return authenticatedVersionTransition(repositories, request);
 }
 
-function authenticatedRename(repositories: AuthorityRepositories, runId: string, version: number): boolean {
+function authenticatedRename(repositories: AuthorityRepositories, runId: string, version: number, continuation: Applied["continuation"]): boolean {
   const expectedVersion = version - 1;
   return repositories.commands.listRunRenames(runId, expectedVersion).filter(source => {
     if (!authenticatedPresentationAudit(repositories, source, runId, version) || source.type !== "rename") return false;
     const commandId = lifecycleCommandId("operator-rename", source.commandId);
     const request = { commandId, runId, expectedVersion, displayName: source.payload.displayName.trim() || null };
-    return authenticatedVersionTransition(repositories, request) !== undefined;
+    const applied = authenticatedVersionTransition(repositories, request);
+    return applied !== undefined && sameContinuation(applied.continuation, continuation);
   }).length === 1;
 }
 
@@ -266,10 +303,10 @@ function authenticatedLatestPark(repositories: AuthorityRepositories, run: RunRe
   let { intent, queued } = check;
   let history: RequestedIntent[] | undefined;
   for (let version: number = intent.recheck.expectedRunVersion; version > 1;) {
-    if (authenticatedWorkerPark(repositories, run, { event, lifecycle, queued }, version)) return true;
+    if (authenticatedPark(repositories, run, { event, lifecycle, check: { intent, queued } }, version)) return true;
     const restored = authenticatedPriorRestore(repositories, runId, lifecycle, version);
     if (restored === undefined) {
-      if (!authenticatedRename(repositories, runId, version)) return false;
+      if (!authenticatedRename(repositories, runId, version, queued.continuation)) return false;
       version--;
       continue;
     }
@@ -287,10 +324,9 @@ function authenticatedLatestPark(repositories: AuthorityRepositories, run: RunRe
   return false;
 }
 
-function nativeParkHistory(repositories: AuthorityRepositories, run: RunRecord, intent: RequestedIntent, attemptedAt: number) {
+function latestNativePark(repositories: AuthorityRepositories, run: RunRecord, intent: RequestedIntent, attemptedAt: number) {
   const requestedAt = Date.parse(intent.recheck.requestedAt);
   let latest: TimelineEvent | undefined;
-  let repeated = false;
   for (let after = 0; ;) {
     const page = repositories.timelineEvents.page({ runId: run.envelope.runId, after, limit: TIMELINE_PAGE });
     for (const event of page) {
@@ -299,23 +335,13 @@ function nativeParkHistory(repositories: AuthorityRepositories, run: RunRecord, 
       const occurredAt = Date.parse(event.occurredAt);
       if (!parksIntent(event, run, intent)
         || occurredAt < attemptedAt || occurredAt > requestedAt || Date.parse(event.recordedAt) > requestedAt) return undefined;
-      repeated ||= latest !== undefined;
       latest = event;
     }
     const last = page.at(-1);
     if (last === undefined || page.length < TIMELINE_PAGE) break;
     after = last.cursor;
   }
-  return latest === undefined ? undefined : { latest, repeated };
-}
-
-function originalPark(repositories: AuthorityRepositories, run: RunRecord, check: Check,
-  attempt: ReturnType<typeof authenticateParkedWriteRecheck>["attempt"]): TimelineEvent["occurredAt"] | undefined {
-  const history = nativeParkHistory(repositories, run, check.intent, Date.parse(attempt.recordedAt));
-  if (history === undefined) return undefined;
-  const readBack = attempt.outcome.state === "parked" && isFailedReadBack(attempt.outcome.authorityReason.code);
-  if (history.repeated && !readBack && !authenticatedLatestPark(repositories, run, check, history.latest)) return undefined;
-  return history.latest.occurredAt;
+  return latest;
 }
 
 function heldRecheck(repositories: AuthorityRepositories, run: RunRecord, paused = false) {
@@ -325,9 +351,10 @@ function heldRecheck(repositories: AuthorityRepositories, run: RunRecord, paused
   const queued = continuationQueuedRun(repositories, run, intent, { version: run.version, continuation: run.envelope.continuation, pause: run.pause });
   if (queued === undefined) return undefined;
   const request = readWriteAudit(() => authenticateStoredParkedWriteRecheck(repositories, intent, intent.recheck));
-  if (request.state !== "read" || request.value.command.type === "fail-read-back") return undefined;
-  const parkedAt = originalPark(repositories, run, { intent, queued }, request.value.attempt);
-  return parkedAt === undefined ? undefined : { intent, parkedAt };
+  if (request.state !== "read" || request.value.command.type === "fail-read-back" || request.value.audit.cancelledSave !== undefined) return undefined;
+  const event = latestNativePark(repositories, run, intent, Date.parse(request.value.attempt.recordedAt));
+  if (event === undefined || !authenticatedLatestPark(repositories, run, { intent, queued }, event)) return undefined;
+  return { intent, parkedAt: event.occurredAt };
 }
 
 export function hasHeldWriteRecheckEvidence(repositories: AuthorityRepositories, run: RunRecord): boolean {
