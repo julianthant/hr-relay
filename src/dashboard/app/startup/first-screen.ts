@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import type { DashboardClient } from "../../client/index.js";
 import { DashboardClientError } from "../../client/errors.js";
+import { expiredOpeningReads } from "../../state/run-data-changes.js";
 import { STARTUP_READ_DEADLINE_MS } from "../../state/use-bootstrap.js";
 
 export const SLOW_STARTUP_MS = 5_000;
@@ -58,7 +59,7 @@ function trackRead(result: Promise<unknown>, reads: Set<() => void>) {
 
 type DayInput = Parameters<DashboardClient["subscribeDay"]>[0];
 
-function openingDay(client: DashboardClient, input: DayInput, expiries: Set<() => void> | undefined, afterReveal: Set<() => void>) {
+function openingDay(client: DashboardClient, input: DayInput, expiries: Set<() => void> | undefined, deferred: { opens: Set<() => void>; error: DashboardClientError }) {
   let subscription: ReturnType<DashboardClient["subscribeDay"]> | undefined;
   let run = input.run;
   const open = () => {
@@ -81,8 +82,8 @@ function openingDay(client: DashboardClient, input: DayInput, expiries: Set<() =
   function expire() {
     document.removeEventListener("visibilitychange", open);
     if (subscription) subscription.close();
-    else afterReveal.add(open);
-    input.onState({ state: "stopped", error: failure() });
+    else deferred.opens.add(open);
+    input.onState({ state: "stopped", error: subscription ? failure() : deferred.error });
   }
   if (expiries) {
     expiries.add(expire);
@@ -96,7 +97,7 @@ function openingDay(client: DashboardClient, input: DayInput, expiries: Set<() =
     close() {
       document.removeEventListener("visibilitychange", open);
       expiries?.delete(expire);
-      afterReveal.delete(open);
+      deferred.opens.delete(open);
       subscription?.close();
     },
   };
@@ -105,16 +106,17 @@ function openingDay(client: DashboardClient, input: DayInput, expiries: Set<() =
 export function startupDeadlineClient(client: DashboardClient, previous?: { readonly reads: Set<() => void> }) {
   let phase: "opening" | "expired" | "revealed" = "opening";
   const expiries = new Set<() => void>();
-  const afterReveal = new Set<() => void>();
+  const deferred = { opens: new Set<() => void>(), error: failure() };
+  expiredOpeningReads.set(deferred.error, new WeakSet());
   const reads = previous?.reads ?? new Set<() => void>();
   const wrap = (key: PropertyKey, value: unknown): unknown => {
     if (typeof value !== "function") return value;
     const call = value as (...args: unknown[]) => unknown;
     if (key === "subscribeDay") return (input: DayInput) => phase === "revealed"
-      ? client.subscribeDay(input) : openingDay(client, input, phase === "opening" ? expiries : undefined, afterReveal);
+      ? client.subscribeDay(input) : openingDay(client, input, phase === "opening" ? expiries : undefined, deferred);
     if (!FIRST_SCREEN_READS.has(String(key))) return (...args: unknown[]) => call.apply(client, args);
     return (...args: unknown[]) => {
-      if (phase === "expired" && ANALYTICS_READS.has(String(key))) return Promise.reject(failure());
+      if (phase === "expired" && ANALYTICS_READS.has(String(key))) return Promise.reject(deferred.error);
       const result = call.apply(client, args);
       return result instanceof Promise ? trackRead(result, reads) : result;
     };
@@ -137,8 +139,8 @@ export function startupDeadlineClient(client: DashboardClient, previous?: { read
     end: () => {
       phase = "revealed";
       expiries.clear();
-      for (const open of afterReveal) open();
-      afterReveal.clear();
+      for (const open of deferred.opens) open();
+      deferred.opens.clear();
     },
     pending: () => phase === "opening",
   };

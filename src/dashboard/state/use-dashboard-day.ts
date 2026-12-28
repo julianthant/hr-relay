@@ -6,7 +6,7 @@ import { createRowStore, type DashboardClient, type RowStore, type RowStoreWrite
 import { protocolError } from "../client/errors.js";
 import { createKeptResults, dropKeptResults, failed, loaded, loadingWith, type AsyncResource, type KeptResult } from "./async-resource.js";
 import { useDashboardClient } from "./client-context-model.js";
-import { noteRunData } from "./run-data-changes.js";
+import { expiredOpeningReads, noteRunData, type RunDataRevision } from "./run-data-changes.js";
 
 export type QueueRowSignal = "row" | "retired";
 
@@ -71,6 +71,7 @@ function runMarksOf(client: object) {
 }
 
 interface DayRequest extends Pick<DashboardDayState, "subscribePublications"> {
+  expiry?: WeakSet<RunDataRevision>;
   readonly rows: RowStoreWriter;
   readonly client: DashboardClient;
   readonly day: string | undefined;
@@ -97,8 +98,10 @@ function openingState(request: DayRequest): DashboardDayState {
   return { request, openingDay: request.day, day: loadingWith(kept), connection: { state: "connecting" }, rows, refresh, subscribePublications, ...queueRows.read };
 }
 
-function keepDay({ client, authorityEpoch, actorId }: DayRequest, next: DashboardDayWire, at: string | number, monthCounts: MonthCountsState): void {
-  const previous = keptDayFrame(client, authorityEpoch, actorId, next.day);
+function keepDay(request: DayRequest, next: DashboardDayWire, at: string | number, monthCounts: MonthCountsState): void {
+  const { client, authorityEpoch, actorId, expiry } = request;
+  request.expiry = undefined;
+  const previous = keptDayFrame(client, authorityEpoch, actorId, next.day) ?? expiry;
   keptDays.keep(client, [authorityEpoch, actorId], next.day, { value: next, at });
   noteRunData(client, next, previous, monthCounts);
 }
@@ -114,6 +117,7 @@ function createDayStream(request: DayRequest, owns: () => boolean, show: (value:
   const reopen = (keep?: true): void => {
     queueRows.invalidate();
     if (keep) return;
+    request.expiry = undefined;
     opened = false;
     shown = undefined;
     value = { ...value, stream: {} };
@@ -140,7 +144,10 @@ function createDayStream(request: DayRequest, owns: () => boolean, show: (value:
       if (connection.state === "live" && value.connection.state !== "live") onLive?.();
       if (connection.state === "connecting" && opened) reopen(connection.keep);
       if (connection.state !== "connecting" && connection.state !== "stopped") opened = true;
-      else if (connection.state === "stopped" && connection.error !== undefined) queueRows.invalidate();
+      else if (connection.state === "stopped" && connection.error !== undefined) {
+        request.expiry = expiredOpeningReads.get(connection.error);
+        queueRows.invalidate();
+      }
       publish({ monthCountsState: undefined, ...dayForConnection(value, connection, shown), connection });
     },
   };

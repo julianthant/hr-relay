@@ -247,8 +247,11 @@ changes refresh affected intervals. A reset invalidates the population without r
 Other intervals can load in parallel. History navigation and midnight can replace the day,
 but every replacement shares the original opening deadline. A hidden replacement waits for
 visibility before subscribing. If the deadline expires first, Analytics shows Retry on return
-without sending a report request. The current deferred stream opens after reveal, and Retry
-uses the current interval and the normal read deadline.
+without sending a report request. The current deferred stream opens after reveal. Its first
+snapshot establishes a missing day baseline for the expired population and Assistant reads.
+It leaves their refusal or manual Retry in place. Changed counts, later run changes, resets
+and newly selected intervals still refresh normally. Retry uses the current interval and the
+normal read deadline.
 
 Runs and Workflows share one population read per distinct calendar interval. Assistant reuses a
 matching population, including one still loading. For a separate interval it reads the activity

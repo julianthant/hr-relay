@@ -12,7 +12,7 @@ import { usePopulationSource, usePeriodData, useAssistantUsage, usePeriodSlots, 
 import { activityFailureText, browseFailure, refused, watchActivityBrowse, type BrowseResult } from "./activity-browse.js";
 import { rememberRefusal, retainedBrowse, sameBrowseSelection, type BrowseRequest, type SettledBrowse } from "./activity-browse-view-model.js";
 import { useDashboardCommandBinding } from "./client-context-model.js";
-import { keptActivityRanges, subscribeRunData } from "./run-data-changes.js";
+import { keptActivityRanges, rememberOpeningExpiry, subscribeRunData } from "./run-data-changes.js";
 import { useSettingsRead, type SettingsRead, type SettingsReadInvalidation } from "./settings-read-model.js";
 export type ActivityClient = Pick<DashboardClient, "activityReport" | "activityPopulation" | "readActivityPopulation" | "exportActivityPopulationCsv" | "dashboardDay" | "runDetail" | "runSection" | "artifactUrl">;
 const unavailableActivityClient = {};
@@ -66,7 +66,7 @@ function useActivityRange(client: ActivityClient | undefined, range: PeriodReque
       }, "DASHBOARD_READ_FAILED", undefined, controller.signal).then(next => {
         keptActivityRanges.keep(activeClient, owner, rangeKey, { value: { selection: next, revision, readVersion: version, readAt,
           lifetimeMs: Date.parse(next.snapshot.expiresAt) - Date.parse(next.snapshot.generatedAt) }, at: version });
-      }, () => resource.snapshot());
+      }, (error: unknown) => rememberOpeningExpiry(revision, error));
     });
     return () => controller.abort();
   }, [activeClient, request, resource, revision, version, owner, rangeKey, attempt, reset, currentPopulation, started, waiting]);

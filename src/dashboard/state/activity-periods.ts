@@ -8,7 +8,7 @@ import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
 import { activityFailureText } from "./activity-browse.js";
 import { systemClock } from "../../rules/time/clock.js";
 import { ServedClockContext } from "./served-clock.js";
-import { keptActivityRanges, subscribeRunData } from "./run-data-changes.js";
+import { keptActivityRanges, rememberOpeningExpiry, subscribeRunData } from "./run-data-changes.js";
 import { useSettingsRead, type RetainedRead, type SettingsRead } from "./settings-read-model.js";
 import { projectActivityPopulation, projectAssistantUsage } from "./activity-population.js";
 
@@ -93,13 +93,15 @@ function useUsageRead(client: ActivityClient | undefined, range: PeriodRequest, 
   const active = separate && !range.refusal ? client : undefined;
   const resource = useSettingsRead<Usage>(client ?? unavailable, active ? `activity-usage:${from}:${to}` : "activity-usage:inactive", { invalidation: "retain-deferred" });
   const reset = resource.stale();
-  const request = useMemo(() => ({ from, to, attempt, reset }), [from, to, attempt, reset]);
+  const revision = useMemo(() => ({ from, to, version: 0, resource }), [from, to, resource]);
+  const request = useMemo(() => ({ revision, attempt, reset }), [revision, attempt, reset]);
   const subscribe = useCallback((notify: () => void) => {
-    const { from, to, reset } = request;
+    const { revision, reset } = request;
+    const { from, to, resource } = revision;
     const unsubscribe = resource.subscribe(notify);
     if (!active || waiting) return unsubscribe;
     const controller = new AbortController();
-    const stop = subscribeRunData(active, { from, to, version: 0 }, () => resource.invalidate());
+    const stop = subscribeRunData(active, revision, () => resource.invalidate());
     const refresh = () => {
       if (controller.signal.aborted || resource.stale() !== reset) return;
       if (document.visibilityState === "hidden") {
@@ -109,7 +111,7 @@ function useUsageRead(client: ActivityClient | undefined, range: PeriodRequest, 
       void resource.read(async signal => {
         const report = await active.activityReport(from, to, signal);
         return { range: { from, to }, assistant: projectAssistantUsage(report) };
-      }, "DASHBOARD_READ_FAILED", undefined, controller.signal).catch(() => resource.snapshot());
+      }, "DASHBOARD_READ_FAILED", undefined, controller.signal).catch((error: unknown) => rememberOpeningExpiry(revision, error));
     };
     queueMicrotask(refresh);
     return () => {
@@ -117,7 +119,7 @@ function useUsageRead(client: ActivityClient | undefined, range: PeriodRequest, 
       unsubscribe();
       controller.abort();
     };
-  }, [active, resource, request, waiting]);
+  }, [active, request, waiting]);
   const read = useSyncExternalStore(subscribe, resource.snapshot, resource.snapshot);
   if (waiting && active) return { reading: true, usage: read.value, failed: false };
   return { reading: !!active && (read.state === "loading" || read.state === "idle"), usage: read.value,
