@@ -505,6 +505,7 @@ function stopClaimedSibling(f: Filing, sibling: string, progress: boolean) {
   const { workerId, claimedAt } = claimed.run.lifecycle;
   assert.equal(f.execution.lifecycle.workerTransition({ ...request, commandId: randomUUID(),
     lifecycle: { state: "validating", workerId, claimedAt, heartbeatAt: f.clock.now().toISOString() } }).state, "applied");
+  assert.equal(f.execution.lifecycle.renewClaim({ ...request, commandId: randomUUID() }).state, "applied");
 }
 
 it.each(["waiting", "ended", "already stopping", "stopping while its worker advances"] as const)("proves the Stop of a batch whose other member was %s", async state => {
@@ -517,15 +518,20 @@ it.each(["waiting", "ended", "already stopping", "stopping while its worker adva
   const stopId = await stopDuringCheck(f, "onPrepare");
   assert.equal(f.current(sibling).lifecycle.state === "terminal", !claimed);
   assert.equal(f.current(sibling).version, version + Number(waiting));
-  const { proved, audited, withChanges, withSiblingStopAt, inSnapshot } = heldStopEvidence(f, stopId);
+  const { proved, audited, withChanges, withSiblingStopAt, inSnapshot, verifySibling } = heldStopEvidence(f, stopId);
   assert.deepEqual([proved(), inSnapshot()], [true, true]);
+  verifySibling(f.current().envelope.runId, sibling, state);
   if (claimed) {
     const stopAt = (offset: number) => withSiblingStopAt(f.current().envelope.runId, sibling, offset);
     assert.deepEqual([-1, 0, 1].map(stopAt), [true, false, false], "a sibling's earlier Stop must precede the later Stop");
   }
   if (claimed) assert.equal(requeueLost(f, sibling).state, "applied");
   f.assertCancelled(sibling);
+  if (ended) assert.equal(f.execution.kernel.execute({ family: "run", type: "rename", source: "dashboard", commandId: randomUUID(),
+    requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(), target: { runId: sibling, expectedVersion: f.current(sibling).version },
+    payload: { displayName: "Finished sibling" } }).state, "applied");
   assert.equal(proved(), true);
+  assert.equal(inSnapshot(), true);
   const { dependencies, lifecycleJournal, runs } = f.database.authority, rootId = f.current().envelope.runId;
   const ofSibling = ({ target }: StopAudit["versionChanges"][number]) => target.family === "run" && target.runId === sibling;
   const cancelId = lifecycleCommandId("operator-cancel", { commandId: stopId, runId: sibling });
