@@ -140,7 +140,7 @@ it("counts a recovered change-page failure before render even when the next publ
   expect(summarizeG4("A", [{ ...run, metrics: { ...run.metrics, scanFailures } }], admitG2Evidence(receipt, commit, "development")).verdict).toBe("inconclusive");
 });
 it("installs worker exit diagnostics in the compiled G4 worker launch and bootstrap", () => {
-  const launch = withG4WorkerDiagnostics(compiled("../../../src/backend/app/composition/dashboard/worker-process.ts"));
+  const launch = withG4WorkerDiagnostics(compiled("../../../src/backend/app/composition/dashboard/worker-process-start.ts"));
   expect(launch).toMatch(/\.\.\.workerExecArgv\([^)]*\),"--import","file:[^"]+read-lanes-worker-diagnostics\.ts",/u);
   const bootstrap = bindG4WorkerExitDiagnostics(compiled("../../../src/backend/app/bootstrap/secure-env-bootstrap.ts"));
   expect(bootstrap).toContain('globalThis[Symbol.for("relay.read-lanes.g4.worker-log")](error);');
