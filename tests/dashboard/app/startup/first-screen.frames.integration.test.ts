@@ -141,6 +141,41 @@ it.each([
   } finally { await app.stop(); }
 }, 30_000);
 
+it("shares one cold population after the opening day while independent Assistant dates load in parallel", async () => {
+  const backend = await harness();
+  const server = dashboardServer();
+  const opening = Promise.withResolvers<void>();
+  const activityPeriods = { workflows: `${DAY}..${DAY}`, assistant: "2026-08-01..2026-08-02" };
+  const at = `/?activity=${DAY}..${DAY}&view=${encodeURIComponent(JSON.stringify({ activityPeriods }))}`;
+  const reads: string[] = [];
+  const app = await start({}, async (url, init) => {
+    const { pathname, search } = new URL(url);
+    if (pathname === "/api/v1/profile/state") return Response.json(active);
+    if (url.includes("/events/v1?")) await opening.promise;
+    if (pathname.startsWith("/api/v1/reports/activity")) {
+      reads.push(pathname + search);
+      return backend.app.request(url, init);
+    }
+    return server(url, init);
+  }, at, servedAnalytics);
+  try {
+    const summary = "/api/v1/reports/activity?from=2026-08-01&to=2026-08-02";
+    await vi.waitFor(() => assert.ok(reads.length), { timeout: 10_000, interval: 50 });
+    assert.deepEqual(reads, [summary]);
+    assert.deepEqual(app.frames, ["loading"]);
+    await act(async () => opening.resolve());
+    await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000, interval: 50 });
+    assert.deepEqual(app.frames, ["loading", "dashboard"]);
+    assert.deepEqual(reads, [summary, `/api/v1/reports/activity/population?from=${DAY}&to=${DAY}`]);
+    assert.match(app.firstDashboard(), /No runs in this period/u);
+    assert.match(app.firstDashboard(), /No finished runs/u);
+    assert.match(app.firstDashboard(), /No assistant use/u);
+  } finally {
+    opening.resolve();
+    await app.stop();
+  }
+}, 30_000);
+
 async function delayedStart(at: string) {
   const backend = await harness();
   backend.database.authority.runs.enqueue(runRecordOf({ seed: 12, enqueuedAt: `${DAY}T12:00:00.000Z`, displayName: "Startup person" }));
@@ -161,11 +196,6 @@ for (const [page, at, loaded] of [["the queue", "/", "Person Lookup queue"], ["a
       console.log(`[frames ${at}] ${app.frames.join(" > ")}`);
       assert.deepEqual(app.frames, ["loading", "dashboard"]);
       assert.ok(app.firstDashboard().includes(loaded), `the first revealed frame lacks "${loaded}": ${app.firstDashboard().slice(0, 600)}`);
-      if (page === "an Analytics URL") {
-        assert.deepEqual(app.paths.filter(path => path.startsWith("/api/v1/reports/activity")), ["/api/v1/reports/activity/population"]);
-        assert.match(app.firstDashboard(), /Workflows/u);
-        assert.match(app.firstDashboard(), /Assistant/u);
-      }
       assert.doesNotMatch(app.firstDashboard(), /Could(?:n't| not) load/u);
     } finally { await app.stop(); }
   }, 60_000);
