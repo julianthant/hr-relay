@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { act, createElement, startTransition, Suspense } from "react";
 import { createRoot } from "react-dom/client";
+import { suspendedRender } from "./run-start.suspense.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
 import { RunStartDialog } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
@@ -30,6 +31,12 @@ const previous = RerunValuesSnapshotSchema.parse({
 });
 type Reply = Awaited<ReturnType<DashboardClient["rerunValues"]>>;
 
+type RenderOptions = {
+  open?: boolean; actorId?: string; oneClick?: boolean;
+  abandon?: boolean; hide?: boolean; rollover?: boolean; refresh?: boolean;
+  swap?: boolean; mismatched?: boolean; newDayState?: boolean;
+};
+
 function scopedPdf(defaultOneClick: boolean, overrides: Partial<DashboardClient> = {}) {
   const pending = Promise.withResolvers<Reply>();
   const read = vi.fn<DashboardClient["rerunValues"]>().mockReturnValueOnce(pending.promise).mockResolvedValue({ state: "available", snapshot: previous });
@@ -41,10 +48,9 @@ function scopedPdf(defaultOneClick: boolean, overrides: Partial<DashboardClient>
   const currentRead = vi.fn<DashboardClient["rerunValues"]>().mockResolvedValue({ state: "available", snapshot: previous });
   const replacement = { ...client, rerunValues: currentRead };
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  const blocked = Promise.withResolvers<void>();
-  const suspended = vi.fn((): never => { throw blocked.promise; });
+  const suspended = suspendedRender();
   function render(requestKey: number, { open = true, actorId = h.ACTOR_ID, oneClick = defaultOneClick,
-    abandon = false, hide = false, rollover = false, refresh = false, swap = false, mismatched = false, newDayState = false } = {}) {
+    abandon, hide, rollover, refresh, swap, mismatched, newDayState }: RenderOptions = {}) {
     const catalog = abandon ? RUN_DIALOG_ONBOARDING_CATALOG : refresh ? [...RUN_DIALOG_PDF_CATALOG] : RUN_DIALOG_PDF_CATALOG;
     const clock = rollover ? { nowIso: "2026-08-04T17:05:00.000Z" } : {};
     const dialog = createElement(RunStartDialog, {
@@ -257,7 +263,7 @@ async function revealOneClick(phase: string, reveal: "current" | "closed" | "rep
       assert.deepEqual(view.close.mock.calls, [[false]]);
     }
   } finally {
-    await act(view.unmount);
+    await act(async () => view.unmount());
     vi.restoreAllMocks();
   }
 }
