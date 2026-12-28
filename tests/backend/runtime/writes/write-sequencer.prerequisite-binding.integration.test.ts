@@ -1,7 +1,7 @@
 import * as installed from "../../../../src/backend/runs/lifecycle/held-check-retry.js";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
-import { substituteCheckpoint, earlierAnswerDamage, refuseDamagedHistory, interruptedBinding, rejectChangedRead, rejectCheckDamage, requireReplayProof } from "../../../support/helpers/backend/held-check-replays.js";
+import { changedRead, substituteCheckpoint, earlierAnswerDamage, refuseDamagedHistory, interruptedBinding, rejectChangedRead, rejectCheckDamage, requireReplayProof } from "../../../support/helpers/backend/held-check-replays.js";
 import { timelineCheckpointReference } from "../../../../src/models/events/timeline.js";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { WORK_CONTROL_POLL_MS } from "../../../../src/backend/runtime/workers/worker-loop.js";
@@ -582,11 +582,14 @@ it.each([true, false])("checks a dependency origin against the exact eligible va
   const { database } = h.restart();
   const { workflow, itemId, attempt } = parked.envelope;
   const rows = database.authority.runCheckpoints.listByRunAttempt(workflow, itemId, runId, attempt);
-  const origin = rows.find(row => row.nodeId === "confirmed")?.observationOrigins?.[0]?.origin;
+  const source = rows.find(row => row.nodeId === "confirmed");
+  const origin = source?.observationOrigins?.[0]?.origin;
   const fresh = rows.find(row => row.nodeId === "eligible" && row.claimGeneration > parked.claimGeneration);
-  assert.ok(origin && fresh);
+  assert.ok(source && origin && fresh);
   if (alias) assert.deepEqual(fresh.observationOrigins?.[0]?.origin, origin);
   else rejectChangedRead({ database, clock: h.clock }, descriptor, { ...fresh, observationOrigins: [{ path: ["eid"], origin }] });
-  recoverInterruptedCheck({ ...h, database }, parked, descriptor, "cold");
+  const damage = alias ? [changedRead({ ...source, provenance: [] })] : [];
+  const beforeRestore = refuseDamagedHistory({ database, clock: h.clock }, descriptor, runId, damage);
+  recoverInterruptedCheck({ ...h, database, beforeRestore }, parked, descriptor, "cold");
   assert.deepEqual(h.world.events, [alias ? "read:alias" : "read:absent"]);
 });

@@ -142,9 +142,12 @@ export function interruptedBinding() {
 }
 
 export function rejectChangedRead(input: { database: AuthorityDatabase; clock: Clock }, descriptor: AnyWorkflowDescriptor, changed: RunCheckpointRecord) {
-  const { runCheckpoints } = input.database.authority;
+  rejectCheckDamage(input, descriptor, changed.runId, changedRead(changed)(input.database.authority));
+}
+
+export function changedRead(changed: RunCheckpointRecord): DamageCase {
   const replace = (row: RunCheckpointRecord) => row.nodeId === changed.nodeId && row.claimGeneration === changed.claimGeneration && row.runId === changed.runId ? changed : row;
-  rejectCheckDamage(input, descriptor, changed.runId, { runCheckpoints: { ...runCheckpoints,
+  return ({ runCheckpoints }) => ({ runCheckpoints: { ...runCheckpoints,
     get: key => {
       const row = runCheckpoints.get(key);
       return row && replace(row);
