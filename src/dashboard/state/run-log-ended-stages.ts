@@ -62,7 +62,7 @@ function heldRunHere(event: TimelineEvent, next: TimelineEvent | undefined): boo
   const role = saveRole(event);
   if (event.native?.spanPath === undefined || role >= SAVE_ROLES.indexOf("commit")) return false;
   if (event.state === "failed" || event.state === "cancelled") return true;
-  return next === undefined ? event.state === "active" || event.state === "blocked" : event.state === "done" && role >= 0 && saveRole(next) > role;
+  return next === undefined ? event.state === "blocked" : event.state === "done" && role >= 0 && saveRole(next) > role;
 }
 
 function provesStop(stage: LogTimelineStage, { header, timeline }: EndedRun["detail"]): boolean {
