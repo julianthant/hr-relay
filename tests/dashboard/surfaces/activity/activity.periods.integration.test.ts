@@ -197,7 +197,16 @@ async function routedAnalytics(view: ViewRoute, refuseMonth = false) {
 
 const weekRead = "population 2026-03-03 2026-03-09";
 const monthRead = "population 2026-02-08 2026-03-09";
-const bounds = (name: string) => [...section(name).querySelectorAll<HTMLInputElement>('[aria-label="Custom dates"] input[name]')].map(input => input.value);
+function bounds(name: string) {
+  const fields = [...section(name).querySelectorAll('[aria-label="Custom dates"] .ds-date-picker')];
+  assert.deepEqual(fields.map(field => field.querySelector(".ds-date-label")?.textContent), ["Start", "End"]);
+  return fields.map(field => {
+    const parts = [...field.querySelectorAll('[role="spinbutton"]')];
+    assert.deepEqual(parts.map(part => part.getAttribute("data-type")), ["month", "day", "year"]);
+    const [month, day, year] = parts.map(part => part.textContent);
+    return `${year}-${month}-${day}`;
+  });
+}
 
 it("keeps future section bounds off the wire and a manual invalid Runs draft over its labelled week", async () => {
   try {
