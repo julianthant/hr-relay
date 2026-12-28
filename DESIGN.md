@@ -149,7 +149,7 @@ Inside a dark dialog or menu the same names move one step up, so a field stays v
   `ds/theme/dashboard-theme.css`: `text-caption` 11px, `text-body` 12px, `text-control` 13px,
   `text-heading` 14px, `text-section` 16px, `text-page` 20px, `text-workflow` 27px.
 - `dsText.groupLabel` is the sentence-case group and column label: 11px, medium, muted, no tracking
-  and no uppercase. `dsText.caps` is its alias.
+  and no uppercase. Queue options uses it for Filters and Arrangement at 11px/16px. `dsText.caps` is its alias.
 - `dsText.pageTitle` is a page title: the 20px display size at regular weight. The Settings pages draw their title
   at 28px (`--ds-settings-title`), the only text at that size.
 - `dsText.brand` is the word Relay in the sidebar header, the loader and the setup title: the title face `--ds-font-title`,
@@ -237,7 +237,9 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   13px secondary at the right, a count 12px muted with tabular figures. A choice list puts a 14px check
   at the left 8px and starts its text at 30px; a group label is 11px medium muted at the same inset;
   separators are the inset 1px hairline. A row is one line with no description. Queue options uses the 300px popover
-  with full-width hairlines between Filters, Arrangement and the quiet reset action. Names start at the
+  with full-width hairlines between Filters, Arrangement and the quiet reset action. Use 14px/20px
+  for actions, current values, submenu choices, tabular counts and the Today shortcut. Keep values
+  secondary and counts muted so their colour shows their role. Names start at the
   left inset. Values sit beside slim chevrons at the right. Attention first ends in one compact switch.
   Draw the focus ring inside each submenu trigger so it stays visible whichever side the submenu opens on.
   Status, Group by and Sort by fit their widest row, from 96px up to the smaller of 300px and the
@@ -431,7 +433,11 @@ shows its data with no placeholder frame.
   nothing slides.
 - Date-only values display as MM/DD/YYYY (`formatCalendarDate`); wire values stay ISO dates. A control that
   picks a day names it "Dec 21" (`formatMonthDay`), as the queue's Date option does. Records and Analytics choose their dates in one shared Dates menu (`DateRangeChoice`), a `ChoicePicker` at the left of the toolbar. Records offers Today, Yesterday, Last 7 days, Last 30 days, This month, Last month and Custom date, with the check on the choice the dates equal. A shortcut that ends before the first day with records is left out. Only Custom date shows two `DateInput` fields, Start and End, filled with the dates shown before; each takes typed MM/DD/YYYY segments or one day from its own calendar, which closes on the pick. A date is finished when its field loses focus, on Enter, or when a day is picked; Records reads once then, and never while a date is typed. Opening the field's own calendar or switching windows does not finish it. A day the month does not have empties the field and counts as missing. A finished date after today, a year that is not four digits, a missing date, an End before Start or more than 31 days leaves the last result in place under one 12px secondary line that says why and names the dates of the result on screen; no date is swapped or cut. A date left with an empty part is cleared and counts as missing. When the period changes in another way (Back, Forward, a link, the server's day), typed dates are dropped and the menu shows the period of the page. A range that was read gets the server's answer instead of that line. The line names the result's dates as dates, never as Today. Beside an alert with no result under it the line says only why, and is left out when it would repeat the alert: a date after today beside the alert for dates after today. The line is judged with the day the dates were finished on, so it stays over midnight until the date is finished again, which reads the dates if they can be read then. The date part being typed is `--ui-primary` on `--ds-accent-quiet`. In Analytics the fields stand right beside the menu, each with an 11px medium muted label above it, in the space under the page title. In Records they stand on the line under the toolbar with their labels inside. Choosing Custom date moves neither the table nor the other controls.
-- A calendar (`ds-calendar`) is 224px wide: seven 32px columns, two-letter weekdays at 11px muted, 13px day numbers with tabular figures and a 13px medium heading. A range month centres the heading between two 24px arrows; its range is one `--ds-accent-quiet` band 28px high with 8px caps at its start, its end and every row and month edge, and a solid accent start and end. Today is the accent colour, semibold, with a 3px dot under the number. Days of other months are not drawn. A day that cannot be chosen is muted at 45% opacity; nothing else uses that look. Hover is `ui-selected`. Transitions use `--ds-dur-1`, so reduced motion removes them.
+- Queue options uses the original HeroUI calendar with Relay colours. At the default root size the
+  252px grid has seven 36px columns, circular day cells, 12px short weekday names and 14px days and
+  month heading. Keep the year picker, month arrows and filled Today state. The surface fits the grid
+  with 8px padding and a 1px border on each side (270px overall). The Today shortcut sits below a hairline.
+- Compact date and range inputs (`ds-calendar-compact`) keep a 224px calendar: seven 32px columns, two-letter weekdays at 11px muted, 13px day numbers with tabular figures and a 13px medium heading. A range month centres the heading between two 24px arrows; its range is one `--ds-accent-quiet` band 28px high with 8px caps at its start, its end and every row and month edge, and a solid accent start and end. Today is the accent colour, semibold, with a 3px dot under the number. Days of other months are not drawn. A day that cannot be chosen is muted at 45% opacity; nothing else uses that look. Hover is `ui-selected`. Transitions use `--ds-dur-1`, so reduced motion removes them.
 
 ### Time
 

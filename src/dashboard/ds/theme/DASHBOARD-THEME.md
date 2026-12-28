@@ -68,6 +68,17 @@ numbers that line up add `tabular-nums` or `dsText.nums`. The named text utiliti
 capture container token. `lib/class-names.ts` extends `cn()`'s Tailwind merge groups with all seven text
 utilities, so conditional size classes resolve by precedence instead of leaving both classes.
 
+## Queue options
+
+Use the menu row size of 14px/20px for actions, current values, Attention first, Reset to defaults,
+submenu choices, tabular counts and the Today shortcut. Values use `ui-secondary` and counts use
+`ui-muted`. Filters and Arrangement use `dsText.groupLabel` at 11px/16px, medium and muted.
+
+Date keeps HeroUI’s original calendar with Relay colours. At a 16px root, the grid is 252px wide
+with 36px circular days, 14px/20px medium days and heading, and 12px/16px medium short weekdays.
+The 270px surface includes 8px padding and a 1px border on each side. Keep the compact 224px
+calendar for other date and range inputs.
+
 ## Current presentation seams
 
 The dashboard stylesheet imports this theme. Activity, Explorer, Logs, Sessions, the navbar and

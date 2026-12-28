@@ -127,12 +127,12 @@
 .queue-options-menu.ds-menu-surface { width: var(--ds-w-popover-md); }
 :is(.queue-options-menu, .queue-options-sub).ds-menu-surface { padding-block: var(--ds-space-snug); }
 :is(.queue-options-menu, .queue-options-sub) .ds-menu-separator { margin: var(--ds-space-base) -4px; }
-.queue-options-menu .ds-menu-label { padding: 4px 12px; color: var(--ui-secondary); font-weight: 600; }
+.queue-options-menu .ds-menu-label { padding: 4px 12px; }
 .queue-options-menu .ds-menu-item { padding-inline: var(--ds-space-cozy); white-space: nowrap; }
 .queue-options-menu [data-slot="dropdown-menu-sub-trigger"] { --ds-focus-ring-offset: calc(-1 * var(--ds-focus-ring-w)); }
 .queue-options-value {
   display: inline-flex; min-width: 0; margin-left: auto; align-items: center; gap: 6px;
-  color: var(--ui-secondary); font-size: 13px; line-height: 18px; text-align: right; white-space: normal;
+  color: var(--ui-secondary); text-align: right; white-space: normal;
 }
 .queue-options-value + svg { margin-left: 0; stroke-width: 1.5; }
 .queue-options-dot { flex: none; width: 6px; height: 6px; border-radius: 9999px; background: var(--ds-switch-on); }
@@ -157,15 +157,15 @@
 .queue-status-menu .ds-menu-item { gap: 16px; white-space: nowrap; }
 .queue-options-count {
   flex: none; min-width: 3ch; text-align: right; color: var(--ui-muted);
-  font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums;
 }
-.queue-date-menu.ds-menu-surface { padding: 8px; }
-.queue-date-menu .ds-calendar { margin-inline: auto; }
-.queue-date-menu .ds-calendar header { padding: 0 0 8px; }
-.queue-date-menu .ds-calendar table { width: 224px; margin-inline: auto; }
-.queue-date-menu .ds-calendar th { width: 32px; text-align: center; }
-.queue-date-footer { display: flex; width: 224px; margin: 8px auto 0; box-sizing: border-box; align-items: center; justify-content: space-between; border-top: 1px solid var(--ui-stroke); padding: 8px 0 0; color: var(--ui-secondary); font-size: 12px; }
-.queue-date-today { padding: 0; border: 0; background: transparent; color: var(--ds-fg-link); cursor: pointer; font-size: 13px; }
+.queue-date-menu.ds-menu-surface { width: max-content; min-width: 0; padding: var(--ds-space-base); }
+.queue-date-menu .ds-calendar { --accent-soft: var(--ui-tint-info); --accent-soft-hover: var(--ui-selected); }
+.queue-date-footer { margin-top: var(--ds-space-base); border-top: 1px solid var(--ui-stroke); padding-top: var(--ds-space-base); }
+.queue-date-today {
+  padding: 0; border: 0; background: transparent; color: var(--ds-fg-link); cursor: pointer;
+  font-size: var(--ds-text-body-value); line-height: var(--ds-lh-body-value);
+}
 
 .workspace-notices {
   flex: none;

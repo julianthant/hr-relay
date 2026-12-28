@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { parseDate } from "@internationalized/date";
 import { ListFilter, Plus } from "lucide-react";
 import { BareButton, Calendar, IconButton, Tooltip } from "../../ds/ui.js";
-import { dsFocus } from "../../ds/theme/tokens.js";
+import { dsFocus, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel,
@@ -40,7 +40,7 @@ function DateMenu({ today, day, onDay, held }: QueueHeaderDays) {
     </DropdownMenuSubTrigger>
     <QueueCalendarContent>
       <div onKeyDown={event => { if (event.key !== "Escape") event.stopPropagation(); }}>
-        <Calendar autoFocus label="Dashboard date" value={calendarDay(day, today)} maxValue={parseDate(today)} onChange={date => onDay(date.toString())} />
+        <Calendar stock autoFocus label="Dashboard date" value={calendarDay(day, today)} maxValue={parseDate(today)} onChange={date => onDay(date.toString())} />
         <div className="queue-date-footer"><BareButton type="button" disabled={held} className={cn("queue-date-today", dsFocus)} onClick={() => onDay(today)}>Today</BareButton></div>
       </div>
     </QueueCalendarContent>
@@ -144,13 +144,13 @@ export function QueueHeader({ title, startId, onStartRun, dayMark, days,
         <OptionsTrigger changed={changed} />
         <DropdownMenuContent aria-label="Queue options" align="end" className="queue-options-menu">
           <DropdownMenuGroup>
-            <DropdownMenuLabel>Filters</DropdownMenuLabel>
+            <DropdownMenuLabel className={dsText.groupLabel}>Filters</DropdownMenuLabel>
             <DateMenu {...days} />
             <StatusMenu active={active} counts={counts} onFilter={onFilter} />
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
-            <DropdownMenuLabel>Arrangement</DropdownMenuLabel>
+            <DropdownMenuLabel className={dsText.groupLabel}>Arrangement</DropdownMenuLabel>
             <GroupMenu group={group} groups={groups} onGroup={onGroup} />
             <SortMenu sort={sort} order={order} onSort={onSort} />
             <AttentionToggle sort={sort} order={order} onSort={onSort} />
