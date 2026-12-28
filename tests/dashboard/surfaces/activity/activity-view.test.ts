@@ -179,8 +179,23 @@ it('shows attention counts alongside failures and opens the complete workflow br
   if (data.state !== 'loaded') throw new Error('sample not loaded');
   const [first] = data.report.analytics.workflows;
   assert(first);
-  const row = { ...first, done: 5, failed: 2, attention: 1, failedAt: [{ label: 'Read record', runs: 2 }] };
-  await render({ ...data, report: { ...data.report, analytics: { ...data.report.analytics, workflows: [row] } } });
+  const row = {
+    ...first, done: 5, failed: 2, attention: 1, typicalSeconds: 90, failedAt: [{ label: 'Read record', runs: 2 }],
+    days: [
+      { date: '2026-09-20', done: 3, failed: 0, attention: 1, seconds: 90 },
+      { date: '2026-09-26', done: 2, failed: 2, attention: 0, seconds: 90 },
+    ],
+  };
+  await render({ ...data, report: { ...data.report, analytics: { ...data.report.analytics, typicalSeconds: 90, workflows: [row] } } });
+  const cells = document.querySelectorAll('[role="grid"][aria-label="Runs per day"] [role="gridcell"]');
+  assert.deepEqual([...cells].map(cell => cell.getAttribute('aria-label')), [
+    'Sun 20: Done 3 · Failed 0 · Needs attention 1',
+    ...['Mon 21', 'Tue 22', 'Wed 23', 'Thu 24', 'Fri 25'].map(day => `${day}: Done 0 · Failed 0 · Needs attention 0`),
+    'Sat 26: Done 2 · Failed 2 · Needs attention 0',
+  ]);
+  assert.deepEqual(['Done', 'Failed', 'Needs attention', 'Runs'].map(figure), [5, 2, 1, 8]);
+  const shares = document.querySelectorAll('section[aria-label="Runs"] dd > span:last-child:not(:only-child)');
+  assert.deepEqual([...shares].map(share => share.textContent), ['63%', '25%', '13%']);
   const table = document.querySelector('table[aria-label="Workflows"]');
   const toggle = table?.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
   assert(table && toggle);
@@ -333,6 +348,24 @@ it("keeps typed search out of navigation and restores it on Back from Logs", asy
   assert.ok(search() === null);
   await show(list);
   assert.equal(search()?.value, "Jordan");
+});
+
+it('labels the first, middle and last days of a month while keeping every day navigable', async () => {
+  const range = { from: '2026-08-28', to: ACTIVITY_SAMPLE_TODAY };
+  await render();
+  await act(async () => root?.render(createElement(ActivityView, { data: activitySample(range, 'normal'), period: samplePeriod(range) })));
+  const chart = document.querySelector('figure[aria-label="Runs per day"]');
+  assert(chart);
+  const cells = [...chart.querySelectorAll<HTMLElement>('[role="gridcell"]')];
+  assert.equal(cells.length, 30);
+  assert.equal(chart.querySelectorAll('tbody tr').length, 30);
+  assert.deepEqual(cells.map(cell => cell.textContent).filter(Boolean), ['Aug 28', 'Sep 12', 'Sep 26']);
+  const first = cells[0];
+  assert(first);
+  await act(async () => first.focus());
+  await act(async () => first.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
+  assert.ok(document.activeElement === cells[29]);
+  assert.match(chart.querySelector('.ds-chart-tip')?.textContent ?? '', /Sep 26/);
 });
 
 it("keeps a keyboard stop in the runs chart after shortening the period", async () => {
