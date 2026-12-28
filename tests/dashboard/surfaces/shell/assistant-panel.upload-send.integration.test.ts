@@ -295,7 +295,6 @@ it('keeps new text and the files when a message surely did not reach Relay', asy
   expect(panel.host.querySelector('textarea')?.value).toBe('Check these today');
   expect(panel.host.querySelectorAll('.hub-file')).toHaveLength(2);
 });
-
 it('says on the tile which file stopped the message', async () => {
   const panel = await mountPanel(async name => name === 'b.pdf' ? { state: 'refused', code: 'ASSISTANT_ATTACHMENT_INVALID' } : staged(name), async () => undefined);
   await panel.press('Send message');
