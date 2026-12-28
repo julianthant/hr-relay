@@ -85,3 +85,67 @@ async function discardInDialog(moveFocus: boolean) {
     host.remove();
   }
 }
+
+it("undoes footer Discard from the last record heading and keeps focus on Close when the operator moves there", async () => {
+  stubEditorGlobals();
+  vi.useFakeTimers();
+  const world = editorWorld(false, true, undefined, true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(ReviewDialog, {
+      open: true, onOpenChange: () => assert.fail("Review closed"), subject: "Emergency Contact", children: createElement(world.Harness),
+    })));
+    await saveEdits();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    const list = dialog?.querySelector<HTMLElement>('[aria-label="Record review cards"]');
+    const close = dialog?.querySelector<HTMLButtonElement>('button[aria-label="Close"]');
+    assert.ok(dialog && list && close);
+    const [first, second] = list.querySelectorAll<HTMLElement>("[data-review-record-id]");
+    const checkbox = first.querySelector<HTMLButtonElement>('[role="checkbox"]');
+    const field = second.querySelector<HTMLInputElement>('input[name="contact.name"]');
+    assert.ok(checkbox && field);
+    await act(async () => checkbox.click());
+    await saveEdits();
+    await act(async () => { vi.advanceTimersToNextFrame(); });
+    list.scrollTop = 137;
+    field.focus();
+    assertFocus(field);
+    const discard = button(dialog, "Discard");
+    discard.focus();
+    assertFocus(discard);
+    await act(async () => {
+      if (discard.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))) discard.click();
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5); });
+    assert.ok(!discard.isConnected);
+    assertFocus(dialog);
+    assert.deepEqual(world.page().ocr?.revision.records.map(record => record.discarded), [true, true]);
+    await act(async () => { vi.advanceTimersToNextFrame(); });
+    const heading = second.querySelector<HTMLElement>("[data-ocr-review-heading]");
+    assert.ok(heading);
+    assertFocus(heading);
+    assert.equal(list.scrollTop, 137);
+    const undo = new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true });
+    await act(async () => { document.activeElement?.dispatchEvent(undo); });
+    assert.ok(undo.defaultPrevented);
+    close.focus();
+    assertFocus(close);
+    await saveEdits();
+    assertFocus(close);
+    assert.equal(list.scrollTop, 137);
+    assert.deepEqual(world.page().ocr?.revision.records.map(record => record.discarded), [true, false]);
+    assert.deepEqual(world.commands.map(request => {
+      assert.ok(request.family === "ocr-review" && request.type !== "add-ocr-record");
+      return [request.type, request.payload.recordId];
+    }), [
+      ["discard-ocr-record", first.dataset.reviewRecordId],
+      ["discard-ocr-record", second.dataset.reviewRecordId],
+      ["restore-ocr-record", second.dataset.reviewRecordId],
+    ]);
+  } finally {
+    await act(async () => root.unmount());
+    await vi.advanceTimersByTimeAsync(0);
+    host.remove();
+  }
+});
