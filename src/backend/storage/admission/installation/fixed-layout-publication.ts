@@ -202,7 +202,7 @@ export function recoverFixedLayoutPublication(movingProfileIds: MovingIds, targe
 }
 
 function assertNoSourceOperation(control: string) {
-  for (const name of ["journal.json", "profile-publication.json", "flat-start-clean.json", "profile-control-upgrade.json", ".installation-mutation.lock"]) {
+  for (const name of ["journal.json", "account-deletion.json", "profile-publication.json", "flat-start-clean.json", "profile-control-upgrade.json", ".installation-mutation.lock"]) {
     if (lstatMaybe(join(control, name))) fail("fixed-layout-source-operation-pending");
   }
 }
