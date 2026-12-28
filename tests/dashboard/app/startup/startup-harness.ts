@@ -35,10 +35,14 @@ export function dashboardServer(onSnapshot?: (reset: () => void) => void, deferr
 }
 
 export type Answer = () => Response | Promise<Response>;
-export async function start(answers: Record<string, Answer>, fallback?: (url: string, init?: RequestInit) => Response | Promise<Response>, at = "/", workflowComposition = MOCK_WORKFLOW_COMPOSITION) {
+export async function start(answers: Record<string, Answer>, fallback?: (url: string, init?: RequestInit) => Response | Promise<Response>,
+  launch: string | { at: string; prestartDay: () => string | undefined } = "/", workflowComposition = MOCK_WORKFLOW_COMPOSITION) {
+  const at = typeof launch === "string" ? launch : launch.at;
   const previous = window.location.href; window.history.replaceState(null, "", at);
   const paths: string[] = [];
-  const client = createDashboardClient({ baseUrl: "http://localhost:3938", fetchImpl: async (url, init) => {
+  const client = createDashboardClient({ baseUrl: "http://localhost:3938",
+    ...(typeof launch === "string" ? {} : { prestartDay: launch.prestartDay }),
+    fetchImpl: async (url, init) => {
     const path = new URL(url).pathname; paths.push(path);
     const answer = answers[path]; if (answer === undefined && fallback !== undefined) return fallback(url, init); assert.ok(answer, `unexpected request ${path}`); return answer();
   } });

@@ -5,6 +5,8 @@ import { afterEach, it, vi } from "vitest";
 import { DAY } from "../../../support/helpers/backend/dashboard-harness.js";
 import { disposeHttpRouteHarness, harness } from "../../../support/helpers/backend/http-route-harness.js";
 import { MOCK_WORKFLOW_COMPOSITION } from "../../../support/helpers/dashboard/mock-world/workflow-composition.js";
+import { resolveDateSelection } from "../../../../src/dashboard/app/navigation/date-state-model.js";
+import { parseRoute } from "../../../../src/dashboard/app/navigation/url-state.js";
 import { STARTUP_READ_DEADLINE_MS } from "../../../../src/dashboard/app/startup/first-screen.js";
 import { FIXTURE_BOOTSTRAP } from "../../../support/helpers/dashboard/mock-world/fixture-bootstrap.js";
 import { active, dashboardServer, never, start } from "./startup-harness.js";
@@ -214,6 +216,126 @@ it.each([
   } finally {
     opening.resolve();
     release.resolve();
+    await app.stop();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  }
+}, 30_000);
+
+async function predictedOpening(current = DAY, suffix = "") {
+  const backend = await harness();
+  const bootstrap = Promise.withResolvers<Response>();
+  const streams: { topic: string | null; signal: AbortSignal }[] = [];
+  const predict = vi.fn(() => {
+    const route = parseRoute(window.location.search);
+    const selection = resolveDateSelection(route.day, DAY);
+    return route.run === undefined && selection.state === "valid" ? selection.day : undefined;
+  });
+  const stale = Promise.withResolvers<() => void>();
+  const old = dashboardServer(stale.resolve);
+  const server = dashboardServer(undefined, undefined, current);
+  const launch = { at: `/?day=${DAY}&activity=${DAY}..${DAY}${suffix}`, prestartDay: predict };
+  let bootstrapSent = false;
+  const open = () => start({ ...profile, "/api/v1/bootstrap": () => bootstrap.promise }, (url, init) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.startsWith("/api/v1/reports/activity")) return backend.app.request(url, init);
+    if (pathname !== "/events/v1") return server(url, init);
+    assert.ok(init?.signal);
+    streams.push({ topic: searchParams.get("topics"), signal: init.signal });
+    if (streams.length === 1 && document.visibilityState === "visible" && !bootstrapSent) return old(url);
+    return server(url, init);
+  }, launch, served);
+  const release = async () => {
+    bootstrapSent = true;
+    await act(async () => bootstrap.resolve(Response.json(FIXTURE_BOOTSTRAP)));
+  };
+  return { open, streams, predict, release, stale };
+}
+
+it.each(["hidden launch", "same day", "replacement after expiry"])("owns only the visible Analytics day stream after %s", async scenario => {
+  const visibility = openingClock();
+  const hidden = scenario === "hidden launch";
+  const replace = scenario === "replacement after expiry";
+  const current = replace ? "2026-08-02" : DAY;
+  if (hidden) await visibility("hidden");
+  const opening = await predictedOpening(current);
+  const { streams, predict, release, stale } = opening;
+  const app = await opening.open();
+  try {
+    await vi.waitFor(() => assert.ok(app.paths.includes("/api/v1/bootstrap")), wait);
+    assert.equal(predict.mock.calls.length, hidden ? 0 : 1);
+    assert.equal(streams.length, hidden ? 0 : 1);
+    if (!hidden) {
+      assert.equal(streams[0].signal.aborted, false);
+      await visibility("hidden");
+      assert.equal(streams[0].signal.aborted, true);
+    }
+    await release();
+    await vi.waitFor(() => assert.ok(app.host.querySelector('[aria-label="Analytics results"]')), wait);
+    if (replace) {
+      await act(async () => vi.advanceTimersByTimeAsync(STARTUP_READ_DEADLINE_MS));
+      await popDay(current);
+    }
+    assert.equal(streams.length, hidden ? 0 : 1);
+    await visibility("visible");
+    await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), wait);
+    if (!hidden) {
+      const reset = await stale.promise;
+      await act(async () => reset());
+    }
+    assert.deepEqual(app.frames, ["loading", "dashboard"]);
+    assert.deepEqual(streams.map(stream => stream.topic), [...(hidden ? [] : [`dashboard-day:${DAY}`]), `dashboard-day:${current}`]);
+    assert.deepEqual(streams.map(stream => stream.signal.aborted), hidden ? [false] : [true, false]);
+  } finally {
+    await app.stop();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  }
+  assert.ok(streams.every(stream => stream.signal.aborted));
+}, 30_000);
+
+it("releases an unclaimed prediction on teardown but hands a visible opening its buffered snapshot", async () => {
+  const visibility = openingClock();
+  try {
+    const abandoned = await predictedOpening();
+    const first = await abandoned.open();
+    try {
+      await vi.waitFor(() => assert.equal(abandoned.streams.length, 1), wait);
+    } finally { await first.stop(); }
+    assert.equal(abandoned.streams[0].signal.aborted, true);
+    await abandoned.release();
+    assert.equal(abandoned.streams.length, 1);
+    const warm = await predictedOpening();
+    const app = await warm.open();
+    try {
+      await vi.waitFor(() => assert.equal(warm.streams.length, 1), wait);
+      assert.deepEqual(app.frames, ["loading"]);
+      await warm.release();
+      await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), wait);
+      assert.match(app.firstDashboard(), /No runs in this period/u);
+      await visibility("hidden");
+      await act(async () => vi.advanceTimersByTimeAsync(STARTUP_READ_DEADLINE_MS));
+      assert.deepEqual(warm.streams.map(stream => stream.signal.aborted), [false]);
+      assert.deepEqual(app.frames, ["loading", "dashboard"]);
+    } finally { await app.stop(); }
+    assert.equal(warm.streams[0].signal.aborted, true);
+  } finally {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  }
+}, 30_000);
+
+it("expires a visible prediction when a successful bootstrap has no workspace to claim it", async () => {
+  openingClock();
+  const opening = await predictedOpening(DAY, "&view=bad");
+  const app = await opening.open();
+  try {
+    await vi.waitFor(() => assert.equal(opening.streams.length, 1), wait);
+    await opening.release();
+    assert.match(app.host.textContent ?? "", /Invalid navigation link/u);
+    await act(async () => vi.advanceTimersByTimeAsync(STARTUP_READ_DEADLINE_MS));
+    assert.deepEqual(opening.streams.map(stream => stream.signal.aborted), [true]);
+  } finally {
     await app.stop();
     vi.useRealTimers();
     vi.restoreAllMocks();
