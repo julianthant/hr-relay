@@ -861,6 +861,9 @@ capabilities route open General; `credentials` and `protected-store` open Accoun
 section opens the first entry, General, and keeps the requested URL. The
 Settings sidebar has no Advanced or Status group, and no Preflight, Storage or capabilities page.
 
+While Settings code loads on General, `app/dashboard-takeovers.tsx` keeps the focusable content region and
+loads `settings-loading.tsx` on demand to fill it. Startup loads only the storage notice and theme switch.
+
 ### General and ChatGPT account
 
 General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a row that stays in view at the top of the page if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.

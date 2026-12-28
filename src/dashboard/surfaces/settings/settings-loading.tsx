@@ -1,20 +1,13 @@
 import "./settings-data.css";
 import "./hub-settings.css";
-import { createContext, useCallback, useContext, type ReactNode, type RefObject } from "react";
+import { useContext } from "react";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { SkeletonWaitContext, useSkeletonWait } from "../../ds/primitives/skeleton-wait-model.js";
+import { OpeningWaitContext, SkeletonWaitContext } from "../../ds/primitives/skeleton-wait-model.js";
 import { BodySection, DsBodyScope, FormGroup, PageHeading, ResultRow } from "../../ds/ui.js";
 import { DashboardAccessContext } from "../../state/client-context-model.js";
 import { ChatGptAccountContext, useAssistantAccess } from "./general/chatgpt-account-model.js";
 import { LoadingRegion, SettingsRowsSkeleton } from "../shared/loading/loading.js";
 import { GENERAL_RUN_GROUPS } from "./general/general-groups-model.js";
-
-const GeneralWait = createContext<boolean | undefined>(undefined);
-
-export function GeneralOpening({ active, children }: { active: boolean; children: ReactNode }) {
-  const waiting = useSkeletonWait(active);
-  return <GeneralWait.Provider value={active ? waiting : undefined}>{children}</GeneralWait.Provider>;
-}
 
 function AssistantLoading() {
   const port = useContext(ChatGptAccountContext);
@@ -33,29 +26,14 @@ function AssistantLoading() {
   </BodySection>;
 }
 
-export function GeneralCodeLoading({ focus }: { focus: RefObject<"content" | "preserve" | undefined> }) {
-  const content = useCallback((node: HTMLDivElement | null) => {
-    if (!node) return;
-    const initial = node.ownerDocument.activeElement;
-    focus.current = undefined;
-    return () => {
-      const active = node.ownerDocument.activeElement;
-      if (active === node) focus.current = "content";
-      else if (active !== initial) focus.current = "preserve";
-    };
-  }, [focus]);
-  return <div className="settings-takeover ml-[var(--ds-sidebar-width)] flex min-h-0 flex-1">
-    <div id="dashboard-settings-content" ref={content} tabIndex={-1} onFocus={() => { focus.current = "preserve"; }}
-      className="settings-content min-w-0 flex-1 overflow-y-auto">
-      <DsBodyScope className="settings-tab-body">
-        <section className="settings-compact-page">
-          <PageHeading title="General" />
-          <AssistantLoading />
-          <SettingsSectionSkeleton section="general" contentOnly />
-        </section>
-      </DsBodyScope>
-    </div>
-  </div>;
+export function GeneralCodeLoading() {
+  return <DsBodyScope className="settings-tab-body">
+    <section className="settings-compact-page">
+      <PageHeading title="General" />
+      <AssistantLoading />
+      <SettingsSectionSkeleton section="general" contentOnly />
+    </section>
+  </DsBodyScope>;
 }
 
 const APP_LOADING = { title: "App", rows: 4, singleLine: [0, 1, 2, 3] };
@@ -76,7 +54,7 @@ const PERFORMANCE_LOADING = [
 const ACCOUNT_LOADING = ["UCSD sign-in", "Workflow configuration"];
 
 export function SettingsSectionSkeleton({ section, contentOnly = false }: { section: "general" | "performance" | "credentials"; contentOnly?: boolean }) {
-  const waiting = useContext(GeneralWait);
+  const waiting = useContext(OpeningWaitContext);
   if (section === "credentials" && contentOnly) return <LoadingRegion label="Loading UCSD sign-in" className="settings-compact-form">
     <FormGroup label="UCSD sign-in loading"><SettingsRowsSkeleton rows={2} singleLine={[0, 1]} /></FormGroup>
   </LoadingRegion>;

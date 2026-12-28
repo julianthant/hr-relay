@@ -1,11 +1,11 @@
 import "../surfaces/shared/codex-text.css";
-import { Suspense, useEffect, useRef, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { OpeningWaitContext, useSkeletonWait } from "../ds/primitives/skeleton-wait-model.js";
 import { Skeleton } from "../ds/ui.js";
 import { LoadingRegion, SettingsRowsSkeleton } from "../surfaces/shared/loading/loading.js";
 import { CodeLoading } from "../lib/code-loading.js";
 import { preloadable } from "../lib/preloadable.js";
 import { AppearanceSettings } from "../surfaces/settings/general/appearance-settings.js";
-import { GeneralCodeLoading, GeneralOpening } from "../surfaces/settings/settings-loading.js";
 import { buildSettingsNav, settingsDestination, SETTINGS_DATA_SECTION_IDS, SETTINGS_GEAR_ID } from "../surfaces/settings/settings-model.js";
 import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
 import type { SettingsExitGuard } from "./navigation/navigation-model.js";
@@ -16,6 +16,7 @@ import type { Workspace } from "./workspace-model.js";
 import { sectionView, settingsArrival } from "./workspace-navigation-model.js";
 
 const { Component: SettingsPage } = preloadable(() => import("../surfaces/settings/settings.js").then(module => module.SettingsPage));
+const generalLoading = preloadable(() => import("../surfaces/settings/settings-loading.js").then(module => module.GeneralCodeLoading));
 const { Component: ActivityReport } = preloadable(() => import("../surfaces/activity/activity.js").then(module => module.ActivityReport));
 const { Component: DailyRecords } = preloadable(() => import("../surfaces/spreadsheets/design/daily-records.js").then(module => module.DailyRecords));
 const { Component: WorkflowExplorer } = preloadable(() => import("../surfaces/explorer/explorer.js").then(module => module.WorkflowExplorer));
@@ -89,6 +90,33 @@ function PageLoading({ section }: { section: string | undefined }) {
   </LoadingRegion>;
 }
 
+function GeneralOpening({ active, children }: { active: boolean; children: ReactNode }) {
+  const waiting = useSkeletonWait(active);
+  return <OpeningWaitContext.Provider value={active ? waiting : undefined}>{children}</OpeningWaitContext.Provider>;
+}
+
+function GeneralLoadingArrival({ children }: { children: ReactNode }) {
+  const ready = useSyncExternalStore(generalLoading.subscribe, generalLoading.ready);
+  return ready ? <generalLoading.Component /> : children;
+}
+
+function GeneralRegion({ focus, children }: { focus: RefObject<"content" | "preserve" | undefined>; children: ReactNode }) {
+  const content = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    const initial = node.ownerDocument.activeElement;
+    focus.current = undefined;
+    return () => {
+      const active = node.ownerDocument.activeElement;
+      if (active === node) focus.current = "content";
+      else if (active !== initial) focus.current = "preserve";
+    };
+  }, [focus]);
+  return <div className="settings-takeover ml-[var(--ds-sidebar-width)] flex min-h-0 flex-1">
+    <div id="dashboard-settings-content" ref={content} tabIndex={-1} onFocus={() => { focus.current = "preserve"; }}
+      className="settings-content min-w-0 flex-1 overflow-y-auto">{children}</div>
+  </div>;
+}
+
 function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
   const { boot, route, setRoute, takeover, closeTakeoverTo, toast, navigation: { selectRun, onSettingsExitGuardChange } } = workspace;
   const { pending, searchTarget, backToRun } = settingsArrival(route, workspace.revealed);
@@ -100,7 +128,8 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
   const generalFocus = useRef<"content" | "preserve" | undefined>(undefined);
   const loading = <PageLoading section={section} />;
   const fallback = <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS}>
-    {general ? <GeneralCodeLoading focus={generalFocus} /> : <div className="ml-[var(--ds-sidebar-width)] flex-1 px-7 pt-8">{loading}</div>}
+    {general ? <GeneralRegion focus={generalFocus}><GeneralLoadingArrival>{loading}</GeneralLoadingArrival></GeneralRegion>
+      : <div className="ml-[var(--ds-sidebar-width)] flex-1 px-7 pt-8">{loading}</div>}
   </CodeLoading>;
   const dataLoading = <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS}>{loading}</CodeLoading>;
   return <PanelBoundary resetKey={route.settings ?? takeover} sentence="Could not open Settings" className="m-4" failed={passThrough}>

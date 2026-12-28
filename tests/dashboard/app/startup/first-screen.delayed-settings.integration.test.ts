@@ -37,6 +37,13 @@ async function advance(ms: number) {
   await act(async () => vi.advanceTimersByTimeAsync(ms));
 }
 
+async function loadingCodeArrives() {
+  await act(async () => {
+    await import("../../../../src/dashboard/surfaces/settings/settings-loading.js");
+    await new Promise(resolve => setImmediate(resolve));
+  });
+}
+
 function deferSettingsCode() {
   vi.resetModules();
   const code = Promise.withResolvers<void>();
@@ -71,6 +78,7 @@ it.each([250, 299, 300])("keeps the General opening delay when Settings code arr
     assert.deepEqual(opening.searchParams.getAll("day"), [FIXTURE_DAY_WIRE.day]);
     assert.deepEqual(opening.searchParams.getAll("settings"), [""]);
     assert.equal(requests, 0);
+    await loadingCodeArrives();
     await advance(Math.min(handoff, 299));
     if (handoff === 300) {
       generalLoading(host, true);
@@ -170,6 +178,7 @@ it.each([
         window.history.pushState(state, "", route);
         window.dispatchEvent(new PopStateEvent("popstate", { state }));
       });
+      await loadingCodeArrives();
       await advance(250);
       generalLoading(host, true);
       assistantLayout(host, rows);
@@ -214,6 +223,7 @@ it("keeps the original Settings code deadline when General changes to Account", 
     await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000 });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await click(app.host, "#settings-gear");
+    await loadingCodeArrives();
     await advance(19_000);
     generalLoading(app.host, false);
     const state: unknown = window.history.state;

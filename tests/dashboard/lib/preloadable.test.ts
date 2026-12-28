@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, Component, createElement, Suspense, useEffect, type ReactNode } from "react";
+import { act, Component, createElement, Suspense, useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { CodeLoading } from "../../../src/dashboard/lib/code-loading.js";
@@ -36,6 +36,30 @@ it("keeps a mount that started before the code arrived, so the page never remoun
   await act(async () => release?.());
   await render(createElement(page.Component, { label: "second" }));
   assert.equal(mounts, 1);
+});
+
+it("tells a subscriber when the code is ready without a Suspense fallback, and reports a failed load", async () => {
+  const loads = [Promise.withResolvers<() => ReturnType<typeof createElement>>(), Promise.withResolvers<() => ReturnType<typeof createElement>>()];
+  let attempts = 0;
+  const page = preloadable(() => loads[attempts++].promise);
+  function Arrival() {
+    const ready = useSyncExternalStore(page.subscribe, page.ready);
+    return ready ? createElement(page.Component, {}) : "waiting";
+  }
+  const reported = vi.fn<(error: unknown) => void>();
+  vi.stubGlobal("reportError", reported);
+  try {
+    const host = await render(createElement(Arrival, { key: "first" }));
+    assert.equal(host.textContent, "waiting");
+    const failure = new Error("offline");
+    await act(async () => loads[0].reject(failure));
+    assert.deepEqual(reported.mock.calls, [[failure]]);
+    assert.equal(host.textContent, "waiting");
+    await act(async () => root?.render(createElement(Suspense, { fallback: "fallback" }, createElement(Arrival, { key: "second" }))));
+    await act(async () => loads[1].resolve(() => createElement("b", null, "ready")));
+    assert.equal(host.innerHTML, "<b>ready</b>");
+    assert.equal(attempts, 2);
+  } finally { vi.unstubAllGlobals(); }
 });
 
 it("loads again after a failed load", async () => {
