@@ -5,7 +5,6 @@ import { RunRecordSchema, type RunRecord } from "../../src/models/run/record.js"
 import { CompareReferenceFields, referenceComparisonForGate, type ReadReferenceFieldsRequestSchema, type ReferenceSheet } from "../../src/models/processing/workbooks/reference-fields.js";
 import { deriveSchemaHash } from "../../src/models/validation/schema-bound-value.js";
 import { RunCheckpointRecordSchema } from "../../src/models/workflow/checkpoint.js";
-import { PERSON_LOOKUP_EXAMPLE_EID } from "../../src/models/workflows/person-lookup/input.js";
 import { EidSchema } from "../../src/rules/identity/ids.js";
 import { JsonValueSchema, type JsonObject, type JsonValue } from "../../src/rules/validation/canonical-json.js";
 import { compareReferenceCapture } from "../../src/workflow-kit/reference-check.js";
@@ -15,24 +14,24 @@ import type { planCopySeed } from "../profiles/seed-copy.js";
 import { previewsSaves } from "../profiles/seed-walk.js";
 
 export const demoPeople = [
-  ["Synthetic Sam", "00000001", "sam.synthetic@example.test"],
-  ["Synthetic Casey", "00000002", "casey.synthetic@example.test"],
-  ["Synthetic Alex", "00000003", "alex.synthetic@example.test"],
-  ["Synthetic Penny", "00000004", "penny.synthetic@example.test"],
-  ["Synthetic Dana", "00000005", "dana.synthetic@example.test"],
-  ["Synthetic Pat", "00000006", "pat.synthetic@example.test"],
-  ["Synthetic Morgan", "00000007", "morgan.synthetic@example.test"],
-  ["Synthetic Terry", "00000008", "terry.synthetic@example.test"],
-  ["Synthetic Ivy", "00000009", "ivy.synthetic@example.test"],
-  ["Synthetic Max", "00000010", "max.synthetic@example.test"],
-  ["Synthetic Quinn", "00000011", "quinn.synthetic@example.test"],
+  ["Synthetic Sam", "10000001", "sam.synthetic@example.test"],
+  ["Synthetic Casey", "10000002", "casey.synthetic@example.test"],
+  ["Synthetic Alex", "10000003", "alex.synthetic@example.test"],
+  ["Synthetic Penny", "10000004", "penny.synthetic@example.test"],
+  ["Synthetic Dana", "10000006", "dana.synthetic@example.test"],
+  ["Synthetic Pat", "10000009", "pat.synthetic@example.test"],
+  ["Synthetic Morgan", "10000042", "morgan.synthetic@example.test"],
+  ["Synthetic Terry", "10001234", "terry.synthetic@example.test"],
+  ["Synthetic Ivy", "10000077", "ivy.synthetic@example.test"],
+  ["Synthetic Max", "10111111", "max.synthetic@example.test"],
+  ["Synthetic Quinn", "10123456", "quinn.synthetic@example.test"],
 ] as const;
 
 const personByState = ["succeeded", "waiting", "cancelled", "queued", "running", "cancelling", "needs-duo", "paused", "failed", "needs-review", "interrupted"];
 
 function demoPerson(state: string) {
   const [name, eid, email] = demoPeople[Math.max(0, personByState.indexOf(state))];
-  const [last = name, first = name] = name.split(" ");
+  const [first = name, last = name] = name.split(" ");
   return { name, eid, email, first, last };
 }
 
@@ -99,8 +98,8 @@ const EmailKeyed = z.object({ email: z.email() });
 const reviewed = demoPerson("waiting");
 
 const resolvedSources: ReadonlyMap<string, (input: JsonValue) => JsonObject> = new Map<string, (input: JsonValue) => JsonObject>([
-  ["person-lookup", () => ({ "search-identity": { selected: { emplId: PERSON_LOOKUP_EXAMPLE_EID, name: reviewed.name } } })],
-  ["separations", () => ({ document: { employee: { eid: { value: PERSON_LOOKUP_EXAMPLE_EID }, name: { value: reviewed.name } } } })],
+  ["person-lookup", () => ({ "search-identity": { selected: { emplId: reviewed.eid, name: reviewed.name } } })],
+  ["separations", () => ({ document: { employee: { eid: { value: reviewed.eid }, name: { value: reviewed.name } } } })],
   ["onboarding", input => ({ "crm-source": { requestedEmail: EmailKeyed.parse(input).email, recordFirstName: reviewed.first, recordLastName: reviewed.last } })],
   ["work-study", input => ({ "paypath-position": { emplId: EmployeeKeyed.parse(input).emplId, displayedName: reviewed.name } })],
   ["oath-signature", input => ({ "signature-profile": { profile: { emplId: EmployeeKeyed.parse(input).emplId, displayedName: reviewed.name } } })],
