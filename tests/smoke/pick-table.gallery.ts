@@ -41,6 +41,6 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     const { cut, split } = await readValues(group);
     expect(cut, "values that never fit beside the held columns").toEqual([]);
     expect(split, "words broken over two lines").toEqual([]);
-    await saveStateFrame(page, STORY, viewport.width);
+    await saveStateFrame(page, `${STORY}/geometry`, viewport.width);
   });
 }
