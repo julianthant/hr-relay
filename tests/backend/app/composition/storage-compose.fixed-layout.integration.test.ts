@@ -1,4 +1,4 @@
-import { changeLayoutLogout, checkPublication, refuseUnsyncedJournal, seedLayoutLogout } from "./storage-compose.layout-restart.js";
+import { changeLayoutLogout, checkPublication, refuseUnsyncedJournal, seedLayoutLogout, movePrefixes, seedMovePrefix, seedBystander } from "./storage-compose.layout-restart.js";
 import { once } from "node:events";
 import { startOwnedChild } from "../../../support/helpers/owned-child.js";
 import { collideActivation, checkCompletedRestart, damageMovingPlan, damageActivatedLayout, damageLayoutPeer, assertInterruptedLayout,
@@ -436,9 +436,9 @@ function layoutEvidence(workspace: string, target: string) {
   return [workspace, target].map(root => fixedLayoutEntries(join(root, ".tracker")));
 }
 
-const later = ["later registry", "later session", "later operation", "later conflict"];
-const refusedComplete = ["wrong snapshot", "complete logout", "complete bystander", "complete backup"];
-it.each([...later, ...refusedComplete, "resync moving", "resync configuring", "configuring logout", "committed first", "two legacy", "mixed complete", "missing database", "unusable database", "restore interrupted", "prior lock", "pending lock", "unknown pin",
+const later = ["later registry", "later session", "later operation", "later removal", "later continuity", "later conflict"];
+const refusedComplete = ["wrong snapshot", "complete logout", "complete bystander", "complete new peer", "complete backup"];
+it.each([...movePrefixes, ...later, ...refusedComplete, "resync moving", "resync configuring", "configuring logout", "committed first", "two legacy", "mixed complete", "missing database", "unusable database", "restore interrupted", "prior lock", "pending lock", "unknown pin",
   "normal pending", "altered enrollment", "missing enrollment", "stale v2", "old enrollment", "sync fault", "omitted plan", "moving duplicate", "moving fingerprint", "moving provenance", "moving logout", "moving snapshot", "moving command", "moving audit", "moving foreign", "moving invalid",
   "late journal", "snapshot collision", "command collision", "protected collision", "audit collision", "changed backup", "changed last image", "substituted stage"] as const)(
   "proves every layout member before resuming mixed witnesses (%s)", async point => {
@@ -481,6 +481,7 @@ it.each([...later, ...refusedComplete, "resync moving", "resync configuring", "c
         lifetime = await RuntimeLifetimeLock.acquire(0);
       };
       const run = { start, renew, createCredentialStore, evidence: () => layoutEvidence(workspace, target), lifetime: () => lifetime };
+      if (movePrefixes.includes(point)) seedMovePrefix(target, point);
       if (point === "resync moving") await refuseUnsyncedJournal(target, run);
       const complete = async () => {
         publish.mockImplementationOnce(activate);
@@ -493,14 +494,13 @@ it.each([...later, ...refusedComplete, "resync moving", "resync configuring", "c
         writeFileSync(path, JSON.stringify({ ...moving, profiles, phase: "complete" }) + "\n");
         if (point === "complete logout") changeLayoutLogout(target);
         if (point === "complete backup") damageLayoutPeer("changed backup", target, legacyLayoutFiles(target, last.profileId, DatabaseSync));
-        if (point === "complete bystander" || point === "wrong snapshot") {
-          writeFileSync(join(target, ".tracker", "control", ".installation-mutation.lock"), JSON.stringify({ nonce: randomUUID() }), { mode: 0o600 });
-        }
+        if (point === "complete bystander" || point === "complete new peer") seedBystander(target, point);
         await renew();
         const before = layoutEvidence(workspace, target);
         if (point === "sync fault") await refuseUnsyncedJournal(target, run);
         if (refusedComplete.includes(point)) {
           await assert.rejects(start());
+          await assertRuntimeLifetimeHeld(lifetime);
           assert.deepEqual(layoutEvidence(workspace, target), before);
         } else {
           await start();
@@ -516,7 +516,7 @@ it.each([...later, ...refusedComplete, "resync moving", "resync configuring", "c
         }
         assert.equal(publish.mock.calls.length, 2);
       };
-      if ([...later, ...refusedComplete, "two legacy", "mixed complete", "missing database", "unusable database", "restore interrupted", "prior lock", "pending lock", "unknown pin",
+      if ([...movePrefixes, ...later, ...refusedComplete, "two legacy", "mixed complete", "missing database", "unusable database", "restore interrupted", "prior lock", "pending lock", "unknown pin",
         "normal pending", "altered enrollment", "missing enrollment", "stale v2", "old enrollment", "sync fault"].includes(point)) return await complete();
       publish.mockImplementationOnce(admission => {
         if (point === "committed first") activate(admission);

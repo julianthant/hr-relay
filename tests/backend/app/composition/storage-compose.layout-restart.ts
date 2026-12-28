@@ -1,39 +1,52 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { vi } from "vitest";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { z } from "zod";
-import { advanceProfileRegistryDocument, LogoutOperationSchema } from "../../../../src/models/profiles/profile.js";
+import { advanceProfileRegistryDocument, LogoutOperationSchema, ProfileRegistryDocumentSchema } from "../../../../src/models/profiles/profile.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
-import { fixedLayoutEntries, readFixedLayoutIntent } from "../../../../src/backend/storage/maintenance/fixed-layout.js";
+import { fixedLayoutBindingEntries, fixedLayoutEntries, fixedLayoutSourceFence, readFixedLayoutIntent } from "../../../../src/backend/storage/maintenance/fixed-layout.js";
 import * as privatePath from "../../../../src/backend/storage/private-path.js";
 import { assertRuntimeLifetimeHeld } from "../../../support/helpers/backend/runtime-lifetime.js";
 import type { checkCompletedRestart } from "../../../support/fixtures/storage/fixed-layout-predecessor.js";
 
 type Restart = Parameters<typeof checkCompletedRestart>[2];
 
-export async function checkPublication(point: string, target: string, run: Restart) {
+function interruptPublication(point: string, target: string, run: Restart) {
   const machine = acquireEntrypointAdmission(target, "exclusive", run.lifetime());
+  try { return publishUntilContinuity(point, target, machine); } finally { machine.release(); }
+}
+
+function publishUntilContinuity(point: string, target: string, machine: ReturnType<typeof acquireEntrypointAdmission>) {
   const control = join(target, ".tracker", "control"), intent = join(control, "profile-publication.json");
   const before = machine.readProfileRegistry(), row = before.profiles[0];
   assert.ok(row);
   const operation = LogoutOperationSchema.parse({ schemaVersion: 3, operationId: randomUUID(), kind: "logout", phase: "complete",
     profileId: row.profileId, at: row.createdAt, source: { database: { device: 1, inode: 1 } }, sessionGeneration: before.sessionGeneration });
+  const mutatingOperation = point === "later operation" || point === "later removal";
+  if (point === "later removal") machine.machine.publishProfileOperation(operation);
   const next = advanceProfileRegistryDocument(before, point === "later session" ? { sessionGeneration: before.sessionGeneration + 1, activeProfileId: null } : {});
   const replace = privatePath.replacePrivateFile;
   const stop = vi.spyOn(privatePath, "replacePrivateFile").mockImplementation((source, path) => {
-    if (path === join(control, "profile-registry.json") && existsSync(intent)) throw new Error("interrupt continuity");
+    if (path === join(control, "profile-registry.json") && existsSync(intent)) {
+      if (point === "later continuity") replace(source, path);
+      throw new Error("interrupt continuity");
+    }
     replace(source, path);
   });
   try {
-    assert.throws(() => point === "later operation" ? machine.machine.publishProfileOperation(operation)
+    assert.throws(() => mutatingOperation ? machine.machine.publishProfileOperation(point === "later removal" ? operation.operationId : operation)
       : machine.machine.publishProfileRegistry(before, next), /interrupt continuity/u);
   } finally {
     stop.mockRestore();
-    machine.release();
   }
+  return { intent, operation, mutatingOperation, before, next };
+}
+
+export async function checkPublication(point: string, target: string, run: Restart) {
+  const { intent, operation, mutatingOperation, before, next } = interruptPublication(point, target, run);
   assert.ok(existsSync(intent));
   if (point === "later conflict") writeFileSync(join(target, ".tracker", "data", "machine", "profiles.json"), JSON.stringify(before));
   await run.renew();
@@ -45,11 +58,12 @@ export async function checkPublication(point: string, target: string, run: Resta
   if (point === "later conflict") return;
   const resumed = acquireEntrypointAdmission(target, "exclusive", run.lifetime());
   try {
-    assert.deepEqual(resumed.readProfileRegistry(), point === "later operation" ? before : next);
+    assert.deepEqual(resumed.readProfileRegistry(), mutatingOperation ? before : next);
     assert.equal(existsSync(intent), false);
-    if (point === "later operation") {
+    if (mutatingOperation) {
       const path = join(resumed.stateRoot, "machine", "operations", operation.operationId + ".json");
-      assert.deepEqual(LogoutOperationSchema.parse(JSON.parse(readFileSync(path, "utf8"))), operation);
+      if (point === "later removal") assert.equal(existsSync(path), false);
+      else assert.deepEqual(LogoutOperationSchema.parse(JSON.parse(readFileSync(path, "utf8"))), operation);
     }
   } finally { resumed.release(); }
   await run.renew();
@@ -102,4 +116,53 @@ export function changeLayoutLogout(target: string) {
   assert.ok(last.logout?.settlement);
   delete last.logout;
   writeFileSync(join(target, ".tracker", "fixed-layout.json"), JSON.stringify(changed) + "\n");
+}
+
+export const movePrefixes = ["prefix moving stage", "prefix data", "prefix directory", "prefix fence", "prefix control",
+  "prefix state stage", "prefix state", "prefix artifact stage", "prefix artifact", "prefix installation stage", "prefix installation", "prefix configuring stage"];
+
+export function seedMovePrefix(target: string, point: string) {
+  const intent = readFixedLayoutIntent(target);
+  assert.ok(intent && intent.phase === "moving");
+  const root = join(target, ".tracker"), source = join(intent.sourceWorkspace, ".tracker"), original = join(source, "data");
+  const journal = (phase: string) => join(root, ".fixed-layout-" + intent.operationId + "-" + phase + ".stage");
+  if (point === "prefix moving stage") return renameSync(join(root, "fixed-layout.json"), journal("moving"));
+  renameSync(original, join(root, "data"));
+  if (point === "prefix data") return;
+  mkdirSync(original, { mode: 0o700 });
+  if (point === "prefix directory") return;
+  writeFileSync(join(original, ".runtime-source-fence.json"), fixedLayoutSourceFence(intent), { mode: 0o600 });
+  if (point === "prefix fence") return;
+  renameSync(join(source, "control"), join(root, "control"));
+  if (point === "prefix control") return;
+  for (const binding of fixedLayoutBindingEntries(intent)) {
+    if (binding.before === binding.after) continue;
+    const destination = join(root, binding.tree, binding.path);
+    const stage = join(dirname(destination), ".fixed-layout-" + intent.operationId + ".stage");
+    writeFileSync(stage, binding.content, { mode: 0o600 });
+    if (point === "prefix " + binding.role + " stage") return;
+    renameSync(stage, destination);
+    if (point === "prefix " + binding.role) return;
+  }
+  assert.equal(point, "prefix configuring stage");
+  writeFileSync(journal("configuring"), JSON.stringify({ ...intent, phase: "configuring" }) + "\n", { mode: 0o600 });
+}
+
+export function seedBystander(target: string, point: string) {
+  const root = join(target, ".tracker"), control = join(root, "control");
+  let lock = ".installation-mutation.lock";
+  if (point === "complete new peer") {
+    const path = join(root, "data", "machine", "profiles.json"), witness = join(control, "profile-registry.json");
+    const before = ProfileRegistryDocumentSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+    const first = before.profiles[0], profileId = randomUUID();
+    assert.ok(first);
+    const registration = { ...first.registration, operationId: randomUUID(), writeId: randomUUID(), commandId: randomUUID() };
+    const next = advanceProfileRegistryDocument(before, { profiles: [...before.profiles, { ...first, profileId, registration }] });
+    const prior = z.looseObject({ revision: z.number(), digest: z.string() }).parse(JSON.parse(readFileSync(witness, "utf8")));
+    writeFileSync(path, JSON.stringify(next) + "\n");
+    writeFileSync(witness, JSON.stringify({ ...prior, revision: next.revision,
+      digest: createHash("sha256").update(canonicalJsonStringify(next)).digest("hex") }) + "\n");
+    lock = "stopped-store-" + profileId + ".lock";
+  }
+  writeFileSync(join(control, lock), JSON.stringify({ nonce: randomUUID() }), { mode: 0o600 });
 }
