@@ -35,23 +35,23 @@ function useChatController(client: AssistantQueries, history: AssistantHistory |
 }
 function useControllerBinding(controller: Controller, controllers: Map<string, Controller>, binding: Binding,
   { session, verified, title }: ReturnType<typeof useSessionOwner> & { title: TitleReceiver | undefined }) {
-  const deferred = useMemo(() => new Set<() => void>(), [controllers, session]);
-  const owner = useRef({ controller, controllers, authority: binding.authority, session, verified });
+  const scope = useMemo(() => ({ controllers, session, deferred: new Set<() => void>() }), [controllers, session]);
+  const owner = useRef({ controller, scope, authority: binding.authority, verified });
   useLayoutEffect(() => {
-    owner.current = { controller, controllers, authority: binding.authority, session, verified };
-    for (const current of controllers.values()) current.bind(verified ? binding : { ...binding, deferred });
+    owner.current = { controller, scope, authority: binding.authority, verified };
+    for (const current of scope.controllers.values()) current.bind(verified ? binding : { ...binding, deferred: scope.deferred });
     if (verified) {
-      for (const receive of deferred) receive();
-      deferred.clear();
+      for (const receive of scope.deferred) receive();
+      scope.deferred.clear();
     }
-    return controller.showTitle?.(session, verified ? title : undefined);
-  }, [controller, controllers, binding, session, verified, deferred, title]);
+    return controller.showTitle?.(scope.session, verified ? title : undefined);
+  }, [controller, scope, binding, verified, title]);
   return {
-    owns: (id: string) => owner.current.controllers.get(id) === controller && owner.current.session === session,
+    owns: (id: string) => owner.current.scope.controllers.get(id) === controller && owner.current.scope.session === session,
     defer: (receive: () => void) => {
       if (!verified) return owner.current.verified;
       if (owner.current.verified) return false;
-      deferred.add(receive);
+      scope.deferred.add(receive);
       return true;
     },
     selected: () => owner.current.controller === controller && owner.current.authority === binding.authority,
