@@ -401,7 +401,7 @@
     "src/dashboard/state/inbox-wiring-adapter.ts": 1,
     "src/dashboard/surfaces/activity/activity-view-model.ts": 1,
     "src/dashboard/surfaces/activity/analytics-model.ts": 1,
-    "src/dashboard/surfaces/explorer/explorer-spec.ts": 3,
+    "src/dashboard/surfaces/explorer/explorer-spec.ts": 2,
     "src/dashboard/surfaces/notifications/notification-bell-model.ts": 3,
     "src/dashboard/surfaces/notifications/notifications-view-model.ts": 1,
     "src/dashboard/surfaces/run-start/run-checks-model.ts": 1,
