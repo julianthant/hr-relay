@@ -74,6 +74,11 @@ async function queueHeldRecheck(type: "recheck-write" | "resolve-write-absent" =
   assert.equal(kernel.execute(command).state, "applied");
   const queued = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
   assert.ok(queued?.lifecycle.state === "queued");
+  const { service, claim } = heldService(harness, queued);
+  return { harness, command, intent, parked, queued, service, claim, renameIds };
+}
+
+function heldService({ database, clock }: Awaited<ReturnType<typeof roundTrip>>, queued: RunRecord) {
   const reason = "The fixture cannot verify a live save.";
   const launch = { state: "preview-only" as const, reason, stopPoint: "Stops before Save." };
   const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = WriteFixtureCommit;
@@ -88,7 +93,7 @@ async function queueHeldRecheck(type: "recheck-write" | "resolve-write-absent" =
   const { workerId } = testWorkerLifetime(database, held.id, 1);
   const claim = (admit?: (run: RunRecord) => void) => service.claimNext({ commandId: randomUUID(), workflow: held.id, workerId,
     runtimeConfig: selectRunRuntime(database.authority) }, admit);
-  return { harness, command, intent, parked, queued, service, claim, renameIds };
+  return { service, claim };
 }
 
 it.each(["recheck-write", "resolve-write-absent"] as const)("restores the original park when launch holds a queued %s", async type => {
@@ -421,9 +426,18 @@ it("keeps a recorded failed read-back terminal under a launch hold without resen
   assert.equal(kernel.execute(command).state, "applied");
   const audit = database.authority.commandAudits.findByCommand(command.commandId);
   assert.ok(audit);
-  assert.deepEqual((await harness.resume()).outcomes, []);
+  const queued = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(queued?.lifecycle.state === "queued");
+  const { service, claim } = heldService(harness, queued);
+  coldPreflightRecheckPort(service).restoreColdPreflightRechecks([queued], queued.envelope.workflow);
+  assert.deepEqual(database.authority.runs.get(WRITE_FIXTURE_RUN_ID), queued);
+  assert.equal(claim(() => assert.fail("Mark failed cannot prepare an external action")).state, "refused");
   const ended = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
   assert.ok(ended?.lifecycle.state === "terminal" && ended.lifecycle.outcome === "failed");
+  assert.ok(ended.lifecycle.failureId);
+  const failure = database.authority.failures.get(ended.lifecycle.failureId);
+  assert.equal(failure?.writeState, "unknown");
+  assert.deepEqual(failure.writeAuthorityReason, intent.authorityReason);
   assert.equal(kernel.execute(command).state, "already-applied");
   assert.deepEqual(database.authority.commandAudits.findByCommand(command.commandId), audit);
   assert.deepEqual(database.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);

@@ -135,7 +135,14 @@ it.each([false, true])("checks queued work after a same-fingerprint preview rest
       assert.equal(result.run.envelope.dryRun, true);
       assert.deepEqual(prepared, [runId]);
     } else {
-      assert.deepEqual(result, { state: "preflight-refused", reason: "blocked", code: "PREFLIGHT_BLOCKED", runId });
+      assert.deepEqual(result, { state: "refused", refusal: { reason: "none-eligible" } });
+      const direct = await claimWithPreflight({ preflight, signal: new AbortController().signal, candidateCurrent: () => true,
+        claim: admit => {
+          admit(original);
+          return assert.fail("held run reached claim");
+        },
+        prepareRun: async () => assert.fail("held run opened resources") });
+      assert.deepEqual(direct, { state: "preflight-refused", reason: "blocked", code: "PREFLIGHT_BLOCKED", runId });
       assert.deepEqual(h.fresh(original), original);
       assert.equal(database.authority.lifecycleJournal.getCommand(request.commandId), undefined);
       assert.deepEqual(prepared, []);

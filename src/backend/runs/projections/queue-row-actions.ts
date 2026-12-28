@@ -22,6 +22,7 @@ export function hasUnresolvedWrite(intents: readonly Pick<WriteIntentRecord, "st
 }
 
 export interface QueueRowActionFacts {
+  readonly queuedCheck?: boolean;
   readonly pauseControl?: QueueSurfaceWire["pauseControl"];
   readonly status: QueueStatus;
   readonly interrupted?: boolean;
@@ -51,9 +52,9 @@ const KERNEL_ADMITS: Readonly<Record<ServedCommand, (facts: QueueRowActionFacts)
   cancel: (facts) => !facts.damaged && !TERMINAL_QUEUE_STATUSES.has(facts.status)
     && !facts.recordMembers?.members.some(member => member.kind === "record" && member.filing?.state === "damaged"),
 
-  bump: (facts) => facts.status === "queued",
+  bump: (facts) => facts.status === "queued" && !facts.queuedCheck,
 
-  rename: (facts) => !facts.isMember,
+  rename: (facts) => !facts.isMember && !facts.queuedCheck,
 
   delete: (facts) => TERMINAL_QUEUE_STATUSES.has(facts.status) && !facts.isChild && facts.unresolvedWrite !== true,
 };

@@ -15,7 +15,8 @@ import {
   type CanonicalPauseRequestSchema, CanonicalRenewClaimRequestSchema, type CanonicalSuccessTerminalizeRequestSchema,
   CanonicalTransitionRequestSchema, CanonicalWriteResolutionTransitionRequestSchema,
 } from "../../storage/sqlite/run-store-contracts.js";
-import { delegatedCandidateEligible } from "./run-claim-admission.js";
+import { queuedWriteRecheck, restoreHeldWriteRecheck } from "./held-write-recheck.js";
+import { claimCandidateEligible } from "./run-claim-admission.js";
 import { journalRun, refused, RunLifecycleRefusedError } from "./run-lifecycle-outcome.js";
 import { terminalDependencyRefusal } from "./run-terminalization.js";
 import { claimSettlingEndings } from "./queued-cancellation.js";
@@ -25,6 +26,7 @@ import type { LifecycleOperation, LifecycleFence, LifecycleJournalInspection } f
 import { cancellationOrigin, cascadeMembers, transitionRefusal, verifyResolution, TERMINAL_SELF_EDGE_REFUSAL,
   type StateChange, type Transition } from "./run-transition-policy.js";
 
+export const coldPreflightRecheckPort = RunDelegation.coldPreflightRecheckPort;
 export const CreateRunRequestSchema = CanonicalCreateRunRequestSchema;
 export type CreateRunRequest = z.input<typeof CreateRunRequestSchema>;
 export type RelatedRunChange = Readonly<{ runId: RunRecord["envelope"]["runId"]; before: number; after: number }>;
@@ -159,8 +161,10 @@ export class RunRecordService extends RunDelegation {
         if (ended.state !== "new") throw new Error("recorded-failure-claim-journal-conflict");
         this.recordJournal(repositories, ended.command, journalRun(run));
       };
-      const outcome = claimSettlingEndings(this, repositories, { now: claim.now, admit, journalClaim, claim: (prepare, eligible) => repositories.runs.claimEligible(claim, prepare,
-        run => eligible(run) && delegatedCandidateEligible(repositories, run, workflow, this.dependencies.resolveDescriptor)) });
+      const outcome = claimSettlingEndings(this, repositories, { now: claim.now, journalClaim,
+        admit: run => { if (!restoreHeldWriteRecheck(this.heldRecheckRestore(repositories, claim.now), run)) admit?.(run); },
+        claim: (prepare, eligible) => repositories.runs.claimEligible(claim, prepare,
+          run => eligible(run) && claimCandidateEligible(repositories, run, workflow, this.dependencies)) });
       if (outcome.state === "refused") return outcome;
       if (outcome.state === "idle") return refused({ reason: "none-eligible" });
       if (outcome.state === "deferred") return refused({ reason: "none-eligible", notBefore: outcome.nextEligibleAt });
@@ -222,13 +226,9 @@ export class RunRecordService extends RunDelegation {
   #updatePresentation({ repositories, current, journal }: Context,
     request: Exclude<Transition, StateChange | { ocrReviewRevision: unknown }>): RunMutationOutcome {
     if (runClaim(current.run) !== undefined) return refused({ reason: "owned-by-worker" });
+    if (queuedWriteRecheck(repositories, current.run)) return refused({ reason: "policy-refused" });
     if (current.run.lifecycle.state === "terminal" && !("displayName" in request)) {
-      return refused({
-        reason: "illegal-transition",
-        from: current.run.lifecycle.state,
-        to: current.run.lifecycle.state,
-        message: TERMINAL_SELF_EDGE_REFUSAL,
-      });
+      return refused({ reason: "illegal-transition", from: "terminal", to: "terminal", message: TERMINAL_SELF_EDGE_REFUSAL });
     }
     const now = this.dependencies.clock.now().toISOString();
     if ("priority" in request && current.run.lifecycle.state !== "queued") return refused({ reason: "invalid-state" });

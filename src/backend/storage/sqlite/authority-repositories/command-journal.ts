@@ -123,7 +123,7 @@ export function listStarts(connection: Pick<CommandConnection, "prepare">, state
 
 const WRITE_ANSWERS = ["recheck-write", "resolve-write-absent", "fail-read-back"] as const;
 
-type RunCommandKind = Readonly<{ family: "run"; type: "resume" | "bump" | "pause" | (typeof WRITE_ANSWERS)[number] }>
+type RunCommandKind = Readonly<{ family: "run"; type: "resume" | "rename" | "bump" | "pause" | (typeof WRITE_ANSWERS)[number] }>
   | Readonly<{ family: "worker-browser"; type: "check-parked-write" }>;
 
 function listRunCommands(connection: CommandConnection, { family, type }: RunCommandKind, runId: string, version?: number) {
@@ -267,6 +267,7 @@ export function createCommandJournalRepositories(connection: CommandConnection):
   return {
     commands: Object.freeze({
       listStarts: (state: "admitted" | "refused") => listStarts(connection, state),
+      listRunRenames: (runId: string, expectedVersion: number) => listRunCommands(connection, { family: "run", type: "rename" }, runId, expectedVersion),
       listRunResumes: (runId: string, expectedVersion: number) => listRunCommands(connection, { family: "run", type: "resume" }, runId, expectedVersion),
       listRunBumpCommands: (runId: string) => listRunCommands(connection, { family: "run", type: "bump" }, runId),
       listRunPauses: (runId: string) => listRunCommands(connection, { family: "run", type: "pause" }, runId),

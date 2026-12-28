@@ -1,3 +1,4 @@
+import { queuedWriteRecheck, restoreColdPreflightRechecks } from "./held-write-recheck.js";
 import type { z } from "zod";
 import type { RunExistence } from "../../../models/config/authority.js";
 import { runClaim, runTransitionViolation, type RunRecord } from "../../../models/run/record.js";
@@ -31,6 +32,20 @@ export abstract class RunInterrupts extends RunHistory {
   constructor(port: RunRecordOperationPort, ...args: ConstructorParameters<typeof RunHistory>) {
     super(...args);
     this.#operationPort = port;
+  }
+
+  protected heldRecheckRestore(repositories: AuthorityRepositories, now: string) {
+    return { repositories, dependencies: this.dependencies, now, journal: {
+      inspectJournal: this.inspectJournal.bind(this), recordJournal: this.recordJournal.bind(this),
+      transitionRun: this.#operationPort.transitionRun,
+    } };
+  }
+
+  static coldPreflightRecheckPort(service: RunInterrupts) {
+    const { database, clock } = service.dependencies;
+    return Object.freeze({ restoreColdPreflightRechecks: (candidates: readonly RunRecord[], homeWorkflow: string) =>
+      database.withAuthorityTransaction(repositories =>
+        restoreColdPreflightRechecks(service.heldRecheckRestore(repositories, clock.now().toISOString()), candidates, homeWorkflow)) });
   }
 
   assertCurrentExecution(input: unknown): void {
@@ -145,6 +160,7 @@ export abstract class RunInterrupts extends RunHistory {
       if (source.state !== "present") return source;
       const current = source.run;
       if (current.version !== request.expectedVersion) return refused({ reason: "conflict", currentVersion: current.version });
+      if (queuedWriteRecheck(repositories, current)) return refused({ reason: "policy-refused" });
       const next = interruptTransition(current, { kind: operation });
       if (source.disposition !== "live" || next.state === "refused" && next.reason !== "not-paused") return refused({ reason: "invalid-state" });
       const admission = operation === "resume" ? repositories.runs.admission() : undefined;

@@ -165,10 +165,11 @@ function prepareRow(input: QueueRowInput) {
   const terminalMembers = members.filter(member => member.lifecycle.state === "terminal");
   const displayName = displayNameOf(run);
   const resumeAwaitsRetries = resumeWaitsForRetries(input);
-  const pauseControl = damaged || review.recordsUnavailable ? { state: "unavailable" as const, expectedVersion: run.version } : pauseControlOf(run, descriptor, resumeAwaitsRetries);
+  const queuedCheck = run.lifecycle.state === "queued" && queued.startAt !== undefined && deps.authority.writeUnresolved?.(queued.runId) === true;
+  const pauseControl = damaged || queuedCheck || review.recordsUnavailable ? { state: "unavailable" as const, expectedVersion: run.version } : pauseControlOf(run, descriptor, resumeAwaitsRetries);
   const claim = runClaim(run);
   const interrupt = claim === undefined ? undefined : stepInterruptOf(run, deps.authority.writeInFlight?.(queued.runId) === true);
-  return { state, delegationWait, operatorWait, sourceStatus, damaged, status, receipt, descriptor, warningVerdict, ...review, members,
+  return { state, delegationWait, operatorWait, sourceStatus, damaged, queuedCheck, status, receipt, descriptor, warningVerdict, ...review, members,
     operation, memberChildIds, failedTerminalMembers, terminalMembers, displayName, pauseControl, resumeAwaitsRetries, claim, interrupt,
     ...failureFacts(input), unresolvedWrite: endedWithUnresolvedWrite(input), notStarting: notStarting(deps.authority, queued.workflow, status) };
 }
@@ -311,7 +312,7 @@ function aggregateRetry({ run, deps }: QueueRowInput, blocked: boolean): boolean
   return !blocked && run.envelope.parent?.edgeId !== "onbase-filing" && deps.authority.aggregateMemberRetryAvailable?.(run) === true;
 }
 
-function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, damaged, recordMembers, unresolvedWrite }: PreparedRow) {
+function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, damaged, queuedCheck, recordMembers, unresolvedWrite }: PreparedRow) {
   const { run, deps } = input;
   return queueRowActions(descriptor === undefined
     ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
@@ -323,7 +324,7 @@ function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, stat
     rowRevision: run.version,
     dryRun: run.envelope.dryRun,
     isChild: run.envelope.parent !== undefined,
-    damaged, recordMembers,
+    damaged, queuedCheck, recordMembers,
     parkedWrite: run.lifecycle.state === "parked-write",
     unresolvedWrite,
     writeInFlight: hasWriteInFlight(input),

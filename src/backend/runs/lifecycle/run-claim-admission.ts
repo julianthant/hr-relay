@@ -1,3 +1,5 @@
+import { hasHeldWriteRecheckEvidence, launchHeld } from "./held-write-recheck.js";
+import type { RunRecordServiceDependencies } from "./run-record-service.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -31,6 +33,12 @@ function assertDispatchEdge(node: Extract<ReturnType<typeof descriptorRuntimeNod
     || node.join !== manifest.join || canonicalJsonStringify(node.policy) !== canonicalJsonStringify(manifest.policy)
     || deriveSchemaHash(node.target.input, "input") !== invocation.target.inputSchemaHash
     || deriveSchemaHash(node.target.result, "output") !== invocation.target.resultSchemaHash) throw new Error("delegation-dispatch-definition-mismatch");
+}
+
+export function claimCandidateEligible(repositories: AuthorityRepositories, run: RunRecord, home: string, dependencies: RunRecordServiceDependencies): boolean {
+  if (!delegatedCandidateEligible(repositories, run, home, dependencies.resolveDescriptor)) return false;
+  return run.cancelRequested === true || recordedFailure(repositories, run) !== undefined
+    || !launchHeld(run, dependencies) || hasHeldWriteRecheckEvidence(repositories, run);
 }
 
 export function delegatedCandidateEligible(repositories: AuthorityRepositories, candidate: RunRecord, homeWorkflow: string,
