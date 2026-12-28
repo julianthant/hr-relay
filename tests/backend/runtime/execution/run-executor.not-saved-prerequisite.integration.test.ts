@@ -564,7 +564,7 @@ it.each(["lost", "stopped"] as const)("restores Check when the worker is %s at c
     ({ runCheckpoints }) => ({ runCheckpoints: { ...runCheckpoints, listByRunAttempt: (...args) =>
       runCheckpoints.listByRunAttempt(...args).map(row => row.nodeId === "confirmed" ? { ...row, claimGeneration: PositiveIntSchema.parse(run.claimGeneration) } : row) } }),
     ({ timelineEvents }) => ({ timelineEvents: { ...timelineEvents, page: request => timelineEvents.page(request).filter(({ payload }) =>
-      payload.kind !== "checkpoint-replayed" || payload.claimGeneration !== run.claimGeneration || payload.checkpoint.nodeId !== "draft") } }),
+      payload.kind !== "checkpoint-replayed" || payload.claimGeneration !== Number(run.claimGeneration) || payload.checkpoint.nodeId !== "draft") } }),
   ]);
   recoverInterruptedCheck({ ...input, beforeRestore }, run, descriptor, interruption === "lost" ? "cold" : "held");
   assert.equal(clicks(), 2);

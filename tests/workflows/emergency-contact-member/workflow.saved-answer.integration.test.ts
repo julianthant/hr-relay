@@ -420,7 +420,6 @@ it.each(["entry", "replay"] as const)("restores Saved after worker loss at asser
   const { database, execution } = f;
   const { lifecycle } = execution;
   const nodeId = "reference-fields-read-contacts";
-  const transition = lifecycle.workerTransition.bind(lifecycle);
   const transact = database.withAuthorityTransaction.bind(database);
   let released = false;
   const release = () => {
@@ -432,19 +431,22 @@ it.each(["entry", "replay"] as const)("restores Saved after worker loss at asser
     assert.ok(result.state === "recovery-required" && result.parked);
     throw new RunLifecycleRefusedError({ state: "refused", refusal: { reason: "lost" } });
   };
-  vi.spyOn(lifecycle, "workerTransition").mockImplementation(input => {
-    const result = transition(input);
-    if (result.state !== "applied" || result.run.lifecycle.state !== "running" || result.run.lifecycle.currentNodeId !== nodeId) return result;
-    if (boundary === "entry") release();
-    const id = lifecycleCommandId("timeline-checkpoint-replayed", { runId, nodeId, claimGeneration: result.run.claimGeneration });
-    vi.spyOn(database, "withAuthorityTransaction").mockImplementation(<Result>(work: (ports: AuthorityRepositories) => Result) => {
-      if (!released && database.authority.timelineEvents.get(id)) release();
-      return transact(work);
-    });
+  const intercept = vi.spyOn(database, "withAuthorityTransaction").mockImplementation(<Result>(work: (ports: AuthorityRepositories) => Result) => {
+    if (released || database.hasOpenTransaction()) return transact(work);
+    if (boundary === "replay") {
+      const current = database.authority.runs.get(runId);
+      assert.ok(current);
+      const key = { runId, nodeId, claimGeneration: current.claimGeneration };
+      if (database.authority.timelineEvents.get(lifecycleCommandId("timeline-checkpoint-replayed", key))) release();
+    }
+    const result = transact(work);
+    const current = database.authority.runs.get(runId);
+    if (boundary === "entry" && current?.lifecycle.state === "running" && current.lifecycle.currentNodeId === nodeId) release();
     return result;
   });
-  await execution.execute(f.run, world.SIGNAL);
-  vi.restoreAllMocks();
+  try {
+    await execution.execute(f.run, world.SIGNAL);
+  } finally { intercept.mockRestore(); }
   assert.equal(released, true);
   const parked = database.authority.runs.get(runId);
   assert.ok(parked?.lifecycle.state === "parked-write");
