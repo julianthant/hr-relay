@@ -180,6 +180,11 @@ function seedEvents(status: SeedStatus, run: RunRecord) {
   return events;
 }
 
+function unrunEnd(settlement: string | undefined) {
+  if (settlement === "join") return { outcome: "done" };
+  return { outcome: "skipped", notRunReason: settlement === "unselected" ? "branch-not-selected" : "condition-false" };
+}
+
 function appendTaskEvents(status: SeedStatus, timing: {
   common: Record<string, unknown>; spanPath: string; startedMs: number; stepMs: number; outcome: string | undefined; reached: SeedSteps["timelineNodes"];
 }, events: Record<string, unknown>[]) {
@@ -200,8 +205,7 @@ function appendTaskEvents(status: SeedStatus, timing: {
     }
     events.push({ ...task, t: "span.started", ts, name: node.label });
     if (settlement !== "run") {
-      const end = settlement === "join" ? { outcome: "done" } : { outcome: "skipped", notRunReason: settlement === "unselected" ? "branch-not-selected" : "condition-false" };
-      events.push({ ...task, t: "span.ended", ts, ...end });
+      events.push({ ...task, t: "span.ended", ts, ...unrunEnd(settlement) });
       continue;
     }
     position++;
