@@ -517,7 +517,10 @@ it.each(["complete", "missing pause", "missing rename"] as const)("requires the 
         requestedBy: "local-operator", source: "dashboard", target: { runId, expectedVersion: queued.version } }).state, "applied");
       const paused = harness.database.authority.runs.get(runId);
       assert.ok(paused?.pause);
-      return queueEdit(kernel, paused, "rename");
+      assert.equal(queueEdit(kernel, paused, "bump").state, "applied");
+      const bumped = harness.database.authority.runs.get(runId);
+      assert.ok(bumped?.envelope.priority === "interactive");
+      return queueEdit(kernel, bumped, "rename");
     } finally { previous.mockRestore(); }
   })();
   assert.equal(rename.state, "applied");
