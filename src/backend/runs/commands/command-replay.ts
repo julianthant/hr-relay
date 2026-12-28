@@ -20,6 +20,16 @@ function commandAudit(repositories: AuthorityRepositories, request: CommandReque
   return repositories.commandAudits.findByCommand(request.commandId);
 }
 
+export function parkedCheckSnapshot(repositories: AuthorityRepositories, source: CommandRequest) {
+  if (source.family !== "run" || (source.type !== "recheck-write" && source.type !== "resolve-write-absent")) return undefined;
+  const audit = commandAudit(repositories, source);
+  const intent = audit?.writeResolution;
+  if (audit?.result.state !== "applied" || audit.cancelledSave !== undefined || intent?.status !== "parked" || intent.recheck === undefined
+    || intent.recheck.commandId !== source.commandId || intent.recheck.auditId !== audit.auditId
+    || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(source)) return undefined;
+  return { ...intent, recheck: intent.recheck };
+}
+
 export function authenticatedPresentationAudit(repositories: AuthorityRepositories, source: CommandRequest, runId: string,
   version: number): source is CommandRequest & { family: "run"; type: "rename" | "bump" } {
   const expectedVersion = version - 1;
