@@ -176,3 +176,33 @@ it("reads the report once and inspects its measured terminal samples without bro
     vi.unstubAllGlobals();
   }
 });
+
+it("clears inspection on an equal-length range or workflow change and keeps missing terminal timing absent", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const sample = activitySample(ACTIVITY_SAMPLE_RANGE, "normal");
+  assert.ok(sample.state === "loaded");
+  const data = { ...sample.report.analytics, bucketTimes: new Map<string | undefined, Map<number, number>>([[undefined, new Map([[1, 60]])]]) };
+  const show = (workflow: string, range = ACTIVITY_SAMPLE_RANGE) => act(async () => root.render(createElement(AnalyticsSections, {
+    data, range, workflow, openRunsState: "current",
+  })));
+  const cells = () => host.querySelectorAll<HTMLElement>('section[aria-label="Runs"] [role="gridcell"]');
+  const time = () => host.querySelector(".analytics-legend > :last-child dd")?.textContent;
+  try {
+    await show("all");
+    await act(async () => cells()[1].focus());
+    assert.equal(time(), "1m 00s");
+    const workflow = data.workflows[0].id;
+    await show(workflow);
+    assert.ok(!host.querySelector('[aria-selected="true"]'));
+    await act(async () => cells()[1].focus());
+    assert.equal(time(), "—");
+    await show(workflow, { from: "2026-09-19", to: "2026-09-25" });
+    assert.ok(!host.querySelector('[aria-selected="true"]'));
+    assert.equal(host.querySelectorAll('section[aria-label="Runs"] [tabindex="0"]').length, 1);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
