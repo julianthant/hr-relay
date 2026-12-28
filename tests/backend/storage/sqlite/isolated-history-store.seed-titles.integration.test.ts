@@ -7,6 +7,7 @@ import { composeQueueSummaries } from "../../../../src/backend/app/composition/d
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import { DESCRIPTORS, descriptorSetHash } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { writePrivateStage } from "../../../../src/backend/storage/private-path.js";
 import { historyArchivePath, writeCopyHistorySeed, type CopyHistorySeed } from "../../../../src/backend/storage/sqlite/isolated-history-store.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../src/models/dashboard/projection.js";
@@ -43,6 +44,7 @@ it("persists static sample workflow titles across states and serves them in Queu
   ]);
   const path = historyArchivePath(fixture.stateRoot);
   using local = new DatabaseSync(fixture.path, { readOnly: true });
+  writePrivateStage(path, new Uint8Array());
   writeCopyHistorySeed(local, path, binding, false, seed);
   const history = fixture.database.history.dashboardHistory();
   const resolve = (id: string) => DESCRIPTORS.find(descriptor => descriptor.id === id);
