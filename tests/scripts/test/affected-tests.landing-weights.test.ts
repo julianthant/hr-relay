@@ -1,3 +1,5 @@
+import { unlinkSync } from "node:fs";
+import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createAffectedTestsPlanner } from "../../../scripts/test/affected-tests.js";
 import { fixture } from "../../support/helpers/scripts/affected-plan-world.js";
@@ -103,7 +105,7 @@ it.each(["json", "negative", "blob", "source", "duplicate", "extra", "path", "bo
       negative: [{ ...row, weight: -1 }], blob: [{ ...row, blob: "invalid" }],
       source: [{ ...row, source: "https://example.com/job/1" }], duplicate: [row, row],
       extra: [{ ...row, trusted: true }], path: [{ ...row, file: "tests/../a.integration.test.ts" }],
-      bound: Array.from({ length: 32 }, (_, i) => ({ ...row, file: `tests/${i}.integration.test.ts` })),
+      bound: Array.from({ length: 34 }, (_, i) => ({ ...row, file: `tests/${i}.integration.test.ts` })),
     };
     write("scripts/test/landing-weights.json", kind === "json" ? "{" : JSON.stringify(payloads[kind]));
     const planner = createAffectedTestsPlanner(root);
@@ -168,3 +170,81 @@ it("separates verified serialized sessions before competing large ordinary files
   expect(planner(base, head, 6)).toEqual(result);
   expect(planner(base, head, 2)).toEqual(twoJobs);
 });
+
+it("accepts the approved 33 duration observations", () => {
+  const { root, write, commit, git } = fixture();
+  const base = commit();
+  const files = Array.from({ length: 33 }, (_, i) => `tests/file-${i}.integration.test.ts`);
+  for (const file of files) write(file, "");
+  const head = commit();
+  write("scripts/test/landing-weights.json", JSON.stringify(files.map(file => ({
+    file, blob: git("rev-parse", `${head}:${file}`), weight: 191.8,
+    source: "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072125814",
+    commit: "ac39666668f06d10eb7fe471f053a554262d875f",
+  }))));
+  expect(createAffectedTestsPlanner(root)(base, head, 6).shards.flat().sort()).toEqual(files.sort());
+});
+
+it("keeps session observations blob-bound and selected under the ordinary unknown cap and fallback", () => {
+  const { root, write, commit, git } = fixture({ "tests/seed.integration.test.ts": 900 });
+  const files = Array.from({ length: 13 }, (_, i) => `tests/file-${String(i).padStart(2, "0")}.integration.test.ts`);
+  const excluded = "tests/excluded.integration.test.ts";
+  const unrelated = "tests/unrelated.integration.test.ts";
+  write(unrelated, "");
+  write("src/source.ts", "export const value = 1;");
+  for (const file of [...files, excluded]) write(file, 'import "../src/source.js";');
+  const base = commit();
+  write("src/source.ts", "export const value = 2;");
+  const head = commit();
+  const planner = createAffectedTestsPlanner(root, new Set([excluded]));
+  const ordinary = planner(base, head, 6);
+  const row = (file: string, sessions: number) => ({
+    file, sessions, blob: git("rev-parse", `${head}:${file}`),
+    source: "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072126158",
+    commit: "ac39666668f06d10eb7fe471f053a554262d875f",
+  });
+  const ignored = [row(files[12], 54), row(excluded, 54), row(unrelated, 54)];
+  write("scripts/test/landing-sessions.json", JSON.stringify([
+    { ...row(files[11], 54), blob: git("rev-parse", `${head}:scripts/test/ci-files.ts`) }, ...ignored,
+  ]));
+  expect(planner(base, head, 6)).toEqual(ordinary);
+  write("scripts/test/landing-sessions.json", JSON.stringify([row(files[11], 54), row(files[10], 42), ...ignored]));
+  const result = planner(base, head, 6);
+  expect(result.shards).not.toEqual(ordinary.shards);
+  expect(result.shards[0]).toContain(files[11]);
+  expect(result.shards[1]).toContain(files[10]);
+  expect(result.shards.flat().sort()).toEqual(files.slice(0, 12));
+  expect(new Set(result.shards.flat()).size).toBe(12);
+  expect(result.shards.map(shard => shard.length)).toEqual([2, 2, 2, 2, 2, 2]);
+  expect(result.pastCap).toEqual([files[12]]);
+  expect(result.excluded).toEqual([excluded]);
+  expect(result.core).toBe(ordinary.core);
+  expect(result.shardCount).toBe(ordinary.shardCount);
+});
+
+it.each(["missing", "json", "zero", "negative", "fraction", "blob", "source", "commit", "duplicate", "extra", "path", "bound"])(
+  "refuses invalid session observations without fallback: %s", kind => {
+    const file = "tests/a.integration.test.ts";
+    const { root, write, commit, git } = fixture();
+    const base = commit();
+    write(file, "");
+    const head = commit();
+    const row = {
+      file, blob: git("rev-parse", `${head}:${file}`), sessions: 1,
+      source: "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072126158",
+      commit: "ac39666668f06d10eb7fe471f053a554262d875f",
+    };
+    const payloads: Record<string, unknown> = {
+      zero: [{ ...row, sessions: 0 }], negative: [{ ...row, sessions: -1 }], fraction: [{ ...row, sessions: 1.5 }],
+      blob: [{ ...row, blob: "invalid" }], source: [{ ...row, source: "https://example.com/job/1" }],
+      commit: [{ ...row, commit: "invalid" }], duplicate: [row, row], extra: [{ ...row, weight: 505 }],
+      path: [{ ...row, file: "tests/../a.integration.test.ts" }],
+      bound: Array.from({ length: 32 }, (_, i) => ({ ...row, file: `tests/${i}.integration.test.ts` })),
+    };
+    if (kind === "missing") unlinkSync(join(root, "scripts/test/landing-sessions.json"));
+    else write("scripts/test/landing-sessions.json", kind === "json" ? "{" : JSON.stringify(payloads[kind]));
+    const planner = createAffectedTestsPlanner(root);
+    expect(() => planner(base, head, 6)).toThrow();
+    expect(planner(base, head, 2).shards).toEqual([[file]]);
+  },
+);
