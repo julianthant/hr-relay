@@ -617,8 +617,8 @@ drafts and uncertainty survive panel remounts within the same person/client epoc
 pending and remaining changes still save once the current day serves the matching row, and a confirmed
 save refreshes a stale row once unless the day changes first. Conflicting drafts
 remain visible until the operator discards them. Footer Discard and Ctrl+Z restore the exact prior
-selected set. When Discard removes the focused footer button, focus returns to the last focused
-record heading so Ctrl+Z works immediately. Moving focus to another control takes precedence
+selected set. If Discard disables or removes the focused button and focus falls back to the
+dialog, focus returns to the last focused record heading so Ctrl+Z works once Discard finishes. Moving focus to another control takes precedence
 over that return after Discard or Undo. Deselecting every record alone leaves the editor open.
 
 The failed child’s Logs body offers Retry when the server allows it. When changed record evidence invalidates

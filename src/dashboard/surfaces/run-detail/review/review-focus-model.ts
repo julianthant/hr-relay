@@ -33,7 +33,8 @@ export function refocusRecord(review: HTMLElement | null, id: string | undefined
   const dialog = previous === trigger ? review?.closest('[role="dialog"]') : undefined;
   requestAnimationFrame(() => {
     const active = document.activeElement;
-    const stranded = active !== null && active === dialog && previous?.isConnected === false;
+    const stranded = active !== null && active === dialog
+      && (previous?.isConnected === false || (previous instanceof HTMLButtonElement && previous.disabled && active.contains(previous)));
     if (active === previous || active === document.body || stranded) focusRecord(review, id, HEADING, true);
   });
 }
