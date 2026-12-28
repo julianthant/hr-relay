@@ -598,7 +598,10 @@ state. Before serving a stopped seed, the backend checks the profile binding and
 one private copy of the database and its WAL while holding the original store witness lock.
 It verifies the source files and companions before and after the read. SQLite opens only the copy.
 For an admitted stopped seed, the backend copies the databases and their WAL files into a
-private temporary directory. It opens the copies read-only and removes them on orderly shutdown.
+private temporary directory. The profile checks the original database, WAL, shared memory and
+journal against the locked snapshot’s file identities, sizes, modes and change times before and
+after copying and on subsequent read-lane checks. A missing, added or changed file stops the read.
+The backend opens the copies read-only and removes them on orderly shutdown.
 Queue, Run Detail, Notifications, Search, Calendar, Records and Activity include the bound history archive when present.
 The backend folds archived spans and retained timeline rows, and serves log search in its own
 process. It also serves profile state, shell bootstrap, the event stream, Preflight, Settings,

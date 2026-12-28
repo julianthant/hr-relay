@@ -45,7 +45,7 @@ export interface AuthorityImageOwner {
 }
 type SnapshotMarkers = Readonly<{ files: string; authority: string; copiedBytes: bigint }>;
 type ReadonlySnapshot = Readonly<{ path: string; assertUnchanged: () => void; dispose: () => void; pointInTime?: true; markers?: SnapshotMarkers; startupProof?: StartupInspectionProof; startupRows?: ReadinessRows }>;
-type ReadonlyAuthorityImage = Readonly<{ path: string; marker: string; copy: SnapshotMarkers }>;
+type ReadonlyAuthorityImage = Readonly<{ path: string; marker: string; currentFiles: () => string; copy: SnapshotMarkers }>;
 const readerImages = new WeakMap<DatabaseSync, ReadonlyAuthorityImage>();
 export function readonlyAuthorityImage(database: DatabaseSync): ReadonlyAuthorityImage | undefined {
   return readerImages.get(database);
@@ -367,7 +367,7 @@ export function withReadonlyAuthoritySnapshot<Result>(pathInput: string, read: (
  try {
    database = openReadOnlyDatabase(snapshot.path, busyTimeoutMs);
    database.exec("PRAGMA query_only=ON; BEGIN"); transactionOpen = true;
-   if (snapshot.markers !== undefined) readerImages.set(database, Object.freeze({ path, marker: snapshot.markers.authority, copy: snapshot.markers }));
+   if (snapshot.markers !== undefined) readerImages.set(database, Object.freeze({ path, marker: snapshot.markers.authority, currentFiles: () => snapshotMarker(path), copy: snapshot.markers }));
    try { result = { value: read(database) }; }
    finally { readerImages.delete(database); }
    database.exec("COMMIT"); transactionOpen = false;

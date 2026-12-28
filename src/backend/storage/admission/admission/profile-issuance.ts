@@ -99,13 +99,22 @@ function verifyStoppedClaim(machine: RuntimeAdmission, claim: ProfileAccess, sto
   if (row?.lifecycle !== "ready" || row.credentialState !== "saved" || (row.registration.onboardingCompletion === undefined && !row.registration.workspace)) throw new Error("profile-settings-upgrade-registration-changed");
 }
 
-function verifyProfileDatabase(machine: RuntimeAdmission, root: string, claim: ProfileAccess, options: ProfileIssueOptions): OpenableAuthoritySchemaVersion | undefined {
+type ProfileDatabaseProof = Readonly<{ repairSchema?: OpenableAuthoritySchemaVersion; assertSeedCurrent?: () => void }>;
+
+function verifyProfileDatabase(machine: RuntimeAdmission, root: string, claim: ProfileAccess, options: ProfileIssueOptions): ProfileDatabaseProof {
   const { maintenance, publication, stoppedPurpose } = options;
   const path = join(root, "state.db");
   const binding = (): ProfileDatabaseBinding => ({ installationId: machine.locator.installationId, profileId: claim.profileId });
   if (options.seeded) {
     if (claim.phase !== "runtime") throw new Error("seeded-profile-not-ready");
-    requireStoreWitness(storeOwner(machine, claim.profileId), path, source => readSeededAuthorityMeta(source, binding()));
+    let assertSeedCurrent: (() => void) | undefined;
+    requireStoreWitness(storeOwner(machine, claim.profileId), path, source => {
+      const image = readSeededAuthorityMeta(source, binding());
+      assertSeedCurrent = image.assertCurrent;
+      return image.meta;
+    });
+    if (!assertSeedCurrent) throw new Error("seeded-authority-copy-required");
+    return { assertSeedCurrent };
   } else if (claim.phase === "setup" && !publication) {
     const base = recordOf(machine).stateRoot;
     ensureChildDirectory(base, join(base, "profiles"), "profiles", { creationMode: 0o700, requiredMode: 0o700 });
@@ -113,16 +122,16 @@ function verifyProfileDatabase(machine: RuntimeAdmission, root: string, claim: P
     ensureChildDirectory(root, join(root, "artifacts"), "profile artifacts", { creationMode: 0o700, requiredMode: 0o700 });
     if (existsSync(path) && readProfileDatabaseBinding(path).state === "bound") assertCanonicalProfileBinding(path, binding());
   } else if (stoppedPurpose === "repair") {
-    if (admittedLoss(machine, claim.profileId, maintenance)) return undefined;
+    if (admittedLoss(machine, claim.profileId, maintenance)) return {};
     assertProfileRestoreDatabaseBinding(path, binding());
-    return z.literal(OPENABLE_AUTHORITY_SCHEMA_VERSIONS).parse(readProfileDatabaseBinding(path).schemaVersion);
+    return { repairSchema: z.literal(OPENABLE_AUTHORITY_SCHEMA_VERSIONS).parse(readProfileDatabaseBinding(path).schemaVersion) };
   } else if (!publication && claim.phase === "runtime") {
     assertLiveProfileDatabaseBinding(path, binding(), maintenance !== undefined);
     if (!maintenance) requireStoreWitness(storeOwner(machine, claim.profileId), path, readLiveAuthorityMeta);
   } else if (!publication) {
     assertCanonicalProfileBinding(path, binding());
   }
-  return undefined;
+  return {};
 }
 
 function assertClaimCustody(claim: ProfileAccess, root: string, ancestry: Map<string, DirectoryIdentity>, publication?: ProfilePublicationRead): void {
@@ -136,7 +145,7 @@ function assertClaimCustody(claim: ProfileAccess, root: string, ancestry: Map<st
   else proof.slots.set(PROFILE_CUSTODY_PROOF, new WeakSet([claim]));
 }
 
-function profileAuthority(machine: RuntimeAdmission, root: string, claim: ProfileAccess, options: ProfileIssueOptions): AdmissionAuthority {
+function profileAuthority(machine: RuntimeAdmission, root: string, claim: ProfileAccess, options: ProfileIssueOptions & ProfileDatabaseProof): AdmissionAuthority {
   const { maintenance, stoppedPurpose } = options;
   const ancestry = new Map<string, DirectoryIdentity>();
   noSymlinkAncestry(root, ancestry);
@@ -160,6 +169,7 @@ function profileAuthority(machine: RuntimeAdmission, root: string, claim: Profil
       if (custody.pending !== undefined || custody.settled) throw new Error("profile-restore-runtime-refused");
       if (stoppedPurpose === "settings" || stoppedPurpose === "repair") verifyStoppedClaim(machine, claim, stoppedPurpose);
       else claim.verify(stoppedPurpose === undefined ? "runtime" : "issue", publication);
+      options.assertSeedCurrent?.();
     },
     observeDashboardReadCustody: path => {
       const unchanged = lease.observeDashboardReadCustody(path);
@@ -193,15 +203,15 @@ function admitProfile(machine: RuntimeAdmission, issue: IssueAdmission, claim: P
   } else claim.verify(publication ? "custody" : "issue");
   const root = join(r.stateRoot, "profiles", claim.profileId);
   machine.checks.assertStateRoot(root);
-  const repairSchema = verifyProfileDatabase(machine, root, claim, options);
-  const authority = profileAuthority(machine, root, claim, options);
+  const proof = verifyProfileDatabase(machine, root, claim, options);
+  const authority = profileAuthority(machine, root, claim, { ...options, ...proof });
   const admitted = issue({
     authority, stateRoot: root, artifactRoot: join(root, "artifacts"), authorityDatabasePaths: [join(root, "state.db")],
     scope: maintenance !== undefined ? "profile-maintenance" : claim.phase === "setup" ? "profile-initialization" : claim.phase === "settlement" ? "profile-settlement" : "profile",
     mode: r.mode, locator: r.locator, binding: { installationId: machine.locator.installationId, profileId: claim.profileId }, profileParent: machine,
   });
   const admittedRecord = recordOf(admitted);
-  admittedRecord.repairSchemaVersion = repairSchema;
+  admittedRecord.repairSchemaVersion = proof.repairSchema;
   if (stoppedPurpose === "settings") admittedRecord.protectedSettingsUpgrade = { kind: "inspection" };
   return admitted;
 }

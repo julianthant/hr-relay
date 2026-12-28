@@ -3,7 +3,7 @@ import type { ProfileDatabaseBinding } from "../../../models/profiles/profile.js
 import { retainAuthoritySourceClosure } from "../source-closure.js";
 import { readMetaRow } from "./authority-connection.js";
 import { assertLiveProfileDatabaseBinding } from "./profile-local-databases.js";
-import { openReadOnlyDatabase, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
+import { AuthoritySourceChangedError, openReadOnlyDatabase, readonlyAuthorityImage, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 
 const LIVE_READ_BUSY_TIMEOUT_MS = 5000;
@@ -34,8 +34,15 @@ export function readLiveAuthorityMeta(path: string): ReturnType<typeof readMetaR
 export function readSeededAuthorityMeta(path: string, binding: ProfileDatabaseBinding) {
   return withReadonlyAuthoritySnapshot(path, database => {
     const copy = database.location();
-    if (copy === null || copy === path) throw new Error("seeded-authority-copy-required");
+    const image = readonlyAuthorityImage(database);
+    if (copy === null || copy === path || image?.path !== path) throw new Error("seeded-authority-copy-required");
     assertLiveProfileDatabaseBinding(copy, binding);
-    return readMetaRow(database);
+    return {
+      meta: readMetaRow(database),
+      assertCurrent() {
+        requireDatabaseSourcePath(path);
+        if (image.currentFiles() !== image.copy.files) throw new AuthoritySourceChangedError();
+      },
+    };
   }, LIVE_READ_BUSY_TIMEOUT_MS, "reader");
 }
