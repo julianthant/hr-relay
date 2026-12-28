@@ -1,3 +1,5 @@
+import * as installed from "../../../../src/backend/runs/lifecycle/held-check-retry.js";
+import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { RunCheckpointRecordSchema, type RunCheckpointRecord } from "../../../../src/models/workflow/checkpoint.js";
 import { interruptedBinding, rejectCheckDamage } from "../../../support/helpers/backend/held-check-replays.js";
 import { timelineCheckpointReference } from "../../../../src/models/events/timeline.js";
@@ -435,6 +437,22 @@ it.each([
   ["done", "held"], ["cancelled", "held"], ["backoff", "held"], ["done", "cold"], ["cancelled", "cold"], ["backoff", "cold"],
 ] as const)("restores a transient read retry paused at %s through %s", async (stop, recovery) => {
   const { h, descriptor, parked, runId } = await singleReadCheck(true);
+  const reads = h.stores.stores.flatMap(store => Object.values(store.tasks)).filter(task => task.impl.retry);
+  assert.equal(reads.length, 1);
+  const policies = vi.spyOn(installed, "retryingReads").mockReturnValue(reads);
+  try {
+    await interruptedRetry({ h, descriptor, parked, runId }, stop, recovery);
+  } finally { policies.mockRestore(); }
+});
+
+it("matches every installed read retry policy before a worker loads its stores", () => {
+  const reads = taskStoreRegistry.stores.flatMap(store => Object.values(store.tasks)).filter(task => task.impl.retry);
+  assert.equal(installed.retryingReads().length, reads.length);
+  for (const task of reads) assert.ok(installed.retryingReads().includes(task));
+});
+
+async function interruptedRetry({ h, descriptor, parked, runId }: Awaited<ReturnType<typeof singleReadCheck>>,
+  stop: "done" | "backoff" | "cancelled", recovery: "cold" | "held") {
   const schedule = h.scheduler.schedule.bind(h.scheduler);
   const spy = vi.spyOn(h.scheduler, "schedule").mockImplementation((deadline, fire) => {
     const handle = schedule(deadline, fire);
@@ -466,7 +484,7 @@ it.each([
   rejectCheckDamage({ database, clock: h.clock }, descriptor, runId, { runStateFacts: { ...runStateFacts, list: () => wrong } });
   recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
   assert.deepEqual(h.world.events, stop === "backoff" ? [] : ["read:absent"]);
-});
+}
 
 it.each([["ordinary", "cold"], ["ordinary", "held"], ["renewed", "cold"], ["renewed", "held"]] as const)(
   "restores Not saved with reads after an %s Pause through %s", async (history, recovery) => {

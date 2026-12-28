@@ -39,6 +39,7 @@ import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/
 import { registerBoundFixtureWorker } from "../synthetic-database-admission.js";
 
 interface RoundTrip {
+  readonly stores: ReturnType<typeof defineTaskStoreRegistry>;
   readonly profile: Awaited<ReturnType<typeof createBoundProfileFixture>>;
   readonly database: AuthorityDatabase;
   readonly clock: TestClock;
@@ -291,7 +292,7 @@ export function createParkedWriteRoundTripTestWorld(queuedRun = writeFixtureQueu
       const successor = await reopenFromBackup(database, clock);
       return { database: successor, resume: workerResume({ ...prepared, database: successor }, executionDescriptor) };
     };
-    return { profile, database, clock, world, kernel, scheduler, enqueue, park, resume, restart, restoreBackup, logs: prepared.logs, spans: recorded.events };
+    return { profile, database, clock, world, kernel, scheduler, enqueue, park, resume, restart, restoreBackup, stores: prepared.stores, logs: prepared.logs, spans: recorded.events };
   }
 
   return { roots, openDatabases, cleanup, roundTrip, parkedIntent, ...resolutionCommands(openDatabases) };
