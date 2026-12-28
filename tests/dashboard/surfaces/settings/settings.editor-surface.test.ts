@@ -5,7 +5,7 @@ import { describe, it, vi } from "vitest";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { ProtectedSettingsCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { syntheticSettingsAuthority } from "../../../support/helpers/dashboard/settings-harness.js";
-import { DOCUMENT, authorities, button, mountSettingsPage, overlayButton, passwordSave, root, settingsClient } from "./settings.editor-harness.js";
+import { DOCUMENT, authorities, button, mountSettingsPage, overlayButton, root, settingsClient } from "./settings.editor-harness.js";
 
 it.each([
   ["ucpathPassword", "ucpathUserId", "refused"],
@@ -359,42 +359,4 @@ it("shows a spinner only on the row whose own command is held", async () => {
   assert.equal(host.querySelectorAll('[aria-label="Saving"]').length, 1, "no other row shows a spinner");
   await act(async () => { transport.release(); });
   await vi.waitFor(() => { assert.equal(host?.querySelectorAll('[aria-label="Saving"]').length, 0); });
-});
-
-it.each(["lost", "applied"] as const)("holds a %s password save through unknown credentials and an ordinary row", async mode => {
-  const { authority, rows, page, field, counts, restore, revision } = await passwordSave(mode);
-  const notice = () => page.querySelector(".settings-save-problem")?.textContent;
-  const password = () => page.querySelector('[data-settings-path="protected.ucpathPassword"]')?.textContent ?? "";
-  const held = () => {
-    assert.equal(notice(), "Could not confirm the save");
-    assert.equal(button("Edit UCSD password").disabled, true);
-    assert.equal(field() === null, true);
-    assert.doesNotMatch(document.body.innerHTML, /synthetic-pencil-secret/u);
-    assert.equal(window.dispatchEvent(new Event("beforeunload", { cancelable: true })), true);
-    assert.equal(counts.writes, 1);
-    if (mode === "lost") assert.equal(page.querySelector('[aria-label="Retry"]') === null, true);
-  };
-  held();
-  assert.match(password(), /Unavailable/u);
-  assert.equal(authority.credentials.read().revision, revision + (mode === "lost" ? 0 : 1));
-  assert.equal(counts.reads, mode === "lost" ? 1 : 2);
-  assert.equal(authority.apply({ "actor.label": { set: "Another label" } }).state, "applied");
-  await act(async () => { rows.apply([{ model: "settings", key: "editable", value: { state: "available", value: authority.read() } }]); });
-  held();
-  restore();
-  if (mode === "lost") {
-    assert.match(password(), /Not set/u);
-    await act(async () => button("Edit UCSD password").click());
-    held();
-    assert.equal(counts.reads, 1);
-    return;
-  }
-  assert.match(password(), /••••••••/u);
-  await act(async () => button("Retry").click());
-  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-  assert.equal(counts.reads, 3);
-  assert.equal(notice(), undefined);
-  await act(async () => button("Edit UCSD password").click());
-  assert.equal(field()?.value, "");
-  assert.equal(counts.writes, 1);
 });

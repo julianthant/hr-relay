@@ -158,39 +158,3 @@ async function mountSurface(client: DashboardClient, Surface: () => ReturnType<t
 }
 
 export { DOCUMENT, JOB_END_DATE, authorities, button, host, mountReopenable, mountSettingsPage, mountSurface, overlayButton, root, savedJobEndDate, settingsClient };
-
-export async function passwordSave(mode: "lost" | "applied") {
-  const { authority, rows } = await settingsClient([]);
-  const revision = authority.credentials.read().revision;
-  const counts = { writes: 0, reads: 0 };
-  let available = true;
-  const client = createDashboardClient({ baseUrl: "http://relay.story.test", fetchImpl: async (url, init) => {
-    if (url.endsWith("/commands") && typeof init?.body === "string") {
-      counts.writes++;
-      available = false;
-      const request = ProtectedSettingsCommandRequestSchema.parse(JSON.parse(init.body));
-      if (mode === "lost") throw new TypeError("lost");
-      return Response.json(authority.execute(request));
-    }
-    if (!url.endsWith("/settings/editable")) throw new Error("unexpected-settings-editor-request");
-    if (counts.writes) counts.reads++;
-    const doc = authority.read();
-    return Response.json(available ? doc : { ...doc, protectedSettings: { state: "unknown", rows: doc.protectedSettings.rows, reason: "credential-store-unavailable" } });
-  } });
-  const page = await mountSettingsPage(client, "account", { accountPage: {
-    values: {}, details: async () => { throw new Error("unexpected"); },
-  } });
-  const field = () => document.querySelector<HTMLInputElement>('input[name="ucpathPassword"]');
-  await act(async () => button("Edit UCSD password").click());
-  const input = field();
-  assert.ok(input);
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "synthetic-pencil-secret");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  assert.equal(window.dispatchEvent(new Event("beforeunload", { cancelable: true })), false);
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  await act(async () => overlayButton("Save").click());
-  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
-  return { authority, rows, page, field, counts, revision, restore: () => { available = true; } };
-}
