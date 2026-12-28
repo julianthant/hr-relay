@@ -165,6 +165,14 @@ function fingerprint(directory: string) {
 
 type Fingerprint = ReturnType<typeof fingerprint>;
 
+class SheetsFailure extends Error {}
+
+function sidecars(snapshot: Fingerprint) {
+  const categories = [...snapshot.entries.values()].map(entry => entry.category);
+  const count = (category: string) => categories.filter(value => value === category).length;
+  return `WAL=${count('SQLite WAL')} SHM=${count('SQLite shared memory')} journal=${count('SQLite journal')}`;
+}
+
 function assertUnchanged(before: Fingerprint, after: Fingerprint) {
   const changes: string[] = [];
   for (const [entry, original] of before.entries) {
@@ -176,7 +184,10 @@ function assertUnchanged(before: Fingerprint, after: Fingerprint) {
   for (const [entry, current] of after.entries) {
     if (!before.entries.has(entry)) changes.push('added ' + current.category);
   }
-  assert.ok(changes.length === 0 && before.digest === after.digest, 'Seeded store changed (' + changes.sort().join(', ') + ')');
+  if (changes.length || before.digest !== after.digest) {
+    const detail = changes.length ? changes.sort().join(', ') : 'digest mismatch';
+    throw new SheetsFailure(`Seeded store changed (${detail}) [before ${sidecars(before)}, after ${sidecars(after)}]`);
+  }
 }
 
 async function seeded(directory: string) {
