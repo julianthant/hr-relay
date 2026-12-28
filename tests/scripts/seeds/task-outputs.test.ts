@@ -257,3 +257,28 @@ it("refuses a finished action whose operator field has no sample output", () => 
     .toThrow(/^sample-task-output-missing: ucpath-transaction-lookup search-transactions shows /u);
   expect(() => { refuseMissingOutput(separation.workflow, "name-search"); }).not.toThrow();
 });
+
+
+it("carries varied historical failed people into finished task facts and Logs without inventing a failed task output", () => {
+  const failed = plan.runs.filter(row => !("live" in row) && row.state === "failed");
+  const observedPeople = new Set<string>();
+  for (const row of failed) {
+    const person = personIn(row);
+    const identity = new Set(["emplId", "eid", "employeeId", "observedEmployeeId", "expectedEid"]);
+    const failure = row.events.find(event => event.t === "span.ended" && event.kind === "task" && event.outcome === "failed");
+    expect(failure).toBeDefined();
+    for (const read of outputsOf(row)) {
+      const ids = valuesNamed(read.output, identity);
+      expect(ids).toEqual(ids.map(() => person.eid));
+      if (ids.length > 0) observedPeople.add(person.name);
+      expect(read.ended.ts <= (failure?.ts ?? "")).toBe(true);
+      expect(read.ended.spanPath).not.toBe(failure?.spanPath);
+      expect(observedOf(row).find(event => event.spanPath === read.ended.spanPath)).toMatchObject({
+        runId: row.run.envelope.runId, attempt: row.run.envelope.attempt, traceId: row.run.envelope.traceId,
+        nodeId: read.nodeId, taskId: read.taskId,
+      });
+    }
+    expect(observedOf(row).some(event => event.spanPath === failure?.spanPath)).toBe(false);
+  }
+  expect(observedPeople.size).toBeGreaterThanOrEqual(4);
+});
