@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it } from "vitest";
 import { everydayHistory } from "../../../../scripts/seeds/everyday.js";
+import { composeQueueSummaries } from "../../../../src/backend/app/composition/dashboard/queue-summaries.js";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import { DESCRIPTORS, descriptorSetHash } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
@@ -36,13 +37,20 @@ it("persists static sample workflow titles across states and serves them in Queu
       }] } } } } : row) };
   } };
   const population = seed.build([]);
+  expect([...new Set(population.runs.map(row => row.run.envelope.workflow))].sort()).toEqual([
+    "emergency-contact", "i9-check-start", "oath-signature", "oath-upload", "onbase-lookup", "onboarding",
+    "person-lookup", "separations", "ucpath-check", "ucpath-transaction-lookup", "work-study",
+  ]);
   const path = historyArchivePath(fixture.stateRoot);
   using local = new DatabaseSync(fixture.path, { readOnly: true });
   writeCopyHistorySeed(local, path, binding, false, seed);
   const history = fixture.database.history.dashboardHistory();
   const resolve = (id: string) => DESCRIPTORS.find(descriptor => descriptor.id === id);
-  const reader = new RunRecordService({ database: history, clock, ids: systemIdFactory,
+  const service = new RunRecordService({ database: history, clock, ids: systemIdFactory,
     publishQueued: () => { throw new Error("sample title read attempted a write"); }, resolveDescriptor: resolve });
+  const reader = { read: service.read.bind(service), list: service.list.bind(service),
+    withRunTreeSnapshot: service.withRunTreeSnapshot.bind(service),
+    summaries: { ...composeQueueSummaries(history), activity: () => { throw new Error("unexpected Activity read"); } } };
   const projection = createOperatorProjection({ database: history, reader, clock, stateRoot: fixture.stateRoot,
     appVersion: "0.1.0", descriptorSetHash: descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint)),
     ledger: createTransactionHistory(history.authority), descriptors: { resolve } });
@@ -101,7 +109,8 @@ it.each(["id", "version", "contractFingerprint"] as const)("refuses a sample des
   if (descriptor === undefined) throw new Error("sample descriptor missing");
   const seed: CopyHistorySeed = { fromDay: history.fromDay, build(existing) {
     const plan = history.build(existing);
-    return { ...plan, runs: plan.runs.map(row => row.run.envelope.workflow === "separations" ? { ...row, workflow: descriptor, run: RunRecordSchema.parse({ ...row.run, envelope: { ...row.run.envelope,
+    return { ...plan, runs: plan.runs.map(row => row.run.envelope.workflow === "separations"
+      ? { ...row, workflow: descriptor, run: RunRecordSchema.parse({ ...row.run, envelope: { ...row.run.envelope,
       ...(field === "id" ? { workflow: "person-lookup" } : field === "version" ? { descriptorVersion: descriptor.version + 1 } : { contractFingerprint: "f".repeat(64) }),
     } }) } : row) };
   } };
