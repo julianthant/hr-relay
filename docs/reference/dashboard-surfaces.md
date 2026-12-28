@@ -172,9 +172,22 @@ checklist. Run Detail refuses the run.
 Logs read the timeline independently. A step with passed and skipped substeps completes, and a
 step with only recorded skips is skipped. Logs retain each durable skip and any recorded reason.
 A node without execution evidence remains pending unless a review, authenticated replay, or retained
-terminal dependency record for the displayed run accounts for it. After a recorded step failure,
-Logs marks later categories and later members of the failed category with no recorded activity
-as Not reached. A parked write carries its separate confirmation state.
+terminal dependency record for the displayed run accounts for it. The timeline shows a pending step
+as Upcoming only while the run can still reach it, which includes an interrupted run. When the run
+has ended, the bar, its accessible name, its card and the card's substeps say what the record proves:
+
+| Label | Meaning |
+| --- | --- |
+| Not reached | The run failed or was cancelled before this step |
+| Not run | A finished dry run did nothing in this step. It shows no time |
+| Partly run | A finished dry run did some of the step |
+| Previewed | The dry-run result says the step was previewed |
+| Not recorded | The run has no record of the step, so it may have run |
+| Partly recorded | Only some of the step has a record |
+
+A finished live run uses Not recorded, never Not run, because a missing record does not prove that a
+save did not happen. A dry run whose result cannot be read uses Not recorded for a step that has a log
+line. A parked write carries its separate confirmation state.
 
 In the [seeded dashboard](../../scripts/profiles/README.md#seeded-dashboards-for-documentation),
 [the sample generator](../../scripts/profiles/seed-run.ts) records conditional skips, unselected branches and child joins
@@ -182,10 +195,11 @@ at the boundary between actions. In Separations, open Confirm the save and focus
 Approval shows a skip while UCPath still needs confirmation. The separate spreadsheet review waits
 at Extract. In Onboarding, the running example shows step 5 of 7 and keeps later actions pending.
 The Onboarding examples follow an existing person, so the completed one previews the concurrent hire,
-leaves the actions that need its receipt pending and marks the new-hire actions as
+leaves the actions that need its receipt Not run and marks the new-hire actions as
 Skipped · Another path was selected. Oath Signature examples follow a
 signed oath and skip the unsigned path the same way. Oath Upload and Emergency Contact dry runs only
-preview the runs they start for each person, so the actions that need those results stay pending. A
+preview the runs they start for each person, so the actions that need those results say Not run.
+Finished samples store no readable dry-run result, so an action they only previewed also says Not run. A
 sample waiting for Duo asks for the system its current action opens. A sample waiting at a spreadsheet
 review keeps each comparison before it. The spreadsheet row stays with the first comparison that has the
 Employee ID or email address, as in a live run.
@@ -406,7 +420,7 @@ system context; read/fill rows retain their labels and complete values. Search, 
 and jump targets retain full identities and text even when paint is clipped. Local log decisions
 append a result note and may continue a preview timeline; those transitions are not external receipts.
 
-`LogTimelineStage` has stable ID, label, state, optional time/duration/step target, and substeps.
+`LogTimelineStage` has stable ID, label, state, optional time/duration/step target/status label, and substeps.
 States are `completed`, `active`, `waiting`, `failed`, `pending`, `skipped`, and `cancelled`.
 The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A claimed run shows it with the first step's heading before any step logs. During a Duo wait, the step name stays above the hatched bar. One amber line below it shows “Duo · 11m 39s” with the live elapsed time. The Run Detail header omits the Needs Duo badge and its dot beside the name, leaving no gap. The DRY RUN badge stays visible for a dry run. The log entry under the step title reads “Approve the Duo push on your phone to sign in to &lt;system&gt;.” The log time column shows only the timestamp. A paused run marks the step it stopped in, or the last finished step, "Paused".
 

@@ -20,7 +20,7 @@ const STRIP_LABELS = new Map([
 
 function StepCard({ stage, label }: { stage: LogTimelineStage; label: string }) {
   const live = useContext(LiveLogContext) && inProgress(stage.state);
-  const when = stage.state === "pending" ? undefined : stage.durationLabel ?? stage.time;
+  const when = stage.state === "pending" && stage.statusLabel === undefined ? undefined : stage.durationLabel ?? stage.time;
   return <div className="log-step-card" data-dense={stage.substeps.length > 12 || undefined}>
     <p className="log-step-card-head"><span className="log-step-card-title">{stage.label}</span><span className="log-step-card-meta">{when === undefined ? label : `${label} · ${when}`}</span></p>
     {stage.substeps.length > 0 && <ol aria-label={`${stage.label} substeps`} className="log-step-card-rows">{stage.substeps.map(substep => {
@@ -63,7 +63,7 @@ function stepTrigger(stage: LogTimelineStage, name: string, label: string, timer
 
 function stepMeta(stage: LogTimelineStage, label: string) {
   if (stage.state === "completed") return stage.durationLabel;
-  return stage.state === "pending" ? undefined : label;
+  return stage.state === "pending" ? stage.statusLabel : label;
 }
 
 function TimelineCell({ stage, current, align, panel, onJump, timerId }: {

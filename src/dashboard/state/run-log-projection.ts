@@ -8,6 +8,7 @@ import { REPLACED_READING, typedValuesEntry, usesTypedEntry } from "../surfaces/
 import { ucpathFoundPresentation, type UcpathFoundPresentation } from "../surfaces/run-detail/logs/ucpath-found-model.js";
 import { plainStepLabel } from "./log-display.js";
 import { decisionEventIds, decisionSteps } from "./run-log-decisions.js";
+import { endedTimeline } from "./run-log-ended-stages.js";
 import { requireNative, RunLogIdentityError, validateRunLogSnapshot, type CategoryOf, type RunLogSnapshot, type TimelineCategory, type TimelineEvent } from "./run-log-identity.js";
 import { cancelledEnding, entryWithSystem, heldSteps, reasoned, runDecisionStep, systemName, timelineState } from "./run-log-notes.js";
 import { rowSteps, type PlacedStep } from "./run-log-rows.js";
@@ -177,19 +178,10 @@ export type RunLogProjection = Readonly<{ steps: readonly LogStep[]; timeline: r
 export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardClient, "artifactUrl">): RunLogProjection {
   const { categories, categoryOf } = validateRunLogSnapshot(snapshot);
   const { detail, sections } = snapshot;
-  const grouped = groupSteps([...rowSteps(snapshot, client), ...decisionSteps(detail, sections), ...eventSteps(snapshot)], categoryOf);
+  const rows = rowSteps(snapshot, client);
+  const grouped = groupSteps([...rows, ...decisionSteps(detail, sections), ...eventSteps(snapshot)], categoryOf);
   const stages = categories.map(category => timelineStage(category, grouped.find(({ nodeId }) => categoryOf(nodeId) === category)?.step));
-  const lastReached = stages.findLastIndex(stage => stage.state !== "pending"
-    || stage.substeps.some(step => step.state !== "pending"));
-  const stoppedAtFailure = detail.header.status === "failed" && stages[lastReached]?.state === "failed";
-  const timeline = stages.map((stage, index) => {
-    if (detail.header.status !== "failed") return stage;
-    if (stoppedAtFailure && index > lastReached) return { ...stage, statusLabel: "Not reached" };
-    if (stage.state !== "failed") return stage;
-    const lastMember = stage.substeps.findLastIndex(step => step.state !== "pending");
-    return { ...stage, substeps: stage.substeps.map((step, position) => position > lastMember
-      ? { ...step, statusLabel: "Not reached" } : step) };
-  });
+  const timeline = endedTimeline(stages, { detail, preview: snapshot.logs.dryRunPreview, loggedNodes: new Set(rows.map(row => row.nodeId)) });
   const recorded = grouped.length > 0 ? grouped.map(placed => namedStep(placed, categoryOf)) : heldSteps(detail.heldBeforeStart);
   const ucpathFindings = ucpathFindingsOf(snapshot);
   return { steps: [...recorded, ...closingSteps(detail, recorded)], timeline, ...(ucpathFindings === undefined ? {} : { ucpathFindings }) };
