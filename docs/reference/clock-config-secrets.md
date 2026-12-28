@@ -628,12 +628,19 @@ injection from a module the caller does not import remains outside the walk.
 
 `npm run dashboard -- --seeded --interactive` serves the everyday store through the ordinary backend
 instead of the read-only root. It runs Person Lookup in real worker processes over synthetic sessions.
-It refuses `main`, `--ref`, `--window` and every other scenario. A preload in the backend, each child
-and each thread refuses connections outside loopback and to the installed profiles' ports, commands
-other than guarded Node processes, SQLite observers and `/bin/ps`, and the system keychain. `HOME`
-points beside the temporary store. The request gate admits reads, run lifecycle commands,
-notifications, workers and starts for Person Lookup only, and refuses test subjects, workbooks,
-settings, accounts, Duo, the Assistant and uploads. The preload does not confine file reads.
+It refuses `main`, `--ref`, `--window` and every other scenario. A preload in the backend, its workers
+and their threads refuses connections outside loopback and to the installed profiles' ports, name lookups
+other than loopback, and the system keychain. It starts only `/bin/ps`, Node scripts that load the same
+preload first, and inline store observers. Each observer loads its own preload, which refuses every
+connection, command and thread. Children that carry `NODE_OPTIONS` or use a shell are refused.
+
+`HOME`, and `USERPROFILE` on Windows, point to `<store>.home` beside the temporary store, and no display is
+probed. The backend and each worker check the preload and that home before they open the store or take a
+lock, and refuse to start without both. A worker exits when its backend disconnects. The request gate
+admits reads, run lifecycle commands, notifications, workers and starts for Person Lookup only, and
+refuses test subjects, workbooks, settings, accounts, Duo, the Assistant and uploads. The preload does not
+confine file reads or a thread that a package starts with its own Node arguments. The [local guide](../guides/running-locally.md#interactive-sample)
+lists the sample people.
 
 A store serves one seeded dashboard at a time. The launcher holds the reservation folder
 `<store>.seeded-running` beside the store until both the backend and Vite have closed. Each launch

@@ -5,15 +5,14 @@ import { defineSeededLaunch, SeededLaunchRefusedError } from "../../src/models/c
 import {
   DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, SEEDED_LAUNCH_ENV, windowsLocalApplicationData, workerBootstrapEnvironment,
 } from "../../src/models/config/secrets.js";
+import { guardedEntry, rehearsalEnvironment } from "../seeds/interactive-launch.js";
 import type { DashboardLauncherOptions } from "./dashboard.js";
 
 const INTERACTIVE_ROOT = new URL("../seeds/interactive-dashboard.ts", import.meta.url);
-const INTERACTIVE_PRELOAD = new URL("../seeds/interactive-preload.ts", import.meta.url).href;
 const SEEDED_ROOT = new URL("../../src/backend/app/bootstrap/seeded-dashboard.ts", import.meta.url);
 
 export function seededBackendArguments(interactive: true | undefined): readonly string[] {
-  const loader = interactive === true ? ["--import", INTERACTIVE_PRELOAD] : [];
-  return [...workerExecArgv(["--conditions=development", ...loader]), fileURLToPath(interactive === true ? INTERACTIVE_ROOT : SEEDED_ROOT)];
+  return interactive === true ? guardedEntry(INTERACTIVE_ROOT) : [...workerExecArgv(["--conditions=development"]), fileURLToPath(SEEDED_ROOT)];
 }
 
 export function seededChildEnvironment(options: DashboardLauncherOptions): NodeJS.ProcessEnv | undefined {
@@ -27,6 +26,6 @@ export function seededChildEnvironment(options: DashboardLauncherOptions): NodeJ
   }
   return { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: options.profile ?? "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
     [SEEDED_LAUNCH_ENV]: JSON.stringify(seeded),
-    ...(options.interactive === true ? { HOME: `${seeded.storeDirectory}.home` } : {}),
+    ...(options.interactive === true ? rehearsalEnvironment(seeded.storeDirectory) : {}),
     ...(process.platform === "win32" ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) };
 }

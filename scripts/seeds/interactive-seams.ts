@@ -7,13 +7,7 @@ import type { ProfileOnboardingDuoProvider } from "../../src/backend/profiles/on
 import type { DuoCeremonyGateFactory } from "../../src/backend/runtime/gates/duo-ceremony-gate.js";
 import { requiredPreflightChecks } from "../../src/models/preflight/preflight.js";
 import { PREFLIGHT_CHECKS } from "../../src/models/runtime/runtime-dependencies.js";
-
-export class InteractiveRehearsalRefusedError extends Error {
-  constructor(boundary: "duo" | "workflow" | "scenario" | "preflight") {
-    super(`interactive-rehearsal-${boundary}-refused`);
-    this.name = "InteractiveRehearsalRefusedError";
-  }
-}
+import { InteractiveRehearsalRefusedError } from "./interactive-launch.js";
 
 const refuseDuo = (): Promise<never> => Promise.reject(new InteractiveRehearsalRefusedError("duo"));
 

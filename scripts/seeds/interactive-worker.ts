@@ -1,5 +1,7 @@
+import { rehearsalStore } from "./interactive-process.js";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { WORKER_ORPHAN_EXIT_MS } from "../../src/backend/app/bootstrap/stop-limit.js";
 import { composeWorkerRuntime } from "../../src/backend/app/composition/worker-compose.js";
 import { rebuildRuntimeIsolation } from "../../src/backend/app/config/runtime-isolation.js";
 import { acquireSharedRuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
@@ -7,24 +9,29 @@ import { WorkerRuntimeLifetimeLock } from "../../src/backend/storage/admission/l
 import { PositiveIntSchema } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { INTERACTIVE_WORKFLOW } from "./interactive-requests.js";
-import { InteractiveRehearsalRefusedError, openInteractiveStore, refusedDuoCeremonies, simulatedPreflight } from "./interactive-seams.js";
+import { InteractiveRehearsalRefusedError } from "./interactive-launch.js";
+import { openInteractiveStore, refusedDuoCeremonies, simulatedPreflight } from "./interactive-seams.js";
 import { createInteractiveSessions } from "./interactive-sessions.js";
 
 async function runInteractiveWorker([port, subcommand, ...args]: readonly string[]): Promise<number> {
   const [workflowId] = args;
   if (subcommand !== "worker" || workflowId !== INTERACTIVE_WORKFLOW) throw new InteractiveRehearsalRefusedError("workflow");
   const controller = new AbortController();
-  const lock = await WorkerRuntimeLifetimeLock.receive(PositiveIntSchema.parse(Number(port)),
-    () => { controller.abort(new Error("interactive-rehearsal-parent-disconnected")); });
+  openInteractiveStore(rehearsalStore);
+  const lock = await WorkerRuntimeLifetimeLock.receive(PositiveIntSchema.parse(Number(port)), () => {
+    controller.abort(new Error("interactive-rehearsal-parent-disconnected"));
+    setTimeout(() => process.exit(1), WORKER_ORPHAN_EXIT_MS);
+  });
   const { workspace } = lock;
-  openInteractiveStore(workspace);
+  if (workspace !== rehearsalStore) throw new InteractiveRehearsalRefusedError("home");
   const machine = acquireSharedRuntimeAdmission(workspace, lock);
   try {
     const report = await composeWorkerRuntime({ lifetimeLock: lock, stopSignal: controller.signal, admission: machine,
       repoRoot: fileURLToPath(new URL("../..", import.meta.url)), isolation: rebuildRuntimeIsolation, env: {}, args, clock: systemClock,
       ids: { uuid: randomUUID }, preflightRunnerFactory: simulatedPreflight, duoCeremony: refusedDuoCeremonies,
       createSessionFactory: () => createInteractiveSessions({ clock: systemClock, signal: controller.signal, workflowId, workspace }) });
-    return report.closure === "unproved" ? 1 : 0;
+    if (report.closure === "unproved") return 1;
+    return typeof process.exitCode === "number" ? process.exitCode : 0;
   } finally { machine.release(); }
 }
 
