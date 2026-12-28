@@ -1,7 +1,7 @@
 import * as privatePath from "../../../../src/backend/storage/private-path.js";
 import { once } from "node:events";
 import { startOwnedChild } from "../../../support/helpers/owned-child.js";
-import { collideActivation, checkCompletedRestart, damageActivatedLayout, damageLayoutPeer, assertInterruptedLayout,
+import { collideActivation, checkCompletedRestart, damageMovingPlan, damageActivatedLayout, damageLayoutPeer, assertInterruptedLayout,
   legacyLayoutFiles, seedLayoutPredecessor, corruptPrestate, seedInterruptedPin, seedCompletePrefix } from "../../../support/fixtures/storage/fixed-layout-predecessor.js";
 import { testProcessImport } from "../../../support/compiled-process.js";
 import { credentialKeychainTestEnvironment } from "../../../support/helpers/credential-keychain-fake.js";
@@ -437,7 +437,8 @@ function layoutEvidence(workspace: string, target: string) {
 }
 
 it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "missing database", "unusable database", "restore interrupted", "prior lock", "unknown pin",
-  "normal pending", "altered enrollment", "missing enrollment", "stale v2", "old enrollment", "sync fault", "omitted plan", "late journal", "snapshot collision", "command collision", "protected collision", "audit collision", "changed backup", "changed last image", "substituted stage"] as const)(
+  "normal pending", "altered enrollment", "missing enrollment", "stale v2", "old enrollment", "sync fault", "omitted plan", "moving duplicate", "moving snapshot", "moving command", "moving audit", "moving foreign", "moving invalid",
+  "late journal", "snapshot collision", "command collision", "protected collision", "audit collision", "changed backup", "changed last image", "substituted stage"] as const)(
   "proves every layout member before resuming mixed witnesses (%s)", async point => {
     const f = await predecessor(true, CURRENT_AUTHORITY_SCHEMA_VERSION, true), workspace = f.profile.workspace;
     const other = await createBoundProfileFixture({ workspace, email: `second-${BOUND_FIXTURE_SIGN_IN.email}` });
@@ -461,14 +462,15 @@ it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "m
       const path = join(target, ".tracker", "fixed-layout.json");
       const moving = readFixedLayoutIntent(target);
       assert.ok(moving);
-      if (point === "omitted plan") writeFileSync(path, JSON.stringify({ ...moving, profiles: [first] }));
+      const invalidMove = damageMovingPlan(point, target, f.before);
       await lifetime.close();
       lifetime = await RuntimeLifetimeLock.acquire(0);
-      if (point === "omitted plan") {
+      if (invalidMove) {
         const before = layoutEvidence(workspace, target);
         await assert.rejects(start());
         assert.deepEqual(layoutEvidence(workspace, target), before);
         assert.equal(publish.mock.calls.length, 0);
+        await assertRuntimeLifetimeHeld(lifetime);
         return;
       }
       const renew = async () => {

@@ -166,7 +166,25 @@ it.each(["locator", "premature", "out of order", "leftover", "replacement"])("bi
   const restarted = await runtimeLifetimeLock();
   const resume = () => prepareApplicationDataWorkspace(source, target, restarted, { hostFacts });
   if (point === "locator") {
+    const stage = join(control, `.fixed-layout-${intent.operationId}.stage`);
+    const original = statSync(stage);
+    const fault = vi.spyOn(fs, "fsyncSync").mockImplementation(fd => {
+      if (fs.fstatSync(fd).ino === original.ino) throw new Error("resume sync fault");
+      sync(fd);
+    });
+    syncBuiltinESMExports();
+    const evidence = () => [sourceTracker, targetTracker].map(root => fixedLayoutEntries(root));
+    const before = evidence();
+    try { await assert.rejects(resume(), /resume sync fault/u); }
+    finally {
+      fault.mockRestore();
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual(evidence(), before);
+    await assertRuntimeLifetimeHeld(restarted);
     await resume();
+    const current = statSync(join(control, "locator.json"));
+    assert.deepEqual([current.dev, current.ino], [original.dev, original.ino]);
     assert.equal(readFixedLayoutIntent(target)?.phase, "complete");
     assert.equal(fs.readFileSync(join(control, "locator.json"), "utf8"), locator.content);
   } else {

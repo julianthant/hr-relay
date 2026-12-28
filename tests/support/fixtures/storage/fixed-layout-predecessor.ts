@@ -175,7 +175,7 @@ export function collideActivation(point: string, target: string, before: {
 }) {
   if (!point.endsWith("collision")) return;
   const journal = readFixedLayoutIntent(target);
-  assert.ok(journal && journal.phase === "configuring");
+  assert.ok(journal && (journal.phase === "configuring" || journal.phase === "moving"));
   const plans = structuredClone(journal.profiles);
   const plan = plans.find(row => row.profileId === before.binding.profileId);
   assert.ok(plan?.priorActive && plan.settingsUpdate);
@@ -276,4 +276,24 @@ export async function checkCompletedRestart(point: string, target: string, run: 
     await run.renew();
     await run.start();
   }
+}
+
+export function damageMovingPlan(point: string, target: string, before: Parameters<typeof collideActivation>[2]) {
+  if (point !== "omitted plan" && !point.startsWith("moving ")) return false;
+  const journal = readFixedLayoutIntent(target);
+  assert.ok(journal && journal.phase === "moving");
+  const plan = structuredClone(journal);
+  const [first, last] = plan.profiles;
+  const locator = plan.bindings.find(row => row.role === "locator");
+  assert.ok(first && last && locator);
+  if (point === "omitted plan") plan.profiles = [first];
+  else if (point === "moving duplicate") last.snapshot.configSnapshotId = first.snapshot.configSnapshotId;
+  else if (point === "moving invalid") locator.content = "{";
+  else if (point === "moving foreign") locator.content = JSON.stringify({ schemaVersion: 3, installationId: randomUUID(), generation: 0 }) + "\n";
+  else {
+    collideActivation(point.slice(7) + " collision", target, before);
+    return true;
+  }
+  writeFileSync(join(target, ".tracker", "fixed-layout.json"), JSON.stringify(plan) + "\n");
+  return true;
 }
