@@ -270,6 +270,13 @@ it("refuses Run next and Rename on a queued parked-write continuation and keeps 
     const result = queueEdit(kernel, queued, type);
     assert.ok(result.state === "rejected");
     assert.equal(result.code, "policy-refused");
+    const denial = commandAudits.findByCommand(result.commandId);
+    assert.ok(denial);
+    assert.equal(denial.request.type, type);
+    assert.deepEqual(denial.result, result);
+    assert.deepEqual(denial.versionChanges, []);
+    assert.deepEqual(kernel.execute(denial.request), result);
+    assert.deepEqual(commandAudits.findByCommand(result.commandId), denial);
     assert.deepEqual(runs.get(queued.envelope.runId), queued);
   }
   assert.deepEqual(commandAudits.findByCommand(command.commandId), audit);
