@@ -284,13 +284,9 @@ it.each(['rename', 'delete', 'read failure', 'concurrent rename'])('waits for th
     await act(async () => cancel.click());
     await act(async () => close.click());
     assert.ok(dialog.isConnected);
-    await act(async () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    });
+    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
     assert.ok(dialog.isConnected);
-    await act(async () => {
-      document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
-    });
+    await act(async () => { document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true })); });
     assert.ok(dialog.isConnected);
     if (mode === 'concurrent rename') {
       const result = await screen.write({ operation: 'rename', conversationId, expectedRevision: 4, title: 'Other window' });
