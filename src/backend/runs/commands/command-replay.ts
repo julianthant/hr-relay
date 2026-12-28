@@ -16,7 +16,7 @@ const OrdinarySettingsReplayVerificationSchema = z.strictObject({
 
 const ProtectedSettingsReplayVerificationSchema = ProtectedSettingsReadbackSchema;
 
-function commandAudit(repositories: AuthorityRepositories, request: CommandRequest) {
+export function commandAudit(repositories: AuthorityRepositories, request: CommandRequest) {
   return repositories.commandAudits.findByCommand(request.commandId);
 }
 

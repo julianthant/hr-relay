@@ -1,3 +1,4 @@
+import { commandAudit } from "../commands/command-replay.js";
 import { terminalEvidenceResult } from "../../../models/run/result.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
@@ -35,7 +36,7 @@ function operatorStop(repositories: AuthorityRepositories, commandId: string, ro
 
 function auditedStop(repositories: AuthorityRepositories, commandId: string, rootRunId: string): Stop | undefined {
   const source = operatorStop(repositories, commandId, rootRunId);
-  const audit = repositories.commandAudits.findByCommand(commandId);
+  const audit = source && commandAudit(repositories, source);
   if (!source || audit?.result.state !== "applied" || audit.result.commandId !== commandId || !same(audit.request, source)) return undefined;
   const changes = audit.versionChanges.flatMap(({ target, before, after }) => target.family === "run" ? [{ runId: target.runId, before, after }] : []);
   const root = changes.at(-1), { expectedVersion } = source.target;

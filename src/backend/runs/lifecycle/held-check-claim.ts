@@ -11,7 +11,7 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
 import { CanonicalWorkerTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
-import { authenticatedRunEdit } from "../commands/command-replay.js";
+import { authenticatedRunEdit, commandAudit } from "../commands/command-replay.js";
 import { appliedLifecycleCommand, interruptEdit, matchesClaim, ownsClaim, sameContinuation, type Applied, type ParkCommand } from "./held-check-journal.js";
 import { authenticatedStop } from "./held-check-stop.js";
 
@@ -106,7 +106,7 @@ export function authenticatedPause(repositories: AuthorityRepositories, run: Run
 function auditedPause(repositories: AuthorityRepositories, run: RunRecord, claim: Claim | undefined,
   { source, request }: { source: CommandRequest; request: Interrupt["request"] }) {
   const { runId, expectedVersion } = request;
-  const audit = repositories.commandAudits.findByCommand(source.commandId);
+  const audit = commandAudit(repositories, source);
   if (audit?.result.state !== "applied" || audit.result.commandId !== source.commandId
     || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(source)) return false;
   const changes = audit.versionChanges.filter(({ target }) => target.family === "run" && target.runId === runId);
@@ -226,14 +226,14 @@ export function checkClaimRelease(repositories: AuthorityRepositories, run: RunR
 }
 
 type Interrupt = NonNullable<ReturnType<typeof interruptEdit>>;
-type ResumeAudit = NonNullable<ReturnType<AuthorityRepositories["commandAudits"]["findByCommand"]>>;
+type ResumeAudit = NonNullable<ReturnType<typeof commandAudit>>;
 
 function resumeAudit(repositories: AuthorityRepositories, edit: Interrupt) {
   const { runId, expectedVersion } = edit.request;
   const sources = repositories.commands.listRunResumes(runId, expectedVersion, true);
   const source = sources.length === 1 ? sources[0] : undefined;
   if (!source || source.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || edit.request.origin !== undefined) return undefined;
-  const audit = repositories.commandAudits.findByCommand(source.commandId);
+  const audit = commandAudit(repositories, source);
   if (!audit || audit.result.state !== "applied" || audit.result.commandId !== source.commandId || audit.affectedDependencyIds.length
     || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(source)) return undefined;
   const changes = audit.versionChanges;
