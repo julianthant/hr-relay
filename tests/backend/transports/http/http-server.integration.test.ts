@@ -100,8 +100,14 @@ describe("dashboard HTTP request ownership", () => {
   it("answers a refused request before the outer or mounted app and passes the body of an admitted one", async () => {
     const reached: string[] = [];
     const outer = new Hono<TestDashboardEnv>(), mounted = new Hono<TestDashboardEnv>();
-    outer.post("*", async c => { reached.push(`outer ${await c.req.text()}`); return c.body(null, 204); });
-    mounted.post("*", async c => { reached.push(`mounted ${await c.req.text()}`); return c.body(null, 204); });
+    outer.post("*", async c => {
+    reached.push(`outer ${await c.req.text()}`);
+    return c.body(null, 204);
+  });
+    mounted.post("*", async c => {
+    reached.push(`mounted ${await c.req.text()}`);
+    return c.body(null, 204);
+  });
     const server = await startDashboardHttpServer({ app: outer, port: 0,
       refuse: async request => await request.clone().text() === "refused" ? new Response("nothing ran", { status: 403 }) : undefined });
     openServers.add(server);
