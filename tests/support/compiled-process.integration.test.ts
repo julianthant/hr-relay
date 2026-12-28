@@ -91,7 +91,8 @@ process.stdout.write(JSON.stringify([value, import.meta.url, import.meta.dirname
 it("invalidates changed entry and dependency bytes, including copies and .js-to-.ts imports", () => {
   const { root, run } = fixture();
   const dependency = join(root, "dependency.ts"), entry = join(root, "entry.ts");
-  writeFileSync(dependency, "export const value: number = 1;");
+  writeFileSync(dependency, `export const value: number = 1;
+export const id = ${JSON.stringify(root)};`);
   writeFileSync(entry, "import { value } from './dependency.js'; process.stdout.write(String(value));");
   assert.equal(run(entry), "1");
   writeFileSync(dependency, `export const value: number = 2;
