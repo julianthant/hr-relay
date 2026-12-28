@@ -6,13 +6,16 @@ import { queuedCheckControl } from "../../../../src/backend/runs/lifecycle/held-
 import { coldPreflightRecheckPort, resumeSystemPausedRuns, RunLifecycleRefusedError } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { WORK_CONTROL_POLL_MS } from "../../../../src/backend/runtime/workers/worker-loop.js";
 import { reconcileExitedWorker } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
+import { WorkerLogChannelError } from "../../../../src/backend/storage/events/log-mutations.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { IsoInstantSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { absentProbeEvidence, WRITE_FIXTURE_RUN_ID as runId } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { writeFixtureDescriptor as descriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
-import { operatorEdit, recoverInterruptedCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
-import { beforeHold, commitFinishDamage, interruptDamage, probeFinishDamage } from "../../../support/helpers/backend/held-check-renewal.js";
+import { operatorEdit, recoverInterruptedCheck, resumeCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
+import {
+  beforeHold, commitFinishDamage, interruptDamage, probeFinishDamage, restoreDevelopmentPause, unauditedCancellation,
+} from "../../../support/helpers/backend/held-check-renewal.js";
 import { refuseDamagedHistory } from "../../../support/helpers/backend/held-check-replays.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { reachedHooks } from "../../../support/helpers/backend/reached-hooks.js";
@@ -275,7 +278,10 @@ it.each(interruptions.flatMap(cause => departures.flatMap(loss => recoveries.map
 
 it.each((["Pause", "Stop", "Pause and Stop"] as const).flatMap(cause => recoveries.map(recovery => ({ cause, recovery }))))(
   "restores Not saved when $cause arrives between a failed commit finish and its release through $recovery", async ({ cause, recovery }) => {
-    await unfinishedCommit("failed", h => { interrupt(h, cause); return undefined; }, recovery);
+    await unfinishedCommit("failed", h => {
+      interrupt(h, cause);
+      return undefined;
+    }, recovery);
   });
 
 it.each(recoveries)("keeps Pause when Stop settles the Check after its commit is cancelled through %s", async recovery => {
@@ -367,4 +373,106 @@ it("refuses a cancelled commit without its earlier Pause and a commit cancelled 
     ? { ...row, fact: { ...row.fact, at: IsoInstantSchema.parse(new Date(requestedAt - 1).toISOString()) } } : row);
   assert.equal(queuedCheckControl({ ...repositories, runStateFacts: { ...runStateFacts, list: () => early } }, run, descriptor), "held");
   assert.equal(queuedCheckControl({ ...repositories, commands: { ...commands, listRunPauses: () => [] } }, run, descriptor), "held");
+});
+
+const aborts = ["worker signal", "log channel", "signal and Pause", "signal and Stop"] as const;
+
+it.each(aborts.flatMap(abort => (["exit", "startup"] as const).flatMap(loss => recoveries.map(recovery => ({ abort, loss, recovery })))))(
+  "restores Not saved when $abort ends the worker before the fence and $loss recovers it through $recovery", async ({ abort, loss, recovery }) => {
+    const h = await roundTrip();
+    const { database, clock, world } = h;
+    await h.park();
+    const original = answer(h, "resolve-write-absent");
+    clock.advanceWall(1000);
+    world.probeResults.push(absentProbeEvidence(clock.now().toISOString()));
+    const clicks = () => world.events.filter(event => event.startsWith("commit-click:")).length;
+    const before = clicks();
+    const worker = new AbortController();
+    const beforeFence = async () => {
+      if (worker.signal.aborted) return;
+      const failure = abort === "log channel" ? new WorkerLogChannelError(new Error("Synthetic channel loss")) : new Error("SIGTERM");
+      worker.abort(failure);
+      if (abort === "signal and Pause") interrupt(h, "Pause");
+      if (abort === "signal and Stop") interrupt(h, "Stop");
+      if (abort === "log channel") throw failure;
+    };
+    const stopped = h.resume(undefined, undefined, beforeFence, worker.signal);
+    if (abort === "log channel") await assert.rejects(stopped);
+    else await stopped;
+    const controlled = abort.startsWith("signal and");
+    const last = database.authority.runStateFacts.list(runId).at(-1)?.fact;
+    assert.ok(last?.kind === "step-finished" && last.execution.endsWith("/commit#2"));
+    assert.equal(last.outcome, controlled ? "cancelled" : "failed");
+    const run = database.authority.runs.get(runId);
+    if (run?.lifecycle.state === "running") {
+      if (loss === "startup") startAfterCrash(h);
+      else reconcileExitedWorker({ ...crashInput(h), workerId: run.lifecycle.workerId });
+    } else assert.ok(controlled);
+    const released = database.authority.runs.get(runId);
+    assert.ok(released);
+    if (!controlled) {
+      assert.equal(released.cancelRequested, undefined);
+      assert.equal(released.pause, undefined);
+    }
+    const parked = released.lifecycle.state === "queued" ? original : answer(h, "resolve-write-absent");
+    const changes = commitFinishDamage();
+    changes.push(...(abort === "signal and Pause" ? interruptDamage() : controlled ? [] : [unauditedCancellation()]));
+    await restoreAfterResume(h, parked, changes, recovery);
+    assert.equal(clicks(), before);
+  });
+
+async function developmentQueue(answered: Parameters<typeof answer>[1]) {
+  const h = await roundTrip();
+  await beforeHold(h.database, "commit", () => { operatorEdit(h, "pause"); }, () => h.park());
+  const parked = answer(h, answered);
+  const queued = h.database.authority.runs.get(runId);
+  assert.ok(queued);
+  restoreDevelopmentPause(h.profile.path, queued);
+  const { database, resume } = h.restart();
+  const pending = database.authority.runs.get(runId);
+  assert.ok(pending?.pause?.state === "requested" && pending.lifecycle.state === "queued");
+  assert.equal(pending.pause.commandId, queued.pause?.commandId);
+  return { h: { ...h, database, resume }, parked, pending };
+}
+
+it.each((["recheck-write", "resolve-write-absent"] as const).flatMap(answered => recoveries.map(recovery => ({ answered, recovery }))))(
+  "lets the operator withdraw a Pause that development left requested after $answered through $recovery", async ({ answered, recovery }) => {
+    const { h, parked, pending } = await developmentQueue(answered);
+    const { database, clock, world } = h;
+    const { writeIntentId } = parkedIntent(database);
+    const attempts = database.authority.writeAttempts.listByIntent(writeIntentId);
+    const events = [...world.events];
+    const service = testRunService(database, clock, descriptor);
+    assert.equal(coldPreflightRecheckPort(service).restoreColdPreflightRechecks([pending], descriptor.id), false);
+    resumeSystemPausedRuns(database, service);
+    await h.resume();
+    assert.deepEqual(database.authority.runs.get(runId), pending);
+    const input = { ...h, pause: "requested" as const };
+    const beforeRestore = refuseDamagedHistory(input, descriptor, runId, interruptDamage());
+    recoverInterruptedCheck({ ...input, beforeRestore }, parked, descriptor, recovery);
+    assert.deepEqual(database.authority.writeAttempts.listByIntent(writeIntentId), attempts);
+    assert.deepEqual(world.events, events);
+  });
+
+it("refuses a requested Pause that is forged, unrelated or already withdrawn", async () => {
+  const { h, pending } = await developmentQueue("recheck-write");
+  const { database, clock } = h;
+  const repositories = database.authority;
+  assert.ok(pending.pause?.state === "requested");
+  const control = (run: typeof pending, ports: Partial<AuthorityRepositories> = {}) => queuedCheckControl({ ...repositories, ...ports }, run, descriptor);
+  assert.equal(control(pending), "resume");
+  assert.equal(control({ ...pending, pause: { ...pending.pause, commandId: randomUUID() } }), "held");
+  assert.equal(control({ ...pending, pause: { ...pending.pause, origin: "shutdown" } }), "held");
+  for (const damage of interruptDamage()) assert.equal(control(pending, damage(repositories)), "held");
+  const { commandAudits } = repositories;
+  assert.equal(control(pending, { commandAudits: { ...commandAudits, findByCommand: () => undefined } }), "held");
+  const service = testRunService(database, clock, descriptor);
+  assert.equal(service.resumePaused({ commandId: randomUUID(), runId, expectedVersion: pending.version - 1 }).state, "refused");
+  const withdrawn = resumeCheck(database, clock, pending, descriptor);
+  assert.equal(control({ ...withdrawn, pause: pending.pause }), "held");
+  const paused = service.pause({ commandId: randomUUID(), runId, expectedVersion: withdrawn.version, origin: "shutdown" });
+  assert.ok(paused.state === "applied" && paused.run.pause?.state === "paused");
+  assert.equal(control(paused.run), "resume");
+  const { pausedAt: _settled, ...later } = paused.run.pause;
+  assert.equal(control({ ...paused.run, pause: { ...later, state: "requested" } }), "held");
 });

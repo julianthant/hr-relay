@@ -125,7 +125,7 @@ export function resumeCheck(database: Harness["database"], clock: Clock, run: Ru
   return resumed;
 }
 
-export function recoverInterruptedCheck(input: { beforeRestore?: (database: AuthorityDatabase) => void;
+export function recoverInterruptedCheck(input: { beforeRestore?: (database: AuthorityDatabase) => void; pause?: "requested";
   database: Harness["database"]; clock: Clock; profile: { stateRoot: string; path: string } },
   parked: RunRecord, descriptor: AnyWorkflowDescriptor, recovery: "cold" | "held") {
   assert.ok(parked.lifecycle.state === "parked-write");
@@ -141,7 +141,8 @@ export function recoverInterruptedCheck(input: { beforeRestore?: (database: Auth
   try {
     const service = testRunService(database, clock, descriptor);
     const paused = database.authority.runs.get(runId);
-    assert.ok(paused?.pause?.state === "paused");
+    assert.ok(paused?.pause);
+    assert.equal(paused.pause.state, input.pause ?? "paused");
     const projection = createOperatorQueueProjection({ database, clock, reader: service, stateRoot: profile.stateRoot, appVersion: "0.1.0",
       descriptorSetHash: contractFingerprint, ledger: createTransactionHistory(database.authority),
       descriptors: { resolve: id => id === workflow ? descriptor : undefined } });

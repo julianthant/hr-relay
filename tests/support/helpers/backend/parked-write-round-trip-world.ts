@@ -48,7 +48,7 @@ interface RoundTrip {
   readonly scheduler: ManualScheduler;
   readonly enqueue: (runId?: string, attempt?: number, stepOmissions?: StepOmissions, dryRun?: boolean) => void;
   readonly park: (failCommit?: boolean, sessionId?: string) => Promise<WorkerLoopReport>;
-  readonly resume: (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>, beforeFence?: () => Promise<void>) => Promise<WorkerLoopReport>;
+  readonly resume: (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>, beforeFence?: () => Promise<void>, stopSignal?: AbortSignal) => Promise<WorkerLoopReport>;
   readonly restart: (updated?: typeof writeFixtureDescriptor) => { database: AuthorityDatabase; resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport> };
   readonly restoreBackup: () => Promise<{ database: AuthorityDatabase; resume: () => Promise<WorkerLoopReport> }>;
   readonly logs: ReturnType<typeof recordingLogger>["entries"];
@@ -218,7 +218,7 @@ function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<
 
 function workerResume({ database, clock, profile, stores, sessions, scheduler, ids, log, emitter }: ReturnType<typeof prepareWorker>,
   executionDescriptor: typeof writeFixtureDescriptor) {
-  return (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>, beforeFence?: () => Promise<void>) => runWorkerLoop({
+  return (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>, beforeFence?: () => Promise<void>, stopSignal = new AbortController().signal) => runWorkerLoop({
       ...(gateSources && { gateSources }),
       ...(flushDiagnostics === undefined ? {} : { flushDiagnostics }),
       ...testWorkerPorts(database, clock, { path: profile.path, descriptor: executionDescriptor, poolIndex: 1 }),
@@ -238,7 +238,7 @@ function workerResume({ database, clock, profile, stores, sessions, scheduler, i
       heartbeatIntervalMs: 600_000,
       idleRepollMs: 1_000,
       log,
-      stopSignal: new AbortController().signal,
+      stopSignal,
       exitWhenIdle: true,
       writeSequencerFor: (manager) => createWriteSequencer({
         ...(beforeFence === undefined ? {} : { flushDiagnostics: beforeFence }),

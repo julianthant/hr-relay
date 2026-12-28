@@ -88,11 +88,14 @@ export function requireReplayProof({ database, clock }: { database: AuthorityDat
   assert.deepEqual(attempts(), before);
 }
 
-export function rejectCheckDamage({ database, clock }: { database: AuthorityDatabase; clock: Clock }, descriptor: AnyWorkflowDescriptor,
+type HeldInput = { database: AuthorityDatabase; clock: Clock; pause?: "requested" };
+
+export function rejectCheckDamage({ database, clock, pause }: HeldInput, descriptor: AnyWorkflowDescriptor,
   runId: string, damage: Partial<AuthorityRepositories>) {
   const { runs, writeIntents, writeAttempts } = database.authority;
   const paused = runs.get(runId);
-  assert.ok(paused?.pause?.state === "paused");
+  assert.ok(paused?.pause);
+  assert.equal(paused.pause.state, pause ?? "paused");
   const pending = writeIntents.listByRun(runId);
   const attempts = () => pending.map(row => writeAttempts.listByIntent(row.writeIntentId));
   const before = attempts();
@@ -161,7 +164,7 @@ export function changedRead(changed: RunCheckpointRecord): DamageCase {
 
 type DamageCase = (ports: AuthorityRepositories) => Partial<AuthorityRepositories>;
 
-export function refuseDamagedHistory(input: { database: AuthorityDatabase; clock: Clock }, descriptor: AnyWorkflowDescriptor,
+export function refuseDamagedHistory(input: HeldInput, descriptor: AnyWorkflowDescriptor,
   runId: string, changes: DamageCase[]) {
   for (const change of changes) rejectCheckDamage(input, descriptor, runId, change(input.database.authority));
   return (database: AuthorityDatabase) => {
