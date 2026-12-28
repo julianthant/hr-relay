@@ -108,6 +108,8 @@ it("inspects a Runs bucket in place and restores the right scope after pointer a
     await show(data);
     const cells = host.querySelectorAll<HTMLElement>('section[aria-label="Runs"] [role="gridcell"]');
     const totals = figures();
+    const drills = [...host.querySelectorAll<HTMLButtonElement>(".analytics-legend button")];
+    assert.deepEqual(drills.map(button => button.getAttribute("aria-label")), ["Open failed runs", "Open needs attention runs"]);
     assert.deepEqual(commits[0], ["Sep 20 – 26, 2026", undefined, totals]);
     const table = host.querySelector('table[aria-label="Workflows"]')?.textContent;
     const pointer = (i: number, type: string) => act(async () => cells[i].dispatchEvent(new MouseEvent(type, { bubbles: true })));
@@ -120,7 +122,12 @@ it("inspects a Runs bucket in place and restores the right scope after pointer a
     ]);
     assert.equal(heading(), "Sep 24, 2026");
     assert.deepEqual(figures(), ["6", "4 67%", "2 33%", "0 0%", "2m 14s"]);
-    assert.ok(!host.querySelector(".analytics-legend button"));
+    assert.ok(!host.querySelector(".analytics-legend button:enabled"));
+    for (const button of drills) {
+      assert.ok(button.isConnected && button.disabled);
+      await act(async () => button.click());
+    }
+    assert.equal(onSelection.mock.calls.length, 0);
     assert.ok(!host.querySelector(".ds-chart-tip, .ds-chart-guide, [role=tooltip]"));
     assert.equal(host.querySelector('table[aria-label="Workflows"]')?.textContent, table);
     const bars = [...host.querySelectorAll<HTMLElement>(".analytics-stack")];
@@ -156,6 +163,8 @@ it("inspects a Runs bucket in place and restores the right scope after pointer a
     assert.deepEqual(figures(), totals);
     await key("End");
     assert.equal(heading(), "Sep 26, 2026");
+    assert.ok(document.activeElement === cells[6]);
+    assert.ok(drills.every(button => button.isConnected && button.disabled));
     await act(async () => cells[6].blur());
     assert.deepEqual(figures(), totals);
     const touch = (type: string) => act(async () => cells[2].dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true }), { pointerType: "touch" })));

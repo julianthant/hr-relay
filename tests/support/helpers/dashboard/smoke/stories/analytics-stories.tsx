@@ -82,7 +82,7 @@ async function inspectChart(page: Page, input: "pointer" | "keyboard") {
   const cells = page.getByRole("grid", { name: "Runs per day" }).getByRole("gridcell");
   if (input === "pointer") await cells.nth(4).hover();
   else await cells.first().press("End");
-  await failed.waitFor({ state: "detached" });
+  await failed.and(legend.locator("button:disabled")).waitFor();
   const after = await positions();
   if (before.some((top, index) => top !== after[index])) throw new Error(`Chart inspection moved metrics or Workflows from ${before.join(", ")} to ${after.join(", ")}`);
 }
