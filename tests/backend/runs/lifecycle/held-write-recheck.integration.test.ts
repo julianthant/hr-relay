@@ -182,7 +182,8 @@ async function reopenPausedCheck(origin: typeof origins[number], twice: boolean,
     spawn: () => assert.fail("Preflight refused"), settleExit: () => assert.fail("no worker started"), onFault: error => assert.fail(error),
     preflight: { currentScope: () => scope, admission: { prepare: async () => { throw refusal; }, assertReady: () => assert.fail("Preflight refused") } },
   });
-  const cold = () => assert.rejects(workers.ensureRunning(held.id), error => error instanceof Error && error.cause === refusal);
+  const cold = (restored = true) => assert.rejects(workers.ensureRunning(held.id), error => error instanceof Error
+    && (restored ? error.cause instanceof Error && error.cause.cause === refusal : error.cause === refusal));
   return { reopened, operator, clock, world, check, prior, latest, intent, claim, cold, sibling, workers, lostClaimId, proof };
 }
 
@@ -522,7 +523,7 @@ async function exerciseCheck(origin: typeof origins[number], twice: boolean, bou
     try {
       assert.deepEqual(claim(), { state: "refused", refusal: { reason: "none-eligible" } });
       assert.deepEqual(runs.get(runId), queued, fault);
-      await cold();
+      await cold(false);
       assert.equal(reopened.authority.lifecycleJournal.findAuditByCommand(restoreId), undefined);
       assert.deepEqual(runs.get(sibling.envelope.runId), sibling);
       assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
@@ -555,7 +556,7 @@ async function exerciseCheck(origin: typeof origins[number], twice: boolean, bou
     })));
   try {
     assert.deepEqual(claim(), { state: "refused", refusal: { reason: "none-eligible" } });
-    await cold();
+    await cold(false);
     assert.deepEqual(runs.get(runId), repeated);
     assert.deepEqual(parkedIntent(reopened), repeatedIntent);
   } finally { missingFirst.mockRestore(); }
