@@ -11,7 +11,7 @@ import { approvedOathRecord, OATH_APPROVAL } from "../../support/fixtures/oath-s
 import { expect, it } from "vitest";
 import { registration } from "../../../src/workflows/oath-upload/index.js";
 import { registration as signer } from "../../../src/workflows/oath-signature/index.js";
-import { inquiryHold } from "../../../src/backend/runs/start/preflight-scope.js";
+import { inquiryHold } from "../../../src/backend/runs/start/launch-modes.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { descriptorRuntimeNodes, workflowDryRunSupport } from "../../../src/workflow-kit/workflow.js";
 

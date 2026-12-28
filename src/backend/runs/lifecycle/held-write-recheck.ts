@@ -1,9 +1,10 @@
 import type { RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { authenticateParkedWriteRecheck } from "../../../rules/write-safety/parked-resolution.js";
+import type { authenticateParkedWriteRecheck } from "../../../rules/write-safety/parked-resolution.js";
 import { isFailedReadBack } from "../../../rules/write-safety/write-authority-reason.js";
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
+import { authenticateStoredParkedWriteRecheck } from "../../storage/sqlite/authority-run-evidence.js";
 import { readWriteAudit, recordedFailure } from "../../storage/sqlite/write-answer-authority.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
@@ -210,11 +211,7 @@ function heldRecheck(repositories: AuthorityRepositories, run: RunRecord) {
   if (!restingQueued(run) || run.envelope.dryRun || run.envelope.startAt === undefined) return undefined;
   const intent = requestedIntent(repositories, run);
   if (intent === undefined || !continuationQueuedRun(repositories, run, intent)) return undefined;
-  const attempt = repositories.writeAttempts.get(intent.currentAttemptId);
-  const command = repositories.commands.get(intent.recheck.commandId);
-  const audit = repositories.commandAudits.get(intent.recheck.auditId);
-  if (attempt === undefined || command === undefined || audit === undefined) return undefined;
-  const request = readWriteAudit(() => authenticateParkedWriteRecheck(intent, attempt, command, audit));
+  const request = readWriteAudit(() => authenticateStoredParkedWriteRecheck(repositories, intent, intent.recheck));
   if (request.state !== "read" || request.value.command.type === "fail-read-back") return undefined;
   const parkedAt = originalPark(repositories, run, intent, request.value.attempt);
   return parkedAt === undefined ? undefined : { intent, parkedAt };

@@ -16,13 +16,17 @@ const OrdinarySettingsReplayVerificationSchema = z.strictObject({
 
 const ProtectedSettingsReplayVerificationSchema = ProtectedSettingsReadbackSchema;
 
+function commandAudit(repositories: AuthorityRepositories, request: CommandRequest) {
+  return repositories.commandAudits.findByCommand(request.commandId);
+}
+
 export function authenticatedRenameAudit(repositories: AuthorityRepositories, source: CommandRequest, runId: string,
   version: number): source is Extract<CommandRequest, { family: "run"; type: "rename" }> {
   const expectedVersion = version - 1;
   const target = { family: "run", runId };
   if (source.family !== "run" || source.type !== "rename" || source.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || source.target.runId !== runId
     || source.target.expectedVersion !== expectedVersion) return false;
-  const audit = repositories.commandAudits.findByCommand(source.commandId);
+  const audit = commandAudit(repositories, source);
   return audit?.result.state === "applied" && audit.result.commandId === source.commandId
     && canonicalJsonStringify(audit.request) === canonicalJsonStringify(source)
     && canonicalJsonStringify(audit.result.affectedTargets) === canonicalJsonStringify([target])
@@ -35,7 +39,7 @@ export function replay(
   request: CommandRequest,
   now: string,
 ): CommandResult {
-  const audit = repositories.commandAudits.findByCommand(request.commandId);
+  const audit = commandAudit(repositories, request);
   if (audit === undefined) {
     throw new Error(
       `command ${request.commandId} is journaled but has no recorded outcome; refusing to guess what it did`,
