@@ -371,7 +371,7 @@ when it changes what the operator should do.
      speaks about. Text stands at the left, actions at the far right. Retry in a row is only its icon, named
      "Retry" with the shared tooltip; any other action keeps its words as a `link` button. In the Assistant the
      row is one line directly above the composer (Assistant conversation).
-  4. **Standing notice**. Lost connections, unconfirmed commands and startup check failures stay in neutral
+  4. **Standing notice**. Unconfirmed commands and startup check failures stay in neutral
      rows below the workspace. Unavailable storage appears above the content. A missing or stopped worker
      or a setup refusal shows one warning `Banner` row per distinct title below the workspace. The row
      announces a status and stays until the last queued run affected by that warning clears or gets a worker.
@@ -410,7 +410,9 @@ when it changes what the operator should do.
   Toasts sit top centre, 12px from the top and 400px wide, never wider than the window; at most three show.
   A toast dismisses itself after 3s, a danger toast after 12s and a `Notice` after 6s; `sticky`
   keeps it until closed. A new toast with the same `key` (the title by default) replaces the
-  earlier one (`ds/primitives/primitives-overlay.tsx`, `ds/primitives/base-toast.tsx`).
+  earlier one (`ds/primitives/primitives-toast.tsx`, `ds/primitives/base-toast.tsx`).
+  “Could not reach Relay, reconnecting” is a sticky warning toast. It clears when the day fails to load
+  or the stream recovers. “Reconnected” appears briefly on recovery.
 - A refresh shows a spinner only; the word "Updating" never appears in the dashboard
   (`tests/architecture/dashboard/dashboard-design-rules.test.ts`).
 

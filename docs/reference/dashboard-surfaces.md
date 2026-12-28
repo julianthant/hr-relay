@@ -57,7 +57,9 @@ Startup check failures, unconfirmed commands and queued-run worker warnings stay
 appears for unavailable authority and links to Settings rather than performing repair.
 
 Sessions stays at the bottom across views. Its Settings gear opens the guarded Settings page.
-Toasts sit top centre, 12px from the top. Command recovery stays visible across pages. Bulk feedback and the result feed
+Toasts sit top centre, 12px from the top. After three seconds without the day stream, Relay shows one sticky
+“Could not reach Relay, reconnecting” toast. A failed day hides the warning. When the stream recovers,
+“Reconnected” appears briefly. Command recovery stays visible across pages. Bulk feedback and the result feed
 sit above Queue and Logs and retain results when a target changes.
 
 The bottom-right corner label names what is running. The build stamps the branch and short commit
