@@ -209,6 +209,15 @@ function afterBoot() {
   runReads();
 }
 
+async function firstSettingsTab(page: Page) {
+  const skip = page.getByRole("link", { name: "Skip to content" });
+  await page.keyboard.press("Tab");
+  expect(await page.evaluate(() => document.hasFocus())).toBe(true);
+  await expect(skip).toBeFocused();
+  await expect(skip).toBeVisible();
+  return skip;
+}
+
 function settingsGeometry(name: string, assistantAccess?: AssistantAccessView) {
   test(`General keeps its layout through code and data loading ${name}`, async ({ dashboard, page, seeded }) => {
     const account = ChatGptAccountStatusSchema.parse({ ...chatGptStatusFixture({ state: "signed-out" }), assistantAccess });
@@ -223,11 +232,7 @@ function settingsGeometry(name: string, assistantAccess?: AssistantAccessView) {
     if (assistantAccess) await open.press("Enter");
     else await open.click();
     expect(await opening.evaluate(value => value.first)).toEqual({ title: "General", rows: 10, waiting: true });
-    const skip = page.getByRole("link", { name: "Skip to content" });
-    await page.keyboard.press("Tab");
-    expect(await page.evaluate(() => document.hasFocus())).toBe(true);
-    await expect(skip).toBeFocused();
-    await expect(skip).toBeVisible();
+    const skip = await firstSettingsTab(page);
     const [code, route] = await Promise.all([generalFrame(page, true, SETTINGS_FORM), script]);
     expect(requests).toEqual(["GET script"]);
     await expect(page.getByRole("navigation", { name: "Settings sections" })).toBeHidden();
