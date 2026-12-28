@@ -29,7 +29,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Served library, revision-bound mapping saves and explicit setup of missing worksheet bindings through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
 | Records | `surfaces/spreadsheets/design/daily-records.tsx` | Read-only workflow records, search and exports through `client/queries/daily-records-queries.ts`; the search text stays in memory and never enters the route |
 | Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | Independent section periods, shared AP1 reads and one selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
-| Explorer | `surfaces/explorer/explorer.tsx`, `surfaces/explorer/explorer-spec-view.tsx` | The served review spec, options and source drawer |
+| Explorer | `surfaces/explorer/explorer.tsx`, `surfaces/explorer/explorer-spec-view.tsx` | The served review spec, four-column Run options and source drawer |
 | Design-system specimen | `kit/main.tsx`, `kit/kit-page.tsx` | Real `ds/` primitives, no service data |
 
 ## Startup and persistent shell
@@ -1263,6 +1263,10 @@ pending until the download settles and reports refusal without starting another 
 Retrying the export clears the previous refusal.
 
 ## Explorer
+
+Run options show the workflow’s labels on one line. A clipped label reveals its full name on hover.
+Step choices read Included or Skipped. Their accessible names begin with “Step:” so a step and an
+option with the same visible name remain distinct.
 
 Every registered workflow's Explorer timeline is generated from its definition. A timeline group with operator fields is one step: its description and the fields' fictional examples. Other groups show one step per node with its label, purpose (or the group description) and structure. The renderer validates the graph before projecting. No run values are inferred.
 

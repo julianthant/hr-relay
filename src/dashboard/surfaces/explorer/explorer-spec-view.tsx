@@ -34,7 +34,6 @@ function ExplorerStep({ number, title, system, titleId, notes = [], children }: 
 }
 
 const isStepToggle = (id: string) => id.startsWith("skip-");
-const TOGGLE_WORDS: Readonly<Record<string, string>> = { run: "Included", skip: "Typed by hand" };
 
 type Source = Readonly<{ row: SpecRow; stepId: string; card: string }>;
 
@@ -113,10 +112,16 @@ export function ExplorerSpecView({ spec, onWorkflow, blocked = false }: { spec: 
   return <>
     {options.length > 0 && <section aria-labelledby="run-options">
       <h2 id="run-options" className="m-0 mb-4 text-section">Run options</h2>
+      <span hidden id="run-option-step">Step:</span>
       <div className="grid grid-cols-4 gap-4">{options.map(option => <div key={option.id} className="flex min-w-0 flex-col justify-end gap-1.5">
-        <span id={`option-${option.id}`} className="text-body font-medium text-ui-secondary">{isStepToggle(option.id) ? `Step: ${option.label}` : option.label}</span>
-        <Select className={explorerPicker} aria-labelledby={`option-${option.id}`} value={values[option.id]} onChange={event => choose(option.id, event.target.value)}>
-          {option.choices.map(choice => <option key={choice.value} value={choice.value}>{isStepToggle(option.id) ? TOGGLE_WORDS[choice.value] ?? choice.label : choice.label}</option>)}
+        <Tooltip content={option.label} whenCut variant="wrap">
+          <span id={`option-${option.id}`} className="truncate text-body font-medium text-ui-secondary">{option.label}</span>
+        </Tooltip>
+        <Select className={explorerPicker} aria-labelledby={`${isStepToggle(option.id) ? "run-option-step " : ""}option-${option.id}`}
+          value={values[option.id]} onChange={event => choose(option.id, event.target.value)}>
+          {option.choices.map(choice => <option key={choice.value} value={choice.value}>
+            {isStepToggle(option.id) && choice.value === "run" ? "Included" : choice.label}
+          </option>)}
         </Select>
       </div>)}</div>
     </section>}

@@ -692,7 +692,8 @@ Built in `surfaces/explorer/`.
 
 Explorer is a generated review spec of what a workflow does. It never shows simulated runs or action buttons.
 
-- Run options sit above the step list as a "Run options" section: a label above each select, in one row.
+- Run options sit above the step list in four equal columns. Each label takes one line above its select.
+  Show the full name on hover if it ends in an ellipsis. Only the accessible name of a step choice starts with “Step:”.
 - The workflow picker, Run options and step decisions use the panel fill at rest, the shared card
   hairline on all sides and a chevron. Hover changes the fill. Keyboard focus adds the blue outline.
 - A same-authority refresh keeps the mounted definition, choices and focus. A passive recovery moves focus to the definition when it removes the focused Retry.
