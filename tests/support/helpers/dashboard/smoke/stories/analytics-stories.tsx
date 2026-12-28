@@ -94,7 +94,7 @@ const PICK = {
       await page.getByRole("region", { name: "Assistant", exact: true }).getByRole("button", { name: / Dates$/u }).click();
       await page.getByRole("menuitemradio", { name: "Last 90 days" }).click();
     },
-    story: { ready: '[aria-label="Assistant"] button[aria-label="Last 90 days Dates"]' },
+    story: { ready: '[aria-label="Assistant"] header button[aria-label="Jun 29 – Sep 26, 2026 · Last 90 days Dates"]' },
   }),
   "workflow-tooltip": scene("Full workflow name on hover", { report: { scenario: "long-name" },
     play: then(selectLongWorkflow, async page => page.getByRole("button", { name: /^Separations for/u }).locator(".truncate").hover()), story: { ready: "role=tooltip" } }),

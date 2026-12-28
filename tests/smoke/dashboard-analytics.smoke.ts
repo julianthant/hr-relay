@@ -98,6 +98,8 @@ async function checkDayPreview(runs: Locator, report: Locator) {
   const table = runs.getByRole("table", { name: "Runs per day" });
   const counts = table.locator("tbody td:first-of-type");
   await expect(counts).toHaveCount(30);
+  const heading = runs.getByRole("heading", { name: "Run history" });
+  const initial = await bounds(heading);
   const monthTotal = (await counts.allTextContents()).reduce((sum, count) => sum + Number(count), 0);
   const dayTotal = await table.getByRole("row", { name: /^Jul 8 /u }).getByRole("cell").first().innerText();
   await expect(total).toHaveText(String(monthTotal));
@@ -109,6 +111,10 @@ async function checkDayPreview(runs: Locator, report: Locator) {
       await expect(day).toBeFocused();
     }
     await expect(period).toHaveText("Jul 8, 2026");
+    await expect(runs.getByRole("radio", { name: "30d" })).toBeChecked();
+    await expect(runs.getByRole("button", { name: `${RUNS_MONTH} · Last 30 days Dates` })).toBeVisible();
+    const inspected = await bounds(heading);
+    expect(inspected.right - inspected.left).toBe(initial.right - initial.left);
     await expect(total).toHaveText(dayTotal);
     await expect(bars.nth(3)).toHaveCSS("opacity", "1");
     await expect(bars.nth(4)).toHaveCSS("opacity", "0.38");
@@ -146,19 +152,22 @@ async function checkSectionHeader(section: Locator, title: string) {
   expect(date.left).toBe(name.left);
   expect(date.top).toBeGreaterThanOrEqual(name.bottom);
   expect(date.bottom).toBeLessThan(box.bottom);
-  const more = section.getByRole("button", { name: "More Dates", exact: true });
-  const menu = await bounds(more);
-  if (title === "Run history") expect(menu.top).toBeGreaterThan(box.bottom);
-  else {
-    const last = title === "Workflows" ? header.getByRole("button", { name: "All workflows" }) : more;
-    const edge = await bounds(last);
-    expect(Math.abs(edge.right - box.right)).toBeLessThanOrEqual(1);
-    expect(menu.top).toBe(edge.top);
-    expect(menu.bottom).toBeLessThan(box.bottom);
-    if (title === "Workflows") {
-      expect(edge.left).toBeGreaterThan(menu.right);
-      expect(edge.left - menu.right).toBeLessThanOrEqual(12);
-    }
+  const trigger = header.getByRole("button", { name: "Jul 28 – Aug 3, 2026 · Last 7 days Dates", exact: true });
+  await expect(trigger.locator("[data-analytics-period]")).toHaveCount(1);
+  await expect(section.getByText("More", { exact: true })).toHaveCount(0);
+  await expect(header.getByRole("radio")).toHaveCount(2);
+  const group = header.locator("fieldset");
+  const menu = await bounds(group);
+  const last = title === "Assistant" ? group : header.getByRole("button", { name: "All workflows" });
+  const edge = await bounds(last);
+  expect(Math.abs(edge.right - box.right)).toBeLessThanOrEqual(1);
+  expect(menu.left).toBeGreaterThan(date.right);
+  expect(menu.top).toBeLessThan(name.bottom);
+  expect(menu.top).toBe(edge.top);
+  expect(menu.bottom).toBeLessThan(box.bottom);
+  if (title !== "Assistant") {
+    expect(edge.left).toBeGreaterThan(menu.right);
+    expect(edge.left - menu.right).toBeLessThanOrEqual(12);
   }
 }
 
@@ -175,14 +184,24 @@ async function checkSectionPeriods(page: Page) {
   await expect(month).toBeChecked();
   await expect(month).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(runs.getByRole("button", { name: "More Dates" })).toBeFocused();
+  await expect(runs.getByRole("button", { name: "All workflows" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(month).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  const dates = runs.getByRole("button", { name: `${RUNS_MONTH} · Last 30 days Dates` });
+  await expect(dates).toBeFocused();
+  await dates.press("Enter");
+  await expect(page.getByRole("menuitemradio", { name: "Last 30 days" })).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(dates).toBeFocused();
   const report = page.getByText(`Full report · All workflows · ${RUNS_MONTH}`, { exact: true });
   await expect(report).toBeVisible();
   await expect(workflows.getByRole("radio", { name: "7d" })).toBeChecked();
   await workflows.getByRole("button", { name: / Dates$/u }).click();
+  await expect(page.getByRole("menuitemradio", { name: "Last 7 days" })).toBeChecked();
   await page.getByRole("menuitemradio", { name: "Last 90 days" }).click();
   await expect(workflows.getByRole("radio", { checked: true })).toHaveCount(0);
-  await expect(workflows.getByRole("button", { name: "Last 90 days Dates" })).toBeVisible();
+  await expect(workflows.getByRole("button", { name: "May 6 – Aug 3, 2026 · Last 90 days Dates" })).toBeVisible();
   await expect(assistant.getByRole("radio", { name: "7d" })).toBeChecked();
   await expect(assistant.getByRole("button", { name: "All workflows" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Export", exact: true })).toBeEnabled();
@@ -200,17 +219,23 @@ async function checkSectionPeriods(page: Page) {
     await expect(assistant.getByRole("radio", { name: "7d" })).toBeChecked();
     await expectPeriodUnderline(assistant, "7d");
   }
-  await assistant.getByRole("button", { name: "More Dates", exact: true }).click();
+  await assistant.getByRole("button", { name: "Jul 28 – Aug 3, 2026 · Last 7 days Dates", exact: true }).click();
   await page.getByRole("menuitemradio", { name: "Custom date" }).click();
   const customDates = assistant.getByRole("group", { name: "Custom dates", exact: true });
   await expect(customDates).toBeVisible();
   await expect(assistant.getByRole("radio", { checked: true })).toHaveCount(0);
   await expectPeriodUnderline(assistant, null);
   await expect(report).toBeVisible();
-  await assistant.getByRole("button", { name: "Custom date Dates", exact: true }).click();
+  await assistant.getByRole("button", { name: "Jul 28 – Aug 3, 2026 · Custom date Dates", exact: true }).click();
+  await expect(page.getByRole("menuitemradio", { name: "Custom date" })).toBeChecked();
   await page.getByRole("menuitemradio", { name: "Last 90 days" }).click();
   await expect(customDates).toBeHidden();
-  await expect(assistant.getByRole("button", { name: "Last 90 days Dates", exact: true })).toBeVisible();
+  const longDates = assistant.getByRole("button", { name: /Last 90 days Dates$/u });
+  await longDates.press("Enter");
+  await expect(page.getByRole("menuitemradio", { name: "Last 90 days" })).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(longDates).toBeFocused();
+  await expect(assistant.getByRole("button", { name: "May 6 – Aug 3, 2026 · Last 90 days Dates", exact: true })).toBeVisible();
   await expect(assistant.locator("[data-analytics-period]")).toHaveText("May 6 – Aug 3, 2026");
   await expect(month).toBeChecked();
   await expect(assistant.getByRole("radio", { checked: true })).toHaveCount(0);
