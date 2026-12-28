@@ -1,3 +1,4 @@
+import { assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
 import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
 import * as checks from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
 import assert from "node:assert/strict";
@@ -446,7 +447,7 @@ it("keeps a recorded failed read-back terminal under a launch hold without resen
   assert.deepEqual(world.events, events);
 });
 
-async function shutdownAndReopen(harness: Awaited<ReturnType<typeof roundTrip>>) {
+async function shutdownAndReopen(harness: Awaited<ReturnType<typeof roundTrip>>, ending: boolean) {
   const { database, clock, profile } = harness;
   const stopAll = vi.fn(async () => []);
   const activity = composeProfileActivity({ admission: profile.admission, database, clock, lifecycle: testRunService(database, clock),
@@ -455,6 +456,9 @@ async function shutdownAndReopen(harness: Awaited<ReturnType<typeof roundTrip>>)
   await activity.awaitCancellation();
   assert.equal(stopAll.mock.calls.length, 1);
   assert.equal(database.authority.runs.admission().state, "draining");
+  const custody = database.custody.readProfileResourceCustody();
+  if (ending) assert.doesNotThrow(() => assertShutdownResourcesClosed(custody));
+  else assert.throws(() => assertShutdownResourcesClosed(custody), /profile-shutdown-custody-unproved/u);
   const reopened = harness.restart();
   const { runtimeConfig } = reopened.database.authority;
   const active = runtimeConfig.get();
@@ -470,7 +474,7 @@ it.each(["recheck-write", "resolve-write-absent"] as const)("holds %s through sh
   const audit = harness.database.authority.commandAudits.findByCommand(command.commandId);
   const attempts = harness.database.authority.writeAttempts.listByIntent(intent.writeIntentId);
   const events = [...world.events];
-  const { database } = await shutdownAndReopen(harness);
+  const { database } = await shutdownAndReopen(harness, false);
   const { runs, lifecycleJournal } = database.authority;
   const runId = queued.envelope.runId;
   const paused = runs.get(runId);
@@ -563,9 +567,13 @@ it("drains a proved ending through shutdown and settles it once after reopening"
   assert.equal(harness.kernel.execute(command).state, "applied");
   const events = [...harness.world.events];
   const audit = harness.database.authority.commandAudits.findByCommand(command.commandId);
-  const { database, resume } = await shutdownAndReopen(harness);
+  const { database, resume } = await shutdownAndReopen(harness, true);
   const service = testRunService(database, harness.clock, writeFixtureSaveDescriptor);
   assert.equal(database.authority.runs.get(runId)?.pause?.origin, "shutdown");
+  const projection = createOperatorQueueProjection({ database, clock: harness.clock, reader: service, stateRoot: harness.profile.stateRoot, appVersion: "0.1.0",
+    descriptorSetHash: parked.envelope.contractFingerprint, ledger: createTransactionHistory(database.authority),
+    descriptors: { resolve: id => id === writeFixtureSaveDescriptor.id ? writeFixtureSaveDescriptor : undefined } });
+  assert.equal(projection.queueSurface(runId)?.pauseControl?.command, "resume");
   resumeSystemPausedRuns(database, service);
   assert.equal(database.authority.runs.get(runId)?.pause, undefined);
   assert.deepEqual((await resume()).outcomes, []);
