@@ -171,16 +171,17 @@ it.each([
     await act(async () => root.render(createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(AssistantPanel, {
       conversationPort, served: served as never, controls,
     })))));
+    const text = host.textContent;
     const alerts = host.querySelectorAll('.hub-composer-wrap > [data-notice][role="alert"]');
     assert.equal(alerts.length, expectedAction === undefined ? 0 : 1);
     assert.equal(alerts[0]?.querySelector("button")?.textContent, expectedAction);
-    assert.equal(host.textContent?.split(reason).length, 2);
-    assert.equal(host.textContent?.includes("Model unavailable"), showsModel);
+    assert.equal(text.split(reason).length, 2);
+    assert.equal(text.includes("Model unavailable"), showsModel);
     assert.equal(host.querySelectorAll('[role="alert"]').length, alerts.length);
     assert.equal(host.querySelectorAll("[data-notice]").length, alerts.length);
-    assert.equal(host.textContent?.includes(showsModel ? READ_ONLY_REASONS.unavailable : READ_ONLY_REASONS.sample), false);
-    assert.equal(host.textContent?.split("Open Settings").length, showsModel ? 1 : 2);
-    assert.equal(host.textContent?.split("Model unavailable").length, showsModel ? 2 : 1);
+    assert.equal(text.includes(showsModel ? READ_ONLY_REASONS.unavailable : READ_ONLY_REASONS.sample), false);
+    assert.equal(text.split("Open Settings").length, showsModel ? 1 : 2);
+    assert.equal(text.split("Model unavailable").length, showsModel ? 2 : 1);
     if (showsModel) {
       assert.equal(host.querySelector(".hub-composer-wrap .hub-model-text")?.textContent, "Model unavailable");
       assert.ok([...host.querySelectorAll(".sr-only")].some(note => note.textContent === reason));
