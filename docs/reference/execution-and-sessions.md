@@ -1024,7 +1024,13 @@ requires paired steps.
 When a read fails without a retry, Relay checks the executor’s renewed park for that
 failed prerequisite. When the operator stops a lookup, Relay matches the dashboard
 Stop command, run, version change and audit to the cancellation request and the
-worker’s subsequent park. If the claim is lost first, only claim renewals may
+worker’s subsequent park. Stop can name the run or a parent whose Stop cascades to it.
+For a parent, Relay rebuilds the cascade as it stood at that Stop. The audit must list
+exactly those runs in order, their version changes and every cascading dependency.
+Each listed run needs its own matching cancellation record. A claimed run that was
+already stopping keeps its version and needs its earlier Stop instead. A cascading run
+missing from the audit must have ended before the Stop. Any other difference leaves
+the Check held. If the claim is lost first, only claim renewals may
 intervene between Stop and the matching recovery park. Stop can also arrive while the
 worker closes its browser after an inconclusive lookup. Relay then accepts only the park
 from that transaction. None of these paths completes the read or permits a new save.
