@@ -11,7 +11,7 @@ import { dsFocus, dsMotion, dsRadius, dsText } from "../../../ds/theme/tokens.js
 const INTENT_PILL: Record<ActionIntent, string> = {
   primary: "border-transparent bg-[var(--ds-accent)] font-semibold text-[color:var(--ds-accent-fg)] hover:bg-[var(--ds-accent-hover)]",
   neutral: cn(
-    "border-[color:var(--ds-border-strong)] bg-[var(--ds-control-bg)] font-medium",
+    "border-[color:var(--ds-control-border)] bg-[var(--ds-control-bg)] font-medium",
     "text-[color:var(--ds-control-fg)] hover:bg-[var(--ds-control-bg-hover)]",
   ),
   destructive:

@@ -36,7 +36,7 @@ export const controlShell = cn(
   dsRadius.md,
   dsFocus,
   dsMotion.base,
-  "hover:border-[color:var(--ds-border-loud)]",
+  "enabled:hover:bg-ui-selected shadow-none",
   "aria-[invalid=true]:border-[color:var(--ds-danger)]",
   "disabled:opacity-50",
 );

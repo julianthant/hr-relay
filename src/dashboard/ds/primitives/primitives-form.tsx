@@ -53,7 +53,7 @@ export function Dropzone({
         dsMotion.base,
         over
           ? "border-[color:var(--ds-accent)] bg-[color:var(--ds-accent-quiet)]"
-          : "bg-[color:var(--ds-recess-bg)] hover:border-[color:var(--ds-border-loud)]",
+          : "bg-[color:var(--ds-recess-bg)] hover:bg-ui-selected",
         busy === true ? "cursor-default opacity-70" : "cursor-pointer",
         className,
       )}

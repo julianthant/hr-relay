@@ -247,3 +247,40 @@ for (const viewport of VIEWPORTS) {
     test("announces a failed workbook open and keeps keyboard recovery available after Retry", recoverFailedWorkbookOpenByKeyboard);
   });
 }
+
+async function expectCardEdge(control: Locator) {
+  await expect(control).toHaveCSS("border-color", "rgb(42, 42, 47)");
+  await expect(control).toHaveCSS("border-width", "1px");
+  await expect(control).toHaveCSS("box-shadow", "none");
+}
+
+test("keeps the card edge around search and pickers through hover and opening", async ({ page }) => {
+  await mount(page, "spreadsheets/catalog/loaded");
+  const search = page.getByRole("searchbox", { name: "Search spreadsheets" });
+  const pill = page.locator('[data-slot="search-field-group"]').filter({ has: search });
+  await expectCardEdge(pill);
+  await search.hover();
+  await expectCardEdge(pill);
+  await search.click();
+  await expectCardEdge(pill);
+  await expect(pill).toHaveCSS("outline-style", "none");
+  await search.press("ArrowRight");
+  await expect(pill).toHaveCSS("outline-width", "2px");
+  await expect(pill).toHaveCSS("outline-style", "solid");
+  await expectCardEdge(pill);
+  const tags = page.getByRole("button", { name: "Filter by tag" });
+  await expectCardEdge(tags);
+  await tags.hover();
+  await expectCardEdge(tags);
+  await tags.click();
+  await expect(page.getByRole("searchbox", { name: "Find a tag" })).toBeVisible();
+  await expectCardEdge(tags);
+  await mount(page, "explorer/load/ready");
+  const workflow = page.getByRole("combobox", { name: "Explorer workflow" });
+  await expectCardEdge(workflow);
+  await workflow.hover();
+  await expectCardEdge(workflow);
+  await workflow.click();
+  await expect(page.getByRole("listbox")).toBeVisible();
+  await expectCardEdge(workflow);
+});

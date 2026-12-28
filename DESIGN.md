@@ -106,7 +106,9 @@ development checkout, run `npm run web` and open `/kit.html` at the Vite address
   row is `ui-fill`; the chosen row or segment, and a hovered filled control, is `ui-selected`.
 - A table and its head have no surface of their own. They stand on the page, panel or card that holds them.
 - A table whose rows open (`Table opens`, with `TableOpener` and `TableDetails`) has one look. The arrow is the first thing in the row and has no box. The open row and its details are one surface over the full table width, with square corners, between the same full-width hairlines as the other rows, and no column moves. It is `ui-selected` in the light theme and `ui-fill` in the dark one; a closed row under the pointer takes the next quieter surface, `ui-fill` and `ui-panel`. Records and Analytics use it.
-- There are two lines: `ui-stroke` for every hairline and `ui-stroke-control` for the edge of a field.
+- Bordered buttons, searches, inputs, textareas and pickers use the card hairline (`ui-stroke`) on all
+  four sides, including hover and open states. Use fill, labels, icons and chevrons to show what acts.
+  Keep the edge flat, with no inset stroke, shadow or bottom accent. Preserve error and selection cues.
 - `ui-info` is the one blue: the main button, a switch that is on, links, focus and Fill values.
 - A tag or status mark is its hue on a light tint of that hue, never a solid fill, so a run's state
   is one colour on every screen.
@@ -129,7 +131,7 @@ is a cut: `data-demo-theme-switching` zeroes every duration for the swap (`ds/th
 | `ui-fill` | Fields, soft buttons, wells and row hover | `#efeff2` | `#212125` |
 | `ui-selected` | The chosen row or segment, and hover on a filled control | `#e6e6ea` | `#2a2a2f` |
 | `ui-stroke` | Every hairline | `#e1e1e5` | `#2a2a2f` |
-| `ui-stroke-control` | The edge of a field and a switch that is off | `#86868c` | `#74747d` |
+| `ui-stroke-control` | Unchecked boxes, radio buttons and switches that are off | `#86868c` | `#74747d` |
 | `ui-primary` | Main text | `#1b1b1b` | `#e3e4e6` |
 | `ui-secondary` | Supporting text | `#4d4d52` | `#bcbcc2` |
 | `ui-muted` | Labels, times, metadata and placeholders | `#66666b` | `#9c9ca3` |
@@ -278,7 +280,7 @@ One job has one part. Use it before drawing anything new.
 | Runs, people and records in a list | `ResultRow` | `ui-panel`; hover `ui-fill`, chosen `ui-selected` |
 | Columns of values | `Table` | No frame or head fill; `ui-stroke` hairlines, hover `ui-fill`, chosen `ui-selected` |
 | Search, filters and commands above a list | `SearchInput`, `Select`, `Button` in one row | The panel, no band |
-| Typing or picking a value | `Field` with `Input`, `Select`, `DateInput` | `ui-fill` with the `ui-stroke-control` edge |
+| Typing or picking a value | `Field` with `Input`, `Select`, `DateInput` | `ui-fill` with the `ui-stroke` edge |
 | Choices behind a button | `DropdownMenu` | `ui-raised` |
 | Main command | `Button variant="primary"`, one per view | `ui-info` |
 | Other command | `Button variant="secondary"`, `ghost` or `IconButton` | `ui-fill`, or no fill |
@@ -426,9 +428,8 @@ shows its data with no placeholder frame.
 - Every search field is `SearchInput`: a 32px full-radius pill with a thin border, a 14px
   magnifier and 13px text. A caller sets only its width; the look lives in the `ds-search-field`
   rules in `ds/theme/tokens.css`.
-- A text field shows focus as the caret plus its border in the one blue
-  (`--ds-field-focus-edge`); it has no second ring. The Assistant message field shows that edge round its box
-  only after a key press.
+- Keyboard focus adds the separate blue outline around the field or its group. Pointer entry keeps
+  the caret and the quiet edge. The Assistant message field uses the same keyboard outline.
 - A `SegmentedChoice` has no track: the selected option is a soft pill (`--ds-segment-thumb`) and
   nothing slides.
 - Date-only values display as MM/DD/YYYY (`formatCalendarDate`); wire values stay ISO dates. A control that
@@ -581,7 +582,7 @@ Browser captures stay inline as their own screenshot rows, with equal cards and 
 `FailureNotice` is for surface-level failures (a list, page or panel that did not load) and keeps 8px above the assistant chat bar. A failure that belongs to one card or control shows inside that card instead: a small triangle and a short status in the card's own description, and the card's own Retry button in its button spot (the Settings ChatGPT card); no separate notice above or below it. Settings changes are optimistic: the new value shows at once, nothing greys out and no "Saving" text shows; an acknowledged save toasts success, and a failure reverts the value and shows one row at the top of the page.
 
 A one-off result toast dismisses itself. A `sticky` toast stays until closed and shows again when its surface mounts while the condition still holds. Queued-run worker warning rows have no timer or dismissal control. A toast only notifies: one sentence on one line, never a button or an X; clicking it (or Enter) dismisses it. The open Sessions panel's top always ends 8px below the stack (expanded or at rest), its cards scrolling in what is left; It names only a page or control that exists, in plain words ("Fix it under Checks in the Start run dialog."); the control lives on that surface. These stay inline: field validation beside its input, anything inside a dialog or drawer (toasts are inert while one is open; a refused Run/Rerun Start keeps the dialog open with its reason as a row and everything typed, and the next Start needs a new plan), confirmations that need two choices, empty states, and a failed step's decision in Logs.
-A text field (the searches, a dialog input, a secret input) shows focus as the caret plus its thin border in the one blue; it has no second ring. A dialog's own surface is a script focus target (`tabindex="-1"`), not a Tab stop, and the focus rule does not count it as a control.
+A dialog's own surface is a script focus target (`tabindex="-1"`), not a Tab stop, and the focus rule does not count it as a control.
 Required browser slots without an observed session read “Not opened”; observed health failures stay “Unavailable”.
 
 ### Dialog rules
@@ -659,7 +660,7 @@ Review records opens in a dialog over the dashboard. The queue card, notificatio
 - Body: the page (3/5) and the form (2/5) fill the dialog edge to edge, with one hairline between them, between records and above the footer. There are no cards or frames inside, and everything sits on `--ds-dialog-bg`. Everything lines up on the 20px dialog inset.
 - One scroll area holds the records. Each record's page stays in view while its form scrolls. The include box, name and status badge share one 44px row that stays on top of the form, level with the page's zoom out, zoom in and full screen buttons. `Record N` stands on its own line below, so the card keeps its height when that line also says `Selected`. A left-out record's name is muted.
 - Full screen makes the page viewer fill the dialog body (record column and footer hidden), the icon becomes Minimize with the tooltip "Exit full screen", and the page opens fit to the viewer. Escape leaves full screen first; a second Escape closes the dialog and keeps the draft.
-- Fields use the same edge as every other field, `ui-stroke-control`. Two short fields share a row, and a field without a partner takes the whole row. A field with a problem has an amber border and says `Needs review` or `Illegible` below it. Under the name, one line counts them (`3 fields to check`) and moves the focus to the first. A problem without a field keeps its own line there.
+- Fields use the same edge as every other field, `ui-stroke`. Two short fields share a row, and a field without a partner takes the whole row. A field with a problem has an amber border and says `Needs review` or `Illegible` below it. Under the name, one line counts them (`3 fields to check`) and moves the focus to the first. A problem without a field keeps its own line there.
 - Footer: `N selected for approval` left; `Discard` and `Approve records` (primary) right. Each blocked record is one link (`Record 2 needs review`) that opens the record. The focus goes to the name when the reason stands below it (identity or contact address), and otherwise to the first field that says `Needs review`. A long list scrolls inside the footer. There is no Add record: new records come from running another session.
 - A contact selection blocker appears on its editable record card.
 - Emergency Contact records show only what the workflow needs. Employee: Employee ID, Employee name, Date completed, Home address, Cell phone, Home phone. Emergency contact: Name, Relationship, Address, Cell phone, Home phone, Work phone.
@@ -687,10 +688,8 @@ Built in `surfaces/explorer/`.
 Explorer is a generated review spec of what a workflow does. It never shows simulated runs or action buttons.
 
 - Run options sit above the step list as a "Run options" section: a label above each select, in one row.
-- At rest, the workflow picker, Run options and step decisions use the panel fill and the card stroke
-  (`--ui-stroke`) on the top and sides. The bottom edge mixes `--ui-stroke-control` toward `--ui-panel`
-  by 5% in light mode and 16% in dark mode for at least 3:1 contrast against the fill and canvas.
-  Hover strengthens the full border and keyboard focus uses the blue ring.
+- The workflow picker, Run options and step decisions use the panel fill at rest, the shared card
+  hairline on all sides and a chevron. Hover changes the fill. Keyboard focus adds the blue outline.
 - A same-authority refresh keeps the mounted definition, choices and focus. A passive recovery moves focus to the definition when it removes the focused Retry.
 - Step 1 is "Open browser sessions", with a chip for each system the run signs in to. Logs never show this step.
 - A step reads: title and system, page cards, clicks as plain lines ("Clicks Search"). Its description and checks are in the hover label of the info button beside the title, never on the page.

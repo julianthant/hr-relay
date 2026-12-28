@@ -10,14 +10,20 @@ html[data-hub]:not([data-hub-input="pointer"]) :is(button, a, select, [tabindex]
 }
 html[data-hub][data-hub-input="pointer"] :is(button, a, select, [tabindex]):focus-visible { outline:none!important;box-shadow:none!important; }
 html[data-hub] :is(input, textarea):focus,
-html[data-hub] :is(input, textarea):focus-visible,
-html[data-hub] :is(.ds-focus-within, .ds-secret-input, .ds-unit-field):focus-within {
+html[data-hub] :is(.ds-focus-within, .ds-secret-input, .ds-unit-field, .date-input-group, [data-slot="search-field-group"]):focus-within {
   outline: none !important;
   box-shadow: none !important;
 }
-html[data-hub] :is(.date-input-group, .ds-secret-input, .ds-unit-field):is(:focus-within, [data-focus-within="true"]),
-html[data-hub] :is(textarea, input.input):focus-visible { border-color: var(--ds-field-focus-edge); box-shadow: none; }
-html[data-hub] .date-input-group:is(:focus-within, [data-focus-within="true"]) { box-shadow: none !important; outline: none; }
+html[data-hub]:not([data-hub-input="pointer"]) :is(
+  input.ds-focus:not(.ds-secret-control, .ds-unit-input, .ds-date-text-input), textarea.ds-focus,
+  .ds-focus-within, .ds-secret-input, .ds-unit-field, .date-input-group, [data-slot="search-field-group"]
+):is(:focus-visible, :has(:focus-visible:not(button))) {
+  outline: var(--ds-focus-ring-w) solid var(--ds-focus-ring) !important;
+  outline-offset: var(--ds-focus-ring-offset);
+}
+html[data-hub]:not([data-hub-input="pointer"]) :is(.ds-unit-input, .ds-date-text-input):focus-visible {
+  background: var(--ds-accent-quiet);
+}
 html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="off"] *::after {
   animation: none !important; transition: none !important; scroll-behavior: auto !important;
 }

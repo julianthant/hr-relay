@@ -11,7 +11,7 @@
 .log-capture-viewport img { display: block; width: 100%; height: auto; }
 .log-capture[data-kind="person"] .log-capture-viewport img { height: 100%; object-fit: contain; }
 .log-capture figcaption { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--ui-stroke); background: var(--ui-panel); padding: 8px 12px; font-size: var(--text-body); }
-.log-capture-expand { position: absolute; top: 16px; right: 16px; display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--ui-stroke-control); border-radius: 6px; background: var(--ui-panel); color: var(--ui-primary); opacity: 0; transition: opacity var(--ds-dur-2) var(--ds-ease-out); }
+.log-capture-expand { position: absolute; top: 16px; right: 16px; display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--ui-stroke); border-radius: 6px; background: var(--ui-panel); color: var(--ui-primary); opacity: 0; transition: opacity var(--ds-dur-2) var(--ds-ease-out); }
 .log-capture-open:hover .log-capture-expand, .log-capture-open:focus-visible .log-capture-expand { opacity: 1; }
 .log-form-hint { position: absolute; bottom: 12px; left: 12px; right: 12px; height: 36px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 5px; background: linear-gradient(transparent, var(--ui-canvas) 70%); font-size: 12px; font-weight: 500; color: var(--ui-secondary); }
 .log-capture-group--browsers .log-capture-viewport { height: 96px; }
