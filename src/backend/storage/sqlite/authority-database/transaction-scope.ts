@@ -194,14 +194,14 @@ function finishWrite<Result>(connection: TransactionConnection, slow: SlowOperat
     state.commitCallbacks.splice(0);
     throw error;
   } finally {
-    let closureFailed = failures.length > 1 || (failures.length === 1
+    const closureFailed = failures.length > 1 || (failures.length === 1
       && failures[0] !== state.retainedSavepointFailure && hasUnprovedSourceClosure(failures[0]));
+    const failureCount = failures.length;
     state.retainedSavepointFailure = undefined;
     if (input.mode === "authority") {
       try { releaseFenceRows(database); }
       catch (cleanup) {
         failures.push(cleanup);
-        closureFailed = true;
       }
     }
     clearOperationProofSlots();
@@ -211,7 +211,7 @@ function finishWrite<Result>(connection: TransactionConnection, slow: SlowOperat
     readState.snapshotExternalDataVersion = undefined;
     state.dirty = false;
     slow.settled();
-    if (closureFailed) connection.failNativeClosure(failures);
+    if (closureFailed || failures.length > failureCount) connection.failNativeClosure(failures);
   }
   for (const callback of state.commitCallbacks.splice(0)) {
     try { callback(); }
