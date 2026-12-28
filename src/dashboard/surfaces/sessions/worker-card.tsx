@@ -88,13 +88,16 @@ export function WorkerCard({ worker, countdown, operation, disabled = false, onC
   const pending = operation?.state === "pending";
   const locked = disabled || pending;
   const removing = pending && operation.request.action === "remove";
+  const message = removing || operation?.state === "refused" || operation?.request.action === "refresh" ? undefined : operation?.message;
   const wide = worker.browsers.length > MAX_SYSTEMS;
   return <article aria-label={`${worker.label} · ${worker.workflow}`} className={cn(CARD, wide ? "w-[32rem]" : "w-[25rem]")}>
     <WorkerHeading workflow={worker.workflow} worker={worker} countdown={countdown} removing={removing} />
     <Browsers worker={worker} wide={wide} />
     <footer className="flex items-center justify-between gap-2 border-t border-ui-stroke pt-2">
       <WorkerElapsed worker={worker} />
-      <WorkerOperationNote operation={removing ? undefined : operation} />
+      <div aria-live="polite" role={message ? "status" : undefined}
+        className={message ? "min-w-0 text-caption text-ui-secondary [overflow-wrap:anywhere]" : "sr-only"}>{message}</div>
+      {operation?.state === "refused" && <WorkerRefusal message={operation.message} />}
       <span className="flex h-7 shrink-0 items-center gap-1">
         <WorkerControls worker={worker} locked={locked} onControl={onControl} />
       </span>
@@ -124,18 +127,12 @@ export function IdleRefreshRing({ countdown }: { countdown: IdleSessionCountdown
   </Tooltip>;
 }
 
-function WorkerOperationNote({ operation }: { operation?: SessionPreviewOperation }) {
-  if (!operation) return null;
-  if (operation.state === "refused") {
-    const { message } = operation;
-    const action = message.replace(/\.$/u, "").split(". ").at(-1);
-    const short = message.endsWith("already finished or changed") ? "Run changed, check it again" : action;
-    return <Tooltip content={message} variant="wrap">
-      <div data-worker-operation="" role="group" aria-label={message} tabIndex={0} className="min-w-0">
-        <FailureNotice className="text-caption" sentence={short || "Could not change this worker"} />
-      </div>
-    </Tooltip>;
-  }
-  if (operation.request.action === "refresh") return null;
-  return <div role="status" className="min-w-0 text-caption text-ui-secondary [overflow-wrap:anywhere]">{operation.message}</div>;
+function WorkerRefusal({ message }: { message: string }) {
+  const action = message.replace(/\.$/u, "").split(". ").at(-1);
+  const short = message.endsWith("already finished or changed") ? "Run changed, check it again" : action;
+  return <Tooltip content={message} variant="wrap">
+    <div data-worker-operation="" role="group" aria-label={message} tabIndex={0} className="min-w-0">
+      <FailureNotice className="text-caption" sentence={short || "Could not change this worker"} />
+    </div>
+  </Tooltip>;
 }
