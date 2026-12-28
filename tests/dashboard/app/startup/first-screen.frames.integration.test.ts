@@ -301,6 +301,18 @@ function assertAnalyticsHeader(section: Element, name: string) {
   return radios[0].name;
 }
 
+function assertAnalyticsSection(report: Element, name: string) {
+  const section = report.querySelector(`section[aria-label="${name === "Runs" ? "Runs history" : name}"]`);
+  assert.ok(section);
+  const group = assertAnalyticsHeader(section, name);
+  const results = section.querySelector(`section[aria-label="${name === "Runs" ? "Analytics" : name} results"]`);
+  assert.ok(results);
+  assert.equal(results.closest('[hidden], [aria-hidden="true"]') === null, true);
+  if (name === "Workflows") assert.equal(results.textContent, "No finished runs in this period");
+  if (name === "Assistant") assert.equal(results.textContent, "No assistant use in this period");
+  return group;
+}
+
 function assertAnalyticsFrame(host: ParentNode) {
   const report = host.querySelector('section[aria-label="Analytics report"]');
   assert.ok(report);
@@ -309,14 +321,7 @@ function assertAnalyticsFrame(host: ParentNode) {
   assert.equal(report.querySelectorAll('input[type="radio"]').length, 6);
   const groups = new Set<string>();
   for (const name of ["Runs", "Workflows", "Assistant"]) {
-    const section = report.querySelector(`section[aria-label="${name === "Runs" ? "Runs history" : name}"]`);
-    assert.ok(section);
-    groups.add(assertAnalyticsHeader(section, name));
-    const results = section.querySelector(`section[aria-label="${name === "Runs" ? "Analytics" : name} results"]`);
-    assert.ok(results);
-    assert.equal(results.closest('[hidden], [aria-hidden="true"]') === null, true);
-    if (name === "Workflows") assert.equal(results.textContent, "No finished runs in this period");
-    if (name === "Assistant") assert.equal(results.textContent, "No assistant use in this period");
+    groups.add(assertAnalyticsSection(report, name));
   }
   assert.equal(groups.size, 3);
   const grid = report.querySelector('[aria-label="Analytics results"] [role="grid"][aria-label="Runs per day"]');
