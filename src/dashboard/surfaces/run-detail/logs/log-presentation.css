@@ -127,7 +127,7 @@ nav:has(> .log-strip) + [data-log-notices] + div > [aria-label="Run logs"] { pad
 }
 .log-cell > .group:focus-visible { outline: 2px solid var(--ui-info); outline-offset: 2px; }
 .log-word, .log-meta { height: 1lh; white-space: nowrap; }
-.log-word > span, .log-meta > span { display: block; width: max-content; }
+.log-meta > span { display: block; width: max-content; }
 .log-word > span::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
 .log-cell[data-stage="pending"] .log-word > span::before { background: none; border: 1px solid var(--ui-stroke-control); }
 .log-word + span { height: 10px; width: 100%; border-radius: var(--radius-sm); }
@@ -135,7 +135,7 @@ nav:has(> .log-strip) + [data-log-notices] + div > [aria-label="Run logs"] { pad
 .log-cell [data-wide] { visibility: hidden; }
 @container step (width < 90px) {
   .log-cell > .group { padding-inline: 0; }
-  .log-word > span::before { display: none; }
+  .log-word > span::before { margin-right: 2px; }
 }
 .log-strip:has(li:nth-child(7)) .log-cell > .group:not(:has(.log-meta)) { padding-bottom: 24px; }
 .log-strip:has([aria-current] [data-wide]) .log-meta > span { visibility: hidden; }
@@ -145,11 +145,8 @@ nav:has(> .log-strip) + [data-log-notices] + div > [aria-label="Run logs"] { pad
   left: 0;
   pointer-events: none;
 }
-.log-cell[data-duo-wait] { position: relative; }
-.log-strip .log-cell[data-duo-wait="end"] [aria-current] :is(.log-word, .log-meta) > span[data-wide] { left: auto; right: 0; }
-.log-strip:has([data-duo-wait] .log-word [data-wide]) .log-cell:not([data-duo-wait]) .log-word > span { visibility: hidden; }
-.log-strip [data-duo-wait] .log-word > [data-wide] { visibility: inherit; position: absolute; left: 0; pointer-events: none; }
-.log-cell:not([data-duo-wait]) [aria-current] .log-word:has([data-wide]) ~ .log-meta > span::before { content: attr(data-step) " · "; }
+.log-cell:has([aria-current]) { position: relative; }
+.log-strip .log-cell:nth-last-child(-n+2) [aria-current] .log-meta > span[data-wide] { left: auto; right: 0; }
 
 .log-step-card { box-sizing: border-box; padding: 8px 12px; font-size: 12px; line-height: 18px; }
 .log-step-card p { margin: 0; }

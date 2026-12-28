@@ -81,22 +81,22 @@ function TimelineCell({ stage, current, align, panel, onJump, timerId }: {
   const name = stage.label.toLowerCase().includes(short.toLowerCase()) ? stage.label : `${short} · ${stage.label}`;
   const wait = current && stage.state === "waiting" ? stage.duoWait : undefined;
   const { trigger, details } = stepTrigger(stage, name, label, wait && timerId);
-  const active = current ? "step" as const : undefined;
+  const attributes = { ...trigger, "aria-current": current ? "step" as const : undefined, "data-hover-label": short };
   const meta = stepMeta(stage, label);
   const body = <>
     <span className={cn("log-word text-caption", style.color)}>
-      <span ref={fitWord} data-one-line>{short}</span>
+      <span className="block truncate" data-one-line>{short}</span>
     </span>
     <span aria-hidden className={style.bar} />
     {meta && <span className={cn("log-meta text-caption tabular-nums", stage.state === "completed" ? "text-ui-muted" : style.color)}>
-      {wait ? <DuoTimer wait={wait} id={timerId} /> : <span ref={fitWord} data-step={short}>{meta}</span>}
+      {wait ? <DuoTimer wait={wait} id={timerId} /> : <span ref={fitWord}>{meta}</span>}
     </span>}
     {wait && details && <span hidden id={`${timerId}-details`}>· {details}</span>}
   </>;
   return <li className="log-cell" data-stage={stage.state} data-duo-wait={wait && align}>
     <Tooltip side="bottom" align={align} collisionBoundary={panel} variant="card" content={<StepCard stage={stage} label={label} />}>{target !== undefined
-      ? <button type="button" {...trigger} aria-current={active} onClick={() => onJump(target)} className="group cursor-pointer border-0">{body}</button>
-      : <div {...trigger} aria-current={active} role="group" tabIndex={0} className="group">{body}</div>}</Tooltip>
+      ? <button type="button" {...attributes} onClick={() => onJump(target)} className="group cursor-pointer border-0">{body}</button>
+      : <div {...attributes} role="group" tabIndex={0} className="group">{body}</div>}</Tooltip>
   </li>;
 }
 
