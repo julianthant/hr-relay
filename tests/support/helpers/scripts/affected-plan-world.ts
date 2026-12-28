@@ -24,6 +24,7 @@ export function fixture(durations: Record<string, number> = {}) {
   }
   write("scripts/test/ci-durations.json", JSON.stringify(durations));
   write("scripts/test/landing-weights.json", "[]");
+  write("scripts/test/landing-sessions.json", "[]");
   write("scripts/test/ci-files.ts", policy([]));
   return { root, git, write, commit };
 }

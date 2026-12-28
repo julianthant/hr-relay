@@ -135,3 +135,36 @@ it("keeps admission and pastCap fixed when hints would change the packing budget
   expect(result.core).toBe(ordinary.core);
   expect(result.shards.map(shard => shard.length)).toEqual([2, 2, 2, 2, 2, 2]);
 });
+
+it("separates verified serialized sessions before competing large ordinary files", () => {
+  const counts = [54, 42, 26, 25, 20, 18, 17, 13, 11];
+  const journeys = counts.map(count => `tests/journey-${count}.integration.test.ts`);
+  const others = Array.from({ length: 6 }, (_, i) => `tests/large-${i}.integration.test.ts`);
+  const durations = [505, 438.6, 180.6, 191.8, 250, 191.1, 281.1, 100, 94.6, 1300, 1200, 1000, 900, 800, 700];
+  const files = [...journeys, ...others];
+  const { root, write, commit, git } = fixture(Object.fromEntries(files.map((file, i) => [file, durations[i]])));
+  const base = commit();
+  for (const file of files) write(file, "");
+  const head = commit();
+  const planner = createAffectedTestsPlanner(root);
+  const ordinary = planner(base, head, 6);
+  const twoJobs = planner(base, head, 2);
+  write("scripts/test/landing-sessions.json", JSON.stringify(journeys.map((file, i) => ({
+    file, sessions: counts[i], blob: git("rev-parse", `${head}:${file}`),
+    source: "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072126158",
+    commit: "ac39666668f06d10eb7fe471f053a554262d875f",
+  }))));
+  const result = planner(base, head, 6);
+  const sessionGroups = result.shards.map(shard => shard.filter(file => journeys.includes(file)));
+  expect(sessionGroups).toEqual([
+    [journeys[0]], [journeys[1]], [journeys[2]],
+    [journeys[8], journeys[3]], [journeys[7], journeys[4]], [journeys[6], journeys[5]],
+  ]);
+  expect(result.shards.flat().sort()).toEqual(ordinary.shards.flat().sort());
+  expect(new Set(result.shards.flat()).size).toBe(files.length);
+  expect(result.shardCount).toBe(6);
+  expect(result.pastCap).toEqual(ordinary.pastCap);
+  expect(result.core).toBe(ordinary.core);
+  expect(planner(base, head, 6)).toEqual(result);
+  expect(planner(base, head, 2)).toEqual(twoJobs);
+});
