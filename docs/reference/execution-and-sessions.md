@@ -929,6 +929,14 @@ A second timeout names the check in the waiting run's Logs and points to Setting
 Add workers uses the same launch retry before increasing the roster. A preflight refusal returns
 the named error to the command caller and leaves the roster as it was.
 
+At startup and when a command requests capacity, a refused Preflight or failed worker start
+can leave a queued write recheck without a worker to poll it. While starts are open and no
+worker can poll that workflow, Relay returns the recheck to its original parked state.
+The lifecycle service checks the queued version, workflow, dependencies, command audit and
+original park again in one transaction. A changed or claimed run stays with its current owner.
+The original attempt and uncertainty remain in place. Recovery neither checks the external
+system nor submits a save.
+
 ## Not built yet
 
 - OnBase's concrete driver and login binding require live operator acceptance; fixture retrieval semantics do not establish live selector validity.
