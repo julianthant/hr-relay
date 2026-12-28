@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { it } from "vitest";
+import { it, vi } from "vitest";
+import { ActivityView } from "../../../../src/dashboard/surfaces/activity/activity-view.js";
+import { ACTIVITY_SAMPLE_RANGE, activitySample } from "../../../support/fixtures/dashboard/activity-sample.js";
 import { AnalyticsSections } from "../../../../src/dashboard/surfaces/activity/analytics-view.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -35,6 +37,10 @@ it.each([
     if (count === 5) assert.equal(rows[2], "Dec 29, 2025 – Jan 4, 2026");
     if (count === 13) assert.equal(rows[4], "Jan 29 – Feb 4, 2026");
     assert.deepEqual(bars.map(bar => bar.getAttribute("aria-label")), rows.map(date => `${date}: Done 0 · Failed 0 · Needs attention 0`));
+    assert.deepEqual([...runs.querySelectorAll("thead th")].map(th => th.textContent), [
+      unit[0].toUpperCase() + unit.slice(1), "Runs", "Done", "Failed", "Needs attention", "Typical time",
+    ]);
+    assert.equal(bars.at(-1)?.getAttribute("aria-description"), `${last} · Runs 0 · Done — · Failed — · Needs attention — · Typical time —`);
     for (const [title, name, value] of [["Messages", "Messages", 3], ["Proposed actions", "Proposed", 2]] as const) {
       const label = `${title} per ${unit}`;
       const figure = host.querySelector(`figure[aria-label="${label}"]`);
@@ -52,11 +58,79 @@ it.each([
       assert.deepEqual(cells.map(cell => cell.getAttribute("aria-label")), dates.map((date, i) => `${date}: ${name} ${i === count - 1 ? value : 0}`));
       await act(async () => cells[0].focus());
       await act(async () => cells[0].dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })));
+      assert.equal(figure.querySelector("p:nth-child(2)")?.textContent, String(value));
+      assert.match(figure.querySelector("p")?.textContent ?? "", new RegExp(last));
       assert.ok(document.activeElement === cells.at(-1));
       assert.equal(document.activeElement?.getAttribute("aria-label"), `${last}: ${name} ${value}`);
     }
   } finally {
     await act(async () => root.unmount());
     host.remove();
+  }
+});
+
+it("inspects a Runs bucket in place and restores the right scope after pointer and keyboard use", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const range = ACTIVITY_SAMPLE_RANGE;
+  const period = { range, today: range.to, onRange: vi.fn() };
+  const onSelection = vi.fn();
+  const data = activitySample(range, "normal");
+  const show = (report: typeof data) => act(async () => root.render(createElement(ActivityView, {
+    data: report, period, browsing: { selection: null, onSelection },
+  })));
+  try {
+    await show(data);
+    const cells = host.querySelectorAll<HTMLElement>('section[aria-label="Runs"] [role="gridcell"]');
+    const heading = () => host.querySelector("[data-analytics-period]")?.textContent;
+    const figures = () => [...host.querySelectorAll(".analytics-legend dd")].map(item => item.textContent);
+    const totals = figures();
+    const table = host.querySelector('table[aria-label="Workflows"]')?.textContent;
+    const pointer = (i: number, type: string) => act(async () => cells[i].dispatchEvent(new MouseEvent(type, { bubbles: true })));
+    const key = (value: string) => act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true })));
+    await pointer(4, "pointerover");
+    assert.equal(heading(), "Sep 24, 2026");
+    assert.deepEqual(figures(), ["6", "467%", "233%", "00%", "2m 14s"]);
+    assert.ok(!host.querySelector(".ds-chart-tip, .ds-chart-guide, [role=tooltip]"));
+    assert.equal(host.querySelector('table[aria-label="Workflows"]')?.textContent, table);
+    const bars = [...host.querySelectorAll<HTMLElement>(".analytics-stack")];
+    assert.deepEqual(bars.map(bar => bar.style.opacity), ["0.38", "0.38", "0.38", "0.38", "1", "0.38", "0.38"]);
+    assert.equal(bars[4].style.filter, "");
+    await pointer(4, "pointerdown");
+    await act(async () => cells[4].focus());
+    await pointer(4, "pointerup");
+    await act(async () => cells[4].click());
+    await pointer(4, "pointerout");
+    assert.equal(heading(), "Sep 20 – 26, 2026");
+    assert.deepEqual(figures(), totals);
+    assert.ok(bars.every(bar => bar.style.opacity === "1"));
+    await key("Home");
+    assert.equal(heading(), "Sep 20, 2026");
+    assert.deepEqual(figures(), ["0", "0—", "0—", "0—", "—"]);
+    await pointer(4, "pointerover");
+    assert.equal(heading(), "Sep 24, 2026");
+    await pointer(4, "pointerout");
+    assert.equal(heading(), "Sep 20, 2026");
+    await key("ArrowRight");
+    assert.equal(heading(), "Sep 21, 2026");
+    await key("Escape");
+    assert.deepEqual(figures(), totals);
+    await key("End");
+    assert.equal(heading(), "Sep 26, 2026");
+    await act(async () => cells[6].blur());
+    assert.deepEqual(figures(), totals);
+    await pointer(0, "pointerover");
+    assert.equal(heading(), "Sep 20, 2026");
+    await show(activitySample(range, "incomplete"));
+    assert.equal(heading(), "Sep 20 – 26, 2026");
+    assert.equal(figures().at(-1), "—");
+    assert.equal(onSelection.mock.calls.length, 0);
+    assert.equal(period.onRange.mock.calls.length, 0);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
   }
 });

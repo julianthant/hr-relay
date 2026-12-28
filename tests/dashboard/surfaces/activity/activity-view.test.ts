@@ -365,7 +365,9 @@ it('labels the first, middle and last days of a month while keeping every day na
   await act(async () => first.focus());
   await act(async () => first.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
   assert.ok(document.activeElement === cells[29]);
-  assert.match(chart.querySelector('.ds-chart-tip')?.textContent ?? '', /Sep 26/);
+  assert.equal(document.querySelector('[data-analytics-period]')?.textContent, 'Sep 26, 2026');
+  assert.ok(!chart.querySelector('.ds-chart-tip, .ds-chart-guide'));
+  assert.equal(figure('Runs'), 8);
 });
 
 it("keeps a keyboard stop in the runs chart after shortening the period", async () => {
@@ -377,6 +379,7 @@ it("keeps a keyboard stop in the runs chart after shortening the period", async 
   await act(async () => root?.render(createElement(ActivityView, { data: activitySample(range, "normal"), period: samplePeriod(range) })));
   const cells = document.querySelectorAll('[role="grid"][aria-label="Runs per day"] [role="gridcell"]');
   assert.equal(cells.length, 1);
+  assert.equal(cells[0]?.getAttribute("aria-selected"), "false");
   assert.equal(cells[0]?.getAttribute("tabindex"), "0");
   assert.ok(document.querySelector(".ds-chart-tip") === null);
 });
