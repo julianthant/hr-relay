@@ -89,9 +89,9 @@ export async function refuseUnsyncedJournal(target: string, run: Restart) {
 
 const invalidSessions = ["wrong epoch", "wrong selection", "selected done", "selected cancelling", "ready prepared", "ready commit", "wrong epoch with lock"];
 export const logoutCases = ["selected", "revoked", "cancelling", "ready done", "done", "prepared", "commit before", "commit after",
-  "stale done", "stale prepared", "stale commit", ...invalidSessions];
+  "stale done", "stale prepared", "stale commit", "selected deletion", ...invalidSessions];
 
-const unsettled = ["selected", "revoked", "cancelling", "selected cancelling"];
+const unsettled = ["selected deletion", "selected", "revoked", "cancelling", "selected cancelling"];
 function settlementFor(point: string, baseline: string, stale: string, stoppedAt: string) {
   if (unsettled.includes(point)) return {};
   const phase = point.includes("commit") ? "commit-intent" : point.endsWith("prepared") ? "prepared" : "done";
@@ -102,32 +102,33 @@ function settlementFor(point: string, baseline: string, stale: string, stoppedAt
 
 export function seedLayoutLogout(target: string, point: string, lifetime: ReturnType<Restart["lifetime"]>) {
   if (![...logoutCases, "configuring logout", "complete logout"].includes(point)) return;
-  const journal = readFixedLayoutIntent(target);
-  assert.ok(journal);
-  const changed = structuredClone(journal), last = changed.profiles[1], first = changed.profiles[0];
-  assert.ok(last && first);
+  const journal = structuredClone(readFixedLayoutIntent(target)), last = journal?.profiles[1], first = journal?.profiles[0];
+  assert.ok(journal && last && first);
   const root = join(journal.sourceWorkspace, ".tracker"), data = join(root, "data"), control = join(root, "control");
   const database = journal.data.find(row => row.path === "profiles/" + last.profileId + "/state.db");
   assert.ok(database);
-  const at = last.snapshot.capturedAt, operationId = randomUUID(), baseline = last.preAuthorityContentFingerprint, stale = first.preAuthorityContentFingerprint;
+  const at = last.snapshot.capturedAt, baseline = last.preAuthorityContentFingerprint, stale = first.preAuthorityContentFingerprint;
   assert.notEqual(stale, baseline);
   const machine = acquireEntrypointAdmission(journal.sourceWorkspace, "exclusive", lifetime);
   try {
     const registry = createProfileRegistry(machine), original = registry.read();
     assert.equal(original.activeProfileId, last.profileId);
-    last.logout = LogoutOperationSchema.parse({ schemaVersion: 3, kind: "logout", operationId, profileId: last.profileId,
+    const attempt = point === "selected deletion" ? machine.machine.prepareProfileAccountDeletion(last.profileId, original.sessionGeneration, "not-needed") : undefined;
+    attempt?.release();
+    last.logout = LogoutOperationSchema.parse({ schemaVersion: 3, kind: "logout", operationId: attempt?.operationId ?? randomUUID(), profileId: last.profileId,
       sessionGeneration: original.sessionGeneration, source: { database: { device: database.device, inode: database.inode } }, at, phase: "admitted",
       ...settlementFor(point, baseline, stale, at) });
     machine.machine.publishProfileOperation(last.logout);
     if (!point.startsWith("selected")) registry.advanceSession(point === "wrong selection" ? first.profileId : null);
-    if (!["selected", "selected done", "revoked"].includes(point)) registry.update(last.profileId, { lifecycle: "cancelling" });
+    if (!["selected", "selected deletion", "selected done", "revoked"].includes(point)) registry.update(last.profileId, { lifecycle: "cancelling" });
     if (point.startsWith("ready ")) registry.update(last.profileId, { lifecycle: "ready" });
     if (point.startsWith("wrong epoch")) registry.advanceSession(null);
     assert.deepEqual(machine.machine.readProfileOperations(), [last.logout]);
   } finally { machine.release(); }
   if (point.endsWith("with lock")) writeFileSync(join(control, "stopped-store-" + first.profileId + ".lock"), "peer", { mode: 0o600 });
-  writeFileSync(join(target, ".tracker", "fixed-layout.json"), JSON.stringify({ ...changed,
+  writeFileSync(join(target, ".tracker", "fixed-layout.json"), JSON.stringify({ ...journal,
     data: fixedLayoutEntries(data), control: fixedLayoutEntries(control) }) + "\n");
+  if (point === "selected deletion") return /fixed-layout-source-operation-pending/u;
   if (invalidSessions.includes(point)) return /fixed-layout-logout-session-changed/u;
   if (point.startsWith("stale ")) return /profile-logout-settlement-source-changed/u;
 }
