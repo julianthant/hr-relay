@@ -57,10 +57,16 @@ test.use({ actionTimeout: 10_000 });
 
 async function serveFailedSync(page: Page, sample: boolean) {
   const { client } = sheetsStoryServer();
+  const compatibility = await client.workbookCompatibility();
+  const lookup = compatibility.workflows.find(workflow => workflow.workflowId === "person-lookup");
+  expect(lookup).toMatchObject({ requiredWorkbookFields: [], sources: [] });
+  expect(lookup).not.toHaveProperty("workbookReference");
+  const linked = compatibility.libraries.find(library => library.libraryId === "linked");
+  expect(linked?.sheets[0].mappings).toContainEqual(expect.objectContaining({ fieldId: "eid" }));
   const environment = { kind: "installed", profile: "development", ...(sample && { scenario: "everyday" }) };
   await page.route("**/api/v1/environment", route => route.fulfill({ json: environment }));
   await page.route("**/api/v1/workbooks/catalog", async route => route.fulfill({ json: await client.workbookCatalog() }));
-  await page.route("**/api/v1/workbooks/compatibility", async route => route.fulfill({ json: await client.workbookCompatibility() }));
+  await page.route("**/api/v1/workbooks/compatibility", route => route.fulfill({ json: compatibility }));
   await page.route("**/api/v1/workbooks/types", async route => route.fulfill({ json: await client.workbookTypes() }));
   await page.route("**/api/v1/workbooks/linked", async route => route.fulfill({ json: encodeSavedWorkbook(await client.workbookOpen("linked")) }));
   await page.route("**/api/v1/workbooks/linked/library-actions", route => route.fulfill({ status: 204 }));
