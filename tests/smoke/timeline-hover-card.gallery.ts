@@ -44,17 +44,36 @@ async function checkStrip(page: Page, width: number, labels: string[]) {
   }
 }
 
-async function checkCard(page: Page, name: string) {
+async function checkCardFit(page: Page, name: string, metadata?: string) {
+  const card = page.locator(".ds-tooltip--card > .log-step-card");
+  const title = card.locator(".log-step-card-title");
+  const meta = card.locator(".log-step-card-meta");
+  await expect(title).toBeVisible();
+  await expect(title).toHaveText(name);
+  await expect(title).toHaveCSS("text-overflow", "clip");
+  await expect(meta).toBeVisible();
+  await expect(meta).toHaveCSS("white-space", "nowrap");
+  for (const part of [card, title, meta]) {
+    expect(await part.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
+  }
+  const heading = await title.boundingBox();
+  const status = await meta.boundingBox();
+  expect(heading!.x + heading!.width).toBeLessThanOrEqual(status!.x);
+  if (metadata !== undefined) {
+    await expect(meta).toHaveText(metadata);
+    expect(heading!.height).toBeGreaterThan(status!.height);
+  }
+}
+
+async function checkCard(page: Page, name: string, metadata?: string) {
   const step = page.getByRole("navigation", { name: "Run timeline" }).getByRole("group", { name: name + " · " });
-  const card = page.locator(".ds-tooltip--card > .log-step-card .log-step-card-title");
   await step.focus();
-  await expect(card).toBeVisible();
-  await expect(card).toHaveText(name);
+  await checkCardFit(page, name, metadata);
+  await expect(step).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(card).toBeHidden();
+  await expect(page.locator(".ds-tooltip--card > .log-step-card .log-step-card-title")).toBeHidden();
   await step.locator(".log-word > span").hover();
-  await expect(card).toBeVisible();
-  await expect(card).toHaveText(name);
+  await checkCardFit(page, name, metadata);
 }
 
 test("crowded timeline names stay above their bars and reveal the full step on focus and hover", async ({ page }) => {
@@ -82,6 +101,9 @@ test("crowded timeline names stay above their bars and reveal the full step on f
   await expect(title).toHaveCSS("text-overflow", "ellipsis");
   expect(await title.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
   await checkCard(page, "Read and validate hire data");
+  const i9 = ["Read and approve PDFs", "Look up in roster", "Check retention and collect results", "Save results and append to the tracker"];
+  await mount(page, { labels: i9, active: 3 });
+  await checkCard(page, "Check retention and collect results", "Done · 14s");
   await mount(page, "run-panel/timeline/long-duo");
   for (const width of [1280, 1024]) {
     await checkStrip(page, width, ["Extract", "Check", "Timecard", "Approve", "Terminations", "UCPath", "Finalize"]);
