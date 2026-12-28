@@ -294,7 +294,7 @@ function enqueueSuccessorAttempt(source: AttemptSource, attempt: SuccessorAttemp
   const { dependencies, port, repositories, run, descriptor } = source;
   const { command, delegation, continuation, appVersion, publication } = attempt;
   const { workflow, itemId } = run.envelope;
-  const message = launchRefusal(descriptor, run.envelope.dryRun, { reader: dependencies.inquiryReceipt, delegated: run.envelope.parent !== undefined, inputs: [run.input.parsed.value] });
+  const message = launchRefusal(descriptor, run.envelope.dryRun, { reader: dependencies.inquiryReceipt, edgeId: run.envelope.parent?.edgeId, inputs: [run.input.parsed.value] });
   if (message !== undefined) return refused({ reason: "policy-refused" });
   const item = { workflow, itemId };
   if (descriptor.enqueue === "reject-active" && repositories.runs.listByItem(item)

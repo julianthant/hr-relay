@@ -48,6 +48,11 @@ The effect adds these fields and capabilities.
 | `prepare` | `checkpoint: "in-memory-only"`. | Stages ephemeral browser state within a transaction. No mutation token. |
 | `commit` | Required `writeSafety`. | Receives `MutationCapability` through the protected transaction path. |
 
+The server checks each commit's `launch` declaration before starting a workflow. A `live` declaration
+leaves every write safeguard in force. A `preview-only` declaration supplies a safe reason and the
+preview stop point. A missing declaration blocks both modes. See the
+[workflow model](workflow-model.md) for delegated and input-dependent checks.
+
 For a one-time commit, set `writeSafety.idempotency.repeat` to `"forbidden"`.
 The natural key must cover every attempt at that operation. A repeat acknowledgment cannot
 authorize another submission. If the key omits requested details, declare

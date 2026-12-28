@@ -163,7 +163,7 @@ export function composeRuntimePreflight(input: RuntimeInput) {
   };
   const workerScope = (envelope: RunEnvelope, inputValue: unknown): PreflightAdmissionScope => {
     const workflow = resolveWorkflowDescriptor(input.runDescriptors ?? input.descriptors, envelope.workflow);
-    const reason = launchRefusal(workflow, envelope.dryRun, { reader: input.inquiryReceipt, delegated: envelope.parent !== undefined, inputs: [inputValue] });
+    const reason = launchRefusal(workflow, envelope.dryRun, { reader: input.inquiryReceipt, edgeId: envelope.parent?.edgeId, inputs: [inputValue] });
     if (reason !== undefined) throw new PreflightAdmissionRefusal("blocked", reason);
     return runScope(envelope);
   };

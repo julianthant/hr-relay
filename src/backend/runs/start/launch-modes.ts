@@ -52,18 +52,18 @@ export function inquiryHold(descriptor: AnyWorkflowDescriptor, dryRun: boolean, 
 
 type LaunchContext = {
   reader?: InquiryReceiptReader | undefined;
-  delegated?: boolean;
+  edgeId?: string | undefined;
   inputs?: LaunchInputs;
   testSubject?: string | undefined;
 };
 
 export function launchModes(descriptor: AnyWorkflowDescriptor, context: LaunchContext = {}): LaunchModes {
-  if (descriptor.id === "onbase" && !context.delegated) {
+  if (descriptor.id === "onbase" && context.edgeId !== "onbase-filing") {
     return { state: "unverified", supportsDryRun: workflowDryRunSupport(descriptor).state === "supported",
       reason: "OnBase filing requires an Emergency Contact run" };
   }
   const modes = graphModes(descriptor);
-  const hold = inquiryHold(descriptor, false, context.reader, context.delegated);
+  const hold = inquiryHold(descriptor, false, context.reader, context.edgeId !== undefined);
   if (hold === undefined || modes.state === "unverified") return modes;
   if (!modes.supportsDryRun) return { state: "unverified", supportsDryRun: false, reason: hold };
   return { state: "preview-only", supportsDryRun: true, reason: hold, stopPoint: "Stops before signer Save and inquiry submission" };
@@ -91,7 +91,7 @@ type LaunchBlock = { code: "capability-unavailable" | "dry-run-unsupported"; mes
 
 function launchBlock(descriptor: AnyWorkflowDescriptor, dryRun: boolean, context: LaunchContext): LaunchBlock | undefined {
   const modes = launchModes(descriptor, context);
-  const { inputs = [], delegated } = context;
+  const { inputs = [], edgeId } = context;
   if (modes.state === "unverified") return { code: "capability-unavailable", message: modes.reason };
   if (!dryRun) {
     if (modes.state === "live") return undefined;
@@ -100,7 +100,7 @@ function launchBlock(descriptor: AnyWorkflowDescriptor, dryRun: boolean, context
     return { code: "capability-unavailable", message: modes.reason };
   }
   const support = workflowDryRunSupport(descriptor);
-  if (support.state === "unsupported" && !(delegated && support.reason === "no-transaction-node")) {
+  if (support.state === "unsupported" && !(edgeId !== undefined && support.reason === "no-transaction-node")) {
     return { code: "dry-run-unsupported", message: unsupportedMessage(descriptor, support) };
   }
   return undefined;

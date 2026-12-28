@@ -35,7 +35,7 @@ const TIMELINE_PAGE = 1000;
 export function launchHeld(run: RunRecord, { resolveDescriptor, inquiryReceipt }: LaunchDependencies): boolean {
   const { workflow, dryRun, parent } = run.envelope;
   const descriptor = resolveDescriptor?.(workflow);
-  return descriptor === undefined || launchRefusal(descriptor, dryRun, { reader: inquiryReceipt, delegated: parent !== undefined,
+  return descriptor === undefined || launchRefusal(descriptor, dryRun, { reader: inquiryReceipt, edgeId: parent?.edgeId,
     inputs: [run.input.parsed.value] }) !== undefined;
 }
 
