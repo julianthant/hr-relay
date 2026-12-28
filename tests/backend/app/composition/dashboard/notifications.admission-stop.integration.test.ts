@@ -13,7 +13,7 @@ import { createNotificationCompositionTestWorld, createTestTrustNotifications } 
 import { syntheticStateRoot } from "../../../../support/helpers/synthetic-storage-admission.js";
 
 const { fixture } = createNotificationCompositionTestWorld(() => createBoundProfileFixture({ sharedMachine: true }));
-type Outcome = "cancel" | "reply" | "silent";
+type Outcome = "cancel" | "reply" | "silent" | "before-stop" | "after-stop";
 
 function holdReady(marker: string, outcome: Outcome) {
   const preload = `
@@ -22,12 +22,29 @@ function holdReady(marker: string, outcome: Outcome) {
     const marker = ${JSON.stringify(marker)};
     const outcome = ${JSON.stringify(outcome)};
     process.send = function (message, ...args) {
+      if (outcome === "before-stop" && message.kind === "failed") {
+        return send.call(this, message, error => {
+          const held = setInterval(() => {
+            if (!existsSync(marker + ".release")) return;
+            clearInterval(held);
+            args[0](error);
+          }, 5);
+        });
+      }
       if (message.kind !== "ready") return send.call(this, message, ...args);
       writeFileSync(marker, "");
+      if (outcome === "before-stop") {
+        args[0](new Error("synthetic-private-token"));
+        return true;
+      }
       const waiting = setInterval(() => {
         if (!existsSync(marker + ".release")) return;
         clearInterval(waiting);
         if (outcome === "silent") process.exit(1);
+        if (outcome === "after-stop") {
+          args[0](new Error("synthetic-private-token"));
+          return;
+        }
         if (outcome === "reply") {
           args[0](new Error("authority-writer-busy", { cause: new Error("synthetic-private-token") }));
           return;
@@ -88,11 +105,15 @@ async function stopDuringAdmission(phase: string, outcome: Outcome) {
   let drain: () => Promise<void> | void = () => observer.stop();
   await using _drain = { async [Symbol.asyncDispose]() { await drain(); } };
   using resources = new DisposableStack();
+  let failedReply = false;
   using transfers = vi.spyOn(lifetime, "share").mockImplementation(child => {
     const exited = new Promise<void>(resolve => child.once("close", () => resolve()));
     children.defer(() => exited);
     resources.defer(() => {
       if (child.exitCode === null && child.signalCode === null && !child.kill("SIGKILL")) throw new Error("health-helper-stop-failed");
+    });
+    child.on("message", (message: unknown) => {
+      if (typeof message === "object" && message !== null && "kind" in message && message.kind === "failed") failedReply = true;
     });
     sends.push(trace(child));
     return share(child);
@@ -117,7 +138,10 @@ async function stopDuringAdmission(phase: string, outcome: Outcome) {
       f.clock.advanceWall(45_000);
       await vi.advanceTimersByTimeAsync(45_000);
     }
-    await vi.waitFor(() => expect(existsSync(marker)).toBe(true), { timeout: 10_000 });
+    await vi.waitFor(() => {
+      expect(existsSync(marker)).toBe(true);
+      if (outcome === "before-stop") expect(failedReply).toBe(true);
+    }, { timeout: 10_000 });
     const child = owned.mock.calls[0][0];
     const sent = () => sends[0].mock.calls.map(([message]) => {
       if (typeof message !== "object" || message === null || !("kind" in message)) return "payload";
@@ -127,6 +151,8 @@ async function stopDuringAdmission(phase: string, outcome: Outcome) {
       return "unexpected";
     });
     const { dashboard, prepare, close, producer } = shutdown(observer, selected, resources);
+    expect(failedReply).toBe(outcome === "before-stop");
+    expect(write.mock.calls[0][1]?.aborted).toBe(false);
     const stopped = dashboard.stop();
     drain = () => stopped;
     const pending = producer.hasUnquiescedWork(selected);
@@ -153,7 +179,7 @@ async function stopDuringAdmission(phase: string, outcome: Outcome) {
       expect(refusal).toMatchObject({
         message: "authority-source-closure-unproved",
         errors: [
-          { message: "witness-write-admission-release-unproved", witnessAdmission: { disconnected: true, failedReply: outcome === "reply" } },
+          { message: "witness-write-admission-release-unproved", witnessAdmission: { disconnected: true, failedReply: outcome !== "silent" } },
           { message: "witness-write-admission-exited", cause: { code: "WITNESS_WRITE_EXIT_CODE_1" } },
           { message: "health-observation-stopped", healthCancellation: `health-${phase}-stop` },
         ],
@@ -191,5 +217,15 @@ it.each(["active", "prepared"])("distinguishes verified cancellation from both p
     "witness-write-admission-release-unproved", "witness-write-admission-exited", "health-observation-stopped", "witness-write-exit-code-1"];
   const observed = [`health-${phase}-stop`, "witness-admitting", "witness-disconnect-observed"];
   expect(silent).toEqual([...common, ...observed, "witness-failed-reply-unobserved"]);
-  expect(reply).toEqual([...common, "authority-writer-busy", ...observed, "witness-failed-reply-received", "witness-filtered-1"]);
+  expect(reply).toEqual([...common, "authority-writer-busy", ...observed, "witness-failed-reply-received", "witness-filtered-1",
+    "witness-stage-ready-reply", "witness-reply-after-stop"]);
+});
+
+it.each(["before-stop", "after-stop"] as const)("locates one filtered admission refusal received %s during active health shutdown", async order => {
+  expect(await stopDuringAdmission("active", order)).toEqual([
+    "custody-unproved", "custody-unproved", "custody-unproved", "authority-source-closure-unproved",
+    "witness-write-admission-release-unproved", "witness-write-admission-exited", "health-observation-stopped", "witness-write-exit-code-1",
+    "health-active-stop", "witness-admitting", "witness-disconnect-observed", "witness-failed-reply-received", "witness-filtered-1",
+    "witness-stage-ready-reply", `witness-reply-${order}`,
+  ]);
 });
