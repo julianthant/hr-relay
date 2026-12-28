@@ -6,7 +6,7 @@ import { AT, detail, nativeOf, OTHER, page, RUN } from "../../support/fixtures/d
 
 type State = "pending" | "done" | "skipped" | "failed" | "cancelled" | "active";
 type Member = readonly [nodeId: string, state: State, durationSec?: number, additionalNodeIds?: readonly string[]];
-type Recorded = readonly [span: string, state: State, attempt?: number];
+type Recorded = readonly [span: string, state: State, attempt?: number, unplaced?: true];
 type Stage = readonly [key: string, state: State, members: readonly Member[]];
 type Preview = Readonly<{ id: string; state: "exercised" | "unavailable" | "skipped"; detail: string; submitNotClicked?: true }>;
 type Ending = Readonly<{ status: string; outcome: unknown }>;
@@ -31,7 +31,8 @@ function project({ status, outcome }: Ending, stages: readonly Stage[], logs: Re
     members: members.map(([nodeId, memberState, durationSec, additionalNodeIds]) => ({ nodeId, categoryKey: key, label: nodeId, state: memberState,
       ...(durationSec !== undefined && { durationSec }), ...(additionalNodeIds !== undefined && { additionalNodeIds }) })) }));
   const keyOf = (nodeId: string) => stages.find(([, , members]) => members.some(([id, , , more = []]) => id === nodeId || more.includes(nodeId)))?.[0];
-  const recorded = history?.map(([span, state, attempt = 1]) => ({ nodeId: span.split(/[#/]/u)[0], state, attempt, spanPath: `${base.header.traceId}/${span}` }));
+  const recorded = history?.map(([span, state, attempt = 1, unplaced]) => ({ nodeId: span.split(/[#/]/u)[0], state, attempt,
+    spanPath: unplaced ? undefined : `${base.header.traceId}/${span}` }));
   const unrepeated = stages.flatMap(([, , members]) => members.flatMap(([nodeId, state]) => state === "pending" ? [] : [{ nodeId, state, attempt: 1, spanPath: "first/span" }]));
   const attempt = Math.max(base.header.attempt, ...(recorded ?? []).map(event => event.attempt));
   const events = (recorded ?? unrepeated)
@@ -187,8 +188,8 @@ describe.each(["failed", "cancelled"] as const)("a %s run that repeated the step
   const labelAfter = (history: readonly Recorded[], member: Member = ["stop", stopped, 1]) => {
     const timeline = project({ status: stopped, outcome: ended(stopped) },
       [["read", stopped, [member, ["same-stage-child", "pending"]]], ["children", "pending", [["children-run", "pending"], ["collect", "pending"]]]], { history });
-    const [[, [, label]], ...later] = labels(timeline);
-    assert.deepEqual(later, [[label, [label, label]]], "the same stage and the later stage agree");
+    const label = timeline[0].substeps[1].statusLabel;
+    assert.deepEqual(labels(timeline.slice(1)), [[label, [label, label]]], "the same stage and the later stage agree");
     assert.deepEqual(timeline.map(stage => [stage.state, stage.durationLabel]), [[stopped, "1s"], ["pending", undefined]]);
     return label;
   };
@@ -211,6 +212,7 @@ describe.each(["failed", "cancelled"] as const)("a %s run that repeated the step
       "save checked again after it finished": ["Not recorded",
         [["stop/probe#1", "done"], ["stop/prepare#1", "done"], ["stop/commit#1", "done"], ["stop/verify#1", "done"], ["stop/reuse-probe#2", stopped]]],
       "save that may have been confirmed later": ["Not recorded", [["stop/probe#1", "done"], ["stop/prepare#1", "done"], ["stop/commit#1", stopped]]],
+      "stop without a recorded place in the run": ["Not recorded", [["stop#1.1", stopped, 1, true]]],
       "save whose check stopped": ["Not recorded", [["stop/probe#1", "done"], ["stop/prepare#1", "done"], ["stop/commit#1", "done"], ["stop/verify#1", stopped]]],
     };
     assert.deepEqual(Object.fromEntries(Object.entries(histories).map(([name, [, history]]) => [name, labelAfter(history)])),
