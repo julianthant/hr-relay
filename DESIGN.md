@@ -693,7 +693,7 @@ Each state has a Queue status icon and a timeline bar. The run header shows a st
 | Paused | Queued with the label Paused | "Paused", muted |
 | Cancelling | Cancelling (`cancelling`), muted timeline bar | "Cancelling", muted |
 
-The waiting segment is a solid warning hatch (warning stripes on the table colour), never black stripes. Step labels use the secondary text colour and the bar carries the state colour. Segments are one row of equal width; each label stays on one line and ends in "…" when cut, with the full name on hover and keyboard focus, and the row never wraps. A step under one second reads "<1s". Skipped is a dashed outline and Upcoming a solid outline. Upcoming appears only while the run can still reach the step. In an ended run the same solid outline carries a label under the bar: "Not run", "Partly run", "Previewed", "Not recorded", "Partly recorded" or "Not reached".
+The waiting segment is a solid warning hatch (warning stripes on the table colour), never black stripes. Step labels use the secondary text colour and the bar carries the state colour. Segments are one row of equal width; each label stays on one line and ends in "…" when cut, with the full name on hover and keyboard focus, and the row never wraps. A step under one second reads "<1s". Skipped is a dashed outline and Upcoming a solid outline. Upcoming appears only while the run can still reach the step. In an ended run the same solid outline carries a label under the bar: "Not run", "Partly run", "Previewed", "Already present", "Not recorded", "Partly recorded" or "Not reached".
 
 ### Explorer
 

@@ -178,16 +178,20 @@ has ended, the bar, its accessible name, its card and the card's substeps say wh
 
 | Label | Meaning |
 | --- | --- |
-| Not reached | The run failed or was cancelled before this step |
-| Not run | A finished dry run did nothing in this step. It shows no time |
+| Not reached | The run failed or was cancelled at an earlier step that has a record |
+| Not run | The result of a finished dry run says this step did not run. It shows no time |
 | Partly run | A finished dry run did some of the step |
 | Previewed | The dry-run result says the step was previewed |
-| Not recorded | The run has no record of the step, so it may have run |
+| Already present | The dry-run result says an earlier save already completed this step |
+| Not recorded | No record or readable result says what happened, so the step may have run |
 | Partly recorded | Only some of the step has a record |
 
 A finished live run uses Not recorded, never Not run, because a missing record does not prove that a
-save did not happen. A dry run whose result cannot be read uses Not recorded for a step that has a log
-line. A parked write carries its separate confirmation state.
+save did not happen. A dry run uses Not recorded for every step its result does not list, including
+when the result is missing or cannot be read. A cancelled parent has no record of the child runs it is
+waiting for. When no step in the cancelled stage records the stop, that stage's unfinished substeps and
+the later steps say Not recorded, because child runs may already have started. A parked write carries
+its separate confirmation state.
 
 In the [seeded dashboard](../../scripts/profiles/README.md#seeded-dashboards-for-documentation),
 [the sample generator](../../scripts/profiles/seed-run.ts) records conditional skips, unselected branches and child joins
@@ -195,11 +199,12 @@ at the boundary between actions. In Separations, open Confirm the save and focus
 Approval shows a skip while UCPath still needs confirmation. The separate spreadsheet review waits
 at Extract. In Onboarding, the running example shows step 5 of 7 and keeps later actions pending.
 The Onboarding examples follow an existing person, so the completed one previews the concurrent hire,
-leaves the actions that need its receipt Not run and marks the new-hire actions as
+leaves the actions that need its receipt without a record and marks the new-hire actions as
 Skipped · Another path was selected. Oath Signature examples follow a
 signed oath and skip the unsigned path the same way. Oath Upload and Emergency Contact dry runs only
-preview the runs they start for each person, so the actions that need those results say Not run.
-Finished samples store no readable dry-run result, so an action they only previewed also says Not run. A
+preview the runs they start for each person, so the actions that need those results have no record.
+Finished samples store no readable dry-run result, so these actions and the previewed ones say Not
+recorded, and a step that also has finished work says Partly recorded. A
 sample waiting for Duo asks for the system its current action opens. A sample waiting at a spreadsheet
 review keeps each comparison before it. The spreadsheet row stays with the first comparison that has the
 Employee ID or email address, as in a live run.
