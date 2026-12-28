@@ -1,7 +1,8 @@
 import { CalendarDays, PanelLeft, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
-import { Banner, DelayedSpinner, EmptyState, FailureNotice, Notice, Panel, PanelBody, Switch } from "../../../../../../src/dashboard/ds/ui.js";
+import { ConnectionNotices } from "../../../../../../src/dashboard/app/connection-notices.js";
+import { Button, Dialog, DialogTrigger, DialogContent, Banner, DelayedSpinner, EmptyState, FailureNotice, Notice, Panel, PanelBody, Switch } from "../../../../../../src/dashboard/ds/ui.js";
 import { deletionNoticeText } from "../../../../../../src/dashboard/app/deletion-notice-model.js";
 import "../../../../../../src/dashboard/surfaces/shared/codex-text.css";
 import { QueueSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
@@ -53,13 +54,28 @@ const STARTUP = {
     ready: 'text="Taking longer than usual"', clock: true, play: page => page.clock.runFor(SLOW_STARTUP_MS) },
 } satisfies Record<StartupState, Story>;
 
-type BannerState = "check" | "checks-unavailable" | "unknown" | "reconnected" | "lifecycle" | "unreachable" | "quitting" | "no-worker" | "combined";
+function LoadedOutage() {
+  const [step, setStep] = useState(0);
+  return <StoryFrame>
+    <ConnectionNotices streamDown={step < 3} frozenIso={new Date(step * 3000).toISOString()} dayFailed={false} lifecycleFailed={false} />
+    {step >= 2 && ["First", "Second", "Third"].map(title => <Notice key={title} sticky tone="info" title={title} />)}
+    <div className="self-end">
+      <Button onClick={() => setStep(step + 1)}>Advance</Button>
+      <Dialog><DialogTrigger asChild><Button>Details</Button></DialogTrigger><DialogContent title="Details">
+        <Button onClick={() => setStep(3)}>Recover</Button>
+      </DialogContent></Dialog>
+    </div>
+  </StoryFrame>;
+}
+
+type BannerState = "loaded-outage" | "check" | "checks-unavailable" | "unknown" | "reconnected" | "lifecycle" | "unreachable" | "quitting" | "no-worker" | "combined";
 const problemRow = (title: string, dismiss = false): Story => ({ title, render: () => <StoryFrame>
   <div className="workspace-notices"><FailureNotice form="row" sentence={title} {...(dismiss ? { onDismiss: noop } : {})} /></div>
 </StoryFrame> });
 const noWorkerTitle = "Person Lookup has no worker, open Sessions";
 const noWorkerRow = <Banner form="row" tone="warning" title={noWorkerTitle} />;
 const BANNER = {
+  "loaded-outage": { title: "Connection and pending notifications", render: () => <LoadedOutage /> },
   check: problemRow("Check failed · Network ports", true),
   "checks-unavailable": problemRow("Could not load checks", true),
   unknown: problemRow("Delete not confirmed for 1 run"),

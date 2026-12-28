@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
+import { ConnectionNotices } from "../../../src/dashboard/app/connection-notices.js";
+import { ToastProvider, Notice } from "../../../src/dashboard/ds/ui.js";
+import { useRegisterModal } from "../../../src/dashboard/ds/primitives/overlay-model.js";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
@@ -98,4 +101,55 @@ it("a sustained stream outage keeps one warning toast until recovery or a failed
       assert.ok(host.textContent?.includes("Could not load the queue"));
     } finally { await close(); }
   } finally { vi.useRealTimers(); }
+});
+
+function RegisteredModal() {
+  useRegisterModal();
+  return null;
+}
+
+it("keeps one reachable outage warning through stack pressure and ages recovery behind a modal", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const warning = "Could not reach Relay, reconnecting";
+  const draw = async (ms: number, streamDown: boolean, modal: boolean, loaded = true) => {
+    const frozenIso = new Date(ms).toISOString();
+    await act(async () => root.render(createElement(ToastProvider, null,
+      createElement(ConnectionNotices, { frozenIso, streamDown, dayFailed: false, lifecycleFailed: false }),
+      modal && createElement(RegisteredModal),
+      loaded && ["First", "Second", "Third"].map(title => createElement(Notice, { key: title, title, sticky: true, tone: "info" })))));
+  };
+  const active = () => [...host.querySelectorAll<HTMLElement>('[data-slot="toast"]:not([data-ending-style])')];
+  const reachable = () => active().filter(card => !card.closest("[inert], [data-limited], [hidden]")).map(card => card.textContent);
+  try {
+    await draw(0, true, false, false);
+    await draw(3000, true, false, false);
+    const original = active().find(card => card.textContent === warning);
+    assert.ok(original);
+    await draw(4000, true, false);
+    assert.deepEqual(reachable(), ["Third", "Second", warning]);
+    await draw(5000, true, true);
+    assert.deepEqual(reachable(), []);
+    await draw(6000, true, false);
+    assert.equal(active().find(card => card.textContent === warning) === original, true);
+    assert.deepEqual(reachable(), ["Third", "Second", warning]);
+    await act(async () => original.click());
+    await draw(7000, true, true);
+    await draw(8000, true, false);
+    assert.deepEqual(active().map(card => card.textContent), ["Third", "Second", "First"]);
+    await draw(9000, false, false);
+    assert.equal(reachable()[0], "Reconnected");
+    await draw(12000, true, true);
+    await draw(15000, true, true);
+    assert.deepEqual(reachable(), []);
+    await draw(16000, false, true);
+    assert.deepEqual(reachable(), []);
+    await draw(18499, false, false);
+    assert.deepEqual(reachable(), ["Reconnected", "Third", "Second"]);
+    await draw(18500, false, false);
+    assert.deepEqual(active().map(card => card.textContent), ["Third", "Second", "First"]);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
 });
