@@ -1144,7 +1144,8 @@ verified per-person backup/configuration plans. The private `fixed-layout-public
 the data directory, publishes the permanent source fence, moves control, then replaces only the
 recorded bindings in order. A private stage must match the next unfinished destination, including when
 installation and locator share a stage name. Publication syncs even a resumed stage through its own descriptor
-and checks its identity and exact bytes through replacement.
+and checks its identity and exact bytes through replacement. If the moving or configuring journal
+is already visible on restart, startup syncs its directory before moving data or activating settings.
 Before moving either tree, startup derives the four binding images from the installation and original roots.
 It checks each person’s registry membership, pending logout, backup files, signed witness, settings and planned
 snapshot, then repeats those checks under custody. An unknown source locator digest stops the move.
@@ -1169,14 +1170,18 @@ After all children close and the complete journal is durable, stopped startup co
 On restart, stopped startup syncs the completed journal directory again. Before conversion it compares every
 person’s committed settings, command history and unchanged authority rows with the recorded backup.
 It checks the same journal, stage, registry, backups, protected rows and file identities through both passes.
-Each replacement must match its private stage under the held lock. Before stopped admission can clean up locks,
-startup checks the original people’s signed pins, witnesses and enrollment markers without changing them.
+Each replacement must match its private stage under the held lock. While activation or conversion is pending,
+startup checks all original members, pending logout records, retained files, backups and settings plans
+before stopped admission can clean up locks. It authenticates signed pins, witnesses and enrollment markers
+without changing them and checks both trees again under custody.
 A matching version 2 publication proves conversion even if the database is later lost. Ordinary stopped recovery
 checks live protected rows, handles unusable databases and owns any interrupted restore journal.
 Until every original person has authenticated version 2 evidence, the registry must match the original plan.
 After conversion, startup accepts new people and checks a removed person’s retained pin, witness and enrollment
 against the original plan without opening a deleted database. A later signed version 2 pending publication
-stays with ordinary stopped recovery. Missing original enrollment evidence refuses startup.
+stays with ordinary stopped recovery. A later registry or operation write can be ahead of its continuity
+record. Layout startup validates the publication intent against the visible files without replaying it.
+Ordinary admission finishes the publication. Missing original enrollment evidence refuses startup.
 Command identity checks authenticate protected history through the exact stopped layout admission.
 Retained run snapshots remain immutable. Named output publication binds their former person root to
 the completed same-person layout plan before resolving the moved physical destination; external
