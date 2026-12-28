@@ -6,7 +6,8 @@ import { deriveWriteAuthorityReason } from "../../../rules/write-safety/write-au
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { CanonicalRequeueRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
-import { appliedLifecycleCommand, parkClaimWorker, sameContinuation, type Applied, type ParkCommand } from "./held-check-claim.js";
+import { parkClaimWorker } from "./held-check-claim.js";
+import { appliedLifecycleCommand, sameContinuation, type Applied, type ParkCommand } from "./held-check-journal.js";
 
 type ParkedIntent = Extract<WriteIntentRecord, { status: "parked" }>;
 type RequestedIntent = ParkedIntent & Readonly<{ recheck: NonNullable<ParkedIntent["recheck"]> }>;

@@ -1,7 +1,8 @@
 import type { CheckAnswer } from "./held-check-prefix.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { continuationSnapshot } from "../../storage/sqlite/run-continuation.js";
-import { appliedLifecycleCommand, checkClaimRelease, interruptEdit, authenticatedPause, provedResume, sameContinuation, type Applied } from "./held-check-claim.js";
+import { checkClaimRelease, authenticatedPause, provedResume } from "./held-check-claim.js";
+import { appliedLifecycleCommand, interruptEdit, sameContinuation, type Applied } from "./held-check-journal.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
