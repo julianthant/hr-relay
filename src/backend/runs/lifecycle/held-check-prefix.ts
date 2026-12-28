@@ -311,13 +311,20 @@ function planningWindow({ validating, running, released }: CheckClaim) {
   return validating && running && Date.parse(validating) <= Date.parse(running) && Date.parse(running) <= Date.parse(released);
 }
 
+function onlyParkedTransaction(run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined, nodes: readonly string[]) {
+  const first = descriptor && descriptorRuntimeNodes(descriptor)[0];
+  return descriptor?.id === run.envelope.workflow && first?.kind === "transaction" && first.id === run.envelope.startAt
+    && nodes.length === 1 && nodes[0] === first.id;
+}
+
 export function provedCheckPrefix(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined,
-  { generation, nodes, answer }: { answer: Walk["answer"]; generation: number; nodes: readonly string[] }) {
+  { generation, nodes, answer, parked }: { parked: boolean; answer: Walk["answer"]; generation: number; nodes: readonly string[] }) {
   const history = checkHistory({ repositories, run, generation, answer });
   if (!history) return false;
   if (!listedRecords(repositories, run, generation, history.events)) return false;
   if (!nodes.length && !history.events.size) return noExecutedStep(repositories, run, generation);
   if (!planningWindow(answer)) return false;
+  if (parked && !history.events.size && onlyParkedTransaction(run, descriptor, nodes)) return true;
   if (!descriptor || descriptor.id !== run.envelope.workflow || descriptor.version !== run.envelope.descriptorVersion
     || descriptor.contractFingerprint !== run.envelope.contractFingerprint) return false;
   const omissions = planStepOmissions(stepOmissionGraphView(descriptor), run.envelope.stepOmissions ?? []);

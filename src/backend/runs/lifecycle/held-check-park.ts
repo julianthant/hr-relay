@@ -57,7 +57,7 @@ function lostClaimPark(command: ParkCommand, run: ParkOwner, version: number): b
 }
 
 export function authenticatedPark(repositories: AuthorityRepositories, run: RunRecord,
-  { event, lifecycle, check }: { event: TimelineEvent; lifecycle: ParkedLifecycle; check: { intent: RequestedIntent; queued: Applied & { generation: number } } }, version: number): boolean {
+  { event, lifecycle, check }: { event: TimelineEvent; lifecycle: ParkedLifecycle; check: { intent: RequestedIntent; queued: Applied & { generation: number } } }, version: number) {
   const command = repositories.lifecycleJournal.findRunRevision(run.envelope.runId, version);
   if (command === undefined || event.eventId !== lifecycleCommandId("timeline-lifecycle", command.commandId)) return false;
   const entry = appliedLifecycleCommand(repositories, command.commandId, command);
@@ -66,6 +66,7 @@ export function authenticatedPark(repositories: AuthorityRepositories, run: RunR
   const workerId = parkClaimWorker(repositories, run, check.queued.generation, version);
   if (workerId === undefined) return false;
   const owner = { workerId, envelope: run.envelope, claimGeneration: check.queued.generation };
-  if (command.operation === "worker-transition") return workerPark(command, owner, lifecycle, version - 1);
-  return "expectedVersion" in command.fence && command.fence.expectedVersion === version - 1 && recoveryPark(command, owner, check.intent, lifecycle);
+  if (command.operation === "worker-transition") return workerPark(command, owner, lifecycle, version - 1) ? "claimed" : false;
+  if (!("expectedVersion" in command.fence) || command.fence.expectedVersion !== version - 1 || !recoveryPark(command, owner, check.intent, lifecycle)) return false;
+  return command.operation === "transition" ? "queued" : "claimed";
 }
