@@ -492,29 +492,58 @@ it.each([...recoveries, "worker"] as const)("resumes a paused member of a stoppe
   await endStopped(f);
 });
 
-it.each(["waiting", "already stopping"] as const)("proves the Stop of a batch whose other member was %s", async state => {
+function stopClaimedSibling(f: Filing, sibling: string, progress: boolean) {
+  testAdmittedWorker(f.database, f.clock, { path: f.path, workflow: f.descriptor.id, poolIndex: 2, browserSystems: ["ucpath"] });
+  f.control("resume", sibling);
+  const claimed = f.claimRoot(2);
+  assert.ok(claimed.state === "applied" && claimed.run.envelope.runId === sibling);
+  const held = runClaim(claimed.run);
+  assert.ok(held && claimed.run.lifecycle.state === "claimed");
+  f.control("cancel", sibling);
+  if (!progress) return;
+  const request = { runId: sibling, claim: { workerId: held.workerId, claimGeneration: held.claimGeneration } };
+  const { workerId, claimedAt } = claimed.run.lifecycle;
+  assert.equal(f.execution.lifecycle.workerTransition({ ...request, commandId: randomUUID(),
+    lifecycle: { state: "validating", workerId, claimedAt, heartbeatAt: f.clock.now().toISOString() } }).state, "applied");
+}
+
+it.each(["waiting", "ended", "already stopping", "stopping while its worker advances"] as const)("proves the Stop of a batch whose other member was %s", async state => {
   const f = await parkedSave(childSaveAndFilePair, false);
-  const { sibling } = f;
+  const { sibling } = f, waiting = state === "waiting", ended = state === "ended", claimed = !waiting && !ended;
   assert.ok(sibling);
-  if (state === "already stopping") {
-    testAdmittedWorker(f.database, f.clock, { path: f.path, workflow: f.descriptor.id, poolIndex: 2, browserSystems: ["ucpath"] });
-    f.control("resume", sibling);
-    const claimed = f.claimRoot(2);
-    assert.ok(claimed.state === "applied" && claimed.run.envelope.runId === sibling);
-    f.control("cancel", sibling);
-  }
+  if (claimed) stopClaimedSibling(f, sibling, state !== "already stopping");
+  if (ended) f.control("cancel", sibling);
   const { version } = f.current(sibling);
   const stopId = await stopDuringCheck(f, "onPrepare");
-  assert.equal(f.current(sibling).lifecycle.state === "terminal", state === "waiting");
-  assert.equal(f.current(sibling).version, version + Number(state === "waiting"));
+  assert.equal(f.current(sibling).lifecycle.state === "terminal", !claimed);
+  assert.equal(f.current(sibling).version, version + Number(waiting));
   const { proved, audited, withChanges } = heldStopEvidence(f, stopId);
-  const ofSibling = ({ target }: StopAudit["versionChanges"][number]) => target.family === "run" && target.runId === sibling;
   assert.equal(proved(), true);
-  assert.equal(withChanges(changes => changes.filter(change => !ofSibling(change))), false);
+  if (claimed) assert.equal(requeueLost(f, sibling).state, "applied");
+  f.assertCancelled(sibling);
+  assert.equal(proved(), true);
+  const { dependencies, lifecycleJournal, runs } = f.database.authority, rootId = f.current().envelope.runId;
+  const ofSibling = ({ target }: StopAudit["versionChanges"][number]) => target.family === "run" && target.runId === sibling;
+  const cancelId = lifecycleCommandId("operator-cancel", { commandId: stopId, runId: sibling });
+  const unrecorded = { lifecycleJournal: { ...lifecycleJournal, getCommand: (id: string) => id === cancelId ? undefined : lifecycleJournal.getCommand(id) } };
+  for (const overrides of [{}, unrecorded]) assert.equal(withChanges(changes => changes.filter(change => !ofSibling(change)), overrides), ended);
   assert.equal(withChanges(changes => changes.map(change => ofSibling(change)
-    ? { ...change, after: PositiveIntSchema.parse(state === "waiting" ? change.before : change.before + 1) } : change)), false);
+    ? { ...change, after: PositiveIntSchema.parse(waiting ? change.before : change.before + 1) } : change)), ended);
   assert.equal(audited(audit => ({ ...audit, affectedDependencyIds: audit.affectedDependencyIds.slice(0, 1) })), false);
+  const createdAt = IsoInstantSchema.parse("2099-01-01T00:00:00.000Z");
+  assert.equal(proved({ runs: { ...runs, listChildren: id => runs.listChildren(id).map(child => ({ ...child, createdAt })) } }), true);
+  assert.equal(proved({ runs: { ...runs, listChildren: id => runs.listChildren(id === sibling ? rootId : id) },
+    dependencies: { ...dependencies, lifecycleEdgeForChild: (_parentId, id) => dependencies.lifecycleEdgeForChild(rootId, id) } }), false);
   recoverStopped(f, "held", [stopId]);
+});
+
+it("leaves a child created after the Stop at the same clock time out of its cascade", async () => {
+  const f = await parkedSave(childSaveAndFileBatch, false);
+  const stopId = await stopDuringCheck(f, "onPrepare"), rootId = f.current().envelope.runId;
+  const later = f.execution.start(f.descriptor, { emplId: "10812346", text: "Next filing", mode: "ok" }, { dryRun: false });
+  const { runs } = f.database.authority;
+  assert.equal(heldStopEvidence(f, stopId).proved({ runs: { ...runs,
+    listChildren: id => [...runs.listChildren(id), ...(id === rootId ? [f.current(later.envelope.runId)] : [])] } }), true);
 });
 
 it("keeps the answered member held when any part of the cascading Stop does not match", async () => {
