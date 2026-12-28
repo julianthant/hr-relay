@@ -17,12 +17,12 @@ const noRuns = (analytics: AnalyticsData) => analytics.running === 0 && analytic
 type ActivityPeriod = Readonly<{ range: ActivityDateRange & { refusal?: string }; today: string; onRange: (range: ActivityDateRange) => void }>;
 type ActivityBrowsing = Readonly<{ selection: ActivityBrowse | null; onSelection: ActivitySelectionHandler; browse?: ActivityDrilldownData | null; owner?: object }>;
 type SectionPeriod = ActivityPeriod & { onRetry?: () => void; onSelection?: ActivitySelectionHandler; result?: ActivityReportWiring["assistant"] };
-type Periods = ActivityPeriod & { workflows?: SectionPeriod; assistant?: SectionPeriod };
+type Periods = ActivityPeriod & { onRetry?: () => void; workflows?: SectionPeriod; assistant?: SectionPeriod };
 type Population = { data: ActivityViewState; reading: boolean; blocked: boolean; owner?: object };
 type SectionName = "Runs" | "Workflows" | "Assistant";
 type SectionProps = {
   results?: RefObject<HTMLElement | null>; name: SectionName; period: SectionPeriod; result: NonNullable<SectionPeriod["result"]> | Population;
-  browsing?: ActivityBrowsing; pending?: boolean; notice?: string; shared?: boolean;
+  browsing?: ActivityBrowsing; pending?: boolean; notice?: string; shared?: { name: string; region: RefObject<HTMLElement | null>; retry: boolean };
 };
 
 function ReportContent({ name, loaded, period, workflow, held, blocked, usage, onSelection }: {
@@ -60,14 +60,14 @@ function sectionFacts({ result, period, browsing, notice, pending }: SectionProp
 }
 
 function useSection(props: SectionProps) {
-  const { period: { range, onRetry }, result: { reading, owner }, browsing, shared, results } = props;
+  const { period: { range, onRetry }, result: { reading, owner }, browsing, shared } = props;
   const facts = sectionFacts(props);
   const { loaded, data, usage, target, messages } = facts;
   const { selection } = browsing ?? {};
   const failed = "failed" in props.result ? props.result.failed : data?.state === "unavailable" || (!selection && messages.reason !== undefined);
   const refusal = failed ? "Could not load Analytics" : messages.reason;
   const { focus, toolbarFocus } = useActivityPopulationFocus(JSON.stringify([range.from, range.to, selection]), {
-    loaded: loaded ?? usage, showRuns: !!target, owner, reading, refusal, onRetry, recovery: shared ? results : undefined,
+    loaded: loaded ?? usage, showRuns: !!target, owner, reading, refusal, onRetry, recovery: shared?.region,
   });
   const waiting = focus.retrying || (!failed && !loaded && !usage);
   return { ...facts, focus, toolbarFocus, waiting, failed };
@@ -80,7 +80,15 @@ function sectionBusy(state: ReturnType<typeof useSection>, props: SectionProps) 
 function sectionBody(props: SectionProps, state: ReturnType<typeof useSection>, workflow: string) {
   const { name, period, browsing } = props;
   const { waiting, failed, data, focus, loaded, held, blocked, usage } = state;
-  if (props.shared && (waiting || failed)) return null;
+  const { shared } = props;
+  if (shared && failed) {
+    const jump = () => shared.region.current?.querySelector<HTMLButtonElement>('[role="alert"] button')?.focus();
+    return <div className="flex items-center gap-2 text-body text-ui-secondary">
+      <span>The report shared with {shared.name} could not load.</span>
+      {shared.retry && <Button ref={focus.action} variant="link" size="sm" onClick={jump}>Go to Retry</Button>}
+    </div>;
+  }
+  if (shared && waiting) return null;
   if (waiting) return <ActivitySkeleton />;
   if (failed && data?.state === "unavailable" && !period.onRetry) return <FailureNotice form="row" sentence={data.reason} />;
   if (failed) return <FailureNotice empty sentence="Could not load Analytics"
@@ -114,7 +122,7 @@ function SectionResults(props: SectionProps) {
       toolbarFocus={selection ? toolbarFocus : undefined} workflows={loaded?.analytics.workflows ?? []} workflow={workflow} onWorkflow={setWorkflow} />}
     {messages.notice && <ReportNotices notice={messages.notice} />}
     {!range.refusal && <section ref={node => {
-      if (results && name === "Runs") results.current = node;
+      if (results) results.current = node;
       focus.attachRegion(node);
     }} tabIndex={-1} aria-label={name === "Runs" ? "Analytics results" : `${name} results`}
       onBlur={focus.cancel} className={`min-w-0 ${dsFocus}`} aria-busy={sectionBusy(state, props)}>
@@ -155,11 +163,16 @@ function canExportReport(data: ActivityViewState, range: ActivityDateRange, busy
 function SecondarySections({ period, primary, results, browsing }: {
   period: Periods; primary: Population; results: RefObject<HTMLElement | null>; browsing?: ActivityBrowsing;
 }) {
+  const workflowResults = useRef<HTMLElement>(null);
   const workflows: SectionPeriod = period.workflows ?? period;
   const assistant: SectionPeriod = period.assistant ?? period;
+  const runsOwner = { name: "Runs", region: results, retry: !!period.onRetry };
+  const workflowOwner = { name: "Workflows", region: workflowResults, retry: !!workflows.onRetry };
+  const assistantOwner = same(period, assistant) ? runsOwner : same(workflows, assistant) ? workflowOwner : undefined;
   return <>
-    <SectionResults results={results} name="Workflows" period={workflows} result={workflows.result ?? primary} shared={same(period, workflows)} browsing={browsing} />
-    <SectionResults name="Assistant" period={assistant} result={assistant.result ?? primary} shared={same(period, assistant) || same(workflows, assistant)} browsing={browsing} />
+    <SectionResults results={workflowResults} name="Workflows" period={workflows} result={workflows.result ?? primary}
+      shared={same(period, workflows) ? runsOwner : undefined} browsing={browsing} />
+    <SectionResults name="Assistant" period={assistant} result={assistant.result ?? primary} shared={assistantOwner} browsing={browsing} />
   </>;
 }
 
@@ -192,7 +205,7 @@ export function ActivityView({ data, period, browsing, onExport, onRetry, notice
     <ReportNotices exportFailure={csv.error ?? (loaded ? exportNotice : undefined)} />
     <div className="analytics-sections grid min-w-0 gap-9">
       <SectionResults results={results} name="Runs" period={{ ...period, onRetry }} result={primary} browsing={browsing} pending={pending} notice={notice} />
-      <SecondarySections period={period} primary={primary} results={results} browsing={browsing} />
+      <SecondarySections period={{ ...period, onRetry }} primary={primary} results={results} browsing={browsing} />
     </div>
   </section>;
 }
