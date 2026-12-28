@@ -9,7 +9,7 @@ type EndedRun = Readonly<{
 }>;
 type MemberLabel = (step: LogTimelineSubstep) => string;
 
-const PREVIEW_LABEL = { previewed: "Previewed", "not-run": "Not run", unrecorded: "Not recorded" } as const;
+const PREVIEW_LABEL = { previewed: "Previewed", "already-present": "Already present", "not-run": "Not run", unrecorded: "Not recorded" } as const;
 
 function recordLabel(step: LogTimelineSubstep): string {
   return step.durationLabel === undefined ? "Not recorded" : "Partly recorded";
@@ -30,8 +30,10 @@ function memberLabels({ detail, preview }: EndedRun): MemberLabel {
 function stageLabel(substeps: readonly LogTimelineSubstep[]): string {
   const open = new Set(substeps.flatMap(step => step.state === "pending" ? [step.statusLabel] : []));
   const done = substeps.some(step => step.state === "completed");
-  if (open.size === 1 && open.has("Previewed")) return "Previewed";
-  const partly = done || open.has("Previewed") || open.has("Partly run") || open.has("Partly recorded");
+  const previewed = open.has("Previewed"), present = open.has("Already present");
+  const settled = [...open].every(label => label === "Previewed" || label === "Already present");
+  if (settled && open.size > 0) return previewed ? "Previewed" : "Already present";
+  const partly = done || previewed || present || open.has("Partly run") || open.has("Partly recorded");
   if (open.has("Not recorded") || open.has("Partly recorded")) return partly ? "Partly recorded" : "Not recorded";
   return partly ? "Partly run" : "Not run";
 }
