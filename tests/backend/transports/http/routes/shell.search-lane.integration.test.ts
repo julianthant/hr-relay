@@ -77,6 +77,8 @@ it("serves search, calendar and both search export routes with the main read con
           return CrossDateSearchPageSchema.parse(body);
         };
         const noMainRead = () => { throw new Error("main-connection read"); };
+        assert.ok(shell.calendar);
+        const calendarRead = vi.spyOn(shell.calendar, "read");
         const snapshot = vi.spyOn(database, "withAuthorityReadSnapshot").mockImplementation(noMainRead);
         const calendar = vi.spyOn(database.dashboard, "queryRunCalendar").mockImplementation(noMainRead);
         const source = vi.spyOn(database.backup, "getSourceDatabaseIdentity").mockImplementation(noMainRead);
@@ -94,9 +96,17 @@ it("serves search, calendar and both search export routes with the main read con
           assert.equal(last.results[0]?.displayTitle, expectedTitles.get(last.results[0].runId));
           assert.equal(last.nextCursor.state, "absent");
 
-          const calendarResponse = await app.request(`/api/v1/calendar?month=${DAY.slice(0, 7)}&day=${DAY}`);
+          const calendarUrl = `/api/v1/calendar?month=${DAY.slice(0, 7)}&day=${DAY}`;
+          const repeated = await app.request(`${calendarUrl}&month=${DAY.slice(0, 7)}`);
+          assert.equal(repeated.status, 400);
+          assert.equal((await json(repeated)).code, "SCHEMA_INVALID");
+          const malformed = await app.request(`/api/v1/calendar?month=2025-13&day=${DAY}`);
+          assert.equal(malformed.status, 400);
+          assert.equal(calendarRead.mock.calls.length, 0);
+          const calendarResponse = await app.request(calendarUrl);
           assert.equal(calendarResponse.status, 200);
           assert.equal(CalendarWireSchema.parse(await calendarResponse.json()).day, DAY);
+          assert.equal(calendarRead.mock.calls.length, 1);
 
           const selection = { kind: "search", query, snapshot: { ...page.snapshot, generatedAt: page.generatedAt } };
           const metadata = await post("/api/v1/exports/search", { format: "diagnostic", selection });
@@ -124,7 +134,12 @@ it("serves search, calendar and both search export routes with the main read con
             selection: { ...selection, snapshot: { ...fresh.snapshot, generatedAt: fresh.generatedAt } } });
           assert.equal(expired.status, 400);
           assert.match(String((await json(expired)).message), /search snapshot expired/u);
-        } finally { source.mockRestore(); calendar.mockRestore(); snapshot.mockRestore(); }
+        } finally {
+          source.mockRestore();
+          calendar.mockRestore();
+          snapshot.mockRestore();
+          calendarRead.mockRestore();
+        }
 
         const report = await app.request(`/api/v1/reports/activity?from=${DAY}&to=${DAY}`);
         assert.equal(report.status, 200);
