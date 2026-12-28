@@ -144,4 +144,12 @@ describe("Logs timeline hover card", () => {
     await focus(/Save contacts/u);
     assert.deepEqual(cardText(), ["Partly recorded · 3s", "Plan the save3s", "SaveNot recorded"]);
   });
+
+  it("keeps a stage that waits on a child run current and says its earlier step has no recorded end", async () => {
+    const child = { id: "child-run", label: "Read the document", state: "pending" } as const;
+    await mount(endedTimeline([{ ...opened, state: "waiting", substeps: [...opened.substeps, child] }], { detail: detail(), preview: undefined }));
+    assert.deepEqual(Array.from(document.querySelectorAll('nav [aria-current="step"]'), button => button.ariaLabel), ["Save contacts · Waiting · 09:10:00 · 3s"]);
+    await focus(/Save contacts/u);
+    assert.deepEqual(cardText(), ["Waiting · 3s", "Plan the save3s", "SaveNot recorded", "Read the document"]);
+  });
 });
