@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
 import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
 import { queuedCheckControl } from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
-import { resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { coldPreflightRecheckPort, resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { reconcileExitedWorker } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { IsoInstantSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
@@ -137,6 +137,9 @@ async function interruptedProbe(loss: typeof losses[number], pause: boolean) {
     const held = reopened.authority.runs.get(runId);
     assert.ok(held?.pause?.state === "paused");
     assert.deepEqual(held.pause, released?.pause);
+    const service = testRunService(reopened, clock, descriptor);
+    assert.equal(coldPreflightRecheckPort(service).restoreColdPreflightRechecks([held], descriptor.id), false);
+    assert.deepEqual(reopened.authority.runs.get(runId), held);
     const changed = { ...held, pause: { ...held.pause, origin: "shutdown" as const } };
     assert.equal(queuedCheckControl(reopened.authority, changed, descriptor), "held");
     changes.push(({ lifecycleJournal }) => ({ lifecycleJournal: { ...lifecycleJournal, findRunPause: () => undefined } }));

@@ -247,11 +247,12 @@ function orderedEvents(walk: Walk, ancestors: readonly RuntimeFlowNode[]) {
 function interruptedEntry(walk: Walk, node: RuntimeFlowNode, needed: Needed) {
   const { release } = walk.answer;
   const asserted = walk.omissions.asserted.has(node.id);
-  if (release !== "interrupted" && (release !== "stopped" && release !== "pause" || asserted || node.kind !== "task")) return false;
+  if (release !== "interrupted" && (release !== "stopped" || asserted || node.kind !== "task")) return false;
+  if (node.kind !== "task" && node.kind !== "parallel" && node.kind !== "branch") return false;
   if (!uncreditedEntry(walk, node, walk.entered, asserted)) return false;
   if (node.kind === "parallel") return true;
   if (node.kind === "branch") return node.dependsOn.every(id => walk.outputs.has(id) || walk.conditions.has(id));
-  return node.kind === "task" && interruptedTask(walk, node, needed, asserted);
+  return interruptedTask(walk, node, needed, asserted);
 }
 
 function interruptedTask(walk: Walk, node: Task, needed: Needed, asserted: boolean) {
@@ -280,7 +281,7 @@ function checkPrefix(walk: Walk, observed: readonly string[]) {
       continue;
     }
     if (walk.events.has(node.id)) walk.pending--;
-    if (remaining.length === 1 && remaining[0] === node.id && !walk.pending && interruptedEntry(walk, node, needed)) return true;
+    if (!walk.pending && remaining.length === 1 && remaining[0] === node.id && interruptedEntry(walk, node, needed)) return true;
     if (!matchesNode(walk, node, remaining, { needed, skipped })) return false;
     if (!remaining.length && !walk.pending) break;
   }

@@ -56,6 +56,10 @@ function transactionTail(run: RunRecord, steps: FactRow[], generation: number, {
   const ordinal = node.commit.uses.id === "ucpath/save-emergency-contact" ? BigInt(generation) * 2n - 1n : generation;
   if (!validRole(run, tail.slice(0, 2), { name: "probe", execution: prefix + "probe#" + String(ordinal) }, { entered, answer })) return false;
   if (tail.length <= 2) return true;
+  return afterProbe({ run, generation, answer }, node, tail, prefix);
+}
+
+function afterProbe({ run, generation, answer }: Pick<Steps, "run" | "generation" | "answer">, node: Transaction, tail: FactRow[], prefix: string) {
   const after = preparationBoundary(node, tail[1], answer);
   const prepare = { name: "prepare", execution: prefix + "prepare#" + String(generation) };
   if (!after || !validRole(run, tail.slice(2, 4), prepare, { entered: after, answer })) return false;
@@ -94,19 +98,19 @@ function roleFinished(run: RunRecord, start: FactRow, finish: FactRow, answer: C
 
 function validTail(run: RunRecord, steps: FactRow[], generation: number, last: LastNode) {
   const { node, answer } = last;
-  const row = steps.at(-1);
-  if (answer.release === "failed-read") {
-    if (!answer.absent || node?.kind !== "task" || row?.fact.kind !== "step-finished" || row.fact.outcome !== "failed") return false;
-    return row.fact.execution.startsWith(`${run.envelope.traceId}/${node.id}#${generation}.`) && failedReadWindow(steps, last);
+  if (answer.release === "failed-read") return failedReadWindow(run, steps, generation, last);
+  if (node?.kind === "transaction" && node.id === run.envelope.startAt) {
+    return (answer.release !== "not-started" || answer.absent) && transactionTail(run, steps, generation, last);
   }
-  if (node?.kind === "transaction" && node.id === run.envelope.startAt) return transactionTail(run, steps, generation, last);
+  if (answer.release === "not-started") return false;
   if (steps.length % 2 === 0) return true;
   return unfinishedRead(run, steps, generation, last);
 }
 
-function failedReadWindow(steps: FactRow[], { entered, events }: LastNode) {
+function failedReadWindow(run: RunRecord, steps: FactRow[], generation: number, { entered, events, node, answer }: LastNode) {
   const start = steps.at(-2), end = steps.at(-1);
-  return entered !== undefined && start?.fact.kind === "step-started" && end?.fact.kind === "step-finished"
+  if (!answer.absent || node?.kind !== "task" || end?.fact.kind !== "step-finished" || end.fact.outcome !== "failed") return false;
+  return entered !== undefined && start?.fact.kind === "step-started" && end.fact.execution.startsWith(`${run.envelope.traceId}/${node.id}#${generation}.`)
     && Date.parse(start.fact.at) <= Date.parse(entered) && Date.parse(entered) <= Date.parse(end.fact.at)
     && orderedBefore(steps.slice(0, -2), start, events);
 }
@@ -180,13 +184,17 @@ export function uncreditedEntry(walk: Steps, node: RuntimeFlowNode, entered: str
   if (!entered || !answer.running || stepFacts(walk, node)?.length !== 0) return false;
   const at = Date.parse(entered);
   if (at < Date.parse(answer.running) || at < Date.parse(answer.requestedAt) || at > Date.parse(answer.released)) return false;
-  if (!noLaterStep(walk, at)) return false;
+  if (!noLaterStep(walk, at) || !entryEvents(events, node.id, asserted, at)) return false;
+  return missingResult(walk, node.id, asserted && events.has(node.id));
+}
+
+function entryEvents(events: Steps["events"], nodeId: string, asserted: boolean, at: number) {
   for (const [id, event] of events) {
-    if (id === node.id && asserted) {
+    if (id === nodeId && asserted) {
       if (event.payload.kind !== "checkpoint-replayed" || Date.parse(event.occurredAt) < at || event.occurredAt !== event.recordedAt) return false;
     } else if (Date.parse(event.recordedAt) > at || Date.parse(event.occurredAt) > at) return false;
   }
-  return asserted && events.has(node.id) || missingResult(walk, node.id);
+  return true;
 }
 
 function noLaterStep({ repositories, run, generation, lastStep }: Steps, at: number) {
@@ -321,14 +329,13 @@ export function readAttempts(walk: Steps, node: Task, observed: string[], record
   return undefined;
 }
 
-function missingResult({ repositories, run, generation, events }: Pick<Steps, "repositories" | "run" | "generation" | "events">, nodeId: string) {
+function missingResult({ repositories, run, generation, events }: Pick<Steps, "repositories" | "run" | "generation" | "events">, nodeId: string, replayedAssertion = false) {
   const { runId, workflow, itemId, attempt } = run.envelope;
   const key = { runId, nodeId, claimGeneration: generation };
   const checkpoint = { ...key, workflowId: workflow, itemId, attempt };
   if (repositories.timelineEvents.get(deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(checkpoint)))) return false;
-  if (events.has(nodeId) || repositories.timelineEvents.get(lifecycleCommandId("timeline-checkpoint-replayed", key))
-    || repositories.runCheckpoints.get(checkpoint)) return false;
-  return true;
+  if (repositories.runCheckpoints.get(checkpoint)) return false;
+  return replayedAssertion || !events.has(nodeId) && !repositories.timelineEvents.get(lifecycleCommandId("timeline-checkpoint-replayed", key));
 }
 
 export function interruptedRead(walk: Steps, node: Task, execution: string) {
