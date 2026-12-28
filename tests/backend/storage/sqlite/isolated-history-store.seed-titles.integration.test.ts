@@ -1,0 +1,106 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, expect, it } from "vitest";
+import { everydayHistory } from "../../../../scripts/seeds/everyday.js";
+import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
+import { DESCRIPTORS, descriptorSetHash } from "../../../../src/backend/app/registries/workflow-registry.js";
+import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { historyArchivePath, writeCopyHistorySeed, type CopyHistorySeed } from "../../../../src/backend/storage/sqlite/isolated-history-store.js";
+import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../src/models/dashboard/projection.js";
+import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
+import { systemIdFactory } from "../../../../src/rules/identity/identifiers.js";
+import { manualClock } from "../../../../src/rules/time/clock.js";
+import { openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
+
+const NOW = new Date("2026-11-24T20:00:00.000Z");
+const cleanups: Array<() => Promise<void>> = [];
+afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });
+
+it("persists static sample workflow titles across states and serves them in Queue snapshots and replacements without changing events or private precedence", async () => {
+  const clock = manualClock(NOW);
+  const fixture = await openBoundDatabaseFixture("copy-seed-titles", clock);
+  cleanups.push(() => fixture.close());
+  const binding = fixture.profile.admission.profileBinding;
+  mkdirSync(join(fixture.stateRoot, "files"), { recursive: true, mode: 0o700 });
+  const original = everydayHistory(NOW, binding.profileId);
+  const seed: CopyHistorySeed = { ...original, build(existing) {
+    const plan = original.build(existing);
+    return { ...plan, runs: plan.runs.map(row => row.run.envelope.workflow === "person-lookup" && row.run.lifecycle.state === "terminal"
+      ? { ...row, run: { ...row.run, input: { ...row.run.input, parsed: { ...row.run.input.parsed, protectedBindings: [{
+        kind: "test-data-local" as const, inputPath: "documentNumber" as const,
+        name: "separationsKualiFinalizationCanaryDocumentNumber" as const, sourceId: row.run.envelope.runId,
+      }] } } } } : row) };
+  } };
+  const population = seed.build([]);
+  const path = historyArchivePath(fixture.stateRoot);
+  using local = new DatabaseSync(fixture.path, { readOnly: true });
+  writeCopyHistorySeed(local, path, binding, false, seed);
+  const history = fixture.database.history.dashboardHistory();
+  const resolve = (id: string) => DESCRIPTORS.find(descriptor => descriptor.id === id);
+  const reader = new RunRecordService({ database: history, clock, ids: systemIdFactory,
+    publishQueued: () => { throw new Error("sample title read attempted a write"); }, resolveDescriptor: resolve });
+  const projection = createOperatorProjection({ database: history, reader, clock, stateRoot: fixture.stateRoot,
+    appVersion: "0.1.0", descriptorSetHash: descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint)),
+    ledger: createTransactionHistory(history.authority), descriptors: { resolve } });
+  const states = new Set<string>();
+  for (const { run, events } of population.runs) {
+    const id = run.envelope.runId;
+    const descriptor = resolve(run.envelope.workflow);
+    expect(descriptor).toBeDefined();
+    expect(history.authority.runStateFacts.admission(id)?.title).toBe(descriptor?.label);
+    const stored = history.authority.timelineEvents.page({ runId: id, spanTypes: ["run.queued"] }).flatMap(record => record.payload.kind === "span" ? [record.payload.event] : []);
+    expect(stored.find(event => event.t === "run.queued")).toEqual(events.find(event => event.t === "run.queued"));
+    expect(stored.find(event => event.t === "run.queued")?.title).toBe("Run queued");
+    expect(fixture.database.authority.runs.get(id)).toBeUndefined();
+    if (run.envelope.workflow !== "separations") continue;
+    states.add(run.lifecycle.state);
+    const day = searchPartitionDay(new Date(run.envelope.enqueuedAt));
+    const surface = projection.buildDashboardDayWire(day).queueSurfaces.find(row => row.runId === id);
+    expect(surface?.title).toBe("Separations");
+    expect(surface?.displayName).toEqual({ state: "present", value: run.displayName });
+    expect(projection.queueSurface(id)).toEqual(surface);
+    if (surface === undefined) throw new Error("sample Queue row missing");
+    projection.recordPublishedDay(day, [surface]);
+    const replacements: unknown[] = [];
+    const stop = projection.onChange(change => {
+      if (change.kind === "patch" && change.patch.operation === "replace-queue-surface") replacements.push(change.patch.replacement);
+    });
+    projection.refreshRun(id);
+    stop();
+    expect(replacements).toContainEqual(surface);
+  }
+  expect([...states]).toEqual(expect.arrayContaining(["queued", "running", "parked-gate", "terminal"]));
+  const lookup = population.runs.find(row => row.run.envelope.workflow === "person-lookup" && row.run.lifecycle.state === "queued");
+  if (lookup === undefined) throw new Error("sample lookup missing");
+  expect(projection.queueSurface(lookup.run.envelope.runId)?.title).toBe("Synthetic Penny");
+  const protectedRun = population.runs.find(row => row.run.input.parsed.protectedBindings?.length);
+  if (protectedRun === undefined) throw new Error("protected sample missing");
+  expect(projection.queueSurface(protectedRun.run.envelope.runId)?.title).toBe("Protected test subject");
+  const unavailable = createOperatorProjection({ database: history, reader, clock, stateRoot: fixture.stateRoot,
+    appVersion: "0.1.0", descriptorSetHash: descriptorSetHash([]), ledger: createTransactionHistory(history.authority),
+    descriptors: { resolve: () => undefined } });
+  expect(unavailable.queueSurface(lookup.run.envelope.runId)?.title).toBe(UNAVAILABLE_WORKFLOW_LABEL);
+});
+
+it.each(["id", "version", "contractFingerprint"] as const)("refuses a sample descriptor with a foreign %s before admitting its title", async field => {
+  const fixture = await openBoundDatabaseFixture("copy-seed-title-identity", manualClock(NOW));
+  cleanups.push(() => fixture.close());
+  const binding = fixture.profile.admission.profileBinding;
+  mkdirSync(join(fixture.stateRoot, "files"), { recursive: true, mode: 0o700 });
+  const history = everydayHistory(NOW, binding.profileId);
+  const descriptor = DESCRIPTORS.find(candidate => candidate.id === "separations");
+  if (descriptor === undefined) throw new Error("sample descriptor missing");
+
+  const seed: CopyHistorySeed = { fromDay: history.fromDay, build(existing) {
+    const plan = history.build(existing);
+    return { ...plan, runs: plan.runs.map(row => row.run.envelope.workflow === "separations" ? { ...row, workflow: descriptor, run: RunRecordSchema.parse({ ...row.run, envelope: { ...row.run.envelope,
+      ...(field === "id" ? { workflow: "person-lookup" } : field === "version" ? { descriptorVersion: descriptor.version + 1 } : { contractFingerprint: "f".repeat(64) }),
+    } }) } : row) };
+  } };
+  using local = new DatabaseSync(fixture.path, { readOnly: true });
+  const path = join(fixture.stateRoot, "files", "foreign-title.sqlite");
+  expect(() => writeCopyHistorySeed(local, path, binding, false, seed)).toThrow("copy-seed-workflow-identity-mismatch");
+});
