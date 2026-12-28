@@ -220,17 +220,26 @@ async function verifiedShutdownBackups(copy: string, profileId: string): Promise
   return names.length;
 }
 
-function writeCopyPreload(root: string): string {
+function writeCopyPreload(root: string, copy: string): string {
   const preload = join(root, "copy-process-preload.mjs");
   writeFileSync(preload, `
+    import childProcess from "node:child_process";
     import { appendFileSync } from "node:fs";
     import { syncBuiltinESMExports } from "node:module";
     import os from "node:os";
-    import { isMainThread } from "node:worker_threads";
+    import threads from "node:worker_threads";
     const read = os.userInfo;
     os.userInfo = options => ({ ...read(options), homedir: ${JSON.stringify(fixture.home)} });
+    const isolated = options => options?.env?.RELAY_DISPOSABLE_PROFILE_WORKSPACE !== ${JSON.stringify(copy)} ? options : { ...options,
+      env: { ...options.env, NODE_OPTIONS: process.env.NODE_OPTIONS, RELAY_TEST_KEYCHAIN: process.env.RELAY_TEST_KEYCHAIN } };
+    const { fork, spawn } = childProcess;
+    childProcess.fork = (entry, args, options) => fork(entry, args, isolated(options));
+    childProcess.spawn = (command, args, options) => spawn(command, args, isolated(options));
+    threads.Worker = class extends threads.Worker {
+      constructor(entry, options) { super(entry, isolated(options)); }
+    };
     syncBuiltinESMExports();
-    if (isMainThread && process.argv.includes("finish-shutdown-backup")) appendFileSync(${JSON.stringify(join(root, "isolated-finishers"))}, "started\\n");
+    if (threads.isMainThread && process.argv.includes("finish-shutdown-backup")) appendFileSync(${JSON.stringify(join(root, "isolated-finishers"))}, "started\\n");
   `);
   return pathToFileURL(preload).href;
 }
@@ -239,7 +248,7 @@ function isolateCopyProcesses(root: string, copy: string): void {
   const kept = new Set<string>([...WORKER_PROCESS_MECHANIC_KEYS, "NODE_ENV", "VITEST"]);
   for (const key of Object.keys(process.env)) if (!kept.has(key)) vi.stubEnv(key, undefined);
   const keychain = credentialKeychainTestEnvironment({});
-  const environment = { ...keychain, NODE_OPTIONS: `${keychain.NODE_OPTIONS ?? ""} --import=${writeCopyPreload(root)}`,
+  const environment = { ...keychain, NODE_OPTIONS: `${keychain.NODE_OPTIONS ?? ""} --import=${writeCopyPreload(root, copy)}`,
     HOME: fixture.home, PLAYWRIGHT_BROWSERS_PATH: browsers, RELAY_RUNTIME_PROFILE: "development", RELAY_DISPOSABLE_PROFILE_WORKSPACE: copy };
   for (const [key, value] of Object.entries(environment)) vi.stubEnv(key, value);
 }
