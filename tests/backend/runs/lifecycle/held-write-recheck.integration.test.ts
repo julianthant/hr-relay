@@ -15,7 +15,7 @@ import { PreflightAdmissionRefusal, PreflightAdmissionScopeSchema } from "../../
 import { afterEach, it, vi } from "vitest";
 import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
-import { lifecycleCommandId, requireLifecycleApplied, resumeSystemPausedRuns, RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { coldPreflightRecheckPort, lifecycleCommandId, requireLifecycleApplied, resumeSystemPausedRuns, RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/writes/write-recovery.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
@@ -31,14 +31,12 @@ afterEach(cleanup);
 const origins = ["original", "read-back", "probe", "lost claim", "crash"] as const;
 
 type PauseOrigin = "shutdown" | "operator" | "sign-out";
-
 type Harness = Awaited<ReturnType<typeof roundTrip>>;
 
 function operatorEdit({ kernel, database, clock }: Harness, type: "pause" | "resume") {
   const current = database.authority.runs.get(runId);
   assert.ok(current);
-  const commandId = randomUUID();
-  const result = kernel.execute({ family: "run", type, commandId, target: { runId, expectedVersion: current.version },
+  const result = kernel.execute({ family: "run", type, commandId: randomUUID(), target: { runId, expectedVersion: current.version },
     requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard" });
   assert.equal(result.state, "applied");
   const next = database.authority.runs.get(runId);
@@ -48,38 +46,41 @@ function operatorEdit({ kernel, database, clock }: Harness, type: "pause" | "res
   assert.equal(next.claimGeneration, current.claimGeneration);
   assert.deepEqual(next.lifecycle, current.lifecycle);
   if (type === "resume") assert.equal(next.pause, undefined);
-  if (type === "pause") assert.equal(next.pause?.commandId, lifecycleCommandId("operator-pause", commandId));
+  if (type === "pause") assert.equal(next.pause?.commandId, lifecycleCommandId("operator-pause", result.commandId));
   return next;
 }
 
-function historicalRelease(harness: Harness, boundary: "raced" | "released" | "overlap") {
+function historicalRelease(harness: Harness, boundary: "raced" | "released" | "overlap", fault?: "preclaim" | "stale release") {
   const { database, clock } = harness;
   const service = testRunService(database, clock);
   const workflow = writeFixtureDescriptor.id;
   const { workerId } = testWorkerLifetime(database, workflow, 1);
   const claimed = requireLifecycleApplied(service.claimNext({ commandId: randomUUID(), workerId, workflow, runtimeConfig: selectRunRuntime(database.authority) }));
   assert.ok(claimed.lifecycle.state === "claimed");
-  const { claimedAt } = claimed.lifecycle;
-  const generation = claimed.claimGeneration;
+  const { lifecycle: { claimedAt }, claimGeneration: generation } = claimed;
   const claim = { workerId, claimGeneration: generation };
   const advance = (state: "validating" | "running", version: number, currentNodeId?: string) => requireLifecycleApplied(service.workerTransition({
     commandId: lifecycleCommandId("executor-transition", { runId, generation, version }), runId, claim,
     lifecycle: { state, claimedAt, workerId, heartbeatAt: claimedAt, ...(currentNodeId ? { currentNodeId } : {}) },
   }));
   if (boundary === "raced") operatorEdit(harness, "pause");
-  let current = advance("validating", claimed.version);
+  let current = advance("validating", claimed.version - Number(fault === "preclaim"));
+  let withdrawn: string | undefined;
   if (boundary !== "raced") {
     current = advance("running", current.version);
     const pending = operatorEdit(harness, "pause");
-    if (boundary === "released") current = operatorEdit(harness, "resume");
-    else {
+    if (boundary === "released") {
+      withdrawn = pending.pause?.commandId;
+      current = operatorEdit(harness, "resume");
+    } else {
       current = advance("running", current.version, claimed.envelope.startAt);
       current = requireLifecycleApplied(service.renewClaim({ commandId: randomUUID(), runId, claim }));
       assert.equal(current.pause?.commandId, pending.pause?.commandId);
     }
   }
   assert.equal(Boolean(current.pause), boundary !== "released");
-  const commandId = lifecycleCommandId("executor-pause", { runId, generation, ...(current.pause ? { commandId: current.pause.commandId } : {}) });
+  const pauseId = fault === "stale release" ? withdrawn : current.pause?.commandId;
+  const commandId = lifecycleCommandId("executor-pause", { runId, generation, ...(pauseId ? { commandId: pauseId } : {}) });
   const released = requireLifecycleApplied(service.acknowledgePause({ commandId, runId, claim }));
   assert.deepEqual(released.lifecycle, { state: "queued", requeuedFrom: "recovery" });
   assert.equal(released.pause?.commandId, current.pause?.commandId);
@@ -96,8 +97,7 @@ async function shutdown(harness: Awaited<ReturnType<typeof roundTrip>>, database
   else if (boundary === "raced" || boundary === "released" || boundary === "overlap") {
     historicalRelease(harness, boundary);
     request();
-  }
-  else {
+  } else {
     const report = await harness.resume(undefined, async () => {
       const run = database.authority.runs.get(runId);
       if (run?.lifecycle.state !== (boundary === "withdraw" ? "validating" : boundary) || run.pause) return;
@@ -108,13 +108,8 @@ async function shutdown(harness: Awaited<ReturnType<typeof roundTrip>>, database
         operatorEdit(harness, "resume");
       }
       if (origin === "shutdown") return request();
-      const target = { runId, expectedVersion: run.version };
-      if (origin === "operator") {
-        const result = harness.kernel.execute({ family: "run", type: "pause", commandId: randomUUID(), target,
-          requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard" });
-        assert.equal(result.state, "applied");
-        assert.equal(database.authority.runs.get(runId)?.pause?.commandId, lifecycleCommandId("operator-pause", result.commandId));
-      } else assert.equal(testRunService(database, clock).pause({ ...target, commandId: randomUUID(), origin }).state, "applied");
+      if (origin === "operator") operatorEdit(harness, "pause");
+      else assert.equal(testRunService(database, clock).pause({ runId, expectedVersion: run.version, commandId: randomUUID(), origin }).state, "applied");
     });
     assert.deepEqual(report.outcomes[0], { state: "abandoned", runId, reason: "paused" });
     assert.deepEqual(database.authority.runs.get(runId)?.lifecycle, { state: "queued", requeuedFrom: "recovery" });
@@ -357,6 +352,41 @@ it.each(["withdraw", "released", "raced", "overlap"] as const)("recovers an inte
 it.each(["withdraw", "released", "raced", "overlap"] as const)("allows manual Resume and cold restoration without a hold after %s", async boundary => {
   const source = boundary === "raced" || boundary === "overlap" ? "operator" : "shutdown";
   await resumeWithoutHold(source, boundary);
+});
+
+it.each(["preclaim", "stale release", "contradictory Pause", "complete"] as const)("restores an unpaused Check only with exact evidence after %s", async fault => {
+  const { harness, latest, intent, prior } = await queueCheck("original");
+  const { database, clock, world } = harness;
+  const attempts = database.authority.writeAttempts.listByIntent(intent.writeIntentId);
+  const pending = parkedIntent(database);
+  const audit = database.authority.commandAudits.findByCommand(prior.commandId);
+  const released = historicalRelease(harness, "released", fault === "preclaim" || fault === "stale release" ? fault : undefined);
+  const reopened = harness.restart().database;
+  const service = testRunService(reopened, clock, unverifiedWriteDescriptor());
+  const { runs, lifecycleJournal, commandAudits, writeAttempts } = reopened.authority;
+  if (fault === "contradictory Pause") reopened.withAuthorityTransaction(() => {
+    const version = released.version - 1;
+    const withdrawal = lifecycleJournal.findRunPause(runId, version);
+    assert.ok(withdrawal?.result.kind === "run" && withdrawal.result.appliedVersion === version);
+    const commandId = randomUUID();
+    const request = { commandId, runId, expectedVersion: version, origin: "shutdown" };
+    const command = { ...withdrawal.request, commandId, request, fence: { kind: "version", expectedVersion: version },
+      requestFingerprint: runLifecycleRequestFingerprint("pause", request) };
+    lifecycleJournal.insertCommand(command);
+    lifecycleJournal.insertAudit({ ...withdrawal, request: command, auditId: commandId });
+  });
+  const { workerId } = testWorkerLifetime(reopened, writeFixtureDescriptor.id, 1);
+  const command = { commandId: randomUUID(), workflow: writeFixtureDescriptor.id, workerId, runtimeConfig: selectRunRuntime(reopened.authority) };
+  assert.deepEqual(service.claimNext(command, () => assert.fail("unexpected execution")), { state: "refused", refusal: { reason: "none-eligible" } });
+  assert.equal(coldPreflightRecheckPort(service).restoreColdPreflightRechecks([released], command.workflow), false);
+  if (fault === "complete") assert.deepEqual(runs.get(runId)?.lifecycle, latest.lifecycle);
+  else {
+    assert.deepEqual(runs.get(runId), released);
+    assert.deepEqual(parkedIntent(reopened), pending);
+  }
+  assert.deepEqual(commandAudits.findByCommand(prior.commandId), audit);
+  assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
+  assert.deepEqual(world.events, []);
 });
 
 it("binds executor acknowledgment to the Pause remaining when the claim is released", async () => {
