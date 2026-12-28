@@ -125,7 +125,8 @@ export function resumeCheck(database: Harness["database"], clock: Clock, run: Ru
   return resumed;
 }
 
-export function recoverInterruptedCheck(input: { database: Harness["database"]; clock: Clock; profile: { stateRoot: string; path: string } },
+export function recoverInterruptedCheck(input: { beforeRestore?: (database: AuthorityDatabase) => void;
+  database: Harness["database"]; clock: Clock; profile: { stateRoot: string; path: string } },
   parked: RunRecord, descriptor: AnyWorkflowDescriptor, recovery: "cold" | "held") {
   assert.ok(parked.lifecycle.state === "parked-write");
   const { runId, workflow, contractFingerprint } = parked.envelope;
@@ -147,6 +148,7 @@ export function recoverInterruptedCheck(input: { database: Harness["database"]; 
     const row = database.withAuthorityReadSnapshot(() => projection.queueSurface(runId));
     assert.equal(row?.pauseControl?.command, "resume");
     const queued = resumeCheck(database, clock, paused, descriptor);
+    input.beforeRestore?.(database);
     if (recovery === "cold") assert.equal(coldPreflightRecheckPort(service).restoreColdPreflightRechecks([queued], workflow), true);
     else {
       const hold = vi.spyOn(launch, "launchRefusal").mockReturnValue("Synthetic launch hold");

@@ -153,3 +153,60 @@ export function rejectChangedRead(input: { database: AuthorityDatabase; clock: C
     listByRunAttempt: (...args) => runCheckpoints.listByRunAttempt(...args).map(replace),
   } });
 }
+
+type DamageCase = (ports: AuthorityRepositories) => Partial<AuthorityRepositories>;
+
+export function refuseDamagedHistory(input: { database: AuthorityDatabase; clock: Clock }, descriptor: AnyWorkflowDescriptor,
+  runId: string, changes: DamageCase[]) {
+  for (const change of changes) rejectCheckDamage(input, descriptor, runId, change(input.database.authority));
+  return (database: AuthorityDatabase) => {
+    const { runs, writeAttempts, writeIntents } = database.authority;
+    const queued = runs.get(runId);
+    assert.ok(queued && !queued.pause);
+    const pending = writeIntents.listByRun(runId);
+    const attempts = () => pending.map(row => writeAttempts.listByIntent(row.writeIntentId));
+    const before = attempts();
+    const service = testRunService(database, input.clock, descriptor);
+    const { workerId } = testWorkerLifetime(database, descriptor.id, 1);
+    const request = { commandId: randomUUID(), workflow: descriptor.id, workerId, runtimeConfig: selectRunRuntime(database.authority) };
+    const transact = database.withAuthorityTransaction.bind(database);
+    const hold = vi.spyOn(launch, "launchRefusal").mockReturnValue("Synthetic launch hold");
+    try {
+      for (const change of changes) {
+        const spy = vi.spyOn(database, "withAuthorityTransaction").mockImplementation(
+          <Result>(work: (ports: AuthorityRepositories) => Result) => transact(ports => work({ ...ports, ...change(ports) })));
+        try {
+          assert.equal(coldPreflightRecheckPort(service).restoreColdPreflightRechecks([queued], descriptor.id), false);
+          assert.deepEqual(service.claimNext({ ...request, commandId: randomUUID() }, () => assert.fail("damaged Check executed")),
+            { state: "refused", refusal: { reason: "none-eligible" } });
+          assert.deepEqual(runs.get(runId), queued);
+          assert.deepEqual(writeIntents.listByRun(runId), pending);
+          assert.deepEqual(attempts(), before);
+        } finally { spy.mockRestore(); }
+      }
+    } finally { hold.mockRestore(); }
+  };
+}
+
+export function earlierAnswerDamage(commandId: string, generation: number): DamageCase[] {
+  return [
+    ({ commandAudits }) => ({ commandAudits: { ...commandAudits, findByCommand: id => id === commandId ? undefined : commandAudits.findByCommand(id) } }),
+    ({ timelineEvents }) => ({ timelineEvents: { ...timelineEvents, page: request => timelineEvents.page(request).filter(({ payload }) =>
+      payload.kind !== "checkpoint-replayed" || payload.claimGeneration !== generation || payload.checkpoint.nodeId !== "eligible") } }),
+    ({ runCheckpoints }) => ({ runCheckpoints: { ...runCheckpoints, get: key => {
+      const row = runCheckpoints.get(key);
+      return row?.nodeId === "eligible" && row.claimGeneration === generation - 1 ? { ...row, provenance: [] } : row;
+    } } }),
+  ];
+}
+
+export function substituteCheckpoint(database: AuthorityDatabase, runId: string, eid: string) {
+  const { runCheckpoints, runs } = database.authority;
+  const run = runs.get(runId);
+  assert.ok(run);
+  const { workflow, itemId, attempt } = run.envelope;
+  const original = runCheckpoints.listByAttempt(workflow, itemId, "eligible", attempt).at(-1);
+  assert.ok(original);
+  assert.equal(runCheckpoints.insert({ ...original, claimGeneration: Number(original.claimGeneration) + 1,
+    output: { ...original.output, value: { eid } } }).state, "inserted");
+}

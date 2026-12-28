@@ -1,7 +1,7 @@
 import * as installed from "../../../../src/backend/runs/lifecycle/held-check-retry.js";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
-import { interruptedBinding, rejectChangedRead, rejectCheckDamage, requireReplayProof } from "../../../support/helpers/backend/held-check-replays.js";
+import { substituteCheckpoint, earlierAnswerDamage, refuseDamagedHistory, interruptedBinding, rejectChangedRead, rejectCheckDamage, requireReplayProof } from "../../../support/helpers/backend/held-check-replays.js";
 import { timelineCheckpointReference } from "../../../../src/models/events/timeline.js";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { WORK_CONTROL_POLL_MS } from "../../../../src/backend/runtime/workers/worker-loop.js";
@@ -36,17 +36,6 @@ afterEach(async () => {
     assertReached();
   }
 });
-
-function substituteCheckpoint(database: AuthorityDatabase) {
-  const { runCheckpoints, runs } = database.authority;
-  const run = runs.get(WRITE_FIXTURE_RUN_ID);
-  assert.ok(run);
-  const { workflow, itemId, attempt } = run.envelope;
-  const original = runCheckpoints.listByAttempt(workflow, itemId, "eligible", attempt).at(-1);
-  assert.ok(original);
-  assert.equal(runCheckpoints.insert({ ...original, claimGeneration: Number(original.claimGeneration) + 1,
-    output: { ...original.output, value: { eid: OTHER_EID } } }).state, "inserted");
-}
 
 async function prerequisiteWorld(replay: "checkpoint" | "always-rerun", binding?: ReturnType<typeof interruptedBinding>) {
   const source = { eid: String(WRITE_FIXTURE_EID) };
@@ -114,7 +103,6 @@ describe("a write keeps the prerequisites of its original attempt", () => {
     assert.equal(intent.generation, 1);
     assert.deepEqual(h.world.events, ["probe"]);
   });
-
   it("permits Not saved after a retry records the prerequisite marked done by hand in an earlier run", async () => {
     const { h, request, runId } = await parkedRetry(true);
     request("resolve-write-absent", runId);
@@ -127,13 +115,12 @@ describe("a write keeps the prerequisites of its original attempt", () => {
     assert.equal(intent.generation, 2);
     assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
   });
-
   it.each(["checkpoint", "always-rerun"] as const)("parks Not saved without a read when a %s prerequisite was substituted", async replay => {
     const { h, source, request } = await prerequisiteWorld(replay);
     assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
     const intent = parkedIntent(h.database);
     const attempts = h.database.authority.writeAttempts.listByIntent(intent.writeIntentId);
-    if (replay === "checkpoint") substituteCheckpoint(h.database);
+    if (replay === "checkpoint") substituteCheckpoint(h.database, WRITE_FIXTURE_RUN_ID, OTHER_EID);
     else source.eid = OTHER_EID;
     request("resolve-write-absent");
     h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
@@ -149,7 +136,6 @@ describe("a write keeps the prerequisites of its original attempt", () => {
     assert.equal(after.generation, intent.generation);
     assert.deepEqual(h.database.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
   });
-
   it.each(["checkpoint", "always-rerun"] as const)("permits the Not saved retry when a %s prerequisite is unchanged", async replay => {
     const { h, request } = await prerequisiteWorld(replay);
     assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
@@ -167,12 +153,11 @@ describe("a write keeps the prerequisites of its original attempt", () => {
     assert.equal(h.database.authority.writeAttempts.listByIntent(writeIntentId).length, 2);
     assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
   });
-
   it("rechecks with the original prerequisite when a backdated one was recorded between the fence and the park", async () => {
     const { h, request } = await prerequisiteWorld("checkpoint");
     const lose = hook("the backdated earlier result", () => {
       h.clock.advanceWall(1);
-      substituteCheckpoint(h.database);
+      substituteCheckpoint(h.database, WRITE_FIXTURE_RUN_ID, OTHER_EID);
     }, "Save response lost");
     h.world.afterCommitClickBeforeTaskSettlement = async () => { lose(); };
     assert.equal((await h.park(false)).outcomes[0]?.state, "parked-write");
@@ -189,7 +174,6 @@ describe("a write keeps the prerequisites of its original attempt", () => {
     assert.deepEqual(h.world.events, ["probe"]);
     assert.equal(settled.status, "committed");
   });
-
   it.each(["attempting", "parked"] as const)("reads the recorded history once for every prerequisite of an %s write", async status => {
     const { h, descriptor } = await prerequisiteWorld("checkpoint");
     await h.park();
@@ -355,7 +339,10 @@ it("restores a retry paused before resubmission with the earlier run's replayed 
   assert.deepEqual(h.world.events.filter(event => event.startsWith("commit-click:")), []);
 });
 
-it.each(["cold", "held"] as const)("replays the fresh predecessor after Resume and restores through %s", async recovery => {
+it.each(["cold", "held"] as const)("replays the fresh predecessor after Resume and restores through %s", recovery => freshPredecessor(recovery, false));
+it.each(["cold", "held"] as const)("restores Not saved after an unknown probe parks the same attempt through %s", recovery => freshPredecessor(recovery, true));
+
+async function freshPredecessor(recovery: "cold" | "held", repark: boolean) {
   const binding = interruptedBinding();
   const { h, request, descriptor } = await prerequisiteWorld("always-rerun", binding);
   const runId = WRITE_FIXTURE_RUN_ID;
@@ -369,6 +356,18 @@ it.each(["cold", "held"] as const)("replays the fresh predecessor after Resume a
   const resumed = resumeCheck(h.database, h.clock, first, descriptor);
   const selected = resumed.envelope.continuation?.checkpoints.find(row => row.nodeId === "eligible");
   assert.ok(selected && selected.claimGeneration === Number(first.claimGeneration));
+  const pending = parkedIntent(h.database);
+  assert.ok(pending.status === "parked" && pending.recheck);
+  if (repark) {
+    h.world.probeResults.push(unknownProbeVerdict(h.clock.now().toISOString()));
+    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+    assert.deepEqual(h.world.events, ["read:absent", "probe"]);
+    const next = parkedIntent(h.database);
+    assert.ok(next.status === "parked" && !next.recheck && next.currentAttemptId === pending.currentAttemptId);
+  }
+  const latest = repark ? h.database.authority.runs.get(runId) : parked;
+  assert.ok(latest?.lifecycle.state === "parked-write");
+  if (repark) request("resolve-write-absent");
   binding.arm();
   await pauseAtPrerequisite(h.kernel, h.clock, ["submit-write"], () => h.resume());
   const { database } = h.restart();
@@ -383,10 +382,12 @@ it.each(["cold", "held"] as const)("replays the fresh predecessor after Resume a
       key.nodeId === "eligible" && key.claimGeneration === Number(generation) ? undefined : runCheckpoints.get(key) };
     rejectCheckDamage({ database, clock: h.clock }, descriptor, runId, { runCheckpoints: damaged });
   }
+  const beforeRestore = repark ? refuseDamagedHistory({ database, clock: h.clock }, descriptor, runId,
+    earlierAnswerDamage(pending.recheck.commandId, latest.claimGeneration)) : undefined;
   h.clock.advanceWall(30_001);
-  recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
-  assert.deepEqual(h.world.events, ["read:absent"]);
-});
+  recoverInterruptedCheck({ ...h, database, beforeRestore }, latest, descriptor, recovery);
+  assert.deepEqual(h.world.events, repark ? [] : ["read:absent"]);
+}
 
 async function singleReadCheck(retry: boolean) {
   const { descriptor, commit } = singleReadWriteFixture(retry);
