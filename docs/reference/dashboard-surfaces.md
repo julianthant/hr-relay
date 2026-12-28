@@ -1185,8 +1185,10 @@ Each section shows at most one date validation message. Search runs keeps typed 
 Logs and Back. Navigation drops the search from incoming links and never writes it into history.
 
 Runs history, Workflows and Assistant each start on the last seven Pacific calendar days.
-Each has 7d and 30d buttons and a More menu for Last 90 days and Custom date. The latter two
-leave both buttons clear. Only the section being edited changes. Invalid drafts leave its last
+Each header has 7d and 30d at the right above the rule, followed by the workflow filter for
+Run history and Workflows. The dates under the title open a menu that marks the selected range.
+Last 90 days and Custom date leave both short choices clear. Inspecting a bar changes the
+displayed dates and figures without changing the selection. Only the section being edited changes. Invalid drafts leave its last
 result in place. Its labelled dates still apply to drilldowns and export when another section changes.
 Each interval names the displayed dates, including both years across New Year.
 Runs filters the chart and its five figures. Workflows filters the table independently.

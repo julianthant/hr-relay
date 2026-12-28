@@ -28,7 +28,10 @@ type AnalyticsPage = {
 };
 
 const lastSevenDays = (from = "2026-12-15", to = "2026-12-21") => ({ menu: "Last 7 days", from: undefined, to: undefined, period: analyticsPeriodLabel({ from, to }) });
-const customDates = (from: string, to: string) => ({ menu: "Custom date Dates", from, to, period: analyticsPeriodLabel({ from, to }) });
+const customDates = (from: string, to: string) => {
+  const period = analyticsPeriodLabel({ from, to });
+  return { menu: `${period} · Custom date Dates`, from, to, period };
+};
 
 function client() {
   const profile = DEFAULT_DASHBOARD_PROFILE;

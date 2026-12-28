@@ -45,19 +45,17 @@ function WorkflowMenu({ workflow, workflows, onWorkflow, menuRef }: {
   </DropdownMenu>;
 }
 
-function PeriodChoice({ dates, section }: { dates: ReturnType<typeof useDateRangeChoice>; section: string }) {
-  const short = dates.options.slice(0, 2).map(({ value }, index) => ({ value, label: index === 0 ? "7d" : "30d" }));
-  const longer = dates.options.slice(2);
-  const selected = longer.find(option => option.value === dates.value);
-  const label = selected ? selected.value === "Last 90 days" ? "90d" : selected.label : "More";
-  return <div className="analytics-period flex shrink-0 items-center rounded-lg bg-ui-fill">
-    <SegmentedChoice hideLabel label={`${section} period`} value={dates.value ?? ""} options={short} onChange={dates.choose} />
+function PeriodMenu({ dates, interval, inspected }: { dates: ReturnType<typeof useDateRangeChoice>; interval: string | null; inspected?: string | null }) {
+  const label = interval ? `${interval} · ${dates.value} Dates` : "Custom date Dates";
+  return <div className="flex">
     <DropdownMenu>
-      <DropdownMenuTrigger asChild><Button variant="outline" size="sm" className="ds-menu-trigger" aria-label={`${selected?.label ?? "More"} Dates`}
-        iconAfter={<ChevronDown aria-hidden className="size-3.5" />}>{label}</Button></DropdownMenuTrigger>
+      <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="h-6 gap-1 border-0 px-0 text-ui-secondary" aria-label={label}
+        iconAfter={<ChevronDown aria-hidden className="size-3.5" />}>
+        {interval ? <span data-analytics-period>{inspected ?? interval}</span> : "Custom date"}
+      </Button></DropdownMenuTrigger>
       <DropdownMenuContent align="start" aria-label="Dates">
-        <DropdownMenuRadioGroup value={selected?.value ?? ""} onValueChange={dates.choose}>
-          {longer.map(option => <DropdownMenuRadioItem closeOnClick key={option.value} value={option.value} aria-label={option.label}>{option.label}</DropdownMenuRadioItem>)}
+        <DropdownMenuRadioGroup value={dates.value} onValueChange={dates.choose}>
+          {dates.options.map(option => <DropdownMenuRadioItem closeOnClick key={option.value} value={option.value} aria-label={option.label}>{option.label}</DropdownMenuRadioItem>)}
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -73,24 +71,25 @@ export function AnalyticsToolbar({ section, period, shown, reading, workflows, w
   const { range, today, onRange } = period;
   const dates = useDateRangeChoice({ range, today, shortcuts: presetRanges(today), problemOf: periodProblem, onRange });
   const interval = isActivityCalendarDate(shown.from) && isActivityCalendarDate(shown.to) && shown.from <= shown.to ? analyticsPeriodLabel(shown) : null;
-  const runs = section === "Runs";
+  const short = dates.options.slice(0, 2).map(({ value }, index) => ({ value, label: index === 0 ? "7d" : "30d" }));
   const controls = <div className="analytics-controls flex min-w-0 flex-wrap items-end gap-2">
-    <PeriodChoice dates={dates} section={section} />
-    <DateRangeFields dates={dates} />
+    <div className="analytics-period flex shrink-0 items-center rounded-lg bg-ui-fill">
+      <SegmentedChoice hideLabel label={`${section} period`} value={dates.value ?? ""} options={short} onChange={dates.choose} />
+    </div>
     {section !== "Assistant" && <WorkflowMenu workflow={workflow} workflows={workflows} onWorkflow={onWorkflow} menuRef={toolbarFocus?.menu} />}
+    <DateRangeFields dates={dates} />
   </div>;
   return <div ref={toolbarFocus?.row} className="ds-toolbar-row grid min-w-0 gap-3">
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-ui-stroke pb-3">
-      <div className="grid gap-0.5">
-        <h2 className={`m-0 ${dsText.section} font-medium text-ui-primary`}>{runs ? "Run history" : section}</h2>
+      <div className="grid min-w-[min(15rem,100%)]">
+        <h2 className={`m-0 ${dsText.section} font-medium text-ui-primary`}>{section === "Runs" ? "Run history" : section}</h2>
         <div className="flex items-center gap-2 text-control tabular-nums text-ui-secondary">
-          {interval && <span data-analytics-period>{inspected ?? interval}</span>}
+          <PeriodMenu dates={dates} interval={interval} inspected={inspected} />
           <span aria-hidden data-analytics-reading={reading ? "" : undefined} className="inline-flex size-4 items-center justify-center">{reading && <DelayedSpinner />}</span>
         </div>
       </div>
-      {!runs && controls}
+      {controls}
     </header>
-    {runs && controls}
     <DateRangeProblem dates={dates} problem={periodProblem(dates.finished, dates.finished.day)} />
   </div>;
 }

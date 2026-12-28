@@ -98,8 +98,9 @@ notifications use the `ui-*`, typography and `font-*` utilities. Presentation se
 `NotificationsState` into `NotificationsView`. Current producers use local fixtures; approved backend
 wiring must feed the same renderers and interactions.
 
-Analytics uses the shared Dates picker and an open canvas. The period and section headings are
-16px medium. Opaque bars and slim legend strokes share the Done, Failed and Needs attention marks.
+Analytics uses an open canvas. Each 16px medium section heading sits above a 13px secondary
+date menu with a small chevron. The short periods and any workflow filter sit at the right
+above the same hairline. Opaque bars and slim legend strokes share the Done, Failed and Needs attention marks.
 Each 4px by 40px stroke sits 10px before a `text-control` label and a tabular `dsText.section`
 value. Shares use `text-control`. The three outcomes sit above Runs and Typical time, with 12px
 between rows and neutral marks for the second row. Sections have a single 36px gap.

@@ -61,6 +61,13 @@ it("shares one pending week across sections and reads only distinct Pacific peri
   try {
     await screen.mountSurface(client, createElement(TooltipProvider, null, createElement(Page)));
     await relay.waitFor(() => reads.length || undefined, "shared week");
+    for (const name of ["Runs history", "Workflows", "Assistant"]) {
+      const header = section(name).querySelector("header");
+      assert.ok(header);
+      assert.equal(header.querySelector('button[aria-haspopup="menu"] [data-analytics-period]')?.textContent, "Mar 3 – 9, 2026");
+      assert.deepEqual([...header.querySelectorAll<HTMLInputElement>('input[type="radio"]')].map(input => input.value), ["Last 7 days", "Last 30 days"]);
+      assert.doesNotMatch(section(name).textContent ?? "", /More/u);
+    }
     await choose("Runs history", 30);
     await relay.waitFor(() => section("Runs history").textContent?.includes("No runs in this period") || undefined, "month");
     assert.equal(first?.aborted, false);
