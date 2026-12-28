@@ -63,9 +63,28 @@ function seedContext(slot: SeedSlot, { profileId, now, todayStart }: SeedOptions
   return { workflow, state, live, id, hash, runId, traceId, enqueuedAt, settledAt, now, timeMs };
 }
 
-function seedSettlements(workflow: string, nodes: ReturnType<typeof descriptorRuntimeNodes>) {
-  const settlements = new Map<string, "skip" | "empty-join" | "join" | "omit">();
+const selectedCases: ReadonlyMap<string, string> = new Map([["onboarding", "existing"], ["oath-signature", "ready"]]);
+
+function unselectedNodes(workflow: string, nodes: ReturnType<typeof descriptorRuntimeNodes>) {
+  const unselected = new Set<string>();
   for (const node of nodes) {
+    if (node.dependsOn.some(id => unselected.has(id))) unselected.add(node.id);
+    if (node.kind !== "branch") continue;
+    const selected = selectedCases.get(workflow);
+    if (selected === undefined || !Object.hasOwn(node.cases, selected)) throw new Error(`seed-copy-branch-case-missing: ${workflow}/${node.id}`);
+    for (const id of Object.entries(node.cases).flatMap(([name, targets]) => name === selected ? [] : targets)) unselected.add(id);
+  }
+  return unselected;
+}
+
+function seedSettlements(workflow: string, nodes: ReturnType<typeof descriptorRuntimeNodes>) {
+  const settlements = new Map<string, "skip" | "unselected" | "empty-join" | "join" | "omit">();
+  const unselected = unselectedNodes(workflow, nodes);
+  for (const node of nodes) {
+    if (unselected.has(node.id)) {
+      settlements.set(node.id, "unselected");
+      continue;
+    }
     if (node.kind === "gate") {
       settlements.set(node.id, node.resolvedBy === "operator" && node.when !== undefined ? "skip" : "omit");
     }
@@ -84,13 +103,17 @@ function seedSteps(context: ReturnType<typeof seedContext>) {
   const settlements = seedSettlements(workflow.id, runtimeNodes);
   const timelineNodes = projectRunTimeline(workflow).flatMap(category => category.nodes)
     .filter(node => settlements.get(node.id) !== "omit" && (workflow.id !== "oath-upload" || node.id !== "submit-inquiry"));
-  const steps = timelineNodes.filter(node => !settlements.has(node.id));
+  const spanless = new Set<string>(runtimeNodes.filter(node => node.kind === "gate" || node.kind === "child-run").map(node => node.id));
+  const candidates = timelineNodes.filter(node => !spanless.has(node.id));
+  const steps = candidates.filter(node => !settlements.has(node.id));
   const writeNode = live === undefined || state !== "needs-review" ? undefined
     : runtimeNodes.find(node => node.kind === "transaction" && node.commit.uses.id === parkedTaskId);
   const writeStep = steps.findIndex(node => node.id === writeNode?.id);
   if (writeNode !== undefined && writeStep < 0) throw new Error(`seed-copy-write-step-missing: ${workflow.id}`);
-  const current = writeNode !== undefined ? writeStep : state === "needs-duo" ? 0 : Math.max(Math.min(1, steps.length - 1),
-    live?.workerId !== undefined ? Math.floor(steps.length / 2) : Number.parseInt(hash.slice(4, 8), 16) % steps.length);
+  const position = state === "needs-duo" ? 0 : Math.max(Math.min(1, candidates.length - 1),
+    live?.workerId !== undefined ? Math.floor(candidates.length / 2) : Number.parseInt(hash.slice(4, 8), 16) % candidates.length);
+  const selected = candidates.slice(position).find(node => !settlements.has(node.id)) ?? steps.at(-1);
+  const current = writeNode !== undefined ? writeStep : steps.findIndex(node => node.id === selected?.id);
   const step = steps[current];
   const title = demoPersonName(state === "needs-review" && writeNode === undefined ? "interrupted" : state);
   return { ...context, title, gate, steps, writeNode, current, step, timelineNodes, settlements };
@@ -201,7 +224,7 @@ function appendTaskEvents(status: SeedStatus, timing: {
     const ts = new Date(at).toISOString();
     events.push({ ...task, t: "span.started", ts, name: node.label });
     if (settlement !== undefined) {
-      const end = settlement === "join" ? { outcome: "done" } : { outcome: "skipped", notRunReason: "condition-false" };
+      const end = settlement === "join" ? { outcome: "done" } : { outcome: "skipped", notRunReason: settlement === "unselected" ? "branch-not-selected" : "condition-false" };
       events.push({ ...task, t: "span.ended", ts, ...end });
       continue;
     }
