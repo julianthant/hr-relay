@@ -84,6 +84,45 @@ async function expectPeriodUnderline(section: Locator, selected: "7d" | "30d" | 
   }
 }
 
+const RUNS_MONTH = "Jul 5 – Aug 3, 2026";
+
+async function checkDayPreview(runs: Locator, report: Locator) {
+  const period = runs.locator("[data-analytics-period]");
+  const total = runs.locator(".analytics-legend dd").first();
+  const day = runs.getByRole("gridcell", { name: /^Jul 8:/u });
+  const bars = runs.locator(".analytics-stack");
+  const outside = runs.getByText("7d", { exact: true });
+  await outside.hover();
+  await expect(period).toHaveText(RUNS_MONTH);
+  await expect(bars).toHaveCount(30);
+  const table = runs.getByRole("table", { name: "Runs per day" });
+  const counts = table.locator("tbody td:first-of-type");
+  await expect(counts).toHaveCount(30);
+  const monthTotal = (await counts.allTextContents()).reduce((sum, count) => sum + Number(count), 0);
+  const dayTotal = await table.getByRole("row", { name: /^Jul 8 /u }).getByRole("cell").first().innerText();
+  await expect(total).toHaveText(String(monthTotal));
+  expect(monthTotal).toBeGreaterThan(Number(dayTotal));
+  for (const input of ["pointer", "keyboard"]) {
+    if (input === "pointer") await day.hover();
+    else {
+      await runs.getByRole("gridcell", { name: /^Jul 7:/u }).press("ArrowRight");
+      await expect(day).toBeFocused();
+    }
+    await expect(period).toHaveText("Jul 8, 2026");
+    await expect(total).toHaveText(dayTotal);
+    await expect(bars.nth(3)).toHaveCSS("opacity", "1");
+    await expect(bars.nth(4)).toHaveCSS("opacity", "0.38");
+    await expect(runs.page().getByRole("tooltip")).toHaveCount(0);
+    await expect(report).toBeVisible();
+    if (input === "pointer") await outside.hover();
+    else await day.press("Shift+Tab");
+    await expect(period).toHaveText(RUNS_MONTH);
+    await expect(total).toHaveText(String(monthTotal));
+    await expect(bars.nth(4)).toHaveCSS("opacity", "1");
+    await expect(report).toBeVisible();
+  }
+}
+
 async function checkSectionPeriods(page: Page) {
   const runs = page.getByRole("region", { name: "Runs history", exact: true });
   const workflows = page.getByRole("region", { name: "Workflows", exact: true });
@@ -93,6 +132,8 @@ async function checkSectionPeriods(page: Page) {
   const month = runs.getByRole("radio", { name: "30d" });
   await expect(month).toBeChecked();
   await expect(month).toBeFocused();
+  const report = page.getByText(`Full report · All workflows · ${RUNS_MONTH}`, { exact: true });
+  await expect(report).toBeVisible();
   await expect(workflows.getByRole("radio", { name: "7d" })).toBeChecked();
   await workflows.getByRole("button", { name: / Dates$/u }).click();
   await page.getByRole("menuitemradio", { name: "Last 90 days" }).click();
@@ -101,10 +142,12 @@ async function checkSectionPeriods(page: Page) {
   await expect(assistant.getByRole("radio", { name: "7d" })).toBeChecked();
   await expect(assistant.getByRole("button", { name: "All workflows" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Export", exact: true })).toBeEnabled();
-  const interval = await runs.locator("[data-analytics-period]").innerText();
-  await expect(page.getByText(`Full report · All workflows · ${interval}`, { exact: true })).toBeVisible();
+  await expect(report).toBeVisible();
   await expect(month).not.toBeFocused();
   await expectPeriodUnderline(runs, null);
+  await expect(workflows.locator("[data-analytics-period]")).toHaveText("May 6 – Aug 3, 2026");
+  await expect(assistant.locator("[data-analytics-period]")).toHaveText("Jul 28 – Aug 3, 2026");
+  await checkDayPreview(runs, report);
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ forcedColors: "active", colorScheme });
     await runs.getByText("7d", { exact: true }).hover();
@@ -113,9 +156,15 @@ async function checkSectionPeriods(page: Page) {
     await expectPeriodUnderline(assistant, "7d");
   }
   await assistant.getByRole("button", { name: / Dates$/u }).click();
+  await page.getByRole("menuitemradio", { name: "Last 90 days" }).click();
+  await expect(assistant.locator("[data-analytics-period]")).toHaveText("May 6 – Aug 3, 2026");
+  await expect(month).toBeChecked();
+  await expect(report).toBeVisible();
+  await assistant.getByRole("button", { name: "Last 90 days Dates" }).click();
   await page.getByRole("menuitemradio", { name: "Custom date" }).click();
   await expect(assistant.getByRole("radio", { checked: true })).toHaveCount(0);
   await expectPeriodUnderline(assistant, null);
+  await expect(report).toBeVisible();
 }
 
 for (const viewport of DESKTOP_VIEWPORTS) {
