@@ -112,7 +112,7 @@ it("recovers after the data rename and fences the former source against fresh ad
   assert.equal(existsSync(join(sourceTracker, "control", "installation.json")), false);
 });
 
-it.each(["locator", "premature", "out of order", "leftover", "replacement"])("binds only the next layout stage (%s)", async point => {
+it.each(["locator", "premature", "out of order", "leftover", "unknown source", "replacement"])("binds only the next layout stage (%s)", async point => {
   const { source, target, sourceTracker, targetTracker, lifetime, installationId } = await stoppedLayout();
   const stateRoot = join(sourceTracker, "data"), control = join(targetTracker, "control");
   fs.writeFileSync(join(sourceTracker, "control", "locator.json"), JSON.stringify({
@@ -123,6 +123,7 @@ it.each(["locator", "premature", "out of order", "leftover", "replacement"])("bi
     if (point === "premature" && from === stateRoot) throw new Error("pause layout");
     if (point === "out of order" && to === join(control, "installation.json")) throw new Error("pause layout");
     if (to === join(control, "locator.json") && point !== "replacement") {
+      if (point === "unknown source") rename(from, to);
       if (point === "leftover") {
         rename(from, to);
         fs.writeFileSync(from, fs.readFileSync(to), { mode: 0o600 });
@@ -159,6 +160,10 @@ it.each(["locator", "premature", "out of order", "leftover", "replacement"])("bi
   }
   const locator = intent.bindings.find(binding => binding.role === "locator");
   assert.ok(locator);
+  if (point === "unknown source") {
+    const entries = intent.control.map(row => row.path === "locator.json" ? { ...row, digest: "0".repeat(64) } : row);
+    fs.writeFileSync(join(targetTracker, "fixed-layout.json"), JSON.stringify({ ...intent, control: entries }) + "\n");
+  }
   if (point === "premature") fs.writeFileSync(join(targetTracker, `.fixed-layout-${intent.operationId}-configuring.stage`),
     JSON.stringify({ ...intent, phase: "configuring" }) + "\n", { mode: 0o600 });
   if (point === "out of order") fs.writeFileSync(join(control, `.fixed-layout-${intent.operationId}.stage`), locator.content);

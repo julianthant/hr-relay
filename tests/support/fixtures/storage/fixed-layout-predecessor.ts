@@ -141,7 +141,6 @@ export function damageActivatedLayout(change: string, files: ReturnType<typeof l
     }
   }
 }
-
 function damageCompletedLayout(point: string, target: string, files: ReturnType<typeof legacyLayoutFiles>) {
   const journal = readFixedLayoutIntent(target);
   const first = journal?.profiles[0];
@@ -160,7 +159,7 @@ function damageCompletedLayout(point: string, target: string, files: ReturnType<
     const current = requireStoreWitness({ ...files, binding }, files.path);
     writeFileSync(files.witness, files.signed("witness", { ...current, publication: randomUUID() }));
   }
-  if (point === "normal pending") {
+  if (point === "normal pending" || point === "pending lock") {
     const binding = { installationId: journal.installationId, profileId: first.profileId };
     const current = requireStoreWitness({ ...files, binding }, files.path);
     const pending = { ...current, generation: current.generation + 1, publication: randomUUID() };
@@ -259,9 +258,10 @@ export async function checkCompletedRestart(point: string, target: string, run: 
   }
   if (point === "unknown pin") fs.unlinkSync(files.pin);
   const originalImage = damageCompletedLayout(point, target, files);
+  if (point === "pending lock") writeFileSync(files.lock, JSON.stringify({ nonce: randomUUID() }), { mode: 0o600 });
   const settled = run.evidence();
   await run.renew();
-  if (["prior lock", "unknown pin", "stale v2", "old enrollment", "missing enrollment", "altered enrollment"].includes(point)) await assert.rejects(run.start());
+  if (["prior lock", "pending lock", "unknown pin", "stale v2", "old enrollment", "missing enrollment", "altered enrollment"].includes(point)) await assert.rejects(run.start());
   else await run.start();
   assert.deepEqual(run.evidence(), settled);
   await assertRuntimeLifetimeHeld(run.lifetime());
@@ -288,6 +288,7 @@ export function damageMovingPlan(point: string, target: string, before: Paramete
   assert.ok(first && last && locator);
   if (point === "omitted plan") plan.profiles = [first];
   else if (point === "moving duplicate") last.snapshot.configSnapshotId = first.snapshot.configSnapshotId;
+  else if (point === "moving fingerprint") last.snapshot.fingerprint = "0".repeat(64);
   else if (point === "moving invalid") locator.content = "{";
   else if (point === "moving foreign") locator.content = JSON.stringify({ schemaVersion: 3, installationId: randomUUID(), generation: 0 }) + "\n";
   else {

@@ -436,8 +436,8 @@ function layoutEvidence(workspace: string, target: string) {
   return [workspace, target].map(root => fixedLayoutEntries(join(root, ".tracker")));
 }
 
-it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "missing database", "unusable database", "restore interrupted", "prior lock", "unknown pin",
-  "normal pending", "altered enrollment", "missing enrollment", "stale v2", "old enrollment", "sync fault", "omitted plan", "moving duplicate", "moving snapshot", "moving command", "moving audit", "moving foreign", "moving invalid",
+it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "missing database", "unusable database", "restore interrupted", "prior lock", "pending lock", "unknown pin",
+  "normal pending", "altered enrollment", "missing enrollment", "stale v2", "old enrollment", "sync fault", "omitted plan", "moving duplicate", "moving fingerprint", "moving snapshot", "moving command", "moving audit", "moving foreign", "moving invalid",
   "late journal", "snapshot collision", "command collision", "protected collision", "audit collision", "changed backup", "changed last image", "substituted stage"] as const)(
   "proves every layout member before resuming mixed witnesses (%s)", async point => {
     const f = await predecessor(true, CURRENT_AUTHORITY_SCHEMA_VERSION, true), workspace = f.profile.workspace;
@@ -514,7 +514,7 @@ it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "m
         }
         assert.equal(publish.mock.calls.length, 2);
       };
-      if (["two legacy", "mixed complete", "wrong snapshot", "missing database", "unusable database", "restore interrupted", "prior lock", "unknown pin",
+      if (["two legacy", "mixed complete", "wrong snapshot", "missing database", "unusable database", "restore interrupted", "prior lock", "pending lock", "unknown pin",
         "normal pending", "altered enrollment", "missing enrollment", "stale v2", "old enrollment", "sync fault"].includes(point)) return await complete();
       publish.mockImplementationOnce(admission => {
         if (point === "committed first") activate(admission);
