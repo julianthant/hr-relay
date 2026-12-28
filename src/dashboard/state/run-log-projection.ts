@@ -8,7 +8,7 @@ import { REPLACED_READING, typedValuesEntry, usesTypedEntry } from "../surfaces/
 import { ucpathFoundPresentation, type UcpathFoundPresentation } from "../surfaces/run-detail/logs/ucpath-found-model.js";
 import { plainStepLabel } from "./log-display.js";
 import { decisionEventIds, decisionSteps } from "./run-log-decisions.js";
-import { endedTimeline } from "./run-log-ended-stages.js";
+import { endedTimeline, lostEndNodes } from "./run-log-ended-stages.js";
 import { requireNative, RunLogIdentityError, validateRunLogSnapshot, type CategoryOf, type RunLogSnapshot, type TimelineCategory, type TimelineEvent } from "./run-log-identity.js";
 import { cancelledEnding, entryWithSystem, heldSteps, reasoned, runDecisionStep, systemName, timelineState } from "./run-log-notes.js";
 import { rowSteps, type PlacedStep } from "./run-log-rows.js";
@@ -70,14 +70,20 @@ function runningOrders(detail: RunDetailWire) {
   return running;
 }
 
-function eventSteps({ detail, sections }: RunLogSnapshot): PlacedStep[] {
+function currentNote(entry: LogEntry, title: string, { current, lost }: Readonly<{ current: boolean; lost: boolean }>): LogEntry {
+  if (entry.kind !== "note" || entry.state !== "active") return entry;
+  if (lost) return { kind: "note", id: entry.id, time: entry.time, message: `${title} · Not recorded` };
+  return current ? entry : { ...entry, historical: true };
+}
+
+function eventSteps({ detail, sections }: RunLogSnapshot, lost: ReadonlySet<string>): PlacedStep[] {
   const { gate } = detail;
   const running = runningOrders(detail);
   const shown = decisionEventIds(detail, sections);
   const events = detail.timeline.events.filter(event => !shown.has(requireNative(event.native).eventId));
   const gateEvent = events.find(event => gateCard(gate, event) !== undefined);
   return events.flatMap((event): PlacedStep[] => {
-    const { order, nodeId } = requireNative(event.native);
+    const { attempt, order, nodeId } = requireNative(event.native);
     const time = formatTimeWithSeconds(event.at);
     const decision = event === gateEvent ? gateCard(gate, event) : undefined;
     if (decision !== undefined && gate.state !== "absent") {
@@ -88,7 +94,7 @@ function eventSteps({ detail, sections }: RunLogSnapshot): PlacedStep[] {
     const entry = eventEntry(event, detail, time, title);
     if (entry === undefined) return [];
     const current = nodeId !== undefined && running.get(nodeId) === order;
-    const note = entry.kind === "note" && entry.state === "active" && !current ? { ...entry, historical: true as const } : entry;
+    const note = currentNote(entry, title, { current, lost: attempt === detail.header.attempt && nodeId !== undefined && lost.has(nodeId) });
     return [{ step: { id: event.noteId, time, title, entries: [note] }, order, nodeId, groupable: true }];
   });
 }
@@ -178,9 +184,11 @@ export type RunLogProjection = Readonly<{ steps: readonly LogStep[]; timeline: r
 export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardClient, "artifactUrl">): RunLogProjection {
   const { categories, categoryOf } = validateRunLogSnapshot(snapshot);
   const { detail, sections } = snapshot;
-  const grouped = groupSteps([...rowSteps(snapshot, client), ...decisionSteps(detail, sections), ...eventSteps(snapshot)], categoryOf);
+  const run = { detail, preview: snapshot.logs.dryRunPreview };
+  const lost = lostEndNodes(endedTimeline(categories.map(category => timelineStage(category, undefined)), run), detail);
+  const grouped = groupSteps([...rowSteps(snapshot, client), ...decisionSteps(detail, sections), ...eventSteps(snapshot, lost)], categoryOf);
   const stages = categories.map(category => timelineStage(category, grouped.find(({ nodeId }) => categoryOf(nodeId) === category)?.step));
-  const timeline = endedTimeline(stages, { detail, preview: snapshot.logs.dryRunPreview });
+  const timeline = endedTimeline(stages, run);
   const recorded = grouped.length > 0 ? grouped.map(placed => namedStep(placed, categoryOf)) : heldSteps(detail.heldBeforeStart);
   const ucpathFindings = ucpathFindingsOf(snapshot);
   return { steps: [...recorded, ...closingSteps(detail, recorded)], timeline, ...(ucpathFindings === undefined ? {} : { ucpathFindings }) };
