@@ -175,8 +175,8 @@ it("keeps the installed launch holds limited to New Hire and Oath Upload", () =>
   const signature = publicWorkflowDescriptor("oath-signature");
   assert.ok(signature);
   assert.equal(launchRefusal(signature, false), undefined);
-  assert.equal(launchRefusal(signature, false, { delegated: true }), "Oath Upload requires a dry run");
-  assert.equal(launchRefusal(signature, true, { delegated: true }), undefined);
+  assert.equal(launchRefusal(signature, false, { edgeId: "signature" }), "Oath Upload requires a dry run");
+  assert.equal(launchRefusal(signature, true, { edgeId: "signature" }), undefined);
 });
 
 it.each(["skip", "file"])("preserves Emergency Contact %s without offering standalone import", onbaseFiling => {
@@ -195,7 +195,8 @@ it("limits OnBase launch to delegated filing in both modes", () => {
   assert.ok(filing);
   for (const dryRun of [true, false]) {
     assert.equal(launchRefusal(filing, dryRun), "OnBase filing requires an Emergency Contact run");
-    assert.equal(launchRefusal(filing, dryRun, { delegated: true }), undefined);
+    assert.equal(launchRefusal(filing, dryRun, { edgeId: "other" }), "OnBase filing requires an Emergency Contact run");
+    assert.equal(launchRefusal(filing, dryRun, { edgeId: "onbase-filing" }), undefined);
   }
 });
 
