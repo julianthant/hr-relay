@@ -37,9 +37,9 @@ const FACETS = {
   ],
   profiles: [
     "admitProfile", "admitProfileAbort", "admitProfilePublication",
-    "admitProfileSettlement", "admitStoppedProfile", "admitStoppedProfileBackup",
+    "admitProfileSettlement", "admitSeededProfile", "admitStoppedProfile", "admitStoppedProfileBackup",
     "admitStoppedProfileRepair", "admitStoppedProfileSettingsUpgrade", "assertCanonicalCredentialCreation",
-    "assertCanonicalCredentialErasure", "assertStoppedStartupRecoveryDatabase", "assertStoppedStartupRegistrationInspection",
+    "assertCanonicalCredentialErasure", "assertSeededPreview", "assertStoppedStartupRecoveryDatabase", "assertStoppedStartupRegistrationInspection",
     "captureStartupRegistrationProofs", "publishProfileRegistration", "readDuoReenrolCommitProfileIds",
     "readPendingLogoutProfileIds", "readProfileRegistration",
   ],
