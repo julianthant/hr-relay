@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
-import { authorityContentFingerprint } from "../sqlite/authority-inspection.js";
+import { authoritySourceDatabaseIdentity } from "../sqlite/database-identity.js";
+import { assertBackupLogFiles } from "../sqlite/backup-inspection.js";
+import { expectedBackupLogs, sqliteCompanions } from "../sqlite/backup-manifests.js";
 import { AuthorityBackupManifestSchema } from "../sqlite/recovery-contracts.js";
 import { readMetaRow } from "../sqlite/authority-connection.js";
 import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
@@ -58,23 +60,34 @@ export function assertLayoutBackupBytes(stateRoot: string, installationId: strin
   const path = join(stateRoot, "profiles", plan.profileId, "backups", "authority", plan.backupFileName);
   const bytes = file(path + ".manifest.json").bytes;
   const manifest = AuthorityBackupManifestSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
-  if (hash(bytes) !== plan.backupManifestSha256 || manifest.sha256 !== plan.backupSha256 || manifest.backupFileName !== plan.backupFileName
+  const backup = file(path, "authority database").bytes;
+  const binding = { installationId, profileId: plan.profileId };
+  if (manifest.sourceDatabaseIdentity !== authoritySourceDatabaseIdentity({ kind: "profile", binding })
+    || backup.length !== manifest.byteSize || sqliteCompanions.some(suffix => fileStatus(path + suffix, true))
+    || hash(bytes) !== plan.backupManifestSha256 || manifest.sha256 !== plan.backupSha256 || manifest.backupFileName !== plan.backupFileName
     || manifest.installationId !== installationId || manifest.profileId !== plan.profileId || manifest.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION
     || manifest.authorityGeneration !== plan.preAuthorityGeneration || manifest.authorityContentFingerprint !== plan.preAuthorityContentFingerprint
-    || hash(file(path, "authority database").bytes) !== plan.backupSha256) throw new Error("fixed-layout-backup-changed");
+    || hash(backup) !== plan.backupSha256) throw new Error("fixed-layout-backup-changed");
+  assertBackupLogFiles(path, expectedBackupLogs(manifest));
 }
 
-export function assertMovingWitnesses(intent: FixedLayoutIntent, stateRoot: string, control: string) {
-  for (const plan of intent.profiles) {
+type InspectMoving = (store: Parameters<typeof assertReadableStore>[0], plan: FixedLayoutActivation) => ReturnType<typeof readMetaRow>;
+
+export function assertMovingWitnesses(intent: FixedLayoutIntent, stateRoot: string, control: string, inspect?: InspectMoving) {
+  const rechecks = intent.profiles.map(plan => {
+    if (!inspect) throw new Error("fixed-layout-inspection-required");
     const binding = { installationId: intent.installationId, profileId: plan.profileId };
     const store = { stateRoot, control, binding };
     assertLayoutBackupBytes(stateRoot, intent.installationId, plan);
-    if (fileStatus(join(control, "stopped-store-" + plan.profileId + ".lock"), true)) throw new Error("fixed-layout-entry-changed");
-    const image = requireStoreWitness(store, join(stateRoot, "profiles", plan.profileId, "state.db"), path => withReadonlyAuthoritySnapshot(path, database => {
-      assertReadableStore(store, { database });
-      if (authorityContentFingerprint(database) !== plan.preAuthorityContentFingerprint) throw new Error("fixed-layout-activation-baseline-changed");
-      return readMetaRow(database);
-    }));
-    if (image.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION || image.generation !== plan.preAuthorityGeneration) throw new Error("fixed-layout-entry-changed");
-  }
+    const lock = join(control, "stopped-store-" + plan.profileId + ".lock");
+    if (fileStatus(lock, true)) throw new Error("fixed-layout-entry-changed");
+    const path = join(stateRoot, "profiles", plan.profileId, "state.db");
+    const read = () => inspect(store, plan);
+    read();
+    return () => {
+      if (fileStatus(lock, true)) throw new Error("fixed-layout-entry-changed");
+      requireStoreWitness(store, path, read);
+    };
+  });
+  for (const recheck of rechecks) recheck();
 }

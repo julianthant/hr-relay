@@ -103,11 +103,17 @@ function startupIds(stateRoot: string, document: ProfileRegistryDocument,
       || lstatMaybe(join(stateRoot, "machine", "credential-keys", `${operation.profileId}.json`)) !== undefined)).map(operation => operation.profileId)])];
 }
 
-export function movingProfileIds(stateRoot: string, control: string, installationId: string) {
+export function movingProfileIds(stateRoot: string, control: string, installationId: string,
+  plans: readonly { profileId: string; logout?: z.infer<typeof LogoutOperationSchema> | undefined }[] = []) {
   const locator: InstallationLocator = { schemaVersion: 3, generation: 0, installationId, stateRoot, artifactRoot: join(stateRoot, "artifacts") };
   const registry = readProfilePublicationSource(control, locator);
   if (!matchesProfileRegistryContinuity(locator, registry)) fail("fixed-layout-registry-changed");
-  return startupIds(stateRoot, registry.document, readProfileOperations(stateRoot, ProfileOperationSchema));
+  const operations = readProfileOperations(stateRoot, ProfileOperationSchema);
+  for (const plan of plans) {
+    const pending = operations.filter(row => row.kind === "logout" && row.profileId === plan.profileId && row.phase !== "complete");
+    if (canonicalJsonStringify(pending) !== canonicalJsonStringify(plan.logout ? [plan.logout] : [])) fail("fixed-layout-logout-changed");
+  }
+  return startupIds(stateRoot, registry.document, operations);
 }
 
 export function createStoppedProfileUpgrade(ports: UpgradePorts) {

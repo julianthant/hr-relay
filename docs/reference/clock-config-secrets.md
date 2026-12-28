@@ -1143,7 +1143,11 @@ records source/target/install identities, file and directory identities, four bi
 verified per-person backup/configuration plans. The private `fixed-layout-publication.ts` moves
 the data directory, publishes the permanent source fence, moves control, then replaces only the
 recorded bindings in order. A private stage must match the next unfinished destination, including when
-installation and locator share a stage name. Publication checks the original file identity and exact bytes before and after replacement.
+installation and locator share a stage name. Publication syncs even a resumed stage through its own descriptor
+and checks its identity and exact bytes through replacement.
+Before moving either tree, startup derives the four binding images from the installation and original roots.
+It checks each person’s registry membership, pending logout, backup files, signed witness, settings and planned
+snapshot, then repeats those checks under custody. An unknown source locator digest stops the move.
 The lifetime owner consumes its issued publication proof and transfers the same held
 listener after source admissions and operations close. It never releases and reacquires the port.
 

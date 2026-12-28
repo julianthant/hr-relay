@@ -1,4 +1,8 @@
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
+import type { SettingsFileRecord } from "../../../models/config/settings.js";
+import { resolveConfigWithProvenance } from "../../app/config/resolve.js";
 import { publishLayoutStage } from "../layout-stage.js";
+import type { storeOwner } from "../admission/stopped-store-witness.js";
 import type { LayoutFiles } from "./layout-files.js";
 import { assertMovingWitnesses, layoutWitnessRewrites } from "./fixed-layout-witness.js";
 import { assertMaintenanceCustodyAvailable } from "./custody-availability.js";
@@ -11,9 +15,10 @@ import { offlineMaintenanceWorkspace, type OfflineMaintenanceOperation } from ".
 import { noSymlinkAncestry, type DirectoryIdentity } from "../configuration/credential-safe-file.js";
 import { createPrivateDirectory, fsyncPath, privatePathRejects } from "../private-path.js";
 import { hash } from "./existing-data-backup-files.js";
-import { readFixedLayoutIntent } from "./fixed-layout-claims.js";
-import { FixedLayoutIntentSchema, type FixedLayoutIntent, fixedLayoutEntries, assertFixedLayoutEntries, fixedLayoutTransition } from "./fixed-layout-plan.js";
+import { assertDistinctActivations, readFixedLayoutIntent } from "./fixed-layout-claims.js";
+import { FixedLayoutIntentSchema, type FixedLayoutActivation, type FixedLayoutIntent, fixedLayoutEntries, assertFixedLayoutEntries, fixedLayoutTransition } from "./fixed-layout-plan.js";
 
+export { assertMovingWitnesses };
 export { readFixedLayoutIntent, requireFixedLayoutProfileClaim, type FixedLayoutProfileClaim } from "./fixed-layout-claims.js";
 export * from "./fixed-layout-plan.js";
 
@@ -45,6 +50,7 @@ function assertPublication(intent: FixedLayoutIntent, directory: string) {
 
 export function publishFixedLayoutIntent(operation: OfflineMaintenanceOperation, input: FixedLayoutIntent, files?: LayoutFiles): FixedLayoutIntent {
   const intent = FixedLayoutIntentSchema.parse(input), workspace = offlineMaintenanceWorkspace(operation);
+  assertDistinctActivations(intent);
   if (workspace !== intent.sourceWorkspace && workspace !== intent.targetWorkspace) throw new Error("fixed-layout-operation-foreign");
   operation.assertHeld();
   assertMaintenanceCustodyAvailable("layout-migration");
@@ -65,6 +71,16 @@ export function publishFixedLayoutIntent(operation: OfflineMaintenanceOperation,
   return readFixedLayoutIntent(intent.targetWorkspace) ?? (() => { throw new Error("fixed-layout-journal-missing"); })();
 }
 
+export function assertLayoutSnapshot(plan: FixedLayoutActivation, settings: SettingsFileRecord["settings"]) {
+  const { snapshot } = plan;
+  const stateRoot = dirname(plan.authorityPath);
+  const resolved = resolveConfigWithProvenance(settings, { primaryDisplay: snapshot.config.display }, undefined,
+    { stateRoot, artifactRoot: join(stateRoot, "artifacts") });
+  const expected = { ...resolved, configSnapshotId: snapshot.configSnapshotId, capturedAt: snapshot.capturedAt,
+    capturedBy: LOCAL_OPERATOR_ACTOR_ID, revision: plan.settingsRevision + (plan.settingsUpdate ? 1 : 0) };
+  if (canonicalJsonStringify(expected) !== canonicalJsonStringify(snapshot)) throw new Error("fixed-layout-snapshot-mismatch");
+}
+
 export function fixedLayoutBindingEntries(intent: FixedLayoutIntent) {
   return intent.bindings.map((binding, index) => {
     if (binding.role !== ["state", "artifact", "installation", "locator"][index]) throw new Error("fixed-layout-binding-prefix-invalid");
@@ -77,12 +93,30 @@ export function fixedLayoutBindingEntries(intent: FixedLayoutIntent) {
   });
 }
 
+export function fixedLayoutDataRoot(workspace: string) {
+  return join(workspace, rebuildRuntimeIsolation.stateRoot);
+}
+
+export function assertMovingLayoutOwner(operation: OfflineMaintenanceOperation, store: ReturnType<typeof storeOwner>,
+  plan: FixedLayoutActivation) {
+  const source = offlineMaintenanceWorkspace(operation);
+  const { binding, stateRoot, control } = store;
+  if (store.assertRestoreHeld || binding.profileId !== plan.profileId
+    || plan.sourceRoot !== join(fixedLayoutDataRoot(source), "profiles", plan.profileId)) throw new Error("fixed-layout-source-unbound");
+  const original = join(source, ".tracker", "control");
+  if (stateRoot === fixedLayoutDataRoot(source) && control === original) return;
+  const target = dirname(dirname(stateRoot)), journal = readFixedLayoutIntent(target);
+  if (journal?.phase !== "moving" || journal.sourceWorkspace !== source || journal.installationId !== binding.installationId
+    || stateRoot !== fixedLayoutDataRoot(target) || control !== original && control !== join(target, ".tracker", "control")
+    || !journal.profiles.some(row => canonicalJsonStringify(row) === canonicalJsonStringify(plan))) throw new Error("fixed-layout-move-unbound");
+}
+
 export function fixedLayoutSourceFence(intent: FixedLayoutIntent): string {
   return `${JSON.stringify({ schemaVersion: 1, operationId: intent.operationId, installationId: intent.installationId, targetWorkspace: intent.targetWorkspace })}\n`;
 }
 
 export function assertFixedLayoutSourceFence(intent: FixedLayoutIntent): void {
-  const root = join(intent.sourceWorkspace, rebuildRuntimeIsolation.stateRoot), entries = fixedLayoutEntries(root);
+  const root = fixedLayoutDataRoot(intent.sourceWorkspace), entries = fixedLayoutEntries(root);
   const fence = entries.find(row => row.path === ".runtime-source-fence.json");
   if (entries.length !== 2 || entries[0]?.kind !== "directory" || entries[0].path !== ""
     || fence?.kind !== "file" || fence.digest !== hash(Buffer.from(fixedLayoutSourceFence(intent)))
@@ -90,7 +124,7 @@ export function assertFixedLayoutSourceFence(intent: FixedLayoutIntent): void {
 }
 
 function checkMovePrefix(intent: FixedLayoutIntent, completed: boolean) {
-  const sourceData = join(intent.sourceWorkspace, rebuildRuntimeIsolation.stateRoot), targetData = join(intent.targetWorkspace, rebuildRuntimeIsolation.stateRoot);
+  const sourceData = fixedLayoutDataRoot(intent.sourceWorkspace), targetData = fixedLayoutDataRoot(intent.targetWorkspace);
   const sourceControl = join(intent.sourceWorkspace, ".tracker", "control"), targetControl = join(intent.targetWorkspace, ".tracker", "control");
   const movedData = lstatSync(targetData, { throwIfNoEntry: false }) !== undefined;
   const movedControl = lstatSync(targetControl, { throwIfNoEntry: false }) !== undefined;
@@ -113,7 +147,7 @@ function assertBindingPrefix(bindings: ReturnType<typeof fixedLayoutBindingEntri
   }
 }
 
-export function assertFixedLayoutMove(intent: FixedLayoutIntent, completed = false): void {
+export function assertFixedLayoutMove(intent: FixedLayoutIntent, completed = false, inspect?: Parameters<typeof assertMovingWitnesses>[3]): void {
   const { sourceData, targetData, sourceControl, targetControl, movedData, movedControl } = checkMovePrefix(intent, completed);
   const data = movedData ? targetData : sourceData, control = movedControl ? targetControl : sourceControl;
   const trees = { data: fixedLayoutEntries(data), control: fixedLayoutEntries(control) };
@@ -137,11 +171,13 @@ export function assertFixedLayoutMove(intent: FixedLayoutIntent, completed = fal
     assertFixedLayoutEntries(intent[tree], entries, movedControl ? bindings.filter(row => row.tree === tree && row.before !== row.after) : [], completed);
   }
   if (canonicalJsonStringify(readFixedLayoutIntent(intent.targetWorkspace)) !== canonicalJsonStringify(intent)) throw new Error("fixed-layout-journal-changed");
-  assertMovingWitnesses(intent, data, control);
   const allowed = new Set(["fixed-layout.json", `.fixed-layout-${intent.operationId}-moving.stage`, `.fixed-layout-${intent.operationId}-configuring.stage`]);
   if (movedData) allowed.add("data");
   if (movedControl) allowed.add("control");
   if (readdirSync(join(intent.targetWorkspace, ".tracker")).some(name => !allowed.has(name))) throw new Error("fixed-layout-target-membership-unknown");
+  assertMovingWitnesses(intent, data, control, inspect);
+  assertFixedLayoutEntries(trees.data, fixedLayoutEntries(data));
+  assertFixedLayoutEntries(trees.control, fixedLayoutEntries(control));
 }
 
 export function assertFixedLayoutConfiguring(intent: FixedLayoutIntent): void {

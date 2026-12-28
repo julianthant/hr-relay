@@ -10,7 +10,9 @@ import { capturedInstantClock, type Clock } from "../../../../rules/time/clock.j
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { assertReadableStore, storeOwner } from "../../admission/stopped-store-witness.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
-import { fixedLayoutOutputPaths, fixedLayoutSettingsUpdate, readFixedLayoutIntent, type FixedLayoutActivation } from "../../maintenance/fixed-layout.js";
+import type { OfflineMaintenanceOperation } from "../../admission/lifetime-lock.js";
+import { assertLayoutSnapshot, assertMovingLayoutOwner, FixedLayoutActivationSchema, fixedLayoutOutputPaths,
+  fixedLayoutSettingsUpdate, readFixedLayoutIntent, type FixedLayoutActivation } from "../../maintenance/fixed-layout.js";
 import { retainAuthoritySourceClosure } from "../../source-closure.js";
 import { readMetaRow } from "../authority-connection.js";
 import { authorityContentFingerprint, inspectOpenDatabase } from "../authority-inspection.js";
@@ -116,6 +118,21 @@ function assertFreshLayoutIds(baseline: DatabaseSync, intent: FixedLayoutActivat
     || reservations.parentsOf(command.commandId).length !== 0) throw new Error("fixed-layout-command-collision");
 }
 
+export function inspectMovingLayout(operation: OfflineMaintenanceOperation, store: ReturnType<typeof storeOwner>, input: FixedLayoutActivation) {
+  const plan = FixedLayoutActivationSchema.parse(input);
+  assertMovingLayoutOwner(operation, store, plan);
+  const path = join(store.stateRoot, "profiles", plan.profileId, "state.db");
+  return withReadonlyAuthoritySnapshot(path, database => {
+    const pin = assertReadableStore(store, { database });
+    if (!pin?.current || pin.upgrade || pin.current.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION
+      || pin.current.generation !== plan.preAuthorityGeneration) throw new Error("fixed-layout-entry-changed");
+    if (inspectOpenDatabase(database, false).authorityContentFingerprint !== plan.preAuthorityContentFingerprint) throw new Error("fixed-layout-activation-baseline-changed");
+    verifyBaselineSettings(database, plan);
+    operation.assertHeld();
+    return readMetaRow(database);
+  }, 250, "reader");
+}
+
 function verifyBaselineSettings(baseline: DatabaseSync, intent: FixedLayoutActivation) {
   assertFreshLayoutIds(baseline, intent);
   const baselineApp = fixedLayoutAppSettings(baseline), baselineSettings = baselineApp?.saved ?? initialSettingsFileRecord();
@@ -124,7 +141,8 @@ function verifyBaselineSettings(baseline: DatabaseSync, intent: FixedLayoutActiv
   const outputPaths = baselineOutputPaths(baseline, intent, baselineApp, baselineSettings.settings);
   if (canonicalJsonStringify(intent.settingsUpdate?.outputPaths ?? {}) !== canonicalJsonStringify(outputPaths)
     || baselineSettings.settings.paths?.browserProfileRoot !== intent.settingsUpdate?.previousBrowserRoot) throw new Error("fixed-layout-output-defaults-changed");
-  if (intent.settingsUpdate) fixedLayoutSettingsUpdate(intent, baselineSettings.settings);
+  const settings = intent.settingsUpdate ? fixedLayoutSettingsUpdate(intent, baselineSettings.settings).current.settings : baselineSettings.settings;
+  assertLayoutSnapshot(intent, settings);
   return { baselineApp, baselineSettings };
 }
 

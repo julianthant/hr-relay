@@ -12,6 +12,20 @@ import type { LayoutFiles } from "./layout-files.js";
 import { bindLayoutDatabase } from "./fixed-layout-witness.js";
 import { proveProfileRootsUnused } from "./process-closure.js";
 
+export function assertDistinctActivations(intent: FixedLayoutIntent) {
+  const snapshots = new Set<string>(), commands = new Set<string>(), audits = new Set<string>();
+  for (const plan of intent.profiles) {
+    const id = plan.snapshot.configSnapshotId;
+    if (snapshots.has(id)) throw new Error("fixed-layout-snapshot-collision");
+    snapshots.add(id);
+    const command = plan.settingsUpdate ?? plan.settingsInitialization;
+    if (!command) continue;
+    if (commands.has(command.commandId) || audits.has(command.auditId)) throw new Error("fixed-layout-command-collision");
+    commands.add(command.commandId);
+    audits.add(command.auditId);
+  }
+}
+
 function validateStage(intent: FixedLayoutIntent | undefined, staged: FixedLayoutIntent | undefined, stageName: string | undefined, published: boolean) {
   if (intent === undefined || staged !== undefined && (stageName !== `.fixed-layout-${staged.operationId}-${staged.phase}.stage`
     || canonicalJsonStringify({ ...staged, phase: intent.phase }) !== canonicalJsonStringify(intent)
@@ -31,6 +45,7 @@ export function readFixedLayoutIntent(workspace: string): FixedLayoutIntent | un
   if (document === undefined && stage === undefined) return undefined;
   const staged = stage === undefined ? undefined : parse(stage.bytes);
   const intent = validateStage(document === undefined ? staged : parse(document.bytes), staged, stageName, document !== undefined);
+  assertDistinctActivations(intent);
   if (stage && !stage.bytes.equals(Buffer.from(JSON.stringify({ ...intent, phase: staged?.phase }) + "\n"))) throw new Error("fixed-layout-journal-stage-changed");
   if (intent.targetWorkspace !== workspace || intent.targetWorkspace === intent.sourceWorkspace) throw new Error("fixed-layout-workspace-mismatch");
   if (!noSymlinkAncestry(dirname(path), ancestry)) throw new Error("fixed-layout-journal-ancestry-changed");

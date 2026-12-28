@@ -13,20 +13,6 @@ import { completedLayoutWitness, needsLayoutConversion } from "./layout-conversi
 import { proveProfileRootsUnused } from "./process-closure.js";
 import { retainLayoutFiles, type LayoutFiles } from "./layout-files.js";
 
-function assertDistinctActivations(intent: FixedLayoutIntent) {
-  const snapshots = new Set<string>(), commands = new Set<string>(), audits = new Set<string>();
-  for (const plan of intent.profiles) {
-    const id = plan.snapshot.configSnapshotId;
-    if (snapshots.has(id)) throw new Error("fixed-layout-snapshot-collision");
-    snapshots.add(id);
-    const command = plan.settingsUpdate ?? plan.settingsInitialization;
-    if (!command) continue;
-    if (commands.has(command.commandId) || audits.has(command.auditId)) throw new Error("fixed-layout-command-collision");
-    commands.add(command.commandId);
-    audits.add(command.auditId);
-  }
-}
-
 function checkActivationBackup(backup: Awaited<ReturnType<typeof import("../sqlite/backup-service.js").verifyBackupManifestAtPath>>, plan: FixedLayoutActivation) {
   if (backup.manifest.sha256 !== plan.backupSha256 || backup.manifest.authorityGeneration !== plan.preAuthorityGeneration
     || backup.manifest.authorityContentFingerprint !== plan.preAuthorityContentFingerprint) throw new Error("fixed-layout-backup-changed");
@@ -40,7 +26,6 @@ export async function activateFixedLayoutProfiles(machine: RuntimeAdmission): Pr
   const intent = readFixedLayoutIntent(context.workspace), profiles = machine.machine.readStartupProfileIds();
   if (intent?.phase !== "configuring" || intent.installationId !== machine.locator.installationId
     || intent.profiles.length !== profiles.length || profiles.some(profileId => !intent.profiles.some(plan => plan.profileId === profileId))) throw new Error("fixed-layout-profile-membership-mismatch");
-  assertDistinctActivations(intent);
   const files = retainLayoutFiles(machine, intent);
   await visitProfiles(machine, intent, true, files);
   await visitProfiles(machine, intent, false, files);
@@ -127,7 +112,6 @@ export async function convertLayoutProfiles(machine: RuntimeAdmission, intent: F
   if (members.length !== intent.profiles.length || intent.profiles.some(plan => !members.includes(plan.profileId))) throw new Error("fixed-layout-profile-membership-mismatch");
   assertFixedLayoutConfiguring(intent);
   files.check();
-  assertDistinctActivations(intent);
   const checked = intent.profiles.map(plan => {
     assertLayoutBackupBytes(machine.stateRoot, intent.installationId, plan);
     const fingerprint = AuthorityDatabase.stopped.inspectCommittedLayout(machine, plan);

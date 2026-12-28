@@ -102,7 +102,7 @@ function readablePin(store: Store, paths: Files, source?: { database: Source; fe
   return pin;
 }
 export function assertReadableStore(store: Store, source?: { database: Source; fences?: string }) {
-  readablePin(store, files(store), source);
+  return readablePin(store, files(store), source);
 }
 export function withProjectionWitness(admission: RuntimeAdmission, database: Source, repair: (recheck: () => void) => void) {
   const store = storeOwner(admission, admission.profileBinding.profileId), paths = files(store);
