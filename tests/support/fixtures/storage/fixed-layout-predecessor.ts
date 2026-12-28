@@ -6,7 +6,7 @@ import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admi
 import type { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
-import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
+import type { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { assertRuntimeLifetimeHeld } from "../../helpers/backend/runtime-lifetime.js";
 import { z } from "zod";
@@ -188,19 +188,20 @@ export function collideActivation(point: string, target: string, before: {
 }
 
 type Restart = {
+  createCredentialStore: typeof createCredentialStore;
   start(): Promise<void>;
   renew(): Promise<void>;
   evidence(): unknown;
   lifetime(): RuntimeLifetimeLock;
 };
 
-async function backupConverted(target: string, lifetime: RuntimeLifetimeLock, profileId: string) {
-  const machine = acquireEntrypointAdmission(target, "exclusive", lifetime);
+async function backupConverted(target: string, run: Restart, profileId: string) {
+  const machine = acquireEntrypointAdmission(target, "exclusive", run.lifetime());
   try {
     const profile = machine.profiles.admitProfile(profileId);
     try {
       const database = AuthorityDatabase.open(profile, { path: join(profile.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "layout-recovery" },
-        { clock: systemClock, credentials: createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }) });
+        { clock: systemClock, credentials: run.createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }) });
       try {
         const directory = join(profile.stateRoot, "backups", "authority");
         const backup = await new AuthorityBackupService(profile, database.backup, { directory }, systemClock)
@@ -248,7 +249,7 @@ export async function checkCompletedRestart(point: string, target: string, run: 
   const binding = { installationId: intent.installationId, profileId: first.profileId };
   const loss = ["missing database", "unusable database", "restore interrupted"].includes(point);
   if (loss) {
-    await backupConverted(target, run.lifetime(), first.profileId);
+    await backupConverted(target, run, first.profileId);
     if (point === "unusable database") writeFileSync(files.path, "unusable");
     else fs.unlinkSync(files.path);
   }
