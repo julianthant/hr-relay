@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -82,8 +83,10 @@ async function stopDuringAdmission(phase: string, outcome: Outcome) {
   const lifetime = admission.lifetime;
   if (!(lifetime instanceof RuntimeLifetimeLock)) throw new Error("missing-root-lifetime");
   const share = lifetime.share.bind(lifetime);
+  const trace = (child: ChildProcess) => vi.spyOn(child, "send");
+  const sends: ReturnType<typeof trace>[] = [];
   using transfers = vi.spyOn(lifetime, "share").mockImplementation(child => {
-    vi.spyOn(child, "send");
+    sends.push(trace(child));
     return share(child);
   });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -107,7 +110,7 @@ async function stopDuringAdmission(phase: string, outcome: Outcome) {
     }
     await vi.waitFor(() => expect(existsSync(marker)).toBe(true), { timeout: 10_000 });
     const child = owned.mock.calls[0][0];
-    const sent = () => vi.mocked(child.send).mock.calls.map(([message]) => {
+    const sent = () => sends[0].mock.calls.map(([message]) => {
       if (typeof message !== "object" || message === null || !("kind" in message)) return "payload";
       if (message.kind === "runtime-lifetime-lock") return "lock";
       if (message.kind === "admit" && "profileId" in message && message.profileId === selected && Object.keys(message).length === 2) return "grant";
@@ -116,11 +119,14 @@ async function stopDuringAdmission(phase: string, outcome: Outcome) {
     });
     const { dashboard, prepare, close, producer } = shutdown(observer, selected);
     const stopped = dashboard.stop();
-    expect(producer.hasUnquiescedWork(selected)).toBe(true);
-    expect(write.mock.calls[0][1]?.aborted).toBe(true);
-    expect(sent()).toEqual(["lock", "grant"]);
+    const pending = producer.hasUnquiescedWork(selected);
+    const aborted = write.mock.calls[0][1]?.aborted;
+    const beforeRelease = sent();
     release();
     const failure: unknown = await stopped.catch((error: unknown) => error);
+    expect(pending).toBe(true);
+    expect(aborted).toBe(true);
+    expect(beforeRelease).toEqual(["lock", "grant"]);
     await pass;
     if (outcome === "cancel") {
       expect(failure).toBeUndefined();
@@ -171,7 +177,7 @@ async function stopDuringAdmission(phase: string, outcome: Outcome) {
         if (!hasUnprovedSourceClosure(error)) throw error;
       });
     } finally {
-      for (const [child] of transfers.mock.calls) vi.mocked(child.send).mockRestore();
+      for (const send of sends) send.mockRestore();
       await f.close();
     }
   }

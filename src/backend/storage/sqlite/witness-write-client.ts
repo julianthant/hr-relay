@@ -38,6 +38,7 @@ type Exchange = {
   generation?: number;
   failure?: Error;
   timeout?: Error;
+  disconnected: boolean;
   helperCauses: readonly string[];
 };
 
@@ -81,7 +82,8 @@ function receive(child: ChildProcess, admission: RuntimeAdmission, state: Exchan
 
 function exchange(child: ChildProcess, admission: RuntimeAdmission, payload: object, { signal, onReady }: WriteOptions) {
   const ready = Promise.withResolvers<void>();
-  const state: Exchange = { phase: "starting", helperCauses: [] };
+  const state: Exchange = { phase: "starting", disconnected: false, helperCauses: [] };
+  child.once("disconnect", () => { state.disconnected = true; });
   const fail = (error: unknown) => {
     if (state.failure !== undefined) return;
     state.failure = error instanceof Error ? error : new Error("witness-write-channel-failed", { cause: error });
@@ -192,7 +194,11 @@ function interruptedAdmission(state: Exchange) {
 function finishExchange(child: ChildProcess, state: Exchange, lifetime: RuntimeLifetimeLock | undefined, options: WriteOptions & { admission: RuntimeAdmission }) {
   const failures: unknown[] = [];
   if (state.phase === "admitting") {
-    failures.push(new Error("witness-write-admission-release-unproved"), state.timeout ?? new Error("witness-write-admission-exited", { cause: exitCause(child, state.helperCauses) }));
+    const release = new Error("witness-write-admission-release-unproved");
+    Object.defineProperty(release, "witnessAdmission", {
+      value: Object.freeze({ disconnected: state.disconnected, failedReply: state.helperCauses.length > 0 }),
+    });
+    failures.push(release, state.timeout ?? new Error("witness-write-admission-exited", { cause: exitCause(child, state.helperCauses) }));
     if (state.failure !== undefined) failures.push(state.failure);
   }
   if (lifetime !== undefined) {
