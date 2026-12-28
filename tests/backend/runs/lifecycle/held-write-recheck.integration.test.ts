@@ -461,6 +461,28 @@ async function exerciseCheck(origin: typeof origins[number], twice: boolean, bou
   assert.equal(resume.state, "applied");
   const resumed = runs.get(runId);
   assert.ok(resumed && !resumed.pause);
+  const beforeResumeCheck = reopened.withAuthorityTransaction.bind(reopened);
+  for (const fault of ["missing", "versions", "scope", "identity"]) {
+    const intercept = vi.spyOn(reopened, "withAuthorityTransaction").mockImplementation(
+      <Result>(work: (repositories: AuthorityRepositories) => Result) => beforeResumeCheck(repositories => work({
+        ...repositories, commandAudits: { ...repositories.commandAudits, findByCommand: id => {
+          const audit = repositories.commandAudits.findByCommand(id);
+          if (id !== resume.commandId || audit?.result.state !== "applied") return audit;
+          if (fault === "missing") return undefined;
+          if (fault === "versions") return { ...audit, versionChanges: [] };
+          if (fault === "identity") return { ...audit, result: { ...audit.result, commandId: prior.commandId } };
+          return { ...audit, result: { ...audit.result, affectedTargets: [] } };
+        } },
+      })));
+    try {
+      assert.deepEqual(claim(), { state: "refused", refusal: { reason: "none-eligible" } });
+      await cold(false);
+      assert.deepEqual(runs.get(runId), resumed);
+      assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
+      assert.deepEqual(runs.get(fixture.sibling.envelope.runId), fixture.sibling);
+      assert.deepEqual(fixture.world.events, []);
+    } finally { intercept.mockRestore(); }
+  }
   if (boundary === "running" || boundary === "withdraw" || boundary === "raced") assert.deepEqual(claim(), { state: "refused", refusal: { reason: "none-eligible" } });
   else await cold();
   const restored = runs.get(runId);

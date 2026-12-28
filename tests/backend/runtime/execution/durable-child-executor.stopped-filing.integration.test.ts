@@ -1,9 +1,11 @@
+import { coldPreflightRecheckPort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { queuedCheckControl } from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { authenticateDescendantHome } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
-import { descendantPauseCommandId } from "../../../../src/rules/commands/lifecycle-command-id.js";
+import { descendantPauseCommandId, lifecycleCommandId } from "../../../../src/rules/commands/lifecycle-command-id.js";
 import { reconcileExitedWorker } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { buildGateParkSection } from "../../../../src/backend/runs/queries/run-detail/gate-park.js";
 import type { RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail-types.js";
@@ -329,4 +331,52 @@ it("resumes a batch without its damaged child and refuses to resume that child b
   assert.ok(refused.state === "rejected");
   assert.equal(refused.message, `Could not resume the run: the Mark as failed record for run ${f.runId} is damaged.`);
   unchanged();
+});
+
+it("withdraws a delegated Check pause under its root and resumes the replacement pause before cold recovery", async () => {
+  const f = await parkedSave(childSaveAndFileBatch, false);
+  const { runs, writeAttempts, writeIntents } = f.database.authority;
+  const attempts = writeAttempts.listByIntent(f.intent.writeIntentId);
+  const rootId = f.current().envelope.runId;
+  f.answer(true);
+  const claimed = f.claimRoot();
+  assert.ok(claimed.state === "applied" && claimed.run.envelope.runId === f.runId);
+  const claim = runClaim(claimed.run);
+  assert.ok(claim);
+  const source = { requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(), source: "dashboard" };
+  const pause = () => {
+    const runtime = f.database.authority.runtimeConfig.get();
+    assert.ok(runtime);
+    const targets = runs.listNonTerminal().map(run => ({ runId: run.envelope.runId, expectedVersion: run.version }));
+    assert.equal(f.execution.kernel.execute({ ...source, family: "application", type: "pause-all", commandId: randomUUID(),
+      target: { runtimeGeneration: runtime.generation }, payload: { targets } }).state, "applied");
+    const root = f.current(), member = f.current(f.runId);
+    assert.ok(root.pause && member.pause?.state === "requested");
+    assert.equal(member.pause.commandId, descendantPauseCommandId(root.pause.commandId, f.runId));
+    return member.pause.commandId;
+  };
+  const resume = () => {
+    const commandId = randomUUID();
+    assert.equal(f.execution.kernel.execute({ ...source, family: "run", type: "resume", commandId,
+      target: { runId: rootId, expectedVersion: f.current().version } }).state, "applied");
+    const child = f.current(f.runId);
+    assert.equal(child.pause, undefined);
+    assert.equal(f.database.authority.lifecycleJournal.findRunRevision(f.runId, child.version)?.commandId,
+      lifecycleCommandId("delegated-resume", { commandId, runId: f.runId }));
+  };
+  const first = pause();
+  resume();
+  const commandId = pause();
+  assert.notEqual(commandId, first);
+  assert.equal(f.execution.lifecycle.acknowledgePause({ runId: f.runId, claim,
+    commandId: lifecycleCommandId("executor-pause", { runId: f.runId, generation: claim.claimGeneration, commandId }) }).state, "applied");
+  assert.equal(queuedCheckControl(f.database.authority, f.current(f.runId)), "resume");
+  resume();
+  const root = f.current();
+  assert.equal(coldPreflightRecheckPort(f.execution.lifecycle).restoreColdPreflightRechecks([f.current(f.runId)], f.descriptor.id), true);
+  assert.deepEqual(f.current(), root);
+  assert.equal(f.current(f.runId).lifecycle.state, "parked-write");
+  assert.deepEqual(writeAttempts.listByIntent(f.intent.writeIntentId), attempts);
+  assert.equal(writeIntents.get(f.intent.writeIntentId)?.currentAttemptId, f.intent.currentAttemptId);
+  assert.equal(f.clicks(), 1);
 });
