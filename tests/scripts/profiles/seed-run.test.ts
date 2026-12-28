@@ -119,3 +119,25 @@ it.each(instants)("keeps every sample's times in order at %s", at => {
     expect(notice.createdAt).toBe(plan.runs.find(row => row.run.envelope.runId === link.runId)?.run.updatedAt);
   }
 });
+
+it("asks for Duo in the system the claimed action opens and leaves its other browsers signed in", () => {
+  const waiting = midday.sessions.filter(({ payload }) => payload.browsers.some(browser => browser.duo));
+  const asked = waiting.map(({ payload }) => {
+    const row = midday.runs.find(({ run }) => run.envelope.runId === payload.runId);
+    if (row?.run.lifecycle.state !== "running") throw new Error(`${payload.workflow} asks for Duo without a claimed run`);
+    expect(payload.browsers.filter(browser => browser.duo).map(browser => browser.health)).toEqual(["starting"]);
+    expect(payload.browsers.filter(browser => !browser.duo).every(browser => browser.health === "authenticated")).toBe(true);
+    return [payload.workflow, row.run.lifecycle.currentNodeId, payload.browsers.find(browser => browser.duo)?.system];
+  });
+  expect(asked.sort()).toEqual([
+    ["oath-signature", "crm-witness", "crm"],
+    ["oath-upload", "read-attachment", "servicenow"],
+    ["onbase-lookup", "lookup", "onbase"],
+    ["onboarding", "crm-source", "crm"],
+    ["person-lookup", "searching", "ucpath"],
+    ["separations", "resolve-action", "kuali"],
+    ["ucpath-check", "search-person", "ucpath"],
+    ["ucpath-transaction-lookup", "search-transactions", "ucpath"],
+    ["work-study", "paypath-position", "ucpath"],
+  ]);
+});
