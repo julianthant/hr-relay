@@ -3,6 +3,8 @@ import "./hub-settings.css";
 import { createContext, useContext, type ReactNode } from "react";
 import { SkeletonWaitContext, useSkeletonWait } from "../../ds/primitives/skeleton-wait-model.js";
 import { BodySection, DsBodyScope, FormGroup, PageHeading, ResultRow } from "../../ds/ui.js";
+import { DashboardAccessContext } from "../../state/client-context-model.js";
+import { ChatGptAccountContext, useAssistantAccess } from "./general/chatgpt-account-model.js";
 import { LoadingRegion, SettingsRowsSkeleton } from "../shared/loading/loading.js";
 import { GENERAL_RUN_GROUPS } from "./general/general-groups-model.js";
 
@@ -13,18 +15,25 @@ export function GeneralOpening({ active, children }: { active: boolean; children
   return <GeneralWait.Provider value={active ? waiting : undefined}>{children}</GeneralWait.Provider>;
 }
 
+function AssistantLoading() {
+  const port = useContext(ChatGptAccountContext);
+  const access = useAssistantAccess(port, useContext(DashboardAccessContext) === "installed");
+  return <BodySection title="Assistant" className="invisible">
+    <FormGroup label="Assistant">
+      {access !== undefined && <div className="settings-compact-row"><ResultRow label="Connection" value={null} /></div>}
+      <div className="settings-compact-row"><ResultRow label="ChatGPT" value={null} /></div>
+      <div className="settings-compact-row"><ResultRow label="Full access" value={null} /></div>
+    </FormGroup>
+  </BodySection>;
+}
+
 export function GeneralCodeLoading() {
   return <div className="settings-takeover ml-[var(--ds-sidebar-width)] flex min-h-0 flex-1">
     <div id="dashboard-settings-content" tabIndex={-1} className="settings-content min-w-0 flex-1 overflow-y-auto">
       <DsBodyScope className="settings-tab-body">
         <section className="settings-compact-page">
           <PageHeading title="General" />
-          <BodySection title="Assistant" className="invisible">
-            <FormGroup label="Assistant">
-              <ResultRow label="ChatGPT" value={null} />
-              <ResultRow label="Full access" value={null} />
-            </FormGroup>
-          </BodySection>
+          <AssistantLoading />
           <SettingsSectionSkeleton section="general" contentOnly />
         </section>
       </DsBodyScope>
