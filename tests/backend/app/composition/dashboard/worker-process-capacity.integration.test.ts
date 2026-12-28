@@ -86,8 +86,7 @@ async function checkStartup(mode: "throw" | "exits" | "ready" | "setup" | typeof
       if (mode === "sibling") {
         await vi.waitFor(() => assert.equal(children.length, 2));
         children[1]?.ready();
-      }
-      else await vi.waitFor(() => assert.equal(children.length, 1));
+      } else await vi.waitFor(() => assert.equal(children.length, 1));
       const first = children[0];
       assert.ok(first);
       first.exit(1, null);
@@ -103,7 +102,7 @@ async function checkStartup(mode: "throw" | "exits" | "ready" | "setup" | typeof
         await vi.waitFor(() => assert.equal(capacity.startupPending(workflow), false));
         if (mode === "claimed" || mode === "changed") {
           const service = testRunService(database, clock, writeFixtureDescriptor);
-          const { workerId } = testWorkerLifetime(database, workflow, 1);
+          const { workerId } = testWorkerLifetime(database, workflow, 2);
           const result = mode === "claimed"
             ? service.claimNext({ commandId: randomUUID(), workflow, workerId, runtimeConfig: selectRunRuntime(database.authority) })
             : service.pause({ commandId: randomUUID(), runId, expectedVersion: queued.version, origin: "shutdown" });

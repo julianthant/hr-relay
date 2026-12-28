@@ -1,8 +1,4 @@
-import { fileURLToPath } from "node:url";
-import { DEVELOPMENT_DEBUG_MIRROR_ENV, workerBootstrapEnvironment } from "../../../../models/config/secrets.js";
-import { backendEntry, workerExecArgv } from "../../host/backend-entry.js";
-import { currentBuildId, PARENT_BUILD_ID_ENV } from "../../../runtime/build-id.js";
-import { type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { WORKER_REQUEST_DEADLINE_MS, WorkerControlRefusal, type WorkerSetupRefusalCode } from "../../../../models/run/worker-control.js";
 import type { PreflightAdmission, PreflightAdmissionScope } from "../../../../rules/preflight/preflight-admission.js";
 import type { Clock } from "../../../../rules/time/clock.js";
@@ -43,17 +39,7 @@ function workerFault(error: unknown): Error {
   return error instanceof Error ? error : new Error("worker pool fault", { cause: error });
 }
 
-export function productionWorkerLaunch(repoRoot: string, environment?: NodeJS.ProcessEnv, development = false): WorkerCliLaunchSpec {
-  return Object.freeze({
-    command: process.execPath,
-    environment: Object.freeze({ ...workerBootstrapEnvironment(environment), [PARENT_BUILD_ID_ENV]: currentBuildId(),
-      ...(development ? { [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1" } : {}) }),
-    prefixArgs: Object.freeze([...workerExecArgv(development ? ["--conditions=development"] : []),
-      fileURLToPath(backendEntry(new URL("../../../../../scripts/dev/secure-env-bootstrap.js", import.meta.url))), "cli"]),
-    cwd: repoRoot,
-  });
-}
-
+export { productionWorkerLaunch } from "./worker-process-start.js";
 export { realWorkerProcessSpawner, type WorkerCliLaunchSpec, type WorkerSpawnRequest, type WorkerProcessSpawner } from "./worker-spawner.js";
 
 function poolState(input: WorkerPoolCompositionInput) {
@@ -81,18 +67,25 @@ function openPool(input: WorkerPoolCompositionInput, state: PoolState, work: {
   const queuedWork = (workflowId: string): boolean => work.demand().queuedWorkflows([workflowId]).length !== 0;
   const respawn = ({ member, member: { workerId, workflowId } }: WorkerMemberView): void => {
     if ((!claimedAtExit.delete(workerId) && respawned.has(workerId)) || !queuedWork(workflowId)) return;
-    respawned.add(workerId); own(pool.start(member).then(() => undefined, (error: unknown) => { input.onFault(workerFault(error), { workerId }); }));
+    respawned.add(workerId);
+    own(pool.start(member).then(() => undefined, (error: unknown) => {
+      input.onFault(workerFault(error), { workerId });
+      settle(workflowId, workerId);
+    }));
+  };
+  const settle = (workflowId: string, workerId: string): void => {
+    try { work.demand().settleRechecks(workflowId); }
+    catch (error) { input.onFault(workerFault(error), { workerId }); }
   };
   const onMemberChange = (view: WorkerMemberView): void => {
     input.onChange?.(view);
     if (!lifecycle.respawnOpen || view.state !== "exited" || view.exit?.settlement !== "settled") return;
     const reason = view.exit.outcome === "stopped" ? view.exit.reason : view.exit.outcome;
     const { workflowId } = view.member;
-    try { work.demand().settleRechecks(workflowId); }
-    catch (error) { input.onFault(workerFault(error), { workerId: view.member.workerId }); }
     if (reason === "idle" && (view.directive === "run" ? queuedWork(workflowId) : work.demand().hasQueuedCheck(workflowId))) waiting.add(workflowId);
     if (["operator", "remove", "setup-refused", "crashed"].includes(reason ?? "")) waiting.delete(workflowId);
     if (reason === "crashed") try { work.demand().settleCrash(view, respawn); } catch (error) { input.onFault(workerFault(error), { workerId: view.member.workerId }); }
+    settle(workflowId, view.member.workerId);
     if (reason !== "reset") serviceWaiting();
   };
   const pool: ReturnType<typeof trackWorkerStarts> = trackWorkerStarts(createWorkerPool({

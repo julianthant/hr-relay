@@ -1,5 +1,4 @@
 import type { ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
-import { RunWorkerStartupError } from "../../../runs/commands/run-worker-capacity.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import { WorkerControlRefusal, type WorkerSetupRefusalCode } from "../../../../models/run/worker-control.js";
 import { workerPoolMember } from "../../../../models/run/worker-slot.js";
@@ -14,7 +13,7 @@ import type { AuthorityDatabase } from "../../../storage/sqlite/authority-databa
 import { authenticateDescendantHome } from "../../../storage/sqlite/delegation-authority.js";
 import { cancelledAnswerWorkflows } from "../../../runs/commands/cancelled-save-demand.js";
 import { coldPreflightRecheckPort, type RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
-import { WorkerLaunchTimeoutRefusal, type trackWorkerStarts } from "./worker-process-start.js";
+import { parkedStartupError, WorkerLaunchTimeoutRefusal, type trackWorkerStarts } from "./worker-process-start.js";
 
 type ColdCapacityLifecycle = SignInHoldCancellationInput["lifecycle"] & ReturnType<typeof coldPreflightRecheckPort>;
 
@@ -23,7 +22,7 @@ export function coldCapacityLifecycle(service: RunRecordService): ColdCapacityLi
 }
 
 interface DemandInput extends SignInHoldCancellationInput {
-  readonly pendingRechecks: Map<string, readonly RunRecord[]>;
+  readonly pendingRechecks: Map<string, { candidates: readonly RunRecord[]; cause: unknown }>;
   readonly maxWorkers: number;
   readonly pool: ReturnType<typeof trackWorkerStarts>;
   readonly waiting: Set<string>;
@@ -118,12 +117,12 @@ function pollingPossible(input: DemandInput, workflowId: string, includeUnsettle
   });
 }
 
-function restoreRechecks(input: DemandInput, candidates: readonly RunRecord[], workflowId: string): { restored: boolean; errors: readonly unknown[] } {
+function restoreRechecks(input: DemandInput, candidates: readonly RunRecord[], workflowId: string, cause: unknown): { restored: boolean; errors: readonly unknown[] } {
   if (candidates.length === 0 || input.signal.aborted) return { restored: false, errors: [] };
   try {
     if (pollingPossible(input, workflowId)) {
       const pending = candidates.filter(run => run.envelope.startAt !== undefined && !run.envelope.dryRun);
-      if (pending.length > 0) input.pendingRechecks.set(workflowId, pending);
+      if (pending.length > 0) input.pendingRechecks.set(workflowId, { candidates: pending, cause });
       return { restored: false, errors: [] };
     }
     input.pendingRechecks.delete(workflowId);
@@ -140,7 +139,7 @@ function publishLaunchTimeout(input: DemandInput, error: unknown, workflowId: st
 
 function coldRestoreFailures(input: DemandInput, error: unknown, candidates: readonly RunRecord[], workflowId: string): readonly unknown[] {
   const restorable = error instanceof WorkerLaunchTimeoutRefusal || error instanceof WorkerControlRefusal && error.cause instanceof PreflightAdmissionRefusal;
-  return restorable ? restoreRechecks(input, candidates, workflowId).errors : [];
+  return restorable ? restoreRechecks(input, candidates, workflowId, error).errors : [];
 }
 
 function rethrowLaunch(error: unknown, failures: readonly unknown[]): never {
@@ -183,8 +182,13 @@ async function ensureRunning(input: DemandInput, workflowId: string): Promise<vo
   const deferred = members.length < capacity.shortfall && members.length < capacity.stopped.length + capacity.closing;
   if (deferred) input.waiting.add(workflowId); else input.waiting.delete(workflowId);
   const failed = await startMembers(input, workflowId, capacity, members);
-  if (deferred && (failed === undefined || input.signal.aborted || !hasQueuedCheck(input, capacity.runnable))) return;
-  if ((capacity.shortfall === 0 && failed === undefined) || pollingPossible(input, workflowId, false)) return;
+  const check = hasQueuedCheck(input, capacity.runnable);
+  if (pollingPossible(input, workflowId)) {
+    if (check && !input.signal.aborted) input.pendingRechecks.set(workflowId, { candidates: capacity.runnable, cause: failed?.reason });
+    if (pollingPossible(input, workflowId, false)) return;
+  }
+  if (deferred && (failed === undefined && members.length === 0 || input.signal.aborted || !check)) return;
+  if (capacity.shortfall === 0 && failed === undefined && !check) return;
   if (failed !== undefined) refuseStart(input, workflowId, capacity.runnable, failed.reason);
   try {
     if (capacity.held[0] !== undefined) throw new WorkerPoolError(capacity.held[0]);
@@ -197,11 +201,9 @@ async function ensureRunning(input: DemandInput, workflowId: string): Promise<vo
 }
 
 function refuseStart(input: DemandInput, workflowId: string, candidates: readonly RunRecord[], error: unknown): never {
-  const { restored, errors } = restoreRechecks(input, candidates, workflowId);
+  const { restored, errors } = restoreRechecks(input, candidates, workflowId, error);
   if (!restored) rethrowLaunch(error, errors);
-  throw new RunWorkerStartupError({ state: "refused", code: "RUN_QUEUED_WORKER_UNAVAILABLE",
-    message: "The worker did not start. The save remains parked. Check its status before continuing.",
-    detail: error instanceof Error ? error.message : String(error) }, { cause: error });
+  throw parkedStartupError(error);
 }
 
 function releaseSignInHold(input: DemandInput, view: WorkerMemberView): readonly string[] {
@@ -217,7 +219,8 @@ export function createWorkerDemand(options: Omit<DemandInput, "pendingRechecks">
     settleRechecks: (workflowId: string) => {
       const pending = input.pendingRechecks.get(workflowId);
       if (pending === undefined) return;
-      const { errors } = restoreRechecks(input, pending, workflowId);
+      const { restored, errors } = restoreRechecks(input, pending.candidates, workflowId, pending.cause);
+      if (restored) throw parkedStartupError(pending.cause ?? new WorkerPoolError("WORKER_EXITED"));
       if (errors.length > 0) throw errors[0];
     },
     running: (workflowId: string) => pollingPossible(input, workflowId, false),

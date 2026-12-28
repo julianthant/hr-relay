@@ -946,7 +946,9 @@ original park again in one transaction. A changed or claimed run stays with its 
 A failed start with no poller still reports the startup failure when another slot must wait.
 For a queued Check, startup waits for the automatic replacement to report ready or finish
 exiting. If both launches fail, Relay retains the first error and reports whether the save
-returned to its park. This wait does not start another worker.
+returned to its park. Readiness can precede the first poll. Relay retains the queued
+version until the last worker settles, checks for a claim or shutdown again and reports
+a confirmed park without copying the failure detail. This adds no replacement attempts.
 Each Check must trace back to the command that parked the write, even when only one park
 appears in the timeline. Relay matches that event to the journal for the exact run version
 and verifies each earlier restoration against its own Check request, attempt and audit,
