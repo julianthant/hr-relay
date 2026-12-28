@@ -1,3 +1,4 @@
+import { pauseAtPrerequisite, recoverInterruptedCheck, requireTaskProof } from "../../support/helpers/backend/held-check-interrupts.js";
 import { emergencyContactVerdict } from "../../../src/backend/systems/ucpath/contact-verdict.js";
 import { composeCommandRequest } from "../../../src/dashboard/app/commands/command-dispatch.js";
 import { contactExample } from "../../../src/models/workflows/emergency-contact-member/contact-plan.js";
@@ -393,4 +394,19 @@ it("keeps the contact blocked after Mark as failed ends the earlier run", async 
   const next = f.execution.start(compiled.descriptor, f.member(`${"b".repeat(64)}#emergency-contact#2`, 1), { dryRun: false });
   await f.execution.execute(next, world.SIGNAL);
   assert.equal(await expectRefusal(f, next.envelope.runId, original), "Ask support to check the earlier contact save");
+});
+
+it.each(["cold", "held"] as const)("restores Saved after the confirmed reference assertion with %s recovery", async recovery => {
+  const { f, runId } = await unclearSave("save-after", [{ step: "reference-check", facts: { referenceResult: "Confirmed" } }]);
+  const parked = f.database.authority.runs.get(runId);
+  assert.ok(parked?.lifecycle.state === "parked-write");
+  assert.equal(f.persistence.submissions.length, 1);
+  await queueAnswer(f, runId);
+  const node = "reference-fields-read-contacts";
+  await pauseAtPrerequisite(f.execution.kernel, f.clock, [node], () => f.execution.execute(f.run, world.SIGNAL));
+  requireTaskProof(f.database, compiled.descriptor, parked, node);
+  recoverInterruptedCheck({ ...f, profile: f.authority }, parked, compiled.descriptor, recovery);
+  assert.equal(f.persistence.submissions.length, 1);
+  assert.deepEqual(f.children(), []);
+  assert.equal(f.filing.imports(), 0);
 });

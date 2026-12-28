@@ -218,3 +218,57 @@ export function checkResumeSources(input: { clock: Clock; path: string; recovery
     database.close();
   }
 }
+
+export async function pauseAtPrerequisite(kernel: Pick<Harness["kernel"], "execute">, clock: Clock, nodes: readonly string[], execute: () => Promise<unknown>) {
+  const transition = RunRecordService.prototype.workerTransition;
+  const observed: string[] = [];
+  const spy = vi.spyOn(RunRecordService.prototype, "workerTransition").mockImplementation(function (this: RunRecordService, input) {
+    const result = transition.call(this, input);
+    if (result.state !== "applied" || result.run.lifecycle.state !== "running" || !result.run.lifecycle.currentNodeId) return result;
+    observed.push(result.run.lifecycle.currentNodeId);
+    if (observed.length === nodes.length) {
+      const { envelope, version } = result.run;
+      const pause = kernel.execute({ commandId: randomUUID(), family: "run", type: "pause", source: "dashboard", requestedBy: "local-operator",
+        requestedAt: clock.now().toISOString(), target: { runId: envelope.runId, expectedVersion: version } });
+      assert.equal(pause.state, "applied");
+    }
+    return result;
+  });
+  try {
+    await execute();
+    assert.deepEqual(observed, nodes);
+  } finally { spy.mockRestore(); }
+}
+
+export function requireTaskProof(database: Harness["database"], descriptor: AnyWorkflowDescriptor, parked: RunRecord, node: string) {
+  const repositories = database.authority;
+  const { runStateFacts, timelineEvents, runCheckpoints } = repositories;
+  const paused = repositories.runs.get(parked.envelope.runId);
+  assert.ok(paused?.pause?.state === "paused");
+  const { claimGeneration, envelope } = paused;
+  const control = (overrides: Partial<AuthorityRepositories>, run = paused) => queuedCheckControl({ ...repositories, ...overrides }, run, descriptor);
+  assert.equal(control({}), "resume");
+  const facts = runStateFacts.list(envelope.runId);
+  const end = facts.findLast(({ fact }) => fact.kind === "step-finished" && fact.execution.includes("/" + node + "#"));
+  assert.ok(end?.fact.kind === "step-finished");
+  const asserted = end.fact.notRunReason === "operator-asserted";
+  assert.equal(end.fact.outcome, asserted ? "skipped" : "done");
+  const without = facts.filter(row => row.cursor !== end.cursor);
+  assert.equal(control({ runStateFacts: { ...runStateFacts, list: () => without } }), "held");
+  assert.equal(control({ runStateFacts: { ...runStateFacts, list: () => [...facts, end] } }), "held");
+  const wrong = { ...end, fact: { ...end.fact, outcome: "skipped" as const, notRunReason: "condition-false" as const } };
+  assert.equal(control({ runStateFacts: { ...runStateFacts, list: () => [...without, wrong] } }), "held");
+  assert.equal(control({ timelineEvents: { ...timelineEvents, get: id => {
+    const event = timelineEvents.get(id);
+    const payload = event?.payload;
+    if ((payload?.kind === "checkpoint-recorded" || payload?.kind === "checkpoint-replayed")
+      && payload.claimGeneration === claimGeneration && payload.checkpoint.nodeId === node) return undefined;
+    return event;
+  } } }), "held");
+  if (asserted) {
+    assert.equal(control({}, { ...paused, envelope: { ...envelope, stepOmissions: [] } }), "held");
+    assert.equal(control({ runCheckpoints: { ...runCheckpoints, listByAttempt: (...args) => runCheckpoints.listByAttempt(...args)
+      .map(row => row.nodeId === node && row.assertion ? { ...row, assertion: { ...row.assertion, step: "foreign" } } : row) } }), "held");
+  }
+  assert.deepEqual(repositories.runs.get(envelope.runId), paused);
+}

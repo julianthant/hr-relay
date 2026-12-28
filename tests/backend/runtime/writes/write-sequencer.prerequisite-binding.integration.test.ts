@@ -1,3 +1,4 @@
+import { pauseAtPrerequisite, recoverInterruptedCheck, requireTaskProof } from "../../../support/helpers/backend/held-check-interrupts.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, it } from "vitest";
@@ -53,7 +54,7 @@ async function prerequisiteWorld(replay: "checkpoint" | "always-rerun") {
 }
 
 async function parkedRetry(manual: boolean) {
-  const { h, request } = await prerequisiteWorld(manual ? "always-rerun" : "checkpoint");
+  const { h, descriptor, request } = await prerequisiteWorld(manual ? "always-rerun" : "checkpoint");
   const omitted = manual ? StepOmissionsSchema.parse([{ step: "eligible", facts: {} }]) : undefined;
   h.enqueue(undefined, 1, omitted);
   h.world.probeResults.push(new Error("Synthetic read failure before the first fence"));
@@ -77,7 +78,7 @@ async function parkedRetry(manual: boolean) {
   assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
   const nextRunId = next.envelope.runId;
   assertRetryCheckpoint(h.database, { nextRunId, runId, manual });
-  return { h, request, runId: nextRunId };
+  return { h, descriptor, request, runId: nextRunId };
 }
 
 function assertRetryCheckpoint(database: AuthorityDatabase, { nextRunId, runId, manual }: { nextRunId: string; runId: string; manual: boolean }) {
@@ -197,4 +198,29 @@ describe("a write keeps the prerequisites of its original attempt", () => {
       writeFixtureTransactionNode(descriptor), { run, intent, originalAttempt: true }), { eid: WRITE_FIXTURE_EID });
     assert.equal(pages, 1);
   });
+});
+
+it.each(["cold", "held"] as const)("restores Saved after a retry replays the manual prerequisite with %s recovery", async recovery => {
+  const { h, request, runId, descriptor } = await parkedRetry(true);
+  const parked = h.database.authority.runs.get(runId);
+  assert.ok(parked?.lifecycle.state === "parked-write");
+  request("recheck-write", runId);
+  await pauseAtPrerequisite(h.kernel, h.clock, ["eligible"], () => h.resume());
+  const { database } = h.restart();
+  requireTaskProof(database, descriptor, parked, "eligible");
+  recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
+  assert.deepEqual(h.world.events, []);
+});
+
+it.each(["cold", "held"] as const)("restores Not saved after one fresh prerequisite read with %s recovery", async recovery => {
+  const { h, request, descriptor } = await prerequisiteWorld("always-rerun");
+  assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
+  const parked = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(parked?.lifecycle.state === "parked-write");
+  request("resolve-write-absent");
+  await pauseAtPrerequisite(h.kernel, h.clock, ["eligible", "eligible"], () => h.resume());
+  const { database } = h.restart();
+  requireTaskProof(database, descriptor, parked, "eligible");
+  recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
+  assert.deepEqual(h.world.events, ["read:absent"]);
 });
