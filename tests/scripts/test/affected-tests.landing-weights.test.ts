@@ -172,17 +172,23 @@ it("separates verified serialized sessions before competing large ordinary files
 });
 
 it("accepts the approved 33 duration observations", () => {
-  const { root, write, commit, git } = fixture();
+  const known = "tests/known.integration.test.ts";
+  const { root, write, commit, git } = fixture({ [known]: 300 });
   const base = commit();
   const files = Array.from({ length: 33 }, (_, i) => `tests/file-${i}.integration.test.ts`);
-  for (const file of files) write(file, "");
+  for (const file of [...files, known]) write(file, "");
   const head = commit();
+  const planner = createAffectedTestsPlanner(root);
+  const ordinary = planner(base, head, 6);
   write("scripts/test/landing-weights.json", JSON.stringify(files.map(file => ({
     file, blob: git("rev-parse", `${head}:${file}`), weight: 191.8,
     source: "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072125814",
     commit: "ac39666668f06d10eb7fe471f053a554262d875f",
   }))));
-  expect(createAffectedTestsPlanner(root)(base, head, 6).shards.flat().sort()).toEqual(files.sort());
+  const result = planner(base, head, 6);
+  expect(result.shards.flat().sort()).toEqual([...files, known].sort());
+  expect(ordinary.shards[0]).not.toContain(known);
+  expect(result.shards[0]).toContain(known);
 });
 
 it("keeps session observations blob-bound and selected under the ordinary unknown cap and fallback", () => {
