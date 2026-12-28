@@ -5,7 +5,7 @@ import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashbo
 
 test.use({ scenario: "everyday" });
 
-const FRAMES = join(import.meta.dirname, ".output/analytics-frames");
+const FRAMES = join(import.meta.dirname, ".output/states/analytics-frames");
 
 for (const viewport of DESKTOP_VIEWPORTS) {
   test.describe(`analytics at ${String(viewport.width)}x${String(viewport.height)}`, () => {
