@@ -234,7 +234,7 @@ function sampleReader(base: string, queue: readonly QueueSurfaceWire[]): SampleR
 async function assertRunningSamples(sample: SampleReader) {
   const running = [
     ["person-lookup", 2, 4], ["ucpath-transaction-lookup", 1, 1], ["onbase-lookup", 1, 1], ["separations", 2, 7], ["i9-check-start", 2, 4],
-    ["onboarding", 5, 7], ["work-study", 1, 2], ["emergency-contact", 1, 2], ["oath-signature", 2, 3], ["oath-upload", 2, 3],
+    ["onboarding", 5, 7], ["work-study", 1, 2], ["emergency-contact", 1, 2], ["oath-signature", 2, 3], ["oath-upload", 1, 3],
   ] as const;
   for (const [workflow, current, total] of running) {
     const { row, timeline } = await sample(workflow, "running");

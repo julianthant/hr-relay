@@ -61,6 +61,19 @@ it("records write-free preview runs as real headless runs and leaves notificatio
   expect(preview.runs.every(row => row.run.envelope.browserMode === "headless" && row.run.displayName?.startsWith("Synthetic ") === true)).toBe(true);
 });
 
+it("keeps the captured spreadsheet row that each waiting sample's difference came from", () => {
+  const preview = previewSeedPlan(demoPlan(planCopySeed({ ...seed, inputFor: demoRunInput })));
+  const checkpoints = preview.runs.flatMap(row => row.checkpoints);
+  expect(checkpoints.length).toBeGreaterThan(0);
+  for (const { output } of checkpoints) {
+    expect(output.value).toEqual({
+      captured: [{ source: "Sample reference roster", sheet: "Spring 2026", rows: [{ row: 14, values: [{ field: "fullName", value: "Synthetic Taylor" }] }] }],
+      matches: [], review: true,
+      mismatches: [{ source: "Sample reference roster", sheet: "Spring 2026", row: 14, field: "fullName", expected: "Synthetic Taylor", actual: "Synthetic Casey" }],
+    });
+  }
+});
+
 it("plans an Oath Upload PDF preview without a ticket write or an approved signer", () => {
   const modules = WORKFLOW_MODULES.filter(({ descriptor }) => descriptor.id === "oath-upload");
   expect(modules).toHaveLength(1);

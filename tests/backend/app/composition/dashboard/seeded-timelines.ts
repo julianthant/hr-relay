@@ -57,9 +57,14 @@ async function assertRunningActions(sample: SampleReader) {
   assert.equal(check[1].substeps.find(step => step.state === "active")?.label, "Match selected roster rows");
   assert.ok(check[0].substeps.some(step => step.id === "read-documents" && step.state === "completed"));
   const upload = (await sample("oath-upload", "running")).timeline;
-  assert.equal(upload[1].substeps.find(step => step.state === "active")?.label, "Verify every approved signer");
-  assert.deepEqual(upload[0].substeps.map(step => step.state), ["skipped", "completed", "completed", "completed"]);
-  assert.ok(upload[1].substeps.some(step => step.id === "members" && step.state === "completed"));
+  assert.equal(upload[0].substeps.find(step => step.state === "active")?.label, "Read approved records");
+  assert.deepEqual(upload[0].substeps.map(step => step.state), ["skipped", "completed", "completed", "active"]);
+  assert.ok(upload.slice(1).flatMap(stage => stage.substeps).every(step => step.state === "pending"));
+  for (const [workflow, states] of [["oath-upload", ["completed", "pending", "pending"]], ["emergency-contact", ["completed", "pending"]]] as const) {
+    const { timeline } = await sample(workflow, "done");
+    assert.deepEqual(timeline.map(stage => stage.state), states, workflow);
+    assert.ok(timeline.slice(1).flatMap(stage => stage.substeps).every(step => step.state === "pending"), workflow);
+  }
 }
 
 async function assertOnboardingTimeline(base: string, sample: SampleReader) {

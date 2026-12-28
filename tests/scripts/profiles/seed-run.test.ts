@@ -38,7 +38,14 @@ it.each([
   ["person-lookup", "crm-dates", "skipped condition-false"],
   ["oath-signature", "skipped-signature", "skipped branch-not-selected"],
   ["oath-signature", "signature-save", "previewed"],
-  ["oath-upload", "submit-inquiry", "previewed"],
+  ["oath-upload", "members", undefined],
+  ["oath-upload", "read-signers", undefined],
+  ["oath-upload", "read-attachment", undefined],
+  ["oath-upload", "submit-inquiry", undefined],
+  ["emergency-contact", "members", undefined],
+  ["emergency-contact", "read-result", undefined],
+  ["i9-check-start", "read-documents", "done"],
+  ["i9-check-start", "check-people", "done"],
   ["separations", "file-termination", "previewed"],
   ["separations", "finalize-kuali", "previewed"],
   ["onboarding", "hire-create", "skipped branch-not-selected"],
@@ -51,11 +58,14 @@ it.each([
   expect(completed(workflow).get(node)).toBe(outcome);
 });
 
+const previewedDelegations = ["oath-upload/members", "emergency-contact/members"];
+
 it("starts no action before the actions and saves it depends on have settled", () => {
   for (const row of midday.runs) {
     const outcomes = nodeOutcomes(row);
     const nodes = descriptorRuntimeNodes(row.workflow);
-    const unsaved = new Set<string>(row.run.envelope.dryRun ? nodes.filter(node => node.kind === "transaction").map(node => node.id) : []);
+    const unsaved = new Set<string>(row.run.envelope.dryRun ? nodes.filter(node => node.kind === "transaction"
+      || previewedDelegations.includes(`${row.workflow.id}/${node.id}`)).map(node => node.id) : []);
     for (const node of nodes) {
       if (!["open", "done"].some(state => outcomes.get(node.id)?.startsWith(state) === true)) continue;
       for (const dependency of node.dependsOn) {
@@ -90,6 +100,15 @@ it("waits only at a declared gate whose comparison finished and asked for a revi
     expect(row.checkpoints[0]).toMatchObject({ runId: envelope.runId, nodeId: comparison, output: { value: { review: true } } });
     expect(nodeOutcomes(row).get(comparison), label(row)).toBe("done");
   }
+});
+
+it("waits in Person Lookup only after the search that finds the Employee ID", () => {
+  const waiting = midday.runs.find(row => row.workflow.id === "person-lookup" && row.state === "waiting");
+  if (waiting === undefined) throw new Error("waiting Person Lookup sample missing");
+  expect(waiting.run.lifecycle).toMatchObject({ state: "parked-gate", gateId: "reference-field-review-search-identity" });
+  const outcomes = nodeOutcomes(waiting);
+  expect(outcomes.get("search-identity")).toBe("done");
+  expect(outcomes.get("reference-field-review-start")).toBe("skipped condition-false");
 });
 
 it("plans no root run for a workflow the dashboard cannot open", () => {
@@ -131,7 +150,6 @@ it("asks for Duo in the system the claimed action opens and leaves its other bro
   });
   expect(asked.sort()).toEqual([
     ["oath-signature", "crm-witness", "crm"],
-    ["oath-upload", "read-attachment", "servicenow"],
     ["onbase-lookup", "lookup", "onbase"],
     ["onboarding", "crm-source", "crm"],
     ["person-lookup", "searching", "ucpath"],
