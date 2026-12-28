@@ -1,6 +1,7 @@
 import { LAUNCHER_STOP_MS, reportIncompleteStop } from "../../src/backend/app/bootstrap/stop-limit.js";
 import { forceLauncherStop } from "./launcher-stop.js";
-import { runSeededDashboard, type SeededRequest } from "./seeded.js";
+import { interactiveOption, runSeededDashboard, type SeededRequest } from "./seeded.js";
+import { seededBackendArguments, seededChildEnvironment } from "./seeded-backend.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -9,14 +10,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  DEVELOPMENT_DEBUG_MIRROR_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, SEEDED_LAUNCH_ENV, readRuntimeProfile, RUNTIME_PROFILE_ENV,
-  readDisposableProfileWorkspace, windowsLocalApplicationData, workerBootstrapEnvironment,
+  DEVELOPMENT_DEBUG_MIRROR_ENV, SEEDED_LAUNCH_ENV, readRuntimeProfile, RUNTIME_PROFILE_ENV, readDisposableProfileWorkspace,
 } from "../../src/models/config/secrets.js";
 import { DASHBOARD_LAUNCH_NONCE_ENV, DashboardLaunchNonceSchema } from "../../src/backend/transports/http/frontend-owner.js";
 import { backendEntry, workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
 import { ignoreClosedStandardOutputs, TERMINAL_CLOSE_SIGNALS } from "../../src/backend/app/host/closed-terminal.js";
-import { reserveSeededFolders, validateSeededLaunch } from "../../src/backend/app/config/launch-workspace.js";
-import { runtimeProfiles, defineSeededLaunch, SeededLaunchRefusedError, type SeededLaunch, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
+import { reserveSeededFolders } from "../../src/backend/app/config/launch-workspace.js";
+import { runtimeProfiles, SeededLaunchRefusedError, type SeededLaunch, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
 import { bindLauncherLock, closeServer } from "./launcher-bind.js";
 import { branchEnvironment, checkoutBranch, resolveCheckoutProfile, type CheckoutProfile } from "./checkout-profile.js";
 import { publishFrontendOwner, releaseFrontendOwner, viteLaunchArgs, windowLaunch, windowOption } from "./frontend-launch.js";
@@ -37,6 +37,7 @@ export interface DashboardLauncherOptions {
   readonly profile?: RuntimeProfile;
   readonly branch?: CheckoutProfile["branch"];
   readonly seeded?: SeededLaunch;
+  readonly interactive?: true;
   readonly webArgs?: readonly string[];
   readonly window?: true;
   readonly frontendOwnerFile?: string;
@@ -51,17 +52,6 @@ function backendCommand(profile: RuntimeProfile, copySignin: DashboardLauncherOp
   return [copySignin.backendEntry, "--owned-backend", profile,
     ...(copySignin.fixtureWorkspace === undefined ? [] : [copySignin.fixtureWorkspace]),
     ...(copySignin.skipQueuedRestore ? ["--skip-queued-restore"] : [])];
-}
-
-function seededChildEnvironment(options: DashboardLauncherOptions): NodeJS.ProcessEnv | undefined {
-  if (options.seeded === undefined) return undefined;
-  const seeded = validateSeededLaunch(defineSeededLaunch(options.seeded));
-  if ((options.mode !== undefined && options.mode !== "dashboard") || options.profile === "production" || options.copySignin !== undefined) {
-    throw new SeededLaunchRefusedError("launch", "requires the combined dashboard on a non-production checkout");
-  }
-  return { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: options.profile ?? "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
-    [SEEDED_LAUNCH_ENV]: JSON.stringify(seeded),
-    ...(process.platform === "win32" ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) };
 }
 
 export async function launchDashboard(options: DashboardLauncherOptions): Promise<number> {
@@ -233,8 +223,8 @@ class DashboardSession {
       this.launch("web", webArgs);
       return done;
     }
-    const backend = this.launch("bff", [...workerExecArgv(["--conditions=development"]), ...(options.seeded !== undefined
-      ? [fileURLToPath(new URL("../../src/backend/app/bootstrap/seeded-dashboard.ts", import.meta.url))] : backendCommand(profile, copySignin))], { ipc: true });
+    const backend = this.launch("bff", options.seeded !== undefined ? seededBackendArguments(options.interactive)
+      : [...workerExecArgv(["--conditions=development"]), ...backendCommand(profile, copySignin)], { ipc: true });
     this.progress = setInterval(() => {
       if (this.stopping || this.ready) return;
       writeError("[dashboard] still starting (preparing saved data)...\n");
@@ -276,7 +266,7 @@ export function launchOptionsFromArguments(args: readonly string[], checkout = r
   const { values } = parseArgs({ args: [...args], options: {
     profile: { type: "string" }, "backend-only": { type: "boolean" }, "web-only": { type: "boolean" },
     seeded: { type: "boolean" }, scenario: { type: "string" }, ref: { type: "string" },
-    window: { type: "boolean" },
+    window: { type: "boolean" }, interactive: { type: "boolean" },
   } });
   const mode = values["backend-only"] ? "backend" : values["web-only"] ? "web" : "dashboard";
   if (values.profile !== undefined) throw new TypeError("The checkout branch selects the profile. Start with npm run dashboard.");
@@ -285,9 +275,10 @@ export function launchOptionsFromArguments(args: readonly string[], checkout = r
     if (mode !== "dashboard") throw new SeededLaunchRefusedError("launch", "requires the combined dashboard");
     const branch = checkoutBranch(checkout);
     if (branch === "main") throw new SeededLaunchRefusedError("launch", "production cannot start seeded");
-    return { branch, profile: branch === "staging" ? "staging" : "development", scenario: values.scenario ?? "everyday", ...window,
+    return { branch, profile: branch === "staging" ? "staging" : "development", scenario: values.scenario ?? "everyday", ...window, ...interactiveOption(values),
       ...(values.ref === undefined ? {} : { ref: values.ref }) };
   }
+  if (values.interactive) throw new SeededLaunchRefusedError("launch", "--interactive requires --seeded");
   if (values.ref !== undefined || values.scenario !== undefined) throw new SeededLaunchRefusedError("launch", "--ref and --scenario require --seeded");
   return { mode, ...window, ...resolveCheckoutProfile(checkout) };
 }

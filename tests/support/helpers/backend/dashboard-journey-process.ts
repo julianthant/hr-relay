@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { AssistantModelPreferenceRecordSchema } from "../../../../src/models/dashboard/assistant.js";
 import { ASSISTANT_JOURNEY_IMPORT } from "../../fixtures/backend/assistant-journey.js";
@@ -19,6 +19,8 @@ const DASHBOARD_CHILD = join(process.cwd(), "tests", "support", "processes", "da
 const LISTENING = /dashboard BFF listening on (127\.0\.0\.1:\d+)/u;
 const SQLITE_BUSY = 5;
 const RETRY_MS = 250;
+const EVENT_PID = "json_extract(payload_json,'$.payload.event.pid')";
+const EVENT_KIND = "json_extract(payload_json,'$.payload.event.kind')";
 const WRITE_INTENTS = "SELECT id FROM write_intents";
 const WRITE_ATTEMPTS = "SELECT id, payload_json FROM write_attempts ORDER BY rowid";
 
@@ -36,11 +38,18 @@ function listeningOrigin(child: OwnedChild, output: string[]): Promise<string> {
   return listening.promise;
 }
 
+function readFrom(file: string, sql: string, ...values: string[]) {
+  using database = new DatabaseSync(file, { readOnly: true });
+  return database.prepare(sql).all(...values);
+}
+
+function lastPid(file: string, table: string, event: string, runId: string) {
+  const [row] = readFrom(file, `SELECT ${EVENT_PID} AS pid FROM ${table} WHERE run_id = ? AND ${event} ORDER BY cursor DESC LIMIT 1`, runId);
+  return row === undefined ? undefined : Number(row.pid);
+}
+
 export function storedRows(path: string) {
-  const read = (sql: string, ...values: string[]) => {
-    using database = new DatabaseSync(path, { readOnly: true });
-    return database.prepare(sql).all(...values);
-  };
+  const read = (sql: string, ...values: string[]) => readFrom(path, sql, ...values);
   return {
     assistantPreference() {
       const [row] = read("SELECT payload_json FROM assistant_model_preference WHERE id='current'");
@@ -61,6 +70,11 @@ export function storedRows(path: string) {
       .map(({ workflow, state, code }) => ({ workflow, state, code })),
     runs: () => read("SELECT id, state, outcome FROM runs ORDER BY rowid")
       .map(row => ({ runId: String(row.id), state: String(row.state), outcome: row.outcome === null ? null : String(row.outcome) })),
+    runProcesses: (runId: string) => ({
+      admittedBy: lastPid(path, "run_evidence", "kind = 'run.queued'", runId),
+      searchedBy: lastPid(join(dirname(path), "timeline.db"), "timeline_events", `kind = 'span.started' AND ${EVENT_KIND} = 'task'`, runId),
+      settledBy: lastPid(path, "run_evidence", `kind = 'span.ended' AND ${EVENT_KIND} = 'run'`, runId),
+    }),
     failures: () => read("SELECT run_id, code, json_extract(payload_json, '$.nodeId') AS node, json_extract(payload_json, '$.summary') AS summary FROM run_failures ORDER BY rowid")
       .map(row => ({ runId: String(row.run_id), code: String(row.code), nodeId: String(row.node), summary: String(row.summary) })),
     gateAnswers: (runId: string) => read("SELECT gate_id, payload_json FROM gate_results WHERE run_id = ? ORDER BY rowid", runId)

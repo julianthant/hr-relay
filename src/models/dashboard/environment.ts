@@ -7,6 +7,7 @@ export type SeedScenario = z.infer<typeof SeedScenarioSchema>;
 export const DashboardEnvironmentSchema = z.union([
   z.strictObject({ kind: z.literal("installed"), profile: RuntimeProfileSchema }),
   z.strictObject({ kind: z.literal("installed"), profile: RuntimeProfileSchema.exclude(["production"]), scenario: SeedScenarioSchema }),
+  z.strictObject({ kind: z.literal("installed"), profile: RuntimeProfileSchema.exclude(["production"]), scenario: SeedScenarioSchema, interactive: z.literal(true) }),
 ]);
 export type DashboardEnvironment = z.infer<typeof DashboardEnvironmentSchema>;
 
@@ -24,5 +25,5 @@ export function environmentLabel(environment: DashboardEnvironment, { branch, co
   if (!("scenario" in environment)) {
     return `${environment.profile === "production" ? "Production" : branch} · ${commit}`;
   }
-  return `${branch} · ${commit} · Seeded · ${environment.scenario}`;
+  return `${branch} · ${commit} · Seeded · ${"interactive" in environment ? "Interactive" : environment.scenario}`;
 }

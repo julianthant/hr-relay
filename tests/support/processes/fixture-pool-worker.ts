@@ -15,7 +15,7 @@ import { PositiveIntSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
 import { contactJourneyDriver } from "../helpers/backend/contact-journey.js";
-import { journeySessionFactory } from "../helpers/backend/journey-worker-controls.js";
+import { journeySessionFactory, stayFrozen } from "../helpers/backend/journey-worker-controls.js";
 import { duoCeremonyGatesOver } from "../helpers/duo-ceremony-fixtures.js";
 import { healthyCrmDriver, healthyUcpathDriver, sessionFactoryHarness } from "../helpers/phase1f-executor-harness.js";
 import { onboardingJourneySessions } from "../helpers/onboarding-journey-sessions.js";
@@ -30,8 +30,14 @@ const held = async (): Promise<void> => {
   mark("entered");
   const release = join(barrier, "release");
   await new Promise<void>(resolve => {
-    const observer = watch(barrier, () => { if (existsSync(release)) { observer.close(); resolve(); } });
-    if (existsSync(release)) { observer.close(); resolve(); }
+    const observe = () => {
+      stayFrozen(barrier, () => { mark("frozen"); });
+      if (!existsSync(release)) return;
+      observer.close();
+      resolve();
+    };
+    const observer = watch(barrier, observe);
+    observe();
   });
 };
 process.on("message", (raw: unknown) => {

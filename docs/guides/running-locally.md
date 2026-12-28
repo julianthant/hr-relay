@@ -26,10 +26,34 @@ run `npm run app` to open that copy in its own window. Close the window or press
 both. To use a browser instead, run `npm run dashboard` and open the printed Vite address. To
 start the services separately,
 run `npm run backend` and `npm run web` in separate terminals in that checkout.
+To rehearse Person Lookup with synthetic workers, follow [Interactive sample](#interactive-sample).
 For sample data on any non-production branch, run `npm run app -- --seeded` or
 `npm run dashboard -- --seeded`. The window always shows this checkout, so it does not take
 `--ref`. The first `npm run app` in a checkout downloads Electron.
 On Windows, follow the [Windows guide](windows.md).
+
+## Interactive sample
+
+Run `npm run dashboard -- --seeded --interactive` on any non-production branch and open the printed
+Vite address. Person Lookup runs in real local workers over synthetic people. It opens no UCPath or
+CRM page and keeps its data in temporary storage.
+
+Start Person Lookup with one of these names. The first and last name match in either order.
+
+| Search | Result |
+| --- | --- |
+| `Synthetic Sam` | Found in UCPath and CRM |
+| `Synthetic Dana` | Found after 45 seconds in each system, which leaves time to pause or cancel |
+| `Synthetic Ivy` | Fails the first UCPath lookup and succeeds on the next one |
+| `Synthetic Nobody` | Found in neither system |
+| Any other name or employee ID | Found as `Synthetic Guest` unless it belongs to another sample person |
+
+You can queue, pause, resume, cancel, bump, retry, rename and delete the runs you start. You can
+follow their logs and add, pause, resume, stop, retry or remove Person Lookup workers. The runs
+already in the history are samples and never execute.
+
+The sample refuses other workflows, workbooks, test subjects, uploads, settings changes, accounts,
+Duo and the Assistant. It has no simulated preview for them. The sample is not verified on Windows.
 
 ## CLI profile
 

@@ -18,9 +18,11 @@ import { planWorkStudyTransaction } from "../../src/rules/work-study/plan.js";
 import { usDay, type SampleFacts, type SampleOutputs } from "./sample-facts.js";
 
 export const sampleDepartment = { id: "000412", name: "Housing/Dining/Hospitality" } as const;
+export const sampleCrmDepartment = `${sampleDepartment.name} (${sampleDepartment.id})`;
+export const sampleJobTitle = "STDT 2";
 
 export function employmentSearch(_bound: unknown, { name, emplId, dayBefore }: SampleFacts) {
-  const candidate = { emplId, name, department: sampleDepartment.name, jobTitle: "STDT 2", employeeStatus: "active", hdh: true,
+  const candidate = { emplId, name, department: sampleDepartment.name, jobTitle: sampleJobTitle, employeeStatus: "active", hdh: true,
     hrStatus: "Active", startDate: usDay(dayBefore(400)), effectiveDate: usDay(dayBefore(400)), terminationDate: "", terminationReason: "" };
   return { results: [candidate], selection: { status: "resolved", selected: candidate, candidateEids: [emplId] } };
 }
@@ -28,7 +30,7 @@ export function employmentSearch(_bound: unknown, { name, emplId, dayBefore }: S
 function onboardingRecords(_bound: unknown, { name, emplId, dayBefore }: SampleFacts) {
   const { recordId, recordUrl } = CrmReadHireData.example;
   return { state: "checked", records: [{ recordId, recordUrl, emplId, name,
-    department: `${sampleDepartment.name} (${sampleDepartment.id})`, firstDayOfService: usDay(dayBefore(400)), dateSigned: usDay(dayBefore(402)) }] };
+    department: sampleCrmDepartment, firstDayOfService: usDay(dayBefore(400)), dateSigned: usDay(dayBefore(402)) }] };
 }
 
 const resolvedIdentity = (bound: unknown) => resolvePersonLookupIdentity(ReadResolvedIdentity.input.parse(bound));

@@ -29,6 +29,11 @@ export const demoPeople = [
   ["Synthetic Quinn", "10123456", "quinn.synthetic@example.test"],
 ] as const;
 
+export const lookupOnlyPeople = {
+  guest: ["Synthetic Guest", "10000022"],
+  absent: ["Synthetic Nobody", "10000123"],
+} as const;
+
 const personByState = ["succeeded", "waiting", "cancelled", "queued", "running", "cancelling", "needs-duo", "paused", "failed", "needs-review", "interrupted"];
 
 export const demoPersonName = (state: string): string => demoPeople[Math.max(0, personByState.indexOf(state))][0];

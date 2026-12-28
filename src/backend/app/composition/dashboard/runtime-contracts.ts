@@ -7,6 +7,7 @@ import type { probeOwnedViteServer } from "../../host/local-vite-probe.js";
 import { createTrustNotifications } from "./notifications.js";
 import type { createProfileSettingsProcesses } from "./profile-settings-processes.js";
 import type { z } from "zod";
+import type { SeedScenario } from "../../../../models/dashboard/environment.js";
 import type { PreflightReportWireSchema } from "../../../../models/preflight/preflight-contract.js";
 import type { RuntimeIsolation } from "../../../../models/config/define-runtime-isolation.js";
 import { type IdFactory } from "../../../../rules/identity/identifiers.js";
@@ -68,6 +69,7 @@ export interface DashboardComposeInput {
   }> }>;
   readonly isolation: RuntimeIsolation;
   readonly env?: NodeJS.ProcessEnv;
+  readonly interactive?: Readonly<{ scenario: SeedScenario; refuse: (request: Request) => Promise<Response | undefined> }>;
   readonly clock?: Clock;
   readonly loopDelay?: false | Readonly<{ stop(): void }>;
   readonly ids?: IdFactory;
