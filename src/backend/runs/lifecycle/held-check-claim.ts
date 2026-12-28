@@ -243,7 +243,7 @@ function claimRevision(repositories: AuthorityRepositories, runId: string, progr
   if (parked) return { command, parked };
   if (progress.stopped && command.operation !== "renew-claim") return undefined;
   if (command.operation === "transition") {
-    if (range.parked !== "stopped" || !range.answer.absent || progress.pause || !authenticatedStop(repositories, runId, command, range.version)) return undefined;
+    if (!range.answer.absent || progress.pause || !authenticatedStop(repositories, runId, command, range.version)) return undefined;
     progress.stopped = true;
   } else if (command.operation !== "pause" && !ownsClaim(command, runId, progress.claim)) return undefined;
   return { command, parked };
@@ -262,7 +262,7 @@ function advancesClaim(run: RunRecord, command: ParkCommand, progress: Progress,
 function provedRelease(repositories: AuthorityRepositories, run: RunRecord, progress: Progress, { range, parked, command }: { range: Range; parked: boolean; command: ParkCommand }) {
   const generation = progress.claim.claimGeneration, runId = run.envelope.runId;
   const release = parked && range.parked ? range.parked : "pause";
-  if ((release === "stopped") !== Boolean(progress.stopped)) return false;
+  if (progress.stopped ? release !== "stopped" && release !== "interrupted" : release === "stopped") return false;
   const answer: CheckClaim = { ...range.answer, release, continuation: range.continuation,
     validating: progress.validating, running: progress.running, released: command.recordedAt };
   if (!parked && !matchesRelease(command.commandId, runId, generation, progress)) return false;
