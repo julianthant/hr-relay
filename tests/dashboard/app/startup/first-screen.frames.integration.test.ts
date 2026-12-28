@@ -232,6 +232,39 @@ it.each(["queue", "inbox"])("refreshes cold Analytics during a stalled %s reset 
   }
 }, 30_000);
 
+it("offers Analytics Retry at the shared opening deadline when both the day and population stall", async () => {
+  const backend = await harness();
+  const server = dashboardServer();
+  const population = "/api/v1/reports/activity/population";
+  let retrying = false;
+  const app = await start({ "/api/v1/profile/state": () => Response.json(active) }, (url, init) => {
+    const { pathname } = new URL(url);
+    if (pathname === "/events/v1") return never();
+    if (pathname === population) return retrying ? backend.app.request(url, init) : never();
+    return server(url, init);
+  }, `/?activity=${DAY}..${DAY}`, servedAnalytics);
+  try {
+    await vi.waitFor(() => assert.ok(app.host.querySelector('[aria-label="Analytics results"]')), { timeout: 10_000, interval: 50 });
+    assert.ok(app.paths.includes("/events/v1"));
+    assert.deepEqual(app.frames, ["loading"]);
+    await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: STARTUP_READ_DEADLINE_MS, interval: 50 });
+    assert.deepEqual(app.frames, ["loading", "dashboard"]);
+    assert.match(app.firstDashboard(), /Could not load Analytics/u);
+    assert.equal(app.paths.includes(population), false);
+    const results = app.host.querySelector('[aria-label="Analytics results"]');
+    assert.ok(results);
+    const retry = [...results.querySelectorAll("button")].find(button => button.textContent === "Retry");
+    assert.ok(retry);
+    retrying = true;
+    await act(async () => retry.click());
+    await vi.waitFor(() => assert.match(results.textContent ?? "", /No runs in this period/u), { timeout: 5_000, interval: 50 });
+    assert.equal(app.paths.filter(path => path === population).length, 1);
+    assert.equal(results.querySelector('[role="alert"]') === null, true);
+  } finally {
+    await app.stop();
+  }
+}, STARTUP_READ_DEADLINE_MS + 20_000);
+
 async function delayedStart(at: string) {
   const backend = await harness();
   backend.database.authority.runs.enqueue(runRecordOf({ seed: 12, enqueuedAt: `${DAY}T12:00:00.000Z`, displayName: "Startup person" }));
