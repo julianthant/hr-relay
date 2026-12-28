@@ -93,6 +93,20 @@ function toastStack(toasts: ToastObject<NamedToast>[]) {
   return { shown, cards, pinnedId: pinned.id, position };
 }
 
+function useToastFocus(shown: ToastObject<NamedToast>[], inert: boolean) {
+  const previous = useRef(shown);
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = shown;
+    if (inert) return;
+    const focused = before.findIndex(item => item.ref?.current === document.activeElement);
+    const survives = (item: ToastObject<NamedToast>) => shown.some(card => card.id === item.id);
+    if (focused < 0 || shown.some(item => item.ref?.current === document.activeElement)) return;
+    const neighbor = before.slice(0, focused).findLast(survives) ?? shown[0];
+    neighbor?.ref?.current?.focus();
+  }, [shown, inert]);
+}
+
 function ToastViewport({ modal }: { modal: boolean }) {
   const { toasts, close } = ToastPrimitive.useToastManager<NamedToast>();
   const inert = useAnyOverlayOpen();
@@ -106,6 +120,7 @@ function ToastViewport({ modal }: { modal: boolean }) {
     return () => observer.disconnect();
   }, []);
   const { shown, cards, pinnedId, position } = toastStack(toasts);
+  useToastFocus(shown, inert);
   const stackBottom = shown.length === 0 ? 0 : 12 + (expanded
     ? shown.reduce((sum, item) => sum + (item.height ?? 0), 0) + 8 * (shown.length - 1)
     : (shown[0]?.height ?? 0) + 14 * (shown.length - 1));
@@ -133,7 +148,6 @@ function ToastViewport({ modal }: { modal: boolean }) {
           if (event.key !== "Enter" && event.key !== "Escape" && event.key !== " ") return;
           event.preventDefault();
           close(item.id);
-          if (item.id === pinnedId) shown.at(-2)?.ref?.current?.focus();
         }}
         className={cn(inert && "pointer-events-none")}>
         <BaseToastContent><BaseToastIcon type={item.type} />
