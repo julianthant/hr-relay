@@ -278,6 +278,45 @@ describe("an ended run with a step whose end was not recorded", () => {
   });
 });
 
+describe("a running run with an earlier step whose end was not recorded", () => {
+  const read: Stage = ["read", "active", [["read-it", "active"]]];
+  const save = (state: State): Stage => ["save", state, [["save-it", state], ["file-it", "pending"]]];
+  type Passed = Readonly<{ name: string; stages: readonly Stage[]; history: readonly Recorded[]; expected: ReturnType<typeof labels>; states: readonly string[] }>;
+  const plain = [undefined, [undefined]], plainPair = [undefined, [undefined, undefined]];
+
+  const passed: readonly Passed[] = [
+    { name: "a later stage is in progress", stages: [read, save("active")], history: [["read-it#1.1", "active"], ["save-it#1.1", "active"]],
+      expected: [["Not recorded", ["Not recorded"]], plainPair], states: ["pending", "active"] },
+    { name: "a later review is open", stages: [read, save("blocked")], history: [["read-it#1.1", "active"], ["save-it", "blocked"]],
+      expected: [["Not recorded", ["Not recorded"]], plainPair], states: ["pending", "waiting"] },
+    { name: "the run waits on the child runs of a later stage", stages: [read, ["children", "active", [["children-run", "pending"], ["collect", "pending"]]]],
+      history: [["read-it#1.1", "active"]], expected: [["Not recorded", ["Not recorded"]], plainPair], states: ["pending", "active"] },
+    { name: "part of its stage finished", stages: [["read", "active", [["open-it", "done", 2], ["read-it", "active"]]], save("active")],
+      history: [["open-it#1.1", "done"], ["read-it#1.1", "active"], ["save-it#1.1", "active"]],
+      expected: [["Partly recorded", [undefined, "Not recorded"]], plainPair], states: ["pending", "active"] },
+    { name: "the next step of the same stage is in progress", stages: [["read", "active", [["read-it", "active"], ["check-it", "active"]]], ["save", "pending", [["save-it", "pending"]]]],
+      history: [["read-it#1.1", "active"], ["check-it#1.1", "active"]],
+      expected: [[undefined, ["Not recorded", undefined]], plain], states: ["active", "pending"] },
+  ];
+  it.each(passed)("stops saying In progress once $name", ({ stages, history, expected, states }) => {
+    const timeline = project(open("running"), stages, { history });
+    assert.deepEqual(labels(timeline), expected);
+    assert.deepEqual(timeline.map(stage => stage.state), states);
+    assert.equal(timeline.flatMap(stage => stage.substeps).find(step => step.id === "read-it")?.state, "pending");
+  });
+
+  const live: readonly Omit<Passed, "expected" | "states">[] = [
+    { name: "it is the last recorded step", stages: [read, save("pending")], history: [["read-it#1.1", "active"]] },
+    { name: "it runs again after the later step", stages: [read, save("done")], history: [["read-it#1.1", "done"], ["save-it#1.1", "done"], ["read-it#2.1", "active"]] },
+    { name: "the later step was only skipped", stages: [read, save("skipped")], history: [["read-it#1.1", "active"], ["save-it#1.1", "skipped"]] },
+  ];
+  it.each(live)("stays in progress while $name", ({ stages, history }) => {
+    const timeline = project(open("running"), stages, { history });
+    assert.deepEqual(labels(timeline), [plain, plainPair]);
+    assert.deepEqual([timeline[0].state, timeline[0].substeps[0].state], ["active", "active"]);
+  });
+});
+
 it.each(["queued", "running", "cancelling", "awaiting-approval", "blocked", "interrupted"])("labels unfinished steps after a run ends and leaves them upcoming in a %s run", status => {
   const stages: readonly Stage[] = [["read", "done", [["read-it", "done", 2]]], ["save", "pending", [["save-it", "pending"]]]];
   assert.deepEqual(labels(project(open(status), stages)), [[undefined, [undefined]], [undefined, [undefined]]]);
