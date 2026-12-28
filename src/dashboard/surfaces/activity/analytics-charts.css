@@ -8,13 +8,9 @@
   .analytics-legend > :first-child { grid-area: 3 / 1; }
   .analytics-legend > :last-child { grid-area: 3 / 2; }
 }
-.ds-chart {
-  --chart-tip-edge: var(--ui-stroke);
-  --chart-lift: brightness(0.92);
-}
-[data-demo-theme="dark"] .ds-chart { --chart-lift: brightness(1.12); }
-.ds-chart-guide { position: absolute; top: 0; bottom: 0; width: 1px; transform: translateX(-50%); pointer-events: none; background: var(--chart-tip-edge); }
 .ds-chart-dot { position: absolute; box-sizing: border-box; width: 10px; height: 10px; margin: -5px 0 0 -5px; border: 2px solid var(--ui-canvas); border-radius: 9999px; pointer-events: none; }
-.ds-chart-tip { position: absolute; z-index: 10; box-sizing: border-box; width: 256px; padding: 8px 12px; border-radius: 12px; pointer-events: none; }
-.ds-chart-tip-rows { margin: 0; padding: 4px 0 0; list-style: none; border-top: 1px solid var(--chart-tip-edge); }
-.ds-chart-tip-rows li { display: flex; height: 20px; align-items: center; gap: 8px; }
+@media (forced-colors: active) {
+  .analytics-stack > span { forced-color-adjust: none; background: CanvasText !important; border-bottom: 1px solid Canvas; }
+  .ds-chart [aria-selected="true"] { outline: 2px solid Highlight; }
+  .ds-chart-dot { forced-color-adjust: none; background: CanvasText !important; border-color: Canvas; }
+}

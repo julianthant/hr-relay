@@ -69,8 +69,14 @@ type View = "workflow-tooltip"
 const PICK = {
   "workflow-tooltip": scene("Full workflow name on hover", { report: { scenario: "long-name" },
     play: then(selectLongWorkflow, async page => page.getByRole("button", { name: /^Separations for/u }).locator(".truncate").hover()), story: { ready: "role=tooltip" } }),
-  "chart-hover": scene("One day under the pointer", { play: async page => page.getByRole("gridcell").last().hover(), story: { ready: ".ds-chart-tip" } }),
-  "chart-focus": scene("Last day by keyboard", { play: async page => page.getByRole("gridcell").first().press("End"), story: { ready: ".ds-chart-tip" } }),
+  "chart-hover": scene("Runs figures for the day under the pointer", {
+    play: async page => page.getByRole("grid", { name: "Runs per day" }).getByRole("gridcell").nth(4).hover(),
+    story: { ready: '[data-analytics-period]:text-is("Sep 24, 2026")' },
+  }),
+  "chart-focus": scene("Runs figures for the last day by keyboard", {
+    play: async page => page.getByRole("grid", { name: "Runs per day" }).getByRole("gridcell").first().press("End"),
+    story: { ready: '[data-analytics-period]:text-is("Sep 26, 2026")' },
+  }),
   dates: scene("Date presets", { play: openMenu(/ Dates$/u), story: { ready: "role=menu" } }),
   custom: scene("Custom date fields", { play: period("Custom date"), story: { ready: 'button[aria-label^="Choose end date"]' } }),
   workflows: scene("Workflow menu", { play: openMenu("All workflows"), story: { ready: "role=menu" } }),

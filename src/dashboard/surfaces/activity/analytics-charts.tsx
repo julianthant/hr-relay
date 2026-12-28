@@ -1,118 +1,164 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { StatusDot, type DsStatus } from "../../ds/ui.js";
-import { dsElev, dsSurface, dsText } from "../../ds/theme/tokens.js";
+import { useContext, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { dsText } from "../../ds/theme/tokens.js";
 import "./analytics-charts.css";
-import { RUNS_CHART_HEIGHT, SMALL_LINE_HEIGHT, countScale } from "./analytics-model.js";
+import { RUNS_CHART_HEIGHT, SMALL_LINE_HEIGHT, RunsDateContext, analyticsClock, countScale, finished, share, type AnalyticsBucket } from "./analytics-model.js";
 
 const AXIS = "text-control tabular-nums text-ui-secondary";
 
 interface ChartDay { label: string; date: string; step: number }
-export interface ChartSeries { id: string; label: string; status?: DsStatus; color: string; values: readonly (number | null)[] }
-interface Tip { title: string; rows: readonly { name: string; value: string; status?: DsStatus }[] }
-interface Hover { index: number; x: number; top: number }
+interface Point { name: string; description?: string; rows: readonly { name: string; value: string }[] }
+type Render = (active: number | null) => ReactNode;
 
-export function ChartHeading({ label, value }: { label: string; value: string }) {
-  return <div className="mb-4"><p className="m-0 text-control text-ui-secondary">{label}</p><p className={`m-0 ${dsText.section} tabular-nums text-ui-primary`}>{value}</p></div>;
-}
-
-function ChartFrame({ label: title, shortDaily, days, ticks, top, height, header, footer, tip, renderPlot }: {
-  label: string; shortDaily?: boolean; days: readonly ChartDay[]; ticks: readonly { value: number; label: string }[]; top: number; height: number;
-  header?: ReactNode; footer?: ReactNode; tip: (index: number) => Tip; renderPlot: (active: number | null) => ReactNode;
-}) {
-  const card = useRef<HTMLElement>(null), plotArea = useRef<HTMLDivElement>(null), tipBox = useRef<HTMLDivElement>(null);
-  const [hover, setHover] = useState<Hover | null>(null);
-  const [current, setCurrent] = useState(0);
-  const compact = ticks.length === 0;
+function chartAxis(days: readonly ChartDay[], compact: boolean) {
   const step = days[0].step;
   const column = step === 1 ? "Day" : step === 7 ? "Week" : "Period";
-  const label = `${title} per ${column.toLowerCase()}`;
-  const pointDate = (day: ChartDay) => shortDaily && step === 1 ? day.label : day.date;
   const longDates = days.some(day => day.label.includes(","));
   const limit = compact ? (longDates ? 2 : 4) : (longDates ? 5 : 7);
   const inset = longDates ? "mx-12" : compact ? "mx-6" : "ml-12 mr-6";
   const showLabel = (index: number) => days.length <= limit || index === 0 || index === days.length - 1
     || (limit > 2 && index === Math.floor(days.length / 2));
-  const show = (index: number, cell: HTMLElement) => {
-    const outer = card.current?.getBoundingClientRect(), inner = plotArea.current?.getBoundingClientRect(), box = cell.getBoundingClientRect();
-    if (outer && inner) setHover({ index, x: box.left + box.width / 2 - outer.left, top: inner.top - outer.top });
+  const pointDate = (day: ChartDay) => !compact && step === 1 ? day.label : day.date;
+  return { column, inset, showLabel, pointDate };
+}
+
+function ChartFrame({ label: title, days, scale, height, renderHeader, renderFooter, points, renderPlot, source, publish }: {
+  label: string; days: readonly ChartDay[]; scale: ReturnType<typeof countScale>; height: number;
+  renderHeader?: Render; renderFooter?: Render; points: readonly Point[]; renderPlot: Render; source: object; publish?: (date: string | null) => void;
+}) {
+  const { ticks, top } = scale;
+  const { column, inset, showLabel, pointDate } = chartAxis(days, ticks.length === 0);
+  const label = `${title} per ${column.toLowerCase()}`;
+  const pointer = useRef(false);
+  const [current, setCurrent] = useState(0);
+  const [hover, setHover] = useState<number | null>(null);
+  const [keyboard, setKeyboard] = useState<number | null>(null);
+  const [previous, setPrevious] = useState(source);
+  const reset = () => {
+    setHover(null);
+    setKeyboard(null);
   };
+  if (previous !== source) {
+    setPrevious(source);
+    reset();
+  }
+  const active = hover ?? keyboard;
+  const date = active === null ? null : days[active].date;
   useLayoutEffect(() => {
-    const box = tipBox.current, outer = card.current;
-    if (!hover || !box || !outer) return;
-    const flip = hover.x + 14 + box.offsetWidth > outer.clientWidth - 8;
-    box.style.left = `${Math.max(8, flip ? hover.x - 14 - box.offsetWidth : hover.x + 14)}px`;
-    box.style.top = `${Math.max(8, Math.min(hover.top, outer.clientHeight - box.offsetHeight - 8))}px`;
-  }, [hover]);
+    publish?.(date);
+    return () => publish?.(null);
+  }, [date, publish]);
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") return setHover(null);
+    if (event.key === "Escape" || event.key === "Tab") return reset();
     const next = { ArrowRight: current + 1, ArrowLeft: current - 1, Home: 0, End: days.length - 1 }[event.key];
-    if (next === undefined) return;
+    if (typeof next !== "number") return;
     event.preventDefault();
-    (event.currentTarget.children[Math.min(days.length - 1, Math.max(0, next))] as HTMLElement | undefined)?.focus();
+    pointer.current = false;
+    const index = Math.min(days.length - 1, Math.max(0, next));
+    setHover(null);
+    setKeyboard(index);
+    const cell = event.currentTarget.children[index];
+    if (cell instanceof HTMLElement) cell.focus();
   };
-  const active = hover ? tip(hover.index) : null;
-  return <figure ref={card} aria-label={label} className="ds-chart relative m-0 min-w-0">
-    {header}
-    <div ref={plotArea} role="grid" aria-label={label} aria-readonly="true" className={`relative ${inset}`} style={{ height }}>
-      {ticks.map(tick => <div key={tick.value} aria-hidden className="pointer-events-none absolute inset-x-0 border-t border-ui-stroke" style={{ top: `${(1 - tick.value / top) * 100}%` }}><span className={`absolute -left-12 -top-2 w-9 text-right ${AXIS}`}>{tick.label}</span></div>)}
-      {hover && <span aria-hidden className="ds-chart-guide" style={{ left: `${(hover.index + 0.5) / days.length * 100}%` }} />}
-      {renderPlot(hover?.index ?? null)}
+  return <figure aria-label={label} className="ds-chart relative m-0 min-w-0">
+    {renderHeader?.(active)}
+    <div role="grid" aria-label={label} aria-readonly="true" className={`relative ${inset}`} style={{ height }}>
+      {ticks.map(tick => <div key={tick.value} aria-hidden className="pointer-events-none absolute inset-x-0 border-t border-ui-stroke" style={{ top: `${(1 - tick.value / top) * 100}%` }}>
+        <span className={`absolute -left-12 -top-2 w-9 text-right ${AXIS}`}>{tick.label}</span>
+      </div>)}
+      {renderPlot(active)}
       <div role="row" className="absolute inset-0 flex" onKeyDown={move}>
-        {days.map((day, index) => <div key={day.date} tabIndex={index === current ? 0 : -1} role="gridcell"
-          aria-label={`${pointDate(day)}: ${tip(index).rows.map(row => `${row.name} ${row.value}`).join(" · ")}`}
+        {days.map((day, index) => <div key={day.date} tabIndex={index === current ? 0 : -1} role="gridcell" aria-selected={active === index}
+          aria-label={`${pointDate(day)}: ${points[index].name}`} aria-description={points[index].description}
           className="relative h-full min-w-0 flex-1 rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[color:var(--ds-accent)]"
-          onPointerEnter={event => show(index, event.currentTarget)} onPointerLeave={() => setHover(null)} onFocus={event => { setCurrent(index); show(index, event.currentTarget); }} onBlur={() => setHover(null)}>
-          {showLabel(index) && <span aria-hidden className={`absolute left-1/2 top-full mt-3 -translate-x-1/2 whitespace-nowrap ${AXIS}`}>{day.label}</span>}
+          onPointerEnter={() => setHover(index)}
+          onPointerDown={event => {
+            pointer.current = true;
+            setKeyboard(null);
+            setHover(index);
+            if (event.pointerType === "touch") event.currentTarget.focus({ preventScroll: true });
+          }}
+          onPointerUp={() => { pointer.current = false; }}
+          onPointerCancel={() => {
+            pointer.current = false;
+            reset();
+          }}
+          onPointerLeave={event => {
+            pointer.current = false;
+            if (event.pointerType !== "touch") setHover(null);
+          }}
+          onFocus={() => {
+            setCurrent(index);
+            if (pointer.current) setHover(index);
+            else {
+              setHover(null);
+              setKeyboard(index);
+            }
+          }} onBlur={reset}>
+          {showLabel(index) && <span aria-hidden className={`pointer-events-none absolute left-1/2 top-full mt-3 -translate-x-1/2 whitespace-nowrap ${AXIS}`}>{day.label}</span>}
         </div>)}
       </div>
     </div>
     <div className="h-8" />
-    {footer}
-    {hover && active && <div ref={tipBox} aria-hidden className={`ds-chart-tip ${dsSurface.overlay} ${dsElev.mid}`}>
-      <p className="m-0 text-body font-medium text-ui-primary">{active.title}</p>
-      <p className="m-0 text-body text-ui-muted">{days[hover.index]?.date}</p>
-      <ul className="ds-chart-tip-rows">{active.rows.map(row => <li key={row.name} className="text-body">
-        {row.status && <StatusDot status={row.status} />}<span className="min-w-0 flex-1 truncate text-ui-muted">{row.name}</span><span className="tabular-nums text-ui-primary">{row.value}</span>
-      </li>)}</ul>
-    </div>}
-    <table className="sr-only"><caption>{label}</caption><thead><tr><th>{column}</th>{tip(0).rows.map(row => <th key={row.name}>{row.name}</th>)}</tr></thead>
-      <tbody>{days.map((day, index) => <tr key={day.date}><th>{pointDate(day)}</th>{tip(index).rows.map(row => <td key={row.name}>{row.value}</td>)}</tr>)}</tbody></table>
+    {renderFooter?.(active)}
+    <table className="sr-only"><caption>{label}</caption><thead><tr><th>{column}</th>{points[0].rows.map(row => <th key={row.name}>{row.name}</th>)}</tr></thead>
+      <tbody>{days.map((day, index) => <tr key={day.date}><th>{pointDate(day)}</th>{points[index].rows.map(row => <td key={row.name}>{row.value}</td>)}</tr>)}</tbody></table>
   </figure>;
 }
 
-export function StackedBars({ label, days, series, unit, height = RUNS_CHART_HEIGHT, footer }: {
-  label: string; days: readonly ChartDay[]; series: readonly ChartSeries[]; unit: readonly [string, string]; height?: number; footer?: ReactNode;
+interface Outcome { key: "done" | "failed" | "attention"; label: string; color: string }
+
+function runPoint(day: AnalyticsBucket, outcomes: readonly Outcome[]): Point {
+  const total = finished(day);
+  const time = analyticsClock(day.typicalSeconds);
+  const shares = outcomes.map(line => `${line.label} ${share(day[line.key], total)}`);
+  return {
+    name: outcomes.map(line => `${line.label} ${day[line.key]}`).join(" · "),
+    description: [day.step === 1 ? day.date : null, `Runs ${total}`, ...shares, `Typical time ${time}`].filter(Boolean).join(" · "),
+    rows: [
+      { name: "Runs", value: String(total) },
+      ...outcomes.map(line => ({ name: line.label, value: `${day[line.key]} · ${share(day[line.key], total)}` })),
+      { name: "Typical time", value: time },
+    ],
+  };
+}
+
+export function StackedBars({ days, outcomes, renderFooter, source }: {
+  days: readonly AnalyticsBucket[]; outcomes: readonly Outcome[]; renderFooter: Render; source: object;
 }) {
-  const totals = days.map((_, index) => series.reduce((sum, line) => sum + (line.values[index] ?? 0), 0));
-  const { top, ticks } = countScale(Math.max(...totals));
-  return <ChartFrame key={days.length} label={label} shortDaily days={days} ticks={ticks} top={top} height={height} footer={footer}
-    tip={index => ({ title: `${totals[index]} ${totals[index] === 1 ? unit[0] : unit[1]}`,
-      rows: series.map(line => ({ name: line.label, value: String(line.values[index] ?? 0), status: line.status })) })}
+  const publish = useContext(RunsDateContext);
+  const scale = countScale(Math.max(...days.map(finished)));
+  return <ChartFrame label="Runs" days={days} scale={scale} height={RUNS_CHART_HEIGHT} renderFooter={renderFooter} source={source} publish={publish}
+    points={days.map(day => runPoint(day, outcomes))}
     renderPlot={active => <div className="pointer-events-none absolute inset-0 flex items-end">
       {days.map((day, index) => <div key={day.date} className="flex h-full min-w-0 flex-1 flex-col-reverse items-center">
-        <div className="flex w-[72%] max-w-20 flex-col-reverse overflow-hidden rounded-t-[var(--ds-radius-xs)]" style={{ height: `${totals[index] / top * 100}%`, filter: active === index ? "var(--chart-lift)" : undefined }}>
-          {series.map(line => (line.values[index] ?? 0) > 0 && <span key={line.id} aria-hidden className="block w-full" style={{ flexGrow: line.values[index] ?? 0, flexBasis: 0, background: line.color }} />)}
+        <div className="analytics-stack flex w-[72%] max-w-20 flex-col-reverse overflow-hidden rounded-t-[var(--ds-radius-xs)]"
+          style={{ height: `${finished(day) / scale.top * 100}%`, opacity: active === null || active === index ? 1 : 0.38 }}>
+          {outcomes.map(line => day[line.key] > 0 && <span key={line.key} aria-hidden className="block w-full" style={{ flexGrow: day[line.key], flexBasis: 0, background: line.color }} />)}
         </div>
       </div>)}
     </div>} />;
 }
 
-export function SmallLine({ label, name, days, values, summary, header }: {
-  label: string; name: string; days: readonly ChartDay[]; values: readonly number[]; summary: (index: number) => string; header?: ReactNode;
+export function SmallLine({ label, name, days, values, total, source }: {
+  label: string; name: string; days: readonly ChartDay[]; values: readonly number[]; total: number; source: object;
 }) {
   const { top } = countScale(Math.max(0, ...values));
   const x = (index: number) => (index + 0.5) / days.length * 100;
   const y = (value: number) => 100 - value / top * 100;
-  return <ChartFrame key={days.length} label={label}
-    days={days} ticks={[]} top={top} height={SMALL_LINE_HEIGHT} header={header}
-    tip={index => ({ title: summary(index), rows: [{ name, value: String(values[index] ?? 0) }] })}
+  return <ChartFrame label={label} days={days} scale={{ top, ticks: [] }} height={SMALL_LINE_HEIGHT} source={source}
+    renderHeader={active => <div className="mb-4">
+      <p className="m-0 text-control text-ui-secondary">{label}{active !== null && ` · ${days[active].date}`}</p>
+      <p className={`m-0 ${dsText.section} tabular-nums text-ui-primary`}>{active === null ? total : values[active]}</p>
+    </div>}
+    points={values.map(value => ({ name: `${name} ${value}`, rows: [{ name, value: String(value) }] }))}
     renderPlot={active => {
       const mark = active ?? values.length - 1;
       return <>
         <svg aria-hidden className="pointer-events-none absolute inset-0 size-full overflow-visible" viewBox="0 0 100 100" preserveAspectRatio="none">
-          <polyline fill="none" stroke="var(--ui-secondary)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" points={values.map((value, index) => `${x(index)},${y(value)}`).join(" ")} />
+          <polyline fill="none" stroke="var(--ui-secondary)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke"
+            points={values.map((value, index) => `${x(index)},${y(value)}`).join(" ")} />
         </svg>
-        {values.length > 0 && <span aria-hidden className="ds-chart-dot" style={{ left: `${x(mark)}%`, top: `${y(values[mark] ?? 0)}%`, background: "var(--ui-secondary)" }} />}
+        {values.length > 0 && <span aria-hidden className="ds-chart-dot" style={{ left: `${x(mark)}%`, top: `${y(values[mark])}%`, background: "var(--ui-secondary)" }} />}
       </>;
     }} />;
 }

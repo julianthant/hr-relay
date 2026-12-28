@@ -1176,7 +1176,7 @@ Logs and Back. Navigation drops the search from incoming links and never writes 
 
 Dates offers the last 7, 30 or 90 days and Custom date. The interval above the chart names the
 displayed report, including both years when the range crosses New Year. The workflow picker filters
-the chart, its five figures and the Workflows table. Below the plot, Failed opens Failed runs. Needs attention
+the chart, its five figures and the Workflows table. Below the plot, the period’s Failed count opens Failed runs. Needs attention
 opens Outstanding runs, which can also include runs still in progress. Screen readers announce
 each label once. The strokes are decorative. Each workflow opens to show outcome counts and
 shares, failure steps and Open runs.
@@ -1187,6 +1187,19 @@ the start date. Wider buckets use “per period” and include the year on each 
 and row headers use the short tick text. Assistant points give the full date. For longer intervals,
 all three charts give the full range on focus and in the screen reader table, including both years
 across New Year and the actual last day of a partial bucket.
+
+Point anywhere in a Runs column or focus it with the keyboard to see its dates and five figures
+in place. Left and Right move one column. Home and End go to the first and last. The other stacks
+dim. Leaving with the pointer returns to the keyboard selection if one remains, otherwise to the
+period. Escape and blur restore totals. On touch, tap a column to inspect it and tap away to leave.
+The inspected counts have no drilldown. Inspection leaves the workflow rows, export and reads alone.
+Each Assistant line shows its own date and count in its heading.
+
+Runs adds Done, Failed and Needs attention. Each share uses that sum for the displayed interval.
+A zero sum shows zero counts and dashes for shares and typical time. Typical time uses the lower
+median of measured terminal durations for the same dates and workflow scope. Measured zero counts.
+Missing measurements never count as zero. The dashboard groups the loaded population’s original
+milliseconds once per report and keeps only the resulting times for the plots.
 
 Browse uses the report snapshot. The server filters and sorts before 20-row paging. The view consumes
 its authoritative rows and counts once. Interrupted runs count toward Needs attention and appear in

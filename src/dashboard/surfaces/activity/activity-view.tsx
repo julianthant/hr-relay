@@ -7,7 +7,7 @@ import { ActivityBreadcrumbs, ActivityDrilldown } from './activity-drilldown.js'
 import { type ActivityDrilldownData, type ActivityBrowse, type ActivitySelectionHandler } from './activity-drilldown-model.js';
 import { ActivitySkeleton } from "./activity-loading.js";
 import type { ActivityDateRange } from "./activity-model.js";
-import { analyticsPeriodLabel, finished, type AnalyticsData } from "./analytics-model.js";
+import { RunsDateContext, analyticsPeriodLabel, finished, type AnalyticsData } from "./analytics-model.js";
 import { AnalyticsSections, AnalyticsToolbar } from "./analytics-view.js";
 import { useActivityPopulationFocus, useCsvExport, type ActivitySummary, type ActivityViewState, type CsvExport } from "./activity-view-model.js";
 
@@ -31,7 +31,7 @@ function ReportPopulation({ data, range, workflow, held, blocked, browsing, refu
     {...(onRetry === undefined ? {} : { action: { label: "Retry", onClick: onRetry, ref: retryAction } })} />;
   if (noRuns(data.report.analytics)) return <EmptyState className="min-h-[60vh]" icon={<BarChart3 aria-hidden />} title="No runs in this period" description={held ? analyticsPeriodLabel(data.report.range) : undefined} />;
   const openRunsState = held ? "held-period" : blocked ? "unavailable" : "current";
-  return <div ref={attachReport}><AnalyticsSections data={data.report.analytics} range={held ? data.report.range : range} workflow={workflow} openRunsState={openRunsState}
+  return <div ref={attachReport}><AnalyticsSections requested={range} data={data.report.analytics} range={held ? data.report.range : range} workflow={workflow} openRunsState={openRunsState}
     onOpenRuns={browsing && data.report.runs ? (metric, id) => browsing.onSelection({ metric, ...(id === undefined ? {} : { workflow: id }), page: 0 }) : undefined} /></div>;
 }
 
@@ -48,11 +48,11 @@ function ReportBody({ focus, ...props }: ReportBodyProps & { focus: ReportFocus 
   </section>;
 }
 
-function ReportToolbar({ period: { range, today, onRange }, reading, loaded, held, workflow, onWorkflow, csv, toolbarFocus }: Readonly<{
-  period: ActivityPeriod; reading: boolean; loaded?: ActivitySummary;
+function ReportToolbar({ inspected, period: { range, today, onRange }, reading, loaded, held, workflow, onWorkflow, csv, toolbarFocus }: Readonly<{
+  inspected: string | null; period: ActivityPeriod; reading: boolean; loaded?: ActivitySummary;
   held: boolean; workflow: string; onWorkflow: (workflow: string) => void; csv: CsvExport; toolbarFocus?: ComponentProps<typeof AnalyticsToolbar>["toolbarFocus"];
 }>) {
-  return <AnalyticsToolbar toolbarFocus={toolbarFocus} range={range} shown={held && loaded ? loaded.range : range} reading={reading} today={today} onRange={onRange}
+  return <AnalyticsToolbar toolbarFocus={toolbarFocus} range={range} shown={inspected ?? (held && loaded ? loaded.range : range)} reading={reading} today={today} onRange={onRange}
     workflows={loaded ? loaded.analytics.workflows : []} workflow={workflow} onWorkflow={onWorkflow}
     exportButton={<Button variant="secondary" aria-busy={csv.exporting || undefined} aria-disabled={csv.disabled || undefined}
         className="aria-disabled:pointer-events-none aria-disabled:opacity-45"
@@ -96,6 +96,7 @@ export function ActivityView({ data, period, browsing, onExport, onRetry, notice
   onExport?: (format: "csv" | "xlsx") => void | Promise<void>; notice?: string; exportNotice?: string;
   pending?: boolean; reading?: boolean; blocked?: boolean;
 }) {
+  const [inspected, setInspected] = useState<string | null>(null);
   const [chosen, setWorkflow] = useState("all");
   const { range } = period;
   const { loaded, workflow, held } = reportFacts(data, range, chosen, blocked);
@@ -110,11 +111,13 @@ export function ActivityView({ data, period, browsing, onExport, onRetry, notice
   });
   return <section aria-label="Analytics report" className="flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] settings-reference-page settings-data-section text-ui-primary">
     {target && <ActivityBreadcrumbs report={target.report} selection={target.selection} onSelection={target.onSelection} browse={browse} />}
-    {!target && <ReportToolbar toolbarFocus={selection ? toolbarFocus : undefined}
+    {!target && <ReportToolbar inspected={inspected} toolbarFocus={selection ? toolbarFocus : undefined}
       period={period} reading={reading} loaded={loaded} held={held} workflow={workflow} onWorkflow={setWorkflow}
       csv={csv} />}
     <ReportNotices exportFailure={csv.error ?? (loaded ? exportNotice : undefined)} notice={messages.notice} />
-    {!range.refusal && <ReportBody focus={focus} data={data} range={range} workflow={workflow} held={held} pending={pending} blocked={blocked} browsing={browsing}
-      onRetry={onRetry} refresh={{ reason: messages.reason, reading, owner }} />}
+    <RunsDateContext.Provider value={setInspected}>
+      {!range.refusal && <ReportBody focus={focus} data={data} range={range} workflow={workflow} held={held} pending={pending} blocked={blocked} browsing={browsing}
+        onRetry={onRetry} refresh={{ reason: messages.reason, reading, owner }} />}
+    </RunsDateContext.Provider>
   </section>;
 }

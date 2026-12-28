@@ -8,10 +8,10 @@ import { DS_STATUS } from "../../ds/primitives/status-model.js";
 import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { DateRangeChoice, DateRangeProblem } from "../shared/date-range-choice.js";
 import { customDatesProblem, useDateRangeChoice } from "../shared/date-range-choice-model.js";
-import { ChartHeading, SmallLine, StackedBars } from "./analytics-charts.js";
+import { SmallLine, StackedBars } from "./analytics-charts.js";
 import { isActivityCalendarDate, type ActivityDateRange } from "./activity-model.js";
 import {
-  analyticsBuckets, analyticsClock, analyticsPeriodLabel, bucketCounts, finished, rowTypicalSeconds, shiftDate,
+  analyticsBuckets, analyticsClock, analyticsPeriodLabel, bucketCounts, finished, rowTypicalSeconds, share, shiftDate,
   type AnalyticsBucket, type AnalyticsData, type AnalyticsWorkflow,
 } from "./analytics-model.js";
 
@@ -28,8 +28,6 @@ const OUTCOMES: readonly { key: "done" | "failed" | "attention"; label: string; 
   { key: "failed", label: "Failed", status: "failed", color: "var(--ds-status-failed-mark)" },
   { key: "attention", label: "Needs attention", status: "parked", color: "var(--ds-status-parked-mark)" },
 ];
-const share = (count: number, total: number) => total === 0 ? "—" : `${Math.round(count / total * 100)}%`;
-
 function ReadingSpinner({ reading }: { reading: boolean }) {
   return <span aria-hidden data-analytics-reading={reading ? "" : undefined} className="inline-flex size-4 items-center justify-center">{reading && <DelayedSpinner />}</span>;
 }
@@ -54,7 +52,7 @@ function WorkflowMenu({ workflow, workflows, onWorkflow, menuRef }: {
 
 export function AnalyticsToolbar({ range, shown = range, reading = false, today, onRange, workflows, workflow, onWorkflow, exportButton, toolbarFocus }: {
   range: ActivityDateRange; today: string;
-  shown?: ActivityDateRange; reading?: boolean; onRange: (range: ActivityDateRange) => void;
+  shown?: ActivityDateRange | string; reading?: boolean; onRange: (range: ActivityDateRange) => void;
   workflows: readonly AnalyticsWorkflow[];
   workflow: string;
   onWorkflow: (id: string) => void;
@@ -63,8 +61,8 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
 }) {
   const dates = useDateRangeChoice({ range, today, shortcuts: presetRanges(today), problemOf: periodProblem, onRange });
   const { finished } = dates;
-  const period = isActivityCalendarDate(shown.from) && isActivityCalendarDate(shown.to) && shown.from <= shown.to
-    && <span data-analytics-period className="text-section font-medium tabular-nums">{analyticsPeriodLabel(shown)}</span>;
+  const period = typeof shown === "string" ? shown : isActivityCalendarDate(shown.from) && isActivityCalendarDate(shown.to) && shown.from <= shown.to
+    ? analyticsPeriodLabel(shown) : null;
   return <>
     <PageHeading title="Analytics" actions={exportButton} />
     <div ref={toolbarFocus?.row} className="ds-toolbar-row flex flex-wrap items-end gap-x-3 gap-y-2">
@@ -74,7 +72,7 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
       </span>
       <DateRangeProblem dates={dates} problem={periodProblem(finished, finished.day)} />
       <div className="mt-4 flex basis-full items-center gap-2">
-        {period}
+        {period && <span data-analytics-period className="text-section font-medium tabular-nums">{period}</span>}
         <ReadingSpinner reading={reading} />
       </div>
     </div>
@@ -176,24 +174,20 @@ function WorkflowTable({ rows, open, toggle, onOpenRuns, openRunsState }: Readon
   </Table>;
 }
 
-const noun = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-
 function AssistantCharts({ data, buckets }: Readonly<{ data: AnalyticsData; buckets: readonly AnalyticsBucket[] }>) {
   const messages = bucketCounts(buckets, data.assistant.messages), proposed = bucketCounts(buckets, data.assistant.actions.map(row => ({ date: row.date, count: row.proposed })));
   const messageTotal = messages.reduce((n, value) => n + value, 0), proposedTotal = proposed.reduce((n, value) => n + value, 0);
   if (messageTotal + proposedTotal === 0) return <p className="m-0 text-body text-ui-secondary">No assistant use in this period</p>;
   const smallDays = buckets[0].step === 1 && buckets.length <= 7
     ? buckets.map(({ date, label, step }) => ({ date, label: label.split(" ")[0] ?? label, step })) : buckets;
-  const messagesHeader = <ChartHeading label="Messages" value={String(messageTotal)} />;
-  const proposedHeader = <ChartHeading label="Proposed actions" value={String(proposedTotal)} />;
   return <div className="grid grid-cols-2 gap-10">
-    <SmallLine label="Messages" name="Messages" days={smallDays} values={messages} summary={index => noun(messages[index] ?? 0, "message", "messages")} header={messagesHeader} />
-    <SmallLine label="Proposed actions" name="Proposed" days={smallDays} values={proposed} summary={index => noun(proposed[index] ?? 0, "action", "actions")} header={proposedHeader} />
+    <SmallLine label="Messages" name="Messages" days={smallDays} values={messages} total={messageTotal} source={data.assistant} />
+    <SmallLine label="Proposed actions" name="Proposed" days={smallDays} values={proposed} total={proposedTotal} source={data.assistant} />
   </div>;
 }
 
-export function AnalyticsSections({ data, range, workflow, onOpenRuns, openRunsState }: {
-  data: AnalyticsData; range: ActivityDateRange; workflow: string;
+export function AnalyticsSections({ data, range, requested = range, workflow, onOpenRuns, openRunsState }: {
+  data: AnalyticsData; range: ActivityDateRange; requested?: ActivityDateRange; workflow: string;
   onOpenRuns?: OpenRuns;
   openRunsState: OpenRunsState;
 }) {
@@ -205,35 +199,37 @@ export function AnalyticsSections({ data, range, workflow, onOpenRuns, openRunsS
   });
   const shown = data.workflows.filter(row => workflow === "all" || row.id === workflow);
   const active = shown.filter(row => finished(row) > 0);
-  const buckets = analyticsBuckets(range, shown);
-  const totals = { done: shown.reduce((n, r) => n + r.done, 0), failed: shown.reduce((n, r) => n + r.failed, 0), attention: shown.reduce((n, r) => n + r.attention, 0) };
-  const total = finished(totals);
-  const series = OUTCOMES.map(outcome => ({ id: outcome.key, label: outcome.label, status: outcome.status, color: outcome.color, values: buckets.map(bucket => bucket[outcome.key]) }));
-  const typical = workflow === "all" ? (total === 0 ? null : data.typicalSeconds) : shown[0] ? rowTypicalSeconds(shown[0]) : null;
-  const opens = (metric: "failed" | "outstanding", id?: string) => onOpenRuns && openRunsState !== "held-period" ? () => onOpenRuns(metric, id) : undefined;
-  const locked = openRunsState === "unavailable";
   const scope = workflow === "all" ? undefined : workflow;
-  const legend = <dl className="analytics-legend m-0 mt-8 grid grid-cols-3 gap-x-4 gap-y-3">
-    <Figure label="Runs" value={String(total)} />
-    <Figure label="Done" status="verifiedDone" value={String(totals.done)} note={share(totals.done, total)} />
-    <Figure label="Failed" status="failed" value={String(totals.failed)} note={share(totals.failed, total)}
-      onOpen={totals.failed ? opens("failed", scope) : undefined} locked={locked} />
-    <Figure label="Needs attention" status="parked" value={String(totals.attention)} note={share(totals.attention, total)}
-      onOpen={totals.attention ? opens("outstanding", scope) : undefined} locked={locked} />
-    <Figure label="Typical time" value={analyticsClock(typical)} />
-  </dl>;
+  const buckets = analyticsBuckets(range, shown, data.bucketTimes?.get(scope));
+  const totals = { done: shown.reduce((n, r) => n + r.done, 0), failed: shown.reduce((n, r) => n + r.failed, 0), attention: shown.reduce((n, r) => n + r.attention, 0) };
+  const typical = workflow === "all" ? (finished(totals) === 0 ? null : data.typicalSeconds) : shown[0] ? rowTypicalSeconds(shown[0]) : null;
+  const locked = openRunsState === "unavailable";
+  const renderLegend = (index: number | null) => {
+    const counts = index === null ? { ...totals, typicalSeconds: typical } : buckets[index];
+    const total = finished(counts);
+    const opens = (metric: "failed" | "outstanding") => index === null && onOpenRuns && openRunsState !== "held-period" ? () => onOpenRuns(metric, scope) : undefined;
+    return <dl className="analytics-legend m-0 mt-8 grid grid-cols-3 gap-x-4 gap-y-3">
+      <Figure label="Runs" value={String(total)} />
+      <Figure label="Done" status="verifiedDone" value={String(counts.done)} note={share(counts.done, total)} />
+      <Figure label="Failed" status="failed" value={String(counts.failed)} note={share(counts.failed, total)}
+        onOpen={counts.failed ? opens("failed") : undefined} locked={locked} />
+      <Figure label="Needs attention" status="parked" value={String(counts.attention)} note={share(counts.attention, total)}
+        onOpen={counts.attention ? opens("outstanding") : undefined} locked={locked} />
+      <Figure label="Typical time" value={analyticsClock(counts.typicalSeconds)} />
+    </dl>;
+  };
+  const interval = `${range.from}/${range.to}/${requested.from}/${requested.to}`;
   const workflowContent = active.length === 0 ? <p className="m-0 text-body text-ui-secondary">No finished runs in this period</p> :
     <WorkflowTable rows={active} open={open} toggle={toggle} onOpenRuns={onOpenRuns} openRunsState={openRunsState} />;
   return <div className="analytics-sections grid min-w-0 gap-9">
     <section aria-label="Runs" className="min-w-0">
-      <StackedBars label="Runs" days={buckets} series={series} unit={["run", "runs"]}
-        footer={legend} />
+      <StackedBars key={`${interval}/${workflow}`} days={buckets} outcomes={OUTCOMES} renderFooter={renderLegend} source={data} />
     </section>
     <BodySection title="Workflows" className="min-w-0">
       {workflowContent}
     </BodySection>
     <BodySection title="Assistant" className="min-w-0">
-      <AssistantCharts data={data} buckets={buckets} />
+      <AssistantCharts key={interval} data={data} buckets={buckets} />
     </BodySection>
   </div>;
 }

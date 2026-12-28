@@ -42,7 +42,8 @@ it.each([
     assert.deepEqual([...runs.querySelectorAll("thead th")].map(th => th.textContent), [
       unit[0].toUpperCase() + unit.slice(1), "Runs", "Done", "Failed", "Needs attention", "Typical time",
     ]);
-    assert.equal(bars.at(-1)?.getAttribute("aria-description"), `${last} · Runs 0 · Done — · Failed — · Needs attention — · Typical time —`);
+    const prefix = unit === "day" ? `${last} · ` : "";
+    assert.equal(bars.at(-1)?.getAttribute("aria-description"), `${prefix}Runs 0 · Done — · Failed — · Needs attention — · Typical time —`);
     for (const [title, name, value] of [["Messages", "Messages", 3], ["Proposed actions", "Proposed", 2]] as const) {
       const label = `${title} per ${unit}`;
       const figure = host.querySelector(`figure[aria-label="${label}"]`);
