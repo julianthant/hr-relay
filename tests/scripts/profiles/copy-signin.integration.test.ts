@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
@@ -8,18 +9,28 @@ import { afterEach, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => {
   process.env.RELAY_RUNTIME_PROFILE = "development";
-  return { home: "", keychain: [] as string[][] };
+  return { home: "", keychain: [] as string[][], copiedKeys: false };
 });
 vi.mock("node:os", async original => {
   const os = await original<typeof import("node:os")>();
   return { ...os, userInfo: () => ({ ...os.userInfo(), homedir: fixture.home }) };
 });
-vi.mock("@napi-rs/keyring", () => ({ Entry: class {
-  constructor(readonly service: string, readonly account: string) {}
-  getPassword() { fixture.keychain.push(["get", this.service, this.account]); return null; }
-  setPassword() { throw new Error("OS keychain write in a test"); }
-  deletePassword() { throw new Error("OS keychain delete in a test"); }
-} }));
+vi.mock("@napi-rs/keyring", async () => {
+  const { FakeKeyringEntry } = await import("../../support/helpers/credential-keychain-fake.js");
+  return { Entry: class {
+    constructor(readonly service: string, readonly account: string) {}
+    getPassword() {
+      if (fixture.copiedKeys) return new FakeKeyringEntry(this.service, this.account).getPassword();
+      fixture.keychain.push(["get", this.service, this.account]);
+      return null;
+    }
+    setPassword(secret: string) {
+      if (!fixture.copiedKeys) throw new Error("OS keychain write in a test");
+      new FakeKeyringEntry(this.service, this.account).setPassword(secret);
+    }
+    deletePassword() { throw new Error("OS keychain delete in a test"); }
+  } };
+});
 vi.mock("../../../src/backend/runtime/browser/onboarding-duo-provider.js", { spy: true });
 
 const { composeDashboardApplication } = await import("../../../src/backend/app/composition/dashboard/compose.js");
@@ -29,6 +40,12 @@ const { RuntimeLifetimeLock } = await import("../../../src/backend/storage/admis
 const { createCredentialKeyCustody } = await import("../../../src/backend/storage/configuration/credential-key-custody.js");
 const duo = await import("../../../src/backend/runtime/browser/onboarding-duo-provider.js");
 const { runtimeProfiles } = await import("../../../src/models/config/define-runtime-isolation.js");
+
+const { launchDashboard } = await import("../../../scripts/dev/dashboard.js");
+const { readCopyWorkspace } = await import("../../../scripts/profiles/copy-signin.js");
+const { copyDisposableProfile, rebindControlWorkspace } = await import("../../../scripts/verify/prelogin-rehearsal.js");
+const { createBoundProfileFixture } = await import("../../support/helpers/admission-fixture.js");
+const { activeState, holdAdmission, saveSettings } = await import("../../support/helpers/backend/copied-profile-settings.js");
 
 const copySignin = { profile: "development" as const,
   credentials(): never { throw new Error("UCPath credentials read during composition"); },
@@ -161,3 +178,67 @@ it("refuses a fixture workspace outside the temporary root before the owned back
     expect(readdirSync(workspace)).toEqual([]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 60_000);
+
+async function openCopy(root: string): Promise<{ status: number; state: string }> {
+  const signals = new EventEmitter(), ready = Promise.withResolvers<string>();
+  const finished = launchDashboard({ profile: "development", signals, frontendOwnerFile: join(root, "frontend-owner"),
+    webArgs: ["--eval", "setInterval(() => undefined, 60_000)"],
+    copySignin: { backendEntry: join(repositoryRoot, "scripts/profiles/copy-signin.ts"), skipQueuedRestore: true,
+      ready: ready.resolve, phone() { throw new Error("Duo approval while opening a copy"); } } });
+  let state: string;
+  try {
+    await Promise.race([ready.promise, finished.then(() => { throw new Error("copy stopped before it was ready"); })]);
+    const origin = `http://127.0.0.1:${String(runtimeProfiles.development.backendPort)}`;
+    state = await readCopyWorkspace(origin, AbortSignal.timeout(60_000)).then(opened => opened.state,
+      (error: unknown) => error instanceof Error ? error.message : String(error));
+  } finally { signals.emit("SIGTERM"); }
+  return { status: await finished, state };
+}
+
+function stoppedLifetime() {
+  return vi.waitFor(() => RuntimeLifetimeLock.acquire(runtimeProfiles.development.lockPort), { timeout: 60_000, interval: 250 });
+}
+
+it.skipIf(process.platform === "win32")("opens and reopens a disposable copy whose active settings name the installed browser folder", async () => {
+  const root = temporaryRoot(), copy = join(root, "copy");
+  fixture.home = join(root, "home");
+  fixture.copiedKeys = true;
+  const installed = applicationDataWorkspace({ platform: "darwin", homeDirectory: fixture.home }, "development");
+  for (const directory of [installed, copy]) mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const source = await createBoundProfileFixture({ workspace: installed });
+  try {
+    const { profileId } = source.admission.profileBinding;
+    saveSettings(source.admission, {});
+    holdAdmission(source.admission);
+    const before = activeState(source.admission);
+    await source.closeController();
+    const bytes = readFileSync(source.path);
+    copyDisposableProfile(installed, copy, "tracker");
+    rebindControlWorkspace(copy, copy);
+    const home = `import os from "node:os";import { syncBuiltinESMExports } from "node:module";const read = os.userInfo;`
+      + `os.userInfo = options => ({ ...read(options), homedir: ${JSON.stringify(fixture.home)} });syncBuiltinESMExports();`;
+    vi.stubEnv("NODE_OPTIONS", `${process.env.NODE_OPTIONS ?? ""} --import=data:text/javascript,${encodeURIComponent(home)}`);
+    vi.stubEnv("RELAY_DISPOSABLE_PROFILE_WORKSPACE", copy);
+    for (const start of ["first start", "reopen"]) expect(await openCopy(root), start).toEqual({ status: 0, state: "active" });
+
+    const lifetime = await stoppedLifetime();
+    try {
+      const machine = acquireEntrypointAdmission(copy, "exclusive", lifetime);
+      try {
+        const person = machine.profiles.admitProfile(profileId);
+        try {
+          const opened = activeState(person);
+          expect(opened.paths.browserProfileRoot).toBe(join(person.stateRoot, "browsers"));
+          expect(opened.saved).toEqual(before.saved);
+        } finally { person.release(); }
+      } finally { machine.release(); }
+    } finally { await lifetime.close(); }
+    expect(before.paths.browserProfileRoot).toBe(join(source.stateRoot, "browsers"));
+    expect(readFileSync(source.path).equals(bytes)).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+    fixture.copiedKeys = false;
+    await (await stoppedLifetime()).close();
+    await source.close();
+  }
+}, 300_000);
