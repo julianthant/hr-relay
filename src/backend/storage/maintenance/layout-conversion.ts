@@ -62,11 +62,19 @@ function assertLaterPublication(source: ReturnType<typeof layoutStore>, plan: Fi
     if (!same(published, current)) throw new StoreWitnessRefused("stale");
     return;
   }
-  if (!members || removed || next.version !== 2 || pin.replaced || next.publication === current.publication
-    || !same(published, current) && !same(published, next)) throw new StoreWitnessRefused("transition");
+  if (!members || removed || !same(published, current) && !same(published, next)) throw new StoreWitnessRefused("transition");
+  assertLaterSuccessor(source, restore);
+}
+
+function assertLaterSuccessor({ store, pin, current }: ReturnType<typeof layoutStore>, restore?: LaterRestore) {
+  const next = pin.pending;
+  if (next?.version !== 2 || pin.replaced || next.publication === current.publication) throw new StoreWitnessRefused("transition");
   assertOwner(StoreWitnessRefused, store, next);
-  if (next.epoch !== current.epoch && (restore?.restore.operationId !== next.epoch
-    || restore.restore.profile.binding.profileId !== plan.profileId || restore.installationId !== store.binding.installationId)) throw new StoreWitnessRefused("foreign");
+  if (next.epoch === current.epoch) return;
+  if (restore?.restore.operationId !== next.epoch || restore.installationId !== store.binding.installationId
+    || !same(restore.restore.profile.binding, store.binding) || restore.source.installationId !== store.binding.installationId
+    || restore.source.stateRoot !== store.stateRoot || restore.restore.authorityPath !== join(store.stateRoot, "profiles", current.profileId, "state.db")
+    || restore.restore.sourceDatabaseIdentity !== next.sourceDatabaseIdentity) throw new StoreWitnessRefused("foreign");
 }
 
 export function needsLayoutConversion(intent: FixedLayoutIntent, members?: readonly string[], restore?: LaterRestore) {
@@ -76,15 +84,17 @@ export function needsLayoutConversion(intent: FixedLayoutIntent, members?: reado
     if (fileStatus(join(source.store.control, source.paths.lock), true)) throw new StoreWitnessRefused("unproved");
     if (source.current.version === 1) {
       if (originalVersion(intent, plan.profileId) !== 1) throw new StoreWitnessRefused("replay");
-      const proof = provePublication(source, plan);
-      conversionMarker(source, proof.published);
+      conversionMarker(source, signedPublication(source, plan));
       pending = true;
     } else assertLaterPublication(source, plan, members, restore);
+  }
+  if (pending && !restore) {
+    for (const plan of intent.profiles) provePublication(layoutStore(intent, plan.profileId), plan);
   }
   return pending;
 }
 
-function provePublication(source: ReturnType<typeof layoutStore>, plan: FixedLayoutActivation, fingerprint?: string) {
+function signedPublication(source: ReturnType<typeof layoutStore>, plan: FixedLayoutActivation) {
   const { store, paths, pin, current } = source;
   const published = readSignedWitness(StoreWitnessRefused, paths, "witness", StoreWitnessSchema);
   if (!published || pin.upgrade || pin.replaced || current.generation !== plan.preAuthorityGeneration + 1) throw new StoreWitnessRefused("transition");
@@ -95,6 +105,12 @@ function provePublication(source: ReturnType<typeof layoutStore>, plan: FixedLay
       || !same(published, current) && !same(published, next)) throw new StoreWitnessRefused("transition");
   } else if (!same(published, current)) throw new StoreWitnessRefused("stale");
   assertOwner(StoreWitnessRefused, store, published);
+  return published;
+}
+
+function provePublication(source: ReturnType<typeof layoutStore>, plan: FixedLayoutActivation, fingerprint?: string) {
+  const published = signedPublication(source, plan);
+  const { current, pin: { pending: next } } = source;
   const fences = withReadonlyAuthoritySnapshot(plan.authorityPath, database => {
     const meta = readMetaRow(database);
     if (meta.installation_id !== current.installationId || meta.profile_id !== current.profileId || meta.schema_version !== current.schemaVersion
