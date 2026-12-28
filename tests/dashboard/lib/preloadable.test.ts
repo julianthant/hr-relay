@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { CodeLoading } from "../../../src/dashboard/lib/code-loading.js";
 import { preloadable } from "../../../src/dashboard/lib/preloadable.js";
+import { observeResource } from "../../../src/dashboard/state/async-resource.js";
 import { PanelBoundary } from "../../../src/dashboard/surfaces/shared/panel-boundary.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -42,8 +43,9 @@ it("tells a subscriber when the code is ready without a Suspense fallback, and r
   const loads = [Promise.withResolvers<() => ReturnType<typeof createElement>>(), Promise.withResolvers<() => ReturnType<typeof createElement>>()];
   let attempts = 0;
   const page = preloadable(() => loads[attempts++].promise);
+  const subscribe = (changed: () => void) => observeResource(page.preload, changed, error => window.reportError(error));
   function Arrival() {
-    const ready = useSyncExternalStore(page.subscribe, page.ready);
+    const ready = useSyncExternalStore(subscribe, page.ready);
     return ready ? createElement(page.Component, {}) : "waiting";
   }
   const reported = vi.fn<(error: unknown) => void>();

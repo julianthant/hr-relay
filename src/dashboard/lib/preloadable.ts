@@ -28,10 +28,5 @@ export function preloadable<Props extends object>(load: () => Promise<ComponentT
     const [Shown] = useState<ComponentType<Props>>(() => loaded ?? Deferred);
     return createElement(Shown, props);
   }
-  const subscribe = (changed: () => void) => {
-    let active = true;
-    preload().then(() => { if (active) changed(); }, (error: unknown) => { window.reportError(error); });
-    return () => { active = false; };
-  };
-  return { Component: Preloadable, preload, subscribe, ready: () => loaded !== undefined };
+  return { Component: Preloadable, preload, ready: () => loaded !== undefined };
 }

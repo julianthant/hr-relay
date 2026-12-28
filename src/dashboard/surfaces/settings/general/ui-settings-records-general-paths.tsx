@@ -7,13 +7,14 @@ import { useContext, useId, useRef, useState, type ReactNode } from "react";
 import type { NativePathField } from "../../../../models/dashboard/native-path-picker.js";
 import type { EditableSettingsLeafWire } from "../../../../models/dashboard/settings-editor.js";
 import {
-  Banner, BodySection, Button, DateInput, Dialog, DialogBody, DialogContent, DialogFooter, FailureNotice, Field, FormGroup, IconButton, Input, PageHeading, ResultRow, Select, Switch,
+  Banner, BodySection, Button, DateInput, Dialog, DialogBody, DialogContent, DialogFooter, FailureNotice, Field, FormGroup, IconButton, Input, ResultRow, Select, Switch,
 } from "../../../ds/ui.js";
 import { useSettingsFormFocus } from "../editor/settings-autosave-model.js";
 import { draftError,settingInput,type SettingsDraftOperation } from "../editor/settings-draft-model.js";
 import type { useEditableSettings } from "../editor/settings-editor-model.js";
 import { settingTitle } from "../settings-presentation.js";
 import { SettingsSectionSkeleton } from "../settings-loading.js";
+import { GeneralLayout } from "../../shared/loading/loading.js";
 import type { DeleteAccountPresentation } from "./delete-account-model.js";
 import { SettingsPathPicker } from "./settings-path-picker.js";
 import { AssistantSettings } from "./hub-preferences.js";
@@ -114,13 +115,11 @@ function RunGroups({ editor }: { editor: Editor }) {
 }
 
 export function CompactSettingsSection({ editor, appearance }: { editor: Editor; appearance?: ReactNode }) {
-  return <section className="settings-compact-page">
-    <PageHeading title="General" />
-    <AssistantSettings />
+  return <GeneralLayout assistant={<AssistantSettings />}>
     {editor.editor.state === "failed" && <FailureNotice empty sentence="Could not load settings" detail="Reopen Settings to try again." />}
     {editor.editor.state === "loaded" ? <CompactSettingsForm editor={editor} appearance={appearance} />
       : editor.editor.state === "loading" && <SettingsSectionSkeleton section="general" contentOnly />}
-  </section>;
+  </GeneralLayout>;
 }
 
 function CompactSettingsForm({ editor, appearance }: { editor: Editor; appearance?: ReactNode }) {

@@ -425,7 +425,9 @@ when it changes what the operator should do.
 
 `Skeleton` and the surface loading regions mount at the settled content's size and stay invisible
 for the first 300ms (`SKELETON_WAIT_MS`, `ds/primitives/skeleton-wait-model.ts`), so a fast read
-shows its data with no placeholder frame.
+shows its data with no placeholder frame. Opening General from the gear shows the heading immediately.
+The Assistant space matches the connection and any warning. App, Runs and Notifications reserve four,
+two and four rows respectively. The code and data waits share the same 300ms delay.
 
 ### Fields and choices
 

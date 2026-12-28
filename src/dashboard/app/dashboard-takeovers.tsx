@@ -1,8 +1,13 @@
+import "../surfaces/settings/settings-data.css";
+import "../surfaces/settings/hub-settings.css";
+import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
+import { DashboardAccessContext } from "../state/client-context-model.js";
+import { ChatGptAccountContext, useAssistantAccess } from "../surfaces/settings/general/chatgpt-account-model.js";
 import "../surfaces/shared/codex-text.css";
-import { Suspense, useCallback, useEffect, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { Suspense, useCallback, useContext, useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { OpeningWaitContext, useSkeletonWait } from "../ds/primitives/skeleton-wait-model.js";
-import { Skeleton } from "../ds/ui.js";
-import { LoadingRegion, SettingsRowsSkeleton } from "../surfaces/shared/loading/loading.js";
+import { BodySection, DsBodyScope, FormGroup, ResultRow, Skeleton } from "../ds/ui.js";
+import { GeneralLayout, GeneralSkeleton, LoadingRegion, SettingsRowsSkeleton } from "../surfaces/shared/loading/loading.js";
 import { CodeLoading } from "../lib/code-loading.js";
 import { preloadable } from "../lib/preloadable.js";
 import { AppearanceSettings } from "../surfaces/settings/general/appearance-settings.js";
@@ -16,7 +21,6 @@ import type { Workspace } from "./workspace-model.js";
 import { sectionView, settingsArrival } from "./workspace-navigation-model.js";
 
 const { Component: SettingsPage } = preloadable(() => import("../surfaces/settings/settings.js").then(module => module.SettingsPage));
-const generalLoading = preloadable(() => import("../surfaces/settings/settings-loading.js").then(module => module.GeneralCodeLoading));
 const { Component: ActivityReport } = preloadable(() => import("../surfaces/activity/activity.js").then(module => module.ActivityReport));
 const { Component: DailyRecords } = preloadable(() => import("../surfaces/spreadsheets/design/daily-records.js").then(module => module.DailyRecords));
 const { Component: WorkflowExplorer } = preloadable(() => import("../surfaces/explorer/explorer.js").then(module => module.WorkflowExplorer));
@@ -95,12 +99,24 @@ function GeneralOpening({ active, children }: { active: boolean; children: React
   return <OpeningWaitContext.Provider value={active ? waiting : undefined}>{children}</OpeningWaitContext.Provider>;
 }
 
-function GeneralLoadingArrival({ children }: { children: ReactNode }) {
-  const ready = useSyncExternalStore(generalLoading.subscribe, generalLoading.ready);
-  return ready ? <generalLoading.Component /> : children;
+function AssistantLoading() {
+  const port = useContext(ChatGptAccountContext);
+  const access = useAssistantAccess(port, useContext(DashboardAccessContext) === "installed");
+  const usesKey = access?.mode === "api-key";
+  const warning = access?.apiKeyProblem && <span className="flex items-start gap-1.5">
+    <span className="mt-0.5 size-3.5 shrink-0" />
+    <span className="min-w-0 [overflow-wrap:anywhere]">{usesKey ? ERROR_CATALOG[access.apiKeyProblem].text : "Relay cannot use the API key file or its folder"}</span>
+  </span>;
+  return <BodySection title="Assistant" className="invisible">
+    <FormGroup label="Assistant">
+      {access !== undefined && <div className="settings-compact-row"><ResultRow label="Connection" description={!usesKey && warning} value={null} /></div>}
+      <div className="settings-compact-row"><ResultRow label={usesKey ? "API key" : "ChatGPT"} description={usesKey && warning} value={null} /></div>
+      <div className="settings-compact-row"><ResultRow label="Full access" value={null} /></div>
+    </FormGroup>
+  </BodySection>;
 }
 
-function GeneralRegion({ focus, children }: { focus: RefObject<"content" | "preserve" | undefined>; children: ReactNode }) {
+function GeneralRegion({ focus }: { focus: RefObject<"content" | "preserve" | undefined> }) {
   const content = useCallback((node: HTMLDivElement | null) => {
     if (!node) return;
     const initial = node.ownerDocument.activeElement;
@@ -113,7 +129,11 @@ function GeneralRegion({ focus, children }: { focus: RefObject<"content" | "pres
   }, [focus]);
   return <div className="settings-takeover ml-[var(--ds-sidebar-width)] flex min-h-0 flex-1">
     <div id="dashboard-settings-content" ref={content} tabIndex={-1} onFocus={() => { focus.current = "preserve"; }}
-      className="settings-content min-w-0 flex-1 overflow-y-auto">{children}</div>
+      className="settings-content min-w-0 flex-1 overflow-y-auto">
+      <DsBodyScope className="settings-tab-body">
+        <GeneralLayout assistant={<AssistantLoading />}><GeneralSkeleton /></GeneralLayout>
+      </DsBodyScope>
+    </div>
   </div>;
 }
 
@@ -128,7 +148,7 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
   const generalFocus = useRef<"content" | "preserve" | undefined>(undefined);
   const loading = <PageLoading section={section} />;
   const fallback = <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS}>
-    {general ? <GeneralRegion focus={generalFocus}><GeneralLoadingArrival>{loading}</GeneralLoadingArrival></GeneralRegion>
+    {general ? <GeneralRegion focus={generalFocus} />
       : <div className="ml-[var(--ds-sidebar-width)] flex-1 px-7 pt-8">{loading}</div>}
   </CodeLoading>;
   const dataLoading = <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS}>{loading}</CodeLoading>;

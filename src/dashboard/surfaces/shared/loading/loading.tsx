@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
-import { Field, ResultRow, Skeleton } from "../../../ds/ui.js";
+import { useContext, type ReactNode } from "react";
+import { BodySection, Field, FormGroup, PageHeading, ResultRow, Skeleton } from "../../../ds/ui.js";
 import { dsBorder, dsRadius, dsText } from "../../../ds/theme/tokens.js";
-import { useSkeletonWait } from "../../../ds/primitives/skeleton-wait-model.js";
+import { OpeningWaitContext, SkeletonWaitContext, useSkeletonWait } from "../../../ds/primitives/skeleton-wait-model.js";
+import { GENERAL_RUN_GROUPS } from "../../settings/general/general-groups-model.js";
 import { cn } from "../../../lib/class-names.js";
 
 export function LoadingRegion({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
@@ -24,6 +25,48 @@ export function SettingsRowsSkeleton({ rows = 3, wide = false, presentation = "f
       <Skeleton className="h-[var(--ds-h-body-control)] w-full rounded-[var(--ds-radius-body-control)]" />
     </Field></div>;
   })}</>;
+}
+
+export function GeneralLayout({ assistant, children }: { assistant: ReactNode; children: ReactNode }) {
+  return <section className="settings-compact-page">
+    <PageHeading title="General" />
+    {assistant}
+    {children}
+  </section>;
+}
+
+const APP_LOADING = { title: "App", rows: 4, singleLine: [0, 1, 2, 3] };
+
+function generalLoadingGroups(contentOnly: boolean) {
+  const assistant = contentOnly ? [] : [{ title: "Assistant", rows: 4, singleLine: [] as number[] }];
+  const runs = GENERAL_RUN_GROUPS.map(group => ({ title: group.title, rows: group.rows.length, singleLine: group.rows.map((_, row) => row) }));
+  return [...assistant, APP_LOADING, ...runs];
+}
+
+export function GeneralSkeleton({ contentOnly = true }: { contentOnly?: boolean }) {
+  const waiting = useContext(OpeningWaitContext);
+  return <SkeletonWaitContext.Provider value={waiting}>
+    <SettingsLoadingLayout section="general" title="General" groups={generalLoadingGroups(contentOnly)} contentOnly={contentOnly} />
+  </SkeletonWaitContext.Provider>;
+}
+
+export function SettingsLoadingLayout({ section, title, contentOnly, groups }: {
+  section: "general" | "performance" | "credentials"; title: string; contentOnly: boolean;
+  groups: readonly { title: string; rows: number; singleLine?: readonly number[] }[];
+}) {
+  return <section className="settings-compact-page" data-settings-loading={section}>
+    {!contentOnly && <PageHeading title={title} />}
+    <LoadingRegion label={`Loading ${title.toLowerCase()}`} className="settings-compact-form">
+      <div className="ds-body-stack">
+        {groups.map(group => <BodySection key={group.title} title={group.title}>
+          <FormGroup label={`${group.title} loading`}>
+            <SettingsRowsSkeleton rows={group.rows} singleLine={group.singleLine ?? []}
+              presentation={group.title === "Additional limits" ? "disclosure" : "field"} />
+          </FormGroup>
+        </BodySection>)}
+      </div>
+    </LoadingRegion>
+  </section>;
 }
 
 function QueueBandSkeleton() {

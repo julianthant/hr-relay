@@ -861,8 +861,11 @@ capabilities route open General; `credentials` and `protected-store` open Accoun
 section opens the first entry, General, and keeps the requested URL. The
 Settings sidebar has no Advanced or Status group, and no Preflight, Storage or capabilities page.
 
-While Settings code loads on General, `app/dashboard-takeovers.tsx` keeps the focusable content region and
-loads `settings-loading.tsx` on demand to fill it. Startup loads only the storage notice and theme switch.
+On the first General frame, `app/dashboard-takeovers.tsx` reserves the Assistant rows for the current
+connection and shows the General heading. The shell and editor share `GeneralLayout` and `GeneralSkeleton`
+in `surfaces/shared/loading/loading.tsx`. The 300 ms wait starts once when General opens and continues
+through the editable read. Settings pages and editors load on demand. Startup includes only the storage
+notice and theme switch from the Settings pages.
 
 ### General and ChatGPT account
 
