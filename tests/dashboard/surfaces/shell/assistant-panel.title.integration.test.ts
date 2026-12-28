@@ -17,9 +17,8 @@ import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 const world = createRunJourneyWorld();
 afterEach(world.cleanup, 60_000);
-const prompt = 'include them anyway' + '!'.repeat(45);
+const prompt = 'include them anyway' + '!'.repeat(45), title = prompt.slice(0, 55);
 const answer = 'Ask for the rows again before including duplicates.';
-const title = prompt.slice(0, 55);
 async function openShell(mode: string, holdSelection = false) {
   const saved = Promise.withResolvers<void>(), response = Promise.withResolvers<void>(), reading = Promise.withResolvers<void>(), readback = Promise.withResolvers<void>();
   const listed = Promise.withResolvers<void>(), loaded = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), received = Promise.withResolvers<void>();
@@ -233,8 +232,7 @@ async function answeredRow(screen: Awaited<ReturnType<typeof openShell>>) {
   await screen.press(/^History$/u);
   await screen.settle();
   await screen.waitAnswer();
-  const [{ conversationId }] = screen.requests;
-  const row = screen.host.querySelector<HTMLButtonElement>('.hub-chat-open[aria-current="true"]');
+  const [{ conversationId }] = screen.requests, row = screen.host.querySelector<HTMLButtonElement>('.hub-chat-open[aria-current="true"]');
   assert.ok(row);
   return { conversationId, row };
 }
@@ -303,8 +301,7 @@ it.each(['rename', 'delete', 'read failure', 'concurrent rename'])('waits for th
     assert.deepEqual([renames, clears], [[], []]);
     const dialog = document.querySelector('[role="dialog"]');
     assert.ok(dialog);
-    const cancel = [...dialog.querySelectorAll('button')].find(button => button.textContent === 'Cancel');
-    const close = dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]');
+    const cancel = [...dialog.querySelectorAll('button')].find(button => button.textContent === 'Cancel'), close = dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]');
     assert.ok(cancel && close);
     assert.ok(cancel.disabled && dialog.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled);
     await act(async () => cancel.click());
@@ -433,8 +430,7 @@ it.each(['double click', 'A to B to A'])('keeps a delayed answer with its origin
     const { previous, current, conversationId, other } = await twoChats(screen);
     await act(async () => previous.click());
     await screen.saved.promise;
-    const first = { operation: 'select', conversationId, expectedRevision: 3 };
-    const distinct = mode === 'A to B to A';
+    const first = { operation: 'select', conversationId, expectedRevision: 3 }, distinct = mode === 'A to B to A';
     assert.ok(current.isConnected);
     if (distinct) await act(async () => current.click());
     assert.ok(previous.isConnected);
@@ -498,31 +494,28 @@ const editPaths = [
   { path: 'cleared before confirmation', repeat: false, conflict: true, aRevision: 2, bRevision: 3 },
   { path: 'cleared after confirmation', repeat: false, conflict: true, aRevision: 2, bRevision: 3 },
   { path: 'queued', repeat: false, conflict: false, aRevision: 2, bRevision: 4 },
-  { path: 'conflict', repeat: false, conflict: true, aRevision: 2, bRevision: 5 },
+  { path: 'conflict', repeat: false, conflict: true, aRevision: 2, bRevision: 4 },
   { path: 'open', repeat: false, conflict: true, aRevision: 2, bRevision: 4 },
   { path: 'reentry', repeat: true, conflict: false, aRevision: 2, bRevision: 3 },
   { path: 'consecutive', repeat: true, conflict: false, aRevision: 3, bRevision: 4 },
 ];
 function expectedEdit({ path, repeat, aRevision, bRevision, conflict }: typeof editPaths[number], a: string, b: string, rename: boolean) {
   const attempts = [{ operation: 'select', conversationId: a, expectedRevision: 1 }];
-  if (['queued', 'conflict', 'consecutive'].includes(path)) attempts.push({ operation: 'select', conversationId: b, expectedRevision: bRevision - 1 });
+  if (['queued', 'consecutive'].includes(path)) attempts.push({ operation: 'select', conversationId: b, expectedRevision: bRevision - 1 });
   if (path === 'consecutive') attempts.push({ operation: 'select', conversationId: a, expectedRevision: 2 });
   const rows = [{ id: a, title: 'New chat', revision: aRevision }, { id: b, title: 'New chat', revision: bRevision }];
-  const edited = repeat ? rows[0] : rows[1], edit = { conversationId: edited.id, expectedRevision: edited.revision };
+  const index = repeat ? 0 : 1, edited = rows[index], edit = { conversationId: edited.id, expectedRevision: edited.revision };
   if (path.startsWith('cleared')) rows.pop();
   else if (conflict) edited.title = 'Other window';
-  else if (rename) {
-    edited.title = 'Kept title';
-    edited.revision++;
-  } else rows.splice(rows.indexOf(edited), 1);
-  const selected = rows.length === 1 ? rows[0].id : attempts.at(-1)?.conversationId;
-  const name = rows.find(row => row.id === selected)?.title;
+  else if (rename) rows[index] = { ...edited, title: 'Kept title', revision: edited.revision + 1 };
+  else rows.splice(index, 1);
+  const selected = rows.length === 1 ? rows[0].id : attempts.at(-1)?.conversationId, name = rows.find(row => row.id === selected)?.title;
   assert.ok(typeof name === 'string');
   return { attempts, edit, rows, selected, name };
 }
 it.each(editPaths.flatMap(row => (row.path === 'cleared after confirmation' ? ['Rename', 'Delete', 'Select'] : ['Rename', 'Delete']).map(action => {
   const selecting = action === 'Select', rename = action === 'Rename', open = row.path === 'open' || row.path === 'cleared before confirmation', cleared = row.path.startsWith('cleared');
-  const result = selecting ? 'HUB_CHAT_UNAVAILABLE' : row.conflict ? 'This chat changed elsewhere' : rename ? 'Chat renamed.' : 'Chat deleted.';
+  const result = selecting || row.path === 'conflict' ? 'HUB_CHAT_UNAVAILABLE' : row.conflict ? 'This chat changed elsewhere' : rename ? 'Chat renamed.' : 'Chat deleted.';
   return { ...row, action, selecting, rename, open, cleared, result, queue: selecting || !open && !cleared };
 })))(
   'binds History $action to the displayed revision through $path', async scenario => {
@@ -556,21 +549,29 @@ it.each(editPaths.flatMap(row => (row.path === 'cleared after confirmation' ? ['
         else await relay.waitFor(() => row()?.textContent?.includes('Other window') || undefined, 'updated row behind dialog');
         await confirm();
       }
-      await relay.waitFor(() => host.textContent?.includes(result) || undefined, result);
+      await relay.waitFor(() => !document.querySelector('[role="dialog"]') && host.textContent?.includes(result) || undefined, result);
       const { attempts, edit, rows, selected, name } = expectedEdit(scenario, a, b, rename);
       await screen.mount('reopened', name);
       await relay.waitFor(() => screen.panel()?.querySelector('.hub-chat-title:enabled'), 'reopened selection');
       assert.equal(screen.header(), name);
-      const list = await screen.list();
-      assert.equal(list.selectedId, selected);
-      assert.deepEqual(list.chats.map(({ id, title, revision }) => ({ id, title, revision })), rows);
-      for (const chat of list.chats) {
+      const { selectedId, chats } = await screen.list();
+      assert.deepEqual([selectedId, chats.map(({ id, title, revision }) => ({ id, title, revision }))], [selected, rows]);
+      for (const chat of chats) {
         const stored = await screen.read(chat.id);
         assert.deepEqual([stored.title, stored.revision], [chat.title, chat.revision]);
       }
       assert.deepEqual(selections, attempts);
       assert.deepEqual(renames, result === 'Chat renamed.' ? [{ operation: 'rename', ...edit, title: 'Kept title' }] : []);
       assert.deepEqual(clears, result === 'Chat deleted.' ? [{ operation: 'clear', ...edit }] : []);
+      if (path === 'conflict') {
+        await screen.press(/^History$/u);
+        await relay.press(() => host.querySelector('.hub-history'), /^Other window/u);
+        await screen.waitTitle('Other window');
+        assert.deepEqual(selections, [...attempts, { operation: 'select', conversationId: b, expectedRevision: 4 }]);
+        assert.deepEqual([renames, clears, (await screen.list()).selectedId], [[], [], b]);
+        const stored = await screen.read(b);
+        assert.deepEqual([stored.title, stored.revision], ['Other window', 5]);
+      }
       assert.equal(screen.requests.length, 1);
     } finally { await screen.close(); }
   });
