@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, it, vi } from "vitest";
 import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
+import { taskSpanPath } from "../../../../src/backend/logs/span-emitter.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { claimEventOf, DAY, taskEventsOf, traceOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 
@@ -21,7 +22,7 @@ import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { checkpointOf, replayCheckpointOf } from "./timeline-evidence-fixture.js";
 import { referenceComparisonForGate } from "../../../../src/models/processing/workbooks/reference-fields.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
-import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
+import { NodeIdSchema, PositiveIntSchema, TraceIdSchema } from "../../../../src/rules/identity/ids.js";
 
 const {world, runRecordOf, queuedEventOf, appendOther, seedExitRunShape, CLAIM, cleanup } = createLogFoldedProjectionWorld();
 
@@ -300,7 +301,71 @@ function assertFailedSubsteps(rendered: ReturnType<typeof projectRunLogs>, phase
   if (phase === "failed") assert.equal(rendered.timeline.find(stage => stage.id === "cross-verify")?.substeps.at(-1)?.statusLabel, "Not reached");
 }
 
+type AlignedPhase = Readonly<{ phase: "running" | "failed" | "done"; crm: string; dates: "pending" | "replayed"; replay: boolean; ended?: string }>;
+
+async function assertAlignedPhase({ phase, crm, dates, replay, ended }: AlignedPhase) {
+  const { w, descriptors, runId, endedAt } = await seedChecklistPhase(phase, replay);
+  const detail = buildRunDetail({ runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline,
+    projection: w.projection, authority: w.authority, descriptors }, runId);
+  const pipeline = w.projection.queueSurface(runId)?.pipeline;
+  const { steps } = detail.timeline;
+  assert.ok(steps);
+  const byKey = (key: string) => steps.find(step => step.key === key);
+  const crossVerify = byKey("cross-verify");
+  const crmDates = byKey("crm-dates");
+  assert.ok(crossVerify && crmDates);
+  assert.equal(crossVerify.state, crm);
+  assert.equal(pipeline?.find(step => step.id === "cross-verify")?.state, crm);
+  assert.equal(crmDates.state, dates);
+  assert.equal(pipeline?.find(step => step.id === "crm-dates")?.state, dates === "replayed" ? "done" : dates);
+  assert.deepEqual(crmDates.members[0]?.replayedFrom, replay ? { attempt: 1, claimGeneration: 2 } : undefined);
+  assert.deepEqual(detail.timeline.events.find(event => event.native?.nodeId === "matching")?.notRun,
+    { state: "present", reason: "branch-not-selected" });
+  assert.equal(detail.timeline.events.some(event => event.native?.nodeId === "crm-dates"), false);
+  const rendered = projectRunLogs({ detail, logs: { runId: detail.runId, rows: [], notes: [], nextCursor: { state: "absent", reason: "end-of-page" } },
+    sections: [], unavailableEvidence: [] }, { artifactUrl: () => "unused" });
+  assert.equal(rendered.timeline.find(stage => stage.id === "crm-dates")?.statusLabel, ended);
+  assertFailedSubsteps(rendered, phase);
+  if (phase === "running" && !replay) assert.deepEqual(await assistantLogsOf(() => detail, runId)(), { total: 3, steps: [
+    { at: endedAt, label: "searching", stepLabel: "Search for person", state: "done", skipped: null },
+    { at: endedAt, label: "matching", stepLabel: "Search for person", state: "skipped", skipped: "branch-not-selected" },
+    { at: endedAt, label: "cross-verify", stepLabel: "Cross-check identity", state: "active", skipped: null },
+  ] });
+}
+
+async function stagesAfterUcpathStop(outcome: "failed" | "cancelled", executions: readonly (readonly [claim: number, outcome: "done" | "failed" | "cancelled"])[]) {
+  const { descriptor } = onboardingModule;
+  const descriptors = { resolve: () => descriptor };
+  const w = await world({ descriptors });
+  queuedEventOf(w, { seed: 1, workflow: descriptor.id, descriptor });
+  const runId = uuidOf(1), traceId = traceOf(1), endedAt = w.clock.now().toISOString();
+  const nodeId = NodeIdSchema.parse("ucpath-source");
+  for (const [claim, ended] of executions) {
+    claimEventOf(w, 1);
+    const task = { ts: endedAt, workflow: descriptor.id, runId, attempt: 1, traceId, kind: "task" as const,
+      spanPath: taskSpanPath(TraceIdSchema.parse(traceId), nodeId, 1, claim), parentSpanPath: traceId };
+    w.writer.emit({ ...task, t: "span.started", name: nodeId });
+    w.writer.emit({ ...task, t: "span.ended", outcome: ended });
+  }
+  w.authority.put(runRecordOf({ seed: 1, workflow: descriptor.id, descriptor, version: 3, claimGeneration: executions.length, lifecycle: {
+    state: "terminal", endedAt, outcome, ...(outcome === "failed" ? { failureId: uuidOf(99) } : {}) } }));
+  const detail = buildRunDetail({ runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline,
+    projection: w.projection, authority: w.authority, descriptors }, runId);
+  const { timeline } = projectRunLogs({ detail, logs: { runId: detail.runId, rows: [], notes: [], nextCursor: { state: "absent", reason: "end-of-page" } },
+    sections: [], unavailableEvidence: [] }, { artifactUrl: () => "unused" });
+  const labelOf = (id: string) => timeline.flatMap(stage => stage.substeps).find(step => step.id === id)?.statusLabel;
+  return { events: detail.timeline.events.map(event => event.state), subject: labelOf("hire-subject"), child: labelOf("i9-lookup-child"),
+    stage: timeline.find(stage => stage.id === "i9-search")?.statusLabel };
+}
+
 describe("settled run presentation retains skip reasons and measured timing", () => {
+  it.each(["failed", "cancelled"] as const)("keeps the I-9 lookup open when a %s run had already finished its UCPath search", async outcome => {
+    assert.deepEqual(await stagesAfterUcpathStop(outcome, [[1, "done"], [2, outcome]]),
+      { events: ["done", outcome], subject: "Not recorded", child: "Not recorded", stage: "Not recorded" });
+    assert.deepEqual(await stagesAfterUcpathStop(outcome, [[1, "cancelled"], [2, outcome]]),
+      { events: ["cancelled", outcome], subject: "Not reached", child: "Not reached", stage: "Not reached" });
+  });
+
   it("serves a conditionally-skipped node and its reason without treating it as cancelled", async () => {
     const w = await world();
     seedExitRunShape(w);
@@ -322,38 +387,12 @@ describe("settled run presentation retains skip reasons and measured timing", ()
   it.each([
     { phase: "running", crm: "active", dates: "pending", replay: false },
     { phase: "running", crm: "active", dates: "replayed", replay: true },
-    { phase: "failed", crm: "failed", dates: "pending", replay: false },
-    { phase: "done", crm: "done", dates: "pending", replay: false },
+    { phase: "failed", crm: "failed", dates: "pending", replay: false, ended: "Not reached" },
     { phase: "done", crm: "done", dates: "replayed", replay: true },
-  ] as const)("keeps skips, $phase work, and replay evidence aligned in Queue and Logs (authenticated=$replay)", async ({ phase, crm, dates, replay }) => {
-    const { w, descriptors, runId, endedAt } = await seedChecklistPhase(phase, replay);
-    const detail = buildRunDetail({ runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline,
-      projection: w.projection, authority: w.authority, descriptors }, runId);
-    const pipeline = w.projection.queueSurface(runId)?.pipeline;
-    const { steps } = detail.timeline;
-    assert.ok(steps);
-    const byKey = (key: string) => steps.find(step => step.key === key);
-    const crossVerify = byKey("cross-verify");
-    const crmDates = byKey("crm-dates");
-    assert.ok(crossVerify && crmDates);
-    assert.equal(crossVerify.state, crm);
-    assert.equal(pipeline?.find(step => step.id === "cross-verify")?.state, crm);
-    assert.equal(crmDates.state, dates);
-    assert.equal(pipeline?.find(step => step.id === "crm-dates")?.state, dates === "replayed" ? "done" : dates);
-    assert.deepEqual(crmDates.members[0]?.replayedFrom, replay ? { attempt: 1, claimGeneration: 2 } : undefined);
-    assert.deepEqual(detail.timeline.events.find(event => event.native?.nodeId === "matching")?.notRun,
-      { state: "present", reason: "branch-not-selected" });
-    assert.equal(detail.timeline.events.some(event => event.native?.nodeId === "crm-dates"), false);
-    const rendered = projectRunLogs({ detail, logs: { runId: detail.runId, rows: [], notes: [], nextCursor: { state: "absent", reason: "end-of-page" } },
-      sections: [], unavailableEvidence: [] }, { artifactUrl: () => "unused" });
-    assert.equal(rendered.timeline.find(stage => stage.id === "crm-dates")?.statusLabel, phase === "failed" ? "Not reached" : undefined);
-    assertFailedSubsteps(rendered, phase);
-    if (phase === "running" && !replay) assert.deepEqual(await assistantLogsOf(() => detail, runId)(), { total: 3, steps: [
-      { at: endedAt, label: "searching", stepLabel: "Search for person", state: "done", skipped: null },
-      { at: endedAt, label: "matching", stepLabel: "Search for person", state: "skipped", skipped: "branch-not-selected" },
-      { at: endedAt, label: "cross-verify", stepLabel: "Cross-check identity", state: "active", skipped: null },
-    ] });
-  });
+  ] as const)("keeps skips, $phase work, and replay evidence aligned in Queue and Logs (authenticated=$replay)", assertAlignedPhase);
+
+  it("says Not recorded in Logs for a step a finished live run left without evidence", () =>
+    assertAlignedPhase({ phase: "done", crm: "done", dates: "pending", replay: false, ended: "Not recorded" }));
 
   it("keeps a skipped span whose reason was never recorded explicitly reasonless", async () => {
     const w = await world();
