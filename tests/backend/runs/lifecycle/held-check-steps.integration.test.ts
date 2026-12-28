@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
 import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
+import { queuedCheckControl } from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
 import { resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { reconcileExitedWorker } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
@@ -109,7 +110,9 @@ async function interruptedProbe(loss: typeof losses[number], pause: boolean) {
     else if (loss === "startup") startAfterCrash(h);
     else {
       const claim = { workerId, claimGeneration: run.claimGeneration };
-      const result = testRunService(database, clock, descriptor).requeue({ commandId: randomUUID(), runId, expectedVersion: runs.get(runId)?.version, claim, cause: "recovery" });
+      const current = runs.get(runId);
+      assert.ok(current);
+      const result = testRunService(database, clock, descriptor).requeue({ commandId: randomUUID(), runId, expectedVersion: current.version, claim, cause: "recovery" });
       assert.ok(result.state === "recovery-required" && result.parked);
     }
     assert.deepEqual(runStateFacts.list(runId).at(-1), start);
@@ -131,7 +134,11 @@ async function interruptedProbe(loss: typeof losses[number], pause: boolean) {
   const input = { ...h, database: reopened };
   const changes: Parameters<typeof refuseDamagedHistory>[3] = [...damage];
   if (pause) {
-    assert.deepEqual(reopened.authority.runs.get(runId)?.pause, released?.pause);
+    const held = reopened.authority.runs.get(runId);
+    assert.ok(held?.pause?.state === "paused");
+    assert.deepEqual(held.pause, released?.pause);
+    const changed = { ...held, pause: { ...held.pause, origin: "shutdown" as const } };
+    assert.equal(queuedCheckControl(reopened.authority, changed, descriptor), "held");
     changes.push(({ lifecycleJournal }) => ({ lifecycleJournal: { ...lifecycleJournal, findRunPause: () => undefined } }));
     changes.push(({ commands }) => ({ commands: { ...commands, listRunPauses: () => [] } }));
   }

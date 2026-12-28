@@ -95,7 +95,8 @@ function continuationBindsIntent(request: NonNullable<ReturnType<typeof continua
     && resolution.writeAttemptId === intent.currentAttemptId && resolution.bindingProofDigest === intent.bindingProofDigest
     && request.startAt === intent.recheck.nodeId && request.expectedVersion === intent.recheck.expectedRunVersion;
 }
-type Check = { intent: RequestedIntent; queued: Applied & { generation: number; attemptedAt: number; verify(proved: Set<string>): boolean } };
+type History = { proved: Set<string>; pause: ReturnType<typeof interruptEdit> };
+type Check = { intent: RequestedIntent; queued: Applied & { generation: number; attemptedAt: number; verify(history: History): boolean } };
 type CheckEnd = { descriptor: AnyWorkflowDescriptor | undefined; generation: number; recovery?: boolean; parked?: ClaimPark;
   version: number; continuation: Applied["continuation"]; pause: RunRecord["pause"] };
 
@@ -111,7 +112,7 @@ function continuationQueuedRun(repositories: AuthorityRepositories, run: RunReco
     || applied.appliedVersion !== request.expectedVersion + 1 || applied.appliedVersion > end.version || applied.terminal !== undefined) return undefined;
   const generation = repositories.lifecycleJournal.claimVersions(request.runId).filter(version => version < applied.appliedVersion).length;
   return { ...applied, generation, attemptedAt: Date.parse(proof.value.attempt.recordedAt),
-    verify: proved => authenticatedEdits(repositories, run, applied, { ...end, answer: { ...answer, proved } }) === generation };
+    verify: history => authenticatedEdits(repositories, run, applied, { ...end, history, answer: { ...answer, proved: history.proved } }) === generation };
 }
 
 function matchesPause(run: CheckEnd, pause: ReturnType<typeof interruptEdit>) {
@@ -144,13 +145,13 @@ function originalGeneration(end: CheckEnd, edits: Edits) {
   const original = end.generation - edits.count;
   if (original < 1 || edits.generation !== undefined && edits.generation !== original + 1) return undefined;
   if (end.recovery !== undefined && end.recovery !== (edits.count > 0)) return undefined;
-  return sameContinuation(edits.continuation, end.continuation) && matchesPause(end, edits.pause) ? original : undefined;
+  return sameContinuation(edits.continuation, end.continuation) && (end.parked === "interrupted" || matchesPause(end, edits.pause)) ? original : undefined;
 }
 
 function authenticatedEdits(repositories: AuthorityRepositories, run: RunRecord, queued: Applied,
-  end: CheckEnd & { answer: CheckAnswer }): number | undefined {
+  end: CheckEnd & { answer: CheckAnswer; history: History }): number | undefined {
   const { runId } = run.envelope;
-  const edits: Edits = { continuation: queued.continuation, count: 0, pause: undefined };
+  const edits: Edits = { continuation: queued.continuation, count: 0, pause: end.history.pause };
   let parked = false;
   for (let version: number = queued.appliedVersion + 1; version <= end.version; version++) {
     const owner = repositories.lifecycleJournal.findRunRevision(runId, version, edits.pause !== undefined);
@@ -168,6 +169,7 @@ function authenticatedEdits(repositories: AuthorityRepositories, run: RunRecord,
       if (!authenticatedRename(repositories, runId, version, edits.continuation) && !authenticatedBump(repositories, run, version, edits.continuation)) return undefined;
     } else if (!interruptRevision(repositories, run, version, edits)) return undefined;
   }
+  end.history.pause = end.parked === "interrupted" ? edits.pause : undefined;
   return parked === (end.parked !== undefined) ? originalGeneration(end, edits) : undefined;
 }
 
@@ -264,8 +266,8 @@ function parkBeforeAnswer(event: TimelineEvent, intent: RequestedIntent) {
 }
 
 function verifyOriginal(repositories: AuthorityRepositories, intent: RequestedIntent, event: TimelineEvent, chain: Check["queued"][]) {
-  const proved = new Set<string>();
-  return originalPark(repositories, intent, event) && chain.reverse().every(entry => entry.verify(proved));
+  const history: History = { proved: new Set(), pause: undefined };
+  return originalPark(repositories, intent, event) && chain.reverse().every(entry => entry.verify(history));
 }
 
 function parkedEdit(repositories: AuthorityRepositories, runId: string, version: number,
