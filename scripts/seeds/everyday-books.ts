@@ -1,7 +1,7 @@
 import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
-import { demoPeople, demoPersonName } from "./everyday-runs.js";
+import { demoPeople, demoPersonName, namedPerson } from "./everyday-runs.js";
 
 type SamplePerson = readonly [name: string, eid: string, email: string];
 type SampleBook = Readonly<{ name: string; column: string; states: readonly string[]; tags: readonly string[]; pinned: boolean; ageHours: number; people: readonly SamplePerson[] }>;
@@ -10,12 +10,6 @@ export const demoId = (...parts: string[]) => deriveStableUuid("relay-docs-demo"
 export const sampleSheetId = "roster";
 export const sampleRowId = (index: number) => `row-${String(index + 1)}`;
 export const rehireEmail = (email: string) => email.replace("@", ".rehire@");
-
-export function namedPerson(name: string | undefined): SamplePerson {
-  const person = demoPeople.find(candidate => candidate[0] === name);
-  if (person === undefined) throw new Error(`sample-person-missing: ${String(name)}`);
-  return person;
-}
 
 const rehires = ["waiting", "paused"].map((state): SamplePerson => {
   const [name, eid, email] = namedPerson(demoPersonName(state));

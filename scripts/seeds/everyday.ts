@@ -8,9 +8,9 @@ import { WorkbookLibraryOriginSchema } from "../../src/models/dashboard/workbook
 import { SavedWorkbookSchema } from "../../src/models/dashboard/workbooks.js";
 import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
-import { bookContent, bookState, demoId, lookupBook, namedPerson, rosterBook, sampleBooks, sampleRowId, sampleSheetId } from "./everyday-books.js";
+import { bookContent, bookState, demoId, lookupBook, rosterBook, sampleBooks, sampleRowId, sampleSheetId } from "./everyday-books.js";
 import { demoRunInput } from "./everyday-inputs.js";
-import { demoPlan, previewSeedPlan } from "./everyday-runs.js";
+import { demoPlan, namedPerson, previewSeedPlan } from "./everyday-runs.js";
 import { planCopySeed } from "../profiles/seed-copy.js";
 
 type Authority = AuthorityDatabase["authority"];

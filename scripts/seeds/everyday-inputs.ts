@@ -3,8 +3,8 @@ import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/
 import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
 import { liveStates, type SeedSlot } from "../profiles/seed-run.js";
-import { namedPerson, rehireEmail, trackerRow } from "./everyday-books.js";
-import { demoPersonName } from "./everyday-runs.js";
+import { rehireEmail, trackerRow } from "./everyday-books.js";
+import { demoPersonName, namedPerson } from "./everyday-runs.js";
 
 const dayMs = 86_400_000;
 

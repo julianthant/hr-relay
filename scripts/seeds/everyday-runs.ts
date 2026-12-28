@@ -1,4 +1,4 @@
-import { z } from "zod";
+import type { z } from "zod";
 import { taskSpanPath } from "../../src/backend/logs/span-emitter.js";
 import type { SpanEventWire } from "../../src/models/events/span-wire.js";
 import { RunRecordSchema, type RunRecord } from "../../src/models/run/record.js";
@@ -29,23 +29,19 @@ export const demoPeople = [
 
 const personByState = ["succeeded", "waiting", "cancelled", "queued", "running", "cancelling", "needs-duo", "paused", "failed", "needs-review", "interrupted"];
 
-function demoPerson(state: string) {
-  const [name, eid, email] = demoPeople[Math.max(0, personByState.indexOf(state))];
-  const [first = name, last = name] = name.split(" ");
-  return { name, eid, email, first, last };
-}
-
-export const demoPersonName = (state: string): string => demoPerson(state).name;
+export const demoPersonName = (state: string): string => demoPeople[Math.max(0, personByState.indexOf(state))][0];
 
 type SeedRun = ReturnType<typeof planCopySeed>["runs"][number];
 
-const EmailInput = z.object({ email: z.email() });
+export function namedPerson(name: string | undefined): (typeof demoPeople)[number] {
+  const person = demoPeople.find(candidate => candidate[0] === name);
+  if (person === undefined) throw new Error(`sample-person-missing: ${String(name)}`);
+  return person;
+}
 
-function personFor({ run, state }: SeedRun) {
-  const input = EmailInput.safeParse(run.input.parsed.value);
-  const named = demoPeople.find(([, , email]) => input.success && email === input.data.email);
-  if (named !== undefined) return { name: named[0], eid: named[1], email: named[2] };
-  return demoPerson(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "interrupted" ? "interrupted" : state);
+function personFor({ run }: SeedRun) {
+  const [name, eid, email] = namedPerson(run.displayName);
+  return { name, eid, email };
 }
 
 export function demoPlan(plan: ReturnType<typeof planCopySeed>): ReturnType<typeof planCopySeed> {
