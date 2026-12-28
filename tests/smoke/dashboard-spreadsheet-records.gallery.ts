@@ -39,9 +39,20 @@ test("keeps the column names in view and names the person on every one of 96 rec
   await openRecords(page, "loaded");
   await expect(page.locator(".records-person").filter({ hasText: "Synthetic person" })).toHaveCount(96);
   const info = page.locator("thead th").filter({ hasText: "Person" }).getByRole("button", { name: "4 not fully identified", exact: true });
-  await info.press("Enter");
+  const exported = page.getByRole("button", { name: "Export", exact: true });
+  await exported.focus();
+  await expect(exported).toBeFocused();
+  await page.keyboard.press("Tab");
+  const region = page.getByRole("region", { name: "Record rows" });
+  if (await region.count()) {
+    await expect(region).toBeFocused();
+    await page.keyboard.press("Tab");
+  }
+  await expect(info).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog")).toContainText("Identity restricted");
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(info).toBeFocused();
   await page.locator("main").evaluate(main => { main.scrollTop = 1_800; });
   const head = await place(page, ".records-frame thead th");
@@ -78,15 +89,25 @@ test("keeps every column in place from loading to the rows and to a search", asy
     const { x, width } = cell.getBoundingClientRect();
     return { x, width };
   }));
+  await page.clock.install({ time: "2026-12-21T20:00:00Z" });
   await mountStory(page, "spreadsheets/records/loading");
   await expect(page.getByLabel("Loading records", { exact: true })).toBeVisible();
   const loading = await columns();
   expect(loading).toHaveLength(5);
   await openRecords(page, "people");
   expect(await columns()).toEqual(loading);
+  const progress = page.locator("thead .records-result").getByRole("status");
+  await expect(progress).toHaveCount(0);
+  await page.clock.pauseAt("2026-12-21T20:01:00Z");
   await page.getByRole("searchbox", { name: "Search records" }).fill("avery");
+  await expect(progress).toHaveText("Updating results…");
+  await expect(progress).toBeInViewport({ ratio: 1 });
+  await expect(progress).toHaveCSS("clip-path", "none");
+  await expect(page.locator(".records-person")).toHaveCount(8);
+  await page.clock.resume();
   const counts = page.getByRole("status").filter({ hasText: "3 records · 2 people" });
   await expect(counts).toHaveText("3 records · 2 people");
+  await expect(progress).toHaveCount(0);
   await expect(counts).toHaveCSS("clip-path", "inset(50%)");
   expect(await columns()).toEqual(loading);
 });
@@ -219,7 +240,12 @@ test("draws the line under a person's last record without a gap", async ({ page 
 
 test("keeps the failed download toast clear of the Records heading at minimum width", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 720 });
+  const viewport = page.locator('[data-slot="toast-viewport"]');
+  await mountStory(page, "spreadsheets/records/loading");
+  await expect(page.getByLabel("Loading records", { exact: true })).toBeVisible();
+  await expect(viewport).toHaveCSS("width", "224px");
   await openRecords(page, "export-failed");
+  await expect(viewport).toHaveCSS("width", "224px");
   await page.getByRole("button", { name: "All workflows Workflow" }).press("Enter");
   await page.getByRole("menuitemradio", { name: "Person Lookup" }).press("Enter");
   await page.getByRole("button", { name: "Export", exact: true }).click();
