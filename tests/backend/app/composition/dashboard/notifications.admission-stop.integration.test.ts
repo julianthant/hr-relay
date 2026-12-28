@@ -15,12 +15,61 @@ import { syntheticStateRoot } from "../../../../support/helpers/synthetic-storag
 const { fixture } = createNotificationCompositionTestWorld(() => createBoundProfileFixture({ sharedMachine: true }));
 type Outcome = "cancel" | "reply" | "silent" | "before-stop" | "after-stop";
 
-function holdReady(marker: string, outcome: Outcome) {
+function holdReady(marker: string, outcome: Outcome, registryFault?: string, registryPath?: string) {
   const preload = `
-    import { existsSync, writeFileSync } from "node:fs";
+    import fs, { existsSync, writeFileSync } from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    import { dirname, join } from "node:path";
     const send = process.send;
     const marker = ${JSON.stringify(marker)};
     const outcome = ${JSON.stringify(outcome)};
+    const registryFault = ${JSON.stringify(registryFault)};
+    const registryPath = ${JSON.stringify(registryPath)};
+    let granted = false;
+    let crossed = false;
+    let readingRegistry = false;
+    if (registryFault !== undefined) {
+      const { RuntimeAdmission } = await import(${JSON.stringify(new URL("../../../../../src/backend/storage/admission/admission.ts", import.meta.url).href)});
+      const read = RuntimeAdmission.prototype.readProfileRegistry;
+      RuntimeAdmission.prototype.readProfileRegistry = function () {
+        readingRegistry = true;
+        try { return read.call(this); }
+        finally { readingRegistry = false; }
+      };
+    }
+    process.on("message", message => { if (message.kind === "admit") granted = true; });
+    const open = fs.openSync;
+    const readFile = fs.readFileSync;
+    let registryDescriptor;
+    fs.openSync = function (path, ...args) {
+      if (registryFault !== undefined && granted && readingRegistry && !crossed && path === registryPath) {
+        crossed = true;
+        writeFileSync(marker, "");
+        if (outcome === "after-stop") {
+          const deadline = performance.now() + 10000;
+          while (!existsSync(marker + ".release")) {
+            if (performance.now() > deadline) throw new Error("registry-barrier-expired");
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+          }
+        }
+        if (registryFault === "observation-changed") {
+          writeFileSync(join(dirname(dirname(path)), "synthetic-registry-change"), "");
+        }
+      }
+      const descriptor = open.call(this, path, ...args);
+      if (readingRegistry && path === registryPath) registryDescriptor = descriptor;
+      return descriptor;
+    };
+    fs.readFileSync = function (path, ...args) {
+      if (readingRegistry && path === registryDescriptor && registryFault !== "observation-changed") {
+        if (registryFault === "non-error") throw { detail: "Synthetic private data" };
+        const error = new Error(registryFault);
+        error.stack = "runtime-control: profile-registry-observation-changed";
+        throw error;
+      }
+      return readFile.call(this, path, ...args);
+    };
+    syncBuiltinESMExports();
     process.send = function (message, ...args) {
       if (outcome === "before-stop" && message.kind === "failed") {
         return send.call(this, message, error => {
@@ -83,7 +132,8 @@ function shutdown(notificationObserver: ReturnType<typeof createTestTrustNotific
   return { dashboard, close, prepare, producer: activity.mock.calls[0][1] };
 }
 
-async function stopDuringAdmission(phase: string, outcome: Outcome) {
+async function stopDuringAdmission(phase: string, outcome: Outcome,
+  registry?: { fault: string; category: string; causes: string[] }) {
   const f = await fixture();
   await using _fixture = { [Symbol.asyncDispose]: f.close };
   const admission = syntheticStateRoot(f.root);
@@ -92,7 +142,7 @@ async function stopDuringAdmission(phase: string, outcome: Outcome) {
   const { observer } = createTestTrustNotifications({ admission, database: f.db, clock: f.clock,
     ids: sequentialIdFactory("health"), reader: f.reader, stateRoot: f.root });
   const marker = join(f.root, "before-ready");
-  using _loader = holdReady(marker, outcome);
+  using _loader = holdReady(marker, outcome, registry?.fault, join(admission.lifetime.workspace, ".tracker", "data", "machine", "profiles.json"));
   using owned = vi.spyOn(RuntimeLifetimeLock.prototype, "observeOwnedChildClosure");
   using closed = vi.spyOn(RuntimeLifetimeLock.prototype, "assertOwnedChildClosed");
   using write = vi.spyOn(f.db.dashboard, "writeNotificationHealth");
@@ -106,6 +156,7 @@ async function stopDuringAdmission(phase: string, outcome: Outcome) {
   await using _drain = { async [Symbol.asyncDispose]() { await drain(); } };
   using resources = new DisposableStack();
   let failedReply = false;
+  let failedMessage: unknown;
   using transfers = vi.spyOn(lifetime, "share").mockImplementation(child => {
     const exited = new Promise<void>(resolve => child.once("close", () => resolve()));
     children.defer(() => exited);
@@ -113,7 +164,10 @@ async function stopDuringAdmission(phase: string, outcome: Outcome) {
       if (child.exitCode === null && child.signalCode === null && !child.kill("SIGKILL")) throw new Error("health-helper-stop-failed");
     });
     child.on("message", (message: unknown) => {
-      if (typeof message === "object" && message !== null && "kind" in message && message.kind === "failed") failedReply = true;
+      if (typeof message === "object" && message !== null && "kind" in message && message.kind === "failed") {
+        failedReply = true;
+        failedMessage = message;
+      }
     });
     sends.push(trace(child));
     return share(child);
@@ -165,6 +219,9 @@ async function stopDuringAdmission(phase: string, outcome: Outcome) {
     expect(aborted).toBe(true);
     expect(beforeRelease).toEqual(["lock", "grant"]);
     await pass;
+    if (registry !== undefined) {
+      expect(failedMessage).toEqual({ kind: "failed", stage: "profile-registry", registryRefusal: registry.category, causes: registry.causes });
+    }
     if (outcome === "cancel") {
       expect(failure).toBeUndefined();
       await expect(observer.stop()).resolves.toBeUndefined();
@@ -179,7 +236,8 @@ async function stopDuringAdmission(phase: string, outcome: Outcome) {
       expect(refusal).toMatchObject({
         message: "authority-source-closure-unproved",
         errors: [
-          { message: "witness-write-admission-release-unproved", witnessAdmission: { disconnected: true, failedReply: outcome !== "silent" } },
+          { message: "witness-write-admission-release-unproved", witnessAdmission: { disconnected: true, failedReply: outcome !== "silent",
+            ...(registry === undefined ? {} : { refusal: { stage: "profile-registry", aborted: outcome === "after-stop", registryRefusal: registry.category } }) } },
           { message: "witness-write-admission-exited", cause: { code: "WITNESS_WRITE_EXIT_CODE_1" } },
           { message: "health-observation-stopped", healthCancellation: `health-${phase}-stop` },
         ],
@@ -227,5 +285,33 @@ it.each(["before-stop", "after-stop"] as const)("locates one filtered admission 
     "witness-write-admission-release-unproved", "witness-write-admission-exited", "health-observation-stopped", "witness-write-exit-code-1",
     "health-active-stop", "witness-admitting", "witness-disconnect-observed", "witness-failed-reply-received", "witness-filtered-1",
     "witness-stage-ready-reply", `witness-reply-${order}`,
+  ]);
+});
+
+it.each(["before-stop", "after-stop"] as const)("classifies a real after-grant registry observation refusal received %s", async order => {
+  expect(await stopDuringAdmission("active", order, {
+    fault: "observation-changed", category: "observation-changed", causes: ["runtime-control"],
+  })).toEqual([
+    "custody-unproved", "custody-unproved", "custody-unproved", "authority-source-closure-unproved",
+    "witness-write-admission-release-unproved", "witness-write-admission-exited", "health-observation-stopped", "witness-write-exit-code-1",
+    "health-active-stop", "witness-admitting", "witness-disconnect-observed", "witness-failed-reply-received", "witness-filtered-1",
+    "witness-stage-profile-registry", "witness-registry-observation-changed", `witness-reply-${order}`,
+  ]);
+});
+
+it.each([
+  { label: "locator", fault: "runtime-control: profile-machine-authority-changed", category: "locator-changed", causes: ["runtime-control"] },
+  { label: "continuity", fault: "runtime-control: profile-registry-continuity-mismatch", category: "continuity-mismatch", causes: ["runtime-control"] },
+  { label: "publication", fault: "runtime-control: profile-registry-publication-pending", category: "publication-pending", causes: ["runtime-control"] },
+  { label: "suffix", fault: "runtime-control: profile-registry-observation-changed synthetic-private-data", category: "other", causes: ["runtime-control"] },
+  { label: "non-error", fault: "non-error", category: "other", causes: ["cause-unknowncause"] },
+  { label: "private-text", fault: "Synthetic private text /synthetic/private/path runtime-control: profile-registry-observation-changed",
+    category: "other", causes: ["cause-error"] },
+])("masks $label registry read errors as $category without changing its causes", async registry => {
+  expect(await stopDuringAdmission("active", "before-stop", registry)).toEqual([
+    "custody-unproved", "custody-unproved", "custody-unproved", "authority-source-closure-unproved",
+    "witness-write-admission-release-unproved", "witness-write-admission-exited", "health-observation-stopped", "witness-write-exit-code-1",
+    "health-active-stop", "witness-admitting", "witness-disconnect-observed", "witness-failed-reply-received", "witness-filtered-1",
+    "witness-stage-profile-registry", `witness-registry-${registry.category}`, "witness-reply-before-stop",
   ]);
 });
