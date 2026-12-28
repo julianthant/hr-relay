@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { analyticsBuckets, analyticsPeriodLabel, bucketCounts, countScale, rowTypicalSeconds, type AnalyticsWorkflow } from "../../../../src/dashboard/surfaces/activity/analytics-model.js";
+import { bucketTimes, analyticsBuckets, analyticsPeriodLabel, bucketCounts, countScale, rowTypicalSeconds, type AnalyticsWorkflow } from "../../../../src/dashboard/surfaces/activity/analytics-model.js";
 
 const workflow: AnalyticsWorkflow = { id: "w", label: "W", done: 3, failed: 1, attention: 0, typicalSeconds: 60, failedAt: [],
   days: [{ date: "2026-09-20", done: 2, failed: 0, attention: 0, seconds: 50 }, { date: "2026-09-22", done: 1, failed: 1, attention: 0, seconds: 70 }] };
@@ -55,18 +55,18 @@ it("uses measured runs in the selected workflows for a partial week, never daily
   const range = { from: "2026-08-23", to: "2026-09-22" };
   const weekly = { ...range, from: "2026-08-16" };
   const rows = [
-    { day: "2026-09-19", workflowId: "w", seconds: 1 },
-    { day: "2026-09-20", workflowId: "w", seconds: 0 },
-    { day: "2026-09-20", workflowId: "w", seconds: 50 },
-    { day: "2026-09-22", workflowId: "w", seconds: 70 },
-    { day: "2026-09-22", workflowId: "w", seconds: null },
-    { day: "2026-09-22", workflowId: "other", seconds: 3 },
+    { day: "2026-09-19", workflowId: "w", terminal: true, durationMs: 1000 },
+    { day: "2026-09-20", workflowId: "w", terminal: true, durationMs: 0 },
+    { day: "2026-09-20", workflowId: "w", terminal: true, durationMs: 50123 },
+    { day: "2026-09-22", workflowId: "w", terminal: true, durationMs: 70000 },
+    { day: "2026-09-22", workflowId: "w", terminal: true, durationMs: null },
+    { day: "2026-09-22", workflowId: "w", terminal: false, durationMs: 10 },
+    { day: "2026-09-22", workflowId: "other", terminal: true, durationMs: 3000 },
   ];
-  const last = analyticsBuckets(weekly, [workflow], rows).at(-1);
-  assert.equal(last?.date, "Sep 20 – 22, 2026");
-  assert.equal(last?.typicalSeconds, 50);
+  assert.equal(analyticsBuckets(weekly, [workflow]).at(-1)?.date, "Sep 20 – 22, 2026");
   assert.equal(analyticsBuckets(weekly, [workflow]).at(-1)?.typicalSeconds, null);
-  assert.equal(analyticsBuckets(range, [workflow], rows).at(-3)?.typicalSeconds, 0);
-  const other = { ...workflow, id: "other" };
-  assert.equal(analyticsBuckets(weekly, [workflow, other], rows).at(-1)?.typicalSeconds, 3);
+  const times = bucketTimes(weekly, rows);
+  assert.equal(times.get("w")?.get(5), 50.123);
+  assert.equal(times.get(undefined)?.get(5), 3);
+  assert.equal(bucketTimes(range, rows).get("w")?.get(28), 0);
 });
