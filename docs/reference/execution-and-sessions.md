@@ -998,7 +998,9 @@ and applies each step in one authority transaction. An earlier version in a reco
 is valid only across proved Pause edits since the last claim, heartbeat or step.
 
 An operator Pause needs the matching run, worker or application command and audit.
-Shutdown and sign-out record their origin in the lifecycle request. Resume before the worker
+**Pause all and quit** records a shutdown Pause and needs its application command,
+matching target version and applied audit. A profile drain records shutdown or sign-out
+directly in the lifecycle request without an application command. Resume before the worker
 stops withdraws the request. The journal records this as another advancing Pause with the
 same continuation and the Resume command ID. A later Pause starts a new request.
 A settled Resume captures the paused version, checkpoints and gates. Both forms need the

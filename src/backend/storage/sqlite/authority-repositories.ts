@@ -92,7 +92,7 @@ type CommandRepository = Readonly<{
   listStarts(state: "admitted" | "refused"): readonly Extract<z.infer<typeof CommandRequestSchema>, { family: "start" }>[];
   listRunRenames(runId: string, expectedVersion: number): readonly z.infer<typeof CommandRequestSchema>[];
   listRunResumes(runId: string, expectedVersion: number, appliedOnly?: boolean): readonly z.infer<typeof CommandRequestSchema>[];
-  listRunBumpCommands(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listRunPauses(runId: string, expectedVersion?: number): readonly z.infer<typeof CommandRequestSchema>[];
+  listRunBumpCommands(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listRunPauses(runId: string, version?: number, appliedOnly?: boolean): readonly CommandNoticeRead["request"][];
   listRunWriteAnswers(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listUnsettledParkedChecks(runId: string): readonly z.infer<typeof CommandRequestSchema>[];
 }>;
 type CommandAuditRepository = Readonly<{

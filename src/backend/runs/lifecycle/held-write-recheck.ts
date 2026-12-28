@@ -1,7 +1,7 @@
 import type { CheckAnswer } from "./held-check-prefix.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { continuationSnapshot } from "../../storage/sqlite/run-continuation.js";
-import { appliedLifecycleCommand, claimedPause, interruptEdit, operatorPause, provedResume, sameContinuation, type Applied } from "./held-check-claim.js";
+import { appliedLifecycleCommand, claimedPause, interruptEdit, authenticatedPause, provedResume, sameContinuation, type Applied } from "./held-check-claim.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -133,7 +133,7 @@ function interruptRevision(repositories: AuthorityRepositories, run: RunRecord, 
     edits.pause = undefined;
   } else {
     if (!sameContinuation(edit.applied.continuation, edits.continuation)) return false;
-    if ((edit.request.origin ?? "operator") === "operator" && !operatorPause(repositories, run, undefined, edit)) return false;
+    if (!authenticatedPause(repositories, run, undefined, edit)) return false;
     edits.pause = edit;
   }
   return true;

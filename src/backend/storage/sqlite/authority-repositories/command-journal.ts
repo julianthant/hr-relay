@@ -15,14 +15,12 @@ import type { AuthorityRepositories } from "../authority-repositories.js";
 import { JsonRowSchema } from "../authority-run-evidence.js";
 import { commandFromRow } from "../command-record-row.js";
 import type { AuthorityConnection, AuthorityNativeOperations } from "./connection.js";
-
 type IdentityConnection = Pick<AuthorityConnection, "bulkReservations" | "ownsCredentialCommandId" | "prepare" | "readCommandRow" | "transactionMode">;
 type CommandConnection = IdentityConnection & Pick<AuthorityConnection, "authorityWrite" | "parseNativeRow" | "readRecord"> & Readonly<{
   nativeOperations: Pick<AuthorityNativeOperations, "insertNativeCommand" | "settleNativeCommand">;
 }>;
 type CommandJournalRepositories = Pick<AuthorityRepositories, "commandAudits" | "commands">;
 type StoredCommand = z.infer<typeof StoredAuthorityCommandRecordSchema>;
-
 const RecordKeyRowSchema = z.strictObject({ id: z.string() });
 const ProtectedSettingsWriteIdLookupSchema = z.strictObject({
   writeId: z.uuid(),
@@ -32,7 +30,6 @@ function readParentId(connection: IdentityConnection, commandId: string) {
   const row = connection.prepare("SELECT parent_id AS parent_id FROM commands WHERE id = ?").get(commandId);
   return row === undefined ? undefined : z.strictObject({ parent_id: z.string().nullable() }).parse(row).parent_id;
 }
-
 function getBulk(connection: IdentityConnection, commandId: string) {
   const row = connection.readCommandRow(commandId);
   if (row === undefined) return undefined;
@@ -40,7 +37,6 @@ function getBulk(connection: IdentityConnection, commandId: string) {
   if (!("kind" in stored) || stored.kind !== "bulk-parent") throw new CommandIdentityConflictError();
   return BulkParentCommandRecordSchema.parse(stored).acceptance;
 }
-
 function assertParentMembership(connection: IdentityConnection, record: StoredCommand, parentCommandId: string): void {
   const acceptance = getBulk(connection, parentCommandId);
   if (acceptance === undefined || !("family" in record) || record.family !== "run"
@@ -48,7 +44,6 @@ function assertParentMembership(connection: IdentityConnection, record: StoredCo
     throw new CommandIdentityConflictError("command-group invalid parent membership");
   }
 }
-
 type ReservationConnection = Pick<AuthorityConnection, "prepare"> & Readonly<{ savepointRollbacks(): number }>;
 
 function readBulkReservations(connection: ReservationConnection): ReadonlyMap<string, readonly string[]> {
@@ -126,6 +121,11 @@ type RunCommandKind = Readonly<{ family: "run"; type: "resume" | "rename" | "bum
 
 function listRunCommands(connection: CommandConnection, { family, type, appliedOnly }: RunCommandKind & { appliedOnly?: boolean }, runId: string, version?: number) {
   const id = RunIdSchema.parse(runId);
+  if (type === "pause" && appliedOnly === false && version !== undefined) {
+    return connection.prepare(`SELECT * FROM commands WHERE family='application' AND json_extract(request_json,'$.type')='pause-all-and-quit'
+      AND EXISTS (SELECT 1 FROM json_each(request_json,'$.payload.targets') WHERE json_extract(value,'$.runId')=? AND json_extract(value,'$.expectedVersion')=?)`)
+      .all(id, version).map(row => parseCommand(commandFromRow(row)));
+  }
   const interrupt = (type === "pause" || appliedOnly) && version !== undefined;
   const filter = interrupt
     ? `family IN ('run','application','worker-browser') AND json_extract(request_json,'$.type') IN (SELECT value FROM json_each(?))
@@ -134,7 +134,7 @@ function listRunCommands(connection: CommandConnection, { family, type, appliedO
        AND json_extract(value,'$.before')=? AND json_extract(value,'$.after')=?)`
     : `family=? AND json_extract(request_json,'$.type')=? AND json_extract(request_json,'$.target.runId')=?
        AND (? IS NULL OR json_extract(request_json,'$.target.expectedVersion')=?)`;
-  const kinds = type === "pause" ? ["pause", "pause-all", "pause-worker"] : ["resume", "resume-worker"];
+  const kinds = type === "pause" ? ["pause", "pause-all", "pause-all-and-quit", "pause-worker"] : ["resume", "resume-worker"];
   return connection.prepare(`SELECT * FROM commands WHERE ${filter} ORDER BY id`)
     .all(...(interrupt ? [JSON.stringify(kinds), id, version, version + 1] : [family, type, id, version ?? null, version ?? null])).map(row => parseCommand(commandFromRow(row)));
 }
@@ -273,7 +273,7 @@ export function createCommandJournalRepositories(connection: CommandConnection):
       listRunRenames: (runId: string, expectedVersion: number) => listRunCommands(connection, { family: "run", type: "rename" }, runId, expectedVersion),
       listRunResumes: (runId: string, expectedVersion: number, appliedOnly = false) => listRunCommands(connection, { family: "run", type: "resume", appliedOnly }, runId, expectedVersion),
       listRunBumpCommands: (runId: string) => listRunCommands(connection, { family: "run", type: "bump" }, runId),
-      listRunPauses: (runId: string, version?: number) => listRunCommands(connection, { family: "run", type: "pause" }, runId, version),
+      listRunPauses: (runId: string, version?: number, appliedOnly = true) => listRunCommands(connection, { family: "run", type: "pause", appliedOnly }, runId, version),
       listRunWriteAnswers: (runId: string) => WRITE_ANSWERS.flatMap(type => listRunCommands(connection, { family: "run", type }, runId)),
       listUnsettledParkedChecks: (runId: string) => listUnsettledParkedChecks(connection, runId),
       assertIdentity: (input: unknown, parentCommandId?: string) => { assertCommandIdentity(connection, AuthorityCommandRecordSchema.parse(input), parentCommandId); },

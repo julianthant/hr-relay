@@ -240,7 +240,8 @@ function assertPauseProof(reopened: AuthorityDatabase, lifecycle: ReturnType<typ
     const intercept = vi.spyOn(reopened, "withAuthorityTransaction").mockImplementation(
       <Result>(work: (repositories: AuthorityRepositories) => Result) => transaction(repositories => work({
         ...repositories,
-        commands: { ...repositories.commands, listRunResumes: (id, version, appliedOnly) => {
+        commands: { ...repositories.commands, listRunPauses: (id, version, applied) => boundary === "quit" && hidden === "missing Pause audit" && applied !== false
+          ? [] : repositories.commands.listRunPauses(id, version, applied), listRunResumes: (id, version, appliedOnly) => {
           const sources = repositories.commands.listRunResumes(id, version, appliedOnly);
           if (hidden === "missing Resume") return [];
           return hidden === "ambiguous Resume" ? [...sources, ...sources] : sources;

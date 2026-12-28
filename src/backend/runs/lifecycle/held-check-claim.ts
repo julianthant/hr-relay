@@ -141,11 +141,19 @@ function ownsClaim(command: ParkCommand, runId: string, owner: Claim) {
   return canonicalJsonStringify(command.request) === canonicalJsonStringify({ commandId, runId, claim });
 }
 
-export function operatorPause(repositories: AuthorityRepositories, run: RunRecord, claim: Claim | undefined, edit: NonNullable<ReturnType<typeof interruptEdit>>) {
+function applicationPauseId(repositories: AuthorityRepositories, run: RunRecord, commandId: string) {
+  return stopPauseCommandId(root => lifecycleCommandId("application-pause", { commandId, runId: root }), run, id => repositories.runs.get(id));
+}
+
+export function authenticatedPause(repositories: AuthorityRepositories, run: RunRecord, claim: Claim | undefined, edit: NonNullable<ReturnType<typeof interruptEdit>>) {
   const { runId, expectedVersion, commandId } = edit.request;
+  if (edit.request.origin === "sign-out") return true;
   const sources = repositories.commands.listRunPauses(runId, expectedVersion);
+  const shutdown = edit.request.origin === "shutdown";
+  if (shutdown && !sources.length) return !repositories.commands.listRunPauses(runId, expectedVersion, false)
+    .some(source => applicationPauseId(repositories, run, source.commandId) === commandId);
   const source = sources.length === 1 ? sources[0] : undefined;
-  if (!source || source.requestedBy !== LOCAL_OPERATOR_ACTOR_ID) return false;
+  if (!source || source.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || shutdown !== (source.type === "pause-all-and-quit")) return false;
   if (source.family === "run") return source.type === "pause" && authenticatedRunEdit(repositories, source, runId, expectedVersion + 1)
     && commandId === lifecycleCommandId("operator-pause", source.commandId);
   const audit = repositories.commandAudits.findByCommand(source.commandId);
@@ -160,10 +168,10 @@ export function operatorPause(repositories: AuthorityRepositories, run: RunRecor
 function matchesPauseSource(repositories: AuthorityRepositories, run: RunRecord, claim: Claim | undefined,
   { source, request, affected }: { source: CommandRequest; request: NonNullable<ReturnType<typeof interruptEdit>>["request"]; affected: string }) {
   const { runId, expectedVersion, commandId } = request;
-  if (source.family === "application" && source.type === "pause-all") {
+  if (source.family === "application" && (source.type === "pause-all" || source.type === "pause-all-and-quit")) {
     const targets = source.payload.targets.filter(target => target.runId === runId);
     return source.source === "dashboard" && targets.length === 1 && targets[0]?.expectedVersion === expectedVersion
-      && commandId === stopPauseCommandId(root => lifecycleCommandId("application-pause", { commandId: source.commandId, runId: root }), run, id => repositories.runs.get(id))
+      && commandId === applicationPauseId(repositories, run, source.commandId)
       && affected === canonicalJsonStringify([{ family: "application", runtimeGeneration: source.target.runtimeGeneration }]);
   }
   return claim !== undefined && source.family === "worker-browser" && source.type === "pause-worker" && source.target.workerId === claim.workerId
@@ -180,7 +188,7 @@ function claimedInterrupt(repositories: AuthorityRepositories, run: RunRecord, v
     if (!provedResume(repositories, run, progress.pause, edit)) return false;
     progress.pause = undefined;
   } else {
-    if ((edit.request.origin ?? "operator") === "operator" && !operatorPause(repositories, run, progress.claim, edit)) return false;
+    if (!authenticatedPause(repositories, run, progress.claim, edit)) return false;
     progress.interrupted = true;
     progress.pause = edit;
   }
