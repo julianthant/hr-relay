@@ -27,7 +27,7 @@ function headerlessOpening(saved: ReturnType<ProfileCredentials["stateCredential
 async function assertSampleEnvironment(transport: DashboardTransport, signal?: AbortSignal): Promise<void> {
   const environment = await readWithDeadline(signal => createShellQueries(transport).environment(signal), "DASHBOARD_READ_FAILED", undefined, signal)
     .catch((error: unknown) => { throw schemaError(statePath, error); });
-  if (!("scenario" in environment)) throw schemaError(statePath, "missing profile credential");
+  if (!("scenario" in environment) || "interactive" in environment) throw schemaError(statePath, "missing profile credential");
 }
 
 async function readOpening(transport: DashboardTransport, saved: ReturnType<ProfileCredentials["stateCredentials"]>, valid: () => boolean, signal?: AbortSignal) {

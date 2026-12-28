@@ -127,7 +127,11 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   const mountActive = activeMount(ctx);
   const readState = stateReader(ctx, waitThrough, startupOpening(ctx, mountActive));
   app.get("/api/v1/profile/state", c => readState(c));
-  app.get("/api/v1/environment", local, c => { c.header("Cache-Control", "no-store"); return c.json(DashboardEnvironmentSchema.parse({ kind: "installed", profile: runtimeProfile })); });
+  app.get("/api/v1/environment", local, c => {
+    c.header("Cache-Control", "no-store");
+    return c.json(DashboardEnvironmentSchema.parse({ kind: "installed", profile: runtimeProfile,
+      ...(input.interactive === undefined ? {} : { scenario: input.interactive.scenario, interactive: true }) }));
+  });
   app.use("/api/v1/profile/delete-account", operatorMutationIngressGuard);
   app.use("/api/v1/profile/onboarding/*", operatorMutationIngressGuard);
   app.use("/api/v1/profile/account/details", operatorMutationIngressGuard);
@@ -143,7 +147,8 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   if (bundle !== undefined) app.use("*", staticBundleHandler(bundle));
   app.notFound(c => c.json(PublicProfileStateSchema.parse({ state: "refused", code: "PROFILE_SESSION_STALE" }), 401));
   const listener = await (async () => {
-    try { return await startDashboardHttpServer({ app, port: input.backendPortOverride ?? input.isolation.backendPort }); }
+    try { return await startDashboardHttpServer({ app, port: input.backendPortOverride ?? input.isolation.backendPort,
+      ...(input.interactive === undefined ? {} : { refuse: input.interactive.refuse }) }); }
     catch (error) {
       try { await profileRuntime?.logout.close(); } catch (cleanup) { throw new RuntimeCustodyUncertainError([error, cleanup]); }
       throw error;

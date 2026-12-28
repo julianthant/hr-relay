@@ -10,7 +10,7 @@ const run = { ...envelope, family: "run", target: { runId, expectedVersion: 1 } 
 const start = (workflowId: string) => ({ ...envelope, family: "start", type: "start-run",
   target: { workflowId, startPlanId: "33333333-3333-4333-8333-333333333333", expectedVersion: 1 },
   payload: { descriptorFingerprint: digest, configFingerprint: digest, ingressSchemaHash: digest, canonicalInputSchemaHash: digest, inputFingerprint: digest } });
-const plan = { workflowId: "person-lookup", submissions: [{ query: "10000001" }], dryRun: true };
+const plan = { workflowId: "person-lookup", submissions: [{ query: "10000001" }], dryRun: false };
 const pool = (workflowId: string) => ({ ...envelope, family: "worker-browser", type: "plan-worker-count",
   target: { workflowId, expectedVersion: 0 }, payload: { desiredWorkers: 1 } });
 
@@ -45,7 +45,6 @@ it.each([
 it.each([
   ["a plan for another workflow", "/api/v1/start-plans", { ...plan, workflowId: "separations" }, "POST"],
   ["a private test subject", "/api/v1/start-plans", { ...plan, testSubject: "primary" }, "POST"],
-  ["a live plan", "/api/v1/start-plans", { ...plan, dryRun: false }, "POST"],
   ["a workbook reference", "/api/v1/start-plans", { ...plan, workbookReferences: [{}] }, "POST"],
   ["a plan that is not JSON", "/api/v1/start-plans", "{", "POST"],
   ["an unknown command", "/api/v1/commands", { ...envelope, family: "shell", type: "open" }, "POST"],

@@ -21,6 +21,7 @@ export interface DashboardHttpServerDeps {
   readonly port: number;
   readonly hostname?: string;
   readonly observation?: DashboardHttpObservation;
+  readonly refuse?: (request: Request) => Promise<Response | undefined>;
   readonly onTransferError?: (error: Error) => void;
 }
 
@@ -115,7 +116,7 @@ async function handleRequest(transfers: HttpTransfers, request: Request, binding
     ...(request.method === "GET" || request.method === "HEAD" ? {} : { body: request.body, duplex: "half" }),
   });
   try {
-    const response = await app.fetch(routed);
+    const response = await transfers.deps.refuse?.(routed) ?? await app.fetch(routed);
     transfer.isEventStream = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() === "text/event-stream";
     if (abort.signal.aborted) {
       try { await response.body?.cancel(abort.signal.reason); } catch (cleanup: unknown) { transfers.settleFailure(transfer, asError(cleanup), "owner"); }

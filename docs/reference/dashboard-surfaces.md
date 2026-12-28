@@ -69,8 +69,8 @@ The bottom-right corner label names what is running. The build stamps the branch
 into the page; a build with `--ref` takes the branch from that ref. The backend serves
 `GET /api/v1/environment`: an installed runtime returns its profile, and a seeded launch also returns
 the scenario recorded in its store marker. Staging, development and branch copies show
-`<branch> · <commit>`. Production shows `Production · <commit>`. A seeded dashboard shows `<branch> · <commit> · Seeded · <scenario>`, so only
-seeded data carries the `Seeded` tag. A missing branch or commit shows Unknown environment. A failed read
+`<branch> · <commit>`. Production shows `Production · <commit>`. A seeded dashboard shows `<branch> · <commit> · Seeded · <scenario>` and an
+interactive one shows `<branch> · <commit> · Seeded · Interactive`, so only seeded data carries the `Seeded` tag. A missing branch or commit shows Unknown environment. A failed read
 shows the failure notice in place of the label.
 
 The desktop canvas never changes into a phone layout. Queue stays beside Logs; below the minimum,
