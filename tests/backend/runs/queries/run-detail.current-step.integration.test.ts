@@ -46,6 +46,7 @@ describe("the current step in Queue and Run Detail", () => {
   it("keeps the finished part of a stage the run has left", async () => {
     const { detail } = await serve(FILING);
     const review = detail.timeline.steps?.find(step => step.key === "identity-review");
+    assert.equal(review?.state, "pending");
     assert.equal(review?.members.find(member => member.nodeId === "approval")?.state, "done");
     assert.equal(review?.members.find(member => member.nodeId === "comparison")?.state, "pending");
   });
