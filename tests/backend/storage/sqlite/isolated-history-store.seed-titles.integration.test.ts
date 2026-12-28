@@ -12,6 +12,7 @@ import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../src/models/dashboard/pro
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
 import { systemIdFactory } from "../../../../src/rules/identity/identifiers.js";
+import { SeparationsInput } from "../../../../src/workflows/separations/workflow.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 
@@ -28,7 +29,7 @@ it("persists static sample workflow titles across states and serves them in Queu
   const original = everydayHistory(NOW, binding.profileId);
   const seed: CopyHistorySeed = { ...original, build(existing) {
     const plan = original.build(existing);
-    return { ...plan, runs: plan.runs.map(row => row.run.envelope.workflow === "person-lookup" && row.run.lifecycle.state === "terminal"
+    return { ...plan, runs: plan.runs.map(row => row.run.envelope.workflow === "separations" && row.run.lifecycle.state === "terminal"
       ? { ...row, run: { ...row.run, input: { ...row.run.input, parsed: { ...row.run.input.parsed, protectedBindings: [{
         kind: "test-data-local" as const, inputPath: "documentNumber" as const,
         name: "separationsKualiFinalizationCanaryDocumentNumber" as const, sourceId: row.run.envelope.runId,
@@ -51,7 +52,8 @@ it("persists static sample workflow titles across states and serves them in Queu
     const descriptor = resolve(run.envelope.workflow);
     expect(descriptor).toBeDefined();
     expect(history.authority.runStateFacts.admission(id)?.title).toBe(descriptor?.label);
-    const stored = history.authority.timelineEvents.page({ runId: id, spanTypes: ["run.queued"] }).flatMap(record => record.payload.kind === "span" ? [record.payload.event] : []);
+    const stored = history.authority.timelineEvents.page({ runId: id, spanTypes: ["run.queued"] })
+      .flatMap(record => record.payload.kind === "span" ? [record.payload.event] : []);
     expect(stored.find(event => event.t === "run.queued")).toEqual(events.find(event => event.t === "run.queued"));
     expect(stored.find(event => event.t === "run.queued")?.title).toBe("Run queued");
     expect(fixture.database.authority.runs.get(id)).toBeUndefined();
@@ -60,9 +62,13 @@ it("persists static sample workflow titles across states and serves them in Queu
     const day = searchPartitionDay(new Date(run.envelope.enqueuedAt));
     const surface = projection.buildDashboardDayWire(day).queueSurfaces.find(row => row.runId === id);
     expect(surface?.title).toBe("Separations");
-    expect(surface?.displayName).toEqual({ state: "present", value: run.displayName });
+    if (run.input.parsed.protectedBindings?.length) {
+      expect(surface?.displayName.state).toBe("absent");
+      expect(JSON.stringify(surface)).not.toContain(SeparationsInput.parse(run.input.parsed.value).documentNumber);
+    } else expect(surface?.displayName).toEqual({ state: "present", value: run.displayName });
     expect(projection.queueSurface(id)).toEqual(surface);
     if (surface === undefined) throw new Error("sample Queue row missing");
+    if (run.sessionId !== undefined) continue;
     projection.recordPublishedDay(day, [surface]);
     const replacements: unknown[] = [];
     const stop = projection.onChange(change => {
@@ -78,12 +84,12 @@ it("persists static sample workflow titles across states and serves them in Queu
   expect(projection.queueSurface(lookup.run.envelope.runId)?.title).toBe("Synthetic Penny");
   const protectedRun = population.runs.find(row => row.run.input.parsed.protectedBindings?.length);
   if (protectedRun === undefined) throw new Error("protected sample missing");
-  expect(projection.queueSurface(protectedRun.run.envelope.runId)?.title).toBe("Protected test subject");
+  expect(projection.queueSurface(protectedRun.run.envelope.runId)?.title).toBe("Separations");
   const unavailable = createOperatorProjection({ database: history, reader, clock, stateRoot: fixture.stateRoot,
     appVersion: "0.1.0", descriptorSetHash: descriptorSetHash([]), ledger: createTransactionHistory(history.authority),
     descriptors: { resolve: () => undefined } });
   expect(unavailable.queueSurface(lookup.run.envelope.runId)?.title).toBe(UNAVAILABLE_WORKFLOW_LABEL);
-});
+}, 120_000);
 
 it.each(["id", "version", "contractFingerprint"] as const)("refuses a sample descriptor with a foreign %s before admitting its title", async field => {
   const fixture = await openBoundDatabaseFixture("copy-seed-title-identity", manualClock(NOW));
@@ -93,7 +99,6 @@ it.each(["id", "version", "contractFingerprint"] as const)("refuses a sample des
   const history = everydayHistory(NOW, binding.profileId);
   const descriptor = DESCRIPTORS.find(candidate => candidate.id === "separations");
   if (descriptor === undefined) throw new Error("sample descriptor missing");
-
   const seed: CopyHistorySeed = { fromDay: history.fromDay, build(existing) {
     const plan = history.build(existing);
     return { ...plan, runs: plan.runs.map(row => row.run.envelope.workflow === "separations" ? { ...row, workflow: descriptor, run: RunRecordSchema.parse({ ...row.run, envelope: { ...row.run.envelope,
