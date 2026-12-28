@@ -618,8 +618,10 @@ pending and remaining changes still save once the current day serves the matchin
 save refreshes a stale row once unless the day changes first. Conflicting drafts
 remain visible until the operator discards them. Footer Discard and Ctrl+Z restore the exact prior
 selected set. If Discard disables or removes the focused button and focus falls back to the
-dialog, focus returns to the last focused record heading so Ctrl+Z works once Discard finishes. Moving focus to another control takes precedence
-over that return after Discard or Undo. Deselecting every record alone leaves the editor open.
+dialog, focus returns to the last focused record heading so Ctrl+Z works once Discard finishes.
+If the operator tabs to **Record N needs review** while Discard refreshes the records and the
+refresh removes that button, focus returns to that record’s heading. Moving to a control that
+remains available, including Close, takes precedence after Discard or Undo. Deselecting every record alone leaves the editor open.
 
 The failed child’s Logs body offers Retry when the server allows it. When changed record evidence invalidates
 earlier corrections or review choices, the existing warning banner names the source page and revision.

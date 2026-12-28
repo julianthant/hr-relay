@@ -79,8 +79,9 @@ const editableTarget = (event: KeyboardEvent<HTMLElement>): boolean => event.tar
 const isUndoKey = (event: KeyboardEvent<HTMLElement>): boolean => !(event.defaultPrevented || event.repeat || event.altKey || event.shiftKey)
   && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z";
 
-function ReviewFooter({ cards, approval, disabled, actions, refocus, openProblem }: {
+function ReviewFooter({ cards, approval, disabled, actions, refocus, openProblem, trackFocus }: {
   cards: readonly RecordReviewCard[]; approval: RecordReviewProps["approval"]; disabled: boolean;
+  trackFocus: (id: string, target: HTMLElement) => void;
   actions: Pick<RecordReviewActions, "onApprove" | "onDiscard">; refocus: (trigger: HTMLButtonElement) => void; openProblem: (id: string) => void;
 }) {
   const { onApprove, onDiscard } = actions;
@@ -100,7 +101,8 @@ function ReviewFooter({ cards, approval, disabled, actions, refocus, openProblem
       {error && blocked.length === 0 && <p role="status" className="m-0 mt-1 text-ui-warning">{error}</p>}
       {blocked.length > 0 && <ul aria-label="Blocking records" className="m-0 mt-1 flex max-h-20 list-none flex-wrap gap-x-4 gap-y-1 overflow-y-auto p-0 text-ui-warning">
         {blocked.map(({ id, row }) => <li key={id}>
-          <BareButton type="button" className={cn("underline underline-offset-2", dsFocus)} onClick={() => openProblem(id)}>Record {row} needs review</BareButton>
+          <BareButton type="button" className={cn("underline underline-offset-2", dsFocus)}
+            onFocus={event => trackFocus(id, event.currentTarget)} onClick={() => openProblem(id)}>Record {row} needs review</BareButton>
         </li>)}
       </ul>}
     </div>}
@@ -124,11 +126,12 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, appro
   const { onEditField, onCommit, onChange, onRestore } = actions;
   const records = cards.map(card => card.record);
   const shown = useProgressiveCount(cards.length, focusId === undefined ? 0 : records.findIndex(record => record.id === focusId));
-  const focus = useReviewFocus(runId, cards, focusId);
+  const focus = useReviewFocus(runId, cards, focusId, discarded);
   const { fullscreen } = focus;
   const restore = discarded && !disabled && !actionsDisabled ? onRestore : undefined;
   const flags = { readOnly, settled: readOnly && !discarded, disabled, selectionDisabled: actionsDisabled };
   return <section aria-label="OCR records" onBlurCapture={event => {
+    focus.trackBlur(event.target, event.relatedTarget);
     if (!focusStaysInReview(event.currentTarget, event.relatedTarget)) onCommit?.();
   }} onKeyDown={event => {
     if (restore === undefined || !isUndoKey(event) || editableTarget(event)) return;
@@ -144,10 +147,10 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, appro
       {records.length === 0
         ? <div role="status" className="h-full"><EmptyState className="h-full" icon={<FileText aria-hidden />} title="No records extracted" /></div>
         : cards.slice(0, shown).map((card, index) => <ReviewRecordCard key={card.record.id} runId={runId} subject={subject} card={card} position={index + 1} flags={flags}
-          onFocus={() => focus.trackFocus(card.record.id)} onFullscreen={() => focus.setFullscreen(card.record.id)}
+          onFocus={event => focus.trackFocus(card.record.id, event.target)} onFullscreen={() => focus.setFullscreen(card.record.id)}
           onEdit={(key, value) => onEditField?.(card.record.id, key, value)} onChange={onChange} />)}
     </div>
     {!discarded && !fullscreen && <ReviewFooter cards={cards} approval={approval} disabled={Boolean(disabled || actionsDisabled)}
-      actions={actions} refocus={focus.refocus} openProblem={focus.openProblem} />}
+      actions={actions} refocus={focus.refocus} openProblem={focus.openProblem} trackFocus={focus.trackFocus} />}
   </section>;
 }
