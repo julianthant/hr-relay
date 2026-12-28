@@ -4,7 +4,7 @@
 .settings-content .hub-sheets-library [data-slot="breadcrumb"] {
   position: relative;
   top: calc(var(--ds-space-loose) - var(--settings-scroll-inset));
-  margin-inline: calc(50% - 50cqi);
+  margin-inline: calc(50% - 50cqi + 28px - var(--settings-inline-inset));
 }
 
 html[data-motion=off] .hub-sheets-library * { transition:none!important; animation:none!important; }
