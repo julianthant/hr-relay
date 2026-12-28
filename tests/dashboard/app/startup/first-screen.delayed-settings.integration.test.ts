@@ -37,11 +37,13 @@ it.each([250, 299, 300])("keeps the General opening delay when Settings code arr
   const { active, dashboardServer, start } = await import("./startup-harness.js");
   const server = dashboardServer();
   const read = Promise.withResolvers<void>();
+  const refresh = Promise.withResolvers<void>();
   let requests = 0;
   const app = await start({ "/api/v1/profile/state": () => Response.json(active) }, async (url, init) => {
-    if (new URL(url).pathname === "/api/v1/settings/editable" && !new URL(url).search) {
+    const { pathname, search } = new URL(url);
+    if (pathname === "/api/v1/settings/editable" && !search) {
       requests++;
-      await read.promise;
+      await (requests > 3 ? refresh.promise : read.promise);
     }
     return server(url, init);
   });
@@ -74,8 +76,14 @@ it.each([250, 299, 300])("keeps the General opening delay when Settings code arr
     assert.equal(host.querySelectorAll(form).length, 0);
     await click(host, "#settings-gear");
     generalLoading(host, true);
-    await advance(299);
+    await advance(250);
+    await click(host, '[aria-label="Close settings"]');
+    await click(host, "#settings-gear");
+    await advance(50);
     generalLoading(host, true);
+    await advance(249);
+    generalLoading(host, true);
+    assert.equal(requests, 3);
     await act(async () => read.resolve());
     assert.ok(host.querySelector("form.settings-compact-form"));
     await advance(1);
@@ -83,11 +91,14 @@ it.each([250, 299, 300])("keeps the General opening delay when Settings code arr
     await click(host, '[aria-label="Close settings"]');
     await click(host, "#settings-gear");
     assert.ok(host.querySelector("form.settings-compact-form"));
+    assert.equal(requests, 4);
     await advance(300);
     assert.equal(host.querySelectorAll(form + " " + leaf).length, 0);
+    await act(async () => refresh.resolve());
   } finally {
     code.resolve();
     read.resolve();
+    refresh.resolve();
     vi.useRealTimers();
     await app.stop();
     vi.doUnmock("../../../../src/dashboard/surfaces/settings/settings.js");
