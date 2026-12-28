@@ -79,23 +79,40 @@ for (const width of [1024, 1440]) {
       }
     });
   }
-}
 
-test("a recovery behind a dialog replaces the hidden warning without moving dialog focus", async ({ page }) => {
-  await mount(page, "shell/banner/loaded-outage", 1024);
-  const advance = page.getByRole("button", { name: "Advance" });
-  await advance.click();
-  await advance.click();
-  await page.getByRole("button", { name: "Details" }).click();
-  const recover = page.getByRole("button", { name: "Recover" });
-  await recover.click();
-  await expect(recover).toBeFocused();
-  const success = page.locator('[data-slot="toast"]', { hasText: "Reconnected" });
-  await expect(success).toBeAttached();
-  await expect(success).toBeHidden();
-  await page.keyboard.press("Escape");
-  await expect(success).toBeVisible();
-  await expect(page.getByText("Could not reach Relay, reconnecting")).toHaveCount(0);
-  await advance.click();
-  await expect(success).toHaveCount(0);
-});
+  test(`a dialog leaves a new result visible without an outage at ${width}`, async ({ page }) => {
+    await mount(page, "shell/banner/loaded-outage", width);
+    await page.getByRole("button", { name: "Details" }).click();
+    const notify = page.getByRole("button", { name: "Notify" });
+    await notify.click();
+    await expectReadable(page.locator('[data-slot="toast"]', { hasText: "Report ready" }));
+    await expect(notify).toBeFocused();
+  });
+
+  test(`a recovery behind a dialog leaves other feedback visible and focus inside at ${width}`, async ({ page }) => {
+    await mount(page, "shell/banner/loaded-outage", width);
+    const advance = page.getByRole("button", { name: "Advance" });
+    await advance.click();
+    await advance.click();
+    await page.getByRole("button", { name: "Details" }).click();
+    const result = page.locator('[data-slot="toast"]', { hasText: "Report ready" });
+    const notify = page.getByRole("button", { name: "Notify" });
+    await notify.click();
+    await expect(notify).toBeFocused();
+    await expectReadable(result);
+    await expect(page.getByText("Could not reach Relay, reconnecting")).toBeHidden();
+    const recover = page.getByRole("button", { name: "Recover" });
+    await recover.click();
+    await expect(recover).toBeFocused();
+    const success = page.locator('[data-slot="toast"]', { hasText: "Reconnected" });
+    await expect(success).toBeAttached();
+    await expect(success).toBeHidden();
+    await expectReadable(result);
+    await expect(recover).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(success).toBeVisible();
+    await expect(page.getByText("Could not reach Relay, reconnecting")).toHaveCount(0);
+    await advance.click();
+    await expect(success).toHaveCount(0);
+  });
+}

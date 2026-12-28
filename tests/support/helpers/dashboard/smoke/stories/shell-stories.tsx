@@ -32,14 +32,12 @@ import { UNREADABLE_SAVE_QUIT_EFFECT, unreadableSaveMessage } from "../../../../
 import "../../../../../../src/dashboard/surfaces/shell/mac-window.css";
 
 const noop = () => undefined;
-
 function LateNotice(props: ComponentProps<typeof Notice>) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
   return mounted ? <Notice {...props} /> : null;
 }
 const CLIENT = inertDashboardClient();
-
 type StartupState = "starting" | "slow" | "waking" | "date-failed";
 const STARTUP = {
   "date-failed": { title: "Today unavailable after sleep", render: () => <StoryFrame>
@@ -56,6 +54,7 @@ const STARTUP = {
 
 function LoadedOutage() {
   const [step, setStep] = useState(0);
+  const [result, setResult] = useState(false);
   return <StoryFrame>
     <ConnectionNotices streamDown={step < 3} frozenIso={new Date(step * 3000).toISOString()} dayFailed={false} lifecycleFailed={false} />
     {step >= 2 && ["First", "Second", "Third"].map(title => <Notice key={title} sticky tone="info" title={title} />)}
@@ -63,6 +62,8 @@ function LoadedOutage() {
       <Button onClick={() => setStep(step + 1)}>Advance</Button>
       <Dialog><DialogTrigger asChild><Button>Details</Button></DialogTrigger><DialogContent title="Details">
         <Button onClick={() => setStep(3)}>Recover</Button>
+        <Button onClick={() => setResult(true)}>Notify</Button>
+        {result && <Notice tone="success" title="Report ready" />}
       </DialogContent></Dialog>
     </div>
   </StoryFrame>;
