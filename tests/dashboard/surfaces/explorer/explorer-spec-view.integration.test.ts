@@ -98,7 +98,7 @@ it("tells a step toggle from a run option of the same label and words its values
   assert.match(host.querySelector(selector)?.textContent ?? "", /^Included/u);
   await choose(host, selector, "skip");
   assert.equal(host.querySelector(selector)?.getAttribute("data-value"), "skip");
-  assert.match(host.querySelector(selector)?.textContent ?? "", /^Skipped/u);
+  assert.match(host.querySelector(selector)?.textContent ?? "", /^Typed by hand/u);
   await choose(host, selector, "run");
   assert.equal(host.querySelector(selector)?.getAttribute("data-value"), "run");
   assert.match(host.querySelector(selector)?.textContent ?? "", /^Included/u);
