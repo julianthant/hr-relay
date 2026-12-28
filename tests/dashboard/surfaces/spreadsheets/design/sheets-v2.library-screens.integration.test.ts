@@ -123,7 +123,13 @@ function observe(origin: string, responses?: Promise<Response>[]) {
   return { client, show, check };
 }
 
-it.each(['palette', 'run'])('keeps Assistant idle and waits for visibility in the served %s picker', async consumer => checkpoint('picker startup', async at => {
+it.each(['palette', 'run'] as const)('keeps Assistant idle and waits for visibility in the served %s picker',
+  async consumer => checkpoint('picker startup', at => servedPicker(consumer, at)), 180_000);
+
+it('loads Person Lookup while visible and reuses its workbook reads for hidden Oath Upload through disposal',
+  async () => checkpoint('picker startup', at => servedPicker('visible run', at)), 180_000);
+
+async function servedPicker(consumer: 'palette' | 'run' | 'visible run', at: Stage) {
   const relay = await world.open();
   at('picker import');
   const file = await relay.importSpreadsheet({ name, sheet: 'People', fields: ['eid', 'fullName'], rows: [['10800001', 'Example, Robin']] });
@@ -170,6 +176,7 @@ it.each(['palette', 'run'])('keeps Assistant idle and waits for visibility in th
   assert.equal(signIn.textContent, 'Sign in');
   at('Assistant refusal');
   assert.match(signIn.closest('[role="alert"]')?.textContent ?? '', /Connect ChatGPT to use the assistant/u);
+  const refusalAtComposer = signIn.matches('.hub-composer-wrap > [data-notice][role="alert"] button');
   at('model control');
   assert.ok(!panel()?.querySelector('#hub-model-trigger'));
   at('Assistant close');
@@ -178,6 +185,7 @@ it.each(['palette', 'run'])('keeps Assistant idle and waits for visibility in th
   at('launcher focus');
   assert.ok(document.activeElement?.matches('[data-assistant-launcher]'));
   net.check(at, 'Assistant idle', []);
+  const expected = consumer === 'palette' ? ['catalog'] : full;
   const dialog = () => document.querySelector('[role="dialog"]');
   if (consumer === 'palette') {
     at('hidden palette UI');
@@ -192,32 +200,46 @@ it.each(['palette', 'run'])('keeps Assistant idle and waits for visibility in th
     await relay.waitFor(() => [...document.querySelectorAll('.search-palette-row-label')].find(row => row.textContent === name), 'matching workbook');
   } else {
     at('run launcher');
-    await net.show('hidden');
+    if (consumer === 'run') await net.show('hidden');
     await relay.press(() => document, /^Start run$/u);
     at('initial Run workflow');
-    const selected = () => dialog()?.querySelector('button[aria-current="page"]')?.getAttribute('aria-label');
+    const selected = () => dialog()?.querySelector('button[aria-current="page"]:enabled')?.getAttribute('aria-label');
+    const spreadsheetPicker = () => [...dialog()?.querySelectorAll('button:enabled') ?? []].find(button => button.textContent === 'Add spreadsheet');
     await relay.waitFor(selected, 'initial Run workflow');
     assert.equal(selected(), 'Person Lookup');
-    net.check(at, 'hidden Run launcher', []);
+    const hiddenReads = consumer === 'visible run' ? full : [];
+    if (consumer === 'visible run') {
+      at('visible Person Lookup references');
+      await relay.waitFor(spreadsheetPicker, 'Person Lookup spreadsheet picker');
+      assert.equal(selected(), 'Person Lookup');
+      net.check(at, 'visible Person Lookup', full);
+      await net.show('hidden');
+    }
+    net.check(at, 'hidden Run launcher', hiddenReads);
     at('hidden run UI');
     await relay.press(dialog, /^Oath Upload$/u);
     await relay.waitFor(() => dialog()?.querySelector('input[type="file"]'), 'Oath Upload input');
     assert.equal(selected(), 'Oath Upload');
-    net.check(at, 'hidden', []);
+    if (consumer === 'visible run') assert.ok(spreadsheetPicker());
+    net.check(at, 'hidden', hiddenReads);
     at('visible picker UI');
     await net.show('visible');
+    if (consumer === 'visible run') net.check(at, 'resumed cached picker', full);
     await relay.press(dialog, /^Add spreadsheet$/u);
+    assert.equal(selected(), 'Oath Upload');
     at('spreadsheet query');
     await relay.type(() => document, 'Find a spreadsheet', 'Journey');
     at('visible reference workbook');
     await relay.waitFor(() => [...document.querySelectorAll('[role="menuitem"]')].find(row => row.textContent?.includes(name)), 'reference workbook');
   }
+  net.check(at, 'visible picker', expected);
   at('picker disposal');
   await screen.dispose();
   at('disposed picker visibility');
   await net.show('hidden');
+  net.check(at, 'disposed hidden picker', expected);
   await net.show('visible');
-  net.check(at, 'disposed picker', consumer === 'palette' ? ['catalog'] : full);
+  net.check(at, 'disposed picker', expected);
   at('stored runs');
   assert.deepEqual(relay.stored.runs(), []);
   at('write intents');
@@ -229,7 +251,10 @@ it.each(['palette', 'run'])('keeps Assistant idle and waits for visibility in th
   assert.deepEqual(await client.assistantConversation(conversationId), chat);
   at('workbook readback');
   assert.deepEqual(await relay.client.workbookOpen(file.libraryId), before);
-}), 180_000);
+  net.check(at, 'after readback', expected);
+  at('Assistant refusal at composer');
+  assert.ok(refusalAtComposer);
+}
 
 it('reports every seeded store difference by change and category without revealing entry names or bytes', async () => {
   const directory = temporaryStore('relay-seeded-diff-');
