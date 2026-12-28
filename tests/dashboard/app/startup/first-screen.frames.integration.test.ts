@@ -8,6 +8,7 @@ import { disposeHttpRouteHarness, harness } from "../../../support/helpers/backe
 import { chatGptStatusFixture } from "../../../support/helpers/chatgpt-status-fixture.js";
 import { STARTUP_READ_DEADLINE_MS } from "../../../../src/dashboard/app/startup/first-screen.js";
 import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
+import { FIXTURE_BOOTSTRAP } from "../../../support/helpers/dashboard/mock-world/fixture-bootstrap.js";
 import { FIXTURE_DAY_WIRE } from "../../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { browseResult, selection } from "../../../support/helpers/dashboard/activity-wiring-fixtures.js";
 import { ActivityPopulationSelectedRequestSchema } from "../../../../src/models/dashboard/activity.js";
@@ -34,6 +35,21 @@ async function focusWorkflowMenu(app: ParentNode, toolbar: HTMLElement): Promise
   return item;
 }
 
+it("keeps a future cold Failed runs link editable without reading its population", async () => {
+  const browse = { metric: "failed", page: 0 };
+  const activity = "2026-08-04..2026-08-07";
+  const at = `/?settings=activity&activity=${activity}&view=${encodeURIComponent(JSON.stringify({ activityBrowse: browse }))}`;
+  const app = await start({ "/api/v1/profile/state": () => Response.json(active) }, dashboardServer(), at, servedAnalytics);
+  try {
+    await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000, interval: 50 });
+    assert.deepEqual(app.frames, ["loading", "dashboard"]);
+    assert.match(app.firstDashboard(), /Start is after today/u);
+    assert.equal(app.paths.some(path => path.startsWith("/api/v1/reports/activity")), false);
+    assert.equal(parseRoute(window.location.search).activity, activity);
+    assert.deepEqual(parseRoute(window.location.search).view?.activityBrowse, browse);
+  } finally { await app.stop(); }
+}, 30_000);
+
 it.each([
   ["HTTP 503 refusal", "results", 503],
   ["HTTP 503 refusal with moved focus", "outside", 503],
@@ -44,7 +60,9 @@ it.each([
   const selected = selection(undefined, "2026-08-04");
   assert.ok(selected.report.from > FIXTURE_DAY_WIRE.day);
   const browse = { metric: "failed", page: 0 } as const;
-  const at = `/?settings=activity&activity=${selected.report.from}..${selected.report.to}&view=${encodeURIComponent(JSON.stringify({ activityBrowse: browse }))}`;
+  const activity = `${selected.report.from}..${selected.report.to}`;
+  const at = `/?day=${FIXTURE_DAY_WIRE.day}&settings=activity&activity=${activity}&view=${encodeURIComponent(JSON.stringify({ activityBrowse: browse }))}`;
+  const serverClock = { ...FIXTURE_BOOTSTRAP.serverClock, now: selected.report.generatedAt };
   const server = dashboardServer();
   const retryResponse = Promise.withResolvers<Response>();
   const populationPath = "/api/v1/reports/activity/population";
@@ -53,10 +71,11 @@ it.each([
     ? Response.json({ state: "error", code: "DASHBOARD_READ_FAILED", message: "Synthetic read failure", retryable: true }, { status })
     : Response.json({});
   let reads = 0;
-  const app = await start({}, (url, init) => {
+  const app = await start({ "/api/v1/bootstrap": () => Response.json({ ...FIXTURE_BOOTSTRAP, serverClock }) }, (url, init) => {
     const request = new URL(url);
     if (request.pathname === "/api/v1/profile/state") return Response.json(active);
     if (request.pathname === populationPath) {
+      assert.deepEqual([...request.searchParams], [["from", selected.report.from], ["to", selected.report.to]]);
       reads += 1;
       return reads === 1 ? firstResponse : retryResponse.promise;
     }
@@ -111,6 +130,8 @@ it.each([
     assert.equal(app.paths.filter(path => path === browsePath).length, 1);
     assert.deepEqual(parseRoute(window.location.search).view?.activityBrowse, browse);
     assert.equal(parseRoute(window.location.search).settings, "activity");
+    assert.equal(parseRoute(window.location.search).activity, activity);
+    assert.equal(parseRoute(window.location.search).day, FIXTURE_DAY_WIRE.day);
     assert.equal(period.isConnected, false);
     if (moveFocus === "menu") assert.equal(destination.isConnected, false);
     assert.equal(document.activeElement === (moveFocus === "outside" ? outside : region), true);
@@ -140,6 +161,11 @@ for (const [page, at, loaded] of [["the queue", "/", "Person Lookup queue"], ["a
       console.log(`[frames ${at}] ${app.frames.join(" > ")}`);
       assert.deepEqual(app.frames, ["loading", "dashboard"]);
       assert.ok(app.firstDashboard().includes(loaded), `the first revealed frame lacks "${loaded}": ${app.firstDashboard().slice(0, 600)}`);
+      if (page === "an Analytics URL") {
+        assert.deepEqual(app.paths.filter(path => path.startsWith("/api/v1/reports/activity")), ["/api/v1/reports/activity/population"]);
+        assert.match(app.firstDashboard(), /Workflows/u);
+        assert.match(app.firstDashboard(), /Assistant/u);
+      }
       assert.doesNotMatch(app.firstDashboard(), /Could(?:n't| not) load/u);
     } finally { await app.stop(); }
   }, 60_000);
