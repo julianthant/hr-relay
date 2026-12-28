@@ -266,6 +266,18 @@ function interruptedTask(walk: Walk, node: Task, needed: Needed, asserted: boole
   return selectedRecord(walk, node) !== undefined;
 }
 
+function advancePrefixNode(walk: Walk, node: RuntimeFlowNode, remaining: string[], plan: { needed: Needed; skipped: Set<string> }) {
+  const { needed, skipped } = plan;
+  if (!applies(walk, node, skipped)) {
+    if (walk.events.has(node.id)) return "invalid";
+    return "skipped";
+  }
+  if (walk.events.has(node.id)) walk.pending--;
+  if (!walk.pending && remaining.length === 1 && remaining[0] === node.id && interruptedEntry(walk, node, needed)) return "interrupted";
+  if (!matchesNode(walk, node, remaining, { needed, skipped })) return "invalid";
+  return "matched";
+}
+
 function checkPrefix(walk: Walk, observed: readonly string[]) {
   const { descriptor, run } = walk;
   const nodes = descriptorRuntimeNodes(descriptor);
@@ -276,13 +288,10 @@ function checkPrefix(walk: Walk, observed: readonly string[]) {
   const needed = requiredReads(walk, nodes, target);
   const remaining = [...observed];
   for (const node of nodes.slice(0, target)) {
-    if (!applies(walk, node, skipped)) {
-      if (walk.events.has(node.id)) return false;
-      continue;
-    }
-    if (walk.events.has(node.id)) walk.pending--;
-    if (!walk.pending && remaining.length === 1 && remaining[0] === node.id && interruptedEntry(walk, node, needed)) return true;
-    if (!matchesNode(walk, node, remaining, { needed, skipped })) return false;
+    const advance = advancePrefixNode(walk, node, remaining, { needed, skipped });
+    if (advance === "invalid") return false;
+    if (advance === "interrupted") return true;
+    if (advance === "skipped") continue;
     if (!remaining.length && !walk.pending) break;
   }
   return matchesTarget(walk, nodes[target], skipped, remaining);

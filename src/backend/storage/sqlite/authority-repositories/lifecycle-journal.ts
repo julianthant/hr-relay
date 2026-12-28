@@ -129,11 +129,14 @@ function pausedAtRevision(connection: JournalConnection, runId: string, version:
   const resume = findInterrupt(connection, "resume", runId, version)?.result;
   return pause?.kind === "run" && (resume === undefined || resume.kind === "run" && resume.appliedVersion < pause.appliedVersion);
 }
+function ownsRevision(command: LifecycleCommand, version: number) {
+  return command.operation !== "pause" || command.fence.kind !== "version" || command.fence.expectedVersion !== version;
+}
 function findRunRevision(connection: JournalConnection, runId: string, version: number, pausedBefore?: boolean) {
   let owner: LifecycleCommand | undefined, acknowledged: string | undefined;
   for (const row of revisionRows(runResultRows(connection, runId), runId, version)) {
     const command = lifecycleCommandFromRow(row);
-    if (command.operation !== "pause" || command.fence.kind !== "version" || command.fence.expectedVersion !== version) {
+    if (ownsRevision(command, version)) {
       if (owner !== undefined) return undefined;
       owner = command;
       continue;
