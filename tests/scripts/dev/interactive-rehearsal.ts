@@ -45,15 +45,15 @@ function rehearsalDatabase(storeDirectory: string): string {
   return join(storeDirectory, path);
 }
 
-export async function startRehearsal(cleanups: JourneyCleanups) {
+export async function startRehearsal(cleanups: JourneyCleanups, expectedExit: 0 | 1 = 0) {
   const temporary = rehearsalFolder();
   cleanups.push(() => { rmSync(temporary, { recursive: true, force: true }); });
   const { launch, origin } = await seedRehearsal(temporary);
   const output: string[] = [];
-  const { stop } = await startOwnedChild({
+  const { child, stop } = await startOwnedChild({
     command: process.execPath,
     args: ["--conditions=development", "--import", "tsx", "scripts/dev/seeded-serve.ts", join(temporary, "dashboard"), JSON.stringify(launch), "development", "interactive"],
-    env: workerBootstrapEnvironment(), stdio: "ipc", readyMs: scaledMs(60_000), stopMs: 20_000, skipTerm: true, expectedExit: 0, reportForcedStop: true,
+    env: workerBootstrapEnvironment(), stdio: "ipc", readyMs: scaledMs(60_000), stopMs: 20_000, skipTerm: true, expectedExit, reportForcedStop: true,
     async ready(child) {
       for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk: Buffer) => { output.push(chunk.toString("utf8")); });
       await vi.waitFor(() => rehearsalEnvironment(origin), { timeout: scaledMs(60_000) });
@@ -63,7 +63,7 @@ export async function startRehearsal(cleanups: JourneyCleanups) {
   const stored = storedRows(rehearsalDatabase(launch.storeDirectory));
   const seeded = new Set(stored.runs().map(run => run.runId));
   const writes = stored.writeCountAndAttempts();
-  return { origin, output: () => output.join(""), stored,
+  return { launcher: child, origin, output: () => output.join(""), stored,
     started: () => stored.runs().filter(run => !seeded.has(run.runId)),
     assertNoNewWrites() { assert.deepEqual(stored.writeCountAndAttempts(), writes); } };
 }
