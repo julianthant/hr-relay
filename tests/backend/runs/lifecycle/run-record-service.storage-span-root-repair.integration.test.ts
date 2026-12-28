@@ -64,7 +64,9 @@ async function fixture(ambiguous=false) {
     provenance: resolved.provenance, capturedAt: clock.now().toISOString() });
   const ids=sequentialIdFactory("c"),active=database.authority.runtimeConfig.get();assert.ok(active);
   const descriptors={resolve:(workflow:string)=>workflow===descriptor.id?descriptor:undefined};
-  const lifecycle=new RunRecordService({database,clock,ids:sequentialIdFactory("a"),publishQueued:()=>undefined});
+  const lifecycle=new RunRecordService({
+    resolveDescriptor: descriptors.resolve,
+    database,clock,ids:sequentialIdFactory("a"),publishQueued:()=>undefined});
   const unused=()=>{throw new Error("unrequested runtime effect");};
   const kernel=createCommandKernel({authority:database,lifecycle,clock,ids,appVersion:"0.1.0",descriptors,
     writeResolution:{recheck:unused,resolveAbsent:unused},configIdentity:UNSTORED_CONFIG_IDENTITY,

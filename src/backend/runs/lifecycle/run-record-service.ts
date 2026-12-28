@@ -94,6 +94,7 @@ export type RunRecordServiceDependencies = Readonly<{
   ids: IdFactory;
   lifecycleEventProcessId?: number;
   publishQueued: (run: RunRecord, publication?: RunQueuedPublication) => void;
+  inquiryReceipt?: import("../../systems/servicenow/driver-declaration.js").InquiryReceiptReader;
   admitQueuedRun?: (run: RunRecord) => void;
   resolveDescriptor?: (workflowId: string) => AnyWorkflowDescriptor | undefined;
 }>;

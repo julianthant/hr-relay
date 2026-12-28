@@ -93,7 +93,9 @@ async function queueSuccessor(mode: "drift" | "source-bound" | "continuation") {
   const continuation = captureRunContinuation(authority, source);
   assert.deepEqual(continuation.checkpoints.map(checkpoint => checkpoint.nodeId), [WRITE_FIXTURE_NODE_ID]);
   const changedInput = { eid: mode === "drift" ? WRITE_FIXTURE_MOVED_EID : WRITE_FIXTURE_EID };
-  const lifecycle = new RunRecordService({ database: h.database, clock: h.clock, ids: { uuid: randomUUID }, publishQueued: () => {} });
+  const lifecycle = new RunRecordService({
+    resolveDescriptor: id => id === writeFixtureDescriptor.id ? writeFixtureDescriptor : undefined,
+    database: h.database, clock: h.clock, ids: { uuid: randomUUID }, publishQueued: () => {} });
   const successor = requireLifecycleApplied(lifecycle.create({
     commandId: randomUUID(), code: writeFixtureDescriptor.code, matchKey, workflow: WRITE_FIXTURE_WORKFLOW_ID,
     descriptorVersion: source.envelope.descriptorVersion, contractFingerprint: source.envelope.contractFingerprint,

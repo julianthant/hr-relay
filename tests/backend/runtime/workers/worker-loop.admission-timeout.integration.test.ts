@@ -47,7 +47,7 @@ it("records the timed-out check in the waiting Emergency Contact member's Logs d
     })),
   });
   const unexpected = (): never => assert.fail("timed-out preflight must not prepare browser resources");
-  const preflight = { admission, currentScope: () => scope, runScope: () => scope,
+  const preflight = { admission, currentScope: () => scope, runScope: () => scope, workerScope: () => scope,
     descriptor: () => root.descriptor, prepareSession: unexpected };
   const { workerId } = testWorkerLifetime(database, root.descriptor.id, 1);
   const logs = captureLogs(database);

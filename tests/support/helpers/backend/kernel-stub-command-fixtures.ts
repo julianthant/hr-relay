@@ -72,7 +72,9 @@ export function createKernelStubCommandFixtures(input: {
     assert.ok(active);
     const configIdentity = { configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint };
     const kernel = createCommandKernel({
-      lifecycle: new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: options.publishQueued ?? (() => {}) }),
+      lifecycle: new RunRecordService({
+        resolveDescriptor: input.resolve,
+        database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: options.publishQueued ?? (() => {}) }),
       appVersion: "0.1.0",
       configIdentity,
 

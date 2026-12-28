@@ -1,4 +1,3 @@
-/** Deletion is a separate fenced write with its own key, probe and read-back. */
 import { z } from "zod";
 import { EidSchema, FingerprintSchema, TaskIdSchema, ObservationIdSchema, taskId } from "../../../rules/identity/ids.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
@@ -11,7 +10,6 @@ import type { UcpathPendingSweepSettlementProof } from "../../ui/ucpath-smart-hr
 import type { UcpathPendingTransactionSet } from "../../ui/ucpath-smart-hr-termination.js";
 import { ContractFieldPathSchema, defineTaskContract } from "../../task/task-contract.js";
 
-/** The commit's own output: the post-click scan the commit ran for ITSELF — a claim, with the independently authorized exact selected/protected set and its digest retained. */
 export const UcpathDeletePendingTerminationsOutputSchema = z.strictObject({
   cleared: UcpathPendingSweepSettlementProofSchema,
 });
@@ -28,14 +26,12 @@ export function ucpathPendingSweepIdempotencyKey(
   ].join("|");
 }
 
-/** The immutable person-only key used before the exact-set contract. */
 export function ucpathPersonSweepIdempotencyKey(
   input: z.output<typeof UcpathPendingSweepTargetSchema>,
 ): string {
   return ["ucpath:pending-terminations-clear", input.emplId].join("|");
 }
 
-/** Canonical digest of every load-bearing row fact; observation time is not part of the set identity, so observing the same set twice reuses one key. */
 export function ucpathPendingTransactionSetDigest(
   set: UcpathPendingTransactionSet,
 ): string {
@@ -58,7 +54,7 @@ export function ucpathPendingTransactionSetDigest(
 export const UcpathDeletePendingTerminations = defineTaskContract({
   id: taskId("ucpath/delete-pending-terminations"),
   title: "Clear Pending UCPath Terminations",
-  effect: "commit",
+  effect: "commit", launch: { state: "live" },
   input: UcpathPendingSweepTargetSchema,
   output: UcpathDeletePendingTerminationsOutputSchema,
   errorCodes: ["ucpath-unavailable", "unexpected-page-state", "subject-mismatch", "delete-refused"],

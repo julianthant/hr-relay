@@ -1,4 +1,4 @@
-import { PUBLIC_WORKFLOW_DESCRIPTORS, publicWorkflowDescriptor } from "../../../../src/backend/app/registries/workflow-descriptors.js";
+import { PUBLIC_WORKFLOW_DESCRIPTORS, publicWorkflowDescriptor, readableWorkflowDescriptor } from "../../../../src/backend/app/registries/workflow-descriptors.js";
 import { EmergencyContactInputSchema } from "../../../../src/models/workflows/emergency-contact/input.js";
 import { OCR_INPUT_EXAMPLE } from "../../../../src/models/workflows/ocr/input.js";
 import assert from "node:assert/strict";
@@ -181,4 +181,35 @@ it.each(["skip", "file"])("preserves Emergency Contact %s without offering stand
   assert.equal(launchRefusal(contact, true, { inputs: [input] }), undefined);
   assert.equal(publicWorkflowDescriptor("onbase"), undefined);
   assert.equal(EmergencyContactInputSchema.safeParse({ ...input, onbaseFiling: "automatic" }).success, false);
+});
+
+it("limits OnBase launch to delegated filing in both modes", () => {
+  const filing = readableWorkflowDescriptor("onbase");
+  assert.ok(filing);
+  for (const dryRun of [true, false]) {
+    assert.equal(launchRefusal(filing, dryRun), "OnBase filing requires an Emergency Contact run");
+    assert.equal(launchRefusal(filing, dryRun, { delegated: true }), undefined);
+  }
+});
+
+it.each([false, true])("checks the composed Oath receipt reader before worker preparation, installed %s", async installed => {
+  const upload = publicWorkflowDescriptor("oath-upload");
+  assert.ok(upload);
+  const h = await sourceBoundHarness();
+  try {
+    const { database, clock, profile } = h;
+    const { envelope } = h.start(h.proposal());
+    const receipt = installed ? { inquiryReceipt: { async readAttachment() { return null; } } } : {};
+    const preflight = composeRuntimePreflight({ database, clock, descriptors: { resolve: publicWorkflowDescriptor },
+      descriptorSetHash: upload.contractFingerprint, admission: profile.admission, credentials: boundProfileCredentials(profile.admission),
+      repoRoot: profile.workspace, isolation: rebuildRuntimeIsolation, environment: {}, protectedSecrets: { read: () => initialProtectedStoreRecord() },
+      runnerFactory: healthyRuntimePreflightRunners, ...receipt });
+    const target = { ...envelope, workflow: upload.id, contractFingerprint: upload.contractFingerprint, resolvedInstance: {} };
+    assert.equal(launchRefusal(upload, false, { reader: receipt.inquiryReceipt }), installed ? undefined : "Oath Upload requires a dry run");
+    if (installed) assert.equal(preflight.workerScope(target, {}).descriptorFingerprint, upload.contractFingerprint);
+    else assert.throws(() => preflight.workerScope(target, {}), /Oath Upload requires a dry run/u);
+    assert.equal(preflight.workerScope({ ...target, dryRun: true }, {}).descriptorFingerprint, upload.contractFingerprint);
+    assert.equal(h.browserOpens(), 0);
+    assert.deepEqual(h.world.events, []);
+  } finally { await h.dispose(); }
 });

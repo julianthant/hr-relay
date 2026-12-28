@@ -3,7 +3,7 @@ import { defineTaskContract } from "../../task/task-contract.js";
 import { InquiryTargetSchema, InquiryProofSchema, inquiryProofExample, inquiryErrors, inquiryScenarios, sameInquiry, type InquiryProof, type InquiryTarget } from "./inquiry.js";
 
 export const SubmitInquiry = defineTaskContract({
-  id: taskId("servicenow/submit-inquiry"), title: "Submit the HR inquiry", effect: "commit",
+  id: taskId("servicenow/submit-inquiry"), title: "Submit the HR inquiry", effect: "commit", launch: { state: "live" },
   input: InquiryTargetSchema, output: InquiryProofSchema, subject: { kind: "none", reviewedReasonId: "document-without-person-scope" },
   errorCodes: inquiryErrors, scenarios: inquiryScenarios, example: inquiryProofExample,
   writeSafety: {

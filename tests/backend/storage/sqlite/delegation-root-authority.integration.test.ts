@@ -66,7 +66,9 @@ async function fixture(descriptor: AnyWorkflowDescriptor = fixtureDescriptor, dr
   const active = database.authority.runtimeConfig.get();
   assert.ok(active);
   const descriptors = { resolve: (workflow: string) => workflow === descriptor.id ? descriptor : undefined };
-  const lifecycle = new RunRecordService({ database, clock, ids: sequentialIdFactory("a"), publishQueued: () => undefined });
+  const lifecycle = new RunRecordService({
+    resolveDescriptor: descriptors.resolve,
+    database, clock, ids: sequentialIdFactory("a"), publishQueued: () => undefined });
   const unused = (): never => { throw new Error("unrequested process effect"); };
   const kernel = createCommandKernel({ authority: database, lifecycle, clock, ids: sequentialIdFactory("c"),
     appVersion: "0.1.0", descriptors, configIdentity: UNSTORED_CONFIG_IDENTITY,

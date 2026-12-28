@@ -92,7 +92,9 @@ async function fixture(changeCheckpoint?: (row: RunCheckpointRecord) => RunCheck
   const stored = h.database.authority.runCheckpoints.latest(WRITE_FIXTURE_WORKFLOW_ID, source.envelope.itemId, WRITE_FIXTURE_NODE_ID);
   assert.ok(stored);
   const checkpoint = changeCheckpoint?.(stored) ?? stored;
-  const lifecycle = new RunRecordService({ database: h.database, clock: h.clock, ids: sequentialIdFactory("f"), publishQueued: () => {} });
+  const lifecycle = new RunRecordService({
+    resolveDescriptor: id => id === writeFixtureDescriptor.id ? writeFixtureDescriptor : undefined,
+    database: h.database, clock: h.clock, ids: sequentialIdFactory("f"), publishQueued: () => {} });
   const intent = h.database.authority.writeIntents.listByRun(source.envelope.runId)[0]; assert.ok(intent);
   const sourceBound = SourceBoundRunSchema.parse({ source: { runId: source.envelope.runId, expectedVersion: source.version,
     intent: "rerun", selectedStepKeys: [WRITE_FIXTURE_NODE_ID] },

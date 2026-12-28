@@ -135,11 +135,13 @@ describe("a task that throws", () => {
         return { check, kind: spec.runner, async run() { return { check, state: "healthy", summary: "Fixture check passed" }; } };
       }),
     });
-    const service = new RunRecordService({ database, clock, ids: sequentialIdFactory("a"), publishQueued: publish,
+    const service = new RunRecordService({
+      resolveDescriptor: id => id === h.deps.descriptor.id ? h.deps.descriptor : undefined,
+      database, clock, ids: sequentialIdFactory("a"), publishQueued: publish,
       admitQueuedRun: () => preflight.assertReady(scope) });
     await preflight.prepare(scope, SIGNAL);
     const next = service.create(CreateRunRequestSchema.parse({
-      ...start, configSnapshotId, configFingerprint, contractFingerprint,
+      ...start, dryRun: false, configSnapshotId, configFingerprint, contractFingerprint,
       commandId: "99999999-9999-4999-8999-999999999999", code: "pl", matchKey: "next-fixture",
       runtimeConfig: selectRunRuntime(database.authority), input: claimed.run.input,
     }));

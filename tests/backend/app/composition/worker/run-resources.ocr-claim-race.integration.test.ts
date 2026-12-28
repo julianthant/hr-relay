@@ -25,14 +25,13 @@ it("a worker that loses an OCR page claim race claims the next page instead of f
   const admission = createPreflightAdmission({ clock: f.clock, scheduler: f.harness.scheduler, validate() {},
     runners: () => PREFLIGHT_CHECKS.filter(spec => requiredPreflightChecks(["executor.run"]).includes(spec.id)).map(spec => ({ check: spec.id, kind: spec.runner,
       async run() { return { check: spec.id, state: "healthy" as const, summary: "Fixture healthy" }; } })) });
-  const preflight = { admission, currentScope: () => scope, runScope: () => scope, descriptor: () => f.root.descriptor,
+  const preflight = { admission, currentScope: () => scope, runScope: () => scope, workerScope: () => scope, descriptor: () => f.root.descriptor,
     prepareSession: async () => { throw new Error("no browser session prepares in this race"); } };
   const runtime = repositories.runtimeConfig.get(); assert.ok(runtime);
   const claim = (workerId: string) => (admit: (run: RunRecord) => void) => f.canonical.lifecycle.claimNext({ commandId: randomUUID(), workflow: "ocr", workerId,
     runtimeConfig: { generation: runtime.generation, settingsRevision: runtime.settingsRevision, settingsFingerprint: runtime.settingsFingerprint,
       configFingerprint: runtime.configFingerprint } }, admit);
   const candidateCurrent = (run: RunRecord) => repositories.runs.get(run.envelope.runId)?.version === run.version;
-  // The production preparation: run resources admit the captured OCR candidate against the stored run.
   const admitResources = (run: RunRecord) => { f.database.withAuthorityReadSnapshot(() => admitOcrRunResources(repositories, f.canonical.lifecycle, run)); };
   const prepared: string[] = [];
   let racedPage: string | undefined;
