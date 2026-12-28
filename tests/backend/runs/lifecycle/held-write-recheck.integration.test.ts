@@ -84,15 +84,25 @@ it("recovers a repeated UNKNOWN Check after shutdown, Resume and another held Ch
   assert.equal(operator.execute(again).state, "applied");
   const queued = runs.get(runId);
   const pending = parkedIntent(reopened);
-  assert.ok(queued?.lifecycle.state === "queued" && pending.status === "parked" && pending.recheck);
+  assert.ok(queued?.lifecycle.state === "queued");
+  assert.equal(pending.status, "parked");
+  assert.ok(pending.recheck);
   const audit = commandAudits.findByCommand(again.commandId);
   const timeline = timelineEvents.page({ runId });
   assert.ok(audit);
   assert.equal(timeline.filter(event => event.payload.kind === "write-parked").length, 2);
   const transaction = reopened.withAuthorityTransaction.bind(reopened);
-  const lifecycleId = lifecycleCommandId("write-recheck", prior.commandId);
-  for (const fault of ["missing", "stale", "shared", "pause", "transition"] as const) {
-    const hidden = fault === "pause" ? paused.pause.commandId : fault === "transition" ? lifecycleId : undefined;
+  const hiddenAudits = new Map<string, string>([
+    ["pause", paused.pause.commandId],
+    ["resume", lifecycleCommandId("operator-resume", resume.commandId)],
+    ["rename", lifecycleCommandId("operator-rename", rename.commandId)],
+    ["transition", lifecycleCommandId("write-recheck", prior.commandId)],
+    ["restore", lifecycleCommandId("held-write-recheck", { runId, version: resumed.version })],
+  ]);
+  const resumeAudit = commandAudits.findByCommand(resume.commandId);
+  assert.ok(resumeAudit?.result.state === "applied");
+  for (const fault of ["missing", "stale", "shared", ...hiddenAudits.keys()]) {
+    const hidden = hiddenAudits.get(fault);
     const intercept = vi.spyOn(reopened, "withAuthorityTransaction").mockImplementation(
       <Result>(work: (repositories: AuthorityRepositories) => Result) => transaction(repositories => work({
         ...repositories,
@@ -117,13 +127,21 @@ it("recovers a repeated UNKNOWN Check after shutdown, Resume and another held Ch
   }
   port.restoreColdPreflightRechecks([queued], descriptor.id);
   const final = runs.get(runId);
-  assert.deepEqual(final?.lifecycle, latest.lifecycle);
-  assert.equal(final?.version, queued.version + 1);
-  assert.equal(final?.displayName, "Reviewed check");
-  assert.equal(final?.claimGeneration, latest.claimGeneration);
+  assert.ok(final);
+  assert.deepEqual(final.lifecycle, latest.lifecycle);
+  assert.equal(final.version, queued.version + 1);
+  assert.equal(final.displayName, "Reviewed check");
+  assert.equal(final.claimGeneration, latest.claimGeneration);
   const retained = parkedIntent(reopened);
   assert.ok(retained.status === "parked" && retained.recheck === undefined);
   assert.equal(retained.currentAttemptId, intent.currentAttemptId);
+  const repeat = check(final.version);
+  assert.equal(operator.execute(repeat).state, "applied");
+  const repeated = runs.get(runId);
+  assert.ok(repeated?.lifecycle.state === "queued");
+  port.restoreColdPreflightRechecks([repeated], descriptor.id);
+  assert.deepEqual(runs.get(runId)?.lifecycle, latest.lifecycle);
+  assert.deepEqual(commandAudits.findByCommand(resume.commandId), resumeAudit);
   assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
   assert.deepEqual(commandAudits.findByCommand(prior.commandId), priorAudit);
   assert.deepEqual(commandAudits.findByCommand(again.commandId), audit);
