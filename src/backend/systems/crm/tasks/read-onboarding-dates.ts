@@ -1,3 +1,4 @@
+import { PREREQUISITE_READ_RETRY } from "../../../../rules/workflow/read-replay.js";
 import { defineTask } from "../../../../workflow-kit/task.js";
 import {
   CrmReadOnboardingDates,
@@ -11,7 +12,7 @@ import { crmDriver } from "../driver-declaration.js";
 
 export const readOnboardingDatesTask = defineTask(crmDriver, CrmReadOnboardingDates, {
   sessions: [{ system: "crm", access: "read", session: "reuse-worker" }],
-  retry: { attempts: 2, backoffMs: 2_000, retryOn: "transient" },
+  retry: PREREQUISITE_READ_RETRY,
   async run({ input, ctx }) {
     const read = await ctx.driver.readOnboardingDates(input);
     const failBinding = (): never => { const error = new PersonLookupCrmDatesBindingError(); return ctx.fail(error.code, error.message, { subject: input.eid }); };

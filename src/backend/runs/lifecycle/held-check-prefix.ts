@@ -1,4 +1,4 @@
-import { behindSettledWork, readsForNextSave, refreshDependency } from "../../runtime/execution/run-plan-refresh.js";
+import { behindSettledWork, readsForNextSave, refreshDependency } from "../../../rules/workflow/read-replay.js";
 import { heldGateSettlement } from "./held-check-gates.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import { timelineCheckpointReference, type TimelineEventRecord } from "../../../models/events/timeline.js";

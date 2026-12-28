@@ -445,7 +445,10 @@ it.each([
   const { h, descriptor, parked, runId } = await singleReadCheck(true);
   const reads = h.stores.stores.flatMap(store => Object.values(store.tasks)).filter(task => task.impl.retry);
   assert.equal(reads.length, 1);
-  const policies = vi.spyOn(passive, "retryingReadPolicies").mockReturnValue(reads.map(task => ({ contract: task.contract, retry: task.impl.retry! })));
+  const policies = vi.spyOn(passive, "retryingReadPolicies").mockReturnValue(reads.map(task => {
+    assert.ok(task.impl.retry);
+    return { contract: task.contract, retry: task.impl.retry };
+  }));
   try {
     await interruptedRetry({ h, descriptor, parked, runId }, stop, recovery);
   } finally { policies.mockRestore(); }

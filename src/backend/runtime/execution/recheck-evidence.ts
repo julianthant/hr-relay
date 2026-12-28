@@ -1,4 +1,4 @@
-import { behindSettledWork } from "./run-plan-refresh.js";
+import { behindSettledWork } from "../../../rules/workflow/read-replay.js";
 import { matchesApproval, matchesGateBinding } from "../../runs/lifecycle/held-check-gates.js";
 import type { GateSourceRuntime } from "../gates/gate-source-runtime.js";
 import { deriveGateResultCheckpointFingerprint, type GateResultRecord, type SourceGateResultRecord } from "../../../models/workflow/gates.js";

@@ -4,8 +4,7 @@ import { readObservationPath, observationLeafPaths, type DataObservationOrigin }
 import type { RunRecord } from "../../../models/run/record.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
-import { retryingReads } from "./held-check-retry.js";
-import { shouldRetryTaskFailure } from "../../runtime/policies/task-retry.js";
+import { retryingReadPolicies } from "../../../rules/workflow/read-replay.js";
 import { checkpointLookupKey, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { deriveStableUuid, lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { taskSpanPath } from "../../logs/span-emitter.js";
@@ -303,7 +302,7 @@ function readStart(row: FactRow | undefined, node: Task) {
 }
 
 function readLimit(node: Task) {
-  return retryingReads().find(task => task.contract === node.uses)?.impl.retry?.attempts ?? 1;
+  return retryingReadPolicies().find(task => task.contract === node.uses)?.retry.attempts ?? 1;
 }
 
 export function readAttempts(walk: Steps, node: Task, observed: string[], record: RunCheckpointRecord | undefined) {
@@ -320,7 +319,7 @@ export function readAttempts(walk: Steps, node: Task, observed: string[], record
     const pair = attemptPair(walk, facts, i, after);
     if (!pair) return undefined;
     if (i + 1 === count) {
-      if (!finalAttempt(walk.answer, pair, shouldRetryTaskFailure(true, count, attempts), record)) return undefined;
+      if (!finalAttempt(walk.answer, pair, count < attempts, record)) return undefined;
       return pair;
     }
     if (pair.outcome !== "failed") return undefined;
