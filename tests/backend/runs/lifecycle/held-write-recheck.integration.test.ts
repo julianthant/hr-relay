@@ -34,13 +34,12 @@ type PauseOrigin = "shutdown" | "operator" | "sign-out";
 
 type Harness = Awaited<ReturnType<typeof roundTrip>>;
 
-function operatorEdit({ kernel, database, clock }: Harness, type: "pause" | "resume" | "rename") {
+function operatorEdit({ kernel, database, clock }: Harness, type: "pause" | "resume") {
   const current = database.authority.runs.get(runId);
   assert.ok(current);
   const commandId = randomUUID();
   const result = kernel.execute({ family: "run", type, commandId, target: { runId, expectedVersion: current.version },
-    requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
-    ...(type === "rename" ? { payload: { displayName: "Check in progress" } } : {}) });
+    requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard" });
   assert.equal(result.state, "applied");
   const next = database.authority.runs.get(runId);
   assert.ok(next);
@@ -74,8 +73,8 @@ function historicalRelease(harness: Harness, boundary: "raced" | "released" | "o
     const pending = operatorEdit(harness, "pause");
     if (boundary === "released") current = operatorEdit(harness, "resume");
     else {
-      operatorEdit(harness, "rename");
-      current = advance("running", pending.version, claimed.envelope.startAt);
+      current = advance("running", current.version, claimed.envelope.startAt);
+      current = requireLifecycleApplied(service.renewClaim({ commandId: randomUUID(), runId, claim }));
       assert.equal(current.pause?.commandId, pending.pause?.commandId);
     }
   }
@@ -281,12 +280,29 @@ function assertPauseProof(reopened: AuthorityDatabase, lifecycle: ReturnType<typ
     return command && "operation" in command && command.operation === "claim-next";
   }).length, pause.claimGeneration);
   const pending = parkedIntent(reopened);
+  const withdrawals = boundary === "withdraw" || boundary === "released";
+  const extra = withdrawals ? ["missing Resume", "ambiguous Resume", "missing outcome", "stale outcome", "wrong outcome"] : [];
+  const wrongId = pause.pause.commandId;
   const wrongOrigin = pause.pause.origin === "operator" ? "shutdown" : "operator";
-  for (const hidden of [...proof.values(), ...claimFaults, ...claimFaults.map(key => "park " + key), "first worker", "wrong origin", "duplicate generation"]) {
+  for (const hidden of [...proof.values(), ...extra, ...claimFaults, ...claimFaults.map(key => "park " + key), "first worker", "wrong origin", "duplicate generation"]) {
     const transaction = reopened.withAuthorityTransaction.bind(reopened);
     const intercept = vi.spyOn(reopened, "withAuthorityTransaction").mockImplementation(
       <Result>(work: (repositories: AuthorityRepositories) => Result) => transaction(repositories => work({
-        ...repositories, runStateFacts: { ...repositories.runStateFacts,
+        ...repositories,
+        commands: { ...repositories.commands, listRunResumes: (id, version) => {
+          const sources = repositories.commands.listRunResumes(id, version);
+          if (hidden === "missing Resume") return [];
+          return hidden === "ambiguous Resume" ? [...sources, ...sources] : sources;
+        } },
+        commandAudits: { ...repositories.commandAudits, findByCommand: id => {
+          const audit = repositories.commandAudits.findByCommand(id);
+          if (audit?.request.family !== "run" || audit.request.type !== "resume") return audit;
+          if (hidden === "missing outcome") return undefined;
+          if (hidden === "stale outcome") return { ...audit, versionChanges: [] };
+          if (hidden === "wrong outcome") return { ...audit, result: { ...audit.result, commandId: wrongId } };
+          return audit;
+        } },
+        runStateFacts: { ...repositories.runStateFacts,
           list: id => hidden === "first worker" ? corruptClaim(repositories.runStateFacts.list(id), "wrong worker", 1)
             : hidden.startsWith("park ") ? corruptClaim(repositories.runStateFacts.list(id), hidden.slice(5), queued.claimGeneration)
             : corruptClaim(repositories.runStateFacts.list(id), hidden) },
@@ -338,6 +354,11 @@ it.each(["withdraw", "released", "raced", "overlap"] as const)("recovers an inte
   await exerciseCheck("original", true, boundary, source);
 });
 
+it.each(["withdraw", "released", "raced", "overlap"] as const)("allows manual Resume and cold restoration without a hold after %s", async boundary => {
+  const source = boundary === "raced" || boundary === "overlap" ? "operator" : "shutdown";
+  await resumeWithoutHold(source, boundary);
+});
+
 it("reads the Check version and applies validation and running under the same authority transaction", async () => {
   const { harness } = await queueCheck("original");
   const transition = RunRecordService.prototype.workerTransition;
@@ -366,8 +387,10 @@ it.each(["operator", "sign-out"] as const)("keeps a claimed %s Pause through reo
 
 it("authenticates the park behind a Check paused by profile sign-out", () => exerciseCheck("original", false, undefined, "sign-out"));
 
-it.each(["shutdown", "operator", "sign-out"] as const)("allows manual Resume of a claimed %s Check without a launch hold", async source => {
-  const { reopened, operator, clock, world, cold, workers, latest, intent, sibling } = await reopenPausedCheck("original", false, "validating", { live: true, source });
+it.each(["shutdown", "operator", "sign-out"] as const)("allows manual Resume of a claimed %s Check without a launch hold", source => resumeWithoutHold(source, "validating"));
+
+async function resumeWithoutHold(source: PauseOrigin, boundary: Boundary) {
+  const { reopened, operator, clock, world, cold, workers, latest, intent, sibling } = await reopenPausedCheck("original", false, boundary, { live: true, source });
   const { runs, writeAttempts } = reopened.authority;
   const paused = runs.get(runId);
   assert.ok(paused?.pause);
@@ -381,7 +404,7 @@ it.each(["shutdown", "operator", "sign-out"] as const)("allows manual Resume of 
   assert.deepEqual(runs.get(sibling.envelope.runId), sibling);
   assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
   assert.deepEqual(world.events, []);
-});
+}
 
 async function exerciseCheck(origin: typeof origins[number], twice: boolean, boundary?: Boundary, source: PauseOrigin = "shutdown") {
   const fixture = await reopenPausedCheck(origin, twice, boundary, { source });
