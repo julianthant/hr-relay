@@ -39,12 +39,12 @@ it.each([["dashboard", DASHBOARD], ["worker", WORKER]] as const)("refuses the %s
 });
 
 it.each([
-  ["dashboard", DASHBOARD, "the operator's home", () => "/rehearsal/operator"],
-  ["worker", WORKER, "the operator's home", () => "/rehearsal/operator"],
-  ["dashboard", DASHBOARD, "a home outside temporary storage", () => "/rehearsal/store.home"],
-  ["worker", WORKER, "a home outside temporary storage", () => "/rehearsal/store.home"],
-  ["dashboard", DASHBOARD, "another store's home", () => `${join(temporary, "other")}.home`],
-] as const)("refuses the %s with %s in place of its own", async (_title, entry, _what, home) => {
+  ["dashboard", "the operator's home", DASHBOARD, () => "/rehearsal/operator"],
+  ["worker", "the operator's home", WORKER, () => "/rehearsal/operator"],
+  ["dashboard", "a home outside temporary storage", DASHBOARD, () => "/rehearsal/store.home"],
+  ["worker", "a home outside temporary storage", WORKER, () => "/rehearsal/store.home"],
+  ["dashboard", "another store's home", DASHBOARD, () => `${join(temporary, "other")}.home`],
+] as const)("refuses the %s with %s in place of its own", async (_title, _what, entry, home) => {
   markStore("everyday");
   await assert.rejects(start(entry, home()), { stderr: /interactive-rehearsal-home-refused/u });
   assertUntouched();
