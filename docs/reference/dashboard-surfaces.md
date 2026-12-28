@@ -1196,7 +1196,8 @@ that interval. Correcting a drilldown link sets the period of the section that o
 Below the plot, the period’s Failed count opens Failed runs. Needs attention
 opens Outstanding runs, which can also include runs still in progress. Screen readers announce
 each label once. The strokes are decorative. Each workflow opens to show outcome counts and
-shares, failure steps and Open runs.
+shares, failure steps and Open runs. After scrolling, Tab and Shift+Tab bring the focused
+button and its outline fully into view below the pinned Workflows headings.
 Open runs selects failures if any exist, otherwise completed runs. Assistant shows messages and
 proposed actions for its own period. Both Assistant charts use the same unit.
 Runs uses the unit for its own interval.

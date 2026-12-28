@@ -1,11 +1,64 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { Locator, Page } from "@playwright/test";
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
 test.use({ scenario: "everyday" });
 
 const FRAMES = join(import.meta.dirname, ".output/states/analytics-frames");
+
+async function expectWorkflowFocus(control: Locator) {
+  await expect(control).toBeFocused();
+  const clearance = await control.evaluate(node => {
+    const port = node.closest<HTMLElement>(".settings-content");
+    const heading = node.closest("table")?.querySelector("thead th");
+    if (!port || !heading) throw new Error("Missing Settings scroller or Workflows heading");
+    const style = getComputedStyle(node);
+    const ring = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+    if (style.outlineStyle === "none") throw new Error("Missing workflow focus ring");
+    const rect = node.getBoundingClientRect();
+    const edge = port.getBoundingClientRect().top + port.clientTop;
+    const header = heading.getBoundingClientRect();
+    return {
+      ring, pinned: Math.round(header.top - edge),
+      above: rect.top - ring - header.bottom,
+      below: edge + port.clientHeight - rect.bottom - ring,
+    };
+  });
+  expect(clearance.ring).toBeGreaterThan(0);
+  expect(clearance.pinned).toBe(0);
+  expect(clearance.above).toBeGreaterThanOrEqual(0);
+  expect(clearance.below).toBeGreaterThanOrEqual(0);
+}
+
+async function returnToWorkflow(page: Page, table: Locator) {
+  const disclosure = table.getByRole("button", { name: /^(Show|Hide) Oath Upload details$/u });
+  await disclosure.press("Enter");
+  const runs = table.getByRole("button", { name: "Open runs" });
+  await expect(runs).toBeEnabled();
+  await page.keyboard.press("Tab");
+  await expect(runs).toBeFocused();
+  const covered = await disclosure.evaluate(node => {
+    const port = node.closest<HTMLElement>(".settings-content");
+    const heading = node.closest("table")?.querySelector("thead th");
+    if (!port || !heading) throw new Error("Missing Settings scroller or Workflows heading");
+    const edge = port.getBoundingClientRect().top + port.clientTop;
+    const before = node.getBoundingClientRect();
+    port.scrollTop += before.top + before.height / 2 - edge - 21;
+    const rect = node.getBoundingClientRect();
+    return rect.top >= edge && rect.bottom <= heading.getBoundingClientRect().bottom;
+  });
+  expect(covered).toBe(true);
+  await expectWorkflowFocus(runs);
+  await page.keyboard.press("Shift+Tab");
+  await expectWorkflowFocus(disclosure);
+  await page.keyboard.press("Tab");
+  await expectWorkflowFocus(runs);
+  await page.keyboard.press("Shift+Tab");
+  await expectWorkflowFocus(disclosure);
+  await page.keyboard.press("Enter");
+}
 
 for (const viewport of DESKTOP_VIEWPORTS) {
   test.describe(`analytics at ${String(viewport.width)}x${String(viewport.height)}`, () => {
@@ -31,6 +84,14 @@ for (const viewport of DESKTOP_VIEWPORTS) {
         });
         expect(offsets.past).toBeGreaterThan(36);
         expect(offsets.headings).toEqual([0, 0, 0, 0, 0, 0, 0]);
+      }
+      const workflows = page.getByRole("region", { name: "Workflows", exact: true });
+      await workflows.getByRole("radio", { name: "7d" }).press("ArrowRight");
+      await expect(workflows.getByRole("radio", { name: "30d" })).toBeChecked();
+      await expect(workflows.getByRole("region", { name: "Workflows results" })).not.toHaveAttribute("aria-busy", "true");
+      for (const mac of [false, true]) {
+        await page.evaluate(enabled => { document.body.toggleAttribute("data-mac-window", enabled); }, mac);
+        await returnToWorkflow(page, table);
       }
     });
 
