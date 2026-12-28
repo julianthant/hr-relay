@@ -1,9 +1,10 @@
 import { ArrowUpRight, ChevronDown } from "lucide-react";
-import { Fragment, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { Fragment, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import {
   BodySection, Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
   DropdownMenuTrigger, DelayedSpinner, PageHeading, StatusDot, Table, TableDetails, TableOpener, TBody, TD, TH, THead, Tooltip, TR, type DsStatus,
 } from "../../ds/ui.js";
+import { DS_STATUS } from "../../ds/primitives/status-model.js";
 import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { DateRangeChoice, DateRangeProblem } from "../shared/date-range-choice.js";
 import { customDatesProblem, useDateRangeChoice } from "../shared/date-range-choice-model.js";
@@ -61,22 +62,21 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
   toolbarFocus?: { row: Ref<HTMLDivElement>; menu: Ref<HTMLDivElement> };
 }) {
   const dates = useDateRangeChoice({ range, today, shortcuts: presetRanges(today), problemOf: periodProblem, onRange });
-  const { draft, finished } = dates;
-  const told = draft?.from === shown.from && draft.to === shown.to;
+  const { finished } = dates;
   const period = isActivityCalendarDate(shown.from) && isActivityCalendarDate(shown.to) && shown.from <= shown.to
-    && <span data-analytics-period className={told ? "sr-only" : "text-control tabular-nums text-ui-secondary"}>{analyticsPeriodLabel(shown)}</span>;
+    && <span data-analytics-period className="text-section font-medium tabular-nums">{analyticsPeriodLabel(shown)}</span>;
   return <>
     <PageHeading title="Analytics" actions={exportButton} />
     <div ref={toolbarFocus?.row} className="ds-toolbar-row flex flex-wrap items-end gap-x-3 gap-y-2">
       <DateRangeChoice dates={dates} />
-      <span className="flex min-h-7 items-center gap-2">
-        {period}
-        <ReadingSpinner reading={reading} />
-      </span>
       <span className="ml-auto flex items-center gap-2">
         <WorkflowMenu workflow={workflow} workflows={workflows} onWorkflow={onWorkflow} menuRef={toolbarFocus?.menu} />
       </span>
       <DateRangeProblem dates={dates} problem={periodProblem(finished, finished.day)} />
+      <div className="mt-4 flex basis-full items-center gap-2">
+        {period}
+        <ReadingSpinner reading={reading} />
+      </div>
     </div>
   </>;
 }
@@ -89,15 +89,17 @@ function preventRunActivation(event: KeyboardEvent<HTMLButtonElement>) {
 
 function Figure({ label, status, value, note, onOpen, locked = false }: { label: string; status?: DsStatus; value: string; note?: string; onOpen?: () => void; locked?: boolean }) {
   const number = <span className={`${dsText.display} tabular-nums text-ui-primary`}>{value}</span>;
-  const mark = status && <span aria-hidden className="pointer-events-none flex"><StatusDot status={status} /></span>;
+  const mark = status && <span aria-hidden className="pointer-events-none flex">
+    <StatusDot status={status} className={`h-4 w-[3px] border-0 ${DS_STATUS[status].dot}`} />
+  </span>;
   const displayValue = onOpen ? <button type="button" aria-label={`Open ${label.toLowerCase()} runs`} aria-disabled={locked || undefined}
       className={`cursor-pointer rounded-sm border-0 bg-transparent p-0 underline-offset-4 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ds-accent)] ${unavailableActionClass}`}
       onKeyDown={locked ? preventRunActivation : undefined} onClick={locked ? undefined : onOpen}>{number}</button> : number;
   return <div className="min-w-0">
-    <dt className="flex items-center gap-2 truncate text-body text-ui-secondary">{mark}{label}</dt>
-    <dd className="m-0 flex items-baseline gap-2">
+    <dt className="flex items-center gap-2 whitespace-nowrap text-control text-ui-secondary">{mark}{label}</dt>
+    <dd className="m-0 mt-1 flex flex-wrap items-baseline gap-x-2">
       {displayValue}
-      {note && <span className="truncate text-body tabular-nums text-ui-muted">{note}</span>}
+      {note && <span className="text-control tabular-nums text-ui-secondary">{note}</span>}
     </dd>
   </div>;
 }
@@ -116,22 +118,24 @@ function workflowDetails(row: AnalyticsWorkflow): readonly WorkflowDetail[] {
 
 function WorkflowDetails({ row, onOpenRuns, openRunsState }: Readonly<{ row: AnalyticsWorkflow; onOpenRuns?: OpenRuns; openRunsState: OpenRunsState }>) {
   const details = workflowDetails(row);
-  const cols = Math.max(...details.map(detail => detail.values.length));
   const unavailable = openRunsState === "unavailable";
   const detailRows = details.map(detail => {
-    const values = detail.values.map(([name, figure]) => <dd key={name}>{name} <span className="tabular-nums">{figure}</span></dd>);
-    const padding = Array.from({ length: cols - detail.values.length }, (_, index) => <dd key={index} aria-hidden />);
-    return <Fragment key={detail.label}><dt>{detail.label}</dt>{values}{padding}</Fragment>;
+    const values = detail.values.map(([name, figure]) => <Fragment key={name}>
+      <dt className="[overflow-wrap:anywhere]">{name}</dt>
+      <dd className="m-0 text-right tabular-nums">{figure}</dd>
+    </Fragment>);
+    return <div key={detail.label} className="grid grid-cols-[7rem_minmax(0,1fr)] gap-4">
+      <span className="text-ui-secondary">{detail.label}</span>
+      <dl aria-label={detail.label} className="m-0 grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2">{values}</dl>
+    </div>;
   });
   const openIcon = <ArrowUpRight aria-hidden className={dsIcon.md} />;
-  const openButton = onOpenRuns && <Button variant="ghost" size="sm" className={`-ml-2 mt-3 ${unavailableActionClass}`} disabled={openRunsState === "held-period"}
+  const openButton = onOpenRuns && <Button variant="ghost" size="sm" className={`ml-2 mt-3 ${unavailableActionClass}`} disabled={openRunsState === "held-period"}
     aria-disabled={unavailable || undefined} iconAfter={openIcon}
     onKeyDown={unavailable ? preventRunActivation : undefined}
     onClick={openRunsState === "current" ? () => onOpenRuns(row.failed ? "failed" : "completed", row.id) : undefined}>Open runs</Button>;
   return <TableDetails columns={6}>
-    <dl className="ds-usage-details" style={{ "--usage-cols": cols + 1 } as CSSProperties}>
-      {detailRows}
-    </dl>
+    <div className="grid gap-4 pl-4 text-control">{detailRows}</div>
     {openButton}
   </TableDetails>;
 }
@@ -140,16 +144,15 @@ function WorkflowRow({ row, isOpen, onToggle, onOpenRuns, openRunsState }: Reado
   row: AnalyticsWorkflow; isOpen: boolean; onToggle: (id: string) => void; onOpenRuns?: OpenRuns; openRunsState: OpenRunsState;
 }>) {
   const runs = finished(row);
-  const outcomeBars = OUTCOMES.map(outcome => row[outcome.key] > 0 && <span key={outcome.key} className="h-1.5 min-w-1 rounded-full"
-    style={{ flexGrow: row[outcome.key], flexBasis: 0, background: outcome.color }} />);
   return <>
     <TR interactive open={isOpen} onClick={() => onToggle(row.id)}>
       <TableOpener label={`${isOpen ? "Hide" : "Show"} ${row.label} details`} open={isOpen} onToggle={() => onToggle(row.id)} />
-      <TD className="font-medium">{row.label}</TD><TD align="right">{runs}</TD>
-      <TD><span aria-hidden className="flex h-[18px] items-center gap-0.5">
-        {outcomeBars}
-      </span></TD>
-      <TD align="right">{share(row.done, runs)}</TD><TD align="right" tone={row.failed ? undefined : "quiet"} className={row.failed ? "text-ui-danger" : undefined}>{row.failed}</TD><TD align="right">{analyticsClock(rowTypicalSeconds(row))}</TD>
+      <TD className="font-medium [overflow-wrap:anywhere]">{row.label}</TD>
+      <TD align="right">{runs}</TD>
+      <TD align="right">{share(row.done, runs)}</TD>
+      <TD align="right" tone={row.failed ? undefined : "quiet"}>{row.failed}</TD>
+      <TD align="right" tone={row.attention ? undefined : "quiet"}>{row.attention}</TD>
+      <TD align="right">{analyticsClock(rowTypicalSeconds(row))}</TD>
     </TR>
     {isOpen && <WorkflowDetails row={row} onOpenRuns={onOpenRuns} openRunsState={openRunsState} />}
   </>;
@@ -160,11 +163,13 @@ function WorkflowTable({ rows, open, toggle, onOpenRuns, openRunsState }: Readon
 }>) {
   const detailsLabel = <span className="sr-only">Details</span>;
   const workflowRows = rows.map(row => <WorkflowRow key={row.id} row={row} isOpen={open.has(row.id)} onToggle={toggle} onOpenRuns={onOpenRuns} openRunsState={openRunsState} />);
-  return <Table label="Workflows" on="page" layout="fixed" opens>
-    <colgroup><col className="w-9" /><col /><col className="w-[72px]" /><col className="w-[180px]" /><col className="w-[72px]" /><col className="w-[72px]" /><col className="w-[124px]" /></colgroup>
+  return <Table label="Workflows" on="page" layout="fixed" opens className="analytics-workflows">
+    <colgroup><col className="w-9" /><col /><col className="w-[72px]" /><col className="w-[72px]" /><col className="w-[72px]" />
+      <col className="w-[140px]" /><col className="w-[124px]" /></colgroup>
     <THead><TR>
       <TH className="ds-table-mark">{detailsLabel}</TH>
-      <TH>Workflow</TH><TH align="right">Runs</TH><TH>Result</TH><TH align="right">Done</TH><TH align="right">Failed</TH><TH align="right">Typical time</TH>
+      <TH>Workflow</TH><TH align="right">Runs</TH><TH align="right">Done</TH><TH align="right">Failed</TH>
+      <TH align="right">Needs attention</TH><TH align="right">Typical time</TH>
     </TR></THead>
     <TBody>{workflowRows}</TBody>
   </Table>;
@@ -179,7 +184,7 @@ function AssistantCharts({ data, buckets, days }: Readonly<{ data: AnalyticsData
   if (messageTotal + proposedTotal === 0) return <p className="m-0 text-body text-ui-secondary">No assistant use in this period</p>;
   const messagesHeader = <ChartHeading label="Messages" value={String(messageTotal)} />;
   const proposedHeader = <ChartHeading label="Proposed actions" value={String(proposedTotal)} />;
-  return <div className="grid grid-cols-2 gap-3">
+  return <div className="grid grid-cols-2 gap-10">
     <SmallLine label="Messages per day" name="Messages" days={smallDays} values={messages} summary={index => noun(messages[index] ?? 0, "message", "messages")} header={messagesHeader} />
     <SmallLine label="Proposed actions per day" name="Proposed" days={smallDays} values={proposed} summary={index => noun(proposed[index] ?? 0, "action", "actions")} header={proposedHeader} />
   </div>;
@@ -207,7 +212,7 @@ export function AnalyticsSections({ data, range, workflow, onOpenRuns, openRunsS
   const opens = (metric: "failed" | "outstanding", id?: string) => onOpenRuns && openRunsState !== "held-period" ? () => onOpenRuns(metric, id) : undefined;
   const locked = openRunsState === "unavailable";
   const scope = workflow === "all" ? undefined : workflow;
-  const runsHeader = <dl className="m-0 mb-6 grid grid-cols-5 gap-4">
+  const legend = <dl className="analytics-legend m-0 mt-8 grid gap-6">
     <Figure label="Runs" value={String(total)} />
     <Figure label="Done" status="verifiedDone" value={String(totals.done)} note={share(totals.done, total)} />
     <Figure label="Failed" status="failed" value={String(totals.failed)} note={share(totals.failed, total)}
@@ -218,15 +223,15 @@ export function AnalyticsSections({ data, range, workflow, onOpenRuns, openRunsS
   </dl>;
   const workflowContent = active.length === 0 ? <p className="m-0 text-body text-ui-secondary">No finished runs in this period</p> :
     <WorkflowTable rows={active} open={open} toggle={toggle} onOpenRuns={onOpenRuns} openRunsState={openRunsState} />;
-  return <div className="ds-body-stack">
-    <section aria-label="Runs">
+  return <div className="analytics-sections grid min-w-0 gap-10">
+    <section aria-label="Runs" className="min-w-0">
       <StackedBars label="Runs per day" days={days} series={series} unit={["run", "runs"]}
-        header={runsHeader} />
+        footer={legend} />
     </section>
-    <BodySection title="Workflows">
+    <BodySection title="Workflows" className="min-w-0 border-t border-ui-stroke pt-8">
       {workflowContent}
     </BodySection>
-    <BodySection title="Assistant">
+    <BodySection title="Assistant" className="min-w-0 border-t border-ui-stroke pt-8">
       <AssistantCharts data={data} buckets={buckets} days={days} />
     </BodySection>
   </div>;

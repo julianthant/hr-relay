@@ -61,8 +61,8 @@ numbers that line up add `tabular-nums` or `dsText.nums`. The named text utiliti
 | `text-control` | 13px / 18px | inherited | Buttons and form controls |
 | `text-heading` | 14px / 20px | semibold | Step and panel titles |
 | `text-section` | 16px / 22px | semibold | Settings and content groups |
-| `text-page` | 20px / 28px | semibold | Page titles; compact Activity metrics at 1024px |
-| `text-workflow` | 27px / 32px | 650 | Explorer title; wider Activity metrics |
+| `text-page` | 20px / 28px | semibold | Page titles |
+| `text-workflow` | 27px / 32px | 650 | Explorer title |
 
 `w-log-time` and `w-log-label` use the named spacing tokens; `max-w-log-capture` uses the named
 capture container token. `lib/class-names.ts` extends `cn()`'s Tailwind merge groups with all seven text
@@ -87,12 +87,14 @@ notifications use the `ui-*`, typography and `font-*` utilities. Presentation se
 `NotificationsState` into `NotificationsView`. Current producers use local fixtures; approved backend
 wiring must feed the same renderers and interactions.
 
-Queue, Activity, and Explorer share `ActionBar`/`ActionBarRow`. Activity keeps four metrics in one
-row: `text-page` values at 1024px and `text-workflow` values at wider desktop widths. Use `text-body`
-for labels, ordinary counts, and shared `Table` values—including confirmed transactions,
-evidence coverage, and Run performance (12px / 18px, weight 400); `text-caption` for notes and
-metadata; and `text-section` for group headings. Keep metric values tabular; unavailable durations
-and evidence remain explicit. The Activity chart uses opaque bars. Explorer uses `text-workflow` for
+Analytics uses the shared Dates picker and an open canvas. The period and section headings are
+16px medium. Opaque bars and slim legend strokes share the Done, Failed and Needs attention marks.
+The five figures below the plot pair `text-control` labels and shares with tabular `dsText.display`
+values. On narrower canvases the three outcomes stay together above Runs and Typical time.
+The opening `Table` uses 52px rows, quiet headers and right-aligned figures. Expanded details wrap
+long labels and keep their values aligned with the right edge. Assistant uses two neutral line charts.
+
+Queue and Explorer share `ActionBar`/`ActionBarRow`. Explorer uses `text-workflow` for
 its title and `text-section` for major groups. Logs uses `text-heading` for step and panel titles,
 `text-body` for rows and supporting copy, and `text-caption` for timestamps, timeline labels and
 metadata. Its restored compact timeline uses equal-width 10px bars above the logs. Sessions uses

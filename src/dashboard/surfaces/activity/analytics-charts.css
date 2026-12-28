@@ -1,4 +1,12 @@
-/* Analytics charts: the Runs bars take the status marks; the hover card and guide share one edge. */
+.analytics-sections { container-type: inline-size; }
+.analytics-sections > .ds-body-section .ds-body-section-heading { font-weight: 500; }
+.analytics-workflows.ds-table { --table-row: 52px; }
+.analytics-legend { grid-template-columns: 0.8fr 1fr 1fr 1.25fr 1fr; }
+@container (width < 760px) {
+  .analytics-legend { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .analytics-legend > :first-child { grid-area: 2 / 1; }
+  .analytics-legend > :last-child { grid-area: 2 / 2 / 3 / 4; }
+}
 .ds-chart {
   --chart-tip-edge: var(--ui-stroke);
   --chart-lift: brightness(0.92);

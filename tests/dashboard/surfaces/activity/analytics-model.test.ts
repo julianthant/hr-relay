@@ -17,6 +17,9 @@ it("groups a period longer than a month by week", () => {
   assert.equal(buckets[0]?.date, "Aug 1 – 7, 2026");
   assert.equal(analyticsPeriodLabel({ from: "2026-08-28", to: "2026-09-26" }), "Aug 28 – Sep 26, 2026");
 });
+it("names both years when the displayed report spans New Year", () => {
+  assert.equal(analyticsPeriodLabel({ from: "2025-12-29", to: "2026-01-04" }), "Dec 29, 2025 – Jan 4, 2026");
+});
 it("never draws more than 32 bars for a free range", () => {
   assert.ok(analyticsBuckets({ from: "2024-01-01", to: "2026-09-26" }, [workflow]).length <= 32);
 });
