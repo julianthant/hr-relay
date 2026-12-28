@@ -6,7 +6,7 @@ import { ActivityVolumeSchema } from "../../../../src/models/dashboard/activity.
 import { buildActivityVolumeBoundarySkeleton } from "../../../../src/rules/activity/activity-volume.js";
 import type { ActivityDateRange } from "../../../../src/dashboard/surfaces/activity/activity-model.js";
 import type { ActivityViewState } from "../../../../src/dashboard/surfaces/activity/activity-view-model.js";
-import { shiftDate, type AnalyticsData } from "../../../../src/dashboard/surfaces/activity/analytics-model.js";
+import { bucketTimes, shiftDate, type AnalyticsData } from "../../../../src/dashboard/surfaces/activity/analytics-model.js";
 import type { ActivityRunRecord } from "../../../../src/dashboard/surfaces/activity/activity-drilldown-model.js";
 import { runDisplayId, workflowDisplayCode } from '../../../../src/dashboard/surfaces/shared/status/run-display-model.js';
 
@@ -78,7 +78,13 @@ function sampleAnalytics(rows: typeof records, range: ActivityDateRange, incompl
       days: days.map(day => { const dayRows = group.filter(row => row.day === day); const dayTimed = dayRows.filter(row => row.status === "completed" && row.duration !== null).map(row => row.duration ?? 0);
         return { date: day, done: dayRows.filter(row => row.status === "completed").length, failed: dayRows.filter(row => row.status === "failed").length, attention: dayRows.filter(row => row.status === "waiting").length, seconds: incomplete ? null : median(dayTimed) }; }) }];
   });
-  return { running: rows.filter(row => row.status === "running").length, typicalSeconds: incomplete ? null : median(rows.filter(row => row.status === "completed" && row.duration !== null).map(row => row.duration ?? 0)), workflows,
+  const times = bucketTimes(range, rows.map(row => ({
+    day: row.day, workflowId: row.workflow, terminal: row.status === "completed" || row.status === "failed",
+    durationMs: incomplete || row.duration === null ? null : row.duration * 1000,
+  })));
+  return {
+    bucketTimes: times, running: rows.filter(row => row.status === "running").length, workflows,
+    typicalSeconds: incomplete ? null : median(rows.filter(row => row.status === "completed" && row.duration !== null).map(row => row.duration ?? 0)),
     assistant: {
       messages: days.map((date, index) => ({ date, count: rows.length <= 1 ? 0 : (index * 3) % 7 })),
       actions: days.map((date, index) => ({ date, proposed: rows.length <= 1 ? 0 : index % 3 })),
