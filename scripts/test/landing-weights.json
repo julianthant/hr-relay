@@ -1,0 +1,219 @@
+[
+  {
+    "file": "tests/backend/app/composition/dashboard/notifications.admission-stop.integration.test.ts",
+    "blob": "3826bc5f865ec042543b2fd09db9bc206a48753e",
+    "weight": 15.1,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459493",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/backend/app/composition/dashboard/seeded-store.integration.test.ts",
+    "blob": "dbf2b427161bf1a4e24a28af2cf1a982d0ed8fae",
+    "weight": 20.5,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52361839688/job/161956516653",
+    "commit": "1721f85a26dee1d633ab14dddeaab3eee92da34a"
+  },
+  {
+    "file": "tests/backend/storage/sqlite/live-authority-read.integration.test.ts",
+    "blob": "64f815a67f531fc8008f6206572528fd70edc0d6",
+    "weight": 4.8,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52345043765/job/161898499130",
+    "commit": "6dc6f8762ace783080e668e74a588bf713b8646c"
+  },
+  {
+    "file": "tests/dashboard/app/dashboard-app.pause.integration.test.ts",
+    "blob": "18b3e4fc36fbd8066cacfafcdc4d08447b2122bd",
+    "weight": 13.9,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459515",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/app/startup/first-screen.analytics.integration.test.ts",
+    "blob": "af436e743e27a6595120d4e9e50b697887d1b748",
+    "weight": 38.2,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459573",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/app/startup/first-screen.delayed-settings.integration.test.ts",
+    "blob": "a46729dae040913305fdac4dfd9643a4b43d8545",
+    "weight": 33.4,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52361839688/job/161956516709",
+    "commit": "1721f85a26dee1d633ab14dddeaab3eee92da34a"
+  },
+  {
+    "file": "tests/dashboard/client/subscriptions/subscription.open-logs.integration.test.ts",
+    "blob": "f22b1cd32e43cb20c4a2a901ecb0eb8f3d6c042c",
+    "weight": 0.2,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459493",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/ds/theme/hub-theme.integration.test.ts",
+    "blob": "a8d695407c71608a5656f055a05f5fb06c4faba7",
+    "weight": 1.6,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52361839688/job/161956516629",
+    "commit": "1721f85a26dee1d633ab14dddeaab3eee92da34a"
+  },
+  {
+    "file": "tests/dashboard/surfaces/activity/activity.periods.integration.test.ts",
+    "blob": "28fd9b4d26593871b05983594b29fe9a3605d5ac",
+    "weight": 98.3,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52345043765/job/161898499130",
+    "commit": "6dc6f8762ace783080e668e74a588bf713b8646c"
+  },
+  {
+    "file": "tests/dashboard/surfaces/explorer/explorer.invalidation.integration.test.ts",
+    "blob": "60a27da54118fafd08ab95c58bdda4285fd9a0d2",
+    "weight": 13.6,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459515",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/surfaces/run-start/run-start-pdfs.ownership.integration.test.ts",
+    "blob": "ce2564b7ae8f9e33a6d486107f8a05a5f2562647",
+    "weight": 0.2,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459573",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/surfaces/run-start/run-start.oath-upload.integration.test.ts",
+    "blob": "19f62292a3242256a27afba28b1a52889af8926f",
+    "weight": 16.4,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52361839688/job/161956516709",
+    "commit": "1721f85a26dee1d633ab14dddeaab3eee92da34a"
+  },
+  {
+    "file": "tests/dashboard/surfaces/run-start/run-workbook-rows-model.visibility.integration.test.ts",
+    "blob": "14ac4a5a9b92a53091b86ca94119f53db3bea4a4",
+    "weight": 70.8,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459493",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/surfaces/settings/editor/settings-editor-model.navigation.integration.test.ts",
+    "blob": "3cf137bbb81fd955dae60d04d82e4ddf35292755",
+    "weight": 4.5,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52361839688/job/161956516629",
+    "commit": "1721f85a26dee1d633ab14dddeaab3eee92da34a"
+  },
+  {
+    "file": "tests/dashboard/surfaces/settings/providers/protected-pencil-row.integration.test.ts",
+    "blob": "09da43660f1281b728c0b27dbdd5a57f8a640576",
+    "weight": 11.7,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52345043765/job/161898499130",
+    "commit": "6dc6f8762ace783080e668e74a588bf713b8646c"
+  },
+  {
+    "file": "tests/dashboard/surfaces/settings/providers/protected-pencil-row.journey.integration.test.ts",
+    "blob": "d93fed13a338abae75ba8a2c82ef1e56417f0535",
+    "weight": 59.7,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459515",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/surfaces/shared/actions/actions.pause.integration.test.ts",
+    "blob": "313098f982a2f1f5573b4fbf5bc28d85c1783551",
+    "weight": 23.6,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459573",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/surfaces/shell/assistant-panel.direct-proof.integration.test.ts",
+    "blob": "635e71e4a7968ec11f1b691b197f4d0b6e43c0e0",
+    "weight": 0.8,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52361839688/job/161956516709",
+    "commit": "1721f85a26dee1d633ab14dddeaab3eee92da34a"
+  },
+  {
+    "file": "tests/dashboard/surfaces/shell/assistant-panel.retention-direct.integration.test.ts",
+    "blob": "1032c56733514e6e0afaf4d84da1637b5d30ae2f",
+    "weight": 180.6,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459493",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/surfaces/shell/assistant-panel.title-history.integration.test.ts",
+    "blob": "f058af1eca418a6384a3d9b3cf73273a3a51ac49",
+    "weight": 0.4,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459515",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/surfaces/shell/assistant-panel.title-reentry.integration.test.ts",
+    "blob": "99f200e46bbe3dbef181cccb781b0c695fff48b8",
+    "weight": 50.6,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459573",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/surfaces/shell/assistant-panel.title.integration.test.ts",
+    "blob": "ce78050fde69cc90fffb0b9d3d86d659f86691c5",
+    "weight": 438.6,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52285153115/job/161695151571",
+    "commit": "65f2bfe4bd5ef4d9840b191d32352b81d64454bf"
+  },
+  {
+    "file": "tests/dashboard/surfaces/shell/composer-model.integration.test.ts",
+    "blob": "dcfdbbae99c690b3be63514c16948c2fef1d16a7",
+    "weight": 94.6,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459493",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/surfaces/shell/hub-shell.model-choice.integration.test.ts",
+    "blob": "ad7fded02900d653e3808ad54893ee2dacc87bb7",
+    "weight": 15.9,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52361839688/job/161956516709",
+    "commit": "1721f85a26dee1d633ab14dddeaab3eee92da34a"
+  },
+  {
+    "file": "tests/dashboard/surfaces/spreadsheets/design/sheets-v2.idle-library.integration.test.ts",
+    "blob": "c532664cefcbe4aa342184c8e57215cf35c5f913",
+    "weight": 505.0,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459515",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/surfaces/spreadsheets/design/sheets-v2.idle-open.integration.test.ts",
+    "blob": "717b3f44791dfd359278f69c13df58e9bd56b54a",
+    "weight": 281.1,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459573",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/surfaces/spreadsheets/design/sheets-v2.library-screens.integration.test.ts",
+    "blob": "f07aa0e100fec9b79679316db71738c18a93f0a3",
+    "weight": 48.4,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52285153115/job/161695151571",
+    "commit": "65f2bfe4bd5ef4d9840b191d32352b81d64454bf"
+  },
+  {
+    "file": "tests/dashboard/surfaces/spreadsheets/design/sheets-v2.sync-feedback.integration.test.ts",
+    "blob": "c2a7bc5ae17749390d46760207b7ae366d1835f3",
+    "weight": 13.5,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459493",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/support/helpers/backend/dashboard-journey-process.integration.test.ts",
+    "blob": "6c60548a2df42f634247d508506bcb16dd775871",
+    "weight": 0.0,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52361839688/job/161956516709",
+    "commit": "1721f85a26dee1d633ab14dddeaab3eee92da34a"
+  },
+  {
+    "file": "tests/support/helpers/dashboard/smoke/popup-focus.integration.test.ts",
+    "blob": "a8d6bbe3a114e2c56559d063093af4027b124dd6",
+    "weight": 0.6,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52345043765/job/161898499172",
+    "commit": "6dc6f8762ace783080e668e74a588bf713b8646c"
+  },
+  {
+    "file": "tests/support/helpers/dashboard/smoke/viewport-rule.integration.test.ts",
+    "blob": "07d484e0cf6b9cd9bf419b90f8a2cf8cb3ee822c",
+    "weight": 0.6,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459515",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  }
+]

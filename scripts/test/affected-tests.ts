@@ -10,6 +10,15 @@ const shardLimit = 2;
 const landingLimit = 6;
 const landingJobSeconds = 1800;
 const durationsSchema = z.record(z.string().startsWith("tests/"), z.number().nonnegative());
+const objectId = z.string().regex(/^[a-f0-9]{40}$/u);
+const observations = z.array(z.strictObject({
+  file: z.string().regex(/^tests\/(?:[a-z0-9_-]+\/)*[a-z0-9_.-]+\.integration\.test\.ts$/u),
+  blob: objectId,
+  weight: z.number().nonnegative(),
+  source: z.string().regex(/^https:\/\/github\.com\/julianthant\/hr-relay\/actions\/runs\/[1-9]\d*\/job\/[1-9]\d*$/u),
+  commit: objectId,
+})).max(31).refine(rows => new Set(rows.map(row => row.file)).size === rows.length, "Duplicate landing weight file");
+
 const globalInputs = [
   "vitest.config.ts",
   "tests/support/duo-ceremony-setup.ts",
@@ -140,23 +149,35 @@ function packByDistance(files: readonly string[], weight: (file: string) => numb
   return { shards, shardCount: shards.length + packInOrder(pastCap, weight).length, pastCap };
 }
 
-function spreadLanding(files: readonly string[], jobs: number, weight: (file: string) => number, durations: Readonly<Record<string, number>>) {
-  const shards = balance(files, jobs, weight);
+function spreadLanding(files: readonly string[], jobs: number, weight: (file: string) => number,
+  options: { durations: Readonly<Record<string, number>>; supplemental: Readonly<Record<string, number>> }) {
+  const { durations, supplemental } = options;
+  const hinted = files.some(file => durations[file] === undefined && supplemental[file] !== undefined);
+  const effective = (file: string) => Math.max(0.1, durations[file] ?? supplemental[file] ?? weight(file));
+  const shards = balance(files, jobs, hinted ? effective : weight);
   const unknown = (file: string) => durations[file] === undefined;
   const maximum = Math.ceil(files.filter(unknown).length / jobs);
-  const bins = shards.map(shard => ({ shard, unmeasured: shard.filter(unknown) }));
+  const bins = shards.map(shard => ({ shard, unmeasured: shard.filter(unknown), load: shard.reduce((sum, file) => sum + effective(file), 0) }));
   for (const bin of bins) {
+    if (hinted) bin.unmeasured.sort((a, b) => effective(b) - effective(a) || a.localeCompare(b));
     for (const file of bin.unmeasured.splice(maximum)) {
-      const target = bins.reduce((least, next) => next.unmeasured.length < least.unmeasured.length ? next : least);
+      const target = hinted
+        ? bins.filter(next => next !== bin && next.unmeasured.length < maximum)
+          .reduce((least, next) => next.load < least.load ? next : least)
+        : bins.reduce((least, next) => next.unmeasured.length < least.unmeasured.length ? next : least);
       bin.shard.splice(bin.shard.indexOf(file), 1);
       target.shard.push(file);
       target.unmeasured.push(file);
+      bin.load -= effective(file);
+      target.load += effective(file);
     }
   }
   return shards;
 }
 
-function pack(files: readonly string[], durations: Readonly<Record<string, number>>, limit: number, distances: ReadonlyMap<string, number>) {
+function pack(files: readonly string[], durations: Readonly<Record<string, number>>, limit: number,
+  options: { distances: ReadonlyMap<string, number>; supplemental: Readonly<Record<string, number>> }) {
+  const { distances, supplemental } = options;
   const landing = limit === landingLimit;
   const samples = landing
     ? Object.entries(durations).filter(([file]) => file.endsWith(".integration.test.ts")).map(([, seconds]) => seconds)
@@ -172,7 +193,7 @@ function pack(files: readonly string[], durations: Readonly<Record<string, numbe
     const { shards, pastCap } = packByDistance(files, weight, limit, distances);
     const selected = shards.flat();
     const shardCount = Math.min(limit, packInOrder(selected, weight).length);
-    return { shards: shardCount ? spreadLanding(selected, shardCount, weight, durations) : [], shardCount, pastCap };
+    return { shards: shardCount ? spreadLanding(selected, shardCount, weight, { durations, supplemental }) : [], shardCount, pastCap };
   }
   const shards = packInOrder(files, weight);
   return { shards: shards.slice(0, limit), shardCount: shards.length, pastCap: shards.slice(limit).flat() };
@@ -180,6 +201,11 @@ function pack(files: readonly string[], durations: Readonly<Record<string, numbe
 
 function readDurations(root: string): Readonly<Record<string, number>> {
   return durationsSchema.parse(JSON.parse(readFileSync(join(root, "scripts/test/ci-durations.json"), "utf8")));
+}
+
+function readLandingWeights(root: string, tree: ReadonlyMap<string, string>): Readonly<Record<string, number>> {
+  const rows = observations.parse(JSON.parse(readFileSync(join(root, "scripts/test/landing-weights.json"), "utf8")));
+  return Object.fromEntries(rows.filter(row => tree.get(row.file) === row.blob).map(row => [row.file, row.weight]));
 }
 
 function includeRelated(changed: string[], files: FileTree, distances: Map<string, number>) {
@@ -231,7 +257,8 @@ export function createAffectedTestsPlanner(root: string, excludedTests: Readonly
       file.startsWith("tests/") && !file.startsWith("tests/perf/") && file.endsWith(".integration.test.ts")
       && (global || distances.has(file)))
       .sort((a, b) => (distances.get(a) ?? Infinity) - (distances.get(b) ?? Infinity) || a.localeCompare(b));
-    const packed = pack(ordered.filter(file => !excludedTests.has(file)), durations, limit, distances);
+    const supplemental = limit === landingLimit ? readLandingWeights(root, files) : {};
+    const packed = pack(ordered.filter(file => !excludedTests.has(file)), durations, limit, { distances, supplemental });
     return {
       core: global || packed.pastCap.length > 0,
       ...packed,
