@@ -56,6 +56,7 @@ for (const id of ["shell/banner/animated-outage", "shell/banner/loaded-outage"])
 
 for (const width of [1024, 1440]) {
   test(`the lifecycle warning sits at the top centre without a footer row at ${width}`, async ({ page }) => {
+    await page.clock.install();
     await mount(page, "shell/banner/lifecycle", width);
     const card = page.locator('[data-ds-toast-viewport] [data-slot="toast"]');
     await expect(card).toHaveText("Reopen the app to pause or quit Relay");
@@ -68,6 +69,8 @@ for (const width of [1024, 1440]) {
     await expect(page.locator("[data-notice]")).toHaveCount(0);
     await expect(page.locator(".workspace-notices")).toBeHidden();
     await expect(card).not.toBeFocused();
+    await page.clock.runFor(7000);
+    await expectReadable(card);
   });
 
   for (const action of ["dismiss warning", "expire First"] as const) {
