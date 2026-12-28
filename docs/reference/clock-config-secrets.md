@@ -347,8 +347,10 @@ The first four paths and extension path are ordinary settings. State, evidence, 
 A stopped copy keeps the source's active settings until its first start. For a marked copy of installed Development opened with
 `copy-signin.ts --skip-queued-restore`, `scripts/profiles/copy-signin-clone.ts` activates the unchanged saved settings against the copy's
 own roots when the active browser root is exactly the one Development uses for that person. It runs after the upgrade, backup and startup
-classification and before the workspace opens. It refuses a saved path outside the copy and any admission hold other than shutdown.
-Every other outside browser root still fails with `PROFILE_BROWSER_ROOT_REFUSED`.
+classification and before the workspace opens. It acts only for the copy's sole registered person while they are selected, and refuses
+that person when nobody is selected or their sign-up is unfinished. Several people, a stale selection, a wiped person, an open sign-out or a
+held person get the workspace's own refusal. Every guarded start, including on an adjusted copy, refuses a saved path outside the copy and
+any admission hold other than shutdown before it reads the browser root. Starts without the flag skip this step. Every other outside browser root still fails with `PROFILE_BROWSER_ROOT_REFUSED`.
 
 `ordinary-path-validator.ts` validates the owned unpacked MV3 extension directory and manifest. The native picker accepts ordinary folders, tracker files, and the extension directory; state, evidence, and browser roots are absent from its request schema. `OrdinaryPathValidationError` becomes `invalid-value` before snapshot activation.
 
