@@ -1265,7 +1265,7 @@ Retrying the export clears the previous refusal.
 ## Explorer
 
 Run options show the workflow’s labels on one line. A clipped label reveals its full name on hover.
-Step choices read Included or Skipped. Their accessible names begin with “Step:” so a step and an
+Step choices read Included or Typed by hand. Their accessible names begin with “Step:” so a step and an
 option with the same visible name remain distinct.
 
 Every registered workflow's Explorer timeline is generated from its definition. A timeline group with operator fields is one step: its description and the fields' fictional examples. Other groups show one step per node with its label, purpose (or the group description) and structure. The renderer validates the graph before projecting. No run values are inferred.

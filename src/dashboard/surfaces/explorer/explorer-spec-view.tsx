@@ -34,6 +34,7 @@ function ExplorerStep({ number, title, system, titleId, notes = [], children }: 
 }
 
 const isStepToggle = (id: string) => id.startsWith("skip-");
+const TOGGLE_WORDS: Readonly<Record<string, string>> = { run: "Included", skip: "Typed by hand" };
 
 type Source = Readonly<{ row: SpecRow; stepId: string; card: string }>;
 
@@ -120,7 +121,7 @@ export function ExplorerSpecView({ spec, onWorkflow, blocked = false }: { spec: 
         <Select className={explorerPicker} aria-labelledby={`${isStepToggle(option.id) ? "run-option-step " : ""}option-${option.id}`}
           value={values[option.id]} onChange={event => choose(option.id, event.target.value)}>
           {option.choices.map(choice => <option key={choice.value} value={choice.value}>
-            {isStepToggle(option.id) && choice.value === "run" ? "Included" : choice.label}
+            {isStepToggle(option.id) ? TOGGLE_WORDS[choice.value] ?? choice.label : choice.label}
           </option>)}
         </Select>
       </div>)}</div>
