@@ -232,6 +232,12 @@ it.each(["queue", "inbox"])("refreshes cold Analytics during a stalled %s reset 
   }
 }, 30_000);
 
+async function beforeOpeningDeadline() {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, STARTUP_READ_DEADLINE_MS - 1_000));
+  });
+}
+
 it("offers Analytics Retry at the shared opening deadline when both the day and population stall", async () => {
   const backend = await harness();
   const server = dashboardServer();
@@ -244,10 +250,11 @@ it("offers Analytics Retry at the shared opening deadline when both the day and 
     return server(url, init);
   }, `/?activity=${DAY}..${DAY}`, servedAnalytics);
   try {
-    await vi.waitFor(() => assert.ok(app.host.querySelector('[aria-label="Analytics results"]')), { timeout: 10_000, interval: 50 });
+    await beforeOpeningDeadline();
+    assert.ok(app.host.querySelector('[aria-label="Analytics results"]'));
     assert.ok(app.paths.includes("/events/v1"));
     assert.deepEqual(app.frames, ["loading"]);
-    await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: STARTUP_READ_DEADLINE_MS, interval: 50 });
+    await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 5_000, interval: 50 });
     assert.deepEqual(app.frames, ["loading", "dashboard"]);
     assert.match(app.firstDashboard(), /Could not load Analytics/u);
     assert.equal(app.paths.includes(population), false);
@@ -297,7 +304,7 @@ it("fails reads still pending at the startup deadline into their notices, then s
     return path === "/api/v1/profile/state" ? Response.json(active) : url.includes("/events/v1?") || path === "/api/v1/assistant/model-preference" ? never() : server(url, init);
   });
   try {
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, STARTUP_READ_DEADLINE_MS - 1_000)); });
+    await beforeOpeningDeadline();
     assert.deepEqual(app.frames, ["loading"], "the loader holds while reads are pending");
     await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 5_000, interval: 50 });
     console.log(`[frames deadline] ${app.frames.join(" > ")}`);

@@ -7,9 +7,10 @@ import { STARTUP_READ_DEADLINE_MS } from "../../state/use-bootstrap.js";
 
 export const SLOW_STARTUP_MS = 5_000;
 export { STARTUP_READ_DEADLINE_MS };
-const FIRST_SCREEN_READS = new Set(["activityPopulation", "activityReport", "applicationLifecycle", "assistantActivity", "assistantConversation", "assistantHistory",
+const ANALYTICS_READS = new Set(["activityPopulation", "activityReport", "readActivityPopulation"]);
+const FIRST_SCREEN_READS = new Set([...ANALYTICS_READS, "applicationLifecycle", "assistantActivity", "assistantConversation", "assistantHistory",
   "assistantModelPreference", "assistantModels", "calendar", "chatGptAccount", "checkChatGptAccount", "editableSettings", "itemAttemptHistory",
-  "notificationSnapshot", "preflightScopes", "readActivityPopulation", "readPreflight", "readProfileDuoKeys", "readiness", "runDetail", "runSection",
+  "notificationSnapshot", "preflightScopes", "readPreflight", "readProfileDuoKeys", "readiness", "runDetail", "runSection",
   "workbookCatalog", "workbookCompatibility", "workbookList", "workbookTypes", "workflowExplorer"]);
 const STILL_LOADING = '[data-slot="skeleton"], [data-loading-layout], [aria-busy="true"]:not(button)';
 
@@ -39,17 +40,32 @@ export function useFirstScreen(screen: RefObject<HTMLElement | null>, mounted: b
 
 export type StartupDeadline = ReturnType<typeof startupDeadlineClient>;
 
+const failure = () => new DashboardClientError({ kind: "network", code: "DASHBOARD_READ_FAILED", message: ERROR_CATALOG.DASHBOARD_READ_FAILED.text, retryable: true });
+
+function trackRead(result: Promise<unknown>, reads: Set<() => void>) {
+  return new Promise((resolve, reject) => {
+    const expire = () => reject(failure());
+    reads.add(expire);
+    result.then(value => {
+      reads.delete(expire);
+      resolve(value);
+    }, (error: unknown) => {
+      reads.delete(expire);
+      reject(error instanceof Error ? error : failure());
+    });
+  });
+}
+
 export function startupDeadlineClient(client: DashboardClient, previous?: { readonly reads: Set<() => void> }) {
-  let open = true;
+  let phase: "opening" | "expired" | "revealed" = "opening";
   const expiries = new Set<() => void>();
   const reads = previous?.reads ?? new Set<() => void>();
-  const failure = () => new DashboardClientError({ kind: "network", code: "DASHBOARD_READ_FAILED", message: ERROR_CATALOG.DASHBOARD_READ_FAILED.text, retryable: true });
   const wrap = (key: PropertyKey, value: unknown): unknown => {
     if (typeof value !== "function") return value;
     const call = value as (...args: unknown[]) => unknown;
     if (key !== "subscribeDay" && !FIRST_SCREEN_READS.has(String(key))) return (...args: unknown[]) => call.apply(client, args);
     return key === "subscribeDay" ? (input: Parameters<DashboardClient["subscribeDay"]>[0]) => {
-      if (!open) return call.call(client, input);
+      if (phase !== "opening") return call.call(client, input);
       let settled = false;
       const settle = () => { settled = true; expiries.delete(expire); };
       const subscription = call.call(client, { ...input,
@@ -59,16 +75,9 @@ export function startupDeadlineClient(client: DashboardClient, previous?: { read
       if (!settled) expiries.add(expire);
       return subscription;
     } : (...args: unknown[]) => {
+      if (phase === "expired" && ANALYTICS_READS.has(String(key))) return Promise.reject(failure());
       const result = call.apply(client, args);
-      if (!(result instanceof Promise)) return result;
-      return new Promise((resolve, reject) => {
-        const expire = () => reject(failure());
-        reads.add(expire);
-        result.then(value => { reads.delete(expire); resolve(value); }, (error: unknown) => {
-          reads.delete(expire);
-          reject(error instanceof Error ? error : failure());
-        });
-      });
+      return result instanceof Promise ? trackRead(result, reads) : result;
     };
   };
   const wrappers = new Map<PropertyKey, unknown>();
@@ -79,8 +88,17 @@ export function startupDeadlineClient(client: DashboardClient, previous?: { read
   return {
     client: proxy as DashboardClient,
     reads,
-    expire: () => { if (!open) return; open = false; for (const expire of [...expiries, ...reads]) expire(); expiries.clear(); reads.clear(); },
-    end: () => { open = false; expiries.clear(); },
-    pending: () => open,
+    expire: () => {
+      if (phase !== "opening") return;
+      phase = "expired";
+      for (const expire of [...expiries, ...reads]) expire();
+      expiries.clear();
+      reads.clear();
+    },
+    end: () => {
+      phase = "revealed";
+      expiries.clear();
+    },
+    pending: () => phase === "opening",
   };
 }
