@@ -3,6 +3,7 @@ import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-
 import { expect, saveStateFrame, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
 const STORY = "queue/row/buttons";
+const CANCELLED = "queue/interaction/cancelled-member";
 const RUNNING = "Alexandria Montgomery-Rivera, rehire eligibility";
 
 const shownButtons = (page: Page) => page.locator("[data-queue-row-actions]")
@@ -81,7 +82,46 @@ async function reachButtonsByKeyboard(page: Page, row: Locator, resting: Awaited
   expect(await shownButtons(page)).toEqual(["Pause", "Cancel run"]);
 }
 
+const cancelledMember = (page: Page) => page.getByRole("table", { name: "Members of Person Lookup" })
+  .getByRole("row").filter({ has: page.getByRole("button", { name: "Synthetic Alex, Person Lookup, cancelled", exact: true }) });
+
+async function expectMemberActions(page: Page) {
+  const member = cancelledMember(page);
+  expect(await shownButtons(page)).toEqual(["Rerun", "Delete run"]);
+  await expect(member.locator("[data-queue-member-word]")).toBeHidden();
+  await expect(member.locator("[data-queue-member-word] svg")).toHaveCSS("visibility", "hidden");
+}
+
 for (const viewport of DESKTOP_VIEWPORTS) {
+  test(`a cancelled batch member yields its mark and word to actions at ${viewport.width}`, async ({ mount, page }) => {
+    await page.setViewportSize(viewport);
+    await mount(CANCELLED);
+    const member = cancelledMember(page);
+    const word = member.locator("[data-queue-member-word]");
+    const restored = async () => {
+      await expect(word).toHaveText("Cancelled");
+      await expect(word).toBeVisible();
+      await expect(word.locator("svg")).toBeVisible();
+      expect(await shownButtons(page)).toEqual([]);
+    };
+    await restored();
+    const resting = await boxes(page);
+    await member.hover();
+    await expectMemberActions(page);
+    expect(await boxes(page)).toEqual(resting);
+    await page.mouse.move(0, 0);
+    await restored();
+    await member.locator("[data-queue-member-open]").focus();
+    await page.keyboard.press("Tab");
+    const rerun = member.getByRole("button", { name: "Rerun" });
+    await expect(rerun).toBeFocused();
+    await expectMemberActions(page);
+    expect(await boxes(page)).toEqual(resting);
+    await rerun.blur();
+    await restored();
+    expect(await boxes(page)).toEqual(resting);
+  });
+
   test(`row buttons take the place of the time and move nothing at ${viewport.width}`, async ({ mount, page }) => {
     await page.setViewportSize(viewport);
     await mount(STORY);
@@ -127,6 +167,12 @@ for (const viewport of DESKTOP_VIEWPORTS) {
 
 test.describe("on a touch screen", () => {
   test.use({ hasTouch: true, isMobile: true });
+
+  test("a selected cancelled member shows only its two actions", async ({ mount, page }) => {
+    await mount(CANCELLED);
+    await expect(cancelledMember(page)).toBeVisible();
+    await expectMemberActions(page);
+  });
 
   test("the first tap reaches the row, and only the selected row shows its buttons", async ({ mount, page }) => {
     await mount(STORY);
