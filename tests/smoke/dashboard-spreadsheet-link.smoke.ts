@@ -1,5 +1,6 @@
 import type { Page, Response } from "@playwright/test";
 import { encodeSavedWorkbook, SavedWorkbookWireSchema, WorkbookImportResultSchema } from "../../src/models/dashboard/workbooks.js";
+import { DESCRIPTORS } from "../../src/backend/app/registries/workflow-registry.js";
 import type { WorkbookSyncCommand } from "../../src/backend/workbooks/workbook-library-service.js";
 import { sheetsStoryServer } from "../support/fixtures/dashboard/spreadsheets-story-fixtures.js";
 import { MOCK_DIST_DIR } from "../support/helpers/dashboard/served-fixtures/bundle.js";
@@ -56,7 +57,7 @@ const test = base.extend<{ linkRequests: LinkRequests }>({
 test.use({ actionTimeout: 10_000 });
 
 async function serveFailedSync(page: Page, sample: boolean) {
-  const { client } = sheetsStoryServer();
+  const { client } = sheetsStoryServer({ workflows: DESCRIPTORS });
   const compatibility = await client.workbookCompatibility();
   const lookup = compatibility.workflows.find(workflow => workflow.workflowId === "person-lookup");
   expect(lookup).toMatchObject({ requiredWorkbookFields: [], sources: [] });
