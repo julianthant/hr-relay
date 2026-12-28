@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import type { AuthorityRepositories } from "../../../src/backend/storage/sqlite/authority-repositories.js";
+import { lifecycleCommandId, RunLifecycleRefusedError } from "../../../src/backend/runs/lifecycle/run-record-service.js";
 import { pauseAtPrerequisite, recoverInterruptedCheck, requireTaskProof } from "../../support/helpers/backend/held-check-interrupts.js";
 import { emergencyContactVerdict } from "../../../src/backend/systems/ucpath/contact-verdict.js";
 import { composeCommandRequest } from "../../../src/dashboard/app/commands/command-dispatch.js";
@@ -406,6 +409,53 @@ it.each(["cold", "held"] as const)("restores Saved after the confirmed reference
   await pauseAtPrerequisite(f.execution.kernel, f.clock, [node], () => f.execution.execute(f.run, world.SIGNAL));
   requireTaskProof(f, compiled.descriptor, parked, node);
   recoverInterruptedCheck({ ...f, profile: f.authority }, parked, compiled.descriptor, recovery);
+  assert.equal(f.persistence.submissions.length, 1);
+  assert.deepEqual(f.children(), []);
+  assert.equal(f.filing.imports(), 0);
+});
+
+it.each(["entry", "replay"] as const)("restores Saved after worker loss at assertion %s before skip settlement", async boundary => {
+  const { f, runId } = await unclearSave("save-after", [{ step: "reference-check", facts: { referenceResult: "Confirmed" } }]);
+  await queueAnswer(f, runId);
+  const { database, execution } = f;
+  const { lifecycle } = execution;
+  const nodeId = "reference-fields-read-contacts";
+  const transition = lifecycle.workerTransition.bind(lifecycle);
+  const transact = database.withAuthorityTransaction.bind(database);
+  let released = false;
+  const release = () => {
+    const run = database.authority.runs.get(runId);
+    assert.ok(run?.lifecycle.state === "running" && run.lifecycle.currentNodeId === nodeId);
+    released = true;
+    const claim = { workerId: run.lifecycle.workerId, claimGeneration: run.claimGeneration };
+    const result = lifecycle.requeue({ commandId: randomUUID(), runId, claim, expectedVersion: run.version, cause: "recovery" });
+    assert.ok(result.state === "recovery-required" && result.parked);
+    throw new RunLifecycleRefusedError({ state: "refused", refusal: { reason: "lost" } });
+  };
+  vi.spyOn(lifecycle, "workerTransition").mockImplementation(input => {
+    const result = transition(input);
+    if (result.state !== "applied" || result.run.lifecycle.state !== "running" || result.run.lifecycle.currentNodeId !== nodeId) return result;
+    if (boundary === "entry") release();
+    const id = lifecycleCommandId("timeline-checkpoint-replayed", { runId, nodeId, claimGeneration: result.run.claimGeneration });
+    vi.spyOn(database, "withAuthorityTransaction").mockImplementation(<Result>(work: (ports: AuthorityRepositories) => Result) => {
+      if (!released && database.authority.timelineEvents.get(id)) release();
+      return transact(work);
+    });
+    return result;
+  });
+  await execution.execute(f.run, world.SIGNAL);
+  vi.restoreAllMocks();
+  assert.equal(released, true);
+  const parked = database.authority.runs.get(runId);
+  assert.ok(parked?.lifecycle.state === "parked-write");
+  const id = lifecycleCommandId("timeline-checkpoint-replayed", { runId, nodeId, claimGeneration: parked.claimGeneration });
+  assert.equal(Boolean(database.authority.timelineEvents.get(id)), boundary === "replay");
+  assert.equal(database.authority.runStateFacts.list(runId).at(-1)?.fact.kind, "claimed");
+  await queueAnswer(f, runId);
+  const queued = database.authority.runs.get(runId);
+  assert.ok(queued?.lifecycle.state === "queued");
+  assert.equal(lifecycle.pause({ commandId: randomUUID(), runId, expectedVersion: queued.version, origin: "shutdown" }).state, "applied");
+  recoverInterruptedCheck({ ...f, profile: f.authority }, parked, compiled.descriptor, boundary === "entry" ? "cold" : "held");
   assert.equal(f.persistence.submissions.length, 1);
   assert.deepEqual(f.children(), []);
   assert.equal(f.filing.imports(), 0);

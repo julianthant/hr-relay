@@ -530,3 +530,41 @@ it.each(["held", "cold"] as const)("requires Resume after Pause during successfu
   recoverInterruptedCheck({ ...input, beforeRestore }, originalRun, descriptor, recovery);
   assert.equal(clicks(), 2);
 });
+
+it.each(["lost", "stopped"] as const)("restores Check when the worker is %s at confirmed entry before any attempt", async interruption => {
+  const { h, parked, descriptor, answerNotSaved, clicks, stop } = await parkedSecondSave("read");
+  const { database, clock, world } = h;
+  const runId = WRITE_FIXTURE_RUN_ID;
+  clock.advanceWall(READ_AGE_LIMIT_MS + 1);
+  answerNotSaved();
+  const offset = world.events.length;
+  const starts = crashOnce(h);
+  let entered = false;
+  await h.resume(undefined, async () => {
+    const current = database.authority.runs.get(runId);
+    if (entered || current?.lifecycle.state !== "running" || current.lifecycle.currentNodeId !== "confirmed") return;
+    entered = true;
+    if (interruption === "lost") starts.crash();
+    else stop();
+  });
+  assert.equal(entered, true);
+  assert.deepEqual(starts.refusals, []);
+  const { run, intent } = parked();
+  assert.equal(intent.message, interruption === "lost" ? INTERRUPTED : STOPPED);
+  assert.equal(database.authority.runStateFacts.list(runId).at(-1)?.fact.kind, "claimed");
+  assert.deepEqual(world.events.slice(offset), []);
+  answerNotSaved();
+  const queued = database.authority.runs.get(runId);
+  assert.ok(queued?.lifecycle.state === "queued");
+  const service = testRunService(database, clock, descriptor);
+  assert.equal(service.pause({ commandId: randomUUID(), runId, expectedVersion: queued.version, origin: "shutdown" }).state, "applied");
+  const input = { ...h, database: h.restart().database };
+  const beforeRestore = refuseDamagedHistory(input, descriptor, runId, [
+    ({ runCheckpoints }) => ({ runCheckpoints: { ...runCheckpoints, listByRunAttempt: (...args) =>
+      runCheckpoints.listByRunAttempt(...args).map(row => row.nodeId === "confirmed" ? { ...row, claimGeneration: run.claimGeneration } : row) } }),
+    ({ timelineEvents }) => ({ timelineEvents: { ...timelineEvents, page: request => timelineEvents.page(request).filter(({ payload }) =>
+      payload.kind !== "checkpoint-replayed" || payload.claimGeneration !== run.claimGeneration || payload.checkpoint.nodeId !== "draft") } }),
+  ]);
+  recoverInterruptedCheck({ ...input, beforeRestore }, run, descriptor, interruption === "lost" ? "cold" : "held");
+  assert.equal(clicks(), 2);
+});
