@@ -1027,12 +1027,16 @@ Stop command, run, version change and audit to the cancellation request and the
 worker’s subsequent park. Stop can name the run or a parent whose Stop cascades to it.
 For a parent, Relay rebuilds the cascade as it stood at that Stop. The audit must list
 exactly those runs in order, their version changes and every cascading dependency.
-Each listed run needs its own matching cancellation record. A claimed run that was
-already stopping keeps its version and needs its earlier Stop instead. Its worker may
-have renewed that claim or advanced its step since. Relay takes the order of the Stop,
-each child’s creation and each child’s ending from the stored command order, never from
-clock times. A cascading run missing from the audit must have ended before the Stop, and
-a child created after it is left out. Any other difference leaves the Check held. If the claim is lost first, only claim renewals may
+Cancellations that advance a version must appear in the same order in the journal,
+with children before their parent. A claimed member already stopping keeps the last
+version recorded before the first cancellation. Relay checks its earlier Stop, claim
+audit and worker fact, including every renewal and step change since that Stop.
+A gap between creation and the stored version leaves the Check held.
+
+Relay uses journal order to exclude a child created later or a member that ended
+earlier. The earlier ending needs a matching command, audit and terminal settlement.
+A later rename or worker recovery does not move that boundary. Missing evidence or
+ambiguous order leaves the Check held. If the claim is lost first, only claim renewals may
 intervene between Stop and the matching recovery park. Stop can also arrive while the
 worker closes its browser after an inconclusive lookup. Relay then accepts only the park
 from that transaction. None of these paths completes the read or permits a new save.

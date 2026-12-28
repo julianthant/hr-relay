@@ -10,28 +10,14 @@ import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
-import { CanonicalClaimNextRequestSchema, CanonicalWorkerTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
+import { CanonicalWorkerTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 import { authenticatedRunEdit } from "../commands/command-replay.js";
-import { appliedLifecycleCommand, interruptEdit, ownsClaim, sameContinuation, type Applied, type ParkCommand } from "./held-check-journal.js";
+import { appliedLifecycleCommand, interruptEdit, matchesClaim, ownsClaim, sameContinuation, type Applied, type ParkCommand } from "./held-check-journal.js";
 import { authenticatedStop } from "./held-check-stop.js";
 
 type Claim = { workerId: string; claimGeneration: number; claimedAt: string };
 type Range = { parked: ClaimPark | undefined; answer: CheckAnswer; descriptor: AnyWorkflowDescriptor | undefined;
   version: number; through: number; continuation: Applied["continuation"] };
-
-type ClaimFact = ReturnType<AuthorityRepositories["runStateFacts"]["list"]>[number];
-
-function matchesClaim(repositories: AuthorityRepositories, run: RunRecord, row: ClaimFact, entry: NonNullable<ReturnType<typeof appliedLifecycleCommand>>) {
-  const { command, applied, completedAt } = entry;
-  const { runId, attempt } = run.envelope;
-  if (command.operation !== "claim-next" || command.fence.kind !== "none" || applied.runId !== runId
-    || applied.terminal !== undefined) return false;
-  const request = CanonicalClaimNextRequestSchema.safeParse(command.request);
-  return request.success && request.data.commandId === command.commandId && row.runId === runId && row.fact.kind === "claimed"
-    && row.fact.workerId === request.data.workerId && row.fact.attempt === attempt
-    && authenticateDescendantHome(repositories, run, request.data.workflow)
-    && Date.parse(row.fact.at) >= Date.parse(command.recordedAt) && Date.parse(row.fact.at) <= Date.parse(completedAt);
-}
 
 export function parkClaimWorker(repositories: AuthorityRepositories, run: RunRecord, generation: number, parkVersion: number) {
   const { runId } = run.envelope;
@@ -43,7 +29,7 @@ export function parkClaimWorker(repositories: AuthorityRepositories, run: RunRec
     const entry = owner && appliedLifecycleCommand(repositories, owner.commandId, owner);
     const row = claims[index];
     if (!entry || !row || entry.applied.appliedVersion !== version || version <= (versions[index - 1] ?? 1)) return undefined;
-    if (!matchesClaim(repositories, run, row, entry)) return undefined;
+    if (!matchesClaim(run, row, entry, home => authenticateDescendantHome(repositories, run, home))) return undefined;
   }
   const fact = claims[generation - 1]?.fact;
   return fact?.kind === "claimed" ? fact.workerId : undefined;
@@ -61,7 +47,7 @@ function claimOwner(repositories: AuthorityRepositories, run: RunRecord, owner: 
   if (!entry) return undefined;
   const generation = repositories.lifecycleJournal.claimVersions(run.envelope.runId).indexOf(range.version) + 1;
   const row = repositories.runStateFacts.list(run.envelope.runId).filter(item => item.fact.kind === "claimed")[generation - 1];
-  if (!row || row.fact.kind !== "claimed" || !matchesClaim(repositories, run, row, entry)) return undefined;
+  if (!row || row.fact.kind !== "claimed" || !matchesClaim(run, row, entry, home => authenticateDescendantHome(repositories, run, home))) return undefined;
   return { workerId: row.fact.workerId, claimGeneration: generation, claimedAt: row.fact.at };
 }
 

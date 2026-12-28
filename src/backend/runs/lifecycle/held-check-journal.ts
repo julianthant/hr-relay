@@ -1,6 +1,7 @@
+import type { RunRecord } from "../../../models/run/record.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { CanonicalPauseRequestSchema, CanonicalWorkerTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
+import { CanonicalClaimNextRequestSchema, CanonicalPauseRequestSchema, CanonicalWorkerTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 
 export type ParkCommand = NonNullable<ReturnType<AuthorityRepositories["lifecycleJournal"]["findRunRevision"]>>;
 
@@ -48,4 +49,19 @@ export function ownsClaim(command: ParkCommand, runId: string, owner: { workerId
     return parsed.success && canonicalJsonStringify(command.request) === canonicalJsonStringify({ commandId, runId, claim, lifecycle: parsed.data.lifecycle });
   }
   return canonicalJsonStringify(command.request) === canonicalJsonStringify({ commandId, runId, claim });
+}
+
+type ClaimFact = ReturnType<AuthorityRepositories["runStateFacts"]["list"]>[number];
+
+export function matchesClaim(run: RunRecord, row: ClaimFact, entry: NonNullable<ReturnType<typeof appliedLifecycleCommand>>,
+  matchesHome: (workflow: string) => boolean) {
+  const { command, applied, completedAt } = entry;
+  const { runId, attempt } = run.envelope;
+  if (command.operation !== "claim-next" || command.fence.kind !== "none" || applied.runId !== runId
+    || applied.terminal !== undefined) return false;
+  const request = CanonicalClaimNextRequestSchema.safeParse(command.request);
+  return request.success && request.data.commandId === command.commandId && row.runId === runId && row.fact.kind === "claimed"
+    && row.fact.workerId === request.data.workerId && row.fact.attempt === attempt
+    && matchesHome(request.data.workflow)
+    && Date.parse(row.fact.at) >= Date.parse(command.recordedAt) && Date.parse(row.fact.at) <= Date.parse(completedAt);
 }
