@@ -85,8 +85,9 @@ For a guarded upgrade, keep that copy and use the same code for both starts. Fol
 `--skip-queued-restore` on the first start and again on reopen. The copied settings still
 name Development's browser folder, so the first start points them at the copy's own folder
 after the upgrade, its backup and startup checks finish and before the workspace opens.
-Development and the saved settings stay unchanged. Reopen repeats the hold and path checks and
-has nothing left to change. Stop the copy by closing its window or pressing Ctrl+C. Pausing
+Development and the saved settings stay unchanged. On reopen the launcher repeats the hold and
+path checks without recording another browser folder change. The dashboard still activates its
+configuration on each mount. Stop the copy by closing its window or pressing Ctrl+C. Pausing
 all work to quit, or signing out, can leave a state that the next guarded start refuses. Wait for the copy's
 shutdown backup and lock release between starts. On Windows, run
 `npm run build:observer-policy` before launching.
@@ -133,9 +134,12 @@ Each refusal leaves the copied settings, holds and runs as they were:
 
 | Refusal | Meaning |
 | --- | --- |
-| `copy-signin-external-settings-path-refused` | A saved path, such as the downloads folder, is outside the copy. The launcher never clears it. |
+| `copy-signin-external-settings-path-refused` | A saved path leaves the copy, has a linked or invalid parent, or names a linked or invalid file or folder. The launcher never clears it. |
 | `copy-signin-admission-held` | The copy holds new runs for a reason other than shutdown. The hold stays in place. |
-| `copy-signin-owner-unselected` | The copy's only person is signed out or has unfinished setup, so their holds cannot be checked. Make a fresh copy while Development has that person open. |
+| `copy-signin-owner-unselected` | The copy has no registered person, setup is unfinished or nobody is selected. The launcher stops before it can create a workspace. Make a fresh copy while Development has that person open. |
+
+A saved folder or tracker file can be missing. Existing parents must be real directories. The bundled
+Fast Duo extension can stay outside the copy when the default applies.
 
 Starts without the flag skip these checks. Backups made before the change keep Development's browser folder. Make a fresh copy instead of
 restoring one of them.
