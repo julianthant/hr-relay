@@ -1151,6 +1151,11 @@ It checks each person’s registry membership, pending logout, backup files, sig
 snapshot, then repeats those checks under custody. The verified backup must match the logout’s
 before image for a prepared settlement or its after image for a finished settlement. A commit intent
 can match either image.
+Until conversion finishes, an active account deletion blocks the move and activation. A selected
+person must still be ready at the logout’s recorded session generation with no settlement. After
+revocation, nobody can be selected and the generation must be exactly one higher. The person must
+be cancelling, or ready with no settlement or a finished settlement. Once conversion finishes,
+ordinary session and deletion recovery own later changes.
 An unknown source locator digest stops the move.
 The lifetime owner consumes its issued publication proof and transfers the same held
 listener after source admissions and operations close. It never releases and reacquires the port.
