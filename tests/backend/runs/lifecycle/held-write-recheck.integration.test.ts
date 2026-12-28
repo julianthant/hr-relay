@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { createOperatorQueueProjection } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
+import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
+import { runLifecycleRequestFingerprint } from "../../../../src/backend/storage/sqlite/native-lifecycle-request.js";
 import { composeWorkerPool } from "../../../../src/backend/app/composition/dashboard/worker-process.js";
 import { launchRefusal } from "../../../../src/backend/runs/start/launch-modes.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
@@ -11,8 +14,9 @@ import { PreflightAdmissionRefusal, PreflightAdmissionScopeSchema } from "../../
 import { afterEach, it, vi } from "vitest";
 import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
-import { lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { lifecycleCommandId, resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/writes/write-recovery.js";
+import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { testRunContinuation, testRunService, testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { WRITE_FIXTURE_RUN_ID as runId } from "../../../support/fixtures/write-sequencer-contracts.js";
@@ -25,7 +29,23 @@ afterEach(cleanup);
 
 const origins = ["original", "read-back", "probe", "lost claim", "crash"] as const;
 
-async function reopenPausedCheck(origin: typeof origins[number]) {
+async function shutdown(harness: Awaited<ReturnType<typeof roundTrip>>, database: AuthorityDatabase) {
+  const { profile, clock } = harness;
+  const activity = composeProfileActivity({ admission: profile.admission, database, clock, lifecycle: testRunService(database, clock),
+    supervisor: { snapshot: () => [], stopAll: async () => [] } });
+  activity.requestShutdown(profile.admission.profileBinding.profileId);
+  await activity.awaitCancellation();
+  assert.equal(database.authority.runs.admission().state, "draining");
+  const reopened = harness.restart().database;
+  const active = reopened.authority.runtimeConfig.get();
+  assert.ok(active);
+  const { settingsRevision, settingsFingerprint, configSnapshotId, configFingerprint } = active;
+  reopened.authority.runtimeConfig.activate({ settingsRevision, settingsFingerprint, configSnapshotId, configFingerprint, activatedAt: clock.now().toISOString() });
+  resumeSystemPausedRuns(reopened, testRunService(reopened, clock));
+  return reopened;
+}
+
+async function reopenPausedCheck(origin: typeof origins[number], twice: boolean) {
   const descriptor = origin === "read-back" ? writeFixtureSaveDescriptor : writeFixtureDescriptor;
   const harness = await roundTrip(descriptor, undefined, descriptor);
   const { database, clock, world, kernel, profile } = harness;
@@ -66,19 +86,25 @@ async function reopenPausedCheck(origin: typeof origins[number]) {
   if (repark) assert.notDeepEqual(latest.lifecycle, first.lifecycle);
   const prior = check(latest.version);
   assert.equal(kernel.execute(prior).state, "applied");
-  const activity = composeProfileActivity({ admission: profile.admission, database, clock, lifecycle: testRunService(database, clock),
-    supervisor: { snapshot: () => [], stopAll: async () => [] } });
-  activity.requestShutdown(profile.admission.profileBinding.profileId);
-  await activity.awaitCancellation();
-  const reopened = harness.restart().database;
-  const active = reopened.authority.runtimeConfig.get();
-  assert.ok(active);
-  const { settingsRevision, settingsFingerprint, configSnapshotId, configFingerprint } = active;
-  reopened.authority.runtimeConfig.activate({ settingsRevision, settingsFingerprint, configSnapshotId, configFingerprint, activatedAt: clock.now().toISOString() });
+  const firstOpen = await shutdown(harness, database);
+  const pause = firstOpen.authority.runs.get(runId);
+  assert.ok(pause?.pause?.origin === "shutdown");
+  const pending = parkedIntent(firstOpen);
+  const reopened = twice ? await shutdown(harness, firstOpen) : firstOpen;
+  assert.deepEqual(reopened.authority.runs.get(runId), pause);
+  assert.deepEqual(parkedIntent(reopened), pending);
+  const { configSnapshotId, configFingerprint } = latest.envelope;
   const held = unverifiedWriteDescriptor();
   assert.ok(launchRefusal(held, false, { inputs: [latest.input.parsed.value] }));
   const lifecycle = testRunService(reopened, clock, held);
   const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
+  const projection = createOperatorQueueProjection({ database: reopened, clock, reader: lifecycle, stateRoot: profile.stateRoot, appVersion: "0.1.0",
+    descriptorSetHash: latest.envelope.contractFingerprint, ledger: createTransactionHistory(reopened.authority), descriptors });
+  const row = reopened.withAuthorityReadSnapshot(() => projection.queueSurface(runId));
+  assert.equal(row?.pauseControl?.command, "resume");
+  assert.equal(row?.actions.some(action => ["pause", "rename", "bump"].includes(action.key)), false);
+  assert.equal(reopened.authority.lifecycleJournal.findRunRevision(runId, pause.version)?.commandId, pause.pause.commandId);
+  if (twice) rejectCompetingPauses(reopened, pause.version);
   const ids = { uuid: randomUUID };
   const operator = createCommandKernel({ authority: reopened, clock, ids, lifecycle, descriptors, appVersion: "0.1.0",
     configIdentity: { configSnapshotId, configFingerprint }, workerRuntime: { pool: unusedWorkerPool() },
@@ -103,8 +129,32 @@ async function reopenPausedCheck(origin: typeof origins[number]) {
   return { reopened, operator, clock, world, check, prior, latest, intent, claim, cold, sibling, workers, lostClaimId };
 }
 
-it.each(origins)("requires the latest %s park and every earlier held Check on claim and cold startup", async origin => {
-  const { reopened, operator, clock, world, check, prior, latest, intent, claim, cold, sibling, workers, lostClaimId } = await reopenPausedCheck(origin);
+function rejectCompetingPauses(database: AuthorityDatabase, version: number) {
+  const owner = database.authority.lifecycleJournal.findRunPause(runId, version);
+  assert.ok(owner?.result.kind === "run");
+  const rollback = new Error("roll back synthetic journal conflict");
+  for (const expectedVersion of [version - 1, version, version - 2]) {
+    assert.throws(() => database.withAuthorityTransaction(({ lifecycleJournal }) => {
+      const commandId = randomUUID();
+      const request = { commandId, runId, expectedVersion, origin: "shutdown" };
+      const command = { ...owner.request, commandId, request, fence: { kind: "version", expectedVersion },
+        requestFingerprint: runLifecycleRequestFingerprint("pause", request) };
+      lifecycleJournal.insertCommand(command);
+      const result = expectedVersion === version
+        ? { ...owner.result, terminal: { outcome: "cancelled", endedAt: owner.completedAt } } : owner.result;
+      lifecycleJournal.insertAudit({ ...owner, request: command, result, auditId: commandId });
+      assert.equal(lifecycleJournal.findRunRevision(runId, version), undefined);
+      throw rollback;
+    }), error => error === rollback);
+  }
+}
+
+it.each(origins)("requires the latest %s park and every earlier held Check on claim and cold startup", origin => exerciseCheck(origin, false));
+
+it("keeps the advancing Pause through two shutdowns and reopens before Resume, held claim and cold restore", () => exerciseCheck("original", true));
+
+async function exerciseCheck(origin: typeof origins[number], twice: boolean) {
+  const { reopened, operator, clock, world, check, prior, latest, intent, claim, cold, sibling, workers, lostClaimId } = await reopenPausedCheck(origin, twice);
   const { runs, writeAttempts, commandAudits, timelineEvents } = reopened.authority;
   const paused = runs.get(runId);
   assert.ok(paused?.pause?.origin === "shutdown");
@@ -227,4 +277,5 @@ it.each(origins)("requires the latest %s park and every earlier held Check on cl
   assert.deepEqual(commandAudits.findByCommand(again.commandId), audit);
   assert.deepEqual(timelineEvents.page({ runId }), timeline);
   assert.deepEqual(world.events, origin === "probe" ? ["probe"] : []);
-});
+  assert.deepEqual(reopened.authority.writeIntents.listByRun(runId), [parkedIntent(reopened)]);
+}

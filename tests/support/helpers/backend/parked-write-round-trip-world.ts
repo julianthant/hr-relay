@@ -283,9 +283,10 @@ export function createParkedWriteRoundTripTestWorld(queuedRun = writeFixtureQueu
       return resume();
     };
     const resume = workerResume(prepared, executionDescriptor);
+    let current = database;
     const restart = (updated = executionDescriptor) => {
-      const successor = reopen(database, clock);
-      return { database: successor, resume: workerResume({ ...prepared, database: successor }, updated) };
+      current = reopen(current, clock);
+      return { database: current, resume: workerResume({ ...prepared, database: current }, updated) };
     };
     const restoreBackup = async () => {
       const successor = await reopenFromBackup(database, clock);
