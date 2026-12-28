@@ -39,7 +39,11 @@ it.each(instants)("numbers repeated requests for one everyday item as attempts i
     const item = itemOf(row);
     expect(row.run.envelope.itemId).toBe(item);
     attempts.set(item, [...attempts.get(item) ?? [], row.run.envelope.attempt]);
-    expect(row.events.map(event => event.attempt)).toEqual(row.events.map(() => row.run.envelope.attempt));
+    expect(row.events.map(event => {
+      if (event.t !== "span.started" && event.t !== "span.ended") return event.attempt;
+      if (event.kind === "run" || event.kind === "task") return event.attempt;
+      throw new Error("sample run contains a worker span");
+    })).toEqual(row.events.map(() => row.run.envelope.attempt));
   }
   const numbered = [...attempts.values()];
   expect(numbered).toEqual(numbered.map(made => made.map((_, index) => index + 1)));
