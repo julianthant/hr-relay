@@ -181,3 +181,36 @@ it.each([
     vi.doUnmock("../../../../src/dashboard/surfaces/settings/settings.js");
   }
 });
+
+it("keeps the original Settings code deadline when General changes to Account", async () => {
+  const code = deferSettingsCode();
+  const { active, dashboardServer, start } = await import("./startup-harness.js");
+  const app = await start({ "/api/v1/profile/state": () => Response.json(active) }, dashboardServer());
+  const reported: unknown[] = [];
+  vi.stubGlobal("reportError", (error: unknown) => reported.push(error));
+  try {
+    await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000 });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await click(app.host, "#settings-gear");
+    await advance(19_000);
+    generalLoading(app.host, false);
+    const state: unknown = window.history.state;
+    await act(async () => {
+      window.history.pushState(state, "", "/?settings=account");
+      window.dispatchEvent(new PopStateEvent("popstate", { state }));
+    });
+    await advance(999);
+    assert.ok(app.host.querySelector('[aria-label="Loading page"][data-loading-layout]'));
+    assert.equal(app.host.querySelectorAll(form).length, 0);
+    assert.equal(reported.length, 0);
+    await advance(1);
+    assert.match(app.host.textContent ?? "", /Could not open Settings/u);
+    assert.match(String(reported[0]), /Page code did not load within 20000 ms/u);
+  } finally {
+    vi.useRealTimers();
+    await app.stop();
+    vi.unstubAllGlobals();
+    code.resolve();
+    vi.doUnmock("../../../../src/dashboard/surfaces/settings/settings.js");
+  }
+});
