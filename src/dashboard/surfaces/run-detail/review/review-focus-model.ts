@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type RefObject } from "react";
 import { focusOpened } from "../../../lib/opened-focus.js";
 import { ReviewEscape } from "./review-escape.js";
 import type { RecordReviewCard } from "./review-record-model.js";
@@ -47,9 +47,47 @@ export function useHeadingFocusOnSwap() {
   }, []);
 }
 
-export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[], requestedFocus: string | undefined) {
+type FocusedControl = { target: HTMLElement; dialog: Element | null; lostWhileDisabled: boolean };
+
+function ownsRecovery(body: HTMLElement | null, dialog: Element | null) {
+  return body?.isConnected && !body.closest('[inert], [aria-hidden="true"], [data-state="closed"]')
+    && body.closest('[role="dialog"]') === dialog && (document.activeElement === document.body || document.activeElement === dialog);
+}
+
+function recoverControl(body: HTMLElement | null, id: string | undefined, control: RefObject<FocusedControl | undefined>, discarded: boolean) {
+  const held = control.current;
+  if (!held || held.target === document.activeElement) return;
+  const { target, dialog, lostWhileDisabled } = held;
+  control.current = undefined;
+  if (!ownsRecovery(body, dialog)) return;
+  const disabled = target.matches(":disabled");
+  if (target.isConnected && !disabled && !lostWhileDisabled) return;
+  if (discarded || target.matches('[aria-label="Record selection"] [role="checkbox"]')) focusRecord(body, id, HEADING, true);
+  else if (target.isConnected && disabled) control.current = held;
+}
+
+function useRecordFocus(first: string | undefined) {
+  const focusId = useRef(first);
+  const control = useRef<FocusedControl>(undefined);
+  return {
+    focusId, control,
+    trackFocus: (id: string, target: HTMLElement) => {
+      focusId.current = id;
+      control.current = target.closest("[data-review-fields]") && target.matches(CONTROL)
+        ? { target, dialog: target.closest('[role="dialog"]'), lostWhileDisabled: false } : undefined;
+    },
+    trackBlur: (target: HTMLElement, next: EventTarget | null) => {
+      const held = control.current;
+      if (held?.target !== target) return;
+      if (next === null && target.matches(":disabled")) held.lostWhileDisabled = true;
+      else control.current = undefined;
+    },
+  };
+}
+
+export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[], requestedFocus: string | undefined, discarded: boolean) {
   const body = useRef<HTMLDivElement>(null);
-  const focusId = useRef(cards[0]?.record.id);
+  const { focusId, control, trackFocus, trackBlur } = useRecordFocus(cards[0]?.record.id);
   const focused = useRef<string>(undefined);
   const lastFullscreen = useRef<string>(undefined);
   const escape = useContext(ReviewEscape);
@@ -71,17 +109,21 @@ export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[]
   useEffect(() => {
     const id = requestedFocus ?? cards[0]?.record.id;
     const owner = JSON.stringify([runId, id]);
-    if (focused.current === owner) return;
+    if (focused.current !== owner || fullscreenId !== undefined || cards.some(card => card.selectionHeld)) control.current = undefined;
+    if (focused.current === owner) {
+      recoverControl(body.current, focusId.current, control, discarded);
+      return;
+    }
     const frame = requestAnimationFrame(() => {
       focusRecord(body.current, id, HEADING, requestedFocus === undefined);
       focused.current = owner;
     });
     return () => cancelAnimationFrame(frame);
-  }, [runId, requestedFocus, cards]);
+  }, [runId, requestedFocus, cards, fullscreenId, discarded, control, focusId]);
   return {
     body, fullscreen,
     setFullscreen: setFullscreenId,
-    trackFocus: (id: string) => { focusId.current = id; },
+    trackFocus, trackBlur,
     openProblem: (id: string) => {
       const card = cards.find(candidate => candidate.record.id === id);
       if (card !== undefined) focusBlocker(body.current, card);

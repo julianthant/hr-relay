@@ -124,11 +124,12 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, appro
   const { onEditField, onCommit, onChange, onRestore } = actions;
   const records = cards.map(card => card.record);
   const shown = useProgressiveCount(cards.length, focusId === undefined ? 0 : records.findIndex(record => record.id === focusId));
-  const focus = useReviewFocus(runId, cards, focusId);
+  const focus = useReviewFocus(runId, cards, focusId, discarded);
   const { fullscreen } = focus;
   const restore = discarded && !disabled && !actionsDisabled ? onRestore : undefined;
   const flags = { readOnly, settled: readOnly && !discarded, disabled, selectionDisabled: actionsDisabled };
   return <section aria-label="OCR records" onBlurCapture={event => {
+    focus.trackBlur(event.target, event.relatedTarget);
     if (!focusStaysInReview(event.currentTarget, event.relatedTarget)) onCommit?.();
   }} onKeyDown={event => {
     if (restore === undefined || !isUndoKey(event) || editableTarget(event)) return;
@@ -144,7 +145,7 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, appro
       {records.length === 0
         ? <div role="status" className="h-full"><EmptyState className="h-full" icon={<FileText aria-hidden />} title="No records extracted" /></div>
         : cards.slice(0, shown).map((card, index) => <ReviewRecordCard key={card.record.id} runId={runId} subject={subject} card={card} position={index + 1} flags={flags}
-          onFocus={() => focus.trackFocus(card.record.id)} onFullscreen={() => focus.setFullscreen(card.record.id)}
+          onFocus={event => focus.trackFocus(card.record.id, event.target)} onFullscreen={() => focus.setFullscreen(card.record.id)}
           onEdit={(key, value) => onEditField?.(card.record.id, key, value)} onChange={onChange} />)}
     </div>
     {!discarded && !fullscreen && <ReviewFooter cards={cards} approval={approval} disabled={Boolean(disabled || actionsDisabled)}
