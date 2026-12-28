@@ -6,11 +6,11 @@ import { changed, refresh, reload, requireRevision, write, type HistoryStore } f
 
 const DAY_MS = 86_400_000;
 
-function chatOf({ id, title, createdAt }: AssistantHistoryView['chats'][number], now: number): HubChat {
+function chatOf({ id, title, revision, createdAt }: AssistantHistoryView['chats'][number], now: number): HubChat {
   const created = new Date(createdAt);
   const days = Math.floor((new Date(now).setHours(0, 0, 0, 0) - new Date(created).setHours(0, 0, 0, 0)) / DAY_MS);
   const minutes = Math.max(0, Math.floor((now - created.getTime()) / 60_000));
-  return { id, title, minutes, group: days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : 'Earlier' };
+  return { id, title, revision, minutes, group: days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : 'Earlier' };
 }
 
 type ServedChanges = () => AssistantChanges | undefined;
@@ -41,78 +41,92 @@ async function saveSelection(store: HistoryStore, id: string) {
 
 type Selection = { id: string; navigation: AbortSignal | undefined; visit: AbortSignal | undefined };
 type Readback = Promise<number | 'unsent' | undefined>;
+type Pending = { selection: Selection; ready: Readback };
 
-async function selectChat(store: HistoryStore, selection: Selection, served: ServedChanges | undefined, previous?: Readback): Readback {
+async function selectChat(store: HistoryStore, selection: Selection, served: ServedChanges | undefined, previous?: Pending): Readback {
   const { id } = selection;
   const title = store.titles.get(id);
   title?.holdSelection();
+  const prior = previous && (await Promise.allSettled([previous.ready]))[0];
+  const failed = prior?.status === 'rejected' && previous?.selection.visit === selection.visit;
   try {
-    if (previous) await previous;
     if (selection.visit?.aborted) return 'unsent';
+    if (failed) throw prior.reason;
     const revision = await saveSelection(store, id);
     const loaded = store.conversations.has(id);
     const changes = served?.();
-    await refresh(store, id);
+    const readback = await refresh(store, id);
     store.signal.throwIfAborted();
-    if (selection.navigation?.aborted) return revision;
+    const verified = readback === revision ? revision : undefined;
+    if (selection.navigation?.aborted) return verified;
     if (!store.view.chats.some(chat => chat.id === id) || !store.conversations.has(id)) throw Error('HUB_CHAT_UNAVAILABLE');
     if (!loaded) store.fresh.set(id, { changes });
     store.view = { ...store.view, selectedId: id };
     changed(store);
-    return revision;
+    return verified;
   } catch (error) {
-    title?.revoke();
+    if (!failed) title?.revoke();
     throw error;
   } finally {
     title?.resumeSelection();
   }
 }
 
+function stale(): never {
+  throw Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
+}
+
+async function editRevision(id: string, revision: number, pending: Pending[]) {
+  let expected = revision;
+  for (const { selection, ready } of pending) {
+    if (selection.id !== id && selection.visit?.aborted) {
+      await Promise.allSettled([ready]);
+      continue;
+    }
+    const result = await ready;
+    if (selection.id !== id || result === 'unsent') continue;
+    if (result === undefined || result !== expected && result !== expected + 1) return stale();
+    expected = result;
+  }
+  return expected;
+}
+
+function beginEdit(store: HistoryStore, { id, revision }: HubChat, pending: Pending[]) {
+  return async () => {
+    store.titles.get(id)?.revoke();
+    if (revision === undefined) return stale();
+    const expected = await editRevision(id, revision, pending);
+    store.signal.throwIfAborted();
+    if (store.view.chats.find(chat => chat.id === id)?.revision !== expected || requireRevision(store, id) > expected) return stale();
+    return expected;
+  };
+}
+
 function chatSelections(store: HistoryStore, served?: ServedChanges) {
-  const pending = new Map<string, Readback>();
-  let last: { selection: Selection; ready: Readback } | undefined;
-  let editing: { id: string; ready: Readback; expectedRevision: number } | undefined;
+  const pending: Pending[] = [];
   return {
     async select(id: string, navigation?: AbortSignal, visit?: AbortSignal) {
+      const last = pending.at(-1);
       if (last?.selection.id === id && last.selection.visit === visit) {
         last.selection.navigation = navigation;
         await last.ready;
         return;
       }
       const selection = { id, navigation, visit };
-      const ready = selectChat(store, selection, served, last?.ready);
-      last = { selection, ready };
-      pending.set(id, ready);
+      const ready = selectChat(store, selection, served, last);
+      pending.push({ selection, ready });
       try {
         await ready;
       } finally {
-        if (pending.get(id) === ready) pending.delete(id);
-        if (last?.ready === ready) last = undefined;
+        pending.shift();
       }
     },
-    beginEdit(id: string, rename: boolean) {
-      if (rename) store.titles.get(id)?.revoke();
-      const ready = pending.get(id);
-      editing = ready && { id, ready, expectedRevision: target(store, id).expectedRevision };
-    },
-    async editTarget(id: string) {
-      const edit = editing?.id === id ? editing : undefined;
-      const ready = edit?.ready ?? pending.get(id);
-      editing = undefined;
-      if (!ready) return target(store, id);
-      const revision = await ready;
-      if (revision === 'unsent' && edit) return { conversationId: id, expectedRevision: edit.expectedRevision };
-      const listed = store.view.chats.find(chat => chat.id === id);
-      if (revision === undefined || listed?.revision !== revision || store.conversations.get(id)?.revision !== revision) {
-        throw Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
-      }
-      return { conversationId: id, expectedRevision: revision };
-    },
+    beginEdit: (chat: HubChat) => beginEdit(store, chat, [...pending]),
   };
 }
 
 export function historyChats(store: HistoryStore, served?: ServedChanges): HubChatsPort {
-  const { select, beginEdit, editTarget } = chatSelections(store, served);
+  const { select, beginEdit } = chatSelections(store, served);
   const selectedId = () => store.view.selectedId ?? store.view.chats[0]?.id;
   return {
     source: 'local',
@@ -137,13 +151,13 @@ export function historyChats(store: HistoryStore, served?: ServedChanges): HubCh
       store.titles.get(id)?.revoke();
       const title = name.trim();
       if (!title || title.length > 200) throw Error('HUB_CHAT_TITLE_INVALID');
-      const expectedRevision = revision ?? (await editTarget(id)).expectedRevision;
+      const expectedRevision = revision ?? target(store, id).expectedRevision;
       await write(store, { operation: 'rename', conversationId: id, expectedRevision, title });
       await refresh(store, id);
     },
-    async remove(id) {
+    async remove(id, revision) {
       store.titles.get(id)?.revoke();
-      await write(store, { operation: 'clear', ...await editTarget(id) });
+      await write(store, { operation: 'clear', conversationId: id, expectedRevision: revision ?? target(store, id).expectedRevision });
       await reload(store);
     },
   };

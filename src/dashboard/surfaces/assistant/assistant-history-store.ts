@@ -117,7 +117,7 @@ export const readBounded = <Value>(signal: AbortSignal, read: (signal: AbortSign
 export const readServedList = (store: HistoryStore, signal = store.signal): Promise<AssistantHistoryWire> =>
   readBounded(signal, current => store.client.assistantHistory(current));
 
-export function inTurn(store: HistoryStore, readList: () => Promise<void>): Promise<void> {
+export function inTurn<T>(store: HistoryStore, readList: () => Promise<T>): Promise<T> {
   const next = Promise.allSettled([store.lists]).then(readList);
   store.lists = next;
   return next;
@@ -144,14 +144,15 @@ async function readChats(store: HistoryStore, all: boolean, created?: string): P
   changed(store);
 }
 
-async function readChat(store: HistoryStore, id: string): Promise<void> {
+async function readChat(store: HistoryStore, id: string) {
   const conversation = await store.client.assistantConversation(id, store.signal);
   store.signal.throwIfAborted();
   observe(store, conversation);
   changed(store);
+  return conversation;
 }
 
-async function readServed(store: HistoryStore): Promise<void> {
+async function readServed(store: HistoryStore) {
   const list = await readServedList(store);
   store.signal.throwIfAborted();
   const previous = store.needsYou, { view } = store;
@@ -159,12 +160,18 @@ async function readServed(store: HistoryStore): Promise<void> {
   if (chats.some((chat, index) => chat !== view.chats[index])) store.view = { ...view, chats };
   reportServed(store, list);
   if (previous !== store.needsYou || store.view !== view) changed(store);
+  return list;
 }
 
-export async function refresh(store: HistoryStore, id: string, scope: 'chat' | 'all' = 'all'): Promise<void> {
+export async function refresh(store: HistoryStore, id: string, scope: 'chat' | 'all' = 'all') {
   store.signal.throwIfAborted();
-  if (scope === 'chat') return readChat(store, id);
-  await Promise.all([readChat(store, id), inTurn(store, () => readServed(store))]);
+  if (scope === 'chat') {
+    await readChat(store, id);
+    return;
+  }
+  const [chat, list] = await Promise.all([readChat(store, id), inTurn(store, () => readServed(store))]);
+  const row = list.chats.find(item => item.id === id);
+  if (chat.id === id && row?.revision === chat.revision && row.title === chat.title) return row.revision;
 }
 
 export function requireRevision(store: HistoryStore, id: string): number {

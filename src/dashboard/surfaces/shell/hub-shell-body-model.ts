@@ -89,7 +89,7 @@ export function useShellChats(chatsPort: HubChatsPort | undefined, history: Assi
 }
 
 export function useChatEditing(model: ChatModel) {
-  const [editing, setEditing] = useState<readonly [kind: EditKind, id: string]>();
+  const [editing, setEditing] = useState<readonly [kind: EditKind, id: string, confirm: ReturnType<ChatModel["beginEdit"]>]>();
   const [title, setTitle] = useState("");
   const [announcement, setAnnouncement] = useState("");
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -97,10 +97,9 @@ export function useChatEditing(model: ChatModel) {
     const chat = model.chats.find(chat => chat.id === id);
     if (!chat) throw new Error("HUB_CHAT_UNAVAILABLE");
     model.cancelSelection();
-    model.beginEdit(id, kind === "rename");
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setTitle(chat.title);
-    setEditing([kind, id]);
+    setEditing([kind, id, model.beginEdit(chat)]);
   };
   return [[editing, setEditing, title, setTitle, returnFocus] as const, edit, announcement, setAnnouncement] as const;
 }

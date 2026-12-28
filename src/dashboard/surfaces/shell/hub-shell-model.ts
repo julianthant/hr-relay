@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { AssistantFailureCode } from "../../../models/dashboard/assistant.js";
 
-export interface HubChat { readonly id: string; readonly title: string; readonly minutes: number; readonly group: "Today" | "Yesterday" | "Earlier" }
+export interface HubChat { readonly id: string; readonly revision?: number; readonly title: string; readonly minutes: number; readonly group: "Today" | "Yesterday" | "Earlier" }
+type ConfirmEdit = () => Promise<number>;
 export interface HubChatsPort {
   readonly source: "local";
   read(this: void): readonly HubChat[];
-  beginEdit?(id: string, rename: boolean): void;
+  beginEdit?(chat: HubChat): ConfirmEdit;
   rename(id: string, title: string, revision?: number): Promise<void>;
-  remove(id: string): Promise<void>;
+  remove(id: string, revision?: number): Promise<void>;
   create(): Promise<HubChat>;
   selectedId?(): string | undefined;
   select?(id: string, navigation?: AbortSignal, visit?: AbortSignal): Promise<void>;
@@ -90,14 +91,14 @@ export function useHubChats(supplied?: HubChatsPort, browsing = false) {
       setCurrentId(id);
       reveal();
     },
-    beginEdit: (id: string, rename: boolean) => port.beginEdit?.(id, rename),
-    rename: (id: string, title: string) => settle(() => port.rename(id, title), 'Chat could not be renamed.'),
+    beginEdit: (chat: HubChat) => port.beginEdit?.(chat),
+    rename: (id: string, title: string, confirm?: ConfirmEdit) => settle(async () => port.rename(id, title, await confirm?.()), 'Chat could not be renamed.'),
     nameAutomatically: async (id: string, title: string, revision?: number) => {
       const result = await attempt(() => port.rename(id, title, revision));
       if (!result.saved && !changedElsewhere(result)) setError(refusalText(result, 'Chat could not be renamed.'));
       setSettled(count => count + 1);
     },
-    remove: (id: string) => settle(() => port.remove(id), 'Chat could not be deleted.'),
+    remove: (id: string, confirm?: ConfirmEdit) => settle(async () => port.remove(id, await confirm?.()), 'Chat could not be deleted.'),
     create: () => settle(async () => { const chat = await port.create(); setCurrentId(chat.id); }, 'Chat could not be created.'),
   };
 }

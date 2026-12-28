@@ -119,7 +119,7 @@ export function historyApi(store: HistoryStore) {
     },
     revision: (id: string) => requireRevision(store, id),
     observe: (conversation: AssistantM1ConversationWire) => observe(store, conversation),
-    refresh: (id: string) => refresh(store, id),
+    refresh: async (id: string) => { await refresh(store, id); },
     receipt: (served: AssistantReceipt, refreshNow?: boolean) => receipt(store, served, refreshNow),
     sending: (id: string, messageId: string) => conversations.get(id)?.messages.some(row => row.kind === 'turn' && row.id === messageId && row.delivery === 'sending') === true,
     observedOutcome: (id: string, messageId: string) => observedOutcome(store, id, messageId),

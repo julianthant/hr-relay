@@ -72,7 +72,7 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
   const historyPending = !writable || history.pending || history.blocked || history.store === undefined;
   const current = currentChatOf(model);
   const currentSession = current ? assistant.session(current.id, current.title) : undefined;
-  const onAutomaticTitle = historyPending ? undefined : currentSession?.autoTitle;
+  const onAutomaticTitle = historyPending || editor[0] ? undefined : currentSession?.autoTitle;
   const controller = useShellAssistant(shell, history, { readModels: everOpened, panelOpen: !hidden, onAutomaticTitle }, [panel, model.currentId, list, restoreFocus]);
   const served = historyPending ? { ...controller, canCompose: false } : controller;
   const leave = () => setList(false);
