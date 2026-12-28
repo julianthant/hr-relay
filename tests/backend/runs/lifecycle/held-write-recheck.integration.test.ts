@@ -30,21 +30,34 @@ afterEach(cleanup);
 
 const origins = ["original", "read-back", "probe", "lost claim", "crash"] as const;
 
-async function shutdown(harness: Awaited<ReturnType<typeof roundTrip>>, database: AuthorityDatabase, boundary?: "validating" | "running") {
+type PauseOrigin = "shutdown" | "operator" | "sign-out";
+
+async function shutdown(harness: Awaited<ReturnType<typeof roundTrip>>, database: AuthorityDatabase, boundary?: Boundary, origin: PauseOrigin = "shutdown") {
   const { profile, clock } = harness;
   const activity = composeProfileActivity({ admission: profile.admission, database, clock, lifecycle: testRunService(database, clock),
     supervisor: { snapshot: () => [], stopAll: async () => [] } });
   const request = () => activity.requestShutdown(profile.admission.profileBinding.profileId);
-  if (boundary === undefined) request();
+  if (boundary === undefined && origin === "sign-out") activity.requestCancellation(profile.admission.profileBinding.profileId);
+  else if (boundary === undefined) request();
   else {
     const report = await harness.resume(undefined, async () => {
-      if (database.authority.runs.get(runId)?.lifecycle.state === boundary) request();
+      const run = database.authority.runs.get(runId);
+      if (run?.lifecycle.state !== boundary || run.pause) return;
+      if (origin === "shutdown") return request();
+      const target = { runId, expectedVersion: run.version };
+      if (origin === "operator") {
+        const result = harness.kernel.execute({ family: "run", type: "pause", commandId: randomUUID(), target,
+          requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard" });
+        assert.equal(result.state, "applied");
+        assert.equal(database.authority.runs.get(runId)?.pause?.commandId, lifecycleCommandId("operator-pause", result.commandId));
+      } else assert.equal(testRunService(database, clock).pause({ ...target, commandId: randomUUID(), origin }).state, "applied");
     });
     assert.deepEqual(report.outcomes[0], { state: "abandoned", runId, reason: "paused" });
     assert.deepEqual(database.authority.runs.get(runId)?.lifecycle, { state: "queued", requeuedFrom: "recovery" });
   }
+  if (origin !== "shutdown" && boundary !== undefined) request();
   await activity.awaitCancellation();
-  assert.equal(database.authority.runs.admission().state, "draining");
+  assert.equal(database.authority.runs.admission().state, origin === "sign-out" && !boundary ? "open" : "draining");
   const reopened = harness.restart().database;
   const active = reopened.authority.runtimeConfig.get();
   assert.ok(active);
@@ -101,13 +114,13 @@ async function queueCheck(origin: typeof origins[number]) {
   return { harness, descriptor, check, prior, latest, intent, lostClaimId, queued };
 }
 
-async function reopenPausedCheck(origin: typeof origins[number], twice: boolean, boundary?: Boundary, live = false) {
+async function reopenPausedCheck(origin: typeof origins[number], twice: boolean, boundary?: Boundary, { live = false, source = "shutdown" }: { live?: boolean; source?: PauseOrigin } = {}) {
   const { harness, descriptor, check, prior, latest, intent, lostClaimId, queued } = await queueCheck(origin);
   const { database, clock, world, profile } = harness;
   const before = parkedIntent(database), attempts = database.authority.writeAttempts.listByIntent(intent.writeIntentId);
-  const firstOpen = await shutdown(harness, database, boundary);
+  const firstOpen = await shutdown(harness, database, boundary, source);
   const pause = firstOpen.authority.runs.get(runId);
-  assert.ok(pause?.pause?.origin === "shutdown");
+  assert.ok(pause?.pause?.origin === source);
   const pending = parkedIntent(firstOpen);
   assert.deepEqual(pending, before);
   assert.deepEqual(firstOpen.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
@@ -153,8 +166,10 @@ async function reopenPausedCheck(origin: typeof origins[number], twice: boolean,
 
 type Fact = ReturnType<AuthorityRepositories["runStateFacts"]["list"]>[number];
 
-function corruptClaim(facts: Fact[], fault: string): Fact[] {
-  const latest = facts.findLast(row => row.fact.kind === "claimed");
+const claimFaults = ["missing fact", "wrong worker", "stale claim", "duplicate fact"];
+
+function corruptClaim(facts: Fact[], fault: string, generation?: number): Fact[] {
+  const latest = facts.filter(row => row.fact.kind === "claimed").at(generation === undefined ? -1 : generation - 1);
   assert.ok(latest?.fact.kind === "claimed");
   if (fault === "missing fact") return facts.filter(row => row !== latest);
   if (fault === "duplicate fact") return [...facts, latest];
@@ -185,22 +200,25 @@ function assertPauseProof(reopened: AuthorityDatabase, lifecycle: ReturnType<typ
     assert.equal(journal.findRunRevision(runId, pause.version - 1)?.commandId, pause.pause.commandId);
     assert.equal(journal.findRunRevision(runId, pause.version)?.operation, "acknowledge-pause");
     assert.equal(reopened.authority.runStateFacts.list(runId).filter(row => row.fact.kind === "claimed").length, pause.claimGeneration);
-    for (const hidden of [...proof.values(), "missing fact", "wrong worker", "stale claim", "duplicate fact"]) {
-      const transaction = reopened.withAuthorityTransaction.bind(reopened);
-      const intercept = vi.spyOn(reopened, "withAuthorityTransaction").mockImplementation(
-        <Result>(work: (repositories: AuthorityRepositories) => Result) => transaction(repositories => work({
-          ...repositories, runStateFacts: { ...repositories.runStateFacts,
-            list: id => corruptClaim(repositories.runStateFacts.list(id), hidden) },
-          lifecycleJournal: { ...repositories.lifecycleJournal,
-            findAuditByCommand: id => id === hidden ? undefined : repositories.lifecycleJournal.findAuditByCommand(id) },
-        })));
-      try {
-        assert.deepEqual(lifecycle.resumePaused({ commandId: randomUUID(), runId, expectedVersion: pause.version }),
-          { state: "refused", refusal: { reason: "policy-refused" } });
-        assert.deepEqual(reopened.authority.runs.get(runId), pause);
-      } finally { intercept.mockRestore(); }
-    }
   } else assert.equal(journal.findRunRevision(runId, pause.version)?.commandId, pause.pause.commandId);
+  const pending = parkedIntent(reopened);
+  for (const hidden of [...proof.values(), ...claimFaults, ...claimFaults.map(key => "park " + key)]) {
+    const transaction = reopened.withAuthorityTransaction.bind(reopened);
+    const intercept = vi.spyOn(reopened, "withAuthorityTransaction").mockImplementation(
+      <Result>(work: (repositories: AuthorityRepositories) => Result) => transaction(repositories => work({
+        ...repositories, runStateFacts: { ...repositories.runStateFacts,
+          list: id => hidden.startsWith("park ") ? corruptClaim(repositories.runStateFacts.list(id), hidden.slice(5), queued.claimGeneration)
+            : corruptClaim(repositories.runStateFacts.list(id), hidden) },
+        lifecycleJournal: { ...repositories.lifecycleJournal,
+          findAuditByCommand: id => id === hidden ? undefined : repositories.lifecycleJournal.findAuditByCommand(id) },
+      })));
+    try {
+      assert.deepEqual(lifecycle.resumePaused({ commandId: randomUUID(), runId, expectedVersion: pause.version }),
+        { state: "refused", refusal: { reason: "policy-refused" } });
+      assert.deepEqual(reopened.authority.runs.get(runId), pause);
+      assert.deepEqual(parkedIntent(reopened), pending);
+    } finally { intercept.mockRestore(); }
+  }
   return proof;
 }
 
@@ -231,8 +249,15 @@ it("keeps the advancing Pause through two shutdowns and reopens before Resume, h
 it.each(["validating", "running"] as const)("authenticates a Check paused while %s through held claim and cold restoration", boundary =>
   exerciseCheck("original", true, boundary));
 
-it("allows manual Resume of a claimed shutdown Check without a launch hold", async () => {
-  const { reopened, operator, clock, world, cold, workers, latest, intent, sibling } = await reopenPausedCheck("original", false, "validating", true);
+it.each(["operator", "sign-out"] as const)("keeps a claimed %s Pause through reopen and prior Check recovery", async source => {
+  await exerciseCheck("original", true, "running", source);
+  await exerciseCheck("original", false, "validating", source);
+});
+
+it("authenticates the park behind a Check paused by profile sign-out", () => exerciseCheck("original", false, undefined, "sign-out"));
+
+it.each(["shutdown", "operator", "sign-out"] as const)("allows manual Resume of a claimed %s Check without a launch hold", async source => {
+  const { reopened, operator, clock, world, cold, workers, latest, intent, sibling } = await reopenPausedCheck("original", false, "validating", { live: true, source });
   const { runs, writeAttempts } = reopened.authority;
   const paused = runs.get(runId);
   assert.ok(paused?.pause);
@@ -248,12 +273,12 @@ it("allows manual Resume of a claimed shutdown Check without a launch hold", asy
   assert.deepEqual(world.events, []);
 });
 
-async function exerciseCheck(origin: typeof origins[number], twice: boolean, boundary?: Boundary) {
-  const fixture = await reopenPausedCheck(origin, twice, boundary);
+async function exerciseCheck(origin: typeof origins[number], twice: boolean, boundary?: Boundary, source: PauseOrigin = "shutdown") {
+  const fixture = await reopenPausedCheck(origin, twice, boundary, { source });
   const { reopened, operator, clock, check, prior, latest, intent, claim, cold, lostClaimId, proof } = fixture;
   const { runs, writeAttempts, commandAudits, timelineEvents } = reopened.authority;
   const paused = runs.get(runId);
-  assert.ok(paused?.pause?.origin === "shutdown");
+  assert.ok(paused?.pause?.origin === source);
   const attempts = writeAttempts.listByIntent(intent.writeIntentId);
   assert.equal(attempts.length, 1);
   assert.equal(attempts[0]?.writeAttemptId, intent.currentAttemptId);
@@ -304,11 +329,12 @@ async function exerciseCheck(origin: typeof origins[number], twice: boolean, bou
   const resumeAudit = commandAudits.findByCommand(resume.commandId);
   assert.ok(resumeAudit?.result.state === "applied");
   const { workers, sibling, world } = fixture;
-  for (const fault of ["missing", "stale", "shared", "cancelled", "hidden park", ...hiddenAudits.keys()]) {
+  for (const fault of ["missing", "stale", "shared", "cancelled", "hidden park", ...claimFaults, ...hiddenAudits.keys()]) {
     const hidden = hiddenAudits.get(fault);
     const intercept = vi.spyOn(reopened, "withAuthorityTransaction").mockImplementation(
       <Result>(work: (repositories: AuthorityRepositories) => Result) => transaction(repositories => work({
         ...repositories,
+        runStateFacts: { ...repositories.runStateFacts, list: id => corruptClaim(repositories.runStateFacts.list(id), fault, latest.claimGeneration) },
         timelineEvents: { ...repositories.timelineEvents, page: input => repositories.timelineEvents.page(input)
           .filter(event => fault !== "hidden park" || event.eventId !== owner.eventId) },
         commands: { ...repositories.commands, listRunWriteAnswers: id => {
