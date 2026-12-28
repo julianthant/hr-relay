@@ -25,7 +25,11 @@ export function usePeriodSlots(primary: PeriodRequest, periods?: ActivityPeriods
     if (!keys.includes(key)) keys[keys.indexOf("")] = key;
   }
   if (keys.some((key, index) => key !== previous[index])) setPrevious(keys);
-  const slots = keys.map((key, index) => needed.get(key) ?? { from: "", to: String(index), refusal: "unused" });
+  const readers = [primary, workflows, assistant].map(keyOf);
+  const slots = keys.map((key, index) => ({
+    ...(needed.get(key) ?? { from: "", to: String(index), refusal: "unused" }),
+    readers: readers.map(reader => reader === key).join(),
+  }));
   return { slots, index: (range: ActivityDateRange) => keys.indexOf(keyOf(range)), workflows, assistant };
 }
 

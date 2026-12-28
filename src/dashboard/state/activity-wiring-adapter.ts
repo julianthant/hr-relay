@@ -34,7 +34,7 @@ function currentPopulation(kept: KeptPopulation, version: number): boolean {
 function admittedPopulation(snapshot: RetainedRead<ActivityPopulationSelection>, obsolete: RetainedRead<ActivityPopulationSelection> | undefined): RetainedRead<ActivityPopulationSelection> {
   return snapshot === obsolete && snapshot.state === "loaded" ? { state: "loading", value: snapshot.value } : snapshot;
 }
-function useActivityRange(client: ActivityClient | undefined, range: PeriodRequest) {
+function useActivityRange(client: ActivityClient | undefined, range: PeriodRequest & { readers: string }) {
   const enabled = !range.refusal;
   const attempt = range.attempt ?? 0;
   const request = useMemo<ActivityRequest>(() => ({ client, from: range.from, to: range.to, enabled }), [client, range.from, range.to, enabled]);
@@ -42,18 +42,22 @@ function useActivityRange(client: ActivityClient | undefined, range: PeriodReque
   const activeClient = enabled ? client : undefined;
   const owner = useActivityOwner(client);
   const rangeKey = `${range.from}:${range.to}`;
-  const { revision, obsolete } = useMemo(() => {
-    const kept = activeClient === undefined ? undefined : keptActivityRanges.get(activeClient, owner, rangeKey)?.value;
-    const revision = kept?.revision ?? { from: request.from, to: request.to, version: 0 };
-    const obsolete = kept !== undefined && !currentPopulation(kept, revision.version) ? resource.snapshot() : undefined;
-    return { revision, obsolete };
-  }, [activeClient, owner, rangeKey, request, resource]);
+  const revision = useMemo(() => (activeClient && keptActivityRanges.get(activeClient, owner, rangeKey)?.value.revision)
+    ?? { from: request.from, to: request.to, version: 0 }, [activeClient, owner, rangeKey, request]);
+  const obsolete = useMemo(() => {
+    const kept = activeClient && keptActivityRanges.get(activeClient, owner, rangeKey)?.value;
+    return kept && !currentPopulation(kept, revision.version) ? resource.snapshot() : undefined;
+  }, [activeClient, owner, rangeKey, revision, resource, range.readers]);
   const base = admittedPopulation(snapshot, obsolete);
   const selection = enabled ? base.value : undefined;
-  const subscribe = useCallback((listener: () => void) => activeClient === undefined ? () => undefined : subscribeRunData(activeClient, revision, () => {
-    resource.invalidate();
-    listener();
-  }), [activeClient, resource, revision]);
+  const subscribe = useCallback((listener: () => void) => {
+    if (!activeClient) return () => undefined;
+    if (obsolete?.state === "loaded" && resource.snapshot() === obsolete) resource.invalidate();
+    return subscribeRunData(activeClient, revision, () => {
+      resource.invalidate();
+      listener();
+    });
+  }, [activeClient, resource, revision, obsolete]);
   const version = useSyncExternalStore(subscribe, () => revision.version, () => revision.version);
   const refusal = base.state === "failed" ? base : base.state === "loading" ? base.refusal : undefined;
   useEffect(() => {
@@ -144,20 +148,20 @@ function usePairHistory(pairResource: SettingsRead<Completed>, completed: Comple
 }
 function useActivityExport(range: ActivityRange, blocked: boolean) {
   const { request, request: { client }, resource, selection } = range;
-  const admitted = { request, resource, selection, blocked };
+  const admitted = useMemo(() => ({ request, resource, selection, blocked }), [request, resource, selection, blocked]);
   const latest = useRef(admitted);
   latest.current = admitted;
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   return useCallback(async (signal?: AbortSignal) => {
     const reset = resource.stale();
-    const stale = () => !mounted.current || latest.current.request !== request || latest.current.resource !== resource || latest.current.selection !== selection
-      || latest.current.blocked || resource.snapshot().state !== "loaded" || resource.stale() !== reset;
+    const stale = () => !mounted.current || latest.current !== admitted
+      || admitted.blocked || resource.snapshot().state !== "loaded" || resource.stale() !== reset;
     if (selection === undefined || client === undefined || stale()) throw refused();
     const download = await client.exportActivityPopulationCsv(selection, signal);
     if (stale() || signal?.aborted) throw refused();
     return download;
-  }, [client, request, resource, selection]);
+  }, [client, admitted, resource, selection]);
 }
 function browseData(view: ActivityBrowseState, state: ReturnType<typeof useBrowseView>, history: Completed | undefined): ActivityDrilldownData | undefined {
   if (history !== undefined) return history.browse;
