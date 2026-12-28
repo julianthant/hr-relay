@@ -57,17 +57,26 @@ function LoadedOutage({ animated = false }: { animated?: boolean }) {
   return <StoryFrame animated={animated} holdToasts={!animated}>
     <ConnectionNotices streamDown={step < 3} frozenIso={new Date(step * 3000).toISOString()} dayFailed={false} lifecycleFailed={false} />
     {step >= 2 && ["First", "Second", "Third"].map(title => <Notice key={title} sticky={!animated || title !== "First"} tone="info" title={title} />)}
-    <div className="self-end">
-      <Button onClick={() => setStep(step + 1)}>Advance</Button>
+    <div className="self-end"><Button onClick={() => setStep(step + 1)}>Advance</Button>
       <Dialog><DialogTrigger asChild><Button>Details</Button></DialogTrigger><DialogContent title="Details">
         <Button onClick={() => setStep(3)}>Recover</Button>
         <Button onClick={() => setResult(true)}>Notify</Button>
         {result && <Notice tone="success" title="Report ready" />}
-      </DialogContent></Dialog>
-    </div>
-  </StoryFrame>;
+      </DialogContent></Dialog></div></StoryFrame>;
 }
-
+const outage = { ready: '[data-slot="toast"][data-expanded]:not([data-limited]):has-text("Could not reach Relay, reconnecting")',
+  play: async page => {
+    const advance = page.getByRole("button", { name: "Advance", exact: true });
+    await advance.click();
+    await advance.click();
+    await page.getByRole("status").filter({ hasText: "Third" }).hover();
+    await page.waitForFunction(() => {
+      const stack = document.querySelector('[data-slot="toast-viewport"][data-expanded]');
+      return stack?.querySelectorAll('[data-slot="toast"]:not([data-limited])').length === 3
+        && !stack.querySelector("[data-starting-style]") && stack.getAnimations({ subtree: true }).length === 0;
+    });
+  },
+} satisfies Pick<Story, "play" | "ready">;
 type BannerState = "animated-outage" | "loaded-outage" | "check" | "checks-unavailable" | "unknown" | "reconnected" | "lifecycle" | "unreachable" | "quitting" | "no-worker" | "combined";
 const problemRow = (title: string, dismiss = false): Story => ({ title, render: () => <StoryFrame>
   <div className="workspace-notices"><FailureNotice form="row" sentence={title} {...(dismiss ? { onDismiss: noop } : {})} /></div>
@@ -75,8 +84,8 @@ const problemRow = (title: string, dismiss = false): Story => ({ title, render: 
 const noWorkerTitle = "Person Lookup has no worker, open Sessions";
 const noWorkerRow = <Banner form="row" tone="warning" title={noWorkerTitle} />;
 const BANNER = {
-  "animated-outage": { title: "Connection and expiring notifications", render: () => <LoadedOutage animated /> },
-  "loaded-outage": { title: "Connection and pending notifications", render: () => <LoadedOutage /> },
+  "animated-outage": { ...outage, title: "Connection and expiring notifications", render: () => <LoadedOutage animated /> },
+  "loaded-outage": { ...outage, title: "Connection and pending notifications", render: () => <LoadedOutage /> },
   check: problemRow("Check failed · Network ports", true),
   "checks-unavailable": problemRow("Could not load checks", true),
   unknown: problemRow("Delete not confirmed for 1 run"),
@@ -99,7 +108,6 @@ const BANNER = {
       <LateNotice tone="success" title="Reconnected" />
     </>} /> },
 } satisfies Record<BannerState, Story>;
-
 type QueueSlot = "dismiss-failed" | "failed" | "deletion-withdrawn" | "loading" | "invalid-date" | "no-workflows" | "workflow-unavailable";
 const slot = (title: string, body: () => React.ReactNode, extra: Partial<Story> = {}): Story => ({ title,
   render: () => <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns"><div className="dashboard-queue-column">
@@ -118,7 +126,6 @@ const QUEUE_SLOT = {
   "no-workflows": slot("A server with no workflows", () => emptyPanel(<TriangleAlert aria-hidden />, "No workflows available")),
   "workflow-unavailable": slot("A workflow this build does not serve", () => emptyPanel(<TriangleAlert aria-hidden />, "Workflow unavailable")),
 } satisfies Record<QueueSlot, Story>;
-
 type RailState = "expanded" | "collapsed" | "running" | "collapsed-running" | "start-hover" | "start-focus";
 const rail = (title: string, counts: typeof SHELL_STORY_COUNTS_IDLE, collapsed: boolean, play?: Story["play"]): Story => ({
   title, ready: collapsed ? '[aria-label="Expand sidebar"]' : '[aria-label="Workflows"]', ...(play === undefined ? {} : { play }),
@@ -134,7 +141,6 @@ const RAIL = {
   "start-hover": rail("The sidebar with the pointer on a workflow, its Start run + showing", SHELL_STORY_COUNTS_IDLE, false, page => page.locator(".workflow-rail-item").first().hover()),
   "start-focus": rail("The sidebar with keyboard focus on a workflow's Start run +", SHELL_STORY_COUNTS_IDLE, false, page => page.locator(".workflow-rail-start").first().focus()),
 } satisfies Record<RailState, Story>;
-
 const batch = { session: { state: "present", itemScope: "session", sessionId: "00000000-0000-4000-8000-000000000090",
   presentation: { layout: "batch", groupInQueue: true, version: 1, startedAt: QUEUE_STORY_NOW } } };
 const mixed = [queueStoryRow("done", 1), queueStoryRow("awaiting-approval", 2, { ...batch, title: "Sam Lee" }),
@@ -168,7 +174,6 @@ function DecisionQueue() {
     </div></main>
   </StoryFrame>;
 }
-
 type HeaderState = "decisions" | "kept-day" | "closed" | "options-open" | "options-changed" | "options-changed-open" | "date-open" | "status-open" | "sort-open" | "group-open";
 const header = (title: string, changed: boolean, play?: Story["play"], { ready, dayMark }: { ready?: string; dayMark?: ReactNode } = {}): Story => ({
   title, ready: ready ?? '[aria-label="Queue header"]', ...(play === undefined ? {} : { play }),
@@ -199,7 +204,6 @@ const HEADER = {
   "options-changed": header("The queue header with options changed from their defaults", true),
   "options-changed-open": header("The Options menu open with Date, Status, Group by and Sort by changed", true, openOptions),
 } satisfies Record<HeaderState, Story>;
-
 type LauncherState = "corner" | "focus" | "moved" | "held";
 const launcher = (title: string, play?: Story["play"]): Story => ({ title, ready: ".assistant-launcher", ...(play === undefined ? {} : { play }),
   render: () => <StoryFrame><AssistantLauncher /></StoryFrame> });
@@ -217,7 +221,6 @@ const LAUNCHER = {
     await page.locator(".assistant-launcher[data-held]").waitFor();
   }),
 } satisfies Record<LauncherState, Story>;
-
 type ToggleState = "off" | "on" | "off-hover" | "on-hover" | "focus" | "locked-on" | "disabled-off" | "disabled-on";
 const toggle = (title: string, checked: boolean, disabled: boolean | "locked", play?: Story["play"]): Story => ({ title, ready: '[role="switch"]', ...(play === undefined ? {} : { play }),
   render: () => <StoryFrame><Panel><PanelBody className="p-[var(--ds-space-base)]">
@@ -248,7 +251,6 @@ const filterStory = (filter: PaletteFilter): Story => searchScene(`Search narrow
 const SEARCH_FILTER = {
   all: filterStory("all"), actions: filterStory("actions"), runs: filterStory("runs"), workflows: filterStory("workflows"), spreadsheets: filterStory("spreadsheets"),
 } satisfies Record<PaletteFilter, Story>;
-
 const SEARCH_FILTER_STATES = {
   "runs-unavailable": searchScene("Only runs, unavailable", "unavailable", async page => {
     await opening(page);
@@ -264,7 +266,6 @@ const SEARCH_FILTER_STATES = {
     await page.getByRole("option").first().click();
   }, ".search-palette-notice"),
 } satisfies Record<string, Story>;
-
 type SearchAnswer = keyof typeof SEARCH_STORY_DATA | "no-match";
 const onlyRuns: NonNullable<Story["play"]> = async page => {
   await opening(page);
@@ -285,7 +286,6 @@ const SEARCH_ANSWER = {
     await page.getByRole("combobox", { name: "Search Relay" }).fill("zzzz");
   }, 'text="No matches"'),
 } satisfies Record<SearchAnswer, Story>;
-
 type ShellDialog = "quit" | "quit-unreadable" | "quit-disabled";
 const DIALOG = {
   "quit-unreadable": { title: "Quit with an unreadable save", ready: '[role="dialog"]',
