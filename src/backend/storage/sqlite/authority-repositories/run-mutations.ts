@@ -2,8 +2,6 @@ import { z } from "zod";
 import { RunRecordSchema, runClaim, type RunRecord } from "../../../../models/run/record.js";
 import { RunClaimTokenSchema, type RunClaimToken } from "../../../../models/run/worker.js";
 import { IsoInstantSchema, RunIdSchema } from "../../../../rules/identity/ids.js";
-import { deriveWriteAuthorityReason } from "../../../../rules/write-safety/write-authority-reason.js";
-import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { interruptTransition } from "../../../../rules/runs/run-interrupt.js";
 import { workflowDelegationAccounting } from "../../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
@@ -39,19 +37,18 @@ function transition(connection: RunMutationConnection, input: unknown): Mutation
   return connection.runRows.mutate(target(request, request.claim), current => {
     const { lifecycle, claim, now } = request;
     if (claim && current.pause?.state === "requested" && lifecycle.state === "parked-write" && current.envelope.startAt
-      && lostCheck(connection, current, lifecycle)) {
+      && renewedPark(connection, current, lifecycle)) {
       return RunRecordSchema.parse({ ...current, lifecycle, pause: { ...current.pause, state: "paused", pausedAt: now } });
     }
     return RunRecordSchema.parse({ ...current, lifecycle });
   });
 }
 
-function lostCheck(connection: RunMutationConnection, run: RunRecord, park: Extract<RunRecord["lifecycle"], { state: "parked-write" }>) {
+function renewedPark(connection: RunMutationConnection, run: RunRecord, park: Extract<RunRecord["lifecycle"], { state: "parked-write" }>) {
   const { intent, attempt } = connection.writeRows.readWrite(park.writeIntentId, { generation: park.intentGeneration });
-  const reason = deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "recheck-claim-lost");
   return intent.status === "parked" && !intent.recheck && intent.runId === run.envelope.runId && attempt?.outcome.state === "parked"
     && intent.runAttempt === run.envelope.attempt && intent.bindingProof.afterPrepareSpanPath === `${run.envelope.traceId}/${run.envelope.startAt}/prepare`
-    && canonicalJsonStringify(intent.authorityReason) === canonicalJsonStringify(reason);
+    && attempt.recordedAt !== park.parkedAt;
 }
 
 function requeue(connection: RunMutationConnection, input: unknown): Mutation {

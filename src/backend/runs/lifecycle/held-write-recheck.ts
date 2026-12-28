@@ -1,7 +1,7 @@
 import type { CheckAnswer } from "./held-check-prefix.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { continuationSnapshot } from "../../storage/sqlite/run-continuation.js";
-import { checkClaimRelease, authenticatedPause, provedResume } from "./held-check-claim.js";
+import { checkClaimRelease, authenticatedPause, pendingPause, provedResume } from "./held-check-claim.js";
 import { appliedLifecycleCommand, interruptEdit, sameContinuation, type Applied } from "./held-check-journal.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
@@ -146,7 +146,7 @@ function originalGeneration(end: CheckEnd, edits: Edits) {
   const original = end.generation - edits.count;
   if (original < 1 || edits.generation !== undefined && edits.generation !== original + 1) return undefined;
   if (end.recovery !== undefined && end.recovery !== (edits.count > 0)) return undefined;
-  return sameContinuation(edits.continuation, end.continuation) && (end.parked === "interrupted" || matchesPause(end, edits.pause)) ? original : undefined;
+  return sameContinuation(edits.continuation, end.continuation) && (end.parked !== undefined || matchesPause(end, edits.pause)) ? original : undefined;
 }
 
 function authenticatedEdits(repositories: AuthorityRepositories, run: RunRecord, queued: Applied,
@@ -170,7 +170,7 @@ function authenticatedEdits(repositories: AuthorityRepositories, run: RunRecord,
       if (!authenticatedRename(repositories, runId, version, edits.continuation) && !authenticatedBump(repositories, run, version, edits.continuation)) return undefined;
     } else if (!interruptRevision(repositories, run, version, edits)) return undefined;
   }
-  end.history.pause = end.parked === "interrupted" ? edits.pause : undefined;
+  end.history.pause = edits.pause;
   return parked === (end.parked !== undefined) ? originalGeneration(end, edits) : undefined;
 }
 
@@ -266,8 +266,9 @@ function parkBeforeAnswer(event: TimelineEvent, intent: RequestedIntent) {
   return Date.parse(event.recordedAt) <= requested && Date.parse(event.occurredAt) <= requested;
 }
 
-function verifyOriginal(repositories: AuthorityRepositories, intent: RequestedIntent, event: TimelineEvent, chain: Check["queued"][]) {
-  const history: History = { proved: new Set(), pause: undefined };
+function verifyOriginal(repositories: AuthorityRepositories, { intent, event, chain, pause }: { intent: RequestedIntent; event: TimelineEvent;
+  chain: Check["queued"][]; pause: History["pause"] }) {
+  const history: History = { proved: new Set(), pause };
   return originalPark(repositories, intent, event) && chain.reverse().every(entry => entry.verify(history));
 }
 
@@ -293,7 +294,7 @@ function authenticatedLatestPark(repositories: AuthorityRepositories, run: RunRe
     const lifecycle = parkedLifecycle(intent, event.occurredAt);
     const renewed = authenticatedPark(repositories, run, { event, lifecycle, check: { intent, queued } }, version);
     if (renewed && parks.length === 1) {
-      return !history.length && verifyOriginal(repositories, intent, event, chain);
+      return !history.length && verifyOriginal(repositories, { intent, event, chain, pause: pendingPause(repositories, run, queued.generation, version) });
     }
     if (!renewed) {
       const edit = parkedEdit(repositories, run.envelope.runId, version, { lifecycle, continuation: queued.continuation });

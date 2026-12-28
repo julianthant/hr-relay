@@ -17,7 +17,7 @@ import type { AuthorityRepositories } from "../../storage/sqlite/authority-repos
 export type CheckAnswer = { proved: Set<string>; absent: boolean; fencedAt: string; requestedAt: string; writeIntentId: string; intentGeneration: number };
 export type ClaimPark = "claimed" | "interrupted" | "failed-read" | "not-started" | "stopped";
 export type CheckClaim = CheckAnswer & { release: ClaimPark | "pause";
-  continuation: RunRecord["envelope"]["continuation"]; validating: string | undefined; running: string | undefined; released: string };
+  continuation: RunRecord["envelope"]["continuation"]; validating: string | undefined; running: string | undefined; released: string; interruptedAt: string | undefined };
 type CheckpointNode = Extract<RuntimeFlowNode, { kind: "transaction" | "task" }>;
 type Events = Map<string, TimelineEventRecord>;
 type History = { events: Events; retained: Events; parked: boolean };
