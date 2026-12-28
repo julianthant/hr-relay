@@ -1,4 +1,4 @@
-import { sameAuthority } from "../../../app/commands/command-attempt.js";
+import { sameAuthority, sameScope } from "../../../app/commands/command-attempt.js";
 import type { CommandExecutionScope } from "../../../app/commands/command-executor.js";
 import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
@@ -134,7 +134,7 @@ export function useProtectedSettings(input: ProtectedInput, { pending: discardPe
   };
   const submit = (name?: ProtectedSettingsName): void => { if (!deferredField) dispatch(name); };
   useProtectedAutosave(drafts, dispatch, available, { ready: !discardPending && input.readReady, explicitSave, deferredField, save });
-  const visibleSave = pending.current !== undefined && attemptScope.current && !sameAuthority(scope, attemptScope.current) ? settingsScopeRecoveryState() : save;
+  const visibleSave = pending.current !== undefined && attemptScope.current && !sameScope(scope, attemptScope.current) ? settingsScopeRecoveryState() : save;
   const verification = useAdoption(scope, retained, { save: visibleSave, input }, async (current, returning, failed) => {
     if (!binding || !retained || !live() || pending.current !== retained.request.commandId || (busy.current && attemptScope.current === scope)) return;
     await adoptRetained(binding, retained, settleUnknown, {
