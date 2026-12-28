@@ -178,7 +178,7 @@ has ended, the bar, its accessible name, its card and the card's substeps say wh
 
 | Label | Meaning |
 | --- | --- |
-| Not reached | The run failed or was cancelled at an earlier step that has a record |
+| Not reached | The run failed or was cancelled at an earlier step, and the record shows that the run never got past that step |
 | Not run | The result of a finished dry run says this step did not run. It shows no time |
 | Partly run | A finished dry run did some of the step |
 | Previewed | The dry-run result says the step was previewed |
@@ -190,8 +190,16 @@ A finished live run uses Not recorded, never Not run, because a missing record d
 save did not happen. A dry run uses Not recorded for every step its result does not list, including
 when the result is missing or cannot be read. A cancelled parent has no record of the child runs it is
 waiting for. When no step in the cancelled stage records the stop, that stage's unfinished substeps and
-the later steps say Not recorded, because child runs may already have started. A parked write carries
-its separate confirmation state.
+the later steps say Not recorded, because child runs may already have started.
+
+A failed or cancelled run says Not reached only when its last recorded step is the stop. A run repeats
+some steps when it continues after its child runs, so a stop on a repeated step does not prove that the
+later steps were not reached. If that step finished, was skipped or has no recorded end in an earlier
+pass or attempt, the unfinished steps after it say Not recorded or Partly recorded. Automatic retries
+that all failed keep Not reached. A save that stopped while it was submitting or checking the result
+also uses Not recorded, because the save can be confirmed later without a new record.
+
+A parked write carries its separate confirmation state.
 
 In the [seeded dashboard](../../scripts/profiles/README.md#seeded-dashboards-for-documentation),
 [the sample generator](../../scripts/profiles/seed-run.ts) records conditional skips, unselected branches and child joins
