@@ -1,5 +1,8 @@
+import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
+import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
+import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { pauseAtPrerequisite, recoverInterruptedCheck, resumeCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
-import { rejectCheckDamage, requireReplayProof } from "../../../support/helpers/backend/held-check-replays.js";
+import { refuseDamagedHistory, rejectCheckDamage, requireReplayProof } from "../../../support/helpers/backend/held-check-replays.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, it } from "vitest";
@@ -465,3 +468,102 @@ it.each(["cold", "held"] as const)("restores a continued settled draft without a
   assert.deepEqual(h.world.events.slice(offset), []);
   assert.equal(clicks(), 2);
 });
+
+type Fact = ReturnType<AuthorityRepositories["runStateFacts"]["list"]>[number];
+type Damage = Parameters<typeof refuseDamagedHistory>[3][number];
+
+function changeTail(change: (rows: Fact[], last: Fact) => Fact[]): Damage {
+  return ({ runStateFacts }) => {
+    const rows = [...runStateFacts.list(WRITE_FIXTURE_RUN_ID)];
+    const last = rows.pop();
+    assert.ok(last);
+    const changed = change(rows, last);
+    return { runStateFacts: { ...runStateFacts, list: id => id === WRITE_FIXTURE_RUN_ID ? changed : runStateFacts.list(id) } };
+  };
+}
+
+function changedStop(command: string): Damage[] {
+  return [
+    ({ commands }) => ({ commands: { ...commands, get: id => id === command ? undefined : commands.get(id) } }),
+    ({ commandAudits }) => ({ commandAudits: { ...commandAudits, findByCommand: id => {
+      const audit = commandAudits.findByCommand(id);
+      if (!audit || id !== command) return audit;
+      return { ...audit, versionChanges: audit.versionChanges.map(change => ({ ...change, after: PositiveIntSchema.parse(change.before) })) };
+    } } }),
+  ];
+}
+
+const histories = ["lost read", "lost prepare", "failed read", "stopped lookup"] as const;
+
+it.each(histories.flatMap(history => (["cold", "held"] as const).map(recovery => ({ history, recovery }))))(
+  "restores a fresh Not saved through $recovery after $history", async ({ history, recovery }) => {
+    const read = history === "lost read" || history === "failed read";
+    const { h, descriptor, clicks, probes, original, parked, answerNotSaved } = await parkedSecondSave(read ? "read" : false);
+    const runId = WRITE_FIXTURE_RUN_ID;
+    const { database, clock, world } = h;
+    const { writeIntentId, currentAttemptId } = original;
+    const attempts = database.authority.writeAttempts.listByIntent(writeIntentId);
+    const before = probes();
+    const starts = crashOnce(h);
+    const stop = randomUUID();
+    if (read) clock.advanceWall(READ_AGE_LIMIT_MS + 1);
+    else world.probeResults.push(submitAbsence());
+    answerNotSaved();
+    if (history === "lost read") world.onRead = hook(history, starts.crash, "worker exited");
+    if (history === "lost prepare") world.onPrepare = hook(history, starts.crash, "worker exited");
+    if (history === "failed read") failSourceBoundReadCalls(world, [2]);
+    if (history === "stopped lookup") world.onProbe = hook(history, () => {
+      const current = database.authority.runs.get(runId);
+      assert.ok(current?.lifecycle.state === "running");
+      const result = h.kernel.execute({ commandId: stop, family: "run", type: "cancel", source: "dashboard", requestedBy: "local-operator",
+        requestedAt: clock.now().toISOString(), target: { runId, expectedVersion: current.version } });
+      assert.equal(result.state, "applied");
+      assert.equal(database.authority.runs.get(runId)?.version, current.version + 1);
+    });
+    await h.resume();
+    assert.deepEqual(starts.refusals, []);
+    assert.equal(starts.count(), history.startsWith("lost") ? 1 : 0);
+    const { run, intent } = parked();
+    assert.equal(intent.message, history === "failed read" ? UNREAD : history === "stopped lookup" ? STOPPED : INTERRUPTED);
+    assert.equal(intent.currentAttemptId, currentAttemptId);
+    assert.equal(intent.recheck, undefined);
+    const facts = database.authority.runStateFacts.list(runId);
+    const last = facts.at(-1)?.fact;
+    assert.ok(last && "execution" in last);
+    const path = run.envelope.traceId + "/";
+    const probe = path + run.envelope.startAt + "/probe#2";
+    assert.equal(last.execution, read ? path + "confirmed#2.1" : history === "lost prepare" ? path + run.envelope.startAt + "/prepare#2" : probe);
+    assert.equal(last.kind, history.startsWith("lost") ? "step-started" : "step-finished");
+    if (history === "failed read") assert.ok(last.kind === "step-finished" && last.outcome === "failed");
+    const damage: Damage[] = [
+      changeTail((rows, row) => {
+        assert.ok("execution" in row.fact);
+        return [...rows, { ...row, fact: { ...row.fact, execution: row.fact.execution + "2" } }];
+      }),
+      changeTail((rows, row) => [...rows, row, { ...row, cursor: PositiveIntSchema.parse(row.cursor + 1) }]),
+      ({ lifecycleJournal }) => ({ lifecycleJournal: { ...lifecycleJournal, findRunRevision: (id, version, paused) =>
+        id === runId && version === run.version ? undefined : lifecycleJournal.findRunRevision(id, version, paused) } }),
+    ];
+    if (history === "lost prepare") {
+      const end = facts.at(-2)?.fact;
+      assert.ok(end?.kind === "step-finished" && end.execution === probe && end.outcome === "done");
+      damage.push(changeTail((rows, row) => [...rows.slice(0, -2), row]));
+      damage.push(changeTail((rows, row) => [...rows.map(step => step.fact.kind === "step-finished" && step.fact.execution === probe
+        ? { ...step, fact: { ...step.fact, outcome: "failed" as const } } : step), row]));
+    }
+    if (history === "failed read") damage.push(changeTail((rows, row) => {
+      assert.ok(row.fact.kind === "step-finished");
+      return [...rows, { ...row, fact: { ...row.fact, outcome: "cancelled" } }];
+    }));
+    if (history === "stopped lookup") damage.push(...changedStop(stop));
+    answerNotSaved();
+    const queued = database.authority.runs.get(runId);
+    assert.ok(queued?.lifecycle.state === "queued");
+    assert.equal(testRunService(database, clock, descriptor).pause({ commandId: randomUUID(), runId, expectedVersion: queued.version, origin: "shutdown" }).state, "applied");
+    const input = { ...h, database: h.restart().database };
+    const beforeRestore = refuseDamagedHistory(input, descriptor, runId, damage);
+    recoverInterruptedCheck({ ...input, beforeRestore }, run, descriptor, recovery);
+    assert.deepEqual(input.database.authority.writeAttempts.listByIntent(writeIntentId), attempts);
+    assert.equal(probes() - before, read ? 0 : 1);
+    assert.equal(clicks(), 2);
+  });
