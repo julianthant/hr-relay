@@ -252,13 +252,10 @@ export async function checkCompletedRestart(point: string, target: string, run: 
     if (point === "unusable database") writeFileSync(files.path, "unusable");
     else fs.unlinkSync(files.path);
   }
-  if (point === "prior lock") {
-    writeFileSync(files.lock, JSON.stringify({ nonce: randomUUID() }), { mode: 0o600 });
-    writeFileSync(legacyLayoutFiles(target, last.profileId, open).witness, "{}");
-  }
+  if (point === "prior lock") writeFileSync(legacyLayoutFiles(target, last.profileId, open).witness, "{}");
   if (point === "unknown pin") fs.unlinkSync(files.pin);
   const originalImage = damageCompletedLayout(point, target, files);
-  if (point === "pending lock") writeFileSync(files.lock, JSON.stringify({ nonce: randomUUID() }), { mode: 0o600 });
+  if (point === "prior lock" || point === "pending lock") writeFileSync(files.lock, JSON.stringify({ nonce: randomUUID() }), { mode: 0o600 });
   const settled = run.evidence();
   await run.renew();
   if (["prior lock", "pending lock", "unknown pin", "stale v2", "old enrollment", "missing enrollment", "altered enrollment"].includes(point)) await assert.rejects(run.start());
@@ -277,7 +274,6 @@ export async function checkCompletedRestart(point: string, target: string, run: 
     await run.start();
   }
 }
-
 export function damageMovingPlan(point: string, target: string, before: Parameters<typeof collideActivation>[2]) {
   if (point !== "omitted plan" && !point.startsWith("moving ")) return false;
   const journal = readFixedLayoutIntent(target);
@@ -288,6 +284,9 @@ export function damageMovingPlan(point: string, target: string, before: Paramete
   assert.ok(first && last && locator);
   if (point === "omitted plan") plan.profiles = [first];
   else if (point === "moving duplicate") last.snapshot.configSnapshotId = first.snapshot.configSnapshotId;
+  else if (point === "moving logout") last.logout = { schemaVersion: 3, kind: "logout", operationId: randomUUID(), profileId: last.profileId,
+    sessionGeneration: 0, source: { database: { device: 1, inode: 1 } }, at: last.snapshot.capturedAt, phase: "admitted" };
+  else if (point === "moving provenance") last.snapshot.provenance = {};
   else if (point === "moving fingerprint") last.snapshot.fingerprint = "0".repeat(64);
   else if (point === "moving invalid") locator.content = "{";
   else if (point === "moving foreign") locator.content = JSON.stringify({ schemaVersion: 3, installationId: randomUUID(), generation: 0 }) + "\n";
