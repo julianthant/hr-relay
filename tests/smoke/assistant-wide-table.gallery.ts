@@ -46,12 +46,15 @@ test("an answer table that fits has no fade", async ({ mount, page }) => {
 test("the empty message field shows its focus edge after a key press only", async ({ mount, page }) => {
   await mount("assistant/turn/idle");
   const field = page.locator("textarea[name=message]");
-  const edge = () => field.evaluate(element => getComputedStyle(element.closest(".hub-composer") ?? element).boxShadow);
+  const composer = page.locator(".hub-composer").filter({ has: field });
   await field.click();
   await page.evaluate(() => { document.documentElement.dataset.hubInput = "pointer"; });
-  await expect.poll(edge).toBe("none");
-  await page.evaluate(() => { document.documentElement.dataset.hubInput = "keyboard"; });
-  await expect.poll(edge).toContain("inset");
+  await expect(composer).toHaveCSS("box-shadow", "none");
+  await expect(composer).toHaveCSS("outline-style", "none");
+  await field.press("ArrowRight");
+  await expect(composer).toHaveCSS("outline-style", "solid");
+  await expect(composer).toHaveCSS("outline-width", "2px");
+  await expect(composer).toHaveCSS("box-shadow", "none");
 });
 
 test("the text of a date field has the size of the text in other fields", async ({ mount, page }) => {
