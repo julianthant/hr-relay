@@ -8,8 +8,8 @@ import { authenticateStoredParkedWriteRecheck } from "../../storage/sqlite/autho
 import { readWriteAudit, recordedFailure } from "../../storage/sqlite/write-answer-authority.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
-import { CanonicalWriteResolutionTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
-import { authenticatedRenameAudit } from "../commands/command-replay.js";
+import { CanonicalPauseRequestSchema, CanonicalWriteResolutionTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
+import { authenticatedPresentationAudit } from "../commands/command-replay.js";
 import { launchRefusal } from "../start/launch-modes.js";
 import { journalRun } from "./run-lifecycle-outcome.js";
 import type { RunRecordOperationPort, RunRecordServiceDependencies } from "./run-record-service.js";
@@ -42,11 +42,23 @@ export function launchHeld(run: RunRecord, { resolveDescriptor, inquiryReceipt }
 
 export function queuedWriteRecheck(repositories: AuthorityRepositories, run: RunRecord): boolean {
   return run.lifecycle.state === "queued" && run.envelope.startAt !== undefined
-    && repositories.writeIntents.listByRun(run.envelope.runId).some(intent => intent.status === "parked" && intent.recheck !== undefined);
+    && repositories.writeIntents.listByRun(run.envelope.runId).some(intent => intent.status === "parked" || intent.status === "attempting")
+    && !provedEnding(repositories, run);
 }
 
-function restingQueued(run: RunRecord): boolean {
-  return canonicalJsonStringify(run.lifecycle) === PLAIN_QUEUED && run.cancelRequested !== true && run.pause === undefined;
+function provedEnding(repositories: AuthorityRepositories, run: RunRecord) {
+  const proof = readWriteAudit(() => recordedFailure(repositories, run));
+  return proof.state === "read" && proof.value !== undefined;
+}
+
+export function queuedCheckControl(repositories: AuthorityRepositories, run: RunRecord) {
+  if (provedEnding(repositories, run)) return "ending";
+  return run.pause?.state === "paused" && heldRecheck(repositories, run, true) !== undefined ? "resume" : "held";
+}
+
+function restingQueued(run: RunRecord, paused: boolean): boolean {
+  return canonicalJsonStringify(run.lifecycle) === PLAIN_QUEUED && run.cancelRequested !== true && run.claimGeneration > 0
+    && (paused ? run.pause?.state === "paused" : run.pause === undefined);
 }
 
 function requestedIntent(repositories: AuthorityRepositories, run: RunRecord): RequestedIntent | undefined {
@@ -99,9 +111,54 @@ function continuationQueuedRun(repositories: AuthorityRepositories, run: RunReco
   if (continuation === undefined || !continuationBindsIntent(continuation.request, intent)) return false;
   const { request, applied } = continuation;
   return request.runId === run.envelope.runId && applied.runId === run.envelope.runId
-    && applied.appliedVersion === request.expectedVersion + 1 && applied.appliedVersion === run.version
-    && applied.terminal === undefined
-    && canonicalJsonStringify(applied.continuation ?? null) === canonicalJsonStringify(run.envelope.continuation ?? null);
+    && applied.appliedVersion === request.expectedVersion + 1 && applied.appliedVersion <= run.version
+    && applied.terminal === undefined && authenticatedEdits(repositories, run, applied);
+}
+
+type Applied = NonNullable<ReturnType<typeof appliedLifecycleCommand>>["applied"];
+
+function interruptEdit(repositories: AuthorityRepositories, runId: string, version: number, operation: "pause" | "resume") {
+  const journal = repositories.lifecycleJournal;
+  const audit = operation === "pause" ? journal.findRunPause(runId, version) : journal.findRunResume(runId, version);
+  if (audit?.result.kind !== "run" || audit.result.appliedVersion !== version) return undefined;
+  const entry = appliedLifecycleCommand(repositories, audit.request.commandId);
+  if (entry === undefined || entry.command.operation !== operation || entry.command.fence.kind !== "version"
+    || entry.command.fence.expectedVersion !== version - 1 || entry.applied.runId !== runId || entry.applied.terminal !== undefined
+    || canonicalJsonStringify(entry.applied) !== canonicalJsonStringify(audit.result)) return undefined;
+  const parsed = CanonicalPauseRequestSchema.safeParse(entry.command.request);
+  if (!parsed.success || parsed.data.commandId !== entry.command.commandId || parsed.data.runId !== runId || parsed.data.expectedVersion !== version - 1) return undefined;
+  return { request: parsed.data, applied: entry.applied };
+}
+
+function authenticatedEdits(repositories: AuthorityRepositories, run: RunRecord, queued: Applied): boolean {
+  const { runId } = run.envelope;
+  let pause: ReturnType<typeof interruptEdit>;
+  let continuation = queued.continuation;
+  for (let version: number = queued.appliedVersion + 1; version <= run.version; version++) {
+    if (authenticatedRename(repositories, runId, version) || authenticatedBump(repositories, run, version)) continue;
+    const edit = interruptEdit(repositories, runId, version, pause === undefined ? "pause" : "resume");
+    if (edit === undefined) return false;
+    if (pause === undefined) {
+      if (canonicalJsonStringify(edit.applied.continuation ?? null) !== canonicalJsonStringify(continuation ?? null)) return false;
+      pause = edit;
+    } else {
+      if (edit.applied.continuation === undefined || edit.request.origin !== undefined) return false;
+      continuation = edit.applied.continuation;
+      pause = undefined;
+    }
+  }
+  if (canonicalJsonStringify(continuation ?? null) !== canonicalJsonStringify(run.envelope.continuation ?? null)) return false;
+  return pause === undefined ? run.pause === undefined : run.pause?.commandId === pause.request.commandId && run.pause.origin === (pause.request.origin ?? "operator");
+}
+
+function authenticatedBump(repositories: AuthorityRepositories, run: RunRecord, version: number): boolean {
+  const { runId, priority } = run.envelope;
+  return priority === "interactive" && repositories.commands.listRunBumpCommands(runId).filter(source => {
+    if (!authenticatedPresentationAudit(repositories, source, runId, version) || source.type !== "bump") return false;
+    const commandId = lifecycleCommandId("operator-bump", source.commandId);
+    const request = { commandId, runId, expectedVersion: version - 1, priority };
+    return authenticatedVersionTransition(repositories, request);
+  }).length === 1;
 }
 
 function parksIntent(event: TimelineEvent, run: RunRecord, intent: RequestedIntent): boolean {
@@ -157,7 +214,7 @@ function authenticatedPriorRestore(repositories: AuthorityRepositories, runId: s
 function authenticatedRename(repositories: AuthorityRepositories, runId: string, version: number): boolean {
   const expectedVersion = version - 1;
   return repositories.commands.listRunRenames(runId, expectedVersion).filter(source => {
-    if (!authenticatedRenameAudit(repositories, source, runId, version)) return false;
+    if (!authenticatedPresentationAudit(repositories, source, runId, version) || source.type !== "rename") return false;
     const commandId = lifecycleCommandId("operator-rename", source.commandId);
     const request = { commandId, runId, expectedVersion, displayName: source.payload.displayName.trim() || null };
     return authenticatedVersionTransition(repositories, request);
@@ -207,8 +264,8 @@ function originalPark(repositories: AuthorityRepositories, run: RunRecord, inten
   return history.latest.occurredAt;
 }
 
-function heldRecheck(repositories: AuthorityRepositories, run: RunRecord) {
-  if (!restingQueued(run) || run.envelope.dryRun || run.envelope.startAt === undefined) return undefined;
+function heldRecheck(repositories: AuthorityRepositories, run: RunRecord, paused = false) {
+  if (!restingQueued(run, paused) || run.envelope.dryRun || run.envelope.startAt === undefined) return undefined;
   const intent = requestedIntent(repositories, run);
   if (intent === undefined || !continuationQueuedRun(repositories, run, intent)) return undefined;
   const request = readWriteAudit(() => authenticateStoredParkedWriteRecheck(repositories, intent, intent.recheck));

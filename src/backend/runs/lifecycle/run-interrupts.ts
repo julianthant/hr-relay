@@ -1,4 +1,4 @@
-import { queuedWriteRecheck, restoreColdPreflightRechecks } from "./held-write-recheck.js";
+import { queuedCheckControl, queuedWriteRecheck, restoreColdPreflightRechecks } from "./held-write-recheck.js";
 import type { z } from "zod";
 import type { RunExistence } from "../../../models/config/authority.js";
 import { runClaim, runTransitionViolation, type RunRecord } from "../../../models/run/record.js";
@@ -160,7 +160,10 @@ export abstract class RunInterrupts extends RunHistory {
       if (source.state !== "present") return source;
       const current = source.run;
       if (current.version !== request.expectedVersion) return refused({ reason: "conflict", currentVersion: current.version });
-      if (queuedWriteRecheck(repositories, current)) return refused({ reason: "policy-refused" });
+      if (queuedWriteRecheck(repositories, current) && (operation === "resume"
+        ? queuedCheckControl(repositories, current) !== "resume" : request.origin !== "shutdown" && request.origin !== "sign-out")) {
+        return refused({ reason: "policy-refused" });
+      }
       const next = interruptTransition(current, { kind: operation });
       if (source.disposition !== "live" || next.state === "refused" && next.reason !== "not-paused") return refused({ reason: "invalid-state" });
       const admission = operation === "resume" ? repositories.runs.admission() : undefined;

@@ -21,7 +21,6 @@ type LookupConnection = Pick<AuthorityConnection, "prepare"> & Readonly<{
 
 function readRows(connection: LookupConnection, order: LookupOrder, index: LookupIndex, key: string): readonly LifecycleLookupRow[] {
   const references = `FROM ${RUN_REFERENCES_TABLE} WHERE +table_name='commands'`;
-  // On the history union SQLite prefers the family and table_name indexes to the command ID and run_id indexes.
   const scope = index === "run"
     ? `+family='run-lifecycle' AND id IN (SELECT json_extract(row_key,'$[0]') ${references} AND run_id=?)
         AND ? IN (target_id,json_extract(request_json,'$.request.runId'),json_extract(outcome_json,'$.result.runId'),
@@ -44,7 +43,7 @@ function readRows(connection: LookupConnection, order: LookupOrder, index: Looku
         'claimGeneration', json_extract(request_json,'$.request.claim.claimGeneration'),
         'expectedVersion', json_extract(request_json,'$.request.expectedVersion')) AS lookup_json
         FROM commands WHERE ${scope} AND json_extract(request_json,'$.operation') IN (
-          'create','retry','recover','resume','delegation-retry','worker-transition','transition','terminalize',
+          'create','retry','recover','pause','resume','delegation-retry','worker-transition','transition','terminalize',
           'delegation-refresh','delegation-invocation','delegation-admission')`;
   const sql = order === "commands" ? `${selection} ORDER BY commands.rowid`
     : `WITH candidates AS MATERIALIZED (${selection})

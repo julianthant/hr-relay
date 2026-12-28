@@ -193,6 +193,11 @@ delegation Resume stay paused. A run with a parked write resumes here only to co
 [Mark as failed](write-safety.md#41-parked-write-resolution). A cancelled run keeps its parked save answerable in Logs. Parked writes and unfinished submission attempts retain their
 intents and evidence. A resumed dry run keeps its dry-run setting.
 An already resumed run stays queued if Relay starts again before a worker claims it.
+A pending save check stays paused across startup. Queue offers Resume only when the original
+attempt, answer and every later run revision are proved. A rename or priority change needs
+both the operator audit and its lifecycle transition. Pause and Resume must alternate with
+matching version fences and continuation evidence. A gap leaves the check on hold. Relay
+refuses new operator pauses, renames and priority changes while the check waits.
 
 ### 3.1 Dispatch and fairness
 

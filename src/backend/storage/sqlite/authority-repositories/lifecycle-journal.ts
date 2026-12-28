@@ -53,32 +53,32 @@ function auditOfCommand(connection: JournalConnection, command: LifecycleCommand
     || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)) return undefined;
   return audit;
 }
-
-function assertResumeUnambiguous(connection: JournalConnection, audit: LifecycleAudit, previousRow: unknown): void {
+function assertInterruptUnambiguous(connection: JournalConnection, audit: LifecycleAudit, previousRow: unknown): void {
   const previous = lifecycleCommandFromRow(previousRow);
   const other = findAuditByCommand(connection, previous.commandId);
   if (other !== undefined && "kind" in other && other.kind === "run-lifecycle" && other.result.kind === "run" && audit.result.kind === "run"
-    && other.result.appliedVersion === audit.result.appliedVersion) throw new Error("run-resume-audit-ambiguous");
+    && other.result.appliedVersion === audit.result.appliedVersion) throw new Error(`run-${audit.request.operation}-audit-ambiguous`);
 }
 
-function findRunResume(connection: JournalConnection, runId: string, throughVersion?: number) {
+function findInterrupt(connection: JournalConnection, operation: "pause" | "resume", runId: string, throughVersion = Number.MAX_SAFE_INTEGER) {
   const id = RunIdSchema.parse(runId), projected = connection.projectedLifecycleRows(id);
   const rows = projected === undefined ? connection.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
-            AND json_extract(request_json,'$.operation')='resume'
+            AND json_extract(request_json,'$.operation')=?
+            AND (?='resume' OR json_extract(request_json,'$.request.expectedVersion')=json_extract(outcome_json,'$.result.appliedVersion')-1)
             AND json_extract(outcome_json,'$.result.kind')='run'
             AND json_extract(outcome_json,'$.result.runId')=?
             AND json_extract(outcome_json,'$.result.appliedVersion')<=?
             ORDER BY CAST(json_extract(outcome_json,'$.result.appliedVersion') AS INTEGER) DESC LIMIT 2`)
-    .all(id, throughVersion ?? Number.MAX_SAFE_INTEGER)
-    : projected.filter(entry => entry.operation === "resume" && entry.resultKind === "run" && entry.resultRunId === id
-      && entry.version !== null && entry.version <= (throughVersion ?? Number.MAX_SAFE_INTEGER))
+    .all(operation, operation, id, throughVersion)
+    : projected.filter(entry => entry.operation === operation && entry.resultKind === "run" && entry.resultRunId === id
+      && entry.version !== null && entry.version <= throughVersion && (operation === "resume" || entry.expectedVersion === entry.version - 1))
       .sort(lifecycleVersionOrder).slice(0, 2).map(entry => entry.row);
   const row = rows[0];
   if (row === undefined) return undefined;
   const audit = auditOfCommand(connection, lifecycleCommandFromRow(row));
   if (audit === undefined
-    || z.object({ outcome_json: z.string() }).parse(row).outcome_json !== canonicalJsonStringify(audit)) throw new Error("run-resume-audit-unavailable");
-  if (rows[1] !== undefined) assertResumeUnambiguous(connection, audit, rows[1]);
+    || z.object({ outcome_json: z.string() }).parse(row).outcome_json !== canonicalJsonStringify(audit)) throw new Error(`run-${operation}-audit-unavailable`);
+  if (rows[1] !== undefined) assertInterruptUnambiguous(connection, audit, rows[1]);
   return audit;
 }
 
@@ -279,7 +279,8 @@ function insertAudit(connection: JournalConnection, input: unknown) {
 
 export function createLifecycleJournalRepository(connection: JournalConnection): AuthorityRepositories["lifecycleJournal"] {
   return Object.freeze({
-    findRunResume: (runId: string, throughVersion?: number) => findRunResume(connection, runId, throughVersion),
+    findRunPause: (runId: string, version: number) => findInterrupt(connection, "pause", runId, version),
+    findRunResume: (runId: string, throughVersion?: number) => findInterrupt(connection, "resume", runId, throughVersion),
     findContinuationIssue: (runId: string, appliedVersion?: number) => findContinuationIssue(connection, runId, appliedVersion),
     findDelegationParentHold: (runId: string, sourceCommandId: string, appliedVersion: number) => findDelegationParentHold(connection, { runId, sourceCommandId, appliedVersion }),
     findRunOrigin: (runId: string) => findRunOrigin(connection, runId),
