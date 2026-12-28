@@ -4,15 +4,15 @@ import { WORK_CONTROL_POLL_MS } from "../../../../src/backend/runtime/workers/wo
 import { queuedCheckControl } from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
 import { coldPreflightRecheckPort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { operatorEdit, pauseAtPrerequisite, recoverInterruptedCheck, requireTaskProof } from "../../../support/helpers/backend/held-check-interrupts.js";
+import { operatorEdit, resumeCheck, pauseAtPrerequisite, recoverInterruptedCheck, requireTaskProof } from "../../../support/helpers/backend/held-check-interrupts.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, it, vi } from "vitest";
 import { StepOmissionsSchema } from "../../../../src/models/workflow/step-omission.js";
 import { rebuildCommitInput } from "../../../../src/backend/runtime/writes/write-resolution-binding.js";
 import type { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
-import { conditionalReadFixture, prerequisiteWriteFixture } from "../../../support/fixtures/write-prerequisite-fixtures.js";
+import { conditionalReadFixture, prerequisiteWriteFixture, singleReadWriteFixture } from "../../../support/fixtures/write-prerequisite-fixtures.js";
 import {
   absentProbeEvidence, unknownProbeVerdict, WRITE_FIXTURE_EID, WRITE_FIXTURE_RUN_ID,
 } from "../../../support/fixtures/write-sequencer-contracts.js";
@@ -346,4 +346,114 @@ it("restores a retry paused before resubmission with the earlier run's replayed 
   const { database } = h.restart();
   recoverInterruptedCheck({ ...h, database }, parked, descriptor, "cold");
   assert.deepEqual(h.world.events.filter(event => event.startsWith("commit-click:")), []);
+});
+
+it.each(["cold", "held"] as const)("replays the fresh predecessor after Resume and restores through %s", async recovery => {
+  const { h, request, descriptor } = await prerequisiteWorld("always-rerun");
+  const runId = WRITE_FIXTURE_RUN_ID;
+  assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
+  const parked = h.database.authority.runs.get(runId);
+  assert.ok(parked?.lifecycle.state === "parked-write");
+  request("resolve-write-absent");
+  await pauseAtPrerequisite(h.kernel, h.clock, ["eligible", "eligible"], () => h.resume());
+  const first = h.database.authority.runs.get(runId);
+  assert.ok(first?.pause?.state === "paused");
+  const resumed = resumeCheck(h.database, h.clock, first, descriptor);
+  const selected = resumed.envelope.continuation?.checkpoints.find(row => row.nodeId === "eligible");
+  assert.ok(selected && selected.claimGeneration === Number(first.claimGeneration));
+  await pauseAtPrerequisite(h.kernel, h.clock, ["submit-write"], () => h.resume());
+  const { database } = h.restart();
+  const { runs, timelineEvents, runCheckpoints } = database.authority;
+  const paused = runs.get(runId);
+  assert.ok(paused?.pause?.state === "paused");
+  const replay = timelineEvents.page({ runId, limit: 1000 }).find(({ payload }) => payload.kind === "checkpoint-replayed"
+    && payload.claimGeneration === Number(paused.claimGeneration) && payload.checkpoint.nodeId === "eligible")?.payload;
+  assert.ok(replay?.kind === "checkpoint-replayed" && replay.checkpoint.claimGeneration === selected.claimGeneration);
+  for (const generation of [parked.claimGeneration, first.claimGeneration]) {
+    const damaged = { ...runCheckpoints, get: (key: Parameters<typeof runCheckpoints.get>[0]) =>
+      key.nodeId === "eligible" && key.claimGeneration === Number(generation) ? undefined : runCheckpoints.get(key) };
+    assert.equal(queuedCheckControl({ ...database.authority, runCheckpoints: damaged }, paused, descriptor), "held");
+  }
+  h.clock.advanceWall(30_001);
+  recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
+  assert.deepEqual(h.world.events, ["read:absent"]);
+});
+
+async function singleReadCheck(retry: boolean) {
+  const { descriptor, commit } = singleReadWriteFixture(retry);
+  const h = await roundTrip(descriptor, undefined, descriptor, commit);
+  assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
+  const runId = WRITE_FIXTURE_RUN_ID;
+  const parked = h.database.authority.runs.get(runId);
+  assert.ok(parked?.lifecycle.state === "parked-write");
+  const { writeIntentId, intentGeneration } = parked.lifecycle;
+  assert.equal(h.kernel.execute(resolutionCommand("resolve-write-absent", { runId, expectedVersion: parked.version, writeIntentId, intentGeneration }, {})).state, "applied");
+  h.world.events.length = 0;
+  return { h, descriptor, parked, runId };
+}
+
+function pollPause(h: Awaited<ReturnType<typeof roundTrip>>) {
+  operatorEdit(h, "pause");
+  const polls = h.scheduler.pending().filter(entry => entry.deadlineMonotonicMs === h.clock.monotonicMs() + WORK_CONTROL_POLL_MS);
+  assert.ok(polls.length);
+  for (const poll of polls) poll.fire();
+}
+
+it.each([[true, "cold"], [false, "cold"], [true, "held"], [false, "held"]] as const)(
+  "preserves the earlier Resume after another expiry with cancellation %s through %s", async (cancel, recovery) => {
+    const { h, descriptor, parked, runId } = await singleReadCheck(false);
+    await pauseAtPrerequisite(h.kernel, h.clock, [], () => h.resume());
+    const first = h.database.authority.runs.get(runId);
+    assert.ok(first?.pause?.state === "paused");
+    const resumed = resumeCheck(h.database, h.clock, first, descriptor);
+    const original = resumed.envelope.continuation?.checkpoints[0];
+    assert.ok(original && original.claimGeneration === Number(parked.claimGeneration));
+    h.clock.advanceWall(30_001);
+    h.world.onRead = hook("Pause in continued read", () => {
+      if (cancel) pollPause(h);
+      else operatorEdit(h, "pause");
+    });
+    assert.deepEqual((await h.resume()).outcomes, [{ state: "abandoned", reason: "paused", runId }]);
+    const { database } = h.restart();
+    const paused = database.authority.runs.get(runId);
+    assert.ok(paused?.pause?.state === "paused");
+    assert.deepEqual(paused.envelope.continuation?.checkpoints, [original]);
+    const last = database.authority.runStateFacts.list(runId).at(-1)?.fact;
+    assert.ok(last?.kind === "step-finished" && last.outcome === (cancel ? "cancelled" : "done"));
+    recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
+    assert.deepEqual(h.world.events, ["read:absent"]);
+  });
+
+it.each([
+  ["done", "held"], ["cancelled", "held"], ["backoff", "held"], ["done", "cold"], ["cancelled", "cold"], ["backoff", "cold"],
+] as const)("restores a transient read retry paused at %s through %s", async (stop, recovery) => {
+  const { h, descriptor, parked, runId } = await singleReadCheck(true);
+  const schedule = h.scheduler.schedule.bind(h.scheduler);
+  const spy = vi.spyOn(h.scheduler, "schedule").mockImplementation((deadline, fire) => {
+    const handle = schedule(deadline, fire);
+    if (deadline === h.clock.monotonicMs() + 17) queueMicrotask(() => {
+      if (stop === "backoff") pollPause(h);
+      else fire();
+    });
+    return handle;
+  });
+  if (stop !== "backoff") h.world.onRead = hook("Pause in second attempt", () => {
+    if (stop === "cancelled") pollPause(h);
+    else operatorEdit(h, "pause");
+  });
+  try {
+    assert.deepEqual((await h.resume()).outcomes, [{ state: "abandoned", runId, reason: "paused" }]);
+  } finally { spy.mockRestore(); }
+  const { database } = h.restart();
+  const { runs, runStateFacts } = database.authority;
+  const paused = runs.get(runId);
+  assert.ok(paused?.pause?.state === "paused");
+  const rows = runStateFacts.list(runId);
+  const prefix = `${paused.envelope.traceId}/eligible#${paused.claimGeneration}.`;
+  const ends = rows.flatMap(({ fact }) => fact.kind === "step-finished" && fact.execution.startsWith(prefix) ? [[fact.execution, fact.outcome]] : []);
+  assert.deepEqual(ends, stop === "backoff" ? [[prefix + "1", "failed"]] : [[prefix + "1", "failed"], [prefix + "2", stop]]);
+  const damaged = rows.filter(({ fact }) => fact.kind !== "step-finished" || fact.execution !== prefix + "1");
+  assert.equal(queuedCheckControl({ ...database.authority, runStateFacts: { ...runStateFacts, list: () => damaged } }, paused, descriptor), "held");
+  recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
+  assert.deepEqual(h.world.events, stop === "backoff" ? [] : ["read:absent"]);
 });

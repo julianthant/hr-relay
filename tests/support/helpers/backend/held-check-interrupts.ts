@@ -224,8 +224,13 @@ export async function pauseAtPrerequisite(kernel: Pick<Harness["kernel"], "execu
   const observed: string[] = [];
   const spy = vi.spyOn(RunRecordService.prototype, "workerTransition").mockImplementation(function (this: RunRecordService, input) {
     const result = transition.call(this, input);
-    if (result.state !== "applied" || result.run.lifecycle.state !== "running" || !result.run.lifecycle.currentNodeId) return result;
-    observed.push(result.run.lifecycle.currentNodeId);
+    if (result.state !== "applied") return result;
+    const { lifecycle } = result.run;
+    if (nodes.length === 0 && lifecycle.state !== "validating") return result;
+    if (nodes.length) {
+      if (lifecycle.state !== "running" || !lifecycle.currentNodeId) return result;
+      observed.push(lifecycle.currentNodeId);
+    }
     if (observed.length === nodes.length) {
       const { envelope, version } = result.run;
       const pause = kernel.execute({ commandId: randomUUID(), family: "run", type: "pause", source: "dashboard", requestedBy: "local-operator",

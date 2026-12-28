@@ -1,5 +1,5 @@
 import type { GateSourceRuntime } from "../../../../src/backend/runtime/gates/gate-source-runtime.js";
-import { eligibilityRead, sourceBoundReadStores } from "../../fixtures/source-bound-read-fixtures.js";
+import { eligibilityRead, retryingRead, sourceBoundReadStores } from "../../fixtures/source-bound-read-fixtures.js";
 import { defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";
 import { unusedWorkerPool } from "./unused-worker-pool.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
@@ -181,8 +181,9 @@ function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<
   resolutionDescriptor: AnyWorkflowDescriptor, resolutionHooks?: WriteSequencerHooks, commit?: Parameters<typeof buildWriteFixtureRegistry>[1]) {
   const world = createWriteFixtureWorld();
   const writes = buildWriteFixtureRegistry(world, commit);
-  const reads = sourceBoundReadStores(world, undefined, undefined, eligibilityRead);
-  const stores = descriptorRuntimeNodes(resolutionDescriptor).some(node => node.kind === "task" && node.uses === eligibilityRead)
+  const contract = descriptorRuntimeNodes(resolutionDescriptor).some(node => node.kind === "task" && node.uses === retryingRead) ? retryingRead : eligibilityRead;
+  const reads = sourceBoundReadStores(world, undefined, undefined, contract);
+  const stores = descriptorRuntimeNodes(resolutionDescriptor).some(node => node.kind === "task" && node.uses === contract)
     ? defineTaskStoreRegistry([...reads.stores, ...writes.stores], {
       scenarioIds: [...reads.corpus.scenarioIds, ...writes.corpus.scenarioIds], tasks: [...reads.corpus.tasks, ...writes.corpus.tasks],
     }) : writes;

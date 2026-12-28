@@ -1,3 +1,5 @@
+import { pauseAtPrerequisite, recoverInterruptedCheck, resumeCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
+import { queuedCheckControl } from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
 import { requireReplayProof } from "../../../support/helpers/backend/held-check-replays.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -409,5 +411,58 @@ it("keeps the paused submit held without its exact draft replay and original che
   const { h, descriptor, clicks } = await pausedAfterLookUp();
   const { database } = h.restart();
   requireReplayProof({ database, clock: h.clock }, descriptor, WRITE_FIXTURE_RUN_ID, "draft");
+  assert.equal(clicks(), 2);
+});
+
+it.each([[true, "cold"], [false, "cold"], [true, "held"], [false, "held"]] as const)(
+  "restores an expired read after draft with cancellation %s through %s", async (cancel, recovery) => {
+    const { h, descriptor, parked, clicks, answerNotSaved } = await parkedSecondSave("read");
+    const { run } = parked();
+    h.clock.advanceWall(READ_AGE_LIMIT_MS + 1);
+    answerNotSaved();
+    const offset = h.world.events.length;
+    h.world.onRead = hook("Pause during expired confirmation", () => {
+      const current = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+      assert.ok(current?.lifecycle.state === "running" && current.lifecycle.currentNodeId === "confirmed");
+      const result = h.kernel.execute({ commandId: randomUUID(), family: "run", type: "pause", source: "dashboard", requestedBy: "local-operator",
+        requestedAt: h.clock.now().toISOString(), target: { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: current.version } });
+      assert.equal(result.state, "applied");
+      if (cancel) signalStop(h);
+    });
+    assert.deepEqual((await h.resume()).outcomes, [{ state: "abandoned", reason: "paused", runId: WRITE_FIXTURE_RUN_ID }]);
+    const { database } = h.restart();
+    const { runs, runStateFacts } = database.authority;
+    const paused = runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(paused?.pause?.state === "paused");
+    const facts = runStateFacts.list(WRITE_FIXTURE_RUN_ID);
+    const last = facts.at(-1)?.fact;
+    assert.ok(last?.kind === "step-finished" && last.outcome === (cancel ? "cancelled" : "done"));
+    assert.equal(queuedCheckControl({ ...database.authority, runStateFacts: { ...runStateFacts, list: () => facts.slice(0, -1) } }, paused, descriptor), "held");
+    h.clock.advanceWall(READ_AGE_LIMIT_MS + 1);
+    recoverInterruptedCheck({ ...h, database }, run, descriptor, recovery);
+    assert.deepEqual(h.world.events.slice(offset), ["read:absent"]);
+    assert.equal(clicks(), 2);
+  });
+
+it.each(["cold", "held"] as const)("restores a continued settled draft without another walk replay through %s", async recovery => {
+  const { h, descriptor, parked, clicks, answerNotSaved } = await parkedSecondSave("read");
+  const { run } = parked();
+  answerNotSaved();
+  await pauseAtPrerequisite(h.kernel, h.clock, [], () => h.resume());
+  const first = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(first?.pause?.state === "paused");
+  const resumed = resumeCheck(h.database, h.clock, first, descriptor);
+  assert.equal(resumed.envelope.continuation?.checkpoints.find(row => row.nodeId === "draft")?.claimGeneration, run.claimGeneration);
+  const offset = h.world.events.length;
+  await pauseAtPrerequisite(h.kernel, h.clock, ["draft"], () => h.resume());
+  const { database } = h.restart();
+  const { runs, writeIntents, timelineEvents } = database.authority;
+  const paused = runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(paused?.pause?.state === "paused");
+  assert.equal(timelineEvents.page({ runId: WRITE_FIXTURE_RUN_ID, limit: 1000 }).some(({ payload }) =>
+    payload.kind === "checkpoint-replayed" && payload.claimGeneration === Number(paused.claimGeneration) && payload.checkpoint.nodeId === "draft"), false);
+  assert.equal(queuedCheckControl({ ...database.authority, writeIntents: { ...writeIntents, getPublication: () => undefined } }, paused, descriptor), "held");
+  recoverInterruptedCheck({ ...h, database }, run, descriptor, recovery);
+  assert.deepEqual(h.world.events.slice(offset), []);
   assert.equal(clicks(), 2);
 });
