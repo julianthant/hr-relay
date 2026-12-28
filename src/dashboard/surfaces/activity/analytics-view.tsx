@@ -181,13 +181,15 @@ const noun = (count: number, one: string, many: string) => `${count} ${count ===
 function AssistantCharts({ data, buckets, days }: Readonly<{ data: AnalyticsData; buckets: readonly AnalyticsBucket[]; days: readonly ChartDay[] }>) {
   const messages = bucketCounts(buckets, data.assistant.messages), proposed = bucketCounts(buckets, data.assistant.actions.map(row => ({ date: row.date, count: row.proposed })));
   const messageTotal = messages.reduce((n, value) => n + value, 0), proposedTotal = proposed.reduce((n, value) => n + value, 0);
-  const smallDays = days.length <= 7 ? days.map(day => ({ ...day, label: day.label.split(" ")[0] ?? day.label })) : days;
   if (messageTotal + proposedTotal === 0) return <p className="m-0 text-body text-ui-secondary">No assistant use in this period</p>;
+  const step = buckets[0].step;
+  const unit = step === 1 ? "Day" : step === 7 ? "Week" : "Period";
+  const smallDays = step === 1 && days.length <= 7 ? days.map(day => ({ ...day, label: day.label.split(" ")[0] ?? day.label })) : days;
   const messagesHeader = <ChartHeading label="Messages" value={String(messageTotal)} />;
   const proposedHeader = <ChartHeading label="Proposed actions" value={String(proposedTotal)} />;
   return <div className="grid grid-cols-2 gap-10">
-    <SmallLine label="Messages per day" name="Messages" days={smallDays} values={messages} summary={index => noun(messages[index] ?? 0, "message", "messages")} header={messagesHeader} />
-    <SmallLine label="Proposed actions per day" name="Proposed" days={smallDays} values={proposed} summary={index => noun(proposed[index] ?? 0, "action", "actions")} header={proposedHeader} />
+    <SmallLine label="Messages" unit={unit} name="Messages" days={smallDays} values={messages} summary={index => noun(messages[index] ?? 0, "message", "messages")} header={messagesHeader} />
+    <SmallLine label="Proposed actions" unit={unit} name="Proposed" days={smallDays} values={proposed} summary={index => noun(proposed[index] ?? 0, "action", "actions")} header={proposedHeader} />
   </div>;
 }
 
