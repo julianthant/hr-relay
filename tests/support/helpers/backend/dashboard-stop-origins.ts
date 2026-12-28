@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { dashboardStopCauses } from "../../../../src/backend/app/bootstrap/process-crash.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
-import { WitnessFailureStageSchema } from "../../../../src/backend/storage/sqlite/witness-write-client.js";
+import { WitnessFailureStageSchema, WitnessRegistryRefusalSchema } from "../../../../src/backend/storage/sqlite/witness-write-client.js";
 
 const category = /^[a-z0-9-]+$/u;
 
 const Observation = z.strictObject({
   disconnected: z.boolean(), failedReply: z.boolean(),
-  refusal: z.strictObject({ stage: WitnessFailureStageSchema, aborted: z.boolean() }).optional(),
+  refusal: z.strictObject({ stage: WitnessFailureStageSchema, aborted: z.boolean(), registryRefusal: WitnessRegistryRefusalSchema.optional() }).optional(),
 });
 
 function filteredCauses(exit: unknown) {
@@ -38,6 +38,7 @@ function admissionOrigins(closure: AuthoritySourceClosureUnprovedError) {
   if (failedReply) origins.push(...filteredCauses(exit));
   if (failedReply && refusal) {
     origins.push(`witness-stage-${refusal.stage}`);
+    if (refusal.stage === "profile-registry" && refusal.registryRefusal !== undefined) origins.push(`witness-registry-${refusal.registryRefusal}`);
     if (stop) origins.push(refusal.aborted ? "witness-reply-after-stop" : "witness-reply-before-stop");
   }
   return origins;

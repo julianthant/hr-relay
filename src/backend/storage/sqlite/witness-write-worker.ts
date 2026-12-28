@@ -8,9 +8,9 @@ import { receiveRuntimeLifetimeLock } from "../admission/lifetime-lock.js";
 import { AuthorityDatabase } from "./authority-database.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 import { NotificationHealthSchema } from "./notification-publications.js";
-import type { WitnessFailureStageSchema } from "./witness-write-client.js";
+import type { WitnessFailureStageSchema, WitnessRegistryRefusalSchema } from "./witness-write-client.js";
 
-type Trace = { stage: z.infer<typeof WitnessFailureStageSchema> };
+type Trace = { stage: z.infer<typeof WitnessFailureStageSchema>; registryRefusal?: z.infer<typeof WitnessRegistryRefusalSchema> };
 type Write = (repos: AuthorityRepositories, payload: unknown) => void;
 
 function reply(message: object) {
@@ -45,6 +45,25 @@ function release(owner: RuntimeAdmission, trace: Trace, stage: "machine-release"
   trace.stage = previous;
 }
 
+function registryRefusal(error: unknown): z.infer<typeof WitnessRegistryRefusalSchema> {
+  if (!(error instanceof Error)) return "other";
+  switch (error.message) {
+    case "runtime-control: profile-registry-observation-changed": return "observation-changed";
+    case "runtime-control: profile-machine-authority-changed": return "locator-changed";
+    case "runtime-control: profile-registry-continuity-mismatch": return "continuity-mismatch";
+    case "runtime-control: profile-registry-publication-pending": return "publication-pending";
+    default: return "other";
+  }
+}
+
+function readRegistry(machine: RuntimeAdmission, trace: Trace) {
+  try { return machine.readProfileRegistry(); }
+  catch (error) {
+    trace.registryRefusal = registryRefusal(error);
+    throw error;
+  }
+}
+
 async function serve(write: Write, trace: Trace) {
   const [port, fixture] = z.tuple([z.coerce.number().int().positive(), z.literal("fixture").optional()]).parse(process.argv.slice(2));
   const lifetime = await receiveRuntimeLifetimeLock(port, () => process.exit(1));
@@ -57,7 +76,7 @@ async function serve(write: Write, trace: Trace) {
   const machine = RuntimeAdmission.issue.acquireWorker(lifetime.workspace, lifetime);
   try {
     trace.stage = "profile-registry";
-    const { activeProfileId } = machine.readProfileRegistry();
+    const { activeProfileId } = readRegistry(machine, trace);
     if (activeProfileId === null) throw new Error("witness-write-profile-required");
     if (activeProfileId !== grant.profileId) throw new Error("witness-write-owner-mismatch");
     trace.stage = "profile-admit";
@@ -78,7 +97,8 @@ export function runWitnessWriteWorker(write: Write) {
   const refuse = () => process.exit(1);
   const trace: Trace = { stage: "request" };
   void serve(write, trace).then(generation => generation === undefined ? undefined : reply({ kind: "settled", generation }))
-    .then(() => process.exit(0), (error: unknown) => reply({ kind: "failed", stage: trace.stage, causes: causeTokens(error) }).then(refuse, refuse));
+    .then(() => process.exit(0), (error: unknown) => reply({ kind: "failed", stage: trace.stage, causes: causeTokens(error),
+      registryRefusal: trace.stage === "profile-registry" ? trace.registryRefusal : undefined }).then(refuse, refuse));
 }
 
 if (isBackendEntrypoint(import.meta.url)) {

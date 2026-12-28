@@ -17,11 +17,15 @@ export const WitnessFailureStageSchema = z.enum([
   "profile-release", "machine-release",
 ]);
 
+export const WitnessRegistryRefusalSchema = z.enum([
+  "observation-changed", "locator-changed", "continuity-mismatch", "publication-pending", "other",
+]);
+
 const Reply = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("request-admission") }),
   z.strictObject({ kind: z.literal("ready"), binding: ProfileDatabaseBindingSchema }),
   z.strictObject({ kind: z.literal("settled"), generation: z.int().positive() }),
-  z.strictObject({ kind: z.literal("failed"), stage: WitnessFailureStageSchema,
+  z.strictObject({ kind: z.literal("failed"), stage: WitnessFailureStageSchema, registryRefusal: WitnessRegistryRefusalSchema.optional(),
     causes: z.array(z.string().max(160).regex(/^[a-z0-9]+(?:-[a-z0-9]+)+$/u)).min(1).max(16) }),
 ]);
 
@@ -46,7 +50,7 @@ type Exchange = {
   timeout?: Error;
   disconnected: boolean;
   helperCauses: readonly string[];
-  refusal?: { stage: z.infer<typeof WitnessFailureStageSchema>; aborted: boolean };
+  refusal?: { stage: z.infer<typeof WitnessFailureStageSchema>; aborted: boolean; registryRefusal?: z.infer<typeof WitnessRegistryRefusalSchema> };
 };
 
 function receive(child: ChildProcess, admission: RuntimeAdmission, state: Exchange, options: {
@@ -60,7 +64,7 @@ function receive(child: ChildProcess, admission: RuntimeAdmission, state: Exchan
       const reply = Reply.parse(message);
       if (reply.kind === "failed") {
         state.helperCauses = reply.causes;
-        state.refusal = Object.freeze({ stage: reply.stage, aborted: options.aborted() });
+        state.refusal = Object.freeze({ stage: reply.stage, aborted: options.aborted(), registryRefusal: reply.registryRefusal });
         return;
       }
       if (reply.kind === "request-admission") {

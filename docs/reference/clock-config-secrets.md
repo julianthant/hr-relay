@@ -1069,6 +1069,13 @@ allows another recovery. A timeout, failed closure, missing proof or second cons
 admission exit blocks health writes and leaves shutdown uncertain.
 The error's causes carry the worker's exit code
 or signal and up to 16 bounded cause tokens from the worker, without messages, paths or record data.
+Private admission metadata carries the validated failure stage and whether the parent had observed
+cancellation when it received the refusal. A failed registry read adds only an exact-error category:
+`observation-changed`, `locator-changed`, `continuity-mismatch`, `publication-pending`, or `other`.
+`locator-changed` names the registry check's `profile-machine-authority-changed` refusal.
+The original error and cause tokens remain unchanged; arbitrary error text is not category data.
+Masked test diagnostics expose these categories without expanding public failure origins.
+Receipt order does not establish when the error occurred or what caused it.
 The worker writes on its own connection. Other dashboard writes can acquire the SQLite write lock first.
 The observer waits for witness settlement and worker closure before advancing its sample.
 A lost reply leaves the outcome unknown. The observer does not retry the transaction.
