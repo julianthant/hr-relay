@@ -100,7 +100,12 @@ test("keeps every column in place from loading to the rows and to a search", asy
   await expect(progress).toHaveCount(0);
   await page.clock.pauseAt("2026-12-21T20:01:00Z");
   await page.getByRole("searchbox", { name: "Search records" }).fill("avery");
-  await expect(progress).toHaveText("Updating results…");
+  await expect(progress).toHaveAccessibleName("Searching records");
+  await expect(progress).toHaveText("");
+  await expect(progress).toBeVisible();
+  await expect(progress.locator("svg")).toBeVisible();
+  await expect(page.locator("thead .records-result")).toHaveText("Result");
+  expect(await columns()).toEqual(loading);
   await expect(progress).toBeInViewport({ ratio: 1 });
   await expect(progress).toHaveCSS("clip-path", "none");
   await expect(page.locator(".records-person")).toHaveCount(8);
@@ -109,6 +114,8 @@ test("keeps every column in place from loading to the rows and to a search", asy
   await expect(counts).toHaveText("3 records · 2 people");
   await expect(progress).toHaveCount(0);
   await expect(counts).toHaveCSS("clip-path", "inset(50%)");
+  await expect(page.locator(".records-person")).toHaveCount(3);
+  await expect(page.locator("[data-records-line]")).toHaveCount(0);
   expect(await columns()).toEqual(loading);
 });
 

@@ -212,7 +212,8 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     await click(host.querySelector('[aria-label="All results Result"]'));
     await click(document.querySelector('[role="menuitemradio"][aria-label="Failed"]'));
     await vi.waitFor(() => assert.match(host.textContent ?? '', /1 record · 1 person/u));
-    assert.doesNotMatch(host.textContent ?? '', /Previous result|Updating results/u);
+    assert.doesNotMatch(host.textContent ?? '', /Previous result|Updating results|Searching records/u);
+    assert.ok(!host.querySelector('thead [role="status"]'));
     await verifyRangeExportAfterStalePage();
     const pendingDownload = Promise.withResolvers<Awaited<ReturnType<typeof exportDailyRecords>>>();
     exportDailyRecords.mockImplementationOnce(() => pendingDownload.promise);

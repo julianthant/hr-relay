@@ -82,16 +82,24 @@ it("reads once after a pause, keeps the old rows until the answer and never show
     const reads = exchanges.length;
     const formatted = vi.spyOn(presentation, "recordTime");
     onTestFinished(() => formatted.mockRestore());
+    const progress = () => host.querySelectorAll('thead .records-result [role="status"]');
     await type("m");
+    expect([...progress()].map(node => node.getAttribute("aria-label"))).toEqual(["Searching records"]);
     expect(formatted).not.toHaveBeenCalled();
     await type("maria");
     await vi.waitFor(() => expect(exchanges).toHaveLength(reads + 1));
     expect(text(host)).toContain(all);
     expect(text(host)).not.toContain("Previous result");
+    expect([...progress()].map(node => node.getAttribute("aria-label"))).toEqual(["Searching records"]);
+    const order = host.querySelectorAll('[role="status"].sr-only, thead .records-result [role="status"], tbody tr:first-child th');
+    expect([...order].map(node => node.getAttribute("aria-label") ?? node.textContent))
+      .toEqual([all, "Searching records", `Example, Person ${RECORDS_ON_FILE - 1}`]);
+    expect(progress()[0].textContent).toBe("");
     await type("person 7");
     await vi.waitFor(() => expect(exchanges).toHaveLength(reads + 2));
     await release();
     await vi.waitFor(() => expect(text(host)).toContain("19 records · 19 people"));
+    expect(progress()).toHaveLength(0);
     expect(names(host)).not.toContain("O'Example, José María");
   }));
 
