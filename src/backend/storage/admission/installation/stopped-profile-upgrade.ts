@@ -103,17 +103,19 @@ function startupIds(stateRoot: string, document: ProfileRegistryDocument,
       || lstatMaybe(join(stateRoot, "machine", "credential-keys", `${operation.profileId}.json`)) !== undefined)).map(operation => operation.profileId)])];
 }
 
-type LayoutRegistryRead = (control: string, locator: InstallationLocator, recover: false) => ProfileRegistryDocument;
+type LayoutRegistryRead = Readonly<{
+  readMachineRegistry(control: string, locator: InstallationLocator, recover: false): ProfileRegistryDocument;
+  matchesLayoutDeletion(control: string, locator: InstallationLocator, document: ProfileRegistryDocument): boolean;
+}>;
 
-function readLaterRegistry(readRegistry: LayoutRegistryRead, control: string, locator: InstallationLocator) {
+function readLaterRegistry(reads: LayoutRegistryRead, control: string, locator: InstallationLocator) {
   const path = join(control, "profile-publication.json");
   const intent = lstatMaybe(path) && readProfileEvidence(path, ProfilePublicationSchema);
-  if (intent && intent.kind !== "profile") return readRegistry(control, locator, false);
+  if (intent && intent.kind !== "profile") return reads.readMachineRegistry(control, locator, false);
   const source = readProfilePublicationSource(control, locator);
-  if (!intent) {
-    if (!matchesProfileRegistryContinuity(locator, source)) fail("fixed-layout-registry-changed");
-    return source.document;
-  }
+  if (!intent && matchesProfileRegistryContinuity(locator, source)) return source.document;
+  if (reads.matchesLayoutDeletion(control, locator, source.document)) return source.document;
+  if (!intent) fail("fixed-layout-registry-changed");
   prepareProfileRegistryPublication({ control, resolvedLocator: locator, ...source, intent });
   return source.document;
 }
@@ -122,7 +124,7 @@ type LayoutPlans = readonly { profileId: string; logout?: z.infer<typeof LogoutO
 
 export function movingProfileIds(stateRoot: string, control: string, installationId: string, plans: LayoutPlans | LayoutRegistryRead) {
   const locator: InstallationLocator = { schemaVersion: 3, generation: 0, installationId, stateRoot, artifactRoot: join(stateRoot, "artifacts") };
-  if (typeof plans === "function") return startupIds(stateRoot, readLaterRegistry(plans, control, locator), readProfileOperations(stateRoot, ProfileOperationSchema));
+  if ("readMachineRegistry" in plans) return startupIds(stateRoot, readLaterRegistry(plans, control, locator), readProfileOperations(stateRoot, ProfileOperationSchema));
   const registry = readProfilePublicationSource(control, locator);
   if (lstatMaybe(join(control, "profile-publication.json")) || !matchesProfileRegistryContinuity(locator, registry)) fail("fixed-layout-registry-changed");
   const operations = readProfileOperations(stateRoot, ProfileOperationSchema);

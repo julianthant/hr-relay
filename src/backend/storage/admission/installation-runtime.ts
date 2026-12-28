@@ -22,7 +22,7 @@ import { initializeInstallationWorkspace, settleLoginControl } from "./installat
 import { openStoppedProfileControlUpgrade, type StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
 import { assertIssuedInstallationLease, assertLoginUpgradeCustody, assertRestoreHeld, hasLocalAdmission, issueInstallationLease, openLeaseCustody, withInstallationControl } from "./installation/lease-custody.js";
 import { CONTROL, equalLocator, fail, fixedLockRoot, readLocator, type RuntimePair } from "./installation-locator.js";
-import { convertStoppedLogin, readMachineRegistry, prepareLeaseMethods, observeColdLogoutLifetime,
+import { convertStoppedLogin, layoutRegistry, readMachineRegistry, prepareLeaseMethods, observeColdLogoutLifetime,
   preflightProfileFormats, prepareRegistryWrite, hasPublishedWorkspace, settlePublishedWorkspace } from "./installation-registry.js";
 import { bindWorkspaceRegistration } from "./workspace-registration-custody.js";
 import { openPredecessorRestore, type PredecessorRestoreClaim } from "./installation/predecessor-restore.js";
@@ -32,7 +32,7 @@ export type { PredecessorRestoreClaim } from "./installation/predecessor-restore
 export type { ExistingAuthorityEvidence, FreshInitializationWitness } from "./installation/installation-adoption.js";
 export const recoverFixedLayoutPublication = (workspace: string, lifetime: RuntimeLifetimeLock) => recoverLayout(movingProfileIds, workspace, lifetime);
 export const layoutProfileIds = (intent: FixedLayoutIntent, mode: "original" | "later") => mode === "original" ? assertLayoutMembers(movingProfileIds, intent)
-  : movingProfileIds(join(intent.targetWorkspace, ".tracker", "data"), join(intent.targetWorkspace, CONTROL), intent.installationId, readMachineRegistry);
+  : movingProfileIds(join(intent.targetWorkspace, ".tracker", "data"), join(intent.targetWorkspace, CONTROL), intent.installationId, layoutRegistry);
 export type { FixedLayoutPublication };
 export function fixedLayoutBindings(lease: InstallationLease, targetWorkspace: string): FixedLayoutIntent["bindings"] {
   return readFixedLayoutBindings({ lease, readLocator: () => lease.locator }, targetWorkspace);

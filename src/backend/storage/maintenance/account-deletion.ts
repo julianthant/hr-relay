@@ -17,7 +17,6 @@ import { noSymlinkAncestry, numericFileIdentity, readPrivateFile, removeExactPat
 import { fsyncPath, privatePathRejects, replacePrivateFile, writePrivateStage } from "../private-path.js";
 import { FixedLayoutEntrySchema, fixedLayoutEntries } from "./fixed-layout.js";
 import { proveProfileRootsUnused } from "./process-closure.js";
-
 export class AccountDeletionRefusedError extends Error {
   readonly code = "PROFILE_ACCOUNT_DELETION_REFUSED";
   constructor(cause: unknown) { super(ERROR_CATALOG.PROFILE_ACCOUNT_DELETION_REFUSED.text, { cause }); this.name = "AccountDeletionRefusedError"; }
@@ -158,9 +157,10 @@ function checkRootEntries(location: Location, plan: DeletionPlan, entries: Retur
       || prior.kind === "file" && entry.kind === "file" && (prior.digest !== entry.digest || prior.size !== entry.size)) throw new Error("account-deletion-membership-changed");
   }
 }
-type DeletionRegistry = Readonly<{
+type DeletionValidation = Readonly<{
   validate(prior: DeletionPlan["priorDocument"], next: DeletionPlan["document"]): void;
-  publish(): void;
+  assertBackupsClear(profileId: string): void;
+  stoppedForward?: boolean | "login";
 }>;
 function publishDeletionControl(path: string, value: unknown, current: () => void): void {
   current();
@@ -173,24 +173,30 @@ function readDeletionPlan(journal: string, stopped: boolean | "login"): Deletion
   if (result.success) return result.data;
   throw new Error("account-deletion-plan-invalid");
 }
-type DeletionResume = Readonly<{ registry: DeletionRegistry; assertBackupsClear(profileId: string): void; stoppedForward?: boolean | "login" }>;
-export function resumeAccountDeletion(location: Location, journal: string, assertHeld: () => void,
-  { registry, assertBackupsClear, stoppedForward = false }: DeletionResume): void {
-  assertHeld();
+export function inspectAccountDeletion(location: Location, journal: string, { validate, assertBackupsClear, stoppedForward = false }: DeletionValidation) {
   assertMaintenanceCustodyAvailable("account-deletion");
-  let plan = readDeletionPlan(journal, stoppedForward);
+  const plan = readDeletionPlan(journal, stoppedForward);
   assertBackupsClear(plan.profileId);
   const files = paths(location, plan.profileId), profileRoot = `profiles/${plan.profileId}`;
   const entries = deletionEntries(location, plan, profileRoot);
   const credentials = [[files.duo, plan.duoFile], [files.head, plan.headFile]] as const;
-  const current = () => {
-    assertHeld();
+  const check = (plan: DeletionPlan) => {
     if (!same(json(journal), plan)) throw new Error("account-deletion-journal-changed");
-    registry.validate(plan.priorDocument, plan.document);
+    validate(plan.priorDocument, plan.document);
     checkDeletionControls(files, plan);
     checkDeletionStage(journal, plan, entries.length);
     checkCredentials(plan, files.operation, credentials, entries.length);
     checkMembership(location, plan, entries);
+  };
+  return { plan, files, entries, credentials, check };
+}
+export function resumeAccountDeletion(location: Location, journal: string, assertHeld: () => void, options: DeletionValidation & { publish(): void }): void {
+  assertHeld();
+  const { plan: initial, files, entries, credentials, check } = inspectAccountDeletion(location, journal, options);
+  let plan = initial;
+  const current = () => {
+    assertHeld();
+    check(plan);
   };
   current();
   proveProfileRootsUnused(plan.roots.map(root => join(location.stateRoot, root.path)));
@@ -220,7 +226,8 @@ export function resumeAccountDeletion(location: Location, journal: string, asser
   if ("verifiers" in plan) publishDeletionControl(join(location.stateRoot, "machine", "profile-verifiers.json"), plan.verifiers, current);
   publishDeletionControl(files.browsers, plan.browsers, current);
   publishDeletionControl(files.registry, plan.document, current);
-  current(); registry.publish();
+  current();
+  options.publish();
   current(); unlinkSync(journal); fsyncPath(dirname(journal));
 }
 function settleDeletionKey(plan: DeletionPlan) {
