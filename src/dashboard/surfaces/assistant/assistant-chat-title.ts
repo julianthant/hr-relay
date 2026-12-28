@@ -34,7 +34,7 @@ function expectedRevision(base: number, submitted: Map<string, number>) {
 }
 
 function provenRevision(store: HistoryStore, id: string, submitted: Map<string, number>, base: number) {
-  const view = store.conversations.get(id), listed = store.view.chats.find(chat => chat.id === id);
+  const view = store.conversations.get(id), listed = store.current(id);
   if (store.signal.aborted || store.blocked || view?.title !== 'New chat' || listed?.title !== 'New chat') return;
   if (!countTurns(view, submitted, store.profileId)) return;
   const revision = expectedRevision(base, submitted);

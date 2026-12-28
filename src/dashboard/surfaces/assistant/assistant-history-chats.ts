@@ -31,7 +31,7 @@ function target(store: HistoryStore, id: string) {
 }
 
 async function saveSelection(store: HistoryStore, id: string) {
-  if (!store.view.chats.some(chat => chat.id === id)) throw Error('HUB_CHAT_UNAVAILABLE');
+  if (!store.current(id)) throw Error('HUB_CHAT_UNAVAILABLE');
   if (store.readOnlyReason !== undefined) return;
   const operation = target(store, id);
   const result = await write(store, { operation: 'select', ...operation });
@@ -61,7 +61,7 @@ async function selectChat(store: HistoryStore, selection: Selection, served: Ser
     if (revision !== undefined && readback === null) throw Error('HUB_CHAT_UNAVAILABLE');
     if (verified === undefined) title?.revoke();
     if (selection.navigation?.aborted) return verified;
-    if (!store.view.chats.some(chat => chat.id === id) || !store.conversations.has(id)) throw Error('HUB_CHAT_UNAVAILABLE');
+    if (!store.current(id) || !store.conversations.has(id)) throw Error('HUB_CHAT_UNAVAILABLE');
     if (!loaded) store.fresh.set(id, { changes });
     store.view = { ...store.view, selectedId: id };
     changed(store);
@@ -96,10 +96,10 @@ async function editRevision(id: string, revision: number, pending: Pending[]) {
 function beginEdit(store: HistoryStore, { id, revision }: HubChat, pending: Pending[]) {
   return async () => {
     store.titles.get(id)?.revoke();
-    if (revision === undefined) return stale();
+    if (revision === undefined || !store.current(id)) return stale();
     const expected = await editRevision(id, revision, pending);
     store.signal.throwIfAborted();
-    if (store.view.chats.find(chat => chat.id === id)?.revision !== expected || requireRevision(store, id) > expected) return stale();
+    if (store.current(id)?.revision !== expected || requireRevision(store, id) > expected) return stale();
     return expected;
   };
 }
