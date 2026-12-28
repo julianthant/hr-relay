@@ -112,7 +112,7 @@ it('retains sent files once across chat switches without undoing a rename during
   expect(panel.uploaded).toEqual(['a.pdf', 'b.pdf']);
   expect(panel.queued).toHaveBeenCalledTimes(1);
 });
-it('defers a restored transcript title until shown and respects an explicit New chat rename', async () => {
+it('defers a live reply title until shown and respects an explicit New chat rename', async () => {
   const titles: string[] = [], chat = createHubAssistantSession('chat', adapter, { onTitle: title => titles.push(title) });
   const reply = Promise.withResolvers<ScriptedReply>(), direct = resultClient({ assistantRespond: () => reply.promise });
   let served!: ReturnType<typeof useAssistantController>;
@@ -134,6 +134,7 @@ it('defers a restored transcript title until shown and respects an explicit New 
   expect(titles).toEqual(['Review files']);
   await show(false);
   chat.rename('New chat');
+  chat.autoTitle('Late suggestion');
   await show(true);
   expect(chat.conversationPort.initial().title).toBe('New chat');
   expect(titles).toEqual(['Review files']);

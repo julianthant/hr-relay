@@ -24,14 +24,13 @@ async function openShell(mode: string, holdSelection = false) {
   const saved = Promise.withResolvers<void>(), response = Promise.withResolvers<void>();
   const reading = Promise.withResolvers<void>(), readback = Promise.withResolvers<void>();
   const listed = Promise.withResolvers<void>(), loaded = Promise.withResolvers<void>();
-  const creates: string[] = [];
   const relay = await world.open(), { client } = relay;
   await client.readProfileSession();
   const { assistantHistoryWrite: write, assistantConversation: read, assistantChangeTurn: change } = client;
   assert.ok(write && read && change && client.assistantHistory);
   const requests: AssistantM1Request[] = [], renames: AssistantHistoryOperation[] = [];
   const release = Promise.withResolvers<void>(), received = Promise.withResolvers<void>();
-  const selections: AssistantHistoryOperation[] = [], clears: AssistantHistoryOperation[] = [];
+  const creates: string[] = [], selections: AssistantHistoryOperation[] = [], clears: AssistantHistoryOperation[] = [];
   let selecting = false;
   const queries: DashboardClient = {
     ...client,
@@ -39,12 +38,14 @@ async function openShell(mode: string, holdSelection = false) {
       if (selecting) {
         reading.resolve();
         await readback.promise;
-        if (mode === 'read failure') throw Error('Selection read failed');
+        if (mode === 'read failure' || mode === 'old failure' && selections.length === 1) throw Error('Selection read failed');
         const list = await client.assistantHistory!(signal);
         listed.resolve();
         return list;
       }
-      return client.assistantHistory!(signal);
+      const list = await client.assistantHistory!(signal);
+      if (mode === 'manual' && list.chats[0]?.revision === 3) listed.resolve();
+      return list;
     },
     async assistantHistoryWrite(operation, signal) {
       if (operation.operation === 'create') creates.push(operation.conversationId);
@@ -67,7 +68,7 @@ async function openShell(mode: string, holdSelection = false) {
       return write(operation, signal);
     },
     async assistantConversation(id, signal) {
-      if ((mode === 'lost' || mode === 'refresh' || mode === 'replacement') && requests.length) await release.promise;
+      if ((mode === 'manual' || mode === 'lost' || mode === 'refresh' || mode === 'replacement') && requests.length) await release.promise;
       if (!selecting) return read(id, signal);
       const chat = await read(id, signal);
       loaded.resolve();
@@ -101,12 +102,12 @@ async function openShell(mode: string, holdSelection = false) {
   const header = () => panel()?.querySelector('.hub-chat-title')?.textContent;
   const waitTitle = (text: string) => relay.waitFor(() => header() === text ? text : undefined, text);
   const press = (name: RegExp) => relay.press(panel, name);
-  async function mount(key: string) {
+  async function mount(key: string, expected = 'New chat') {
     const children = createElement(ChatGptAccountContext.Provider, { value: account },
       createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(HubShell, { settingsOpen: false }))));
     await act(async () => root.render(createElement(DashboardClientProvider, { key, client: queries, children })));
     await act(async () => assistantOpen.set(true));
-    await waitTitle('New chat');
+    await waitTitle(expected);
   }
   async function edit(text: string) {
     const field = panel()?.querySelector('textarea');
@@ -193,6 +194,8 @@ it.each(['header', 'history'])('preserves an identical manual title from the %s 
   try {
     await screen.startPrompt();
     const [{ conversationId }] = requests;
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await screen.listed.promise;
     if (source === 'history') {
       await screen.press(/^History$/u);
       await relay.press(() => screen.host.querySelector('.hub-history'), /^Rename chat New chat$/u);
@@ -219,7 +222,7 @@ it.each(['header', 'history'])('preserves an identical manual title from the %s 
     assert.equal(requests.length, 2);
   } finally { await screen.close(); }
 });
-it.each(['eligible', 'double click', 'back', 'manual', 'read failure'])('waits for current History row selection and readback when %s', async mode => {
+it.each(['eligible', 'double click', 'back', 'manual', 'read failure', 'cancel Rename', 'cancel Delete'])('waits for current History row selection and readback when %s', async mode => {
   const screen = await openShell(mode, true);
   const { host, relay, renames, saved, response, reading, readback } = screen;
   try {
@@ -233,20 +236,26 @@ it.each(['eligible', 'double click', 'back', 'manual', 'read failure'])('waits f
     assert.deepEqual(renames, []);
     await act(async () => row.click());
     await saved.promise;
+    assert.ok(row.isConnected);
     if (mode === 'double click') await act(async () => row.click());
     assert.deepEqual(screen.selections, [{ operation: 'select', conversationId, expectedRevision: 3 }]);
     assert.deepEqual(renames, []);
-    assert.ok(row.isConnected);
     assert.equal((await screen.read(conversationId)).revision, 4);
     if (mode === 'manual') assert.deepEqual(await screen.write({ operation: 'rename', conversationId, expectedRevision: 4, title: 'New chat' }),
       { state: 'saved', conversationId, revision: 5 });
-    if (mode === 'back') await relay.press(() => host.querySelector('.hub-slot-header'), /^History$/u);
+    const cancel = mode.startsWith('cancel');
+    if (cancel) {
+      await relay.press(() => host.querySelector('.hub-history'), mode === 'cancel Rename' ? /^Rename chat New chat$/u : /^Delete chat New chat$/u);
+      await relay.press(() => document, /^Cancel$/u);
+      assert.ok(!document.querySelector('[role="dialog"]'));
+    }
+    if (mode === 'back' || cancel) await relay.press(() => host.querySelector('.hub-slot-header'), /^History$/u);
     response.resolve();
     await reading.promise;
     assert.deepEqual(renames, []);
-    assert.equal(row.isConnected, mode !== 'back');
+    assert.equal(row.isConnected, mode !== 'back' && !cancel);
     readback.resolve();
-    const eligible = mode === 'eligible' || mode === 'double click' || mode === 'back';
+    const eligible = cancel || mode === 'eligible' || mode === 'double click' || mode === 'back';
     if (mode === 'read failure') {
       await relay.waitFor(() => host.querySelector('.hub-history')?.textContent?.includes('Selection read failed') || undefined, 'selection failure');
       assert.ok(row.isConnected);
@@ -258,6 +267,12 @@ it.each(['eligible', 'double click', 'back', 'manual', 'read failure'])('waits f
     const stored = await screen.read(conversationId);
     assert.equal(stored.revision, mode === 'read failure' ? 4 : 5);
     assert.equal(stored.title, eligible ? title : 'New chat');
+    if (cancel) {
+      await screen.mount('reopened', title);
+      assert.equal((await screen.list()).selectedId, conversationId);
+      assert.deepEqual(screen.clears, []);
+      assert.deepEqual(renames, [{ operation: 'rename', conversationId, expectedRevision: 4, title }]);
+    }
   } finally { await screen.close(); }
 });
 it.each(['rename', 'delete', 'read failure', 'concurrent rename'])('waits for the held History selection before a manual edit with %s', async mode => {
@@ -351,6 +366,7 @@ it('keeps a confirmed rename after leaving and returning to a queued History row
     const { previous, current, conversationId, other } = await twoChats(screen);
     await act(async () => current.click());
     await screen.saved.promise;
+    assert.ok(previous.isConnected);
     await act(async () => previous.click());
     await relay.press(() => host.querySelector('.hub-slot-header'), /^History$/u);
     await screen.press(/^History$/u);
@@ -378,6 +394,7 @@ it.each(['Back', 'New chat'])('drops an unsent History selection after %s while 
     const { previous, current, conversationId, other } = await twoChats(screen);
     await act(async () => current.click());
     await screen.saved.promise;
+    assert.ok(previous.isConnected);
     await act(async () => previous.click());
     const first = { operation: 'select', conversationId: other.id, expectedRevision: 1 };
     assert.deepEqual(selections, [first]);
@@ -425,7 +442,9 @@ it.each(['double click', 'A to B to A'])('keeps a delayed answer with its origin
     await screen.saved.promise;
     const first = { operation: 'select', conversationId, expectedRevision: 3 };
     const distinct = mode === 'A to B to A';
+    assert.ok(current.isConnected);
     if (distinct) await act(async () => current.click());
+    assert.ok(previous.isConnected);
     await act(async () => previous.click());
     assert.deepEqual(screen.selections, [first]);
     screen.response.resolve();
@@ -481,5 +500,98 @@ it('discards a hidden candidate when another window saves the same title before 
     assert.deepEqual(screen.renames, []);
     assert.equal((await screen.read(conversationId)).revision, 4);
     assert.equal(screen.requests.length, 1);
+  } finally { await screen.close(); }
+});
+it.each(['queued', 'conflict', 'open', 'reentry', 'consecutive'].flatMap(path => ['Rename', 'Delete'].map(action => ({ path, action }))))(
+  'binds History $action to the displayed revision through $path', async ({ path, action }) => {
+    const screen = await openShell('switch', true);
+    const { host, relay, selections, renames, clears } = screen, reentry = path === 'reentry', repeat = reentry || path === 'consecutive';
+    const conflict = path === 'conflict' || path === 'open', rename = action === 'Rename';
+    try {
+      const { previous, current, conversationId: b, other: { id: a } } = await twoChats(screen);
+      await act(async () => current.click());
+      await screen.saved.promise;
+      assert.ok(previous.isConnected);
+      if (path !== 'open') await act(async () => previous.click());
+      if (repeat) {
+        assert.ok(current.isConnected);
+        await act(async () => current.click());
+      }
+      if (reentry) {
+        await relay.press(() => host.querySelector('.hub-slot-header'), /^History$/u);
+        await screen.press(/^History$/u);
+      }
+      const row = () => host.querySelector(`.hub-chat-row[data-current="${repeat}"]`);
+      await relay.press(row, rename ? /^Rename chat New chat$/u : /^Delete chat New chat$/u);
+      if (rename) await relay.type(() => document, 'Chat title', 'Kept title');
+      const confirm = () => relay.press(() => document, rename ? /^Save$/u : /^Delete$/u);
+      if (path !== 'open') await confirm();
+      assert.deepEqual([renames, clears], [[], []]);
+      if (conflict) assert.deepEqual(await screen.write({ operation: 'rename', conversationId: b, expectedRevision: 3, title: 'Other window' }),
+        { state: 'saved', conversationId: b, revision: 4 });
+      screen.response.resolve();
+      await screen.reading.promise;
+      assert.deepEqual([renames, clears], [[], []]);
+      screen.readback.resolve();
+      if (path === 'open') {
+        await relay.waitFor(() => row()?.textContent?.includes('Other window') || undefined, 'updated row behind dialog');
+        await confirm();
+      }
+      const result = conflict ? 'This chat changed elsewhere' : rename ? 'Chat renamed.' : 'Chat deleted.';
+      await relay.waitFor(() => host.textContent?.includes(result) || undefined, result);
+      const first = { operation: 'select', conversationId: a, expectedRevision: 1 };
+      const second = { operation: 'select', conversationId: b, expectedRevision: conflict ? 4 : 3 };
+      const sent = path !== 'open' && !reentry, attempts = sent ? [first, second] : [first];
+      if (path === 'consecutive') attempts.push({ ...first, expectedRevision: 2 });
+      const edit = { conversationId: repeat ? a : b, expectedRevision: repeat ? reentry ? 2 : 3 : 4 };
+      const removed = !conflict && !rename, selected = removed ? repeat ? b : a : repeat || !sent ? a : b;
+      const rows = [[a, repeat ? 'Kept title' : 'New chat', repeat ? edit.expectedRevision + 1 : 2],
+        [b, conflict ? 'Other window' : repeat ? 'New chat' : 'Kept title', 3 + Number(sent) + Number(!repeat)]]
+        .filter(([id]) => !removed || id !== edit.conversationId);
+      const name = rows.find(([id]) => id === selected)?.[1];
+      assert.ok(typeof name === 'string');
+      await screen.mount('reopened', name);
+      await relay.waitFor(() => screen.panel()?.querySelector('.hub-chat-title:enabled'), 'reopened selection');
+      assert.equal(screen.header(), name);
+      const list = await screen.list();
+      assert.equal(list.selectedId, selected);
+      assert.deepEqual(list.chats.map(chat => [chat.id, chat.title, chat.revision]), rows);
+      for (const chat of list.chats) {
+        const stored = await screen.read(chat.id);
+        assert.deepEqual([stored.title, stored.revision], [chat.title, chat.revision]);
+      }
+      assert.deepEqual(selections, attempts);
+      assert.deepEqual(renames, rename && !conflict ? [{ operation: 'rename', ...edit, title: 'Kept title' }] : []);
+      assert.deepEqual(clears, removed ? [{ operation: 'clear', ...edit }] : []);
+      assert.equal(screen.requests.length, 1);
+    } finally { await screen.close(); }
+  });
+it('selects once on reentry after the prior History visit fails', async () => {
+  const screen = await openShell('old failure', true);
+  const { host, relay, selections } = screen;
+  try {
+    const { current, previous, conversationId, other } = await twoChats(screen);
+    await act(async () => current.click());
+    await screen.saved.promise;
+    assert.ok(previous.isConnected);
+    await act(async () => previous.click());
+    await relay.press(() => host.querySelector('.hub-slot-header'), /^History$/u);
+    await screen.press(/^History$/u);
+    const row = host.querySelector<HTMLButtonElement>('.hub-chat-row[data-current="false"] .hub-chat-open');
+    assert.ok(row?.isConnected);
+    await act(async () => row.click());
+    const first = { operation: 'select', conversationId: other.id, expectedRevision: 1 };
+    assert.deepEqual(selections, [first]);
+    screen.response.resolve();
+    await screen.reading.promise;
+    screen.readback.resolve();
+    await screen.waitTitle(title);
+    await screen.mount('reopened', title);
+    const list = await screen.list();
+    assert.equal(list.selectedId, conversationId);
+    assert.deepEqual(list.chats.map(chat => [chat.id, chat.title, chat.revision]), [[other.id, 'New chat', 2], [conversationId, title, 5]]);
+    assert.deepEqual(selections, [first, { operation: 'select', conversationId, expectedRevision: 3 }]);
+    assert.deepEqual(screen.renames, [{ operation: 'rename', conversationId, expectedRevision: 4, title }]);
+    assert.deepEqual(screen.clears, []);
   } finally { await screen.close(); }
 });
