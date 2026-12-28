@@ -114,9 +114,11 @@ async function toggleInclude(checkbox: HTMLButtonElement) {
   });
 }
 
-function tabTo(target: HTMLElement) {
+function tabTo(target: HTMLElement, wrap = false) {
   const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
-  if (document.activeElement?.dispatchEvent(tab)) target.focus();
+  const unhandled = document.activeElement?.dispatchEvent(tab);
+  if (!wrap) assert.ok(unhandled);
+  if (unhandled) target.focus();
   assertFocus(target);
 }
 
@@ -128,7 +130,7 @@ function visitBlocker(order: DiscardOrder, ui: Awaited<ReturnType<typeof exclude
     assert.ok(!ui.list.contains(blocker));
     assert.ok(button(dialog, "Discard").disabled && button(dialog, "Approve records").disabled);
     tabTo(blocker);
-    if (order === "blocker-close") tabTo(close);
+    if (order === "blocker-close") tabTo(close, true);
   }
   return blocker;
 }
