@@ -52,12 +52,26 @@ function transactionTail(run: RunRecord, steps: FactRow[], generation: number, {
   if (index < 0) return steps.length % 2 === 0;
   const tail = steps.slice(index);
   const probe = tail[0];
-  if (!probe || index % 2 || tail.length > 4 || !orderedBefore(steps.slice(0, index), probe, events)) return false;
+  if (!probe || index % 2 || !orderedBefore(steps.slice(0, index), probe, events)) return false;
   const ordinal = node.commit.uses.id === "ucpath/save-emergency-contact" ? BigInt(generation) * 2n - 1n : generation;
   if (!validRole(run, tail.slice(0, 2), { name: "probe", execution: prefix + "probe#" + String(ordinal) }, { entered, answer })) return false;
   if (tail.length <= 2) return true;
   const after = preparationBoundary(node, tail[1], answer);
-  return after !== undefined && validRole(run, tail.slice(2), { name: "prepare", execution: prefix + "prepare#" + String(generation) }, { entered: after, answer });
+  const prepare = { name: "prepare", execution: prefix + "prepare#" + String(generation) };
+  if (!after || !validRole(run, tail.slice(2, 4), prepare, { entered: after, answer })) return false;
+  if (tail.length <= 4) return true;
+  const prepared = preparationBoundary(node, tail[3], answer);
+  const commit = { name: "commit", execution: prefix + "commit#" + String(generation) };
+  return prepared !== undefined && interruptedCommit(tail.slice(4), answer)
+    && validRole(run, tail.slice(4), commit, { entered: prepared, answer });
+}
+
+function interruptedCommit(rows: FactRow[], { release }: CheckClaim) {
+  if (rows.length === 1) return release === "interrupted";
+  const finish = rows[1]?.fact;
+  if (rows.length !== 2 || finish?.kind !== "step-finished") return false;
+  if (finish.outcome === "failed") return release === "not-started";
+  return finish.outcome === "cancelled" && (release === "pause" || release === "stopped");
 }
 
 function validRole(run: RunRecord, [start, finish]: FactRow[], role: { name: string; execution: string }, window: Pick<LastNode, "entered" | "answer">) {

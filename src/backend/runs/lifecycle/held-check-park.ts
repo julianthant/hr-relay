@@ -62,6 +62,7 @@ function workerRelease(command: ParkCommand, owner: ParkOwner, expectedVersion: 
   const identity = { runId: owner.envelope.runId, generation: owner.claimGeneration, version: expectedVersion };
   if (command.commandId !== lifecycleCommandId("executor-transition", identity)) return false;
   if (intent.message === notSavedHoldMessage(intent.taskId, "earlier-read")) return "failed-read";
+  if (intent.message === notSavedHoldMessage(intent.taskId, "new-save")) return "not-started";
   if (intent.message === "The run stopped before saving again. Answer again to check it.") return "stopped";
   return "claimed";
 }
