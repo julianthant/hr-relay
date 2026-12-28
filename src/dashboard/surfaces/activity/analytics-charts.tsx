@@ -6,7 +6,7 @@ import { RUNS_CHART_HEIGHT, SMALL_LINE_HEIGHT, countScale } from "./analytics-mo
 
 const AXIS = "text-control tabular-nums text-ui-secondary";
 
-export interface ChartDay { label: string; date: string }
+interface ChartDay { label: string; date: string; step: number }
 export interface ChartSeries { id: string; label: string; status?: DsStatus; color: string; values: readonly (number | null)[] }
 interface Tip { title: string; rows: readonly { name: string; value: string; status?: DsStatus }[] }
 interface Hover { index: number; x: number; top: number }
@@ -15,15 +15,18 @@ export function ChartHeading({ label, value }: { label: string; value: string })
   return <div className="mb-4"><p className="m-0 text-control text-ui-secondary">{label}</p><p className={`m-0 ${dsText.section} tabular-nums text-ui-primary`}>{value}</p></div>;
 }
 
-function ChartFrame({ label, column, days, ticks, top, height, header, footer, tip, renderPlot }: {
-  label: string; column?: string; days: readonly ChartDay[]; ticks: readonly { value: number; label: string }[]; top: number; height: number;
+function ChartFrame({ label: title, shortDaily, days, ticks, top, height, header, footer, tip, renderPlot }: {
+  label: string; shortDaily?: boolean; days: readonly ChartDay[]; ticks: readonly { value: number; label: string }[]; top: number; height: number;
   header?: ReactNode; footer?: ReactNode; tip: (index: number) => Tip; renderPlot: (active: number | null) => ReactNode;
 }) {
   const card = useRef<HTMLElement>(null), plotArea = useRef<HTMLDivElement>(null), tipBox = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<Hover | null>(null);
   const [current, setCurrent] = useState(0);
   const compact = ticks.length === 0;
-  const pointDate = (day: ChartDay) => column ? day.date : day.label;
+  const step = days[0].step;
+  const column = step === 1 ? "Day" : step === 7 ? "Week" : "Period";
+  const label = `${title} per ${column.toLowerCase()}`;
+  const pointDate = (day: ChartDay) => shortDaily && step === 1 ? day.label : day.date;
   const longDates = days.some(day => day.label.includes(","));
   const limit = compact ? (longDates ? 2 : 4) : (longDates ? 5 : 7);
   const inset = longDates ? "mx-12" : compact ? "mx-6" : "ml-12 mr-6";
@@ -72,7 +75,7 @@ function ChartFrame({ label, column, days, ticks, top, height, header, footer, t
         {row.status && <StatusDot status={row.status} />}<span className="min-w-0 flex-1 truncate text-ui-muted">{row.name}</span><span className="tabular-nums text-ui-primary">{row.value}</span>
       </li>)}</ul>
     </div>}
-    <table className="sr-only"><caption>{label}</caption><thead><tr><th>{column ?? "Day"}</th>{tip(0).rows.map(row => <th key={row.name}>{row.name}</th>)}</tr></thead>
+    <table className="sr-only"><caption>{label}</caption><thead><tr><th>{column}</th>{tip(0).rows.map(row => <th key={row.name}>{row.name}</th>)}</tr></thead>
       <tbody>{days.map((day, index) => <tr key={day.date}><th>{pointDate(day)}</th>{tip(index).rows.map(row => <td key={row.name}>{row.value}</td>)}</tr>)}</tbody></table>
   </figure>;
 }
@@ -82,7 +85,7 @@ export function StackedBars({ label, days, series, unit, height = RUNS_CHART_HEI
 }) {
   const totals = days.map((_, index) => series.reduce((sum, line) => sum + (line.values[index] ?? 0), 0));
   const { top, ticks } = countScale(Math.max(...totals));
-  return <ChartFrame key={days.length} label={label} days={days} ticks={ticks} top={top} height={height} footer={footer}
+  return <ChartFrame key={days.length} label={label} shortDaily days={days} ticks={ticks} top={top} height={height} footer={footer}
     tip={index => ({ title: `${totals[index]} ${totals[index] === 1 ? unit[0] : unit[1]}`,
       rows: series.map(line => ({ name: line.label, value: String(line.values[index] ?? 0), status: line.status })) })}
     renderPlot={active => <div className="pointer-events-none absolute inset-0 flex items-end">
@@ -94,13 +97,13 @@ export function StackedBars({ label, days, series, unit, height = RUNS_CHART_HEI
     </div>} />;
 }
 
-export function SmallLine({ label, unit, name, days, values, summary, header }: {
-  label: string; unit: "Day" | "Week" | "Period"; name: string; days: readonly ChartDay[]; values: readonly number[]; summary: (index: number) => string; header?: ReactNode;
+export function SmallLine({ label, name, days, values, summary, header }: {
+  label: string; name: string; days: readonly ChartDay[]; values: readonly number[]; summary: (index: number) => string; header?: ReactNode;
 }) {
   const { top } = countScale(Math.max(0, ...values));
   const x = (index: number) => (index + 0.5) / days.length * 100;
   const y = (value: number) => 100 - value / top * 100;
-  return <ChartFrame key={days.length} label={`${label} per ${unit.toLowerCase()}`} column={unit}
+  return <ChartFrame key={days.length} label={label}
     days={days} ticks={[]} top={top} height={SMALL_LINE_HEIGHT} header={header}
     tip={index => ({ title: summary(index), rows: [{ name, value: String(values[index] ?? 0) }] })}
     renderPlot={active => {
