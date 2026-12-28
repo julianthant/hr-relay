@@ -83,7 +83,9 @@ export async function refuseUnsyncedJournal(target: string, run: Restart) {
   await run.renew();
 }
 
-export function seedLayoutLogout(target: string) {
+export const logoutCases = ["done", "prepared", "commit before", "commit after", "stale done", "stale prepared", "stale commit"];
+
+export function seedLayoutLogout(target: string, point: string) {
   const journal = readFixedLayoutIntent(target);
   assert.ok(journal);
   const changed = structuredClone(journal), last = changed.profiles[1];
@@ -94,15 +96,28 @@ export function seedLayoutLogout(target: string) {
     .parse(JSON.parse(readFileSync(path, "utf8")));
   const database = journal.data.find(row => row.path === "profiles/" + last.profileId + "/state.db");
   assert.ok(database);
+  const registry = join(data, "machine", "profiles.json");
+  const original = ProfileRegistryDocumentSchema.parse(JSON.parse(readFileSync(registry, "utf8")));
+  assert.equal(original.activeProfileId, last.profileId);
+  const revoked = advanceProfileRegistryDocument(original, { activeProfileId: null, sessionGeneration: original.sessionGeneration + 1 });
+  const document = advanceProfileRegistryDocument(revoked, { profiles: revoked.profiles.map(row =>
+    row.profileId === last.profileId ? { ...row, lifecycle: "cancelling" } : row) });
+  writeFileSync(registry, JSON.stringify(document) + "\n");
   const at = last.snapshot.capturedAt, operationId = randomUUID();
+  const baseline = last.preAuthorityContentFingerprint, stale = journal.profiles[0]?.preAuthorityContentFingerprint;
+  assert.ok(stale && stale !== baseline);
+  const phase = point.includes("commit") ? "commit-intent" : point.endsWith("prepared") ? "prepared" : "done";
+  const before = point === "commit after" || point === "stale prepared" || point === "stale commit" ? stale : baseline;
+  const after = point === "commit before" || point.startsWith("stale") ? stale : baseline;
   const logout = LogoutOperationSchema.parse({ schemaVersion: 3, kind: "logout", operationId, profileId: last.profileId,
-    sessionGeneration: witness.generation, source: { database: { device: database.device, inode: database.inode } }, at, phase: "admitted",
-    settlement: { phase: "done", before: "a".repeat(64), after: "b".repeat(64), stoppedAt: at, processId: 1, requests: [] } });
+    sessionGeneration: original.sessionGeneration, source: { database: { device: database.device, inode: database.inode } }, at, phase: "admitted",
+    settlement: { phase, before, ...(phase === "prepared" ? {} : { after }), stoppedAt: at, processId: process.pid, requests: [] } });
   mkdirSync(operations, { recursive: true, mode: 0o700 });
   writeFileSync(join(operations, operationId + ".json"), JSON.stringify(logout) + "\n", { mode: 0o600 });
   witness.operations.push({ operationId, digest: createHash("sha256").update(canonicalJsonStringify(logout)).digest("hex") });
   witness.operations.sort((a, b) => a.operationId.localeCompare(b.operationId));
-  writeFileSync(path, JSON.stringify(witness) + "\n");
+  writeFileSync(path, JSON.stringify({ ...witness, revision: document.revision, generation: document.sessionGeneration,
+    digest: createHash("sha256").update(canonicalJsonStringify(document)).digest("hex") }) + "\n");
   last.logout = logout;
   writeFileSync(join(target, ".tracker", "fixed-layout.json"), JSON.stringify({ ...changed,
     data: fixedLayoutEntries(data), control: fixedLayoutEntries(control) }) + "\n");

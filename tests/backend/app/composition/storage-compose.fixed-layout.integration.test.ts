@@ -1,4 +1,4 @@
-import { changeLayoutLogout, checkPublication, refuseUnsyncedJournal, seedLayoutLogout, movePrefixes, seedMovePrefix, seedBystander } from "./storage-compose.layout-restart.js";
+import { logoutCases, changeLayoutLogout, checkPublication, refuseUnsyncedJournal, seedLayoutLogout, movePrefixes, seedMovePrefix, seedBystander } from "./storage-compose.layout-restart.js";
 import { once } from "node:events";
 import { startOwnedChild } from "../../../support/helpers/owned-child.js";
 import { collideActivation, checkCompletedRestart, damageMovingPlan, damageActivatedLayout, damageLayoutPeer, assertInterruptedLayout,
@@ -438,7 +438,7 @@ function layoutEvidence(workspace: string, target: string) {
 
 const later = ["later registry", "later session", "later operation", "later removal", "later continuity", "later conflict"];
 const refusedComplete = ["wrong snapshot", "complete logout", "complete bystander", "complete new peer", "complete backup"];
-it.each([...movePrefixes, ...later, ...refusedComplete, "resync moving", "resync configuring", "configuring logout", "committed first", "two legacy", "mixed complete", "missing database", "unusable database", "restore interrupted", "prior lock", "pending lock", "unknown pin",
+it.each([...logoutCases, ...movePrefixes, ...later, ...refusedComplete, "resync moving", "resync configuring", "configuring logout", "committed first", "two legacy", "mixed complete", "missing database", "unusable database", "restore interrupted", "prior lock", "pending lock", "unknown pin",
   "normal pending", "altered enrollment", "missing enrollment", "stale v2", "old enrollment", "sync fault", "omitted plan", "moving duplicate", "moving fingerprint", "moving provenance", "moving logout", "moving snapshot", "moving command", "moving audit", "moving foreign", "moving invalid",
   "late journal", "snapshot collision", "command collision", "protected collision", "audit collision", "changed backup", "changed last image", "substituted stage"] as const)(
   "proves every layout member before resuming mixed witnesses (%s)", async point => {
@@ -462,13 +462,13 @@ it.each([...movePrefixes, ...later, ...refusedComplete, "resync moving", "resync
       seedLayoutPredecessor(target, first.profileId, DatabaseSync);
       if (point === "two legacy" || point === "wrong snapshot") seedLayoutPredecessor(target, last.profileId, DatabaseSync);
       const path = join(target, ".tracker", "fixed-layout.json");
-      if (point === "configuring logout" || point === "complete logout") seedLayoutLogout(target);
+      if (logoutCases.includes(point) || point === "configuring logout" || point === "complete logout") seedLayoutLogout(target, point);
       const moving = readFixedLayoutIntent(target);
       assert.ok(moving);
       const invalidMove = damageMovingPlan(point, target, f.before);
       await lifetime.close();
       lifetime = await RuntimeLifetimeLock.acquire(0);
-      if (invalidMove) {
+      if (invalidMove || logoutCases.includes(point) && point.startsWith("stale ")) {
         const before = layoutEvidence(workspace, target);
         await assert.rejects(start());
         assert.deepEqual(layoutEvidence(workspace, target), before);
@@ -516,7 +516,7 @@ it.each([...movePrefixes, ...later, ...refusedComplete, "resync moving", "resync
         }
         assert.equal(publish.mock.calls.length, 2);
       };
-      if ([...movePrefixes, ...later, ...refusedComplete, "two legacy", "mixed complete", "missing database", "unusable database", "restore interrupted", "prior lock", "pending lock", "unknown pin",
+      if ([...logoutCases, ...movePrefixes, ...later, ...refusedComplete, "two legacy", "mixed complete", "missing database", "unusable database", "restore interrupted", "prior lock", "pending lock", "unknown pin",
         "normal pending", "altered enrollment", "missing enrollment", "stale v2", "old enrollment", "sync fault"].includes(point)) return await complete();
       publish.mockImplementationOnce(admission => {
         if (point === "committed first") activate(admission);
