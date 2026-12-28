@@ -11,6 +11,7 @@ import type { PersonPreferencesPort } from "../../../../src/dashboard/lib/person
 import { NEUTRAL_PERSON_PREFERENCES } from "../../../../src/models/config/person-preferences.js";
 
 const hubTheme = readFileSync(resolve("src/dashboard/ds/theme/hub-theme.css"), "utf8");
+const tokens = readFileSync(resolve("src/dashboard/ds/theme/tokens.css"), "utf8");
 const SURFACE = "rgb(24, 24, 27)";
 const page = `<html data-hub data-demo-theme="dark"><style>${hubTheme}
 :root{--ds-surface-overlay:#18181b;--ds-surface-scrim:rgba(0,0,0,.66)}
@@ -41,6 +42,22 @@ describe("a key press never makes the Run dialog see-through", () => {
 });
 
 describe("keyboard focus is a 2px ring that leaves the control's own paint alone", () => {
+  it("fits the calendar trigger ring inside the clipped date field", async () => {
+    const browser = await chromium.launch({ headless: true });
+    browsers.push(browser);
+    const tab = await browser.newPage();
+    await tab.setContent(`<html data-hub><style>${tokens}${hubTheme}
+      :root { --ui-info: blue; }
+      </style><body><div class="ds-date-picker"><div class="date-input-group" style="overflow:hidden">
+      <button class="date-picker__trigger">Choose date</button></div></div></body></html>`);
+    await tab.keyboard.press("Tab");
+    const ring = await tab.locator("button").evaluate(button => {
+      const style = getComputedStyle(button);
+      return [style.outlineWidth, style.outlineStyle, style.outlineOffset];
+    });
+    assert.deepEqual(ring, ["2px", "solid", "-3px"]);
+  });
+
   it("Tab onto a button draws the ring and keeps fill and text", async () => {
     const browser = await chromium.launch({ headless: true });
     browsers.push(browser);
