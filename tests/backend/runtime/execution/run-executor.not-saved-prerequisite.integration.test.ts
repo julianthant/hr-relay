@@ -1,5 +1,4 @@
-import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
-import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
+import { histories, damagedRenewal, checkCommit, commitDamage } from "../../../support/helpers/backend/held-check-renewal.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { pauseAtPrerequisite, recoverInterruptedCheck, resumeCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
 import { refuseDamagedHistory, rejectCheckDamage, requireReplayProof } from "../../../support/helpers/backend/held-check-replays.js";
@@ -99,7 +98,7 @@ async function parkedSecondSave(review: Exclude<Review, "bound"> = false) {
   w.h.enqueue();
   await w.h.resume();
   assert.equal(w.clicks(), 2);
-  return { ...w, original: w.parked().intent };
+  return { ...w, original: w.parked().intent, originalRun: w.parked().run };
 }
 
 type World = Awaited<ReturnType<typeof parkedSecondSave>>;
@@ -469,77 +468,6 @@ it.each(["cold", "held"] as const)("restores a continued settled draft without a
   assert.equal(clicks(), 2);
 });
 
-type Fact = ReturnType<AuthorityRepositories["runStateFacts"]["list"]>[number];
-type Damage = Parameters<typeof refuseDamagedHistory>[3][number];
-
-function changeTail(change: (rows: Fact[], last: Fact) => Fact[]): Damage {
-  return ({ runStateFacts }) => {
-    const rows = [...runStateFacts.list(WRITE_FIXTURE_RUN_ID)];
-    const last = rows.pop();
-    assert.ok(last);
-    const changed = change(rows, last);
-    return { runStateFacts: { ...runStateFacts, list: id => id === WRITE_FIXTURE_RUN_ID ? changed : runStateFacts.list(id) } };
-  };
-}
-
-function changedStop(command: string): Damage[] {
-  return [
-    ({ commands }) => ({ commands: { ...commands, get: id => id === command ? undefined : commands.get(id) } }),
-    ({ commandAudits }) => ({ commandAudits: { ...commandAudits, findByCommand: id => {
-      const audit = commandAudits.findByCommand(id);
-      if (!audit || id !== command) return audit;
-      return { ...audit, versionChanges: audit.versionChanges.map(change => ({ ...change, after: PositiveIntSchema.parse(change.before) })) };
-    } } }),
-  ];
-}
-
-const histories = ["lost read", "lost prepare", "failed read", "stopped lookup", "lost stopped lookup"] as const;
-
-function damagedRenewal(h: World["h"], { run, intent }: ReturnType<World["parked"]>, history: typeof histories[number], stop: string) {
-  const runId = WRITE_FIXTURE_RUN_ID;
-  const read = history.endsWith("read");
-  const facts = h.database.authority.runStateFacts.list(runId);
-  const last = facts.at(-1)?.fact;
-  assert.ok(last && "execution" in last);
-  const path = run.envelope.traceId + "/";
-  const probe = path + run.envelope.startAt + "/probe#2";
-  assert.equal(last.execution, read ? path + "confirmed#2.1" : history === "lost prepare" ? path + run.envelope.startAt + "/prepare#2" : probe);
-  assert.equal(last.kind, history.startsWith("lost") ? "step-started" : "step-finished");
-  if (history === "failed read") assert.ok(last.kind === "step-finished" && last.outcome === "failed");
-  const damage: Damage[] = [
-    ({ writeAttempts }) => ({ writeAttempts: { ...writeAttempts, listByIntent: id => {
-      const attempts = writeAttempts.listByIntent(id);
-      const current = attempts.at(-1);
-      if (!current || id !== intent.writeIntentId) return attempts;
-      return [...attempts, { ...current, generation: PositiveIntSchema.parse(current.generation + 1), outcome: { state: "attempting" as const } }];
-    } } }),
-    changeTail((rows, row) => {
-      assert.ok("execution" in row.fact);
-      return [...rows, { ...row, fact: { ...row.fact, execution: row.fact.execution + "2" } }];
-    }),
-    changeTail((rows, row) => [...rows, row, { ...row, cursor: PositiveIntSchema.parse(row.cursor + 1) }]),
-    ({ lifecycleJournal }) => ({ lifecycleJournal: { ...lifecycleJournal, findRunRevision: (id, version, paused) =>
-      id === runId && version === run.version ? undefined : lifecycleJournal.findRunRevision(id, version, paused) } }),
-  ];
-  if (history === "lost read") damage.push(changeTail((rows, row) => {
-    assert.ok(row.fact.kind === "step-started");
-    return [...rows, { ...row, fact: { ...row.fact, name: "foreign read" } }];
-  }));
-  if (history === "lost prepare") {
-    const end = facts.at(-2)?.fact;
-    assert.ok(end?.kind === "step-finished" && end.execution === probe && end.outcome === "done");
-    damage.push(changeTail((rows, row) => [...rows.slice(0, -2), row]));
-    damage.push(changeTail((rows, row) => [...rows.map(step => step.fact.kind === "step-finished" && step.fact.execution === probe
-      ? { ...step, fact: { ...step.fact, outcome: "failed" as const } } : step), row]));
-  }
-  if (history === "failed read") damage.push(changeTail((rows, row) => {
-    assert.ok(row.fact.kind === "step-finished");
-    return [...rows, { ...row, fact: { ...row.fact, outcome: "cancelled" } }];
-  }));
-  if (history.endsWith("stopped lookup")) damage.push(...changedStop(stop));
-  return damage;
-}
-
 it.each(histories.flatMap(history => (["cold", "held"] as const).map(recovery => ({ history, recovery }))))(
   "restores a fresh Not saved through $recovery after $history", async ({ history, recovery }) => {
     const read = history === "lost read" || history === "failed read";
@@ -557,7 +485,7 @@ it.each(histories.flatMap(history => (["cold", "held"] as const).map(recovery =>
     if (history === "lost read") world.onRead = hook(history, starts.crash, "worker exited");
     if (history === "lost prepare") world.onPrepare = hook(history, starts.crash, "worker exited");
     if (history === "failed read") failSourceBoundReadCalls(world, [2]);
-    if (history.endsWith("stopped lookup")) world.onProbe = hook(history, () => {
+    const stopCheck = () => {
       const current = database.authority.runs.get(runId);
       assert.ok(current?.lifecycle.state === "running");
       const result = h.kernel.execute({ commandId: stop, family: "run", type: "cancel", source: "dashboard", requestedBy: "local-operator",
@@ -565,15 +493,21 @@ it.each(histories.flatMap(history => (["cold", "held"] as const).map(recovery =>
       assert.equal(result.state, "applied");
       assert.equal(database.authority.runs.get(runId)?.version, current.version + 1);
       if (history === "lost stopped lookup") starts.crash();
-    });
-    await h.resume();
+    };
+    if (history.endsWith("stopped lookup")) world.onProbe = hook(history, stopCheck);
+    const beforeFence = async () => {
+      if (history === "lost commit") starts.crash();
+      if (history === "stopped commit") stopCheck();
+      if (history === "failed commit") throw new Error("Synthetic refusal before fence");
+    };
+    await h.resume(undefined, undefined, history.endsWith("commit") ? beforeFence : undefined);
     assert.deepEqual(starts.refusals, []);
     assert.equal(starts.count(), history.startsWith("lost") ? 1 : 0);
     const { run, intent } = parked();
-    assert.equal(intent.message, history === "failed read" ? UNREAD : history === "stopped lookup" ? STOPPED : INTERRUPTED);
+    assert.equal(intent.message, history === "failed read" ? UNREAD : history === "failed commit" ? NOT_STARTED : history.startsWith("stopped") ? STOPPED : INTERRUPTED);
     assert.equal(intent.currentAttemptId, currentAttemptId);
     assert.equal(intent.recheck, undefined);
-    const damage = damagedRenewal(h, { run, intent }, history, stop);
+    const damage = damagedRenewal(database.authority, { run, intent }, history, stop);
     answerNotSaved();
     const queued = database.authority.runs.get(runId);
     assert.ok(queued?.lifecycle.state === "queued");
@@ -585,3 +519,14 @@ it.each(histories.flatMap(history => (["cold", "held"] as const).map(recovery =>
     assert.equal(probes() - before, read ? 0 : 1);
     assert.equal(clicks(), 2);
   });
+
+it.each(["held", "cold"] as const)("requires Resume after Pause during successful preparation through %s", async recovery => {
+  const { h, descriptor, clicks, originalRun } = await pausedAfterLookUp();
+  const { database } = h.restart();
+  const runId = WRITE_FIXTURE_RUN_ID;
+  checkCommit(database.authority.runStateFacts.list(runId), "cancelled");
+  const input = { ...h, database };
+  const beforeRestore = refuseDamagedHistory(input, descriptor, runId, commitDamage());
+  recoverInterruptedCheck({ ...input, beforeRestore }, originalRun, descriptor, recovery);
+  assert.equal(clicks(), 2);
+});
