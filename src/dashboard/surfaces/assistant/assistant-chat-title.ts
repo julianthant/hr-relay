@@ -72,7 +72,7 @@ function titleAttempts(id: string, store: HistoryStore | undefined) {
     submitted, revoke,
     first: () => candidate,
     latest: () => latest && (current(latest) ? latest : store?.conversations.get(id)),
-    submit(messageId: string, text: string, session?: object, key?: string) {
+    submit(this: void, messageId: string, text: string, session?: object, key?: string) {
       if (!session || closed) return;
       if (candidate?.retry) {
         if (candidate.session !== session || candidate.key !== key) return revoke();
@@ -82,10 +82,10 @@ function titleAttempts(id: string, store: HistoryStore | undefined) {
       submitted.set(messageId, 0);
       candidate ??= { session, messageId, key, title: text.slice(0, 55).trim(), answered: false };
     },
-    unreceived(operation: Enqueue, view: AssistantM1ConversationWire) {
+    unreceived(this: void, operation: Enqueue, view: AssistantM1ConversationWire) {
       if (candidate?.messageId === operation.request.messageId && current(view) && missingAttempt(operation, view)) candidate.retry = true;
     },
-    prompt(view: AssistantM1ConversationWire) {
+    prompt(this: void, view: AssistantM1ConversationWire) {
       if (!candidate || !current(view)) return;
       latest = view;
       const { messageId } = candidate;
@@ -127,7 +127,7 @@ export function createChatTitle(id: string, store?: HistoryStore) {
     },
     advance() { base++; },
     replace() { if (first()) revoke(); },
-    show(session: object, next?: TitleReceiver) {
+    show(this: void, session: object, next?: TitleReceiver) {
       const candidate = first();
       if (candidate && candidate.session !== session) revoke();
       receive = next;

@@ -127,7 +127,7 @@ function beginEdit(store: HistoryStore, { id, revision }: HubChat, pending: Pend
 function chatSelections(store: HistoryStore, served?: ServedChanges) {
   const pending: Pending[] = [];
   return {
-    async select(id: string, navigation?: AbortSignal, visit?: AbortSignal) {
+    async select(this: void, id: string, navigation?: AbortSignal, visit?: AbortSignal) {
       const last = pending.at(-1);
       if (last?.selection.id === id && last.selection.visit === visit) {
         last.selection.navigation = navigation;
