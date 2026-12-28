@@ -1,3 +1,14 @@
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { vi } from "vitest";
+import { initializeRegisteredPersonStores, upgradeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
+import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
+import type { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
+import { systemClock } from "../../../../src/rules/time/clock.js";
+import { assertRuntimeLifetimeHeld } from "../../helpers/backend/runtime-lifetime.js";
 import { z } from "zod";
 import { captureRestoreWriteFenceProof } from "../../../../src/backend/storage/sqlite/restore-write-fences.js";
 import { readFenceTree } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
@@ -131,7 +142,7 @@ export function damageActivatedLayout(change: string, files: ReturnType<typeof l
   }
 }
 
-export function damageCompletedLayout(point: string, target: string, files: ReturnType<typeof legacyLayoutFiles>) {
+function damageCompletedLayout(point: string, target: string, files: ReturnType<typeof legacyLayoutFiles>) {
   const journal = readFixedLayoutIntent(target);
   const first = journal?.profiles[0];
   assert.ok(journal && first);
@@ -175,4 +186,94 @@ export function collideActivation(point: string, target: string, before: {
   if (point === "audit collision") update.auditId = before.auditId;
   const profiles = [...plans.filter(row => row !== plan), plan];
   writeFileSync(join(target, ".tracker", "fixed-layout.json"), JSON.stringify({ ...journal, profiles }) + "\n");
+}
+
+type Restart = {
+  start(): Promise<void>;
+  renew(): Promise<void>;
+  evidence(): unknown;
+  lifetime(): RuntimeLifetimeLock;
+};
+
+async function backupConverted(target: string, lifetime: RuntimeLifetimeLock, profileId: string) {
+  const machine = acquireEntrypointAdmission(target, "exclusive", lifetime);
+  try {
+    const profile = machine.profiles.admitProfile(profileId);
+    try {
+      const database = AuthorityDatabase.open(profile, { path: join(profile.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "layout-recovery" },
+        { clock: systemClock, credentials: createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }) });
+      try {
+        const directory = join(profile.stateRoot, "backups", "authority");
+        const backup = await new AuthorityBackupService(profile, database.backup, { directory }, systemClock)
+          .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
+        assert.equal(backup.manifests.length, 1);
+      } finally { database.close(); }
+    } finally { profile.release(); }
+  } finally { machine.release(); }
+}
+
+async function checkLaterRestore(point: string, target: string, run: Restart, files: ReturnType<typeof legacyLayoutFiles>) {
+  const journal = join(files.control, "journal.json");
+  const repair = () => initializeRegisteredPersonStores(target, run.lifetime(), { primaryDisplay: null });
+  if (point === "restore interrupted") {
+    const unlink = fs.unlinkSync;
+    const interrupt = vi.spyOn(fs, "unlinkSync").mockImplementation(path => {
+      if (String(path) === journal) throw new Error("hold restore journal");
+      unlink(path);
+    });
+    syncBuiltinESMExports();
+    try {
+      await repair().catch(error => {
+        if (!existsSync(journal)) throw error;
+      });
+    } finally {
+      interrupt.mockRestore();
+      syncBuiltinESMExports();
+    }
+    assert.ok(existsSync(journal));
+    await run.renew();
+    const before = run.evidence();
+    await run.start();
+    assert.deepEqual(run.evidence(), before);
+  }
+  await repair();
+  assert.equal(existsSync(journal), false);
+  assert.ok(existsSync(files.path));
+}
+
+export async function checkCompletedRestart(point: string, target: string, run: Restart, open: typeof DatabaseSync) {
+  const intent = readFixedLayoutIntent(target);
+  const first = intent?.profiles[0], last = intent?.profiles[1];
+  assert.ok(intent && first && last);
+  const files = legacyLayoutFiles(target, first.profileId, open);
+  const binding = { installationId: intent.installationId, profileId: first.profileId };
+  const loss = ["missing database", "unusable database", "restore interrupted"].includes(point);
+  if (loss) {
+    await backupConverted(target, run.lifetime(), first.profileId);
+    if (point === "unusable database") writeFileSync(files.path, "unusable");
+    else fs.unlinkSync(files.path);
+  }
+  if (point === "prior lock") {
+    writeFileSync(files.lock, JSON.stringify({ nonce: randomUUID() }), { mode: 0o600 });
+    writeFileSync(legacyLayoutFiles(target, last.profileId, open).witness, "{}");
+  }
+  if (point === "unknown pin") fs.unlinkSync(files.pin);
+  const originalImage = damageCompletedLayout(point, target, files);
+  const settled = run.evidence();
+  await run.renew();
+  if (["prior lock", "unknown pin", "stale v2", "old enrollment", "missing enrollment", "altered enrollment"].includes(point)) await assert.rejects(run.start());
+  else await run.start();
+  assert.deepEqual(run.evidence(), settled);
+  await assertRuntimeLifetimeHeld(run.lifetime());
+  if (point === "normal pending") {
+    await upgradeRegisteredPersonStores(target, run.lifetime(), { primaryDisplay: null });
+    assert.deepEqual(requireStoreWitness({ ...files, binding }, files.path), originalImage);
+  }
+  if (loss) {
+    await checkLaterRestore(point, target, run, files);
+    assert.ok(existsSync(join(files.control, "automatic-repair-" + first.profileId + ".json")));
+    assert.equal(requireStoreWitness({ ...files, binding }, files.path).version, 2);
+    await run.renew();
+    await run.start();
+  }
 }

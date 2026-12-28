@@ -1,7 +1,7 @@
 import * as privatePath from "../../../../src/backend/storage/private-path.js";
 import { once } from "node:events";
 import { startOwnedChild } from "../../../support/helpers/owned-child.js";
-import { collideActivation, damageCompletedLayout, damageActivatedLayout, damageLayoutPeer, assertInterruptedLayout,
+import { collideActivation, checkCompletedRestart, damageActivatedLayout, damageLayoutPeer, assertInterruptedLayout,
   legacyLayoutFiles, seedLayoutPredecessor, corruptPrestate, seedInterruptedPin, seedCompletePrefix } from "../../../support/fixtures/storage/fixed-layout-predecessor.js";
 import { testProcessImport } from "../../../support/compiled-process.js";
 import { credentialKeychainTestEnvironment } from "../../../support/helpers/credential-keychain-fake.js";
@@ -436,7 +436,8 @@ function layoutEvidence(workspace: string, target: string) {
   return [workspace, target].map(root => fixedLayoutEntries(join(root, ".tracker")));
 }
 
-it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "normal pending", "altered enrollment", "missing enrollment", "stale v2", "old enrollment", "sync fault", "omitted plan", "late journal", "snapshot collision", "command collision", "protected collision", "audit collision", "changed backup", "changed last image", "substituted stage"] as const)(
+it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "missing database", "unusable database", "restore interrupted", "prior lock", "unknown pin",
+  "normal pending", "altered enrollment", "missing enrollment", "stale v2", "old enrollment", "sync fault", "omitted plan", "late journal", "snapshot collision", "command collision", "protected collision", "audit collision", "changed backup", "changed last image", "substituted stage"] as const)(
   "proves every layout member before resuming mixed witnesses (%s)", async point => {
     const f = await predecessor(true, CURRENT_AUTHORITY_SCHEMA_VERSION, true), workspace = f.profile.workspace;
     const other = await createBoundProfileFixture({ workspace, email: `second-${BOUND_FIXTURE_SIGN_IN.email}` });
@@ -507,22 +508,12 @@ it.each(["committed first", "two legacy", "mixed complete", "wrong snapshot", "n
             assert.equal(current.version, 2);
             assert.equal(current.generation, plan.preAuthorityGeneration + 1);
           }
-          const final = legacyLayoutFiles(target, first.profileId, DatabaseSync);
-          const originalImage = damageCompletedLayout(point, target, final);
-          const settled = layoutEvidence(workspace, target);
-          await renew();
-          if (["stale v2", "old enrollment", "missing enrollment", "altered enrollment"].includes(point)) await assert.rejects(start());
-          else await start();
-          assert.deepEqual(layoutEvidence(workspace, target), settled);
-          if (point === "normal pending") {
-            const binding = { installationId: moving.installationId, profileId: first.profileId };
-            await upgradeRegisteredPersonStores(target, lifetime, hostFacts);
-            assert.deepEqual(requireStoreWitness({ ...final, binding }, final.path), originalImage);
-          }
+          await checkCompletedRestart(point, target, { start, renew, evidence: () => layoutEvidence(workspace, target), lifetime: () => lifetime }, DatabaseSync);
         }
         assert.equal(publish.mock.calls.length, 2);
       };
-      if (["two legacy", "mixed complete", "wrong snapshot", "normal pending", "altered enrollment", "missing enrollment", "stale v2", "old enrollment", "sync fault"].includes(point)) return await complete();
+      if (["two legacy", "mixed complete", "wrong snapshot", "missing database", "unusable database", "restore interrupted", "prior lock", "unknown pin",
+        "normal pending", "altered enrollment", "missing enrollment", "stale v2", "old enrollment", "sync fault"].includes(point)) return await complete();
       publish.mockImplementationOnce(admission => {
         if (point === "committed first") activate(admission);
         throw new Error("interrupted mixed activation");
