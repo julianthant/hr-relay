@@ -177,7 +177,10 @@ Logs marks later categories and later members of the failed category with no rec
 as Not reached. A parked write carries its separate confirmation state.
 
 In the [seeded dashboard](../../scripts/profiles/README.md#seeded-dashboards-for-documentation),
-[the sample generator](../../scripts/profiles/seed-run.ts) records conditional skips, unselected branches and child joins
+sample admission titles use the matching static workflow descriptor label after checking its workflow ID,
+version and contract fingerprint. The queued event remains `Run queued`. Subject and result titles
+keep their precedence, and protected and unavailable workflow reads keep their existing restrictions.
+[The sample generator](../../scripts/profiles/seed-run.ts) records conditional skips, unselected branches and child joins
 at the boundary between actions. In Separations, open Confirm the save and focus Approve. Identity
 Approval shows a skip while UCPath still needs confirmation. The separate spreadsheet review waits
 at Extract. In Onboarding, the running example shows step 5 of 7 and keeps later actions pending.
@@ -677,7 +680,7 @@ completion time and receipt.
 The bell names loading, unavailable, or unread count and opens the inbox popover. A blue dot in the bell's open outline means something is unread.
 The inbox has All/Unread tabs, Mark all read, Clear all, Erase on each row, and exact destination actions.
 Mark all read sends one command with the notices and revisions on screen, so one that arrives later stays unread.
-A row leads with what happened and a short age, with the people and their workflow under it. An unknown kind leads with its own title. Ages use whole elapsed days starting at 24 hours.
+A row leads with what happened and a short age, with the people and their workflow under it. A run without a name of its own, or whose only subject is its workflow label, shows the workflow once and never counts as a person. An unknown kind leads with its own title. Ages use whole elapsed days starting at 24 hours.
 A dry-run row says Dry run after the people and workflow. Run events share a row when their kind, text, read state, day and mode match. The mode comes from the queue rows of the days opened in the session; a run whose mode is not known keeps its own row.
 A row with several people opens in place and lists each one with their own run and Erase. Up and Down move between rows and people, Right opens a row and Left closes it. When a change moves a notice to another row, an open row stays open and focus stays on that notice. Opening a run marks its notice read; opening the list does not.
 Erase, where a row can be cleared, takes the place of the age on hover or focus. A row with several people names it Erase all and how many. It sends one command with the notices and revisions the row shows, so one that arrives later stays.
@@ -713,7 +716,7 @@ without opening Settings. Clear all skips the warning while the condition is sti
 
 People with one displayed name count as different people when the server's `personKey` differs. It is a hash of the run's EID or email, absent for protected input, and never shown.
 Repeats fold into one row with a count: a failure folds across runs for the
-same workflow, person and failure text, with its repeating notice; every other event folds per run. Unread failures and waits, and every notice still waiting on the operator, sit under
+same workflow, person and failure text, with its repeating notice; every other event, and a failure whose person is not known, folds per run. Unread failures and waits, and every notice still waiting on the operator, sit under
 Needs you; read-only archive notices list under History; everything else, read ones included, lists under Earlier. Escape or a click outside closes the popover and returns focus to the bell. A ping uses
 the shared toast; the bell opens the inbox.
 
