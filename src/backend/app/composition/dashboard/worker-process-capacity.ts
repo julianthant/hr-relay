@@ -181,6 +181,11 @@ async function prepareColdCapacity(input: DemandInput, workflowId: string, runna
   }
 }
 
+function hasQueuedCheck(input: DemandInput, runs: readonly RunRecord[]): boolean {
+  return runs.some(run => run.envelope.startAt !== undefined
+    && input.database.authority.writeIntents.listByRun(run.envelope.runId).some(intent => intent.status === "parked" && intent.recheck !== undefined));
+}
+
 async function ensureRunning(input: DemandInput, workflowId: string): Promise<void> {
   input.pool.wakeForWork(workflowId);
   let capacity = available(input, workflowId);
@@ -192,9 +197,10 @@ async function ensureRunning(input: DemandInput, workflowId: string): Promise<vo
   const deferred = members.length < capacity.shortfall && members.length < capacity.stopped.length + capacity.closing;
   if (deferred) input.waiting.add(workflowId); else input.waiting.delete(workflowId);
   const outcomes = await Promise.allSettled(members.map(slot => input.ensure(workerPoolMember(slot))));
-  if (deferred || capacity.shortfall === 0 || pollingPossible(input, workflowId, false)) return;
+  const failed = outcomes.find(result => result.status === "rejected");
+  if (deferred && (failed === undefined || input.signal.aborted || !hasQueuedCheck(input, capacity.runnable))) return;
+  if (capacity.shortfall === 0 || pollingPossible(input, workflowId, false)) return;
   try {
-    const failed = outcomes.find(result => result.status === "rejected");
     if (failed !== undefined) throw failed.reason;
     if (capacity.held[0] !== undefined) throw new WorkerPoolError(capacity.held[0]);
     const refusal = setupRefusal(input, workflowId);
@@ -214,8 +220,7 @@ function releaseSignInHold(input: DemandInput, view: WorkerMemberView): readonly
 export function createWorkerDemand(options: Omit<DemandInput, "pendingRechecks">) {
   const input: DemandInput = { ...options, pendingRechecks: new Map() };
   return {
-    hasQueuedCheck: (workflowId: string) => runnableRuns(input, workflowId).some(run => run.envelope.startAt !== undefined
-      && input.database.authority.writeIntents.listByRun(run.envelope.runId).some(intent => intent.status === "parked" && intent.recheck !== undefined)),
+    hasQueuedCheck: (workflowId: string) => hasQueuedCheck(input, runnableRuns(input, workflowId)),
     settleRechecks: (workflowId: string) => {
       const pending = input.pendingRechecks.get(workflowId);
       if (pending === undefined) return;
