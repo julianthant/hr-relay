@@ -143,6 +143,11 @@ function resumeWaitsForRetries({ run, deps }: QueueRowInput): boolean {
   return (pending === "paused" || pending === "pause-requested") && deps.authority.resumeAwaitsRetriedMembers?.(run.envelope.runId) === true;
 }
 
+function checkControl({ run, deps: { authority } }: QueueRowInput) {
+  if (run.lifecycle.state !== "queued" || run.envelope.startAt === undefined || !authority.writeUnresolved?.(run.envelope.runId)) return undefined;
+  return authority.queuedCheckControl?.(run) ?? "held";
+}
+
 function prepareRow(input: QueueRowInput) {
   const { run, children, read, deps } = input;
   const queued = run.envelope;
@@ -165,10 +170,10 @@ function prepareRow(input: QueueRowInput) {
   const terminalMembers = members.filter(member => member.lifecycle.state === "terminal");
   const displayName = displayNameOf(run);
   const resumeAwaitsRetries = resumeWaitsForRetries(input);
-  const check = run.lifecycle.state === "queued" && queued.startAt !== undefined && deps.authority.writeUnresolved?.(queued.runId) === true
-    ? deps.authority.queuedCheckControl?.(run) ?? "held" : undefined;
+  const check = checkControl(input);
   const queuedCheck = check === "held" || check === "resume";
-  const pauseControl = damaged || check === "held" || review.recordsUnavailable ? { state: "unavailable" as const, expectedVersion: run.version } : pauseControlOf(run, descriptor, resumeAwaitsRetries);
+  const pauseControl = damaged || check === "held" || review.recordsUnavailable
+    ? { state: "unavailable" as const, expectedVersion: run.version } : pauseControlOf(run, descriptor, resumeAwaitsRetries);
   const claim = runClaim(run);
   const interrupt = claim === undefined ? undefined : stepInterruptOf(run, deps.authority.writeInFlight?.(queued.runId) === true);
   return { state, delegationWait, operatorWait, sourceStatus, damaged, queuedCheck, status, receipt, descriptor, warningVerdict, ...review, members,

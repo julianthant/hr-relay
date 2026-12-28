@@ -160,10 +160,7 @@ export abstract class RunInterrupts extends RunHistory {
       if (source.state !== "present") return source;
       const current = source.run;
       if (current.version !== request.expectedVersion) return refused({ reason: "conflict", currentVersion: current.version });
-      if (queuedWriteRecheck(repositories, current) && (operation === "resume"
-        ? queuedCheckControl(repositories, current) !== "resume" : request.origin !== "shutdown" && request.origin !== "sign-out")) {
-        return refused({ reason: "policy-refused" });
-      }
+      if (checkInterruptBlocked(repositories, current, operation, request)) return refused({ reason: "policy-refused" });
       const next = interruptTransition(current, { kind: operation });
       if (source.disposition !== "live" || next.state === "refused" && next.reason !== "not-paused") return refused({ reason: "invalid-state" });
       const admission = operation === "resume" ? repositories.runs.admission() : undefined;
@@ -241,6 +238,12 @@ export abstract class RunInterrupts extends RunHistory {
 type PauseRequest = z.infer<typeof CanonicalPauseRequestSchema>;
 type Admission = ReturnType<AuthorityRepositories["runs"]["admission"]>;
 type NewJournal = Extract<LifecycleJournalInspection, { state: "new" }>;
+
+function checkInterruptBlocked(repositories: AuthorityRepositories, current: RunRecord, operation: "pause" | "resume", request: PauseRequest) {
+  if (!queuedWriteRecheck(repositories, current)) return false;
+  if (operation === "resume") return queuedCheckControl(repositories, current) !== "resume";
+  return request.origin !== "shutdown" && request.origin !== "sign-out";
+}
 
 function resumeBlocked(admission: Admission | undefined) {
   return admission !== undefined && admission.state !== "open" && admission.hold !== "quit";

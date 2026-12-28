@@ -51,7 +51,7 @@ function provedEnding(repositories: AuthorityRepositories, run: RunRecord) {
   return proof.state === "read" && proof.value !== undefined;
 }
 
-export function queuedCheckControl(repositories: AuthorityRepositories, run: RunRecord) {
+export function queuedCheckControl(repositories: AuthorityRepositories, run: RunRecord): "ending" | "resume" | "held" {
   if (provedEnding(repositories, run)) return "ending";
   return run.pause?.state === "paused" && heldRecheck(repositories, run, true) !== undefined ? "resume" : "held";
 }
@@ -120,14 +120,27 @@ type Applied = NonNullable<ReturnType<typeof appliedLifecycleCommand>>["applied"
 function interruptEdit(repositories: AuthorityRepositories, runId: string, version: number, operation: "pause" | "resume") {
   const journal = repositories.lifecycleJournal;
   const audit = operation === "pause" ? journal.findRunPause(runId, version) : journal.findRunResume(runId, version);
-  if (audit?.result.kind !== "run" || audit.result.appliedVersion !== version) return undefined;
+  if (audit === undefined || audit.result.kind !== "run" || audit.result.appliedVersion !== version) return undefined;
   const entry = appliedLifecycleCommand(repositories, audit.request.commandId);
   if (entry === undefined || entry.command.operation !== operation || entry.command.fence.kind !== "version"
     || entry.command.fence.expectedVersion !== version - 1 || entry.applied.runId !== runId || entry.applied.terminal !== undefined
     || canonicalJsonStringify(entry.applied) !== canonicalJsonStringify(audit.result)) return undefined;
+  return matchingInterruptRequest(entry, runId, version);
+}
+
+function matchingInterruptRequest(entry: NonNullable<ReturnType<typeof appliedLifecycleCommand>>, runId: string, version: number) {
   const parsed = CanonicalPauseRequestSchema.safeParse(entry.command.request);
   if (!parsed.success || parsed.data.commandId !== entry.command.commandId || parsed.data.runId !== runId || parsed.data.expectedVersion !== version - 1) return undefined;
   return { request: parsed.data, applied: entry.applied };
+}
+
+function sameContinuation(left: Applied["continuation"], right: Applied["continuation"]) {
+  return canonicalJsonStringify(left ?? null) === canonicalJsonStringify(right ?? null);
+}
+
+function matchesPause(run: RunRecord, pause: ReturnType<typeof interruptEdit>) {
+  if (pause === undefined) return run.pause === undefined;
+  return run.pause?.commandId === pause.request.commandId && run.pause.origin === (pause.request.origin ?? "operator");
 }
 
 function authenticatedEdits(repositories: AuthorityRepositories, run: RunRecord, queued: Applied): boolean {
@@ -139,7 +152,7 @@ function authenticatedEdits(repositories: AuthorityRepositories, run: RunRecord,
     const edit = interruptEdit(repositories, runId, version, pause === undefined ? "pause" : "resume");
     if (edit === undefined) return false;
     if (pause === undefined) {
-      if (canonicalJsonStringify(edit.applied.continuation ?? null) !== canonicalJsonStringify(continuation ?? null)) return false;
+      if (!sameContinuation(edit.applied.continuation, continuation)) return false;
       pause = edit;
     } else {
       if (edit.applied.continuation === undefined || edit.request.origin !== undefined) return false;
@@ -147,8 +160,7 @@ function authenticatedEdits(repositories: AuthorityRepositories, run: RunRecord,
       pause = undefined;
     }
   }
-  if (canonicalJsonStringify(continuation ?? null) !== canonicalJsonStringify(run.envelope.continuation ?? null)) return false;
-  return pause === undefined ? run.pause === undefined : run.pause?.commandId === pause.request.commandId && run.pause.origin === (pause.request.origin ?? "operator");
+  return sameContinuation(continuation, run.envelope.continuation) && matchesPause(run, pause);
 }
 
 function authenticatedBump(repositories: AuthorityRepositories, run: RunRecord, version: number): boolean {
