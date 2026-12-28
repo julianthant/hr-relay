@@ -140,7 +140,7 @@ const advance = async (ms: number) => act(async () => { await vi.advanceTimersBy
 it.each(["fetch", "body"])("refuses an expired historical day during %s and ignores a late answer", async phase => {
   const held = Promise.withResolvers<void>();
   const response = Response.json(FIXTURE_DAY_WIRE);
-  const json = response.json.bind(response);
+  const json: () => Promise<unknown> = response.json.bind(response);
   const body = vi.spyOn(response, "json").mockImplementation(async () => {
     await held.promise;
     return json();
