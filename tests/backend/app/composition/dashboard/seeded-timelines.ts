@@ -2,22 +2,24 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { withScopedDom } from "./compose.assistant-dom.js";
 import type { RunLogProjection, RunLogSnapshot } from "../../../../../src/dashboard/state/run-log-adapter.js";
-import { runStatusTimeline, type LogTimelineStage } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
+import type { LogTimelineStage, runStatusTimeline } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
 import type { QueueSurfaceWire } from "../../../../../src/models/dashboard/projection.js";
 
 type Sample = RunLogProjection & Readonly<{ row: QueueSurfaceWire; snapshot: RunLogSnapshot }>;
+type StageReader = (present: typeof runStatusTimeline) => readonly LogTimelineStage[];
 export type SampleReader = (workflow: string, status: QueueSurfaceWire["status"]) => Promise<Sample>;
 
-async function withTimeline(base: string, stages: readonly LogTimelineStage[], check: (host: HTMLElement) => void | Promise<void>) {
+async function withTimeline(base: string, stages: StageReader, check: (host: HTMLElement) => void | Promise<void>) {
   await withScopedDom({ html: '<div id="root"></div>', url: base, resizeObserver: true }, () => createElement("div"), async ({ host, root }) => {
+    const model = await import("../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js");
     const { LogTimeline } = await import("../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline.js");
     const { TooltipProvider } = await import("../../../../../src/dashboard/ds/ui.js");
-    await act(async () => root.render(createElement(TooltipProvider, null, createElement(LogTimeline, { stages, onJump: () => undefined }))));
+    await act(async () => root.render(createElement(TooltipProvider, null, createElement(LogTimeline, { stages: stages(model.runStatusTimeline), onJump: () => undefined }))));
     await check(host);
   });
 }
 
-const statusStages = ({ row, snapshot, timeline }: Sample) => runStatusTimeline(timeline, row.status, snapshot.detail.decision?.type);
+const statusStages = ({ row, snapshot, timeline }: Sample): StageReader => present => present(timeline, row.status, snapshot.detail.decision?.type);
 const stageStates = (host: HTMLElement) => Array.from(host.querySelectorAll("nav [data-stage]"), cell => cell.getAttribute("data-stage"));
 
 async function assertSeparationTimeline(base: string, sample: SampleReader) {
@@ -43,12 +45,12 @@ async function assertSeparationTimeline(base: string, sample: SampleReader) {
       ["Identity Comparison", "Identity Approval", "Approval Check"]);
     assert.ok(rows[1].querySelector("svg.lucide-minus"));
     assert.equal(rows[1].querySelector("span:last-child")?.textContent, "<1s");
-    assert.ok(rows[3].querySelector("svg.lucide-check"));
+    assert.ok(rows[3].querySelector("svg.lucide-minus"));
     assert.ok(rows[0].querySelector("svg.lucide-check") && rows[2].querySelector("svg.lucide-check"));
   });
   assert.deepEqual(snapshot.detail.timeline.events.find(event => event.native?.nodeId === "identity-approval")?.notRun,
     { state: "present", reason: "condition-false" });
-  assert.deepEqual(timeline[3].substeps.map(step => step.state), ["completed", "skipped", "completed", "completed", "skipped"]);
+  assert.deepEqual(timeline[3].substeps.map(step => step.state), ["completed", "skipped", "completed", "skipped", "skipped"]);
   assert.deepEqual(timeline[5].substeps.map(step => step.state), ["active", "pending"]);
 }
 
@@ -57,14 +59,19 @@ async function assertRunningActions(sample: SampleReader) {
   assert.equal(check[1].substeps.find(step => step.state === "active")?.label, "Match selected roster rows");
   assert.ok(check[0].substeps.some(step => step.id === "read-documents" && step.state === "completed"));
   const upload = (await sample("oath-upload", "running")).timeline;
-  assert.equal(upload[1].substeps.find(step => step.state === "active")?.label, "Verify every approved signer");
-  assert.deepEqual(upload[0].substeps.map(step => step.state), ["skipped", "completed", "completed", "completed"]);
-  assert.ok(upload[1].substeps.some(step => step.id === "members" && step.state === "completed"));
+  assert.equal(upload[0].substeps.find(step => step.state === "active")?.label, "Read approved records");
+  assert.deepEqual(upload[0].substeps.map(step => step.state), ["skipped", "completed", "completed", "active"]);
+  assert.ok(upload.slice(1).flatMap(stage => stage.substeps).every(step => step.state === "pending"));
+  for (const [workflow, states] of [["oath-upload", ["completed", "pending", "pending"]], ["emergency-contact", ["completed", "pending"]]] as const) {
+    const { timeline } = await sample(workflow, "done");
+    assert.deepEqual(timeline.map(stage => stage.state), states, workflow);
+    assert.ok(timeline.slice(1).flatMap(stage => stage.substeps).every(step => step.state === "pending"), workflow);
+  }
 }
 
 async function assertOnboardingTimeline(base: string, sample: SampleReader) {
   const { timeline, steps } = await sample("onboarding", "running");
-  assert.ok(timeline[4].substeps.find(step => step.state === "active")?.id.startsWith("reference-fields-"));
+  assert.equal(timeline[4].substeps.find(step => step.state === "active")?.id, "write-plan");
   assert.ok(timeline[4].substeps.some(step => step.state === "pending"));
   const prior = timeline.slice(0, 4).flatMap(step => step.substeps);
   assert.deepEqual(prior.filter(step => ["roster-choice", "i9-lookup-child", "hire-review"].includes(step.id)).map(step => [step.id, step.state]),
@@ -73,12 +80,12 @@ async function assertOnboardingTimeline(base: string, sample: SampleReader) {
   assert.ok(fields.some(field => field.label === "Hire match" && field.value === "Existing person"));
   assert.ok(fields.some(field => field.label === "I-9 lookup" && field.value === "Not required"));
   assert.ok(!fields.some(field => field.label === "I-9 status"));
-  await withTimeline(base, timeline, host => {
+  await withTimeline(base, () => timeline, host => {
     assert.deepEqual(stageStates(host), ["completed", "completed", "completed", "completed", "active", "pending", "pending"]);
   });
   const completed = await sample("onboarding", "done");
   await withTimeline(base, statusStages(completed), host => {
-    assert.deepEqual(stageStates(host), completed.timeline.map(() => "completed"));
+    assert.deepEqual(stageStates(host), ["completed", "completed", "completed", "completed", "completed", "pending", "pending"]);
   });
 }
 
@@ -97,7 +104,8 @@ async function assertStoppedBranches(sample: SampleReader) {
     }
   }
   const signed = (await sample("oath-signature", "done")).timeline;
-  assert.deepEqual(signed.map(stage => stage.state), ["completed", "completed", "completed"]);
+  assert.deepEqual(signed.map(stage => stage.state), ["completed", "completed", "pending"]);
+  assert.equal(signed[2].substeps.find(step => step.id === "signature-save")?.state, "pending");
   assert.deepEqual(signed[1].substeps.map(step => [step.id, step.state]),
     [["signer-route", "completed"], ["signer-employment", "completed"], ["employment-plan", "completed"], ["skipped-signature", "skipped"]]);
 }
@@ -117,10 +125,49 @@ async function assertOpenReview(base: string, sample: SampleReader) {
   });
 }
 
+const endings = [
+  ["separations", "done", [["Partly recorded", true], ["Not recorded", false], ["Not recorded", false]]],
+  ["onboarding", "done", [["Not recorded", true], ["Not recorded", true]]],
+  ["work-study", "done", [["Partly recorded", true]]],
+  ["i9-check-start", "done", [["Not recorded", false]]],
+  ["emergency-contact", "done", [["Not recorded", false]]],
+  ["oath-signature", "done", [["Partly recorded", true]]],
+  ["oath-upload", "done", [["Not recorded", false], ["Not recorded", false]]],
+  ["person-lookup", "cancelled", [["Not reached", false]]],
+  ["person-lookup", "interrupted", [["Upcoming", false], ["Upcoming", false]]],
+] as const;
+
+function openStage(cell: Element) {
+  const name = cell.querySelector("[aria-label]")?.getAttribute("aria-label") ?? "";
+  const status = /(?:Upcoming|Not reached|Not run|Partly run|Not recorded|Partly recorded)/u.exec(name)?.[0];
+  return { status, visible: cell.querySelector(".log-meta > span")?.textContent, timed: /\d{1,2}:\d{2}:\d{2}|\d+s/u.test(name) };
+}
+
+async function assertEndedTimelines(base: string, sample: SampleReader) {
+  for (const [workflow, status, expected] of endings) {
+    const ended = await sample(workflow, status);
+    await withTimeline(base, statusStages(ended), host => {
+      const stages = Array.from(host.querySelectorAll('nav [data-stage="pending"]'), openStage);
+      assert.deepEqual(stages, expected.map(([label, timed]) => ({ status: label, visible: label === "Upcoming" ? undefined : label, timed })), `${workflow} ${status}`);
+    });
+  }
+  const hire = await sample("onboarding", "done");
+  await withTimeline(base, statusStages(hire), async host => {
+    const stage = host.querySelector<HTMLElement>('nav [data-stage="pending"] [aria-label]');
+    assert.ok(stage);
+    await act(async () => stage.focus());
+    const card = host.ownerDocument.querySelector(".log-step-card");
+    assert.match(card?.querySelector(".log-step-card-meta")?.textContent ?? "", /^Not recorded · /u);
+    const unrecorded = Array.from(card?.querySelectorAll(".log-step-card-rows li") ?? []).filter(row => row.querySelector("svg.lucide-circle") !== null);
+    assert.deepEqual(unrecorded.map(row => row.querySelector("span:last-child")?.textContent), ["Not recorded", "Not recorded", "Not recorded"]);
+  });
+}
+
 export async function assertSeededTimelines(base: string, sample: SampleReader) {
   await assertSeparationTimeline(base, sample);
   await assertRunningActions(sample);
   await assertOnboardingTimeline(base, sample);
   await assertStoppedBranches(sample);
   await assertOpenReview(base, sample);
+  await assertEndedTimelines(base, sample);
 }

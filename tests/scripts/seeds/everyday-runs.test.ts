@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { demoPeople, demoPersonName, demoPlan, previewSeedPlan } from "../../../scripts/seeds/everyday-runs.js";
-import { demoRunInput } from "../../../scripts/seeds/everyday.js";
+import { demoRunInput } from "../../../scripts/seeds/everyday-inputs.js";
 import { planCopySeed } from "../../../scripts/profiles/seed-copy.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
@@ -32,8 +32,10 @@ it("names every demo run after a made-up person and records the values its finis
   }
   const lookup = demo.runs.find(row => "live" in row && row.workflow.id === "person-lookup" && row.state === "succeeded");
   const read = lookup?.events.flatMap(event => event.t === "data.observed" ? event.points : []) ?? [];
-  expect(read).toContainEqual(expect.objectContaining({ direction: "read", field: "results.emplId",
-    values: [expect.objectContaining({ state: "allowed", value: "00000001" })] }));
+  expect(read).toContainEqual(expect.objectContaining({ direction: "read", field: "results",
+    values: [expect.objectContaining({ state: "allowed", key: "results", value: [expect.objectContaining({ emplId: "10000001", name: "Synthetic Sam" })] })] }));
+  expect(read).toContainEqual(expect.objectContaining({ direction: "read", field: "selection",
+    values: expect.arrayContaining([expect.objectContaining({ state: "allowed", key: "selection.selected.emplId", value: "10000001" })]) }));
   expect(demo.runs.find(row => row.state === "queued")?.events.some(event => event.t === "data.observed")).toBe(false);
   const interrupted = demo.runs.filter(row => row.run.lifecycle.state === "terminal" && row.run.lifecycle.outcome === "interrupted");
   const parked = demo.runs.filter(row => row.run.lifecycle.state === "parked-write");
@@ -59,6 +61,55 @@ it("records write-free preview runs as real headless runs and leaves notificatio
   expect(separations.some(row => row.write !== undefined && row.run.envelope.dryRun === false)).toBe(true);
   expect(separations.filter(row => row.write === undefined).every(row => row.run.envelope.dryRun === true)).toBe(true);
   expect(preview.runs.every(row => row.run.envelope.browserMode === "headless" && row.run.displayName?.startsWith("Synthetic ") === true)).toBe(true);
+});
+
+const sheet = "Spring 2026", source = "Sample reference roster";
+const readRow = (field: string, value: string) => ({ matches: [{ sheet, row: 14, field }],
+  captured: [{ source, sheet, rows: [{ row: 14, values: [{ field, value }, { field: "fullName", value: "Synthetic Taylor" }] }] }] });
+const noRow = { captured: null, matches: [] };
+const agrees = { mismatches: [], review: null };
+const differs = {
+  mismatches: [{ source, sheet, row: 14, field: "fullName", expected: "Synthetic Taylor", actual: "Synthetic Casey" }], review: true };
+
+it.each([
+  ["person-lookup", "today", [
+    ["reference-fields-start", { ...noRow, ...agrees }],
+    ["reference-fields-matching", { ...noRow, ...agrees }],
+    ["reference-fields-search-identity", { ...readRow("eid", "10000002"), ...differs }],
+  ]],
+  ["person-lookup", "earlier", [
+    ["reference-fields-start", { ...readRow("eid", "10000002"), ...agrees }],
+    ["reference-fields-matching", { ...noRow, ...agrees }],
+    ["reference-fields-search-identity", { ...noRow, ...differs }],
+  ]],
+  ["separations", "any day", [
+    ["reference-fields-start", { ...noRow, ...agrees }],
+    ["reference-fields-document", { ...readRow("eid", "10000002"), ...differs }],
+  ]],
+  ["onboarding", "today", [
+    ["reference-fields-start", { ...readRow("email", "casey.synthetic@example.test"), ...agrees }],
+    ["reference-fields-crm-source", { ...noRow, ...differs }],
+  ]],
+  ["onboarding", "earlier", [
+    ["reference-fields-start", { ...readRow("email", "casey.synthetic.rehire@example.test"), ...agrees }],
+    ["reference-fields-crm-source", { ...noRow, ...differs }],
+  ]],
+  ["work-study", "any day", [
+    ["reference-fields-start", { ...readRow("eid", "10000002"), ...agrees }],
+    ["reference-fields-paypath-position", { ...noRow, ...differs }],
+  ]],
+  ["oath-signature", "any day", [
+    ["reference-fields-start", { ...readRow("eid", "10000002"), ...agrees }],
+    ["reference-fields-signature-profile", { ...noRow, ...differs }],
+  ]],
+])("keeps the spreadsheet row where a waiting %s sample first knew whose row to read (%s)", (workflow, planned, comparisons) => {
+  const preview = previewSeedPlan(demoPlan(planCopySeed({ ...seed, inputFor: demoRunInput })));
+  const waiting = preview.runs.filter(row => row.workflow.id === workflow && row.state === "waiting"
+    && (planned === "any day" || (planned === "today") === "live" in row));
+  expect(waiting.length).toBeGreaterThan(0);
+  for (const { checkpoints } of waiting) {
+    expect(checkpoints.map(({ nodeId, output }) => [nodeId, output.value])).toEqual(comparisons);
+  }
 });
 
 it("plans an Oath Upload PDF preview without a ticket write or an approved signer", () => {

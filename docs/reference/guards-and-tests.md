@@ -219,6 +219,15 @@ positive integration times, or one second if none exist.
 Landing runs use the 300-second target to choose up to six shards for the files that fit.
 They assign those files longest first to the lightest shard. Each shard gets at most its
 rounded-up share of files without a time.
+For final landing redistribution only, `scripts/test/landing-weights.json` supplies reviewed
+successful-job observations for files absent from the ordinary timing map. Each row records
+the repository-relative file, exact Git blob, existing duration unit, source job URL and
+source commit. Only a blob matching the planned head applies; ordinary timings take precedence.
+The bounded input rejects malformed or duplicate rows. It performs no artifact lookup.
+These hints leave admission, its mean, `pastCap`, shard count and two-job plans unchanged.
+Hinted files still count toward the ordinary unknown-file cap. When cap repair is needed,
+it moves the lightest excess files to the lightest jobs with room under that cap.
+With no applicable hint, landing distribution retains its ordinary behavior.
 The `development` gate requires checks, docs, every selected proof and
 a skipped result for each omitted job. All development PRs use the result from the head push.
 `pr.yml` runs only `PR metadata`. It checks names, branch scope and the workflow allowlist on

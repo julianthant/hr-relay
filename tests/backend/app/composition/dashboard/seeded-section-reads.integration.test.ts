@@ -26,7 +26,6 @@ import { ProfileDuoKeysReadSchema, PublicProfileStateSchema } from "../../../../
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, windowsLocalApplicationData, workerBootstrapEnvironment } from "../../../../../src/models/config/secrets.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { projectRunLogs, readRunLogs } from "../../../../../src/dashboard/state/run-log-adapter.js";
-import { rowPresentation } from "../../../../../src/dashboard/surfaces/queue/queue-row-model.js";
 import { previewRerunSeedPath } from "./preview-rerun-seed.js";
 import type { SampleReader } from "./seeded-timelines.js";
 
@@ -232,9 +231,10 @@ function sampleReader(base: string, queue: readonly QueueSurfaceWire[]): SampleR
 }
 
 async function assertRunningSamples(sample: SampleReader) {
+  const { rowPresentation } = await import("../../../../../src/dashboard/surfaces/queue/queue-row-model.js");
   const running = [
     ["person-lookup", 2, 4], ["ucpath-transaction-lookup", 1, 1], ["onbase-lookup", 1, 1], ["separations", 2, 7], ["i9-check-start", 2, 4],
-    ["onboarding", 5, 7], ["work-study", 1, 2], ["emergency-contact", 1, 2], ["oath-signature", 2, 3], ["oath-upload", 2, 3],
+    ["onboarding", 5, 7], ["work-study", 1, 2], ["emergency-contact", 1, 2], ["oath-signature", 2, 3], ["oath-upload", 1, 3],
   ] as const;
   for (const [workflow, current, total] of running) {
     const { row, timeline } = await sample(workflow, "running");
@@ -247,15 +247,14 @@ async function assertRunningSamples(sample: SampleReader) {
 
 async function assertCompletedOnboarding(sample: SampleReader) {
   const { row, snapshot, timeline } = await sample("onboarding", "done");
-  assert.deepEqual(row.pipeline.map(step => step.state), row.pipeline.map(() => "done"));
-  assert.deepEqual(timeline.map(step => step.state), row.pipeline.map(() => "completed"));
+  assert.deepEqual(row.pipeline.map(step => step.state), ["done", "done", "done", "done", "done", "pending", "pending"]);
+  assert.deepEqual(timeline.map(step => step.state), ["completed", "completed", "completed", "completed", "completed", "pending", "pending"]);
   assert.deepEqual(timeline.slice(4).map(stage => stage.substeps.map(step => [step.id, step.state])), [
-    [["write-plan", "completed"], ["reference-fields-write-plan", "completed"], ["reference-field-review-write-plan", "skipped"], ["i9-route", "completed"],
+    [["write-plan", "completed"], ["reference-fields-write-plan", "skipped"], ["reference-field-review-write-plan", "skipped"], ["i9-route", "completed"],
       ["i9-profile-plan", "completed"], ["i9-profile-save", "skipped"], ["i9-remote-create", "skipped"]],
     [["hire-create", "skipped"], ["hire-receipt", "skipped"], ["reference-fields-hire-receipt", "skipped"], ["reference-field-review-hire-receipt", "skipped"],
-      ["concurrent-hire-create", "completed"], ["concurrent-hire-receipt", "completed"], ["reference-fields-concurrent-hire-receipt", "completed"],
-      ["reference-field-review-concurrent-hire-receipt", "skipped"]],
-    [["master-results", "skipped"], ["concurrent-master-results", "completed"]],
+      ["concurrent-hire-create", "pending"], ["concurrent-hire-receipt", "pending"], ["reference-fields-concurrent-hire-receipt", "pending"]],
+    [["master-results", "skipped"], ["concurrent-master-results", "pending"]],
   ]);
   const unselected = snapshot.detail.timeline.events.filter(event => event.notRun.state === "present" && event.notRun.reason === "branch-not-selected");
   assert.deepEqual(unselected.map(event => event.native?.nodeId).sort(), ["hire-create", "hire-receipt", "i9-profile-save", "i9-remote-create", "master-results",
@@ -453,9 +452,9 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     const queue = DashboardDayWireSchema.parse(await read(`/api/v1/dashboard?day=${day}`));
     const source = queue.queueSurfaces.find(row => row.status === "done" && row.workflowId === "person-lookup" && row.session.state === "absent");
     const sample = sampleReader(base, queue.queueSurfaces);
+    await (await import("./seeded-timelines.js")).assertSeededTimelines(base, sample);
     await assertRunningSamples(sample);
     await assertCompletedOnboarding(sample);
-    await (await import("./seeded-timelines.js")).assertSeededTimelines(base, sample);
     assert.ok(source, "everyday seeded must have a completed standalone Person Lookup run");
     const rerun = RerunValuesResponseSchema.parse(await read(`/api/v1/runs/${source.runId}/rerun-values?expectedVersion=${String(source.rowRevision)}`));
     assert.equal(rerun.state, "available");

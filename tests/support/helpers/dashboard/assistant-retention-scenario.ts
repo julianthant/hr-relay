@@ -7,6 +7,21 @@ import assert from 'node:assert/strict';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import type { createRunJourneyWorld } from './run-journey-world.js';
 
+export type RetentionMode =
+  | 'remount' | 'refresh' | 'switch' | 'aborted history' | 'late readback' | 'explicit Retry' | 'refresh before Retry' | 'held quota' | 'late quota'
+  | 'actor replacement' | 'direct refresh' | 'direct quota' | 'direct lost response' | 'quota before Retry' | 'held usage' | 'late usage'
+  | 'pushed usage' | 'held disabled' | 'late disabled' | 'email replacement' | 'port replacement' | 'wrapped replacement' | 'key replacement'
+  | 'unidentified session replacement' | 'unidentified edited draft' | 'held unidentified' | 'late unidentified' | 'unidentified replacement'
+  | 'unidentified aborted history' | 'direct unidentified' | 'crossed usage' | 'text usage Send' | 'file usage before Retry'
+  | 'text usage before Retry' | 'disabled before Retry' | 'pushed unidentified text' | 'pushed unidentified removed' | 'pushed unidentified edited'
+  | 'pushed unidentified replacement' | 'initial owner missing' | 'late initial owner missing' | 'late unidentified text'
+  | 'late unidentified edited text' | 'pushed unidentified before proof' | 'refreshed initial owner missing' | 'late verified text'
+  | 'late verified files' | 'late verified removed' | 'late verified partial' | 'late verified added' | 'direct cancel before storage'
+  | 'direct repeated refresh lost response' | 'direct failed list lost response' | 'direct switch' | 'direct cancel' | 'direct cancel lost response'
+  | 'direct pushed lost response' | 'direct answer text' | 'direct pushed answer text' | 'direct lost answer text' | 'direct switch answer text'
+  | 'pushed unidentified partial' | 'pushed unidentified added' | 'mode replacement' | 'direct mode replacement' | 'direct pushed'
+  | 'direct pushed unidentified' | 'direct refusal' | 'direct uncertain' | 'disabled during staging' | 'pushed email replacement';
+
 export async function openChat(world: ReturnType<typeof createRunJourneyWorld>) {
   const relay = await world.open(), { client } = relay;
   await client.readProfileSession();

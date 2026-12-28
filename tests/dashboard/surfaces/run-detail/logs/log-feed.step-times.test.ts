@@ -104,3 +104,11 @@ it("shows the planned steps before logs and keeps Duo under the current stripe w
   assert.deepEqual([...host.querySelectorAll(`${logs} time`)].map(node => node.textContent), ["09:31:00", time, time, "09:31:26"]);
   assert.doesNotMatch(host.querySelector(logs)?.textContent ?? "", /Duo ·|Running/u);
 });
+
+it("moves on to the next planned step instead of one that already says Not recorded", () => {
+  const [first, second, ...rest] = logTimelineSample("empty");
+  const passed = { ...first, statusLabel: "Not recorded" };
+  const { timeline } = claimedLogView({ steps: [], timeline: [passed, second, ...rest] }, { time: "09:31:00" });
+  assert.deepEqual(timeline.map(stage => [stage.state, stage.statusLabel]),
+    [["pending", "Not recorded"], ["active", undefined], ...rest.map(stage => [stage.state, stage.statusLabel])]);
+});

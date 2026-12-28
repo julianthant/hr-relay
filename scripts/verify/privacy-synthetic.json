@@ -155,6 +155,7 @@
   ],
   "sourcePaths": [
     "config/test-data.json",
+    "scripts/seeds/everyday-runs.ts",
     "src/backend/assistant/plugins/workflows/facts.json",
     "src/dashboard/assets/ocr/documents.json",
     "src/dashboard/kit/sections/containers-column.tsx",

@@ -20,7 +20,7 @@ export function claimedLogView(view: ClaimedLogView, claim: Readonly<{
   const steps = view.steps.length > 0 || first === undefined ? view.steps
     : [{ id: `claimed-${first.id}`, time: claim.time, title: first.label, ...(first.system === undefined ? {} : { system: first.system }), entries: [] }];
   const stage = view.timeline.findIndex(candidate => candidate.state === "active");
-  const current = stage >= 0 ? stage : view.timeline.findIndex(candidate => candidate.state === "pending");
+  const current = stage >= 0 ? stage : view.timeline.findIndex(candidate => candidate.state === "pending" && candidate.statusLabel === undefined);
   const timeline = view.timeline.map((candidate, index): LogTimelineStage => index !== current ? candidate
     : duo === undefined ? { ...candidate, state: "active" }
       : { ...candidate, state: "waiting", statusLabel: "Duo", duoWait: duo });

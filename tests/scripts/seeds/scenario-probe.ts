@@ -43,7 +43,12 @@ async function readProfile(origin: string, profileId: string) {
   const casey = rows.find(row => row.workflowId === "person-lookup" && row.status === "awaiting-approval"
     && row.displayName.state === "present" && row.displayName.value === "Synthetic Casey");
   const referenceGate = casey === undefined ? null : (await client.runDetail(casey.runId)).gate;
-  return { rows, workbooks, messages, notices, environment, search, referenceGate };
+  const lookup = rows.find(row => row.workflowId === "person-lookup" && row.status === "done");
+  const logs = lookup === undefined ? null : await client.runSection(lookup.runId, "logs");
+  assert.ok(logs === null || logs.section === "logs");
+  const lookupFields = (logs?.payload.rows ?? []).flatMap(row => row.kind === "observed" ? row.displayFields ?? [] : [])
+    .flatMap(field => "value" in field ? [{ label: field.label, value: field.value }] : []);
+  return { rows, workbooks, messages, notices, environment, search, referenceGate, lookupFields };
 }
 
 function storeSaves(path: string): number {
@@ -55,7 +60,7 @@ function storeSaves(path: string): number {
   } finally { database.close(); }
 }
 
-const emptyReadback = { loginCleared: null, saves: null, rows: [], workbooks: [], messages: [], notices: [], search: [], referenceGate: null,
+const emptyReadback = { loginCleared: null, saves: null, rows: [], workbooks: [], messages: [], notices: [], search: [], referenceGate: null, lookupFields: [],
   environment: { kind: "installed" as const, profile: "development" as const } };
 
 async function readDashboard(directory: string) {
@@ -101,11 +106,11 @@ if (isDirectExecution(import.meta.url)) {
   if (seed === undefined || directory === undefined) throw new Error("scenario probe requires a scenario and directory");
   await seed(name, directory, now);
   const marker = readFileSync(join(directory, SEEDED_FOLDER_MARKERS.store), "utf8");
-  const { rows, workbooks, messages, notices, environment, search, referenceGate, loginCleared, saves } = await readDashboard(directory);
+  const { rows, workbooks, messages, notices, environment, search, referenceGate, lookupFields, loginCleared, saves } = await readDashboard(directory);
   process.stdout.write(`scenario-result ${JSON.stringify({
     rows: rows.map(({ runId, workflowId, status, displayName }) => ({ runId, workflowId, status, displayName })),
     workbooks: workbooks.map(book => book.name),
     messageKinds: messages.map(row => row.kind),
-    notices, marker, environment, search, referenceGate, loginCleared, saves,
+    notices, marker, environment, search, referenceGate, lookupFields, loginCleared, saves,
   })}\n`);
 }

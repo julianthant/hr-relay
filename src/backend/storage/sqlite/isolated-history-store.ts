@@ -147,27 +147,24 @@ function materializeHistoryArchive(source: DatabaseSync, path: string, binding: 
     return counts;
   } finally { archive.close(); }
 }
-
 export const COPY_HISTORY_SEED_BUILD = sha256Hex("relay-copy-seed");
-
 export type CopyHistorySeed = Readonly<{
   fromDay: string;
   build(runs: readonly RunRecord[]): Readonly<{
-    runs: readonly Readonly<{ run: RunRecord; failure?: FailureRecord; events: readonly SpanEventWire[];
+    runs: readonly Readonly<{ run: RunRecord; workflow: Readonly<{ id: string; label: string; version: number; contractFingerprint: string }>;
+      failure?: FailureRecord; events: readonly SpanEventWire[];
       write?: Readonly<{ intent: WriteIntentRecord; attempt: WriteAttemptRecord; nodeId: NodeId }>; checkpoints?: readonly unknown[] }>[];
     notifications: readonly NotificationRecord[]; readOnlyWorkflows?: readonly string[];
     batches: readonly RunSessionRecord[];
     sessions: readonly Readonly<{ workerId: string; payload: unknown }>[];
   }>;
 }>;
-
 export async function cloneHistoryArchive(path: string, stage: string): Promise<boolean> {
   if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return false;
   assertArchiveFile(path);
   await backupReadOnlyDatabase(path, stage, 5000);
   return true;
 }
-
 const SeedMemberSchema = z.strictObject({ kind: z.enum(["run", "notification"]), id: z.uuid() });
 
 function assertSeedRun(archive: DatabaseSync, id: string): RunRecord {
@@ -229,7 +226,9 @@ export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding:
     }
     const byWorkflow: Record<string, number> = {};
     for (const row of population.runs) {
-      const run = RunRecordSchema.parse(row.run), { runId, workflow } = run.envelope;
+      const run = RunRecordSchema.parse(row.run), { runId, workflow } = run.envelope, descriptor = row.workflow;
+      if (descriptor?.id !== workflow || descriptor.version !== run.envelope.descriptorVersion
+        || descriptor.contractFingerprint !== run.envelope.contractFingerprint) throw new Error("copy-seed-workflow-identity-mismatch");
       if (run.envelope.buildId !== COPY_HISTORY_SEED_BUILD || (row.write !== undefined ? run.envelope.dryRun : !run.envelope.dryRun && population.readOnlyWorkflows?.includes(workflow) !== true) || run.displayName?.startsWith("Synthetic ") !== true || run.envelope.parent !== undefined
         || run.sessionId !== undefined && batches.get(run.sessionId)?.workflow !== workflow) throw new Error("copy-seed-run-invalid");
       const failure = row.failure === undefined ? undefined : FailureRecordSchema.parse(row.failure);
@@ -249,7 +248,8 @@ export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding:
       for (const event of SpanEventWireSchema.array().parse(row.events)) {
         const at = IsoInstantSchema.parse(event.ts);
         let fact: RunStateFact | undefined;
-        if (event.t === "run.queued") fact = admission = { kind: "admitted", actorId: ActorIdSchema.parse(event.actorId), title: event.title ?? null, subtitle: event.subtitle ?? null };
+        if (event.t === "run.queued") fact = admission = { kind: "admitted", actorId: ActorIdSchema.parse(event.actorId),
+          title: z.string().min(1).parse(descriptor.label), subtitle: event.subtitle ?? null };
         else if (event.t === "run.claimed") fact = { kind: "claimed", workerId: WorkerIdSchema.parse(event.workerId), attempt: PositiveIntSchema.parse(event.attempt), at };
         else if (event.t === "span.started" && event.kind === "task") fact = { kind: "step-started", attempt: PositiveIntSchema.parse(event.attempt), execution: event.spanPath, at, name: event.name };
         else if (event.t === "span.ended" && event.kind === "task") fact = { kind: "step-finished", attempt: PositiveIntSchema.parse(event.attempt), execution: event.spanPath, at,

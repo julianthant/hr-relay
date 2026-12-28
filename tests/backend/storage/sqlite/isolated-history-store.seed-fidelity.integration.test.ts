@@ -8,6 +8,7 @@ import { createRunSearchIndex } from "../../../../src/backend/storage/sqlite/run
 import { writeCopyHistorySeed, writeHistoryArchive, type CopyHistorySeed } from "../../../../src/backend/storage/sqlite/isolated-history-store.js";
 import { runRecordFromRow } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import type { ProfileDatabaseBinding } from "../../../../src/models/profiles/profile.js";
+import { CompareReferenceFields } from "../../../../src/models/processing/workbooks/reference-fields.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
@@ -151,18 +152,28 @@ it("replaces and removes seed checkpoints while preserving imported checkpoints"
   if (seeded === undefined) throw new Error("test seed checkpoint missing");
   const runs = readRuns(path);
   const retained = checkpoints.filter(checkpoint => checkpoint !== seeded);
-  const review = retained.find(checkpoint => checkpoint.runId !== imported.runId);
-  expect(retained).toHaveLength(2);
+  const reviews = retained.filter(checkpoint => checkpoint.runId !== imported.runId);
+  const review = reviews.find(({ workflowId, output }) =>
+    workflowId === "person-lookup" && CompareReferenceFields.output.parse(output.value).review === true);
+  const waiting = runs.filter(run => run.lifecycle.state === "parked-gate" && run.envelope.runId !== imported.runId);
+  expect(retained).toHaveLength(reviews.length + 1);
   expect(retained).toContainEqual(imported);
   expect(runs.find(run => run.envelope.runId === review?.runId)).toMatchObject({
     displayName: "Synthetic Casey", envelope: { workflow: "person-lookup" }, lifecycle: { state: "parked-gate" },
   });
+  const comparisons = reviews.map(({ runId, output }) => ({ runId, ...CompareReferenceFields.output.parse(output.value) }));
+  const waitingIds = waiting.map(run => run.envelope.runId).sort();
+  expect(comparisons.filter(({ review }) => review === true).map(({ runId }) => runId).sort()).toEqual(waitingIds);
+  expect(comparisons.filter(({ captured }) => captured !== null).map(({ runId }) => runId).sort()).toEqual(waitingIds);
+  expect(comparisons.every(({ runId }) => waitingIds.includes(runId))).toBe(true);
+  expect(waiting.every(run => run.displayName === "Synthetic Casey")).toBe(true);
+  expect(waiting.map(run => run.envelope.workflow)).toContain("person-lookup");
   expect(seeded).toMatchObject({ workflowId: "person-lookup", output: { value: { reviewed: true } } });
   expect(runs.some(run => run.envelope.runId === seeded.runId)).toBe(true);
 
   writeCopyHistorySeed(local, path, binding, true, checkpointSeed(history, "replacement"));
   const refreshed = readCheckpoints(path);
-  expect(refreshed).toHaveLength(3);
+  expect(refreshed).toHaveLength(retained.length + 1);
   expect(refreshed.filter(checkpoint => checkpoint.runId !== seeded.runId || checkpoint.nodeId !== seeded.nodeId)).toEqual(retained);
   expect(refreshed.find(checkpoint => checkpoint.runId === seeded.runId && checkpoint.nodeId === seeded.nodeId)?.output.value).toEqual({ reviewed: false });
 
