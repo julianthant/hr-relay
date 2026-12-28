@@ -70,12 +70,12 @@ function afterProbe({ run, generation, answer }: Pick<Steps, "run" | "generation
     && validRole(run, tail.slice(4), commit, { entered: prepared, answer });
 }
 
-function interruptedCommit(rows: FactRow[], { release }: CheckClaim) {
+function interruptedCommit(rows: FactRow[], { release, interruptedAt }: CheckClaim) {
   if (rows.length === 1) return release === "interrupted";
   const finish = rows[1]?.fact;
-  if (rows.length !== 2 || finish?.kind !== "step-finished") return false;
-  if (finish.outcome === "failed") return release === "not-started";
-  return finish.outcome === "cancelled" && (release === "pause" || release === "stopped");
+  if (rows.length !== 2 || finish?.kind !== "step-finished" || release === "claimed" || release === "failed-read") return false;
+  if (finish.outcome === "failed") return true;
+  return finish.outcome === "cancelled" && interruptedAt !== undefined && Date.parse(interruptedAt) <= Date.parse(finish.at);
 }
 
 function validRole(run: RunRecord, [start, finish]: FactRow[], role: { name: string; execution: string }, window: Pick<LastNode, "entered" | "answer">) {
