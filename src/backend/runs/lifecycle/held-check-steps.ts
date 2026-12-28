@@ -26,12 +26,32 @@ function pairedExecution(start: FactRow, finish: FactRow | undefined, run: RunRe
   return finish.fact;
 }
 
-export function claimExecutions(repositories: AuthorityRepositories, run: RunRecord, generation: number) {
+type Probe = { execution: string; entered: string; released: string; events: Steps["events"] };
+
+function unfinishedProbe(run: RunRecord, steps: FactRow[], probe: Probe | undefined) {
+  const last = steps.at(-1);
+  const { runId, attempt, traceId, startAt } = run.envelope;
+  if (!probe || last?.runId !== runId || last.fact.kind !== "step-started" || last.fact.attempt !== attempt
+    || last.fact.name !== "probe" || last.fact.execution !== probe.execution) return false;
+  const at = Date.parse(last.fact.at);
+  if (at < Date.parse(probe.entered) || at > Date.parse(probe.released)) return false;
+  for (const event of probe.events.values()) {
+    if (Date.parse(event.recordedAt) > at || Date.parse(event.occurredAt) > at) return false;
+  }
+  return steps.slice(0, -1).every(({ fact, cursor }) => cursor < last.cursor && "execution" in fact
+    && !fact.execution.startsWith(`${traceId}/${startAt}/`) && Date.parse(fact.at) <= at);
+}
+
+export function claimExecutions(repositories: AuthorityRepositories, run: RunRecord, generation: number, probe: Probe | undefined) {
   const rows = repositories.runStateFacts.list(run.envelope.runId);
   const claims = rows.filter(row => row.fact.kind === "claimed");
   const first = claims[generation - 1], next = claims[generation];
   if (!first) return undefined;
   const steps = rows.filter(row => row.cursor > first.cursor && (!next || row.cursor < next.cursor));
+  if (steps.length % 2) {
+    if (!unfinishedProbe(run, steps, probe)) return undefined;
+    steps.pop();
+  }
   const seen = new Set<string>();
   const executions = new Set<string>();
   for (let index = 0; index < steps.length; index += 2) {

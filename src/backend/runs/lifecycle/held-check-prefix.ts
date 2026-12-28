@@ -321,12 +321,25 @@ function matchesDescriptor(run: RunRecord, descriptor: AnyWorkflowDescriptor | u
     && descriptor.contractFingerprint === run.envelope.contractFingerprint;
 }
 
-export function provedCheckPrefix(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined,
-  { generation, nodes, answer, parked }: { parked: boolean; answer: Walk["answer"]; generation: number; nodes: readonly string[] }) {
+type Prefix = { parked: boolean; answer: CheckClaim; generation: number; nodes: readonly string[]; interruptedAtNode: string | undefined };
+
+function interruptedProbe(run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined, prefix: Prefix, events: Walk["events"]) {
+  const { interruptedAtNode: entered, generation, nodes, answer } = prefix;
+  const { startAt, traceId } = run.envelope;
+  if (!entered || !answer.running || !startAt || nodes.at(-1) !== startAt || !matchesDescriptor(run, descriptor)
+    || Date.parse(entered) < Date.parse(answer.running) || Date.parse(entered) < Date.parse(answer.requestedAt)) return undefined;
+  const target = descriptorRuntimeNodes(descriptor).find(node => node.id === startAt);
+  if (target?.kind !== "transaction") return undefined;
+  const ordinal = target.commit.uses.id === "ucpath/save-emergency-contact" ? BigInt(generation) * 2n - 1n : generation;
+  return { execution: `${traceId}/${startAt}/probe#${ordinal}`, entered, released: answer.released, events };
+}
+
+export function provedCheckPrefix(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined, prefix: Prefix) {
+  const { generation, nodes, answer, parked } = prefix;
   const history = checkHistory({ repositories, run, generation, answer });
   if (!history) return false;
   if (!listedRecords(repositories, run, generation, history.events)) return false;
-  const executions = claimExecutions(repositories, run, generation);
+  const executions = claimExecutions(repositories, run, generation, interruptedProbe(run, descriptor, prefix, history.events));
   if (!executions) return false;
   if (!nodes.length && !history.events.size) return !executions.size;
   if (!planningWindow(answer)) return false;

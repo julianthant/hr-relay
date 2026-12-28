@@ -50,7 +50,8 @@ export function sameContinuation(left: Applied["continuation"], right: Applied["
 }
 
 type Claim = { workerId: string; claimGeneration: number; claimedAt: string };
-type Range = { parked: boolean; answer: CheckAnswer; descriptor: AnyWorkflowDescriptor | undefined; version: number; through: number; continuation: Applied["continuation"] };
+type Range = { parked: "claimed" | "interrupted" | undefined; answer: CheckAnswer; descriptor: AnyWorkflowDescriptor | undefined;
+  version: number; through: number; continuation: Applied["continuation"] };
 
 type ClaimFact = ReturnType<AuthorityRepositories["runStateFacts"]["list"]>[number];
 
@@ -100,7 +101,8 @@ function claimOwner(repositories: AuthorityRepositories, run: RunRecord, owner: 
 
 type Phase = "claimed" | "validating" | "running" | "node";
 
-type Progress = { validating?: string; running?: string; nodes: string[]; claim: Claim; phase: Phase; workerVersion: number; pause: ReturnType<typeof interruptEdit>; interrupted: boolean };
+type Progress = { entered?: string; validating?: string; running?: string; nodes: string[]; claim: Claim; phase: Phase;
+  workerVersion: number; pause: ReturnType<typeof interruptEdit>; interrupted: boolean };
 
 function matchesTransition(commandId: string, runId: string, generation: number, range: { workerVersion: number; version: number }) {
   for (let version = range.workerVersion; version < range.version; version++) {
@@ -126,6 +128,7 @@ function workerPhase(run: RunRecord, owner: ParkCommand, current: Progress, vers
     return current.phase === "validating" ? "running" : undefined;
   }
   if (current.phase !== "running" && current.phase !== "node") return undefined;
+  current.entered = lifecycle.heartbeatAt;
   current.nodes.push(lifecycle.currentNodeId);
   return "node";
 }
@@ -208,7 +211,7 @@ function matchesRelease(commandId: string, runId: string, generation: number, { 
 function claimRevision(repositories: AuthorityRepositories, runId: string, progress: Progress, range: Range) {
   const command = repositories.lifecycleJournal.findRunRevision(runId, range.version, progress.pause !== undefined);
   if (!command || !revision(repositories, runId, command, range)) return undefined;
-  const parked = range.parked && range.version === range.through;
+  const parked = range.parked !== undefined && range.version === range.through;
   if (!parked && command.operation !== "pause" && !ownsClaim(command, runId, progress.claim)) return undefined;
   return { command, parked };
 }
@@ -239,7 +242,8 @@ export function checkClaimRelease(repositories: AuthorityRepositories, run: RunR
     if (parked || command.operation === "acknowledge-pause") {
       const answer = { ...range.answer, continuation: range.continuation, validating: progress.validating, running: progress.running, released: command.recordedAt };
       if (!parked && !matchesRelease(command.commandId, runId, generation, progress)) return undefined;
-      if (!provedCheckPrefix(repositories, run, range.descriptor, { generation, nodes: progress.nodes, answer, parked })) return undefined;
+      const interruptedAtNode = parked && range.parked === "interrupted" ? progress.entered : undefined;
+      if (!provedCheckPrefix(repositories, run, range.descriptor, { generation, nodes: progress.nodes, answer, parked, interruptedAtNode })) return undefined;
       return { version, generation, pause: progress.pause, parked };
     }
     if (!advancesClaim(run, command, progress, version)) return undefined;

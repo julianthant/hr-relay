@@ -59,7 +59,8 @@ function lostClaimPark(command: ParkCommand, run: ParkOwner, version: number): b
 function parkKind(command: ParkCommand, owner: ParkOwner, expectedVersion: number, { intent, lifecycle }: { intent: RequestedIntent; lifecycle: ParkedLifecycle }) {
   if (command.operation === "worker-transition") return workerPark(command, owner, lifecycle, expectedVersion) ? "claimed" : false;
   if (!("expectedVersion" in command.fence) || command.fence.expectedVersion !== expectedVersion || !recoveryPark(command, owner, intent, lifecycle)) return false;
-  return command.operation === "transition" ? "queued" : "claimed";
+  if (command.operation === "transition") return "queued";
+  return recoveryReason(intent, "absence-unused-before-crash") ? "claimed" : "interrupted";
 }
 
 export function authenticatedPark(repositories: AuthorityRepositories, run: RunRecord,

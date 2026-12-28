@@ -95,7 +95,7 @@ function continuationBindsIntent(request: NonNullable<ReturnType<typeof continua
     && request.startAt === intent.recheck.nodeId && request.expectedVersion === intent.recheck.expectedRunVersion;
 }
 type Check = { intent: RequestedIntent; queued: Applied & { generation: number; attemptedAt: number; verify(proved: Set<string>): boolean } };
-type CheckEnd = { descriptor: AnyWorkflowDescriptor | undefined; generation: number; recovery?: boolean; parked?: boolean;
+type CheckEnd = { descriptor: AnyWorkflowDescriptor | undefined; generation: number; recovery?: boolean; parked?: "claimed" | "interrupted";
   version: number; continuation: Applied["continuation"]; pause: RunRecord["pause"] };
 
 function continuationQueuedRun(repositories: AuthorityRepositories, run: RunRecord, intent: RequestedIntent, end: CheckEnd): Check["queued"] | undefined {
@@ -156,7 +156,7 @@ function authenticatedEdits(repositories: AuthorityRepositories, run: RunRecord,
     if (owner === undefined) return undefined;
     if (owner.operation === "claim-next" && !edits.pause) {
       const released = checkClaimRelease(repositories, run, owner, { version, descriptor: end.descriptor, answer: end.answer,
-        continuation: edits.continuation, through: end.version, parked: end.parked === true });
+        continuation: edits.continuation, through: end.version, parked: end.parked });
       if (!released || edits.generation !== undefined && released.generation !== edits.generation + edits.count) return undefined;
       edits.generation ??= released.generation;
       edits.count++;
@@ -167,7 +167,7 @@ function authenticatedEdits(repositories: AuthorityRepositories, run: RunRecord,
       if (!authenticatedRename(repositories, runId, version, edits.continuation) && !authenticatedBump(repositories, run, version, edits.continuation)) return undefined;
     } else if (!interruptRevision(repositories, run, version, edits)) return undefined;
   }
-  return parked === (end.parked === true) ? originalGeneration(end, edits) : undefined;
+  return parked === (end.parked !== undefined) ? originalGeneration(end, edits) : undefined;
 }
 
 function authenticatedBump(repositories: AuthorityRepositories, run: RunRecord, version: number, continuation: Applied["continuation"]): boolean {
@@ -270,6 +270,10 @@ function parkedEdit(repositories: AuthorityRepositories, runId: string, version:
   return authenticatedRename(repositories, runId, version, continuation) ? "renamed" : undefined;
 }
 
+function priorClaim(park: ReturnType<typeof authenticatedPark>) {
+  return park === "claimed" || park === "interrupted" ? park : undefined;
+}
+
 function authenticatedLatestPark(repositories: AuthorityRepositories, run: RunRecord,
   check: Check, { parks, descriptor }: { parks: TimelineEvent[]; descriptor: AnyWorkflowDescriptor | undefined }): boolean {
   let { intent, queued } = check;
@@ -294,7 +298,7 @@ function authenticatedLatestPark(repositories: AuthorityRepositories, run: RunRe
     const prior = priorCheck(intent, history, Boolean(renewed));
     if (!prior) return false;
     if (renewed) parks.pop();
-    const parked = renewed === "claimed";
+    const parked = priorClaim(renewed);
     const applied = continuationQueuedRun(repositories, run, prior, { descriptor, generation: queued.generation, parked,
       version: parked ? version : version - 1, continuation: queued.continuation, pause: undefined });
     if (!applied) return false;

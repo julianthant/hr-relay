@@ -993,6 +993,14 @@ node before checking the condition. A false condition there needs one transition
 skipped step. Each attempt needs its own transition and ordered start and finish facts.
 Relay matches each executed step within its claim. A replay cannot also finish a read
 attempt. A skip may be silent. Child joins and transaction steps keep their own identities.
+If a worker exits or loses its claim during a Check, recovery can leave one final
+probe start without a finish. Relay verifies the recovery command and park reason,
+the running transaction, run attempt, trace, claim generation and probe ordinal.
+The start must fall between entry to that node and release of the claim. A second
+start for that transaction or later work in the claim blocks restoration. The start
+supplies no result or checkpoint. A fresh Check still needs the earlier read proofs
+and an operator answer. An ordinary worker park or Pause still requires paired steps.
+
 Only failed attempts can precede a retry. A failed attempt can end in backoff only
 when that exact read implementation permits another attempt. Completion needs a fresh checkpoint with the
 final attempt’s observation origins. Each output leaf needs the declared provenance source
