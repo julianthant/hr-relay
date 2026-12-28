@@ -40,15 +40,23 @@ function stageLabel(substeps: readonly LogTimelineSubstep[]): string {
   return partly ? "Partly run" : "Not run";
 }
 
-function labelPending(stage: LogTimelineStage, labelOf: MemberLabel): readonly LogTimelineSubstep[] {
-  return stage.substeps.map(step => step.state === "pending" ? { ...step, statusLabel: labelOf(step) } : step);
+function closeOpen(substeps: readonly LogTimelineSubstep[], labelOf: MemberLabel): readonly LogTimelineSubstep[] {
+  return substeps.map((step): LogTimelineSubstep => {
+    if (step.state !== "active") return step;
+    const label = labelOf(step);
+    return { ...step, state: "pending", statusLabel: label === "Not run" ? "Not recorded" : label };
+  });
+}
+
+function labelUnfinished(stage: LogTimelineStage, labelOf: MemberLabel): readonly LogTimelineSubstep[] {
+  return closeOpen(stage.substeps.map(step => step.state === "pending" ? { ...step, statusLabel: labelOf(step) } : step), labelOf);
 }
 
 function endedStage(stage: LogTimelineStage, labelOf: MemberLabel): LogTimelineStage {
-  if (stage.state !== "pending") return stage;
-  const substeps = labelPending(stage, labelOf);
+  if (stage.state !== "pending" && stage.state !== "active") return { ...stage, substeps: closeOpen(stage.substeps, labelOf) };
+  const substeps = labelUnfinished(stage, labelOf);
   const statusLabel = stageLabel(substeps);
-  if (statusLabel !== "Not run") return { ...stage, substeps, statusLabel };
+  if (statusLabel !== "Not run") return { ...stage, state: "pending", substeps, statusLabel };
   const { time: _time, durationLabel: _durationLabel, ...unrun } = stage;
   return { ...unrun, substeps, statusLabel };
 }
@@ -77,9 +85,10 @@ function provesStop(stage: LogTimelineStage, { header, timeline }: EndedRun["det
 }
 
 function stoppedStage(stage: LogTimelineStage, labelOf: MemberLabel, proven: boolean): LogTimelineStage {
-  if (!proven) return { ...stage, substeps: labelPending(stage, labelOf) };
+  if (!proven) return { ...stage, substeps: labelUnfinished(stage, labelOf) };
   const last = stage.substeps.findLastIndex(step => step.state !== "pending");
-  return { ...stage, substeps: stage.substeps.map((step, index) => index > last ? { ...step, statusLabel: "Not reached" } : step) };
+  const reached = stage.substeps.map((step, index) => index > last ? { ...step, statusLabel: "Not reached" } : step);
+  return { ...stage, substeps: closeOpen(reached, labelOf) };
 }
 
 function unreachedStage(stage: LogTimelineStage): LogTimelineStage {
