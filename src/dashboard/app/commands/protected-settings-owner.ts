@@ -14,11 +14,18 @@ export function sameProtectedOwner(original: CommandExecutionScope, current: Com
 
 type ProofAttempt = Pick<RetainedCommandAttempt, "request" | "outcome">;
 
-export function protectedReceipt({ request, outcome }: ProofAttempt) {
+function appliedReply({ request, outcome }: ProofAttempt) {
   const result = outcome?.reply;
   if (!result || !("state" in result) || (result.state !== "applied" && result.state !== "already-applied")) return;
-  const command = ProtectedSettingsCommandRequestSchema.safeParse(request);
-  if (!command.success || result.commandId !== request.commandId || outcome?.commandId !== request.commandId) return;
+  if (result.commandId !== request.commandId || outcome?.commandId !== request.commandId) return;
+  return result;
+}
+
+export function protectedReceipt(attempt: ProofAttempt) {
+  const result = appliedReply(attempt);
+  if (!result) return;
+  const command = ProtectedSettingsCommandRequestSchema.safeParse(attempt.request);
+  if (!command.success) return;
   const target = result.affectedTargets[0];
   if (target?.family !== "protected-settings" || target.revision !== command.data.target.expectedRevision + 1) return;
   if (!ProtectedSettingsReadbackSchema.safeParse({ revision: result.revision, entries: result.entries }).success) return;

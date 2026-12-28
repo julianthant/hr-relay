@@ -34,6 +34,20 @@ function explicitSet(operation: Editor["protectedEditor"]["draft"][Name]): boole
   return operation?.kind === "set" && operation.explicit === true;
 }
 
+function pencilState(editor: Editor, name: Name, open: boolean, readOnly: boolean) {
+  const credentials = editor.protectedEditor;
+  const operation = credentials.draft[name];
+  if (editor.editor.state !== "loaded") return;
+  const authority = editor.editor.document.protectedSettings;
+  const stored = authority.state === "available" ? authority.entries[name] : undefined;
+  const disabled = readOnly || credentials.pencilUnavailable || credentials.locked || editor.readProblem !== undefined || authority.state !== "available";
+  const typed = operation?.kind === "set" ? operation.raw.trim() : "";
+  const changed = changedCredential(name, stored, typed);
+  const waiting = pendingUsername(name, open, typed, credentials.deferredField === name || credentials.savingNames.includes(name));
+  const shown = authority.state === "unknown" ? "Unavailable" : shownCredential(name, stored, waiting);
+  return { disabled, changed, shown };
+}
+
 export function ProtectedPencilRow({ editor, name, label }: {
   editor: Editor; name: Name; label: string;
 }) {
@@ -55,14 +69,9 @@ export function ProtectedPencilRow({ editor, name, label }: {
     if (readOnly) discardExplicit();
     return () => dispose();
   }, [readOnly]);
-  if (editor.editor.state !== "loaded") return null;
-  const authority = editor.editor.document.protectedSettings;
-  const stored = authority.state === "available" ? authority.entries[name] : undefined;
-  const disabled = readOnly || credentials.pencilUnavailable || credentials.locked || editor.readProblem !== undefined || authority.state !== "available";
-  const typed = operation?.kind === "set" ? operation.raw.trim() : "";
-  const changed = changedCredential(name, stored, typed);
-  const waiting = pendingUsername(name, open, typed, credentials.deferredField === name || credentials.savingNames.includes(name));
-  const shown = authority.state === "unknown" ? "Unavailable" : shownCredential(name, stored, waiting);
+  const state = pencilState(editor, name, open, readOnly);
+  if (!state) return null;
+  const { disabled, changed, shown } = state;
   const close = (): void => {
     credentials.reset(name);
     credentials.setExplicitSave(false);

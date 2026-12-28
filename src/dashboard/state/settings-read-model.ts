@@ -160,11 +160,17 @@ export function clearSettingsReads(client: object): void {
   sharedReads.delete(client);
 }
 
-export function useSettingsRead<Value>(client: object, name: string, input?: Omit<ReadOptions, "name"> & { actorId?: string; descriptorFingerprint?: string }): SettingsRead<Value> {
+type ReadScope = Omit<ReadOptions, "name"> & { actorId?: string; descriptorFingerprint?: string };
+
+function readCoordinate(binding: ReturnType<typeof useDashboardCommandBinding>, input?: ReadScope) {
+  return canonicalJsonStringify([input?.actorId ?? binding?.scope.actorId ?? null,
+    input?.descriptorFingerprint ?? binding?.authority.epoch.bootstrap.descriptorHash ?? null]);
+}
+
+export function useSettingsRead<Value>(client: object, name: string, input?: ReadScope): SettingsRead<Value> {
   const binding = useDashboardCommandBinding();
   const authority = binding?.authority.epoch ?? client;
-  const coordinate = canonicalJsonStringify([input?.actorId ?? binding?.scope.actorId ?? null,
-    input?.descriptorFingerprint ?? binding?.authority.epoch.bootstrap.descriptorHash ?? null]);
+  const coordinate = readCoordinate(binding, input);
   const { invalidation, shared } = input ?? {};
   const resource = useMemo(() => scopedSettingsRead<Value>(client, authority, coordinate, { name, invalidation, shared }), [client, authority, coordinate, name, invalidation, shared]);
   const previous = useRef({ client, resource });

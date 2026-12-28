@@ -38,7 +38,7 @@ export function protectedValue(name: ProtectedSettingsName, raw: string): unknow
 
 export function protectedCommand(binding: DashboardCommandBinding, available: Available, draft: ProtectedDraft): ProtectedSettingsAttempt {
   const entries = ProtectedSettingsPatchSchema.parse(Object.fromEntries(Object.entries(draft).map(([name, operation]) => [name,
-    operation.kind === "clear" ? { clear: true } : { set: protectedValue(name as ProtectedSettingsName, operation.raw) },
+    operation.kind === "clear" ? { clear: true } : { set: protectedValue(ProtectedSettingsNameSchema.parse(name), operation.raw) },
   ])));
   return deepFreeze(ProtectedSettingsCommandRequestSchema.parse({ family: "settings", type: "apply-protected-settings", commandId: crypto.randomUUID(), requestedAt: binding.authority.now(), requestedBy: binding.scope.actorId, source: "settings-surface",
     target: { expectedRevision: available.readback.revision }, payload: { protectedSchemaHash: available.protectedSchemaHash, writeId: crypto.randomUUID(), entries } }));
@@ -49,6 +49,16 @@ export function codedState(state: "refused" | "unconfirmed", code: "PROTECTED_SE
 }
 
 const verifying = new WeakSet<Retained["request"]>();
+
+function recoverDocument(owner: DashboardCommandBinding, request: Retained["request"], input: ProtectedInput, document: EditableSettingsWire | undefined) {
+  const retained = retainedProtectedAttempt(owner);
+  if (!retained || retained.request !== request || request.family !== "settings" || request.type !== "apply-protected-settings") return;
+  const names = Object.keys(request.payload.entries);
+  if (document?.protectedSettings.state !== "available") input.onUnconfirmed?.();
+  if (document !== undefined) input.acceptReadback(document);
+  const confirmed = document && protectedOwnerProof(retained, document) && owner.executor.resolve(request.commandId, true, owner.scope, document);
+  return { names, confirmed };
+}
 
 export function createProtectedSaver(binding: DashboardCommandBinding | undefined, input: ProtectedInput, [live, pending]: SaveRefs, [setSave, clearDraft, markFailed]: SaveSetters) {
   const release = (landed: boolean, names: readonly string[]): void => {
@@ -64,13 +74,9 @@ export function createProtectedSaver(binding: DashboardCommandBinding | undefine
     setSave(codedState("unconfirmed", "COMMAND_OUTCOME_UNCERTAIN"));
     const document = await recovery.read;
     if (!live() || pending.current !== attempt.commandId || !binding.executor.isCurrentAuthority(binding.scope)) return;
-    const retained = retainedProtectedAttempt(binding);
-    if (!retained || retained.request !== recovery.request || retained.request.family !== "settings" || retained.request.type !== "apply-protected-settings") return;
-    const names = Object.keys(retained.request.payload.entries);
-    if (document?.protectedSettings.state !== "available") input.onUnconfirmed?.();
-    if (document !== undefined) input.acceptReadback(document);
-    if (document && protectedOwnerProof(retained, document) && binding.executor.resolve(attempt.commandId, true, binding.scope, document)) release(true, names);
-    else clearDraft(names);
+    const result = recoverDocument(binding, recovery.request, input, document);
+    if (result?.confirmed) release(true, result.names);
+    else if (result) clearDraft(result.names);
   };
   const announce = (names: readonly string[], next: SettingsSaveState, document: EditableSettingsWire | undefined): void => {
     if (document?.protectedSettings.state !== "available") return;

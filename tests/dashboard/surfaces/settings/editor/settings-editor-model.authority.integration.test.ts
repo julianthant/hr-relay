@@ -4,14 +4,13 @@ import { createProfileFixtureSet } from "../../../../support/helpers/admission-f
 import assert from "node:assert/strict";
 import { act,createElement,StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import type { DashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../../../src/dashboard/state/client-context.js";
 import { useEditableSettings } from "../../../../../src/dashboard/surfaces/settings/editor/settings-editor-model.js";
 import { EditableSettingsWireSchema,type EditableSettingsWire } from "../../../../../src/models/dashboard/settings-editor.js";
 import { createErrorCatalogFailure,formatErrorCatalogFailure } from "../../../../../src/models/failures/error-catalog.js";
 import { FixtureCommandBinding } from "../../../../support/helpers/dashboard/command-binding.js";
 import { dropKeptResults } from "../../../../../src/dashboard/state/async-resource.js";
-import { createRowStore, type RowStoreWriter } from "../../../../../src/dashboard/client/index.js";
+import { createRowStore, type DashboardClient, type RowStoreWriter } from "../../../../../src/dashboard/client/index.js";
 import { ProtectedSettingsCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
 import { StreamRowSchema } from "../../../../../src/models/dashboard/subscription.js";
 import { syntheticSettingsAuthority } from "../../../../support/helpers/dashboard/settings-harness.js";
@@ -27,7 +26,6 @@ function deliverSettingsRow(rows: RowStoreWriter, document: EditableSettingsWire
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
-
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
@@ -369,11 +367,9 @@ it("closing Settings mid-read retires that visit's read: a reopen reads again an
   assert.equal(controller?.editor.state === "loaded" ? controller.editor.document.revision : undefined, reopened.revision);
 });
 
-it.each(["failed", "unchanged", "missing", "mismatch", "identical", "skipped", "lost", "lost-unavailable", "applied", "epoch", "refused", "away"] as const)(
-  "checks a late protected reply against fresh owner evidence when the read is %s", async problem => {
+it.each(["failed", "unchanged", "missing", "mismatch", "identical", "skipped", "lost", "lost-unavailable", "applied", "epoch", "refused", "away"] as const)("checks a late protected reply against fresh owner evidence when the read is %s", async problem => {
   const h = await setup();
-  const owner = crypto.randomUUID();
-  const reply = Promise.withResolvers<void>();
+  const owner = crypto.randomUUID(), reply = Promise.withResolvers<void>();
   const control = () => h.controller().protectedEditor;
   const client = { ...h.client, executeCommand: async (request: unknown) => {
     h.writes.push(request);
@@ -398,7 +394,7 @@ it.each(["failed", "unchanged", "missing", "mismatch", "identical", "skipped", "
   assert.equal(h.writes.length, 1);
   if (problem === "skipped") h.authority.protectedApply({ ucpathUserId: { set: "synthetic-original" } });
   let saved = h.authority.read();
-  if (problem === "identical" || problem === "mismatch") {
+  if (["identical", "mismatch"].includes(problem)) {
     const competitor = await syntheticSettingsAuthority(profileFixtures.create);
     cleanups.push(competitor.close);
     const value = problem === "identical" ? "synthetic-original" : "synthetic-competitor";
@@ -413,7 +409,7 @@ it.each(["failed", "unchanged", "missing", "mismatch", "identical", "skipped", "
   if (problem === "away") await act(async () => reply.resolve());
   if (problem !== "epoch") await h.workspace(client, owner, 1);
   assert.ok(h.binding().scope.authority !== original.scope.authority);
-  if (problem === "refused" || problem === "away" || problem === "epoch") {
+  async function checkReplacement() {
     await act(async () => reply.resolve());
     const after = executor.retainedAttempts().find(item => item.request === original.request);
     assert.equal(after?.outcome?.commandId, id);
@@ -425,16 +421,15 @@ it.each(["failed", "unchanged", "missing", "mismatch", "identical", "skipped", "
     assert.equal(control().verification?.retry, undefined);
     assert.equal(executor.resolve(id, true, h.binding().scope, saved), undefined);
     assert.equal(h.writes.length, 1);
-    return;
   }
+  if (["refused", "away", "epoch"].includes(problem)) return checkReplacement();
   const before = h.controller().editor;
   assert.ok(before.state === "loaded");
   assert.deepEqual(before.document, h.newer);
   assert.equal(control().locked, true);
   assert.equal(control().verification?.retry, undefined);
   const evidence = problem === "unchanged" ? h.newer : problem === "missing"
-    ? EditableSettingsWireSchema.parse({ ...saved, protectedSettings: {
-      state: "unknown", rows: saved.protectedSettings.rows, reason: "credential-store-unavailable" } }) : saved;
+    ? EditableSettingsWireSchema.parse({ ...saved, protectedSettings: { state: "unknown", rows: saved.protectedSettings.rows, reason: "credential-store-unavailable" } }) : saved;
   let checks = 0;
   h.setRead(async () => {
     checks++;
@@ -444,50 +439,56 @@ it.each(["failed", "unchanged", "missing", "mismatch", "identical", "skipped", "
   await act(async () => reply.resolve());
   await vi.waitFor(() => assert.equal(checks, 1));
   const retained = () => executor.retainedAttempts().find(item => item.request === original.request);
-  const receipt = retained()?.outcome?.reply;
-  if (problem === "lost" || problem === "lost-unavailable") assert.equal(receipt, undefined);
-  else assert.ok(receipt && "state" in receipt && receipt.state === "applied" && receipt.commandId === id);
-  assert.equal(retained()?.outcome?.commandId, id);
-  assert.equal(retained()?.outcome?.kind, "uncertain");
-  assert.equal(control().locked, true);
-  assert.equal(control().save.state, "unconfirmed");
-  assert.deepEqual(h.problems, []);
+  function checkReceipt() {
+    const result = retained()?.outcome?.reply;
+    if (problem === "lost" || problem === "lost-unavailable") assert.equal(result, undefined);
+    else assert.ok(result && "state" in result && result.state === "applied" && result.commandId === id);
+    assert.equal(retained()?.outcome?.commandId, id);
+    assert.equal(retained()?.outcome?.kind, "uncertain");
+    assert.equal(control().locked, true);
+    assert.equal(control().save.state, "unconfirmed");
+    assert.deepEqual(h.problems, []);
+    return result;
+  }
+  const receipt = checkReceipt();
   h.setRead(async () => {
     checks++;
     return problem === "applied" ? saved : evidence;
   });
-  if (problem === "applied") {
-    const retry = control().verification?.retry;
-    assert.ok(retry);
-    await act(async () => retry());
-    assert.equal(checks, 2);
-    assert.equal(retained()?.outcome?.kind, "confirmed");
-    assert.equal(retained()?.outcome?.reply, receipt);
-    assert.equal(control().locked, false);
-    const editor = h.controller().editor;
-    assert.ok(editor.state === "loaded");
-    assert.deepEqual(editor.document, saved);
-  } else {
-    if (problem === "failed") {
-      const verify = control().verification?.retry;
-      assert.ok(verify);
-      h.setRead(async () => { throw new Error("still unavailable"); });
-      await act(async () => verify());
-    } else assert.equal(control().verification?.retry, undefined);
-    const { scope } = h.binding();
-    const proof = problem === "failed" ? undefined : evidence;
-    assert.equal(executor.resolve(id, true, scope, proof), undefined);
-    assert.equal(executor.resolve(id, false, scope, proof), undefined);
-    await act(async () => h.controller().reload());
-    assert.equal(control().locked, true);
-    assert.equal(retained()?.outcome?.kind, "uncertain");
+  async function checkRecovery() {
+    if (problem === "applied") {
+      const retry = control().verification?.retry;
+      assert.ok(retry);
+      await act(async () => retry());
+      assert.equal(checks, 2);
+      assert.equal(retained()?.outcome?.kind, "confirmed");
+      assert.equal(retained()?.outcome?.reply, receipt);
+      assert.equal(control().locked, false);
+      const editor = h.controller().editor;
+      assert.ok(editor.state === "loaded");
+      assert.deepEqual(editor.document, saved);
+    } else {
+      if (problem === "failed") {
+        const verify = control().verification?.retry;
+        assert.ok(verify);
+        h.setRead(async () => { throw new Error("still unavailable"); });
+        await act(async () => verify());
+      } else assert.equal(control().verification?.retry, undefined);
+      const { scope } = h.binding();
+      const proof = problem === "failed" ? undefined : evidence;
+      assert.equal(executor.resolve(id, true, scope, proof), undefined);
+      assert.equal(executor.resolve(id, false, scope, proof), undefined);
+      await act(async () => h.controller().reload());
+      assert.equal(control().locked, true);
+      assert.equal(retained()?.outcome?.kind, "uncertain");
+    }
   }
+  await checkRecovery();
   assert.equal(h.writes.length, 1);
   assert.equal(control().dirtyCount, 0);
 });
 
-it.each(["identical", "skipped", "unavailable", "mismatch", "stale"] as const)(
-  "holds a same-owner lost save when the read is %s", async problem => {
+it.each(["identical", "skipped", "unavailable", "mismatch", "stale"] as const)("holds a same-owner lost save when the read is %s", async problem => {
   const h = await setup();
   const client = { ...h.client, executeCommand: async (request: unknown) => {
     h.writes.push(request);
