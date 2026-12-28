@@ -5,6 +5,8 @@ import { createRoot } from "react-dom/client";
 import { it, vi } from "vitest";
 import { ActivityView } from "../../../../src/dashboard/surfaces/activity/activity-view.js";
 import { ACTIVITY_SAMPLE_RANGE, activitySample } from "../../../support/fixtures/dashboard/activity-sample.js";
+import { useActivityWiring } from "../../../../src/dashboard/state/activity-wiring-adapter.js";
+import { clientOf, selection, sources } from "../../../support/helpers/dashboard/activity-wiring-fixtures.js";
 import { AnalyticsSections } from "../../../../src/dashboard/surfaces/activity/analytics-view.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -85,14 +87,15 @@ it("inspects a Runs bucket in place and restores the right scope after pointer a
     await show(data);
     const cells = host.querySelectorAll<HTMLElement>('section[aria-label="Runs"] [role="gridcell"]');
     const heading = () => host.querySelector("[data-analytics-period]")?.textContent;
-    const figures = () => [...host.querySelectorAll(".analytics-legend dd")].map(item => item.textContent);
+    const figures = () => [...host.querySelectorAll(".analytics-legend dd")].map(item => [...item.children].map(child => child.textContent).join(" "));
     const totals = figures();
     const table = host.querySelector('table[aria-label="Workflows"]')?.textContent;
     const pointer = (i: number, type: string) => act(async () => cells[i].dispatchEvent(new MouseEvent(type, { bubbles: true })));
     const key = (value: string) => act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true })));
     await pointer(4, "pointerover");
     assert.equal(heading(), "Sep 24, 2026");
-    assert.deepEqual(figures(), ["6", "467%", "233%", "00%", "2m 14s"]);
+    assert.deepEqual(figures(), ["6", "4 67%", "2 33%", "0 0%", "2m 14s"]);
+    assert.ok(!host.querySelector(".analytics-legend button"));
     assert.ok(!host.querySelector(".ds-chart-tip, .ds-chart-guide, [role=tooltip]"));
     assert.equal(host.querySelector('table[aria-label="Workflows"]')?.textContent, table);
     const bars = [...host.querySelectorAll<HTMLElement>(".analytics-stack")];
@@ -105,10 +108,11 @@ it("inspects a Runs bucket in place and restores the right scope after pointer a
     await pointer(4, "pointerout");
     assert.equal(heading(), "Sep 20 – 26, 2026");
     assert.deepEqual(figures(), totals);
+    assert.equal(host.querySelectorAll(".analytics-legend button").length, 2);
     assert.ok(bars.every(bar => bar.style.opacity === "1"));
     await key("Home");
     assert.equal(heading(), "Sep 20, 2026");
-    assert.deepEqual(figures(), ["0", "0—", "0—", "0—", "—"]);
+    assert.deepEqual(figures(), ["0", "0 —", "0 —", "0 —", "—"]);
     await pointer(4, "pointerover");
     assert.equal(heading(), "Sep 24, 2026");
     await pointer(4, "pointerout");
@@ -121,12 +125,49 @@ it("inspects a Runs bucket in place and restores the right scope after pointer a
     assert.equal(heading(), "Sep 26, 2026");
     await act(async () => cells[6].blur());
     assert.deepEqual(figures(), totals);
+    const touch = (type: string) => act(async () => cells[2].dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true }), { pointerType: "touch" })));
+    await touch("pointerdown");
+    await touch("pointerup");
+    await touch("pointerout");
+    assert.equal(heading(), "Sep 22, 2026");
+    await act(async () => cells[2].blur());
+    assert.deepEqual(figures(), totals);
     await pointer(0, "pointerover");
     assert.equal(heading(), "Sep 20, 2026");
     await show(activitySample(range, "incomplete"));
     assert.equal(heading(), "Sep 20 – 26, 2026");
     assert.equal(figures().at(-1), "—");
     assert.equal(onSelection.mock.calls.length, 0);
+    assert.equal(period.onRange.mock.calls.length, 0);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("reads the report once and inspects its measured terminal samples without browsing", async () => {
+  const selected = selection([{ status: "done", durationMs: 0 }, { status: "failed", durationMs: 42000 }]);
+  const client = clientOf(selected);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const period = { range: selected.report, today: selected.report.to, onRange: vi.fn() };
+  function Scene() {
+    const { data } = useActivityWiring(client, selected.report, null, { enabled: true, sources });
+    return createElement(ActivityView, { data, period });
+  }
+  try {
+    await act(async () => root.render(createElement(Scene)));
+    const day = host.querySelector<HTMLElement>('section[aria-label="Runs"] [role="gridcell"][aria-label*="Done 1"]');
+    assert.ok(day);
+    await act(async () => day.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })));
+    assert.equal(host.querySelector("[data-analytics-period]")?.textContent, "Aug 3, 2026");
+    assert.equal(host.querySelector(".analytics-legend > :last-child dd")?.textContent, "<1s");
+    await act(async () => day.dispatchEvent(new MouseEvent("pointerout", { bubbles: true })));
+    assert.equal(vi.mocked(client.activityPopulation).mock.calls.length, 1);
+    assert.equal(vi.mocked(client.readActivityPopulation).mock.calls.length, 0);
     assert.equal(period.onRange.mock.calls.length, 0);
   } finally {
     await act(async () => root.unmount());
