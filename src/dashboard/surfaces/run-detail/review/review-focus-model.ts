@@ -29,7 +29,11 @@ function focusBlocker(body: HTMLElement | null, { record, approvalError }: Recor
 }
 
 export function refocusRecord(review: HTMLElement | null, id: string | undefined): void {
-  requestAnimationFrame(() => focusRecord(review, id, HEADING, true));
+  const previous = document.activeElement;
+  requestAnimationFrame(() => {
+    const active = document.activeElement;
+    if (active === previous || active === document.body) focusRecord(review, id, HEADING, true);
+  });
 }
 
 export function useHeadingFocusOnSwap() {

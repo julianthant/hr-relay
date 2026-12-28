@@ -589,8 +589,9 @@ of its checkbox. The disabled checkbox returns while you type and until the next
 keep their place and height.
 Keyboard focus on the record stays there when a repair starts or ends.
 If the review cannot refresh during a repair, Refresh failed appears beside the notice.
-Discard changes restores that record's last saved choice, moves focus to
-that record and lets other records' edits save. Saving normalizes spacing and recognized US state
+Discard changes restores that record's last saved choice and lets other records' edits save.
+Focus returns to the record heading unless the operator has already moved focus elsewhere.
+Saving normalizes spacing and recognized US state
 names. A blank Address 2 stays explicitly blank.
 Approval remains blocked until the selected records have consistent, complete address evidence.
 Review uses the workflow's contact selection rule. Selected records for one employee block approval
