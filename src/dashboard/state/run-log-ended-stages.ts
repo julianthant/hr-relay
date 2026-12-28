@@ -95,9 +95,42 @@ function unreachedStage(stage: LogTimelineStage): LogTimelineStage {
   return { ...stage, statusLabel: "Not reached", substeps: stage.substeps.map(step => ({ ...step, statusLabel: "Not reached" })) };
 }
 
+type Visit = Readonly<{ stepId: string | undefined; order: number; ran: boolean }>;
+
+function visitsOf({ timeline }: EndedRun["detail"]): readonly Visit[] {
+  const members = timeline.steps?.flatMap(step => step.members) ?? [];
+  return timeline.events.map(event => {
+    const { nodeId, order } = requireNative(event.native);
+    const owner = nodeId === undefined ? undefined : members.find(member => member.nodeId === nodeId || member.additionalNodeIds?.includes(nodeId));
+    return { stepId: owner?.nodeId, order, ran: event.state !== "skipped" };
+  });
+}
+
+function wentPast(visits: readonly Visit[], steps: readonly LogTimelineSubstep[], later: readonly LogTimelineSubstep[]): boolean {
+  const last = visits.findLast(visit => steps.some(step => step.id === visit.stepId));
+  return last !== undefined && visits.some(visit => visit.ran && visit.order > last.order && later.some(step => step.id === visit.stepId));
+}
+
+function waitsOnChildRuns(stage: LogTimelineStage): boolean {
+  return stage.state !== "pending" && stage.substeps.length > 0 && stage.substeps.every(step => step.state === "pending");
+}
+
+function passedTimeline(stages: readonly LogTimelineStage[], detail: EndedRun["detail"]): readonly LogTimelineStage[] {
+  const visits = visitsOf(detail).toSorted((a, b) => a.order - b.order);
+  return stages.map((stage, index) => {
+    if (stage.state !== "active") return stage;
+    const next = stages.slice(index + 1), later = next.flatMap(({ substeps }) => substeps);
+    const waiting = next.some(waitsOnChildRuns);
+    const substeps = stage.substeps.flatMap((step, position) =>
+      waiting || wentPast(visits, [step], [...stage.substeps.slice(position + 1), ...later]) ? closeOpen([step], recordLabel) : [step]);
+    if (substeps.every((step, position) => step === stage.substeps[position])) return stage;
+    return waiting || wentPast(visits, stage.substeps, later) ? { ...stage, state: "pending", substeps, statusLabel: stageLabel(substeps) } : { ...stage, substeps };
+  });
+}
+
 export function endedTimeline(stages: readonly LogTimelineStage[], run: EndedRun): readonly LogTimelineStage[] {
   const { header, outcome } = run.detail;
-  if (outcome.state !== "terminal") return stages;
+  if (outcome.state !== "terminal") return passedTimeline(stages, run.detail);
   const labelOf = memberLabels(run);
   const stopped = header.status === "failed" || header.status === "cancelled" ? header.status : undefined;
   const last = stages.findLastIndex(stage => stage.state !== "pending" || stage.substeps.some(step => step.state !== "pending"));
