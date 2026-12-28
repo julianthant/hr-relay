@@ -152,7 +152,7 @@ nav:has(> .log-strip) + [data-log-notices] + div > [aria-label="Run logs"] { pad
 .log-step-card p { margin: 0; }
 .log-step-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .log-step-card-head:not(:last-child) { padding-bottom: 6px; border-bottom: 1px solid var(--ui-stroke); }
-.log-step-card-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--ui-primary); }
+.log-step-card-title { min-width: 0; overflow-wrap: anywhere; font-weight: 500; color: var(--ui-primary); }
 .log-step-card-meta { flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ui-muted); }
 .log-step-card-rows { margin: 0; padding: 6px 0 0; list-style: none; }
 .log-step-card-rows li { display: flex; height: 20px; align-items: center; gap: 8px; line-height: 20px; }
