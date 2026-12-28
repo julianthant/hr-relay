@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { act } from "react";
 import { it, vi } from "vitest";
 import { chatGptStatusFixture } from "../../../support/helpers/chatgpt-status-fixture.js";
+import { FIXTURE_DAY_WIRE } from "../../../support/helpers/dashboard/mock-world/fixture-queue.js";
 
+const dayRoute = `/?day=${FIXTURE_DAY_WIRE.day}`;
 const form = '#dashboard-settings-content .settings-compact-form';
 const leaf = '[data-slot="skeleton"]';
 
@@ -16,6 +18,13 @@ function generalLoading(host: HTMLElement, waiting: boolean) {
   for (const part of leaves) assert.equal(part.classList.contains("invisible"), waiting);
   const outside = [...host.querySelectorAll(leaf)].filter(part => !part.closest(form) && !part.closest(".invisible, [hidden]"));
   assert.equal(outside.length, 0);
+}
+
+function generalDestination(host: HTMLElement, url: string) {
+  assert.equal(window.location.href, url);
+  const current = host.querySelectorAll('nav[aria-label="Settings sections"] a[aria-current="page"]');
+  assert.deepEqual([...current].map(link => link.getAttribute("href")), ["?settings=general"]);
+  assert.equal(current[0].textContent, "General");
 }
 
 async function click(host: HTMLElement, selector: string) {
@@ -52,12 +61,15 @@ it.each([250, 299, 300])("keeps the General opening delay when Settings code arr
       await (requests > 3 ? refresh.promise : read.promise);
     }
     return server(url, init);
-  });
+  }, dayRoute);
   const { host } = app;
   try {
     await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000 });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await click(host, "#settings-gear");
+    const opening = new URL(window.location.href);
+    assert.deepEqual(opening.searchParams.getAll("day"), [FIXTURE_DAY_WIRE.day]);
+    assert.deepEqual(opening.searchParams.getAll("settings"), [""]);
     assert.equal(requests, 0);
     await advance(Math.min(handoff, 299));
     if (handoff === 300) {
@@ -70,6 +82,7 @@ it.each([250, 299, 300])("keeps the General opening delay when Settings code arr
       await vi.dynamicImportSettled();
     });
     assert.equal(requests, 1);
+    generalDestination(host, opening.href);
     if (handoff < 300) {
       generalLoading(host, true);
       await advance(299 - handoff);
@@ -77,6 +90,7 @@ it.each([250, 299, 300])("keeps the General opening delay when Settings code arr
       await advance(1);
     }
     generalLoading(host, false);
+    generalDestination(host, opening.href);
     await click(host, '[aria-label="Close settings"]');
     await advance(100);
     assert.equal(host.querySelectorAll(form).length, 0);
@@ -90,8 +104,10 @@ it.each([250, 299, 300])("keeps the General opening delay when Settings code arr
     await advance(249);
     generalLoading(host, true);
     assert.equal(requests, 3);
+    generalDestination(host, opening.href);
     await act(async () => read.resolve());
     assert.ok(host.querySelector("form.settings-compact-form"));
+    generalDestination(host, opening.href);
     await advance(1);
     assert.equal(host.querySelectorAll(form + " " + leaf).length, 0);
     await click(host, '[aria-label="Close settings"]');
@@ -119,6 +135,7 @@ function assistantLayout(host: HTMLElement, rows: number) {
 }
 
 it.each([
+  { section: "budgets", deepLink: false, rows: 2 },
   { section: "display", deepLink: false, rows: 2 },
   { section: "display", deepLink: false, rows: 3 },
   { section: "annual-dates", deepLink: true, rows: 2 },
@@ -130,7 +147,8 @@ it.each([
   const read = Promise.withResolvers<void>();
   const status = chatGptStatusFixture({ state: "signed-out" });
   const account = rows === 2 ? status : { ...status, assistantAccess: { mode: "subscription", apiKeyAvailable: false } };
-  const route = "/?settings=" + section;
+  const route = new URL(dayRoute, window.location.origin);
+  route.searchParams.set("settings", section);
   const app = await start({
     "/api/v1/profile/state": () => Response.json(active),
     "/api/v1/settings/chatgpt-account": () => Response.json(account),
@@ -138,7 +156,7 @@ it.each([
     const { pathname, search } = new URL(url);
     if (pathname === "/api/v1/settings/editable" && !search) await read.promise;
     return server(url, init);
-  }, deepLink ? route : "/");
+  }, deepLink ? route.href : dayRoute);
   const { host } = app;
   try {
     if (deepLink) {
@@ -161,17 +179,21 @@ it.each([
       await vi.dynamicImportSettled();
     });
     assistantLayout(host, rows);
+    generalDestination(host, route.href);
     assert.ok(host.querySelector(form + "[data-loading-layout]"));
     if (deepLink) assert.deepEqual(app.frames, ["loading"]);
     else {
+      generalLoading(host, true);
       await advance(49);
       generalLoading(host, true);
       await advance(1);
       generalLoading(host, false);
+      generalDestination(host, route.href);
     }
     await act(async () => read.resolve());
     assert.ok(host.querySelector("form.settings-compact-form"));
     assistantLayout(host, rows);
+    generalDestination(host, route.href);
     if (deepLink) assert.deepEqual(app.frames, ["loading", "dashboard"]);
   } finally {
     code.resolve();

@@ -216,11 +216,10 @@ async function generalFrame(page: Page, pending: boolean) {
     if (!form || !target?.getClientRects().length || !target.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return null;
     const assistant = [...document.querySelectorAll('#dashboard-settings-content .ds-form-group[aria-label="Assistant"] > .settings-compact-row')];
     const rows = [...form.querySelectorAll(".ds-form-group > .settings-compact-row")];
-    const boxes = [form, ...assistant, ...rows].map(element => {
-      const { x, y, width, height } = element.getBoundingClientRect();
-      return { x, y, width, height };
-    });
-    return { boxes, labels: assistant.map(row => row.textContent), rows: rows.length };
+    const boxes = [form, ...assistant, ...rows].map(element => element.getBoundingClientRect())
+      .map(({ x, y, width, height }) => ({ x, y, width, height }));
+    const links = [...document.querySelectorAll('nav[aria-label="Settings sections"] a[aria-current="page"]')].map(link => [link.textContent, link.getAttribute("href")]);
+    return { boxes, labels: assistant.map(row => row.textContent), rows: rows.length, links, url: location.href };
   }, { selector: SETTINGS_FORM + (pending ? "[data-loading-layout]" : ":is(form)"), pending });
   const value = await frame.jsonValue();
   if (!value) throw new Error("Missing General frame");
@@ -229,8 +228,7 @@ async function generalFrame(page: Page, pending: boolean) {
 
 function settingsGeometry(name: string, assistantAccess?: AssistantAccessView) {
   test(`General keeps its layout through code and data loading ${name}`, async ({ dashboard, page, seeded }) => {
-    const status = chatGptStatusFixture({ state: "signed-out" });
-    const account = ChatGptAccountStatusSchema.parse({ ...status, assistantAccess });
+    const account = ChatGptAccountStatusSchema.parse({ ...chatGptStatusFixture({ state: "signed-out" }), assistantAccess });
     await page.route(seeded.baseUrl + "/api/v1/environment", route => route.fulfill({ json: { kind: "installed", profile: "development" } }));
     await page.route(seeded.baseUrl + "/api/v1/settings/chatgpt-account", route => route.fulfill({ json: account }));
     const { script, requests, editorResponse } = await holdSettingsCode(page, seeded.baseUrl);
@@ -250,9 +248,13 @@ function settingsGeometry(name: string, assistantAccess?: AssistantAccessView) {
     await expect(page.locator(THEME_FIELD)).toBeVisible();
     const settled = await generalFrame(page, false);
     expect(requests).toEqual(["GET script", "GET editor"]);
+    expect(new URL(code.url).searchParams.getAll("day")).toEqual([seeded.day]);
+    expect(new URL(code.url).searchParams.getAll("settings")).toEqual([""]);
     const usesKey = assistantAccess?.mode === "api-key";
     const labels = assistantAccess ? [/^Connection/u, usesKey ? /^API key/u : /^ChatGPT/u, /Full access/u] : [/ChatGPT/u, /Full access/u];
     for (const frame of [code, data, settled]) {
+      expect(frame.url).toBe(code.url);
+      expect(frame.links).toEqual(frame === code ? [] : [["General", "?settings=general"]]);
       expect(frame.labels).toEqual(labels.map(label => expect.stringMatching(label)));
       if (assistantAccess?.apiKeyProblem) expect(frame.labels[usesKey ? 1 : 0]).toContain("key file or its folder");
       expect(frame.rows).toBe(10);
