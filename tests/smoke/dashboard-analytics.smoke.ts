@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
-import { checkSectionHeader } from "./analytics-header.js";
+import { checkSectionHeader, expectReportPath } from "./analytics-header.js";
 
 test.use({ scenario: "everyday" });
 
@@ -266,6 +266,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
       await page.getByRole("button", { name: "Open runs" }).first().click();
       const list = page.getByRole("region", { name: "Analytics runs" });
       await expect(list.getByRole("table")).toBeVisible();
+      await expectReportPath(page, 1);
       await page.screenshot({ path: join(FRAMES, `drilldown-${String(viewport.width)}.png`), animations: "disabled" });
       await page.route("**/reports/activity/population/selected*", route => {
         if (route.request().postData()?.includes('"run"')) return route.fulfill({ status: 500, contentType: "application/json", body: "{}" });
@@ -276,6 +277,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
       expect(await list.getByRole("alert").count()).toBe(1);
       await expect(list.getByRole("button", { name: "Retry" })).toBeVisible();
       expect(await page.getByText(/could not load/i).count(), "the failure sentence appears once").toBe(1);
+      await expectReportPath(page, 2);
       await page.screenshot({ path: join(FRAMES, `run-unavailable-${String(viewport.width)}.png`), animations: "disabled" });
     });
   });

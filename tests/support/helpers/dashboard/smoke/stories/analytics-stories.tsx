@@ -1,10 +1,10 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { useState } from "react";
 import { ActivityReport } from "../../../../../../src/dashboard/surfaces/activity/activity.js";
 import type { ActivityBrowse, ActivityDrilldownData } from "../../../../../../src/dashboard/surfaces/activity/activity-drilldown-model.js";
 import type { ActivityViewState } from "../../../../../../src/dashboard/surfaces/activity/activity-view-model.js";
 import type { ViewRoute } from "../../../../../../src/dashboard/app/navigation/view-route-model.js";
-import { ANALYTICS_STORY_RANGE, ANALYTICS_STORY_TODAY, analyticsStoryReport, type AnalyticsStoryOptions } from "../../../../fixtures/dashboard/analytics-story-fixtures.js";
+import { ANALYTICS_STORY_RANGE, ANALYTICS_STORY_TODAY, LONG_LOG_PATH, analyticsStoryReport, type AnalyticsStoryOptions } from "../../../../fixtures/dashboard/analytics-story-fixtures.js";
 import type { ActivitySampleState } from "../../../../fixtures/dashboard/activity-sample.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
@@ -14,6 +14,7 @@ interface Scene {
   readonly report?: AnalyticsStoryOptions;
   readonly range?: string;
   readonly browse?: ActivityBrowse;
+  readonly pane?: true;
   readonly play?: (page: Page) => Promise<void>;
   readonly story?: Partial<Story>;
 }
@@ -22,9 +23,12 @@ function AnalyticsStoryPage({ scene }: { scene: Scene }) {
   const [range, setRange] = useState(scene.range ?? ANALYTICS_STORY_RANGE);
   const [useReport] = useState(() => analyticsStoryReport(scene.report));
   const initial: ViewRoute = scene.browse === undefined ? {} : { activityBrowse: scene.browse };
-  return <StoryFrame><ViewNavigationHost initial={initial}><main className="min-h-0 flex-1 overflow-y-auto px-8 py-6">
-    <ActivityReport range={range} onRange={setRange} today={ANALYTICS_STORY_TODAY} useReport={useReport} />
-  </main></ViewNavigationHost></StoryFrame>;
+  const report = <ActivityReport range={range} onRange={setRange} today={ANALYTICS_STORY_TODAY} useReport={useReport} />;
+  return <StoryFrame><ViewNavigationHost initial={initial}>{scene.pane ? <main className="flex min-h-0 flex-1">
+    <div className="settings-content flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto max-[1199px]:mt-[56px]">
+      <div className="settings-tab-body flex flex-col">{report}</div>
+    </div>
+  </main> : <main className="min-h-0 flex-1 overflow-y-auto px-8 py-6">{report}</main>}</ViewNavigationHost></StoryFrame>;
 }
 
 const READY = '[aria-label="Analytics report"] >> text="Runs"';
@@ -130,13 +134,91 @@ const LIST = {
   unavailable: drill("A workflow with no runs in the period", { workflow: "nowhere" }, 'text="This workflow has no runs in the selected period"'),
 } satisfies Record<ActivityDrilldownData["state"], Story>;
 
+type Box = NonNullable<Awaited<ReturnType<Locator["boundingBox"]>>>;
+
+function checkTooltipBounds(box: Box | null, nav: Box | null, viewport: ReturnType<Page["viewportSize"]>, before: Box) {
+  if (!box || !nav || !viewport || box.x < 0 || box.x + box.width > viewport.width || box.y < 0 ||
+    box.y + box.height > before.y || (box.y < nav.y + nav.height + 2 && box.y + box.height > nav.y - 2)) {
+    throw new Error("The full label must fit clear of the path focus ring and Logs heading");
+  }
+}
+
+function checkLogsHeading(before: Box, after: Box | null) {
+  if (!after || after.x !== before.x || after.y !== before.y || after.width !== before.width || after.height !== before.height) throw new Error("The Logs heading moved");
+}
+
+async function inspectLogPath(page: Page, subject: string, shortest: number) {
+  const path = page.getByRole("navigation", { name: "Analytics breadcrumbs" });
+  const first = path.getByRole("button", { name: "Analytics", exact: true });
+  const title = `${LONG_LOG_PATH.workflowLabel} · done runs`;
+  const parent = path.getByRole("button", { name: title, exact: true });
+  const current = path.locator('[aria-current="page"]');
+  const logs = page.getByRole("region", { name: "Selected run logs" });
+  const heading = logs.getByRole("heading", { level: 2, name: subject, exact: true });
+  await heading.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const before = await heading.boundingBox();
+  const staticLabel = await current.evaluate((node, text) => node.textContent === text && node.tabIndex === -1 &&
+    !node.hasAttribute("role") && !node.hasAttribute("aria-label"), subject);
+  if (!before || !staticLabel) throw new Error("Expected visible Logs and the full current label as plain text");
+  for (const item of [parent, current]) {
+    const clipped = await item.evaluate(node => node.clientWidth > 0 && node.scrollWidth > node.clientWidth && getComputedStyle(node).textOverflow === "ellipsis");
+    if (!clipped) throw new Error("Expected both long path labels to truncate");
+  }
+  const reveal = async (name: string) => {
+    const tip = page.getByRole("tooltip", { name, exact: true });
+    await tip.waitFor();
+    const fits = await tip.evaluate((node, text) => node.textContent === text &&
+      node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight, name);
+    if (!fits) throw new Error("The visible tooltip must show the whole name");
+    const box = await tip.boundingBox();
+    if (name === subject && box && box.height <= shortest) throw new Error(`Expected a run name taller than ${String(shortest)}px`);
+    const nav = await path.boundingBox();
+    const after = await heading.boundingBox();
+    const viewport = page.viewportSize();
+    checkTooltipBounds(box, nav, viewport, before);
+    checkLogsHeading(before, after);
+  };
+  await logs.focus();
+  await page.keyboard.press("Shift+Tab");
+  if (!await parent.evaluate(node => node.matches(":focus-visible") && getComputedStyle(node).outlineWidth === "2px")) throw new Error("Missing middle parent focus ring");
+  await reveal(title);
+  await page.keyboard.press("Shift+Tab");
+  if (!await first.evaluate(node => node.matches(":focus-visible"))) throw new Error("Cannot reach Analytics");
+  await page.getByRole("tooltip").waitFor({ state: "hidden" });
+  await parent.hover();
+  await reveal(title);
+  await current.hover();
+  await reveal(subject);
+  await page.mouse.move(0, 0);
+  await page.getByRole("tooltip").waitFor({ state: "hidden" });
+  await logs.focus();
+}
+
+async function openNextLog(page: Page, row: number) {
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  const list = page.getByRole("region", { name: "Analytics runs" });
+  await list.getByRole("heading", { level: 2, name: "Person lookup · done runs" }).and(page.locator(":focus")).waitFor();
+  await list.getByRole("link", { name: new RegExp(`, row ${String(row)}$`, "u") }).press("Enter");
+}
+
+async function inspectLogPaths(page: Page) {
+  await inspectLogPath(page, LONG_LOG_PATH.subject, 28);
+  await openNextLog(page, 2);
+  await inspectLogPath(page, LONG_LOG_PATH.wrappedSubject, page.viewportSize()?.width === 1024 ? 36 : 28);
+  await openNextLog(page, 3);
+}
+
 type Browse = "search" | "search-none" | "ordered" | "second-page" | "run-open" | "run-missing" | "page-missing" | "reading" | "outstanding-status";
 const BROWSE = {
   search: drill("A search that matches some runs", { query: "morgan" }, 'text=/ of \\d+ runs/'),
   "search-none": drill("A search that matches nothing", { query: "zzz" }, 'text="No runs match your search"'),
   ordered: drill("Runs ordered by duration, longest first", { sort: { column: "duration", direction: "descending" } }, '[aria-label="Run order"]'),
   "second-page": drill("The second page of runs", { page: 1 }, 'text=/21–\\d+ of/'),
-  "run-open": drill("One run's logs", { workflow: "sample-person-lookup", run: "activity-sample-29" }, 'text="Run input"'),
+  "run-open": drill("One run's logs", { workflow: "sample-person-lookup", run: "activity-sample-29" }, 'text="Run input"', {
+    pane: true, report: { scenario: "long-name" }, play: inspectLogPaths,
+  }),
   "run-missing": drill("A run that is not in the result", { run: "nowhere" }, 'text="This run is not part of the selected Analytics result"'),
   "page-missing": scene("A page past the last one", { browse: browse({ page: 9 }), story: { ready: 'text="This list is gone"' } }),
   reading: scene("A list being read", { browse: browse({}), report: { browsePending: true }, story: { ready: '[aria-label="Loading Analytics runs"]', slowFetch: { region: '[aria-label="Loading Analytics runs"]' } } }),

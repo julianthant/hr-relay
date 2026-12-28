@@ -1,4 +1,4 @@
-import type { Locator } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
 function bounds(locator: Locator) {
@@ -40,5 +40,31 @@ export async function checkSectionHeader(section: Locator, title: string) {
   if (title !== "Assistant") {
     expect(edge.left).toBeGreaterThan(menu.right);
     expect(edge.left - menu.right).toBeLessThanOrEqual(12);
+  }
+}
+
+export async function expectReportPath(page: Page, parents: number) {
+  const path = page.getByRole("navigation", { name: "Analytics breadcrumbs" });
+  await expect(path.getByRole("button")).toHaveCount(parents);
+  const viewport = page.viewportSize();
+  if (!viewport) throw new Error("Missing desktop viewport");
+  for (const width of viewport.width === 1280 ? [1100, 1101, 1440, 1280] : [viewport.width]) {
+    if (viewport.width === 1280) await page.setViewportSize({ ...viewport, width });
+    const geometry = await path.evaluate(nav => {
+      const pane = nav.closest<HTMLElement>(".settings-content");
+      const first = nav.querySelector("button");
+      if (!pane || !first) throw new Error("Missing Settings pane or Analytics parent");
+      const edge = pane.getBoundingClientRect();
+      const button = first.getBoundingClientRect();
+      const box = nav.getBoundingClientRect();
+      return {
+        left: button.left - edge.left - pane.clientLeft,
+        center: button.top + button.height / 2 - edge.top - pane.clientTop + pane.scrollTop,
+        right: edge.left + pane.clientLeft + pane.clientWidth - box.right,
+        height: box.height,
+        overflow: pane.scrollWidth - pane.clientWidth,
+      };
+    });
+    expect(geometry, `Analytics path at ${String(width)}px`).toEqual({ left: 28, center: 28, right: 28, height: 24, overflow: 0 });
   }
 }
