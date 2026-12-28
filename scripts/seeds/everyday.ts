@@ -11,7 +11,7 @@ import { sha256Hex } from "../../src/rules/validation/sha256.js";
 import { bookContent, bookState, demoId, lookupBook, rosterBook, sampleBooks, sampleRowId, sampleSheetId } from "./everyday-books.js";
 import { demoRunInput } from "./everyday-inputs.js";
 import { demoPlan, namedPerson, previewSeedPlan } from "./everyday-runs.js";
-import { planCopySeed } from "../profiles/seed-copy.js";
+import { pacificDayStart, planCopySeed } from "../profiles/seed-copy.js";
 
 type Authority = AuthorityDatabase["authority"];
 type Seed = Readonly<{ now: Date; profileId: string }>;
@@ -99,7 +99,8 @@ function seedChat({ assistantHistory: history, assistantProposals: proposals }: 
   if (complete) return;
   const descriptor = WORKFLOW_MODULES.find(module => module.descriptor.id === "separations")?.descriptor;
   if (descriptor === undefined) throw new Error("docs-demo-workflow-missing");
-  const [asked, answered, requested, proposed] = [360, 351, 120, 108].map(seconds => new Date(now.getTime() - seconds * 1000).toISOString());
+  const spanMs = Math.min(360_000, now.getTime() - pacificDayStart(now));
+  const [asked, answered, requested, proposed] = [360, 351, 120, 108].map(part => new Date(now.getTime() - Math.floor(spanMs * part / 360)).toISOString());
   const turn = openChat(history, { conversationId, title: question, at: asked });
   turn({ key: "roster", text: question, asked, answered, usage: measured(6_420, 118) }, () => pendingReply(roster));
   let issued: AssistantProposalSnapshot | undefined;
