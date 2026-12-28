@@ -140,14 +140,15 @@ function healthOccurrence(previous: { occurrence: number; active: boolean; creat
 type HealthInput = { database: AuthorityDatabase; clock: Clock; inbox: NotificationInbox; read(): Promise<NotificationHealthReading>; signal?: AbortSignal; sampleLogWriterState?: LogWriterSample };
 type HealthRecords = z.input<typeof NotificationHealthSchema>[];
 type HealthWorker = ReturnType<typeof prepareHealthWrite>;
-function prepareHealthWrite({ database, signal }: HealthInput, closures: Set<unknown>) {
-  const records = Promise.withResolvers<HealthRecords>();
-  const controller = new AbortController();
-  const cancelled = new Error("health-observation-stopped");
-  const stop = () => controller.abort(cancelled);
+function prepareHealthWrite({ database, signal }: HealthInput, closures: Set<unknown>, idle: (reason: Error) => boolean) {
+  const records = Promise.withResolvers<HealthRecords>(), ready = Promise.withResolvers<void>();
+  const controller = new AbortController(), cancelled = new Error("health-observation-stopped");
+  const stop = () => {
+    if (!controller.signal.aborted) Object.defineProperty(cancelled, "healthCancellation", { value: idle(cancelled) ? "health-prepared-stop" : "health-active-stop" });
+    controller.abort(cancelled);
+  };
   signal?.addEventListener("abort", stop, { once: true });
   const retain = () => signal?.removeEventListener("abort", stop);
-  const ready = Promise.withResolvers<void>();
   let unusedClosed = false;
   const result = database.dashboard.writeNotificationHealth(records.promise, controller.signal, () => { unusedClosed = true; }, ready.resolve)
     .catch((error: unknown) => {
@@ -194,7 +195,6 @@ function readWalObservation({ database, clock }: HealthInput) {
   const priorWal = database.authority.notificationHealth.get("wal-growth");
   return { priorWal, fresh: priorWal !== undefined && clock.nowMs() - Date.parse(priorWal.observedAt) < 60_000 };
 }
-
 async function discoverHealth(input: HealthInput, worker: HealthWorker) {
   try { return await input.read(); }
   catch (error) {
@@ -206,8 +206,8 @@ async function discoverHealth(input: HealthInput, worker: HealthWorker) {
 export function createNotificationHealthObserver(input: HealthInput) {
   let publishedBackups = new Set<string>();
   let prepared: HealthWorker | undefined;
-  const recovery = createHealthAdmissionRecovery();
-  const { closures } = recovery;
+  const recovery = createHealthAdmissionRecovery(), { closures } = recovery;
+  const start = () => prepareHealthWrite(input, closures, reason => prepared?.cancelled === reason);
   return async (mode: "prepare" | "observe" = "observe") => {
     const stopped = () => input.signal?.aborted === true;
     if (recovery.canResume(mode, input.signal)) {
@@ -221,11 +221,11 @@ export function createNotificationHealthObserver(input: HealthInput) {
       return idle?.stopIdle();
     }
     if (mode === "prepare") {
-      prepared ??= prepareHealthWrite(input, closures);
+      prepared ??= start();
       return;
     }
     if (readWalObservation(input).fresh) return;
-    const worker = prepared ?? prepareHealthWrite(input, closures);
+    const worker = prepared ?? start();
     prepared = undefined;
     const reading = await discoverHealth(input, worker);
     if (!reading) return;
