@@ -84,3 +84,24 @@ export function requireReplayProof({ database, clock }: { database: AuthorityDat
   assert.equal(coldPreflightRecheckPort(service).restoreColdPreflightRechecks([queued], descriptor.id), true);
   assert.deepEqual(attempts(), before);
 }
+
+export function requireApprovalProof(database: AuthorityDatabase, descriptor: AnyWorkflowDescriptor, runId: string) {
+  const ports = database.authority;
+  const paused = ports.runs.get(runId);
+  assert.ok(paused?.pause?.state === "paused");
+  const reference = paused.envelope.continuation?.gates[0];
+  assert.ok(reference && reference.runId !== runId);
+  const [gate] = ports.gateResults.listByRun(reference.runId);
+  assert.ok(gate);
+  assert.equal(queuedCheckControl(ports, paused, descriptor), "resume");
+  const intents = ports.writeIntents.listByRun(runId);
+  const { timelineEvents, commands } = ports;
+  const missing = { ...timelineEvents, get: (id: string, owner?: string) => {
+    const row = timelineEvents.get(id, owner);
+    return row?.payload.kind === "span" && row.payload.event.t === "gate.resolved" ? undefined : row;
+  } };
+  assert.equal(queuedCheckControl({ ...ports, timelineEvents: missing }, paused, descriptor), "held");
+  if ("commandId" in gate) assert.equal(queuedCheckControl({ ...ports, commands: { ...commands, matchesGateApproval: () => false } }, paused, descriptor), "held");
+  assert.deepEqual(ports.runs.get(runId), paused);
+  assert.deepEqual(ports.writeIntents.listByRun(runId), intents);
+}
