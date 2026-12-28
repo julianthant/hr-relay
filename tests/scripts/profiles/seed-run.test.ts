@@ -51,13 +51,16 @@ it.each([
   expect(completed(workflow).get(node)).toBe(outcome);
 });
 
-it("starts no action before every action it depends on has settled", () => {
+it("starts no action before the actions and saves it depends on have settled", () => {
   for (const row of midday.runs) {
     const outcomes = nodeOutcomes(row);
-    for (const node of descriptorRuntimeNodes(row.workflow)) {
+    const nodes = descriptorRuntimeNodes(row.workflow);
+    const unsaved = new Set<string>(row.run.envelope.dryRun ? nodes.filter(node => node.kind === "transaction").map(node => node.id) : []);
+    for (const node of nodes) {
       if (!["open", "done"].some(state => outcomes.get(node.id)?.startsWith(state) === true)) continue;
       for (const dependency of node.dependsOn) {
-        expect(outcomes.get(dependency) ?? "missing", `${label(row)} ${node.id} after ${dependency}`).toMatch(/^(?:done|skipped)/u);
+        const outcome = outcomes.get(dependency) ?? "missing";
+        expect(outcome === "done" && unsaved.has(dependency) ? "unsaved" : outcome, `${label(row)} ${node.id} after ${dependency}`).toMatch(/^(?:done|skipped)/u);
       }
     }
   }
