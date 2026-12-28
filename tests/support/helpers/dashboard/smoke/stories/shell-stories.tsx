@@ -1,5 +1,5 @@
 import { CalendarDays, PanelLeft, TriangleAlert } from "lucide-react";
-import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { ConnectionNotices } from "../../../../../../src/dashboard/app/connection-notices.js";
 import { Button, Dialog, DialogTrigger, DialogContent, Banner, DelayedSpinner, EmptyState, FailureNotice, Notice, Panel, PanelBody, Switch } from "../../../../../../src/dashboard/ds/ui.js";
@@ -30,12 +30,11 @@ import { SettingsHost } from "./settings-story-host.js";
 import { settingsStoryServer } from "../../../../fixtures/dashboard/settings-story-fixtures.js";
 import { UNREADABLE_SAVE_QUIT_EFFECT, unreadableSaveMessage } from "../../../../../../src/models/runtime/dashboard-control.js";
 import "../../../../../../src/dashboard/surfaces/shell/mac-window.css";
-
 const noop = () => undefined;
-function LateNotice(props: ComponentProps<typeof Notice>) {
+function LateNotice({ children }: { children: ReactNode }) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
-  return mounted ? <Notice {...props} /> : null;
+  return mounted ? children : null;
 }
 const CLIENT = inertDashboardClient();
 type StartupState = "starting" | "slow" | "waking" | "date-failed";
@@ -90,10 +89,13 @@ const BANNER = {
   "checks-unavailable": problemRow("Could not load checks", true),
   unknown: problemRow("Delete not confirmed for 1 run"),
   reconnected: { title: "Relay connected again", ready: 'text="Reconnected"',
-    render: () => <StoryFrame><LateNotice tone="success" title="Reconnected" /></StoryFrame> },
-  lifecycle: problemRow("Reopen the app to pause or quit Relay"),
+    render: () => <StoryFrame><LateNotice><Notice tone="success" title="Reconnected" /></LateNotice></StoryFrame> },
+  lifecycle: { title: "Reopen the app to pause or quit Relay", ready: '[data-slot="toast"][data-type="warning"]',
+    render: () => <StoryFrame holdToasts={false}><div className="workspace-notices"><LateNotice>
+      <ConnectionNotices streamDown={false} frozenIso={QUEUE_STORY_NOW} dayFailed={false} lifecycleFailed />
+    </LateNotice></div></StoryFrame> },
   unreachable: { title: "Could not reach Relay, reconnecting", ready: 'text="Could not reach Relay, reconnecting"',
-    render: () => <StoryFrame><LateNotice tone="warning" sticky="pinned" title="Could not reach Relay, reconnecting" /></StoryFrame> },
+    render: () => <StoryFrame><LateNotice><Notice tone="warning" sticky="pinned" title="Could not reach Relay, reconnecting" /></LateNotice></StoryFrame> },
   quitting: problemRow("Relay quits after runs pause"),
   "no-worker": { title: noWorkerTitle, render: () => <StoryFrame>
     <div className="workspace-notices">{noWorkerRow}</div>
@@ -105,7 +107,7 @@ const BANNER = {
         <FailureNotice form="row" sentence="Delete not confirmed for 1 run" />
         {noWorkerRow}
       </div>
-      <LateNotice tone="success" title="Reconnected" />
+      <LateNotice><Notice tone="success" title="Reconnected" /></LateNotice>
     </>} /> },
 } satisfies Record<BannerState, Story>;
 type QueueSlot = "dismiss-failed" | "failed" | "deletion-withdrawn" | "loading" | "invalid-date" | "no-workflows" | "workflow-unavailable";
@@ -150,7 +152,6 @@ const decisionDays: Record<string, typeof mixed> = {
   "2026-08-15": mixed.slice(0, 3),
   "2026-08-16": mixed.slice(0, 1),
 };
-
 function DecisionQueue() {
   const [active, onFilter] = useState<readonly StatusBucket[]>(["done"]);
   const [day, setDay] = useState("2026-08-14");
@@ -295,6 +296,5 @@ const DIALOG = {
   quit: { title: "Asked to pause everything and quit", ready: '[role="dialog"]',
     render: () => <StoryFrame><QuitDialog requested canQuit onDismiss={noop} onQuit={noop} /></StoryFrame> },
 } satisfies Record<ShellDialog, Story>;
-
 export const SHELL_STORIES = defineSurface("shell", { startup: STARTUP, banner: BANNER, queue: QUEUE_SLOT, rail: RAIL, header: HEADER, launcher: LAUNCHER,
   toggle: TOGGLE, filter: SEARCH_FILTER, "filtered-search": SEARCH_FILTER_STATES, search: SEARCH_ANSWER, dialog: DIALOG });

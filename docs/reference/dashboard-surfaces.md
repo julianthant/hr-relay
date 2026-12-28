@@ -60,6 +60,8 @@ Sessions stays at the bottom across views. Its Settings gear opens the guarded S
 Toasts sit top centre, 12px from the top. After three seconds without the day stream, Relay shows one sticky
 “Could not reach Relay, reconnecting” toast. It stays among the three reachable cards until dismissed,
 the day fails or the stream recovers. Dialogs hide only connection toasts. Other results stay visible and inert.
+A failed application lifecycle read shows “Reopen the app to pause or quit Relay” as one warning toast
+until dismissed or the read succeeds. It leaves the pinned slot for the stream warning.
 The brief “Reconnected” period starts when the stream recovers, even while a dialog is open. Command recovery
 stays visible across pages. Bulk feedback and the result feed sit above Queue and Logs and retain results when a target changes.
 
