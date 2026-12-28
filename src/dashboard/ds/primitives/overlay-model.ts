@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore, type KeyboardEvent as ReactK
 
 let openModalCount = 0;
 let openLayerCount = 0;
+let openModalLayerCount = 0;
 const modalListeners = new Set<() => void>();
 
 function subscribeModals(onChange: () => void): () => void {
@@ -11,13 +12,16 @@ function subscribeModals(onChange: () => void): () => void {
   };
 }
 
-function bumpCount(kind: "modal" | "layer", delta: number): void {
+type OverlayKind = "modal" | "layer" | "modal-layer";
+
+function bumpCount(kind: OverlayKind, delta: number): void {
   if (kind === "modal") openModalCount += delta;
   else openLayerCount += delta;
+  if (kind === "modal-layer") openModalLayerCount += delta;
   modalListeners.forEach((listener) => listener());
 }
 
-export function useRegisterModal(kind: "modal" | "layer" = "modal"): void {
+export function useRegisterModal(kind: OverlayKind = "modal"): void {
   useEffect(() => {
     bumpCount(kind, 1);
     return () => bumpCount(kind, -1);
@@ -36,6 +40,14 @@ export function useAnyOverlayOpen(): boolean {
   return useSyncExternalStore(
     subscribeModals,
     () => openModalCount + openLayerCount > 0,
+    () => false,
+  );
+}
+
+export function useBackgroundHidden(): boolean {
+  return useSyncExternalStore(
+    subscribeModals,
+    () => openModalCount + openModalLayerCount > 0,
     () => false,
   );
 }

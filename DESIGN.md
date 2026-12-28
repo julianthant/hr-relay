@@ -938,6 +938,8 @@ Accessibility:
   returns focus to the same notification and lets the operator try again immediately, even if browser Back
   replaces the confirmation while it is open. If an inbox refresh removes the focused row, focus moves
   to the panel header. An obsolete Settings discard restores focus to the panel if its row disappeared.
+- A dialog or modal popover hides the whole main region from assistive technology, including any live region
+  inside it. Report a result that matters there inside the open panel.
 
 Compare against [MOCKS.md](src/dashboard/MOCKS.md) before judging a visual difference, and read
 [the wiring contract](docs/reference/frontend-backend-integration.md) before replacing a producer.

@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import { createContext, useContext, type ComponentProps, type ReactNode } from "react";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { X } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
@@ -7,7 +7,12 @@ import { IconButton } from "./primitives-core.js";
 import { FloatingSurface } from "./primitives-surface.js";
 import { useEntered, useRegisterModal } from "./overlay-model.js";
 
-export const Popover = PopoverPrimitive.Root;
+const PopoverModalContext = createContext(false);
+
+export function Popover({ modal = false, ...props }: ComponentProps<typeof PopoverPrimitive.Root>) {
+  return <PopoverModalContext.Provider value={modal}><PopoverPrimitive.Root modal={modal} {...props} /></PopoverModalContext.Provider>;
+}
+
 export const PopoverTrigger = PopoverPrimitive.Trigger;
 export const PopoverAnchor = PopoverPrimitive.Anchor;
 
@@ -76,7 +81,7 @@ function PopoverSurface({
   children,
 }: PopoverContentProps) {
   const entered = useEntered();
-  useRegisterModal("layer");
+  useRegisterModal(useContext(PopoverModalContext) ? "modal-layer" : "layer");
   return (
     <PopoverPrimitive.Content asChild side={side} align={align} sideOffset={sideOffset} collisionPadding={8} aria-label={title}
       onOpenAutoFocus={onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={onEscapeKeyDown} onBlur={onBlur}>

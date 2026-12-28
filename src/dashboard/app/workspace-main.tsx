@@ -1,4 +1,6 @@
+import type { ReactNode } from "react";
 import { usePersonPreferences } from "../lib/person-preferences.js";
+import { useBackgroundHidden } from "../ds/primitives/overlay-model.js";
 import { Banner, DelayedSpinner, FailureNotice } from "../ds/ui.js";
 import { BulkCommandFeedback } from "../surfaces/queue/queue-toolbar.js";
 import { SessionPanel } from "../surfaces/sessions/session-panel.js";
@@ -68,11 +70,16 @@ function WorkspaceColumns({ workspace }: { workspace: Workspace }) {
   </div>;
 }
 
+function MainRegion({ focusRef, children }: { focusRef: Workspace["focusOpenedRun"]; children: ReactNode }) {
+  const hidden = useBackgroundHidden();
+  return <main ref={focusRef} id={DASHBOARD_MAIN_REGION_ID} tabIndex={-1} aria-hidden={hidden || undefined} className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</main>;
+}
+
 export function WorkspaceMain({ workspace, input }: { workspace: Workspace; input: WorkspaceInput }) {
   const { route, setRoute, takeover, pageCovered, sessionsOpen, setSessionsOpen } = workspace;
   const profileId = input.profile.target?.profileId;
   const assistantOffered = takeover === "none" || takeover === "settings" && route.settings === "spreadsheets";
-  return <main ref={workspace.focusOpenedRun} id={DASHBOARD_MAIN_REGION_ID} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col">
+  return <MainRegion focusRef={workspace.focusOpenedRun}>
     <DashboardPageBoundary resetKey={JSON.stringify(route)} onRecover={() => setRoute({ start: false }, "replace")}>
       {input.profile.deletionNotice}
       <StorageNotice key={JSON.stringify([takeover, route.settings, route.run, route.explore])} storage={workspace.boot.storage} />
@@ -88,5 +95,5 @@ export function WorkspaceMain({ workspace, input }: { workspace: Workspace; inpu
       </div>
       <WorkspaceNotices workspace={workspace} />
     </DashboardPageBoundary>
-  </main>;
+  </MainRegion>;
 }
