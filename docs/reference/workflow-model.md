@@ -57,6 +57,12 @@ it (a delegated child carries its parent's); a transaction refuses to derive its
 under a different build, and a parked-write resolution treats equal contracts as identical code only
 under the same build.
 
+`requiredDelegation` on the OnBase definition retains its existing `onbase-filing` restriction and
+standalone refusal message. Launch admission reads that definition metadata in both modes; it
+adds no filing edge or workflow binding. The existing delegated dispatch authority still checks
+the parent and child contracts, target workflow, edge, schemas and retained manifest. The
+restriction stays out of descriptors and durable or wire schemas.
+
 `requiredWorkbookFields` declares the mapped Library fields a workflow directly needs.
 `workbookReference` declares the captured logical ID, lookup key, read mode and writable output
 subset. The factories validate known fields and subset membership, copy and recursively freeze

@@ -58,9 +58,10 @@ type LaunchContext = {
 };
 
 export function launchModes(descriptor: AnyWorkflowDescriptor, context: LaunchContext = {}): LaunchModes {
-  if (descriptor.id === "onbase" && context.edgeId !== "onbase-filing") {
+  const required = workflowDefinitionOf(descriptor)?.requiredDelegation;
+  if (required !== undefined && context.edgeId !== required.edgeId) {
     return { state: "unverified", supportsDryRun: workflowDryRunSupport(descriptor).state === "supported",
-      reason: "OnBase filing requires an Emergency Contact run" };
+      reason: required.reason };
   }
   const modes = graphModes(descriptor);
   const hold = inquiryHold(descriptor, false, context.reader, context.edgeId !== undefined);
