@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { ReviewDialog } from "../../../src/dashboard/surfaces/run-detail/review/review-dialog.js";
@@ -86,7 +87,11 @@ async function discardInDialog(moveFocus: boolean) {
   }
 }
 
-it("undoes footer Discard from the last record heading and keeps focus on Close when the operator moves there", async () => {
+it("undoes footer Discard from the last record heading and keeps focus on Close when the operator moves there", () => footerDiscard("early"));
+it("undoes Discard from the last heading after the disabled button survives the frame", () => footerDiscard("held"));
+it("keeps Close focused through the frame and the delayed Discard reply", () => footerDiscard("close"));
+
+async function footerDiscard(order: "early" | "held" | "close") {
   stubEditorGlobals();
   vi.useFakeTimers();
   const world = editorWorld(false, true, undefined, true);
@@ -112,40 +117,71 @@ it("undoes footer Discard from the last record heading and keeps focus on Close 
     field.focus();
     assertFocus(field);
     const discard = button(dialog, "Discard");
+    const blocker = button(dialog, "Record 2 needs review");
+    assert.equal(button(dialog, "Approve records").disabled, true);
+    assert.deepEqual(world.page().ocr?.revision.records.map(record => record.discarded), [true, false]);
+    const release = order === "early" ? undefined : world.holdReplies();
+    if (release) world.pauseRefresh();
     discard.focus();
     assertFocus(discard);
     await act(async () => {
-      if (discard.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))) discard.click();
+      assert.ok(discard.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+      flushSync(() => discard.click());
+      assert.ok(!blocker.isConnected);
+      if (release) {
+        assert.ok(discard.isConnected && discard.disabled);
+        discard.blur();
+      }
     });
     await act(async () => { await vi.advanceTimersByTimeAsync(5); });
-    assert.ok(!discard.isConnected);
+    assert.equal(discard.isConnected, Boolean(release));
     assertFocus(dialog);
     assert.deepEqual(world.page().ocr?.revision.records.map(record => record.discarded), [true, true]);
-    await act(async () => { vi.advanceTimersToNextFrame(); });
     const heading = second.querySelector<HTMLElement>("[data-ocr-review-heading]");
     assert.ok(heading);
-    assertFocus(heading);
+    if (order === "close") close.focus();
+    const expected = order === "close" ? close : heading;
+    await act(async () => { vi.advanceTimersToNextFrame(); });
+    assertFocus(expected);
+    if (release) {
+      assert.ok(discard.isConnected && discard.disabled);
+      assert.equal(list.scrollTop, 137);
+      await act(async () => release());
+      assertFocus(expected);
+      await act(async () => world.resumeRefresh());
+      await saveEdits();
+      assert.ok(!discard.isConnected);
+      assertFocus(expected);
+    }
     assert.equal(list.scrollTop, 137);
     const undo = new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true });
     await act(async () => { document.activeElement?.dispatchEvent(undo); });
-    assert.ok(undo.defaultPrevented);
-    close.focus();
-    assertFocus(close);
-    await saveEdits();
-    assertFocus(close);
-    assert.equal(list.scrollTop, 137);
-    assert.deepEqual(world.page().ocr?.revision.records.map(record => record.discarded), [true, false]);
+    if (order === "close") {
+      assert.ok(!undo.defaultPrevented);
+      await saveEdits();
+      assertFocus(close);
+      assert.equal(list.scrollTop, 137);
+      assert.deepEqual(world.page().ocr?.revision.records.map(record => record.discarded), [true, true]);
+    } else {
+      assert.ok(undo.defaultPrevented);
+      close.focus();
+      assertFocus(close);
+      await saveEdits();
+      assertFocus(close);
+      assert.equal(list.scrollTop, 137);
+      assert.deepEqual(world.page().ocr?.revision.records.map(record => record.discarded), [true, false]);
+    }
     assert.deepEqual(world.commands.map(request => {
       assert.ok(request.family === "ocr-review" && request.type !== "add-ocr-record");
       return [request.type, request.payload.recordId];
     }), [
       ["discard-ocr-record", first.dataset.reviewRecordId],
       ["discard-ocr-record", second.dataset.reviewRecordId],
-      ["restore-ocr-record", second.dataset.reviewRecordId],
+      ...(order === "close" ? [] : [["restore-ocr-record", second.dataset.reviewRecordId]]),
     ]);
   } finally {
     await act(async () => root.unmount());
     await vi.advanceTimersByTimeAsync(0);
     host.remove();
   }
-});
+}
