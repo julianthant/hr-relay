@@ -12,6 +12,7 @@ it("uses matching successful-job weights only to redistribute admitted landing f
   const head = commit();
   const planner = createAffectedTestsPlanner(root);
   const ordinary = planner(base, head, 6);
+  const twoJobs = planner(base, head, 2);
   write("scripts/test/landing-weights.json", JSON.stringify([
     { file: heavy, blob: git("rev-parse", `${head}:${heavy}`), weight: 505,
       source: "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459515",
@@ -28,6 +29,7 @@ it("uses matching successful-job weights only to redistribute admitted landing f
   expect(balanced.pastCap).toEqual(ordinary.pastCap);
   expect(balanced.core).toBe(ordinary.core);
   expect(planner(base, head, 6)).toEqual(balanced);
+  expect(planner(base, head, 2)).toEqual(twoJobs);
 });
 
 it("repairs the ordinary unknown cap by moving the lightest file to the lightest eligible job", () => {
@@ -53,3 +55,59 @@ it("repairs the ordinary unknown cap by moving the lightest file to the lightest
   expect(result.shards[5]).toEqual([known[0], known[1], unknown[0]]);
   expect(result.pastCap).toEqual(ordinary.pastCap);
 });
+
+it("ignores changed blobs, measured files, excluded files and unrelated files", () => {
+  const known = "tests/known.integration.test.ts";
+  const heavy = "tests/a.integration.test.ts";
+  const light = "tests/b.integration.test.ts";
+  const excluded = "tests/excluded.integration.test.ts";
+  const unrelated = "tests/unrelated.integration.test.ts";
+  const { root, write, commit, git } = fixture({ [known]: 300 });
+  write(unrelated, "");
+  const base = commit();
+  for (const file of [known, heavy, light, excluded]) write(file, "");
+  const head = commit();
+  const planner = createAffectedTestsPlanner(root, new Set([excluded]));
+  const ordinary = planner(base, head, 6);
+  const observation = (file: string, weight: number) => ({
+    file, blob: git("rev-parse", `${head}:${file}`), weight,
+    source: "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459515",
+    commit: "877dbc1831330914e538239fa904c9c6e34817e3",
+  });
+  const stale = { ...observation(heavy, 505), blob: git("rev-parse", `${head}:scripts/test/ci-files.ts`) };
+  const ignored = [observation(known, 900), observation(excluded, 900), observation(unrelated, 900)];
+  write("scripts/test/landing-weights.json", JSON.stringify([stale, ...ignored]));
+  expect(planner(base, head, 6)).toEqual(ordinary);
+  write("scripts/test/landing-weights.json", JSON.stringify([observation(heavy, 505), ...ignored]));
+  const result = planner(base, head, 6);
+  expect(result.shards).toEqual([[heavy], [light], [known]]);
+  write("scripts/test/landing-weights.json", JSON.stringify([observation(light, 505), ...ignored]));
+  expect(planner(base, head, 6).shards).toEqual([[light], [heavy], [known]]);
+  expect(result.excluded).toEqual([excluded]);
+  expect(result.pastCap).toEqual(ordinary.pastCap);
+});
+
+it.each(["json", "negative", "blob", "source", "duplicate", "extra", "path", "bound"])(
+  "refuses malformed supplemental evidence without fallback: %s", kind => {
+    const file = "tests/a.integration.test.ts";
+    const { root, write, commit, git } = fixture();
+    const base = commit();
+    write(file, "");
+    const head = commit();
+    const row = {
+      file, blob: git("rev-parse", `${head}:${file}`), weight: 0,
+      source: "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459515",
+      commit: "877dbc1831330914e538239fa904c9c6e34817e3",
+    };
+    const payloads: Record<string, unknown> = {
+      negative: [{ ...row, weight: -1 }], blob: [{ ...row, blob: "invalid" }],
+      source: [{ ...row, source: "https://example.com/job/1" }], duplicate: [row, row],
+      extra: [{ ...row, trusted: true }], path: [{ ...row, file: "tests/../a.integration.test.ts" }],
+      bound: Array.from({ length: 32 }, (_, i) => ({ ...row, file: `tests/${i}.integration.test.ts` })),
+    };
+    write("scripts/test/landing-weights.json", kind === "json" ? "{" : JSON.stringify(payloads[kind]));
+    const planner = createAffectedTestsPlanner(root);
+    expect(() => planner(base, head, 6)).toThrow();
+    expect(planner(base, head, 2).shards).toEqual([[file]]);
+  },
+);
