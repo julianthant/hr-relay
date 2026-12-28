@@ -1,3 +1,5 @@
+import type { RunRecord } from "../../../../src/models/run/record.js";
+import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
@@ -95,4 +97,21 @@ export async function withdrawWorkerPause(harness: Harness, withdraw = true) {
     await resume();
   }
   return resume;
+}
+
+export function resumeCheck(database: Harness["database"], clock: Harness["clock"], run: RunRecord,
+  descriptor: AnyWorkflowDescriptor = writeFixtureDescriptor) {
+  const { configSnapshotId, configFingerprint, runId } = run.envelope;
+  const unused = (): never => assert.fail("unexpected write resolution");
+  const kernel = createCommandKernel({ authority: database, clock, ids: { uuid: randomUUID }, lifecycle: testRunService(database, clock, descriptor),
+    appVersion: "0.1.0", configIdentity: { configSnapshotId, configFingerprint }, descriptors: { resolve: () => descriptor },
+    writeResolution: { recheck: unused, resolveAbsent: unused }, workerRuntime: { pool: unusedWorkerPool() } });
+  const result = kernel.execute({ family: "run", type: "resume", commandId: randomUUID(), target: { runId, expectedVersion: run.version },
+    requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard" });
+  assert.equal(result.state, "applied");
+  assert.equal(database.authority.commandAudits.findByCommand(result.commandId)?.result.state, "applied");
+  const resumed = database.authority.runs.get(runId);
+  assert.ok(resumed && !resumed.pause);
+  assert.equal(resumed.version, run.version + 1);
+  return resumed;
 }

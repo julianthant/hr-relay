@@ -1,4 +1,5 @@
-import { appliedLifecycleCommand, claimedPause, interruptEdit, parkClaimWorker, sameContinuation, type Applied, type ParkCommand } from "./held-check-claim.js";
+import { continuationSnapshot } from "../../storage/sqlite/run-continuation.js";
+import { appliedLifecycleCommand, claimedPause, interruptEdit, provedResume, parkClaimWorker, sameContinuation, type Applied, type ParkCommand } from "./held-check-claim.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -116,11 +117,14 @@ function matchesPause(run: CheckEnd, pause: ReturnType<typeof interruptEdit>) {
 
 type Edits = { pause: ReturnType<typeof interruptEdit>; continuation: Applied["continuation"]; count: number; generation?: number };
 
-function interruptRevision(repositories: AuthorityRepositories, runId: string, version: number, edits: Edits) {
+function interruptRevision(repositories: AuthorityRepositories, run: RunRecord, version: number, edits: Edits) {
+  const { runId } = run.envelope;
   const edit = interruptEdit(repositories, runId, version, edits.pause ? "resume" : "pause");
   if (!edit) return false;
   if (edits.pause) {
-    if (edit.applied.continuation === undefined || edit.request.origin !== undefined) return false;
+    if (!provedResume(repositories, run, edits.pause, edit)) return false;
+    const before = { ...run, version: edit.request.expectedVersion, envelope: { ...run.envelope, continuation: edits.continuation } };
+    if (!sameContinuation(edit.applied.continuation, continuationSnapshot(repositories, before))) return false;
     edits.continuation = edit.applied.continuation;
     edits.pause = undefined;
   } else {
@@ -152,7 +156,7 @@ function authenticatedEdits(repositories: AuthorityRepositories, run: RunRecord,
       version = released.version;
     } else if (owner.operation === "transition") {
       if (!authenticatedRename(repositories, runId, version, edits.continuation) && !authenticatedBump(repositories, run, version, edits.continuation)) return undefined;
-    } else if (!interruptRevision(repositories, runId, version, edits)) return undefined;
+    } else if (!interruptRevision(repositories, run, version, edits)) return undefined;
   }
   const generation = originalGeneration(end, edits);
   return generation === undefined ? undefined : { ...queued, generation };

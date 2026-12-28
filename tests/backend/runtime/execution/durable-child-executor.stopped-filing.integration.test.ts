@@ -377,6 +377,7 @@ it("withdraws a delegated Check pause under its root and resumes the replacement
   assert.deepEqual(f.current(), root);
   assert.equal(f.current(f.runId).lifecycle.state, "parked-write");
   assert.deepEqual(writeAttempts.listByIntent(f.intent.writeIntentId), attempts);
-  assert.equal(writeIntents.get(f.intent.writeIntentId)?.currentAttemptId, f.intent.currentAttemptId);
+  const retained = writeIntents.get(f.intent.writeIntentId);
+  assert.ok(retained?.status === "parked" && retained.currentAttemptId === f.intent.currentAttemptId);
   assert.equal(f.clicks(), 1);
 });

@@ -1,4 +1,4 @@
-import { hasHeldWriteRecheckEvidence, launchHeld } from "./held-write-recheck.js";
+import { hasHeldWriteRecheckEvidence, launchHeld, queuedWriteRecheck } from "./held-write-recheck.js";
 import type { RunRecordServiceDependencies } from "./run-record-service.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -37,8 +37,12 @@ function assertDispatchEdge(node: Extract<ReturnType<typeof descriptorRuntimeNod
 
 export function claimCandidateEligible(repositories: AuthorityRepositories, run: RunRecord, home: string, dependencies: RunRecordServiceDependencies): boolean {
   if (!delegatedCandidateEligible(repositories, run, home, dependencies.resolveDescriptor)) return false;
-  return run.cancelRequested === true || recordedFailure(repositories, run) !== undefined
-    || !launchHeld(run, dependencies) || hasHeldWriteRecheckEvidence(repositories, run);
+  if (run.cancelRequested === true || recordedFailure(repositories, run) !== undefined) return true;
+  if (launchHeld(run, dependencies)) return hasHeldWriteRecheckEvidence(repositories, run);
+  if (!queuedWriteRecheck(repositories, run)) return true;
+  const interrupted = run.lifecycle.state === "queued" && run.lifecycle.requeuedFrom === "recovery"
+    || repositories.lifecycleJournal.findRunResume(run.envelope.runId, run.version) !== undefined;
+  return !interrupted || hasHeldWriteRecheckEvidence(repositories, run);
 }
 
 export function delegatedCandidateEligible(repositories: AuthorityRepositories, candidate: RunRecord, homeWorkflow: string,

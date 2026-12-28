@@ -91,7 +91,7 @@ type CommandRepository = Readonly<{
   findProtectedSettingsCommandIdByWriteId(input: unknown): string | undefined;
   listStarts(state: "admitted" | "refused"): readonly Extract<z.infer<typeof CommandRequestSchema>, { family: "start" }>[];
   listRunRenames(runId: string, expectedVersion: number): readonly z.infer<typeof CommandRequestSchema>[];
-  listRunResumes(runId: string, expectedVersion: number): readonly z.infer<typeof CommandRequestSchema>[];
+  listRunResumes(runId: string, expectedVersion: number, appliedOnly?: boolean): readonly z.infer<typeof CommandRequestSchema>[];
   listRunBumpCommands(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listRunPauses(runId: string, expectedVersion?: number): readonly z.infer<typeof CommandRequestSchema>[];
   listRunWriteAnswers(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listUnsettledParkedChecks(runId: string): readonly z.infer<typeof CommandRequestSchema>[];
 }>;

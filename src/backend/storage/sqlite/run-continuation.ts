@@ -66,6 +66,10 @@ export function validateRunContinuation(repositories: ContinuationRepositories, 
 
 export function captureRunContinuation(repositories: ContinuationRepositories, run: RunRecord) {
   validateRunContinuation(repositories, run.envelope);
+  return continuationSnapshot(repositories, run);
+}
+
+export function continuationSnapshot(repositories: ContinuationRepositories, run: RunRecord) {
   const sources = new Map(run.envelope.continuation?.sources.map(source => [source.runId, source]));
   sources.set(run.envelope.runId, { runId: run.envelope.runId, version: run.version, attempt: run.envelope.attempt,
     identityDigest: sourceIdentityDigest(run) });

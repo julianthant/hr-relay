@@ -28,7 +28,6 @@ const ProtectedSettingsWriteIdLookupSchema = z.strictObject({
   writeId: z.uuid(),
   excludingCommandId: CommandIdSchema,
 });
-
 function readParentId(connection: IdentityConnection, commandId: string) {
   const row = connection.prepare("SELECT parent_id AS parent_id FROM commands WHERE id = ?").get(commandId);
   return row === undefined ? undefined : z.strictObject({ parent_id: z.string().nullable() }).parse(row).parent_id;
@@ -125,18 +124,19 @@ const WRITE_ANSWERS = ["recheck-write", "resolve-write-absent", "fail-read-back"
 type RunCommandKind = Readonly<{ family: "run"; type: "resume" | "rename" | "bump" | "pause" | (typeof WRITE_ANSWERS)[number] }>
   | Readonly<{ family: "worker-browser"; type: "check-parked-write" }>;
 
-function listRunCommands(connection: CommandConnection, { family, type }: RunCommandKind, runId: string, version?: number) {
+function listRunCommands(connection: CommandConnection, { family, type, appliedOnly }: RunCommandKind & { appliedOnly?: boolean }, runId: string, version?: number) {
   const id = RunIdSchema.parse(runId);
-  const pauses = type === "pause" && version !== undefined;
-  const filter = pauses
-    ? `((family='run' AND json_extract(request_json,'$.target.runId')=? AND json_extract(request_json,'$.type')='pause')
-       OR (family IN ('application','worker-browser') AND json_extract(request_json,'$.type') IN ('pause-all','pause-worker')))
+  const interrupt = (type === "pause" || appliedOnly) && version !== undefined;
+  const filter = interrupt
+    ? `family IN ('run','application','worker-browser') AND json_extract(request_json,'$.type') IN (SELECT value FROM json_each(?))
+       AND outcome_json=(SELECT payload_json FROM command_audits WHERE command_id=commands.id)
        AND EXISTS (SELECT 1 FROM json_each(outcome_json,'$.versionChanges') WHERE json_extract(value,'$.target.runId')=?
        AND json_extract(value,'$.before')=? AND json_extract(value,'$.after')=?)`
     : `family=? AND json_extract(request_json,'$.type')=? AND json_extract(request_json,'$.target.runId')=?
        AND (? IS NULL OR json_extract(request_json,'$.target.expectedVersion')=?)`;
+  const kinds = type === "pause" ? ["pause", "pause-all", "pause-worker"] : ["resume", "resume-worker"];
   return connection.prepare(`SELECT * FROM commands WHERE ${filter} ORDER BY id`)
-    .all(...(pauses ? [id, id, version, version + 1] : [family, type, id, version ?? null, version ?? null])).map(row => parseCommand(commandFromRow(row)));
+    .all(...(interrupt ? [JSON.stringify(kinds), id, version, version + 1] : [family, type, id, version ?? null, version ?? null])).map(row => parseCommand(commandFromRow(row)));
 }
 function listUnsettledParkedChecks(connection: CommandConnection, runId: string) {
   return listRunCommands(connection, { family: "worker-browser", type: "check-parked-write" }, runId)
@@ -271,7 +271,7 @@ export function createCommandJournalRepositories(connection: CommandConnection):
     commands: Object.freeze({
       listStarts: (state: "admitted" | "refused") => listStarts(connection, state),
       listRunRenames: (runId: string, expectedVersion: number) => listRunCommands(connection, { family: "run", type: "rename" }, runId, expectedVersion),
-      listRunResumes: (runId: string, expectedVersion: number) => listRunCommands(connection, { family: "run", type: "resume" }, runId, expectedVersion),
+      listRunResumes: (runId: string, expectedVersion: number, appliedOnly = false) => listRunCommands(connection, { family: "run", type: "resume", appliedOnly }, runId, expectedVersion),
       listRunBumpCommands: (runId: string) => listRunCommands(connection, { family: "run", type: "bump" }, runId),
       listRunPauses: (runId: string, version?: number) => listRunCommands(connection, { family: "run", type: "pause" }, runId, version),
       listRunWriteAnswers: (runId: string) => WRITE_ANSWERS.flatMap(type => listRunCommands(connection, { family: "run", type }, runId)),

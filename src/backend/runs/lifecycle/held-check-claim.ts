@@ -1,6 +1,7 @@
+import { captureDelegationResume, delegationResumeCommandId } from "../../storage/sqlite/delegation-retry-lineage.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import { stopPauseCommandId } from "../../../rules/commands/lifecycle-command-id.js";
+import { descendantPauseCommandId, stopPauseCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -166,11 +167,7 @@ function claimedInterrupt(repositories: AuthorityRepositories, run: RunRecord, v
   const edit = interruptEdit(repositories, runId, version, "pause");
   if (!edit) return false;
   if (progress.pause) {
-    if (edit.request.origin !== undefined) return false;
-    const sources = repositories.commands.listRunResumes(runId, version - 1)
-      .filter(source => authenticatedRunEdit(repositories, source, runId, version) && source.type === "resume");
-    const source = sources.length === 1 ? sources[0] : undefined;
-    if (!source || lifecycleCommandId("operator-resume", source.commandId) !== edit.request.commandId) return false;
+    if (!provedResume(repositories, run, progress.pause, edit)) return false;
     progress.pause = undefined;
   } else {
     if ((edit.request.origin ?? "operator") === "operator" && !operatorPause(repositories, run, progress.claim, edit)) return false;
@@ -209,4 +206,92 @@ export function claimedPause(repositories: AuthorityRepositories, run: RunRecord
     progress.workerVersion = version;
   }
   return undefined;
+}
+
+type Interrupt = NonNullable<ReturnType<typeof interruptEdit>>;
+type ResumeAudit = NonNullable<ReturnType<AuthorityRepositories["commandAudits"]["findByCommand"]>>;
+
+function resumeAudit(repositories: AuthorityRepositories, edit: Interrupt) {
+  const { runId, expectedVersion } = edit.request;
+  const sources = repositories.commands.listRunResumes(runId, expectedVersion, true);
+  const source = sources.length === 1 ? sources[0] : undefined;
+  if (!source || source.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || edit.request.origin !== undefined) return undefined;
+  const audit = repositories.commandAudits.findByCommand(source.commandId);
+  if (!audit || audit.result.state !== "applied" || audit.result.commandId !== source.commandId || audit.affectedDependencyIds.length
+    || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(source)) return undefined;
+  const changes = audit.versionChanges;
+  const targets = changes.map(change => change.target);
+  if (new Set(targets.map(target => canonicalJsonStringify(target))).size !== targets.length
+    || changes.some(change => change.target.family !== "run" || change.after !== change.before + 1)
+    || !changes.some(change => change.target.family === "run" && change.target.runId === runId && change.before === expectedVersion)) return undefined;
+  const scope = source.family === "worker-browser" && source.type === "resume-worker" ? [{ family: "worker-browser", workerId: source.target.workerId }, ...targets] : targets;
+  return canonicalJsonStringify(audit.result.affectedTargets) === canonicalJsonStringify(scope) ? audit : undefined;
+}
+
+function rootResume(repositories: AuthorityRepositories, audit: ResumeAudit) {
+  const source = audit.request;
+  if (source.family !== "run" || source.type !== "resume") return undefined;
+  const { runId, expectedVersion } = source.target;
+  const first = audit.versionChanges[0];
+  if (first?.target.family !== "run" || first.target.runId !== runId || first.before !== expectedVersion) return undefined;
+  const root = repositories.runs.get(runId);
+  if (!root || root.envelope.parent || repositories.commands.parentId(source.commandId) !== null || source.source.startsWith("assistant")
+    || repositories.assistantAuthorization.actionByCommand(source.commandId) !== undefined) return undefined;
+  const prior = repositories.lifecycleJournal.findRunPause(runId, expectedVersion)?.result;
+  if (prior?.kind !== "run") return undefined;
+  const pause = interruptEdit(repositories, runId, prior.appliedVersion, "pause");
+  const lastResume = repositories.lifecycleJournal.findRunResume(runId, expectedVersion)?.result;
+  if (!pause || lastResume?.kind === "run" && lastResume.appliedVersion >= prior.appliedVersion) return undefined;
+  const resume = interruptEdit(repositories, runId, first.after, "resume") ?? interruptEdit(repositories, runId, first.after, "pause");
+  const evidence = captureDelegationResume(repositories, runId);
+  if (!resume || resume.request.origin !== undefined || !evidence || resume.request.commandId !== delegationResumeCommandId(source.commandId, evidence)) return undefined;
+  return { root, pauseId: pause.request.commandId };
+}
+
+function treeResume(repositories: AuthorityRepositories, audit: ResumeAudit, pause: Interrupt, edit: Interrupt) {
+  const tree = rootResume(repositories, audit);
+  if (!tree) return false;
+  const { root, pauseId } = tree;
+  const { runId, commandId } = edit.request;
+  for (const change of audit.versionChanges.slice(1)) {
+    if (change.target.family !== "run") return false;
+    const id = change.target.runId;
+    const child = repositories.runs.get(id);
+    if (!child?.envelope.parent || !authenticateDescendantHome(repositories, child, root.envelope.workflow)) return false;
+    const expected = descendantPauseCommandId(pauseId, id);
+    if (stopPauseCommandId(owner => owner, child, key => repositories.runs.get(key)) !== descendantPauseCommandId(root.envelope.runId, id)) return false;
+    const prior = repositories.lifecycleJournal.findRunPause(id, change.before)?.result;
+    if (prior?.kind !== "run" || interruptEdit(repositories, id, prior.appliedVersion, "pause")?.request.commandId !== expected) return false;
+    const resumed = interruptEdit(repositories, id, change.after, "resume") ?? interruptEdit(repositories, id, change.after, "pause");
+    if (!resumed || resumed.request.origin !== undefined || resumed.request.commandId !== lifecycleCommandId("delegated-resume", { commandId: audit.request.commandId, runId: id })) return false;
+    if (id === runId && (expected !== pause.request.commandId || commandId !== resumed.request.commandId)) return false;
+  }
+  return runId !== root.envelope.runId || pause.request.commandId === pauseId;
+}
+
+export function provedResume(repositories: AuthorityRepositories, run: RunRecord, pause: Interrupt, edit: Interrupt) {
+  const audit = resumeAudit(repositories, edit);
+  if (!audit) return false;
+  const source = audit.request, { runId, commandId } = edit.request;
+  if (source.family === "worker-browser" && source.type === "resume-worker") {
+    const { workerId, workflowId } = source.target;
+    return audit.versionChanges.every(({ target, before, after }) => {
+      if (target.family !== "run") return false;
+      const id = target.runId;
+      const member = id === runId ? run : repositories.runs.get(id);
+      const previous = repositories.lifecycleJournal.findRunPause(id, before)?.result;
+      if (!member || previous?.kind !== "run" || !authenticateDescendantHome(repositories, member, workflowId)) return false;
+      const claimGeneration = repositories.lifecycleJournal.claimVersions(id).filter(version => version < previous.appliedVersion).length;
+      const pauseId = lifecycleCommandId("worker-pause", { workerId, runId: id, claimGeneration });
+      const resumeId = lifecycleCommandId("worker-resume", { commandId: source.commandId, runId: id });
+      return interruptEdit(repositories, id, previous.appliedVersion, "pause")?.request.commandId === pauseId
+        && interruptEdit(repositories, id, after, "resume")?.request.commandId === resumeId
+        && (id !== runId || pause.request.commandId === pauseId && commandId === resumeId);
+    });
+  }
+  if (source.family !== "run" || source.type !== "resume") return false;
+  if (audit.versionChanges.length > 1) return treeResume(repositories, audit, pause, edit);
+  const evidence = captureDelegationResume(repositories, runId);
+  return source.target.runId === runId && source.target.expectedVersion === edit.request.expectedVersion
+    && evidence !== undefined && commandId === delegationResumeCommandId(source.commandId, evidence);
 }

@@ -1,3 +1,4 @@
+import { resumeCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
 import { assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
 import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
 import * as checks from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
@@ -497,18 +498,17 @@ it.each(["recheck-write", "resolve-write-absent"] as const)("holds %s through sh
   assert.equal(row?.actions.some(action => ["pause", "rename", "bump"].includes(action.key)), false);
   const request = { commandId: randomUUID(), runId, expectedVersion: paused.version };
   assert.equal(service.resumePaused({ ...request, expectedVersion: queued.version }).state, "refused");
-  const resumed = service.resumePaused(request);
-  assert.ok(resumed.state === "applied" && resumed.run.pause === undefined);
+  const resumed = resumeCheck(database, clock, paused);
   const port = coldPreflightRecheckPort(service);
   port.restoreColdPreflightRechecks([queued], queued.envelope.workflow);
-  assert.deepEqual(runs.get(runId), resumed.run);
-  port.restoreColdPreflightRechecks([resumed.run], queued.envelope.workflow);
-  port.restoreColdPreflightRechecks([resumed.run], queued.envelope.workflow);
+  assert.deepEqual(runs.get(runId), resumed);
+  port.restoreColdPreflightRechecks([resumed], queued.envelope.workflow);
+  port.restoreColdPreflightRechecks([resumed], queued.envelope.workflow);
   const restored = runs.get(runId);
   assert.deepEqual(restored?.lifecycle, parked.lifecycle);
-  assert.equal(restored?.version, resumed.run.version + 1);
+  assert.equal(restored?.version, resumed.version + 1);
   assert.equal(restored?.claimGeneration, queued.claimGeneration);
-  assert.ok(lifecycleJournal.findAuditByCommand(lifecycleCommandId("held-write-recheck", { runId, version: resumed.run.version })));
+  assert.ok(lifecycleJournal.findAuditByCommand(lifecycleCommandId("held-write-recheck", { runId, version: resumed.version })));
   assert.deepEqual(database.authority.commandAudits.findByCommand(command.commandId), audit);
   assert.deepEqual(database.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
   assert.deepEqual(parkedIntent(database), { ...intent, version: intent.version + 2, updatedAt: clock.now().toISOString() });
@@ -547,13 +547,13 @@ it.each(["complete", "missing pause", "missing rename"] as const)("requires the 
         history !== "complete" && id === hidden ? undefined : repositories.lifecycleJournal.findAuditByCommand(id) },
     })));
   try {
-    const outcome = service.resumePaused({ commandId: randomUUID(), runId, expectedVersion: current.version });
     if (history === "complete") {
-      assert.ok(outcome.state === "applied");
-      coldPreflightRecheckPort(service).restoreColdPreflightRechecks([outcome.run], queued.envelope.workflow);
+      const resumed = resumeCheck(database, clock, current);
+      coldPreflightRecheckPort(service).restoreColdPreflightRechecks([resumed], queued.envelope.workflow);
       assert.deepEqual(database.authority.runs.get(runId)?.lifecycle, parked.lifecycle);
       assert.equal(database.authority.runs.get(runId)?.displayName, "Synthetic preview");
     } else {
+      const outcome = service.resumePaused({ commandId: randomUUID(), runId, expectedVersion: current.version });
       assert.equal(outcome.state, "refused");
       assert.deepEqual(database.authority.runs.get(runId), current);
     }

@@ -240,8 +240,8 @@ function assertPauseProof(reopened: AuthorityDatabase, lifecycle: ReturnType<typ
     const intercept = vi.spyOn(reopened, "withAuthorityTransaction").mockImplementation(
       <Result>(work: (repositories: AuthorityRepositories) => Result) => transaction(repositories => work({
         ...repositories,
-        commands: { ...repositories.commands, listRunResumes: (id, version) => {
-          const sources = repositories.commands.listRunResumes(id, version);
+        commands: { ...repositories.commands, listRunResumes: (id, version, appliedOnly) => {
+          const sources = repositories.commands.listRunResumes(id, version, appliedOnly);
           if (hidden === "missing Resume") return [];
           return hidden === "ambiguous Resume" ? [...sources, ...sources] : sources;
         } },
@@ -392,9 +392,7 @@ it("reads the Check version and applies validation and running under the same au
     assert.deepEqual(transactions, [true, true]);
   } finally { worker.mockRestore(); }
 });
-
 it.each(origins)("requires the latest %s park and every earlier held Check on claim and cold startup", origin => exerciseCheck(origin, false));
-
 it("keeps the advancing Pause through two shutdowns and reopens before Resume, held claim and cold restore", () => exerciseCheck("original", true));
 
 it.each(["validating", "running"] as const)("authenticates a Check paused while %s through held claim and cold restoration", boundary =>
