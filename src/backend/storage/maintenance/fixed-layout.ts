@@ -1,51 +1,23 @@
-import { bindLayoutDatabase, layoutWitnessRewrites } from "./fixed-layout-witness.js";
+import { layoutWitnessRewrites } from "./fixed-layout-witness.js";
 import { assertMaintenanceCustodyAvailable } from "./custody-availability.js";
 import { lstatSync, readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { z } from "zod";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
-import type { RuntimeAdmission } from "../admission/admission.js";
 import { offlineMaintenanceWorkspace, type OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
-import { noSymlinkAncestry, readPrivateFile, type DirectoryIdentity } from "../configuration/credential-safe-file.js";
+import { noSymlinkAncestry, type DirectoryIdentity } from "../configuration/credential-safe-file.js";
 import { createPrivateDirectory, fsyncPath, privatePathRejects, replacePrivateFile, writePrivateStage } from "../private-path.js";
-import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
-import { assertCanonicalProfileBinding } from "../sqlite/profile-local-databases.js";
-import { file, hash, profileAuthorityFileWitnesses } from "./existing-data-backup-files.js";
-import { proveProfileRootsUnused } from "./process-closure.js";
-import { FixedLayoutIntentSchema, FixedLayoutActivationSchema, type FixedLayoutActivation, type FixedLayoutIntent, fixedLayoutEntries, assertFixedLayoutEntries, fixedLayoutTransition } from "./fixed-layout-plan.js";
+import { file, hash } from "./existing-data-backup-files.js";
+import { readFixedLayoutIntent } from "./fixed-layout-claims.js";
+import { FixedLayoutIntentSchema, type FixedLayoutIntent, fixedLayoutEntries, assertFixedLayoutEntries, fixedLayoutTransition } from "./fixed-layout-plan.js";
 
+export { readFixedLayoutIntent, requireFixedLayoutProfileClaim, type FixedLayoutProfileClaim } from "./fixed-layout-claims.js";
 export * from "./fixed-layout-plan.js";
 
 export class FixedLayoutRefusedError extends Error {
   readonly code = "STORAGE_FIXED_LAYOUT_REFUSED";
   constructor(cause: unknown) { super(ERROR_CATALOG.STORAGE_FIXED_LAYOUT_REFUSED.text, { cause }); this.name = "FixedLayoutRefusedError"; }
-}
-
-function validateStage(intent: FixedLayoutIntent | undefined, staged: FixedLayoutIntent | undefined, stageName: string | undefined, published: boolean) {
-  if (intent === undefined || staged !== undefined && (stageName !== `.fixed-layout-${staged.operationId}-${staged.phase}.stage`
-    || canonicalJsonStringify({ ...staged, phase: intent.phase }) !== canonicalJsonStringify(intent)
-    || fixedLayoutTransition(!published ? "absent" : intent.phase, staged.phase) !== "advance")) throw new Error("fixed-layout-journal-stage-changed");
-  return intent;
-}
-
-export function readFixedLayoutIntent(workspace: string): FixedLayoutIntent | undefined {
-  const path = join(workspace, ".tracker", "fixed-layout.json"), ancestry = new Map<string, DirectoryIdentity>();
-  if (!noSymlinkAncestry(dirname(path), ancestry)) return undefined;
-  const document = readPrivateFile(path, { label: "lock", maxBytes: 16 * 1024 * 1024 });
-  if (!noSymlinkAncestry(dirname(path), ancestry)) throw new Error("fixed-layout-journal-ancestry-changed");
-  const parse = (bytes: Uint8Array) => FixedLayoutIntentSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
-  const stages = readdirSync(dirname(path)).filter(name => name.startsWith(".fixed-layout-"));
-  if (stages.length > 1) throw new Error("fixed-layout-journal-stages-unknown");
-  const stageName = stages[0], stage = stageName === undefined ? undefined : readPrivateFile(join(dirname(path), stageName), { label: "lock", maxBytes: 16 * 1024 * 1024 });
-  if (document === undefined && stage === undefined) return undefined;
-  const staged = stage === undefined ? undefined : parse(stage.bytes);
-  const intent = validateStage(document === undefined ? staged : parse(document.bytes), staged, stageName, document !== undefined);
-  if (intent.targetWorkspace !== workspace || intent.targetWorkspace === intent.sourceWorkspace) throw new Error("fixed-layout-workspace-mismatch");
-  if (!noSymlinkAncestry(dirname(path), ancestry)) throw new Error("fixed-layout-journal-ancestry-changed");
-  return deepFreeze(intent);
 }
 
 export function createFixedLayoutDirectory(workspace: string): void {
@@ -159,91 +131,4 @@ export function assertFixedLayoutConfiguring(intent: FixedLayoutIntent): void {
   assertFixedLayoutEntries(intent.control, fixedLayoutEntries(join(target, "control")), bindings.filter(row => row.tree === "control"), true);
   readFixedLayoutIntent(intent.targetWorkspace);
   if (readdirSync(target).some(name => !["data", "control", "fixed-layout.json", `.fixed-layout-${intent.operationId}-configuring.stage`, `.fixed-layout-${intent.operationId}-complete.stage`].includes(name))) throw new Error("fixed-layout-target-membership-unknown");
-}
-
-const FixedLayoutProfileClaimSchema = z.strictObject({ operationId: z.uuid(), profileId: z.uuid() });
-export type FixedLayoutProfileClaim = z.infer<typeof FixedLayoutProfileClaimSchema>;
-type FixedLayoutProfileSource = Readonly<{ machine: RuntimeAdmission; operation: OfflineMaintenanceOperation;
-  stateRoot: string; artifactRoot: string; binding: Readonly<{ installationId: string; profileId: string }>;
-  activation: FixedLayoutActivation; assertHeld(): void }>;
-const layoutProfiles = new WeakMap<FixedLayoutProfileClaim, FixedLayoutProfileSource>();
-
-export function requireFixedLayoutProfileClaim(claim: FixedLayoutProfileClaim, machine?: RuntimeAdmission): FixedLayoutProfileSource {
-  const source = layoutProfiles.get(claim);
-  if (source === undefined || machine !== undefined && source.machine !== machine) throw new Error("fixed-layout-claim-unissued");
-  source.assertHeld(); return source;
-}
-
-function issueFixedLayoutProfile(machine: RuntimeAdmission, operation: OfflineMaintenanceOperation,
-  activation: FixedLayoutActivation): FixedLayoutProfileClaim {
-  machine.checks.assertExclusive(); machine.machine.assertOfflineMaintenance(operation);
-  const context = machine.readInstallationContext();
-  if (context === undefined) throw new Error("fixed-layout-installation-required");
-  const registry = machine.readProfileRegistry();
-  if (!machine.machine.readStartupProfileIds().includes(activation.profileId)) throw new Error("fixed-layout-registered-person-required");
-  const stateRoot = join(machine.stateRoot, "profiles", activation.profileId), artifactRoot = join(stateRoot, "artifacts");
-  const binding = { installationId: machine.locator.installationId, profileId: activation.profileId };
-  const plan = deepFreeze(FixedLayoutActivationSchema.parse(activation));
-  if (plan.authorityPath !== join(stateRoot, "state.db") || plan.snapshot.config.paths.stateRoot !== stateRoot
-      || plan.snapshot.config.paths.artifactRoot !== artifactRoot || plan.snapshot.config.paths.browserProfileRoot !== join(stateRoot, "browsers")) throw new Error("fixed-layout-config-path-mismatch");
-  const journal = readFixedLayoutIntent(context.workspace);
-  if (journal?.phase !== "configuring") throw new Error("fixed-layout-publication-required");
-  const journalIdentity = canonicalJsonStringify(journal);
-  assertCanonicalProfileBinding(plan.authorityPath, binding);
-  const assertDatabase = bindLayoutDatabase(plan.authorityPath);
-  const ancestry = new Map<string, DirectoryIdentity>();
-  const assertHeld = () => {
-    machine.checks.assertExclusive(); machine.machine.assertOfflineMaintenance(operation);
-    const current = readFixedLayoutIntent(context.workspace);
-    if (current?.phase !== "configuring" || canonicalJsonStringify(current) !== journalIdentity || current.installationId !== binding.installationId
-      || canonicalJsonStringify(current.profiles.find(profile => profile.profileId === binding.profileId)) !== canonicalJsonStringify(plan)
-      || canonicalJsonStringify(machine.readProfileRegistry()) !== canonicalJsonStringify(registry)
-      || !noSymlinkAncestry(stateRoot, ancestry) || !noSymlinkAncestry(artifactRoot, ancestry)) throw new Error("fixed-layout-claim-changed");
-    assertDatabase();
-  };
-  assertHeld(); proveProfileRootsUnused([stateRoot]); assertHeld();
-  const claim = Object.freeze(FixedLayoutProfileClaimSchema.parse({ operationId: operation.operationId, profileId: binding.profileId }));
-  layoutProfiles.set(claim, Object.freeze({ machine, operation, stateRoot, artifactRoot, binding: Object.freeze(binding), activation: plan, assertHeld }));
-  return claim;
-}
-
-function checkActivationBackup(backup: Awaited<ReturnType<typeof import("../sqlite/backup-service.js").verifyBackupManifestAtPath>>, plan: FixedLayoutActivation) {
-  if (backup.manifest.sha256 !== plan.backupSha256 || backup.manifest.authorityGeneration !== plan.preAuthorityGeneration
-    || backup.manifest.authorityContentFingerprint !== plan.preAuthorityContentFingerprint) throw new Error("fixed-layout-backup-changed");
-}
-
-export async function activateFixedLayoutProfiles(machine: RuntimeAdmission): Promise<void> {
-  machine.checks.assertExclusive();
-  assertMaintenanceCustodyAvailable("layout-migration");
-  const context = machine.readInstallationContext(), operation = machine.machine.maintenanceOperation();
-  if (context === undefined) throw new Error("fixed-layout-installation-required");
-  const intent = readFixedLayoutIntent(context.workspace), profiles = machine.machine.readStartupProfileIds();
-  if (intent?.phase !== "configuring" || intent.installationId !== machine.locator.installationId
-    || intent.profiles.length !== profiles.length || profiles.some(profileId => !intent.profiles.some(plan => plan.profileId === profileId))) throw new Error("fixed-layout-profile-membership-mismatch");
-  const { RuntimeAdmission } = await import("../admission/admission.js");
-  const { AuthorityDatabase } = await import("../sqlite/authority-database.js");
-  const { verifyBackupManifestAtPath } = await import("../sqlite/backup-service.js");
-  const completed = new Map<string, ReturnType<typeof profileAuthorityFileWitnesses>>();
-  for (const plan of intent.profiles) {
-    machine.machine.assertOfflineMaintenance(operation); assertFixedLayoutConfiguring(intent);
-    const admission = RuntimeAdmission.issue.forFixedLayoutProfile(machine, issueFixedLayoutProfile(machine, operation, plan));
-    let retain = false;
-    try {
-      const manifestPath = join(admission.stateRoot, "backups", "authority", `${plan.backupFileName}.manifest.json`);
-      if (hash(file(manifestPath, "managed data").bytes) !== plan.backupManifestSha256) throw new Error("fixed-layout-backup-manifest-changed");
-      const backup = await verifyBackupManifestAtPath(admission, manifestPath);
-      checkActivationBackup(backup, plan);
-      AuthorityDatabase.stopped.publishFixedLayoutActivation(admission);
-      assertFixedLayoutConfiguring(intent); proveProfileRootsUnused([admission.stateRoot]);
-      completed.set(admission.stateRoot, profileAuthorityFileWitnesses(admission.stateRoot));
-    } catch (error) {
-      retain = hasUnprovedSourceClosure(error);
-      if (retain) { machine.retainSourceClosure(error); throw retainAuthoritySourceClosure([error], { admission, restore: operation }); }
-      throw error;
-    } finally { if (!retain) admission.release(); }
-  }
-  machine.machine.assertOfflineMaintenance(operation); assertFixedLayoutConfiguring(intent);
-  proveProfileRootsUnused([machine.stateRoot]);
-  for (const [root, files] of completed) if (canonicalJsonStringify(profileAuthorityFileWitnesses(root)) !== canonicalJsonStringify(files)) throw new Error("fixed-layout-completed-person-changed");
-  publishFixedLayoutIntent(operation, { ...intent, phase: "complete" });
 }
