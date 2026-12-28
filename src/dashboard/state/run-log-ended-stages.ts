@@ -38,16 +38,25 @@ function stageLabel(substeps: readonly LogTimelineSubstep[]): string {
   return partly ? "Partly run" : "Not run";
 }
 
+function labelPending(stage: LogTimelineStage, labelOf: MemberLabel): readonly LogTimelineSubstep[] {
+  return stage.substeps.map(step => step.state === "pending" ? { ...step, statusLabel: labelOf(step) } : step);
+}
+
 function endedStage(stage: LogTimelineStage, labelOf: MemberLabel): LogTimelineStage {
   if (stage.state !== "pending") return stage;
-  const substeps = stage.substeps.map(step => step.state === "pending" ? { ...step, statusLabel: labelOf(step) } : step);
+  const substeps = labelPending(stage, labelOf);
   const statusLabel = stageLabel(substeps);
   if (statusLabel !== "Not run") return { ...stage, substeps, statusLabel };
   const { time: _time, durationLabel: _durationLabel, ...unrun } = stage;
   return { ...unrun, substeps, statusLabel };
 }
 
-function stoppedStage(stage: LogTimelineStage): LogTimelineStage {
+function recordsStop(stage: LogTimelineStage): boolean {
+  return stage.substeps.some(step => step.state !== "pending" && step.state !== "completed" && step.state !== "skipped");
+}
+
+function stoppedStage(stage: LogTimelineStage, labelOf: MemberLabel): LogTimelineStage {
+  if (!recordsStop(stage)) return { ...stage, substeps: labelPending(stage, labelOf) };
   const last = stage.substeps.findLastIndex(step => step.state !== "pending");
   return { ...stage, substeps: stage.substeps.map((step, index) => index > last ? { ...step, statusLabel: "Not reached" } : step) };
 }
@@ -62,9 +71,9 @@ export function endedTimeline(stages: readonly LogTimelineStage[], run: EndedRun
   const labelOf = memberLabels(run);
   const stopped = header.status === "failed" || header.status === "cancelled" ? header.status : undefined;
   const last = stages.findLastIndex(stage => stage.state !== "pending" || stage.substeps.some(step => step.state !== "pending"));
-  const stoppedAtLast = stopped !== undefined && stages[last]?.state === stopped;
+  const stoppedAtLast = stopped !== undefined && stages[last]?.state === stopped && recordsStop(stages[last]);
   return stages.map((stage, index) => {
     if (stoppedAtLast && index > last) return unreachedStage(stage);
-    return stopped !== undefined && stage.state === stopped ? stoppedStage(stage) : endedStage(stage, labelOf);
+    return stopped !== undefined && stage.state === stopped ? stoppedStage(stage, labelOf) : endedStage(stage, labelOf);
   });
 }
