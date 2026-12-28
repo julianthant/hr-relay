@@ -79,8 +79,9 @@ const editableTarget = (event: KeyboardEvent<HTMLElement>): boolean => event.tar
 const isUndoKey = (event: KeyboardEvent<HTMLElement>): boolean => !(event.defaultPrevented || event.repeat || event.altKey || event.shiftKey)
   && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z";
 
-function ReviewFooter({ cards, approval, disabled, actions, refocus, openProblem }: {
+function ReviewFooter({ cards, approval, disabled, actions, refocus, openProblem, trackFocus }: {
   cards: readonly RecordReviewCard[]; approval: RecordReviewProps["approval"]; disabled: boolean;
+  trackFocus: (id: string, target: HTMLElement) => void;
   actions: Pick<RecordReviewActions, "onApprove" | "onDiscard">; refocus: (trigger: HTMLButtonElement) => void; openProblem: (id: string) => void;
 }) {
   const { onApprove, onDiscard } = actions;
@@ -100,7 +101,8 @@ function ReviewFooter({ cards, approval, disabled, actions, refocus, openProblem
       {error && blocked.length === 0 && <p role="status" className="m-0 mt-1 text-ui-warning">{error}</p>}
       {blocked.length > 0 && <ul aria-label="Blocking records" className="m-0 mt-1 flex max-h-20 list-none flex-wrap gap-x-4 gap-y-1 overflow-y-auto p-0 text-ui-warning">
         {blocked.map(({ id, row }) => <li key={id}>
-          <BareButton type="button" className={cn("underline underline-offset-2", dsFocus)} onClick={() => openProblem(id)}>Record {row} needs review</BareButton>
+          <BareButton type="button" className={cn("underline underline-offset-2", dsFocus)}
+            onFocus={event => trackFocus(id, event.currentTarget)} onClick={() => openProblem(id)}>Record {row} needs review</BareButton>
         </li>)}
       </ul>}
     </div>}
@@ -149,6 +151,6 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, appro
           onEdit={(key, value) => onEditField?.(card.record.id, key, value)} onChange={onChange} />)}
     </div>
     {!discarded && !fullscreen && <ReviewFooter cards={cards} approval={approval} disabled={Boolean(disabled || actionsDisabled)}
-      actions={actions} refocus={focus.refocus} openProblem={focus.openProblem} />}
+      actions={actions} refocus={focus.refocus} openProblem={focus.openProblem} trackFocus={focus.trackFocus} />}
   </section>;
 }

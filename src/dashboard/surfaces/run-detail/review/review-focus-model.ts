@@ -73,7 +73,7 @@ function useRecordFocus(first: string | undefined) {
     focusId, control,
     trackFocus: (id: string, target: HTMLElement) => {
       focusId.current = id;
-      control.current = target.closest("[data-review-fields]") && target.matches(CONTROL)
+      control.current = target.closest('[data-review-fields], [data-slot="dialog-footer"]') && target.matches(CONTROL)
         ? { target, dialog: target.closest('[role="dialog"]'), lostWhileDisabled: false } : undefined;
     },
     trackBlur: (target: HTMLElement, next: EventTarget | null) => {
