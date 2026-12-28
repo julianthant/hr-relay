@@ -187,9 +187,15 @@ it.each(['palette', 'run'])('keeps Assistant idle and waits for visibility in th
     at('run launcher');
     await relay.press(() => document, /^Start run$/u);
     await net.show('hidden');
+    at('initial Run workflow');
+    const selected = () => dialog()?.querySelector('button[aria-current="page"]')?.getAttribute('aria-label');
+    await relay.waitFor(selected, 'initial Run workflow');
+    assert.equal(selected(), 'Person Lookup');
+    net.check(at, 'hidden Run launcher', []);
     at('hidden run UI');
     await relay.press(dialog, /^Oath Upload$/u);
     await relay.waitFor(() => dialog()?.querySelector('input[type="file"]'), 'Oath Upload input');
+    assert.equal(selected(), 'Oath Upload');
     net.check(at, 'hidden', []);
     at('visible picker UI');
     await net.show('visible');
