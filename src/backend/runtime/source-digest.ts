@@ -1,4 +1,3 @@
-/** Repo-relative POSIX path plus raw-byte digests over a file set; shared by the dashboard bundle identity and the app build id. */
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
@@ -14,12 +13,14 @@ export function filesUnder(root: string, into: string[]): void {
   }
 }
 
-export function digestFiles(base: string, files: readonly string[]): string {
+export function digestFiles(base: string, files: readonly string[], scanTypeScript?: (file: string, text: string) => void): string {
   const hash = createHash("sha256");
   for (const file of files) {
+    const bytes = readFileSync(file);
+    if (scanTypeScript && /\.[cm]?tsx?$/u.test(file)) scanTypeScript(file, bytes.toString("utf8"));
     hash.update(relative(base, file).split(sep).join("/"));
     hash.update("\0");
-    hash.update(createHash("sha256").update(readFileSync(file)).digest("hex"));
+    hash.update(createHash("sha256").update(bytes).digest("hex"));
     hash.update("\n");
   }
   return hash.digest("hex");
