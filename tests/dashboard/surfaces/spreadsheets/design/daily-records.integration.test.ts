@@ -115,6 +115,7 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.ok(oldPage);
     await act(async () => later.resolve(dailyRecordsFixture(oldPage)));
     assert.match(host.textContent ?? '', /1 record · 1 person/u);
+    assert.ok(!host.querySelector('thead button[aria-label$="not fully identified"]'));
     assert.equal(dailyRecords.mock.calls.at(-1)?.[0].offset, undefined);
     await choosePreset('Last 7 days');
     await vi.waitFor(() => assert.equal(dailyRecords.mock.calls.at(-1)?.[0].from, '2026-12-15'));
@@ -140,10 +141,12 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
   }
 
   async function verifyEvidence() {
-    await click(button('4 not fully identified'));
+    const info = host.querySelector('thead th:nth-child(2) button[aria-label="4 not fully identified"]');
+    assert.equal(info?.textContent, '');
+    await click(info);
     const exceptions = document.querySelector('[role="dialog"]')?.textContent ?? '';
     for (const label of ['Unidentified', 'Identity restricted', 'Not identified, older evidence', 'Identity not verified']) assert.ok(exceptions.includes(label));
-    await click(button('4 not fully identified'));
+    await click(info);
     assert.equal([...host.querySelectorAll('tbody th')].filter(cell => cell.textContent === 'Synthetic person').length, 96);
     assert.deepEqual([...host.querySelectorAll('tbody th')].slice(0, 3).map(cell => cell.textContent), ['Synthetic person', 'Identified, name unavailable', 'Synthetic person']);
     assert.deepEqual([...host.querySelectorAll('thead th')].map(cell => cell.textContent), ['Evidence', 'Person', 'Workflow', 'Result', 'Time']);
@@ -362,8 +365,9 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
       else await act(async () => (await exportItems(host))[0]?.click());
     }
     await vi.waitFor(() => assert.match(host.textContent ?? '', message));
+    assert.ok(!host.querySelector('[data-records-line]'));
     const counted = ["paged", "export-error"].includes(state);
-    assert.equal(/101 records · 2 people/u.test(host.querySelector('[data-records-line]')?.textContent ?? ''), counted);
+    assert.equal(/101 records · 2 people/u.test(host.querySelector('[role="status"].sr-only')?.textContent ?? ''), counted);
     assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? '', /Synthetic person|001234/u);
     assert.equal(downloads.mock.calls.length, 0);
     assert.equal(host.querySelector('[aria-label="Loading records"]') === null, state !== "loading");
