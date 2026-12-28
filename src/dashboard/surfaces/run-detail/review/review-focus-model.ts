@@ -28,11 +28,13 @@ function focusBlocker(body: HTMLElement | null, { record, approvalError }: Recor
   if (record.unconfirmed === undefined && approvalError === undefined) focusFirstProblem(reviewCard(body, record.id), '[data-review-problem="Needs review"]');
 }
 
-export function refocusRecord(review: HTMLElement | null, id: string | undefined): void {
+export function refocusRecord(review: HTMLElement | null, id: string | undefined, trigger?: HTMLElement): void {
   const previous = document.activeElement;
+  const dialog = previous === trigger ? review?.closest('[role="dialog"]') : undefined;
   requestAnimationFrame(() => {
     const active = document.activeElement;
-    if (active === previous || active === document.body) focusRecord(review, id, HEADING, true);
+    const stranded = active !== null && active === dialog && trigger?.isConnected === false;
+    if (active === previous || active === document.body || stranded) focusRecord(review, id, HEADING, true);
   });
 }
 
