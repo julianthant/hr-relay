@@ -282,6 +282,25 @@ async function delayedStart(at: string) {
   }), at, servedAnalytics);
 }
 
+function assertAnalyticsHeader(section: Element, name: string) {
+  const header = section.querySelector("header");
+  assert.ok(header);
+  assert.equal(header.closest('[hidden], [aria-hidden="true"]') === null, true);
+  assert.equal(header.querySelector("h2")?.textContent, name === "Runs" ? "Run history" : name);
+  assert.equal(header.querySelector('button[aria-haspopup="menu"] [data-analytics-period]')?.textContent, "Aug 3, 2026");
+  assert.doesNotMatch(header.textContent ?? "", /More|Custom date/u);
+  assert.equal(header.querySelector("fieldset legend")?.textContent, `${name} period`);
+  const radios = [...header.querySelectorAll<HTMLInputElement>('fieldset input[type="radio"]')];
+  assert.deepEqual(radios.map(input => [input.closest("label")?.textContent, input.value, input.checked, input.matches(":disabled")]), [
+    ["7d", "Last 7 days", false, false],
+    ["30d", "Last 30 days", false, false],
+  ]);
+  assert.ok(radios[0].name && radios[0].name === radios[1].name);
+  const menus = [...header.querySelectorAll('button[aria-haspopup="menu"]:enabled')].filter(button => button.textContent === "All workflows");
+  assert.equal(menus.length, name === "Assistant" ? 0 : 1);
+  return radios[0].name;
+}
+
 function assertAnalyticsFrame(host: ParentNode) {
   const report = host.querySelector('section[aria-label="Analytics report"]');
   assert.ok(report);
@@ -291,23 +310,9 @@ function assertAnalyticsFrame(host: ParentNode) {
   const groups = new Set<string>();
   for (const name of ["Runs", "Workflows", "Assistant"]) {
     const section = report.querySelector(`section[aria-label="${name === "Runs" ? "Runs history" : name}"]`);
-    const header = section?.querySelector("header");
-    assert.ok(header);
-    assert.equal(header.closest('[hidden], [aria-hidden="true"]') === null, true);
-    assert.equal(header.querySelector("h2")?.textContent, name === "Runs" ? "Run history" : name);
-    assert.equal(header.querySelector('button[aria-haspopup="menu"] [data-analytics-period]')?.textContent, "Aug 3, 2026");
-    assert.doesNotMatch(header.textContent ?? "", /More|Custom date/u);
-    assert.equal(header.querySelector("fieldset legend")?.textContent, `${name} period`);
-    const radios = [...header.querySelectorAll<HTMLInputElement>('fieldset input[type="radio"]')];
-    assert.deepEqual(radios.map(input => [input.closest("label")?.textContent, input.value, input.checked, input.matches(":disabled")]), [
-      ["7d", "Last 7 days", false, false],
-      ["30d", "Last 30 days", false, false],
-    ]);
-    assert.ok(radios[0].name && radios[0].name === radios[1].name);
-    groups.add(radios[0].name);
-    const menus = [...header.querySelectorAll('button[aria-haspopup="menu"]:enabled')].filter(button => button.textContent === "All workflows");
-    assert.equal(menus.length, name === "Assistant" ? 0 : 1);
-    const results = section?.querySelector(`section[aria-label="${name === "Runs" ? "Analytics" : name} results"]`);
+    assert.ok(section);
+    groups.add(assertAnalyticsHeader(section, name));
+    const results = section.querySelector(`section[aria-label="${name === "Runs" ? "Analytics" : name} results"]`);
     assert.ok(results);
     assert.equal(results.closest('[hidden], [aria-hidden="true"]') === null, true);
     if (name === "Workflows") assert.equal(results.textContent, "No finished runs in this period");
