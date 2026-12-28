@@ -112,19 +112,20 @@ function wentPast(visits: readonly Visit[], steps: readonly LogTimelineSubstep[]
 }
 
 function waitsOnChildRuns(stage: LogTimelineStage): boolean {
+  if (stage.state === "waiting") return !stage.substeps.some(step => step.state === "waiting");
   return stage.state !== "pending" && stage.substeps.length > 0 && stage.substeps.every(step => step.state === "pending");
 }
 
 function passedTimeline(stages: readonly LogTimelineStage[], detail: EndedRun["detail"]): readonly LogTimelineStage[] {
   const visits = visitsOf(detail).toSorted((a, b) => a.order - b.order);
   return stages.map((stage, index) => {
-    if (stage.state !== "active") return stage;
-    const next = stages.slice(index + 1), later = next.flatMap(({ substeps }) => substeps);
-    const waiting = next.some(waitsOnChildRuns);
+    const later = stages.slice(index + 1).flatMap(({ substeps }) => substeps);
+    const waiting = stages.slice(index).some(waitsOnChildRuns);
     const substeps = stage.substeps.flatMap((step, position) =>
       waiting || wentPast(visits, [step], [...stage.substeps.slice(position + 1), ...later]) ? closeOpen([step], recordLabel) : [step]);
     if (substeps.every((step, position) => step === stage.substeps[position])) return stage;
-    return waiting || wentPast(visits, stage.substeps, later) ? { ...stage, state: "pending", substeps, statusLabel: stageLabel(substeps) } : { ...stage, substeps };
+    if (stage.state !== "active" || !(waiting || wentPast(visits, stage.substeps, later))) return { ...stage, substeps };
+    return { ...stage, state: "pending", substeps, statusLabel: stageLabel(substeps) };
   });
 }
 
