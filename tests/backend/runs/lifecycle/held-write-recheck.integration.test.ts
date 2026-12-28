@@ -1,21 +1,30 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { composeWorkerPool } from "../../../../src/backend/app/composition/dashboard/worker-process.js";
+import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
+import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { requireStoppedPool } from "../../../../src/backend/runtime/workers/worker-pool.js";
+import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { PreflightAdmissionRefusal, PreflightAdmissionScopeSchema } from "../../../../src/rules/preflight/preflight-admission.js";
 import { afterEach, it, vi } from "vitest";
 import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
-import { coldPreflightRecheckPort, lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/writes/write-recovery.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
-import { testRunContinuation, testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { testRunContinuation, testRunService, testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { WRITE_FIXTURE_RUN_ID as runId } from "../../../support/fixtures/write-sequencer-contracts.js";
-import { writeFixtureDescriptor as descriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { unverifiedWriteDescriptor, writeFixtureDescriptor as descriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
 
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
 afterEach(cleanup);
 
-async function reopenPausedCheck() {
+type Origin = "original" | "probe" | "lost claim" | "crash";
+
+async function reopenPausedCheck(origin: Origin) {
   const harness = await roundTrip(descriptor, undefined, descriptor);
   const { database, clock, world, kernel, profile } = harness;
   await harness.park(true);
@@ -26,15 +35,31 @@ async function reopenPausedCheck() {
   }, {});
   const first = database.authority.runs.get(runId);
   assert.ok(first?.lifecycle.state === "parked-write");
-  const initial = check(first.version);
-  assert.equal(kernel.execute(initial).state, "applied");
-  clock.advanceWall(1_000);
   world.events.length = 0;
-  world.probeResults.push({ state: "unknown", reason: "Still unknown", observedAt: clock.now().toISOString() });
-  assert.equal((await harness.resume()).outcomes[0]?.state, "parked-write");
+  const lostClaimId = randomUUID();
+  if (origin !== "original") {
+    assert.equal(kernel.execute(check(first.version)).state, "applied");
+    clock.advanceWall(1_000);
+    if (origin === "probe") {
+      world.probeResults.push({ state: "unknown", reason: "Still unknown", observedAt: clock.now().toISOString() });
+      assert.equal((await harness.resume()).outcomes[0]?.state, "parked-write");
+    } else {
+      const service = testRunService(database, clock, descriptor);
+      const { workerId } = testWorkerLifetime(database, descriptor.id, 1);
+      const claimed = service.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId, runtimeConfig: selectRunRuntime(database.authority) });
+      assert.ok(claimed.state === "applied");
+      const claim = { workerId, claimGeneration: claimed.run.claimGeneration };
+      const request = { commandId: lostClaimId, runId, expectedVersion: claimed.run.version, claim };
+      if (origin === "crash") {
+        const lock = profile.admission.lifetime;
+        assert.ok(lock instanceof RuntimeLifetimeLock);
+        assert.equal(service.recoverCrash({ ...request, now: clock.now().toISOString() }, lock).state, "applied");
+      } else assert.equal(service.requeue({ ...request, cause: "recovery" }).state, "recovery-required");
+    }
+  }
   const latest = database.authority.runs.get(runId);
   assert.ok(latest?.lifecycle.state === "parked-write");
-  assert.notDeepEqual(latest.lifecycle, first.lifecycle);
+  if (origin !== "original") assert.notDeepEqual(latest.lifecycle, first.lifecycle);
   const prior = check(latest.version);
   assert.equal(kernel.execute(prior).state, "applied");
   const activity = composeProfileActivity({ admission: profile.admission, database, clock, lifecycle: testRunService(database, clock),
@@ -46,17 +71,35 @@ async function reopenPausedCheck() {
   assert.ok(active);
   const { settingsRevision, settingsFingerprint, configSnapshotId, configFingerprint } = active;
   reopened.authority.runtimeConfig.activate({ settingsRevision, settingsFingerprint, configSnapshotId, configFingerprint, activatedAt: clock.now().toISOString() });
-  const lifecycle = testRunService(reopened, clock);
+  const held = unverifiedWriteDescriptor();
+  const lifecycle = testRunService(reopened, clock, held);
   const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
   const ids = { uuid: randomUUID };
   const operator = createCommandKernel({ authority: reopened, clock, ids, lifecycle, descriptors, appVersion: "0.1.0",
     configIdentity: { configSnapshotId, configFingerprint }, workerRuntime: { pool: unusedWorkerPool() },
     writeResolution: createWriteResolutionExecutor({ ids, descriptors, continuation: testRunContinuation(reopened, clock) }) });
-  return { reopened, operator, clock, world, check, initial, prior, latest, intent, port: coldPreflightRecheckPort(lifecycle) };
+  const { workerId } = testWorkerLifetime(reopened, descriptor.id, 1);
+  const claim = () => lifecycle.claimNext({ commandId: randomUUID(), workflow: held.id, workerId,
+    runtimeConfig: selectRunRuntime(reopened.authority) }, () => assert.fail("held work cannot reach execution"));
+  const independent = RunRecordSchema.parse(writeFixtureQueuedRun({ runId: randomUUID(), itemId: randomUUID() }));
+  const sibling = RunRecordSchema.parse({ ...independent, envelope: { ...independent.envelope, configSnapshotId, configFingerprint } });
+  assert.equal(reopened.authority.runs.enqueue(sibling).state, "inserted");
+  const scope = PreflightAdmissionScopeSchema.parse({ configSnapshotId, configFingerprint,
+    descriptorFingerprint: held.contractFingerprint, requestedCapabilities: ["executor.run"] });
+  const refusal = new PreflightAdmissionRefusal("blocked", "Fixture cold Preflight refused.");
+  const workers = composeWorkerPool({
+    admission: profile.admission, sessionGeneration: profile.machine.readProfileRegistry().sessionGeneration,
+    profileRoot: join(profile.stateRoot, "browsers"), database: reopened, clock, scheduler: harness.scheduler, maxWorkers: 1, ids, lifecycle,
+    launch: { command: process.execPath, cwd: profile.workspace, prefixArgs: [], environment: {} },
+    spawn: () => assert.fail("Preflight refused"), settleExit: () => assert.fail("no worker started"), onFault: error => assert.fail(error),
+    preflight: { currentScope: () => scope, admission: { prepare: async () => { throw refusal; }, assertReady: () => assert.fail("Preflight refused") } },
+  });
+  const cold = () => assert.rejects(workers.ensureRunning(held.id), error => error instanceof Error && error.cause === refusal);
+  return { reopened, operator, clock, world, check, prior, latest, intent, claim, cold, sibling, workers, lostClaimId };
 }
 
-it("recovers a repeated UNKNOWN Check after shutdown, Resume and another held Check only with the complete prior history", async () => {
-  const { reopened, operator, clock, world, check, initial, prior, latest, intent, port } = await reopenPausedCheck();
+it.each(["original", "probe", "lost claim", "crash"] as const)("requires the latest %s park and every earlier held Check on claim and cold startup", async origin => {
+  const { reopened, operator, clock, world, check, prior, latest, intent, claim, cold, sibling, workers, lostClaimId } = await reopenPausedCheck(origin);
   const { runs, writeAttempts, commandAudits, timelineEvents } = reopened.authority;
   const paused = runs.get(runId);
   assert.ok(paused?.pause?.origin === "shutdown");
@@ -74,7 +117,7 @@ it("recovers a repeated UNKNOWN Check after shutdown, Resume and another held Ch
   assert.equal(resume.state, "applied");
   const resumed = runs.get(runId);
   assert.ok(resumed && !resumed.pause);
-  port.restoreColdPreflightRechecks([resumed], descriptor.id);
+  await cold();
   const restored = runs.get(runId);
   assert.ok(restored?.lifecycle.state === "parked-write");
   assert.deepEqual(restored.lifecycle, latest.lifecycle);
@@ -90,7 +133,11 @@ it("recovers a repeated UNKNOWN Check after shutdown, Resume and another held Ch
   const audit = commandAudits.findByCommand(again.commandId);
   const timeline = timelineEvents.page({ runId });
   assert.ok(audit);
-  assert.equal(timeline.filter(event => event.payload.kind === "write-parked").length, 2);
+  const parks = timeline.filter(event => event.payload.kind === "write-parked");
+  assert.equal(parks.length, origin === "original" ? 1 : 2);
+  const owner = parks.at(-1);
+  assert.ok(owner);
+  const restoreId = lifecycleCommandId("held-write-recheck", { runId, version: queued.version });
   const transaction = reopened.withAuthorityTransaction.bind(reopened);
   const hiddenAudits = new Map<string, string>([
     ["pause", paused.pause.commandId],
@@ -99,33 +146,47 @@ it("recovers a repeated UNKNOWN Check after shutdown, Resume and another held Ch
     ["transition", lifecycleCommandId("write-recheck", prior.commandId)],
     ["restore", lifecycleCommandId("held-write-recheck", { runId, version: resumed.version })],
   ]);
+  if (origin === "lost claim" || origin === "crash") hiddenAudits.set("owner", lostClaimId);
+  else hiddenAudits.set("owner", lifecycleCommandId("sequencer-transition", { runId, generation: latest.claimGeneration, version: latest.version - 1 }));
   const resumeAudit = commandAudits.findByCommand(resume.commandId);
   assert.ok(resumeAudit?.result.state === "applied");
-  for (const fault of ["missing", "stale", "shared", ...hiddenAudits.keys()]) {
+  for (const fault of ["missing", "stale", "shared", "cancelled", "hidden park", ...hiddenAudits.keys()]) {
     const hidden = hiddenAudits.get(fault);
     const intercept = vi.spyOn(reopened, "withAuthorityTransaction").mockImplementation(
       <Result>(work: (repositories: AuthorityRepositories) => Result) => transaction(repositories => work({
         ...repositories,
+        timelineEvents: { ...repositories.timelineEvents, page: input => repositories.timelineEvents.page(input)
+          .filter(event => fault !== "hidden park" || event.eventId !== owner.eventId) },
         commands: { ...repositories.commands, listRunWriteAnswers: id => {
           const answers = repositories.commands.listRunWriteAnswers(id);
           return fault === "shared" ? [...answers, ...answers.filter(answer => answer.commandId === prior.commandId)] : answers;
         } },
         commandAudits: { ...repositories.commandAudits, get: id => {
           if (id === priorAudit.auditId && fault === "missing") return undefined;
-          if (id === priorAudit.auditId && fault === "stale") return repositories.commandAudits.findByCommand(initial.commandId);
+          if (id === priorAudit.auditId && fault === "stale") return audit;
+          if (id === priorAudit.auditId && fault === "cancelled") {
+            const digest = intent.bindingProofDigest;
+            return { ...priorAudit, cancelledSave: { before: intent, attemptDigest: digest, attemptsDigest: digest, receiptDigest: digest, runDigest: digest } };
+          }
           return repositories.commandAudits.get(id);
         } },
         lifecycleJournal: { ...repositories.lifecycleJournal, findAuditByCommand: id => id === hidden ? undefined : repositories.lifecycleJournal.findAuditByCommand(id) },
       })));
     try {
-      port.restoreColdPreflightRechecks([queued], descriptor.id);
+      assert.deepEqual(claim(), { state: "refused", refusal: { reason: "none-eligible" } });
+      assert.deepEqual(runs.get(runId), queued, fault);
+      await cold();
+      assert.equal(reopened.authority.lifecycleJournal.findAuditByCommand(restoreId), undefined);
+      assert.deepEqual(runs.get(sibling.envelope.runId), sibling);
+      assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
       assert.deepEqual(runs.get(runId), queued, fault);
       assert.deepEqual(parkedIntent(reopened), pending, fault);
     } finally {
       intercept.mockRestore();
     }
   }
-  port.restoreColdPreflightRechecks([queued], descriptor.id);
+  assert.deepEqual(claim(), { state: "refused", refusal: { reason: "none-eligible" } });
+  assert.ok(reopened.authority.lifecycleJournal.findAuditByCommand(restoreId));
   const final = runs.get(runId);
   assert.ok(final);
   assert.deepEqual(final.lifecycle, latest.lifecycle);
@@ -139,12 +200,25 @@ it("recovers a repeated UNKNOWN Check after shutdown, Resume and another held Ch
   assert.equal(operator.execute(repeat).state, "applied");
   const repeated = runs.get(runId);
   assert.ok(repeated?.lifecycle.state === "queued");
-  port.restoreColdPreflightRechecks([repeated], descriptor.id);
+  const missingFirst = vi.spyOn(reopened, "withAuthorityTransaction").mockImplementation(
+    <Result>(work: (repositories: AuthorityRepositories) => Result) => transaction(repositories => work({
+      ...repositories, lifecycleJournal: { ...repositories.lifecycleJournal,
+        findAuditByCommand: id => id === hiddenAudits.get("restore") ? undefined : repositories.lifecycleJournal.findAuditByCommand(id) },
+    })));
+  try {
+    assert.deepEqual(claim(), { state: "refused", refusal: { reason: "none-eligible" } });
+    await cold();
+    assert.deepEqual(runs.get(runId), repeated);
+    assert.equal(parkedIntent(reopened).status, "parked");
+  } finally { missingFirst.mockRestore(); }
+  await cold();
+  requireStoppedPool(await workers.pool.stopAll("shutdown"));
+  assert.deepEqual(runs.get(sibling.envelope.runId), sibling);
   assert.deepEqual(runs.get(runId)?.lifecycle, latest.lifecycle);
   assert.deepEqual(commandAudits.findByCommand(resume.commandId), resumeAudit);
   assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
   assert.deepEqual(commandAudits.findByCommand(prior.commandId), priorAudit);
   assert.deepEqual(commandAudits.findByCommand(again.commandId), audit);
   assert.deepEqual(timelineEvents.page({ runId }), timeline);
-  assert.deepEqual(world.events, ["probe"]);
+  assert.deepEqual(world.events, origin === "probe" ? ["probe"] : []);
 });
