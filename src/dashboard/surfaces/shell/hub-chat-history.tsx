@@ -85,30 +85,33 @@ export function EditChatDialog({ editor: [editing, setEditing, title, setTitle, 
   const writable = useDashboardReadOnlyReason() === undefined;
   const rename = editing?.[0] === "rename";
   const close = () => setEditing(undefined);
-  const submit = () => {
+  const submit = (form: HTMLFormElement) => {
     if (!writable || !editing || saving) return;
     const id = editing[1];
     setSaving(true);
     void (rename ? model.rename(id, title) : model.remove(id)).then(saved => {
+      if (!form.isConnected) return;
       setSaving(false);
       close();
       if (saved) onSaved(id, rename);
     });
   };
-  return <Dialog open={writable && editing !== undefined} onOpenChange={open => { if (!open) close(); }}><DialogContent size="sm" title={rename ? "Rename chat" : "Delete chat?"}
+  return <Dialog open={writable && editing !== undefined} onOpenChange={open => { if (!open && !saving) close(); }}>
+    <DialogContent size="sm" title={rename ? "Rename chat" : "Delete chat?"}
     description={rename ? undefined : <span className="[overflow-wrap:anywhere]">“{title}” cannot be restored</span>}
+    onEscapeKeyDown={event => { if (saving) event.preventDefault(); }}
     onCloseAutoFocus={event => {
       event.preventDefault();
       restoreEditFocus(returnFocus.current);
     }}>
     <form className="contents" onSubmit={event => {
       event.preventDefault();
-      submit();
+      submit(event.currentTarget);
     }}>
       {rename && <DialogBody>
-        <Input aria-label="Chat title" autoComplete="off" maxLength={200} value={title} onFocus={event => event.target.select()} onChange={event => setTitle(event.target.value)} />
+        <Input aria-label="Chat title" autoComplete="off" maxLength={200} readOnly={saving} value={title} onFocus={event => event.target.select()} onChange={event => setTitle(event.target.value)} />
       </DialogBody>}
-      <DialogFooter><Button variant="secondary" type="button" onClick={close}>Cancel</Button>
+      <DialogFooter><Button variant="secondary" type="button" disabled={saving} onClick={close}>Cancel</Button>
         <Button variant={editing && !rename ? "danger" : "primary"} type="submit" aria-busy={saving || undefined} disabled={saving || rename && !title.trim()}>
           {rename ? "Save" : "Delete"}</Button></DialogFooter>
     </form></DialogContent></Dialog>;
