@@ -73,7 +73,8 @@ it.each(["stalled", "refused"])("keeps a %s population through the first deferre
 async function popDay(day: string, activity = `${day}..${day}`, view = "") {
   await act(async () => {
     window.history.replaceState(window.history.state, "", `/?day=${day}&activity=${activity}${view}`);
-    window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
+    const state: unknown = window.history.state;
+    window.dispatchEvent(new PopStateEvent("popstate", { state }));
   });
 }
 
