@@ -1,6 +1,8 @@
+import { WORK_CONTROL_POLL_MS } from "../../../../src/backend/runtime/workers/worker-loop.js";
+import { queuedCheckControl } from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
 import { coldPreflightRecheckPort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { pauseAtPrerequisite, recoverInterruptedCheck, requireTaskProof } from "../../../support/helpers/backend/held-check-interrupts.js";
+import { operatorEdit, pauseAtPrerequisite, recoverInterruptedCheck, requireTaskProof } from "../../../support/helpers/backend/held-check-interrupts.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, it } from "vitest";
@@ -265,4 +267,54 @@ it.each(["cold", "held"] as const)("keeps a skipped Not saved read distinct from
   assert.deepEqual(runs.get(WRITE_FIXTURE_RUN_ID)?.lifecycle, parked.lifecycle);
   assert.deepEqual(writeAttempts.listByIntent(writeIntentId), attempts);
   assert.deepEqual(h.world.events, []);
+});
+
+it.each([
+  { withdraw: false, recovery: "cold" }, { withdraw: false, recovery: "held" },
+  { withdraw: true, recovery: "cold" }, { withdraw: true, recovery: "held" },
+] as const)("restores an interrupted Not saved read with $recovery recovery and withdrawal $withdraw", async ({ withdraw, recovery }) => {
+  const { h, request, descriptor } = await prerequisiteWorld("always-rerun");
+  const runId = WRITE_FIXTURE_RUN_ID;
+  assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
+  const parked = h.database.authority.runs.get(runId);
+  assert.ok(parked?.lifecycle.state === "parked-write");
+  request("resolve-write-absent");
+  h.world.onRead = hook("Pause inside the fresh read", () => {
+    const pending = operatorEdit(h, "pause");
+    assert.ok(pending.lifecycle.state === "running" && pending.lifecycle.currentNodeId === "eligible");
+    const polls = h.scheduler.pending().filter(entry => entry.deadlineMonotonicMs <= h.clock.monotonicMs() + WORK_CONTROL_POLL_MS);
+    assert.ok(polls.length);
+    for (const poll of polls) poll.fire();
+    if (withdraw) operatorEdit(h, "resume");
+  });
+  const outcome = await h.resume(undefined, async () => {
+    const run = h.database.authority.runs.get(runId);
+    if (withdraw && run?.lifecycle.state === "queued" && !run.pause) {
+      testRunService(h.database, h.clock, descriptor).pause({ commandId: randomUUID(), runId, expectedVersion: run.version, origin: "shutdown" });
+    }
+  });
+  assert.deepEqual(outcome.outcomes, [{ state: "abandoned", runId, reason: withdraw ? "resumed" : "paused" }]);
+  const { database } = h.restart();
+  const { runs, runStateFacts, runCheckpoints } = database.authority;
+  const paused = runs.get(runId);
+  assert.ok(paused?.pause?.state === "paused");
+  const { workflow, itemId, traceId, attempt } = paused.envelope;
+  const execution = `${traceId}/eligible#${paused.claimGeneration}.1`;
+  const facts = runStateFacts.list(runId);
+  const pair = facts.filter(({ fact }) => "execution" in fact && fact.execution === execution);
+  assert.deepEqual(pair.map(({ fact }) => fact.kind), ["step-started", "step-finished"]);
+  const end = pair[1];
+  assert.ok(end?.fact.kind === "step-finished" && end.fact.outcome === "cancelled");
+  const records = runCheckpoints.listByAttempt(workflow, itemId, "eligible", attempt);
+  const original = records[0];
+  assert.ok(original && records.length === 1 && original.claimGeneration < paused.claimGeneration);
+  const control = (rows: typeof facts) => queuedCheckControl({ ...database.authority, runStateFacts: { ...runStateFacts, list: () => rows } }, paused, descriptor);
+  assert.equal(control(facts), "resume");
+  assert.equal(control(facts.filter(row => row !== end)), "held");
+  assert.equal(control([...facts, { ...end, cursor: end.cursor + 1, fact: { ...end.fact, execution: `${traceId}/later#${paused.claimGeneration}.1` } }]), "held");
+  const stray = { ...original, claimGeneration: paused.claimGeneration };
+  assert.equal(queuedCheckControl({ ...database.authority, runCheckpoints: { ...runCheckpoints,
+    listByAttempt: (...args) => [...runCheckpoints.listByAttempt(...args), stray] } }, paused, descriptor), "held");
+  recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
+  assert.deepEqual(h.world.events, ["read:absent"]);
 });
