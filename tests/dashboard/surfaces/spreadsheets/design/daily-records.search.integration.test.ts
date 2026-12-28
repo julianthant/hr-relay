@@ -300,3 +300,32 @@ it("resumes only the latest Records search after a fresh visible pause", () =>
     }
     await vi.waitFor(() => expect(names(host)).toEqual([FOUND]));
   }));
+
+it("drops a hidden browse replaced by a search and never wakes a closed Records page", () =>
+  withSearchableRecords(async ({ host, exchanges, leave, open, type }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    const reads = exchanges.length;
+    await leave();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const reveal = () => act(async () => {
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    try {
+      await open();
+      expect(exchanges).toHaveLength(reads);
+      await type(TYPED);
+      await reveal();
+      await vi.waitFor(() => expect(names(host)).toEqual([FOUND]));
+      expect(exchanges).toHaveLength(reads + 1);
+      expect(exchanges.at(-1)?.method).toBe("POST");
+      await leave();
+      visibility.mockReturnValue("hidden");
+      await open();
+      await leave();
+      await reveal();
+      expect(exchanges).toHaveLength(reads + 1);
+    } finally {
+      visibility.mockRestore();
+    }
+  }));

@@ -115,3 +115,45 @@ describe("daily records client", () => {
     await expect(client.exportDailyRecords({ selection, scope: "day", format: "csv" })).rejects.toMatchObject({ kind: "schema" });
   });
 });
+
+it.each(["GET", "POST"])("waits for visibility before a Records %s and its retry while allowing explicit export", async method => {
+  const page = Object.assign(new EventTarget(), { visibilityState: "hidden" });
+  const show = (state: DocumentVisibilityState) => {
+    page.visibilityState = state;
+    page.dispatchEvent(new Event("visibilitychange"));
+  };
+  const input = method === "POST" ? { ...query, search: "synthetic" } : query;
+  const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(dailyRecordsFixture(query)))
+    .mockImplementationOnce(async url => url.endsWith("/export") ? exportResponse("csv") : Response.json(dailyRecordsFixture(query)))
+    .mockRejectedValueOnce(new TypeError("Offline"));
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl });
+  const controller = new AbortController();
+  vi.stubGlobal("document", page);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const result = client.dailyRecords(input, controller.signal);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    const selection = { month: query.month, from: query.from, to: query.to, workflow: RECORD_WORKFLOW, selectionDigest: FingerprintSchema.parse(RECORD_DIGEST) };
+    await client.exportDailyRecords({ selection, scope: "day", format: "csv" }, new AbortController().signal);
+    expect(fetchImpl.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(["/api/v1/records/daily/export"]);
+    show("visible");
+    await vi.advanceTimersByTimeAsync(249);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    show("hidden");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    show("visible");
+    expect((await result).offset).toBe(100);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    for (const [url, init] of fetchImpl.mock.calls.slice(1)) {
+      expect(init?.method ?? "GET").toBe(method);
+      if (method === "POST") expect(JSON.parse(String(init?.body))).toEqual(input);
+      else expect(Object.fromEntries(new URL(url).searchParams)).toEqual({ ...query, offset: "100" });
+    }
+  } finally {
+    controller.abort();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
