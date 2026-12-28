@@ -15,7 +15,7 @@ import { PreflightAdmissionRefusal, PreflightAdmissionScopeSchema } from "../../
 import { afterEach, it, vi } from "vitest";
 import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
-import { coldPreflightRecheckPort, lifecycleCommandId, requireLifecycleApplied, resumeSystemPausedRuns, RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { coldPreflightRecheckPort, lifecycleCommandId, resumeSystemPausedRuns, RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/writes/write-recovery.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
@@ -23,6 +23,7 @@ import { testRunContinuation, testRunService, testWorkerLifetime } from "../../.
 import { WRITE_FIXTURE_RUN_ID as runId } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { unverifiedWriteDescriptor, writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
+import { historicalRelease, operatorEdit } from "../../../support/helpers/backend/held-check-interrupts.js";
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
 
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
@@ -31,62 +32,6 @@ afterEach(cleanup);
 const origins = ["original", "read-back", "probe", "lost claim", "crash"] as const;
 
 type PauseOrigin = "shutdown" | "operator" | "sign-out";
-type Harness = Awaited<ReturnType<typeof roundTrip>>;
-
-function operatorEdit({ kernel, database, clock }: Harness, type: "pause" | "resume") {
-  const current = database.authority.runs.get(runId);
-  assert.ok(current);
-  const result = kernel.execute({ family: "run", type, commandId: randomUUID(), target: { runId, expectedVersion: current.version },
-    requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard" });
-  assert.equal(result.state, "applied");
-  const next = database.authority.runs.get(runId);
-  assert.ok(next);
-  assert.equal(next.version, current.version + 1);
-  assert.deepEqual(next.envelope, current.envelope);
-  assert.equal(next.claimGeneration, current.claimGeneration);
-  assert.deepEqual(next.lifecycle, current.lifecycle);
-  if (type === "resume") assert.equal(next.pause, undefined);
-  if (type === "pause") assert.equal(next.pause?.commandId, lifecycleCommandId("operator-pause", result.commandId));
-  return next;
-}
-
-function historicalRelease(harness: Harness, boundary: "raced" | "released" | "overlap", fault?: "preclaim" | "stale release") {
-  const { database, clock } = harness;
-  const service = testRunService(database, clock);
-  const workflow = writeFixtureDescriptor.id;
-  const { workerId } = testWorkerLifetime(database, workflow, 1);
-  const claimed = requireLifecycleApplied(service.claimNext({ commandId: randomUUID(), workerId, workflow, runtimeConfig: selectRunRuntime(database.authority) }));
-  assert.ok(claimed.lifecycle.state === "claimed");
-  const { lifecycle: { claimedAt }, claimGeneration: generation } = claimed;
-  const claim = { workerId, claimGeneration: generation };
-  const advance = (state: "validating" | "running", version: number, currentNodeId?: string) => requireLifecycleApplied(service.workerTransition({
-    commandId: lifecycleCommandId("executor-transition", { runId, generation, version }), runId, claim,
-    lifecycle: { state, claimedAt, workerId, heartbeatAt: claimedAt, ...(currentNodeId ? { currentNodeId } : {}) },
-  }));
-  if (boundary === "raced") operatorEdit(harness, "pause");
-  let current = advance("validating", claimed.version - Number(fault === "preclaim"));
-  let withdrawn: string | undefined;
-  if (boundary !== "raced") {
-    current = advance("running", current.version);
-    const pending = operatorEdit(harness, "pause");
-    if (boundary === "released") {
-      withdrawn = pending.pause?.commandId;
-      current = operatorEdit(harness, "resume");
-    } else {
-      current = advance("running", current.version, claimed.envelope.startAt);
-      current = requireLifecycleApplied(service.renewClaim({ commandId: randomUUID(), runId, claim }));
-      assert.equal(current.pause?.commandId, pending.pause?.commandId);
-    }
-  }
-  assert.equal(Boolean(current.pause), boundary !== "released");
-  const pauseId = fault === "stale release" ? withdrawn : current.pause?.commandId;
-  const commandId = lifecycleCommandId("executor-pause", { runId, generation, ...(pauseId ? { commandId: pauseId } : {}) });
-  const released = requireLifecycleApplied(service.acknowledgePause({ commandId, runId, claim }));
-  assert.deepEqual(released.lifecycle, { state: "queued", requeuedFrom: "recovery" });
-  assert.equal(released.pause?.commandId, current.pause?.commandId);
-  return released;
-}
-
 async function shutdown(harness: Awaited<ReturnType<typeof roundTrip>>, database: AuthorityDatabase, boundary?: Boundary, origin: PauseOrigin = "shutdown") {
   const { profile, clock } = harness;
   const activity = composeProfileActivity({ admission: profile.admission, database, clock, lifecycle: testRunService(database, clock),
@@ -100,12 +45,21 @@ async function shutdown(harness: Awaited<ReturnType<typeof roundTrip>>, database
   } else {
     const report = await harness.resume(undefined, async () => {
       const run = database.authority.runs.get(runId);
-      if (run?.lifecycle.state !== (boundary === "withdraw" ? "validating" : boundary) || run.pause) return;
+      if (run?.lifecycle.state !== (boundary === "withdraw" ? "validating" : boundary === "all" ? "running" : boundary) || run.pause) return;
       if (boundary === "withdraw") {
         operatorEdit(harness, "pause");
         operatorEdit(harness, "resume");
         operatorEdit(harness, "pause");
         operatorEdit(harness, "resume");
+      }
+      if (boundary === "all") {
+        const runtime = database.authority.runtimeConfig.get();
+        assert.ok(runtime);
+        const result = harness.kernel.execute({ family: "application", type: "pause-all", commandId: randomUUID(),
+          requestedBy: "local-operator", requestedAt: clock.now().toISOString(), source: "dashboard",
+          target: { runtimeGeneration: runtime.generation }, payload: { targets: [{ runId, expectedVersion: run.version }] } });
+        assert.equal(result.state, "applied");
+        return;
       }
       if (origin === "shutdown") return request();
       if (origin === "operator") operatorEdit(harness, "pause");
@@ -126,7 +80,7 @@ async function shutdown(harness: Awaited<ReturnType<typeof roundTrip>>, database
   return reopened;
 }
 
-type Boundary = "validating" | "running" | "withdraw" | "released" | "raced" | "overlap";
+type Boundary = "all" | "validating" | "running" | "withdraw" | "released" | "raced" | "overlap";
 async function queueCheck(origin: typeof origins[number]) {
   const descriptor = origin === "read-back" ? writeFixtureSaveDescriptor : writeFixtureDescriptor;
   const harness = await roundTrip(descriptor, undefined, descriptor);
@@ -277,6 +231,7 @@ function assertPauseProof(reopened: AuthorityDatabase, lifecycle: ReturnType<typ
   const pending = parkedIntent(reopened);
   const withdrawals = boundary === "withdraw" || boundary === "released";
   const extra = withdrawals ? ["missing Resume", "ambiguous Resume", "missing outcome", "stale outcome", "wrong outcome"] : [];
+  if (withdrawals || pause.pause.origin === "operator") extra.push("missing Pause audit", "stale Pause audit");
   const wrongId = lifecycleCommandId("operator-pause", pause.pause.commandId);
   const wrongOrigin = pause.pause.origin === "operator" ? "shutdown" : "operator";
   for (const hidden of [...proof.values(), ...extra, ...claimFaults, ...claimFaults.map(key => "park " + key), "first worker", "wrong origin", "duplicate generation"]) {
@@ -291,6 +246,10 @@ function assertPauseProof(reopened: AuthorityDatabase, lifecycle: ReturnType<typ
         } },
         commandAudits: { ...repositories.commandAudits, findByCommand: id => {
           const audit = repositories.commandAudits.findByCommand(id);
+          if (audit?.request.type === "pause" || audit?.request.type === "pause-all") {
+            if (hidden === "missing Pause audit") return undefined;
+            if (hidden === "stale Pause audit") return { ...audit, versionChanges: [] };
+          }
           if (audit?.request.family !== "run" || audit.request.type !== "resume") return audit;
           if (hidden === "missing outcome") return undefined;
           if (hidden === "stale outcome") return { ...audit, versionChanges: [] };
@@ -344,17 +303,17 @@ function rejectCompetingPauses(database: AuthorityDatabase, version: number) {
   }
 }
 
-it.each(["withdraw", "released", "raced", "overlap"] as const)("recovers an interrupted Check across %s revisions with an exact executor release", async boundary => {
-  const source = boundary === "raced" || boundary === "overlap" ? "operator" : "shutdown";
+it.each(["withdraw", "released", "raced", "overlap", "all"] as const)("recovers an interrupted Check across %s revisions with an exact executor release", async boundary => {
+  const source = boundary === "all" || boundary === "raced" || boundary === "overlap" ? "operator" : "shutdown";
   await exerciseCheck("original", true, boundary, source);
 });
 
-it.each(["withdraw", "released", "raced", "overlap"] as const)("allows manual Resume and cold restoration without a hold after %s", async boundary => {
-  const source = boundary === "raced" || boundary === "overlap" ? "operator" : "shutdown";
+it.each(["withdraw", "released", "raced", "overlap", "all"] as const)("allows manual Resume and cold restoration without a hold after %s", async boundary => {
+  const source = boundary === "all" || boundary === "raced" || boundary === "overlap" ? "operator" : "shutdown";
   await resumeWithoutHold(source, boundary);
 });
 
-it.each(["preclaim", "stale release", "contradictory Pause", "complete"] as const)("restores an unpaused Check only with exact evidence after %s", async fault => {
+it.each(["preclaim", "stale release", "contradictory Pause", "missing Pause command", "complete"] as const)("restores an unpaused Check only with exact evidence after %s", async fault => {
   const { harness, latest, intent, prior } = await queueCheck("original");
   const { database, clock, world } = harness;
   const attempts = database.authority.writeAttempts.listByIntent(intent.writeIntentId);
@@ -375,10 +334,16 @@ it.each(["preclaim", "stale release", "contradictory Pause", "complete"] as cons
     lifecycleJournal.insertCommand(command);
     lifecycleJournal.insertAudit({ ...withdrawal, request: command, auditId: commandId });
   });
+  const transact = reopened.withAuthorityTransaction.bind(reopened);
+  const intercept = fault === "missing Pause command" ? vi.spyOn(reopened, "withAuthorityTransaction").mockImplementation(
+    <Result>(work: (repositories: AuthorityRepositories) => Result) => transact(repositories => work({
+      ...repositories, commands: { ...repositories.commands, listRunPauses: () => [] },
+    }))) : undefined;
   const { workerId } = testWorkerLifetime(reopened, writeFixtureDescriptor.id, 1);
   const command = { commandId: randomUUID(), workflow: writeFixtureDescriptor.id, workerId, runtimeConfig: selectRunRuntime(reopened.authority) };
   assert.deepEqual(service.claimNext(command, () => assert.fail("unexpected execution")), { state: "refused", refusal: { reason: "none-eligible" } });
   assert.equal(coldPreflightRecheckPort(service).restoreColdPreflightRechecks([released], command.workflow), false);
+  intercept?.mockRestore();
   if (fault === "complete") assert.deepEqual(runs.get(runId)?.lifecycle, latest.lifecycle);
   else {
     assert.deepEqual(runs.get(runId), released);
