@@ -1,7 +1,7 @@
 import { Component, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, ExternalLink } from 'lucide-react';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '../../../ds/primitives/breadcrumb.js';
-import { IconButton, PageHeading, Skeleton } from '../../../ds/ui.js';
+import { IconButton, PageHeading, Skeleton, Tooltip } from '../../../ds/ui.js';
 import { dsIcon, dsRadius } from '../../../ds/theme/tokens.js';
 import { LoadingRegion, SkeletonText } from '../../shared/loading/loading.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
@@ -49,7 +49,11 @@ export function LibraryLink({ name, onClick, disabled }: {
         </BreadcrumbLink>
       </BreadcrumbItem>
       <BreadcrumbSeparator className="shrink-0" />
-      <BreadcrumbItem><BreadcrumbPage className="truncate">{name}</BreadcrumbPage></BreadcrumbItem>
+      <BreadcrumbItem>
+        <Tooltip content={name} whenCut>
+          <BreadcrumbPage role="group" aria-label={name} className="truncate">{name}</BreadcrumbPage>
+        </Tooltip>
+      </BreadcrumbItem>
     </BreadcrumbList>
   </Breadcrumb>;
 }

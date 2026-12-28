@@ -1084,8 +1084,9 @@ A retained entry cannot authorize a change until a current list is served. A ren
 closes only the dialog that submitted it, and preserves any newer typed value.
 
 Opening a row moves focus to Spreadsheets in the breadcrumb. Back uses the same return action.
-Forward stays disabled at the end of the path. The current workbook or draft name stays available
-to screen readers when it truncates. During import, Back and Spreadsheets follow Discard and lock
+Forward stays disabled at the end of the path. Screen readers get the full workbook or draft name.
+Hovering over the name shows it in full only when it is cut off.
+During import, Back and Spreadsheets follow Discard and lock
 while Add to library saves. Holding Enter cannot activate either return control, list rows or the failed-open Retry.
 A failed open announces the problem and offers Retry.
 Back and the breadcrumb restore the list's search, filters, ordering, scroll position and focused row.
