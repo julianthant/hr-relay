@@ -9,7 +9,7 @@ import { readWriteAudit, recordedFailure } from "../../storage/sqlite/write-answ
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
 import { CanonicalRequeueRequestSchema, CanonicalWriteResolutionTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
-import { authenticatedPresentationAudit, parkedCheckSnapshot } from "../commands/command-replay.js";
+import { authenticatedRunEdit, parkedCheckSnapshot } from "../commands/command-replay.js";
 import { launchRefusal } from "../start/launch-modes.js";
 import { journalRun } from "./run-lifecycle-outcome.js";
 import type { RunRecordOperationPort, RunRecordServiceDependencies } from "./run-record-service.js";
@@ -161,7 +161,7 @@ function authenticatedEdits(repositories: AuthorityRepositories, run: RunRecord,
 function authenticatedBump(repositories: AuthorityRepositories, run: RunRecord, version: number, continuation: Applied["continuation"]): boolean {
   const { runId, priority } = run.envelope;
   return priority === "interactive" && repositories.commands.listRunBumpCommands(runId).filter(source => {
-    if (!authenticatedPresentationAudit(repositories, source, runId, version) || source.type !== "bump") return false;
+    if (!authenticatedRunEdit(repositories, source, runId, version) || source.type !== "bump") return false;
     const commandId = lifecycleCommandId("operator-bump", source.commandId);
     const request = { commandId, runId, expectedVersion: version - 1, priority };
     const applied = authenticatedVersionTransition(repositories, request);
@@ -261,7 +261,7 @@ function authenticatedPriorRestore(repositories: AuthorityRepositories, runId: s
 function authenticatedRename(repositories: AuthorityRepositories, runId: string, version: number, continuation: Applied["continuation"]): boolean {
   const expectedVersion = version - 1;
   return repositories.commands.listRunRenames(runId, expectedVersion).filter(source => {
-    if (!authenticatedPresentationAudit(repositories, source, runId, version) || source.type !== "rename") return false;
+    if (!authenticatedRunEdit(repositories, source, runId, version) || source.type !== "rename") return false;
     const commandId = lifecycleCommandId("operator-rename", source.commandId);
     const request = { commandId, runId, expectedVersion, displayName: source.payload.displayName.trim() || null };
     const applied = authenticatedVersionTransition(repositories, request);

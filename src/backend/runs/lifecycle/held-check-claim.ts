@@ -1,3 +1,4 @@
+import { authenticatedRunEdit } from "../commands/command-replay.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -93,11 +94,20 @@ function claimOwner(repositories: AuthorityRepositories, run: RunRecord, owner: 
 
 type Phase = "claimed" | "validating" | "running" | "node";
 
-function workerPhase(run: RunRecord, owner: ParkCommand, claim: Claim, current: { version: number; phase: Phase }): Phase | undefined {
+type Progress = { phase: Phase; workerVersion: number; pause: ReturnType<typeof interruptEdit>; interrupted: boolean };
+
+function matchesTransition(commandId: string, runId: string, generation: number, range: { workerVersion: number; version: number }) {
+  for (let version = range.workerVersion; version < range.version; version++) {
+    if (commandId === lifecycleCommandId("executor-transition", { runId, generation, version })) return true;
+  }
+  return false;
+}
+
+function workerPhase(run: RunRecord, owner: ParkCommand, claim: Claim, current: Progress & { version: number }): Phase | undefined {
   const { commandId } = owner, { runId, startAt } = run.envelope;
   const parsed = CanonicalWorkerTransitionRequestSchema.safeParse(owner.request);
   if (!parsed.success || owner.operation !== "worker-transition"
-    || commandId !== lifecycleCommandId("executor-transition", { runId, generation: claim.claimGeneration, version: current.version - 1 })) return undefined;
+    || !matchesTransition(commandId, runId, claim.claimGeneration, current)) return undefined;
   const { lifecycle } = parsed.data;
   if (lifecycle.state !== "validating" && lifecycle.state !== "running" || lifecycle.workerId !== claim.workerId
     || lifecycle.claimedAt !== claim.claimedAt || Date.parse(lifecycle.heartbeatAt) < Date.parse(claim.claimedAt)) return undefined;
@@ -117,29 +127,50 @@ function ownsClaim(command: ParkCommand, runId: string, owner: Claim) {
   return canonicalJsonStringify(command.request) === canonicalJsonStringify({ commandId, runId, claim });
 }
 
+function claimedInterrupt(repositories: AuthorityRepositories, runId: string, version: number, progress: Progress) {
+  const edit = interruptEdit(repositories, runId, version, "pause");
+  if (!edit) return false;
+  if (progress.pause) {
+    if (edit.request.origin !== undefined) return false;
+    const sources = repositories.commands.listRunResumes(runId, version - 1)
+      .filter(source => authenticatedRunEdit(repositories, source, runId, version) && source.type === "resume");
+    const source = sources.length === 1 ? sources[0] : undefined;
+    if (!source || lifecycleCommandId("operator-resume", source.commandId) !== edit.request.commandId) return false;
+    progress.pause = undefined;
+  } else {
+    progress.interrupted = true;
+    progress.pause = edit;
+  }
+  return true;
+}
+
+function matchesRelease(commandId: string, runId: string, generation: number, { pause, interrupted }: Progress) {
+  return interrupted && commandId === lifecycleCommandId("executor-pause", { runId, generation, ...(pause ? { commandId: pause.request.commandId } : {}) });
+}
+
 export function claimedPause(repositories: AuthorityRepositories, run: RunRecord, owner: ParkCommand, range: Range) {
   const claim = claimOwner(repositories, run, owner, range);
   if (!claim) return undefined;
   const { runId } = run.envelope, generation = claim.claimGeneration;
-  let phase: Phase = "claimed", pause: ReturnType<typeof interruptEdit>;
+  const progress: Progress = { phase: "claimed", workerVersion: range.version, pause: undefined, interrupted: false };
   for (let version = range.version + 1; version <= range.through; version++) {
     const command = repositories.lifecycleJournal.findRunRevision(runId, version);
     if (!command || !revision(repositories, runId, command, { ...range, version })) return undefined;
     if (command.operation === "pause") {
-      if (pause) return undefined;
-      pause = interruptEdit(repositories, runId, version, "pause");
-      if (!pause) return undefined;
+      if (!claimedInterrupt(repositories, runId, version, progress)) return undefined;
       continue;
     }
     if (!ownsClaim(command, runId, claim)) return undefined;
-    if (command.operation === "renew-claim") continue;
     if (command.operation === "acknowledge-pause") {
-      if (!pause || command.commandId !== lifecycleCommandId("executor-pause", { runId, generation, commandId: pause.request.commandId })) return undefined;
-      return { version, generation, pause };
+      if (!matchesRelease(command.commandId, runId, generation, progress)) return undefined;
+      return { version, generation, pause: progress.pause };
     }
-    const next: Phase | undefined = workerPhase(run, command, claim, { version, phase });
-    if (!next) return undefined;
-    phase = next;
+    if (command.operation !== "renew-claim") {
+      const next = workerPhase(run, command, claim, { ...progress, version });
+      if (!next) return undefined;
+      progress.phase = next;
+    }
+    progress.workerVersion = version;
   }
   return undefined;
 }

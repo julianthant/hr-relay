@@ -30,11 +30,12 @@ export function parkedCheckSnapshot(repositories: AuthorityRepositories, source:
   return { ...intent, recheck: intent.recheck };
 }
 
-export function authenticatedPresentationAudit(repositories: AuthorityRepositories, source: CommandRequest, runId: string,
-  version: number): source is CommandRequest & { family: "run"; type: "rename" | "bump" } {
+export function authenticatedRunEdit(repositories: AuthorityRepositories, source: CommandRequest, runId: string,
+  version: number): source is CommandRequest & { family: "run"; type: "rename" | "bump" | "resume" } {
   const expectedVersion = version - 1;
   const target = { family: "run", runId };
-  if (source.family !== "run" || (source.type !== "rename" && source.type !== "bump") || source.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || source.target.runId !== runId
+  if (source.family !== "run" || (source.type !== "rename" && source.type !== "bump" && source.type !== "resume")
+    || source.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || source.target.runId !== runId
     || source.target.expectedVersion !== expectedVersion) return false;
   const audit = commandAudit(repositories, source);
   return audit?.result.state === "applied" && audit.result.commandId === source.commandId

@@ -282,7 +282,7 @@ function assertPauseProof(reopened: AuthorityDatabase, lifecycle: ReturnType<typ
   const pending = parkedIntent(reopened);
   const withdrawals = boundary === "withdraw" || boundary === "released";
   const extra = withdrawals ? ["missing Resume", "ambiguous Resume", "missing outcome", "stale outcome", "wrong outcome"] : [];
-  const wrongId = pause.pause.commandId;
+  const wrongId = lifecycleCommandId("operator-pause", pause.pause.commandId);
   const wrongOrigin = pause.pause.origin === "operator" ? "shutdown" : "operator";
   for (const hidden of [...proof.values(), ...extra, ...claimFaults, ...claimFaults.map(key => "park " + key), "first worker", "wrong origin", "duplicate generation"]) {
     const transaction = reopened.withAuthorityTransaction.bind(reopened);
