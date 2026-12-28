@@ -33,7 +33,7 @@ export interface DaySession {
   run: string | undefined;
 }
 
-function scheduleTimer(delayMs: number, run: () => void): () => void {
+export function scheduleTimer(delayMs: number, run: () => void): () => void {
   const handle = setTimeout(run, delayMs);
   return () => clearTimeout(handle);
 }

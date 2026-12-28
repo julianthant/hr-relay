@@ -222,8 +222,7 @@ it.each([
   }
 }, 30_000);
 
-async function predictedOpening(current = DAY, suffix = "") {
-  const backend = await harness();
+function predictedOpening(backend: Awaited<ReturnType<typeof harness>>, current = DAY, suffix = "") {
   const bootstrap = Promise.withResolvers<Response>();
   const streams: { topic: string | null; signal: AbortSignal }[] = [];
   const predict = vi.fn(() => {
@@ -253,12 +252,13 @@ async function predictedOpening(current = DAY, suffix = "") {
 }
 
 it.each(["hidden launch", "same day", "replacement after expiry"])("owns only the visible Analytics day stream after %s", async scenario => {
+  const backend = await harness();
   const visibility = openingClock();
   const hidden = scenario === "hidden launch";
   const replace = scenario === "replacement after expiry";
   const current = replace ? "2026-08-02" : DAY;
   if (hidden) await visibility("hidden");
-  const opening = await predictedOpening(current);
+  const opening = predictedOpening(backend, current);
   const { streams, predict, release, stale } = opening;
   const app = await opening.open();
   try {
@@ -284,6 +284,7 @@ it.each(["hidden launch", "same day", "replacement after expiry"])("owns only th
       await act(async () => reset());
     }
     assert.deepEqual(app.frames, ["loading", "dashboard"]);
+    assert.match(app.firstDashboard(), replace ? /Could not load Analytics/u : /No runs in this period/u);
     assert.deepEqual(streams.map(stream => stream.topic), [...(hidden ? [] : [`dashboard-day:${DAY}`]), `dashboard-day:${current}`]);
     assert.deepEqual(streams.map(stream => stream.signal.aborted), hidden ? [false] : [true, false]);
   } finally {
@@ -295,9 +296,10 @@ it.each(["hidden launch", "same day", "replacement after expiry"])("owns only th
 }, 30_000);
 
 it("releases an unclaimed prediction on teardown but hands a visible opening its buffered snapshot", async () => {
+  const backend = await harness();
   const visibility = openingClock();
   try {
-    const abandoned = await predictedOpening();
+    const abandoned = predictedOpening(backend);
     const first = await abandoned.open();
     try {
       await vi.waitFor(() => assert.equal(abandoned.streams.length, 1), wait);
@@ -305,7 +307,7 @@ it("releases an unclaimed prediction on teardown but hands a visible opening its
     assert.equal(abandoned.streams[0].signal.aborted, true);
     await abandoned.release();
     assert.equal(abandoned.streams.length, 1);
-    const warm = await predictedOpening();
+    const warm = predictedOpening(backend);
     const app = await warm.open();
     try {
       await vi.waitFor(() => assert.equal(warm.streams.length, 1), wait);
@@ -326,8 +328,8 @@ it("releases an unclaimed prediction on teardown but hands a visible opening its
 }, 30_000);
 
 it("expires a visible prediction when a successful bootstrap has no workspace to claim it", async () => {
+  const opening = predictedOpening(await harness(), DAY, "&view=bad");
   openingClock();
-  const opening = await predictedOpening(DAY, "&view=bad");
   const app = await opening.open();
   try {
     await vi.waitFor(() => assert.equal(opening.streams.length, 1), wait);

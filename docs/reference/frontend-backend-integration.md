@@ -28,12 +28,13 @@ production dispatch; its absence remains explicit in the lifecycle query.
 owns the profile authority and its stored credentials. `transport.ts` builds the transport: `transport-requests.ts` owns JSON/binary
 requests, read deadlines and failure reports, and `transport-stream.ts` owns event streams. `errors.ts` owns
 `DashboardClientError`. `subscriptions/day-stream-session.ts` runs the day stream's connection phases and
-`subscriptions/day-stream-envelopes.ts` applies its envelopes. `subscriptions/day-stream-prestart.ts` opens the day stream for the
-window's predicted day alongside the first bootstrap read and hands it to the first matching day subscription,
+`subscriptions/day-stream-envelopes.ts` applies its envelopes. `subscriptions/day-stream-prestart.ts` opens a predicted day stream
+alongside the first bootstrap read only in a visible window and hands it to the first matching day subscription,
 so the Queue does not wait for bootstrap. The client discards unclaimed frames when the stream ends,
 another stream opens, a new bootstrap starts, or the bootstrap request or schema validation fails.
-The 20-second startup deadline aborts the bootstrap read and closes any unclaimed day stream.
-A subscription that already claimed the stream keeps it.
+Hiding the window or retiring the bootstrap owner closes the unclaimed stream and clears its buffer.
+The prediction expires 20 seconds after it starts, even if bootstrap succeeded without a workspace.
+The bootstrap read keeps its own 20-second deadline. Once a subscription claims the stream, it owns cleanup.
 Feature code uses this facade rather than a second fetch,
 stream, API, or schema layer. Responses are parsed through canonical `src/models/dashboard/**`
 schemas. `src/rules/commands/commands.ts` defines command envelopes and exports the result schema
@@ -786,6 +787,8 @@ and monotonic browser time. Terminal durations stop at `endedAt`. Missing timing
 
 The checklist's acceptance files live under `tests/dashboard/`, grouped by source owner.
 `tests/dashboard/state/use-bootstrap.test.ts` checks session admission and superseded bootstrap replies.
+`tests/dashboard/app/startup/first-screen.analytics.integration.test.ts` checks the visible handoff,
+hidden openings, late events, replacement, expiry and teardown.
 `tests/dashboard/client/subscriptions/subscription.test.ts` checks cursor idempotence, stream failure
 classification and reconnect/resume. `tests/dashboard/app/dashboard-app.command-refusals.test.ts`
 checks refused commands through the mounted app. These checks do not establish live service admission.
