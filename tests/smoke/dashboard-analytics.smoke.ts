@@ -123,15 +123,59 @@ async function checkDayPreview(runs: Locator, report: Locator) {
   }
 }
 
+function bounds(locator: Locator) {
+  return locator.evaluate(node => {
+    const { left, right, top, bottom } = node.getBoundingClientRect();
+    return { left, right, top, bottom };
+  });
+}
+
+async function checkSectionHeader(section: Locator, title: string) {
+  const header = section.locator("header");
+  const heading = header.getByRole("heading", { level: 2, name: title, exact: true });
+  await expect(heading).toHaveCSS("font-size", "16px");
+  await expect(heading).toHaveCSS("font-weight", "500");
+  await expect(header).toHaveCSS("border-bottom-width", "1px");
+  await expect(header).toHaveCSS("border-top-width", "0px");
+  const period = section.locator("[data-analytics-period]");
+  await expect(period).toHaveCount(1);
+  await expect(period).toHaveCSS("font-size", "13px");
+  await expect(period).toHaveCSS("font-weight", "400");
+  await expect(period).not.toHaveCSS("color", await heading.evaluate(node => getComputedStyle(node).color));
+  const [box, date, name] = await Promise.all([bounds(header), bounds(period), bounds(heading)]);
+  expect(date.left).toBe(name.left);
+  expect(date.top).toBeGreaterThanOrEqual(name.bottom);
+  expect(date.bottom).toBeLessThan(box.bottom);
+  const more = section.getByRole("button", { name: "More Dates", exact: true });
+  const menu = await bounds(more);
+  if (title === "Run history") expect(menu.top).toBeGreaterThan(box.bottom);
+  else {
+    const last = title === "Workflows" ? header.getByRole("button", { name: "All workflows" }) : more;
+    const edge = await bounds(last);
+    expect(Math.abs(edge.right - box.right)).toBeLessThanOrEqual(1);
+    expect(menu.top).toBe(edge.top);
+    expect(menu.bottom).toBeLessThan(box.bottom);
+    if (title === "Workflows") {
+      expect(edge.left).toBeGreaterThan(menu.right);
+      expect(edge.left - menu.right).toBeLessThanOrEqual(12);
+    }
+  }
+}
+
 async function checkSectionPeriods(page: Page) {
   const runs = page.getByRole("region", { name: "Runs history", exact: true });
   const workflows = page.getByRole("region", { name: "Workflows", exact: true });
   const assistant = page.getByRole("region", { name: "Assistant", exact: true });
+  await checkSectionHeader(runs, "Run history");
+  await checkSectionHeader(workflows, "Workflows");
+  await checkSectionHeader(assistant, "Assistant");
   const week = runs.getByRole("radio", { name: "7d" });
   await week.press("ArrowRight");
   const month = runs.getByRole("radio", { name: "30d" });
   await expect(month).toBeChecked();
   await expect(month).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(runs.getByRole("button", { name: "More Dates" })).toBeFocused();
   const report = page.getByText(`Full report · All workflows · ${RUNS_MONTH}`, { exact: true });
   await expect(report).toBeVisible();
   await expect(workflows.getByRole("radio", { name: "7d" })).toBeChecked();

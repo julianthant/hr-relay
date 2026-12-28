@@ -10,10 +10,8 @@ import { DateRangeFields, DateRangeProblem } from "../shared/date-range-choice.j
 import { customDatesProblem, useDateRangeChoice } from "../shared/date-range-choice-model.js";
 import { SmallLine, StackedBars } from "./analytics-charts.js";
 import { isActivityCalendarDate, type ActivityDateRange } from "./activity-model.js";
-import {
-  analyticsBuckets, analyticsClock, analyticsPeriodLabel, bucketCounts, finished, rowTypicalSeconds, share, shiftDate,
-  type AnalyticsData, type AnalyticsWorkflow, type ChartInspection,
-} from "./analytics-model.js";
+import { analyticsBuckets, analyticsClock, analyticsPeriodLabel, bucketCounts, finished, rowTypicalSeconds, share, shiftDate,
+  type AnalyticsData, type AnalyticsWorkflow, type ChartInspection } from "./analytics-model.js";
 
 const PRESET_DAYS = [7, 30, 90] as const;
 const presetRanges = (today: string) => PRESET_DAYS.map(days => ({ label: `Last ${days} days`, from: shiftDate(today, 1 - days), to: today }));
@@ -28,9 +26,6 @@ const OUTCOMES: readonly { key: "done" | "failed" | "attention"; label: string; 
   { key: "failed", label: "Failed", status: "failed", color: "var(--ds-status-failed-mark)" },
   { key: "attention", label: "Needs attention", status: "parked", color: "var(--ds-status-parked-mark)" },
 ];
-function ReadingSpinner({ reading }: { reading: boolean }) {
-  return <span aria-hidden data-analytics-reading={reading ? "" : undefined} className="inline-flex size-4 items-center justify-center">{reading && <DelayedSpinner />}</span>;
-}
 
 function WorkflowMenu({ workflow, workflows, onWorkflow, menuRef }: {
   workflow: string; workflows: readonly AnalyticsWorkflow[]; onWorkflow: (id: string) => void; menuRef?: Ref<HTMLDivElement>;
@@ -55,7 +50,7 @@ function PeriodChoice({ dates, section }: { dates: ReturnType<typeof useDateRang
   const longer = dates.options.slice(2);
   const selected = longer.find(option => option.value === dates.value);
   const label = selected ? selected.value === "Last 90 days" ? "90d" : selected.label : "More";
-  return <div className="flex flex-wrap items-end gap-2">
+  return <div className="analytics-period flex shrink-0 items-center rounded-lg bg-ui-fill">
     <SegmentedChoice hideLabel label={`${section} period`} value={dates.value ?? ""} options={short} onChange={dates.choose} />
     <DropdownMenu>
       <DropdownMenuTrigger asChild><Button variant="outline" size="sm" className="ds-menu-trigger" aria-label={`${selected?.label ?? "More"} Dates`}
@@ -66,7 +61,6 @@ function PeriodChoice({ dates, section }: { dates: ReturnType<typeof useDateRang
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
-    <DateRangeFields dates={dates} />
   </div>;
 }
 
@@ -79,16 +73,25 @@ export function AnalyticsToolbar({ section, period, shown, reading, workflows, w
   const { range, today, onRange } = period;
   const dates = useDateRangeChoice({ range, today, shortcuts: presetRanges(today), problemOf: periodProblem, onRange });
   const interval = isActivityCalendarDate(shown.from) && isActivityCalendarDate(shown.to) && shown.from <= shown.to ? analyticsPeriodLabel(shown) : null;
-  return <div ref={toolbarFocus?.row} className="ds-toolbar-row flex flex-wrap items-end gap-x-3 gap-y-2">
+  const runs = section === "Runs";
+  const controls = <div className="analytics-controls flex min-w-0 flex-wrap items-end gap-2">
     <PeriodChoice dates={dates} section={section} />
-    {section !== "Assistant" && <span className="ml-auto flex min-w-0 items-center">
-      <WorkflowMenu workflow={workflow} workflows={workflows} onWorkflow={onWorkflow} menuRef={toolbarFocus?.menu} />
-    </span>}
+    <DateRangeFields dates={dates} />
+    {section !== "Assistant" && <WorkflowMenu workflow={workflow} workflows={workflows} onWorkflow={onWorkflow} menuRef={toolbarFocus?.menu} />}
+  </div>;
+  return <div ref={toolbarFocus?.row} className="ds-toolbar-row grid min-w-0 gap-3">
+    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-ui-stroke pb-3">
+      <div className="grid gap-0.5">
+        <h2 className={`m-0 ${dsText.section} font-medium text-ui-primary`}>{runs ? "Run history" : section}</h2>
+        <div className="flex items-center gap-2 text-control tabular-nums text-ui-secondary">
+          {interval && <span data-analytics-period>{inspected ?? interval}</span>}
+          <span aria-hidden data-analytics-reading={reading ? "" : undefined} className="inline-flex size-4 items-center justify-center">{reading && <DelayedSpinner />}</span>
+        </div>
+      </div>
+      {!runs && controls}
+    </header>
+    {runs && controls}
     <DateRangeProblem dates={dates} problem={periodProblem(dates.finished, dates.finished.day)} />
-    <div className="flex basis-full items-center gap-2">
-      {interval && <span data-analytics-period className="text-control font-medium tabular-nums">{inspected ?? interval}</span>}
-      <ReadingSpinner reading={reading} />
-    </div>
   </div>;
 }
 

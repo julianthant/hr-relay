@@ -95,7 +95,7 @@ const withAssistant = (messages: readonly number[], proposed: readonly number[])
 const headings = () => [...document.querySelectorAll('h2, h3')].map(item => item.textContent);
 it('draws Messages and Proposed actions under Assistant, with the served counts', async () => {
   await render(withAssistant([1, 2, 3, 0, 0, 4, 5], [0, 1, 0, 0, 2, 0, 0]));
-  assert.deepEqual(headings().filter(text => text !== 'Analytics'), ['Workflows', 'Assistant']);
+  assert.deepEqual(headings().filter(text => text !== 'Analytics'), ['Run history', 'Workflows', 'Assistant']);
   const messages = document.querySelector('figure[aria-label="Messages per day"]'); assert(messages);
   assert.match(messages.textContent ?? '', /Messages\s*15/);
   assert.deepEqual([...messages.querySelectorAll('table tbody tr')].map(row => row.lastElementChild?.textContent), ['1', '2', '3', '0', '0', '4', '5']);
