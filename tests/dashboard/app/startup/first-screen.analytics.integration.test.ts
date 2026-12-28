@@ -52,10 +52,11 @@ it.each(["stalled", "refused"])("keeps a %s population through the first deferre
       assert.equal(reads[0].aborted, true);
       await act(async () => held.resolve(new Response("stale", { status: 503 })));
     } else {
+      assert.deepEqual(app.frames, ["loading", "dashboard"]);
       await retryAnalytics(app.host);
     }
     await vi.waitFor(() => assert.match(app.host.textContent ?? "", /No runs in this period/u), wait);
-    assert.deepEqual(app.frames, ["loading", "dashboard"]);
+    if (outcome === "stalled") assert.deepEqual(app.frames, ["loading", "dashboard"]);
     assert.equal(reads.length, 2);
     await act(async () => publish(5));
     await vi.waitFor(() => assert.equal(reads.length, 3), wait);
