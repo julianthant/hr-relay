@@ -3,6 +3,7 @@ import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 import { storyOf } from "../support/helpers/dashboard/smoke/story-catalogue.js";
 import { CATALOGUE } from "../support/helpers/dashboard/smoke/stories/catalogue.js";
+import { expectCardEdge, expectHireOptions } from "./card-control-checks.js";
 
 async function mount(page: Page, story: string): Promise<void> {
   await page.goto("/");
@@ -248,12 +249,6 @@ for (const viewport of VIEWPORTS) {
   });
 }
 
-async function expectCardEdge(control: Locator) {
-  await expect(control).toHaveCSS("border-color", "rgb(42, 42, 47)");
-  await expect(control).toHaveCSS("border-width", "1px");
-  await expect(control).toHaveCSS("box-shadow", "none");
-}
-
 test("keeps the card edge around search and pickers through hover and opening", async ({ page }) => {
   await mount(page, "spreadsheets/catalog/loaded");
   const search = page.getByRole("searchbox", { name: "Search spreadsheets" });
@@ -288,13 +283,5 @@ test("keeps the card edge around search and pickers through hover and opening", 
 test("Hire keeps full step names on one line across four Run options columns", async ({ page }) => {
   await mount(page, "explorer/load/ready");
   const options = page.getByRole("region", { name: "Run options" });
-  await options.evaluate(node => { node.style.width = "828px"; });
-  for (const label of ["Create or reuse the I-9 record", "File and verify the UCPath hire"]) {
-    const text = options.getByText(label, { exact: true });
-    await expect(text).toHaveCSS("white-space", "nowrap");
-    expect(await text.evaluate(node => node.scrollWidth <= node.clientWidth && node.clientWidth === 195)).toBe(true);
-    const picker = options.getByRole("combobox", { name: `Step: ${label}`, exact: true });
-    await expect(picker).toHaveText("Included");
-    await expectCardEdge(picker);
-  }
+  await expectHireOptions(options);
 });
