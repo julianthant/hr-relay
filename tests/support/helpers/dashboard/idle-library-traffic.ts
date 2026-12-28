@@ -3,6 +3,7 @@ import { WorkbookLibraryCatalogSchema, WorkbookLibraryActionResultSchema } from 
 import { DashboardErrorReportSchema } from '../../../../src/models/events/debug-report.js';
 import { createDashboardClient } from '../../../../src/dashboard/client/index.js';
 import { WorkbookCopyMappingRequestSchema, WorkbookListWireSchema } from '../../../../src/models/dashboard/workbooks.js';
+import { IsoInstantSchema } from '../../../../src/rules/identity/ids.js';
 
 const paths = ['list', 'catalog', 'compatibility', 'types'] as const;
 export type Path = typeof paths[number];
@@ -41,8 +42,8 @@ async function changedList(response: Response, mapping: { list: string; target: 
   const changed = records.flatMap(record => {
     if (record.libraryId !== mapping.target) return [record];
     if (mapping.list === 'newer') return [{ ...record, version: record.version + 1 }];
-    if (mapping.list === 'savedAt') return [{ ...record, savedAt: '2099-01-01T00:00:00Z' }];
-    return mapping.list === 'missing' ? [] : [{ ...record, createdAt: '2000-01-01T00:00:00Z' }];
+    if (mapping.list === 'savedAt') return [{ ...record, savedAt: IsoInstantSchema.parse('2099-01-01T00:00:00Z') }];
+    return mapping.list === 'missing' ? [] : [{ ...record, createdAt: IsoInstantSchema.parse('2000-01-01T00:00:00Z') }];
   });
   return Response.json(changed);
 }
