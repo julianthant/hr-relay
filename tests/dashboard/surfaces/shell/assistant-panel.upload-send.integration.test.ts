@@ -113,11 +113,11 @@ it('retains sent files once across chat switches without undoing a rename during
   expect(panel.queued).toHaveBeenCalledTimes(1);
 });
 it('defers a live reply title until shown and respects an explicit New chat rename', async () => {
-  const titles: string[] = [], chat = createHubAssistantSession('chat', adapter, { onTitle: title => titles.push(title) });
+  const titles: string[] = [], chat = createHubAssistantSession('chat', adapter, { onTitle: title => titles.push(title) }), onAutomaticTitle = chat.autoTitle.bind(chat);
   const reply = Promise.withResolvers<ScriptedReply>(), direct = resultClient({ assistantRespond: () => reply.promise });
   let served!: ReturnType<typeof useAssistantController>;
   function Harness({ shown }: { shown: boolean }) {
-    served = useAssistantController(direct, 'profile', { shellMounted: false, panelOpen: shown, onAutomaticTitle: chat.autoTitle });
+    served = useAssistantController(direct, 'profile', { shellMounted: false, panelOpen: shown, onAutomaticTitle });
     return createElement(AssistantPanel, { conversationPort: chat.conversationPort, controls: { shown, title: 'New chat' }, served });
   }
   root = createRoot(document.body.appendChild(document.createElement('div')));

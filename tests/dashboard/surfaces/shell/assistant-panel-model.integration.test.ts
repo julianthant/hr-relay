@@ -395,7 +395,6 @@ it('keeps a text the operator changed while Relay confirms the earlier message, 
     await closeDelivery(server);
   }
 });
-
 it('never sends a message twice when its reply was lost after a refused file was left out', async () => {
   const { server, sent, uploaded, reads, id } = await mountUnknownDelivery();
   try {
@@ -421,7 +420,6 @@ it('never sends a message twice when its reply was lost after a refused file was
     await closeDelivery(server);
   }
 });
-
 it('marks a queued message whose refused file never became an attachment', async () => {
   const { server, sent } = await mountUnknownDelivery();
   const dropFailed = vi.fn(() => []);
@@ -509,15 +507,18 @@ it('retries an absent message with its uploaded file and edited text after readb
     await closeDelivery(server);
   }
 });
-
+function deliveryFiles(scenario: string) {
+  const pdf = scenario === 'replacement PDF', edited = scenario === 'edited prompt with same spreadsheet';
+  const book = { ...file, stage: { state: 'spreadsheet' as const } }, other = { ...book, id: 'other-book' };
+  const first = pdf ? [attachedPdf('gone.pdf').attached] : edited ? [other, book] : [book];
+  const next = pdf ? attachedPdf('new.pdf').attached : edited ? book : other;
+  const text = pdf ? 'File this' : edited ? 'Check totals' : 'yes';
+  return { pdf, first, next, text, ids: edited ? [other.id, book.id] : [first[0].id, next.id] };
+}
 it.each(['replacement PDF', 'different spreadsheet', 'edited prompt with same spreadsheet'])('retains accepted files once after unknown delivery with %s', async scenario => {
   const { server, sent, uploaded, reads, id } = await mountUnknownDelivery();
   try {
-    const pdf = scenario === 'replacement PDF', edited = scenario === 'edited prompt with same spreadsheet';
-    const book = { ...file, stage: { state: 'spreadsheet' as const } }, other = { ...book, id: 'other-book' };
-    const first = pdf ? [attachedPdf('gone.pdf').attached] : edited ? [other, book] : [book];
-    const next = pdf ? attachedPdf('new.pdf').attached : edited ? book : other;
-    const text = pdf ? 'File this' : edited ? 'Check totals' : 'yes';
+    const { pdf, first, next, text, ids } = deliveryFiles(scenario);
     await act(async () => composer.setFiles(first));
     reads.failing = true;
     await act(async () => { await composer.send(); });
@@ -529,7 +530,7 @@ it.each(['replacement PDF', 'different spreadsheet', 'edited prompt with same sp
     await act(async () => composer.setText(text));
     await act(async () => { await composer.send(); });
     expect([model.error, composer.text, composer.files]).toEqual([null, '', []]);
-    expect(model.conversation.files.map(entry => entry.id)).toEqual(edited ? [other.id, book.id] : [first[0].id, next.id]);
+    expect(model.conversation.files.map(entry => entry.id)).toEqual(ids);
     if (pdf) expect(model.conversation.files.map(entry => entry.name)).toEqual(['gone.pdf', 'new.pdf']);
     expect(uploaded).toHaveLength(pdf ? 2 : 0);
     expect(sent).toHaveLength(2);
@@ -571,7 +572,6 @@ it('keeps a missing file with or without text until the operator removes it', as
     await closeDelivery(server);
   }
 });
-
 it('keeps a later refusal when Send confirms an earlier delivery', async () => {
   const { server, sent, reads } = await mountUnknownDelivery(true);
   try {

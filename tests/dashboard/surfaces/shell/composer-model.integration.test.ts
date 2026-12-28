@@ -30,7 +30,11 @@ afterEach(world.cleanup, 60_000);
 async function openPanel(holdRegistration = false, delayFirstRead = false, holdSecond = false) {
   const relay = await world.open(), { client } = relay;
   await client.readProfileSession();
-  assert.ok(client.assistantModelPreference && client.assistantHistory && client.assistantHistoryWrite && client.assistantConversation && client.assistantChangeTurn);
+  assert.ok(typeof client.assistantModelPreference === 'function');
+  assert.ok(typeof client.assistantHistory === 'function');
+  assert.ok(typeof client.assistantHistoryWrite === 'function');
+  assert.ok(typeof client.assistantConversation === 'function');
+  assert.ok(typeof client.assistantChangeTurn === 'function');
   const conversation = client.assistantConversation.bind(client), change = client.assistantChangeTurn.bind(client);
   const { profileId } = await client.assistantModelPreference(), lifetime = new AbortController();
   const requests: AssistantM1Request[] = [], accepted: string[] = [], staged: string[] = [];
@@ -62,7 +66,7 @@ async function openPanel(holdRegistration = false, delayFirstRead = false, holdS
       return result;
     },
     async assistantStageAttachment(...args) {
-      assert.ok(client.assistantStageAttachment);
+      assert.ok(typeof client.assistantStageAttachment === 'function');
       const result = await client.assistantStageAttachment(...args);
       if (result.state === 'staged') staged.push(result.attachment.id);
       return result;
@@ -76,6 +80,7 @@ async function openPanel(holdRegistration = false, delayFirstRead = false, holdS
   const registry = spreadsheetChatRegistrationPort(adapter), registration = vi.spyOn(registry, 'register');
   const session = createHubAssistantSession(id, adapter), sends = vi.spyOn(session.draft, 'runSend');
   const registered = vi.spyOn(session, 'register');
+  const register = session.register.bind(session);
   const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   if (holdRegistration) create.mockImplementationOnce(async workbook => {
     const result = await client.workbookCreate(workbook);
@@ -86,7 +91,7 @@ async function openPanel(holdRegistration = false, delayFirstRead = false, holdS
   function Panel() {
     const served = useAssistantController(queries, profileId, { history, chatId: id, readModels: false, shellMounted: false });
     return createElement(AssistantPanel, { served, draft: session.draft, conversationPort: session.conversationPort,
-      onRegisterSpreadsheet: session.register, onAttachFile: file => file ? session.attach(file) : Promise.resolve(null) });
+      onRegisterSpreadsheet: register, onAttachFile: file => file ? session.attach(file) : Promise.resolve(null) });
   }
   vi.stubGlobal('ResizeObserver', MeasurementFreeResizeObserver);
   const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
@@ -261,7 +266,7 @@ it.each(['before the next Send', 'during the next Send', 'after removing the nex
   const panel = await openPanel(false, early, !early);
   const { host, requests, accepted, session } = panel;
   try {
-    const receipt = session.draft.receipt;
+    const receipt = session.draft.receipt.bind(session.draft);
     const receipts = vi.spyOn(session.draft, 'receipt').mockImplementationOnce((...args) => {
       const receive = receipt(...args);
       return Object.assign(vi.fn(receive), receive);
@@ -274,7 +279,9 @@ it.each(['before the next Send', 'during the next Send', 'after removing the nex
       await act(async () => { await initial.done; });
       expect(host.textContent).toContain('It is unclear whether this finished');
     }
-    const firstReceipt = receipts.mock.results[0]?.value;
+    const result = receipts.mock.results[0];
+    assert.ok(result?.type === 'return');
+    const firstReceipt = result.value;
     expect(firstReceipt).not.toHaveBeenCalled();
     expect(requests.map(request => request.worksheet)).toEqual([first]);
     const second = await selectRow('row-2');
