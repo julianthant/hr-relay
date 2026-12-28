@@ -301,3 +301,74 @@ it.each(['New chat', 'Manual title', undefined])('checks the held answer against
 it.each(['New chat', 'Manual title', undefined])('checks the held answer against the list after reselect captures revision four with external title %s', async manual => {
   await revealAfterRefresh(true, manual);
 });
+
+it.each(['select', 'rename other'])('keeps a cleared answer out of History selection and automatic naming during %s', async path => {
+  const queue = queuedChat('held'), { server, client } = queue;
+  const session = {}, { signal } = new AbortController();
+  try {
+    const history = await createAssistantHistory(client, sessionStorage, server.profileId, signal);
+    const id = history.chats.selectedId?.();
+    assert.ok(id);
+    const controller = createAssistantController(client, { authority: 1, session }, historyFor(history, id));
+    await controller.refreshQueue(signal);
+    await controller.enqueue(prompt, 'ask', []);
+    queue.settle(id);
+    const answered = await controller.refreshQueue(signal);
+    assert.ok(answered && answered.revision === 3);
+    const other = (await history.chats.create()).id;
+    const members = history.chats.read().map(chat => chat.id);
+    assert.deepEqual(members, [other, id]);
+    const selecting = path === 'select';
+    const before = server.writes.length;
+    queue.holdNext();
+    client.assistantHistory = async () => {
+      const captured = await queue.captured;
+      assert.equal(captured.id, selecting ? id : other);
+      assert.equal(captured.revision, selecting ? 4 : 2);
+      const cleared = server.repository.apply({ operation: 'clear', conversationId: id, expectedRevision: selecting ? 4 : 3 }, server.now());
+      assert.deepEqual(cleared, { state: 'cleared', conversationId: id, transmissionMayHaveStarted: false });
+      queue.release();
+      return server.client.assistantHistory();
+    };
+    assert.ok(history.chats.select);
+    const result = selecting ? history.chats.select(id) : history.chats.rename(other, 'Other row');
+    const [outcome] = await Promise.allSettled([result]);
+    client.assistantHistory = server.client.assistantHistory;
+    const attempts: AssistantHistoryOperation[] = [], writes: Promise<void>[] = [];
+    const { showTitle } = controller;
+    assert.ok(showTitle);
+    const reveal = () => showTitle(session, (name, expectedRevision) => {
+      attempts.push({ operation: 'rename', conversationId: id, expectedRevision, title: name });
+      writes.push(history.chats.rename(id, name, expectedRevision));
+    });
+    const hide = reveal();
+    hide();
+    await Promise.allSettled(writes);
+    assert.deepEqual(attempts, []);
+    assert.equal(outcome.status, selecting ? 'rejected' : 'fulfilled');
+    if (selecting) await assert.rejects(result, /HUB_CHAT_UNAVAILABLE/u);
+    assert.equal(history.chats.selectedId?.(), other);
+    assert.deepEqual(history.chats.read().map(chat => chat.id), members);
+    assert.equal(history.title(id), undefined);
+    if (selecting) assert.ok(history.title(other));
+    const retained = await server.client.assistantConversation(other);
+    assert.deepEqual([retained.title, retained.revision], selecting ? ['New chat', 1] : ['Other row', 2]);
+    assert.equal(server.repository.conversation(id, server.now()), undefined);
+    await history.poll();
+    assert.deepEqual(history.chats.read().map(chat => chat.id), [other]);
+    reveal();
+    await Promise.allSettled(writes);
+    assert.deepEqual(attempts, []);
+    const reopened = await createAssistantHistory(client, sessionStorage, server.profileId, new AbortController().signal);
+    assert.equal(reopened.chats.selectedId?.(), other);
+    assert.deepEqual(reopened.chats.read().map(chat => [chat.id, chat.title]), [[other, retained.title]]);
+    assert.equal(server.repository.conversation(id, server.now()), undefined);
+    assert.deepEqual(server.writes.slice(before), selecting
+      ? [{ operation: 'select', conversationId: id, expectedRevision: 3 }]
+      : [{ operation: 'rename', conversationId: other, expectedRevision: 1, title: 'Other row' }]);
+    controller.retire();
+  } finally {
+    queue.release();
+    server.close();
+  }
+});
