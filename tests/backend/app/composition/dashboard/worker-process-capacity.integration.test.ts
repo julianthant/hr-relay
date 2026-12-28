@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { afterEach, it, vi } from "vitest";
+import { supervisorReporter } from "../../../../../src/backend/app/composition/dashboard/supervisor-fault.js";
+import { selectRunRuntime } from "../../../../../src/backend/runs/settings/run-settings.js";
 import { composeWorkerPool } from "../../../../../src/backend/app/composition/dashboard/worker-process.js";
 import { createRunWorkerCapacity, RunWorkerStartupError } from "../../../../../src/backend/runs/commands/run-worker-capacity.js";
 import { lifecycleCommandId } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { requireStoppedPool, WorkerPoolError } from "../../../../../src/backend/runtime/workers/worker-pool.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
-import { admitFixtureSlot, testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
+import { admitFixtureSlot, testRunService, testWorkerLifetime } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { WRITE_FIXTURE_RUN_ID as runId } from "../../../../support/fixtures/write-sequencer-contracts.js";
 import { unverifiedWriteDescriptor, writeFixtureDescriptor, writeFixtureQueuedRun } from "../../../../support/fixtures/write-sequencer-descriptors.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../../support/helpers/backend/parked-write-round-trip-world.js";
@@ -20,7 +22,11 @@ it("reports a failed spawn and restores the held Check when a second slot must w
 
 it.each(["exits", "ready"] as const)("owns the Check until the automatic replacement is settled when it reports %s", checkStartup);
 
-async function checkStartup(mode: "throw" | "exits" | "ready") {
+const late = ["unclaimed", "shutdown", "claimed", "changed", "sibling"] as const;
+it.each(late)("revalidates the ready replacement after settlement with %s work", checkStartup);
+it("reports the parked Check through a detached setup refusal", () => checkStartup("setup"));
+
+async function checkStartup(mode: "throw" | "exits" | "ready" | "setup" | typeof late[number]) {
   const fixture = await writes.roundTrip(writeFixtureDescriptor, undefined, writeFixtureDescriptor);
   const { database, clock, profile, kernel, scheduler, world } = fixture;
   await fixture.park(true);
@@ -52,34 +58,76 @@ async function checkStartup(mode: "throw" | "exits" | "ready") {
   const settlement = Promise.withResolvers<void>();
   const settleExit = vi.fn(async () => {
     if (mode === "throw") assert.fail("no worker exists to exit");
-    if (children.length === 2) await settlement.promise;
+    if (children.length === (mode === "sibling" ? 3 : 2)) await settlement.promise;
   });
   const requested = writes.parkedIntent(database);
+  const lines: string[] = [], debug: unknown[] = [];
+  const report = supervisorReporter({ emit: event => debug.push(event) }, line => lines.push(line));
+  const lateExit = late.some(value => value === mode);
+  const restoredLate = mode === "unclaimed";
+  let expected = queued;
   const workers = composeWorkerPool({
     admission: profile.admission, sessionGeneration: profile.machine.readProfileRegistry().sessionGeneration,
-    profileRoot: join(profile.stateRoot, "browsers"), database, clock, scheduler, maxWorkers: 1, ids: { uuid: randomUUID },
+    profileRoot: join(profile.stateRoot, "browsers"), database, clock, scheduler, maxWorkers: mode === "sibling" ? 2 : 1, ids: { uuid: randomUUID },
     lifecycle: testRunService(database, clock, unverifiedWriteDescriptor()), spawn,
     launch: { command: process.execPath, cwd: profile.workspace, prefixArgs: [], environment: {} },
-    onFault: error => { faults.push(error); }, settleExit,
+    onFault: error => { faults.push(error); report(error); }, settleExit,
   });
   const capacity = createRunWorkerCapacity({ kernel, authority: database.authority, clock,
     nextRosterSize: workers.nextRosterSize, ensureRunning: workers.ensureRunning, own: workers.own,
-    reportDetachedFailure: error => { failures.push(error); }, startupPendingChanged: () => {} });
+    reportDetachedFailure: error => { failures.push(error); report(error); }, startupPendingChanged: () => {} });
   try {
     capacity.restore([workflow], configSnapshotId, clock.now());
-    if (mode !== "throw") {
+    if (mode === "setup") {
       await vi.waitFor(() => assert.equal(children.length, 1));
+      children[0]?.emit({ kind: "worker-setup-refused", code: "DUO_READY_CREDENTIAL_REQUIRED" });
+      children[0]?.exit(1, null);
+    } else if (mode !== "throw") {
+      if (mode === "sibling") {
+        await vi.waitFor(() => assert.equal(children.length, 2));
+        children[1]?.ready();
+      }
+      else await vi.waitFor(() => assert.equal(children.length, 1));
       const first = children[0];
       assert.ok(first);
       first.exit(1, null);
-      await vi.waitFor(() => assert.equal(children.length, 2));
-      const replacement = children[1];
+      await vi.waitFor(() => assert.equal(children.length, mode === "sibling" ? 3 : 2));
+      const replacement = children.at(-1);
       assert.ok(replacement);
       assert.equal(replacement.workerId, first.workerId);
       assert.equal(capacity.startupPending(workflow), true);
       assert.deepEqual(runs.get(runId), queued);
       assert.deepEqual(failures, []);
-      if (mode === "ready") replacement.ready();
+      if (lateExit) {
+        replacement.ready();
+        await vi.waitFor(() => assert.equal(capacity.startupPending(workflow), false));
+        if (mode === "claimed" || mode === "changed") {
+          const service = testRunService(database, clock, writeFixtureDescriptor);
+          const { workerId } = testWorkerLifetime(database, workflow, 1);
+          const result = mode === "claimed"
+            ? service.claimNext({ commandId: randomUUID(), workflow, workerId, runtimeConfig: selectRunRuntime(database.authority) })
+            : service.pause({ commandId: randomUUID(), runId, expectedVersion: queued.version, origin: "shutdown" });
+          assert.ok(result.state === "applied");
+          assert.equal(result.run.envelope.runId, runId);
+          expected = result.run;
+        }
+        replacement.exit(1, null);
+        await vi.waitFor(() => assert.equal(settleExit.mock.calls.length, 2));
+        assert.deepEqual(runs.get(runId), expected);
+        assert.equal(lifecycleJournal.findAuditByCommand(restoreId), undefined);
+        const stopping = mode === "shutdown" ? workers.pool.stopAll("shutdown") : undefined;
+        settlement.resolve();
+        if (stopping) requireStoppedPool(await stopping);
+        await vi.waitFor(() => assert.equal(workers.pool.snapshot().find(view => view.member.workerId === first.workerId)?.exit?.settlement, "settled"));
+        assert.equal(spawn.mock.calls.length, mode === "sibling" ? 3 : 2);
+        assert.deepEqual(failures, []);
+        if (restoredLate) {
+          const fault = faults.at(-1);
+          assert.ok(fault instanceof RunWorkerStartupError);
+          assert.equal(fault.cause, faults[0]);
+          assert.deepEqual(runs.get(runId)?.lifecycle, parked.lifecycle);
+        } else assert.deepEqual(runs.get(runId), expected);
+      } else if (mode === "ready") replacement.ready();
       else {
         replacement.exit(1, null);
         await vi.waitFor(() => assert.equal(settleExit.mock.calls.length, 2));
@@ -90,30 +138,36 @@ async function checkStartup(mode: "throw" | "exits" | "ready") {
       }
     }
     await vi.waitFor(() => assert.equal(capacity.startupPending(workflow), false));
-    assert.equal(spawn.mock.calls.length, mode === "throw" ? 1 : 2);
-    if (mode === "throw") {
-      assert.deepEqual(workers.pool.snapshot(), []);
-      assert.deepEqual(faults, [failure]);
-    } else {
-      assert.equal(faults.length, mode === "ready" ? 1 : 2);
-      assert.ok(faults.every(error => error instanceof WorkerPoolError && error.code === "WORKER_EXITED"));
-      assert.equal(workers.pool.snapshot()[0]?.state, mode === "ready" ? "running" : "exited");
+    if (!lateExit) {
+      assert.equal(spawn.mock.calls.length, mode === "throw" || mode === "setup" ? 1 : 2);
+      if (mode === "throw") {
+        assert.deepEqual(workers.pool.snapshot(), []);
+        assert.deepEqual(faults, [failure]);
+      } else if (mode !== "setup") {
+        assert.equal(faults.length, mode === "ready" ? 1 : 2);
+        assert.ok(faults.every(error => error instanceof WorkerPoolError && error.code === "WORKER_EXITED"));
+        assert.equal(workers.pool.snapshot()[0]?.state, mode === "ready" ? "running" : "exited");
+      }
+      if (mode === "ready") {
+        assert.deepEqual(failures, []);
+        assert.deepEqual(runs.get(runId), queued);
+        assert.deepEqual(writes.parkedIntent(database), requested);
+        assert.equal(lifecycleJournal.findAuditByCommand(restoreId), undefined);
+      } else {
+        assert.equal(failures.length, 1);
+        const [error] = failures;
+        assert.ok(error instanceof RunWorkerStartupError);
+        assert.equal(error.cause, mode === "throw" ? failure : faults[0]);
+        assert.equal(error.failure.code, "RUN_QUEUED_WORKER_UNAVAILABLE");
+        assert.equal(error.failure.state, "refused");
+        assert.deepEqual(runs.get(runId)?.lifecycle, parked.lifecycle);
+        assert.match(error.failure.message, /parked/u);
+      }
     }
-    if (mode === "ready") {
-      assert.deepEqual(failures, []);
-      assert.deepEqual(runs.get(runId), queued);
-      assert.deepEqual(writes.parkedIntent(database), requested);
-      assert.equal(lifecycleJournal.findAuditByCommand(restoreId), undefined);
-    } else {
-      assert.equal(failures.length, 1);
-      const [error] = failures;
-      assert.ok(error instanceof RunWorkerStartupError);
-      assert.equal(error.cause, mode === "throw" ? failure : faults[0]);
-      assert.equal(error.failure.code, "RUN_QUEUED_WORKER_UNAVAILABLE");
-      assert.equal(error.failure.state, "refused");
-      assert.deepEqual(runs.get(runId)?.lifecycle, parked.lifecycle);
-      assert.match(error.failure.message, /parked/u);
-    }
+    const parkedReport = !lateExit && mode !== "ready" || restoredLate;
+    assert.equal(lines.filter(line => line.includes("remains parked")).length, parkedReport ? 1 : 0);
+    assert.equal(debug.filter(event => JSON.stringify(event).includes("remains parked")).length, parkedReport ? 1 : 0);
+    assert.doesNotMatch(JSON.stringify([lines, debug]), /Fixture spawn failed/u);
     assert.deepEqual(runs.get(sibling.envelope.runId), sibling);
   } finally {
     settlement.resolve();
@@ -121,19 +175,20 @@ async function checkStartup(mode: "throw" | "exits" | "ready") {
   }
   const restored = runs.get(runId), journal = lifecycleJournal.findAuditByCommand(restoreId);
   assert.ok(restored);
-  if (mode === "ready") {
+  const retained = mode === "ready" || lateExit && !restoredLate;
+  if (retained) {
     assert.equal(journal, undefined);
-    assert.deepEqual(restored, queued);
+    assert.deepEqual(restored, expected);
   } else assert.ok(journal && restored.version === queued.version + 1);
-  assert.equal(restored.claimGeneration, queued.claimGeneration);
+  assert.equal(restored.claimGeneration, expected.claimGeneration);
   const reopened = fixture.restart().database;
   assert.deepEqual(reopened.authority.runs.get(runId), restored);
   assert.deepEqual(reopened.authority.runs.get(sibling.envelope.runId), sibling);
-  assert.deepEqual(writes.parkedIntent(reopened), mode === "ready" ? requested : { ...intent, version: intent.version + 2, updatedAt: clock.now().toISOString() });
+  assert.deepEqual(writes.parkedIntent(reopened), retained ? requested : { ...intent, version: intent.version + 2, updatedAt: clock.now().toISOString() });
   assert.deepEqual(reopened.authority.commandAudits.findByCommand(check.commandId), audit);
   assert.deepEqual(reopened.authority.lifecycleJournal.findAuditByCommand(checkId), continuation);
   assert.deepEqual(reopened.authority.lifecycleJournal.findAuditByCommand(restoreId), journal);
   assert.deepEqual(reopened.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
-  assert.deepEqual(reopened.authority.timelineEvents.page({ runId }), timeline);
+  if (!lateExit) assert.deepEqual(reopened.authority.timelineEvents.page({ runId }), timeline);
   assert.deepEqual(world.events, events);
 }
