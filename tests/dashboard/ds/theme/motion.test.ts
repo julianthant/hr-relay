@@ -1,6 +1,6 @@
+// @vitest-environment jsdom
 import { createPersonPreferences } from "../../../../src/dashboard/state/person-preferences-model.js";
 import { PersonPreferencesContext } from "../../../../src/dashboard/lib/person-preferences.js";
-// @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
