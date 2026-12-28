@@ -32,6 +32,6 @@ for (const viewport of DESKTOP_VIEWPORTS) for (const { story, question, values }
     expect(wide, "the narrow log stacks the two values").toBe(viewport.width === 1280);
     const overflow = await table.evaluate(element => element.scrollWidth - (element.parentElement?.clientWidth ?? 0));
     expect(overflow, "the table stays inside the card").toBeLessThanOrEqual(0);
-    await saveStateFrame(page, story, viewport.width);
+    await saveStateFrame(page, `${story}/geometry`, viewport.width);
   });
 }

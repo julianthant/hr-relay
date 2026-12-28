@@ -25,7 +25,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     expect(Math.abs(measured.mark), "the choice stays at the left edge").toBeLessThanOrEqual(1);
     expect(Math.abs(measured.number), "the number stays beside the choice").toBeLessThanOrEqual(1);
     expect(measured.last, "the last column can be reached").toBeLessThanOrEqual(1);
-    await saveStateFrame(page, STORY, viewport.width);
+    await saveStateFrame(page, `${STORY}/geometry`, viewport.width);
     const edge = (scrolled: number) => region.evaluate(async (element, left) => {
       document.documentElement.dataset.motion = "off";
       element.scrollLeft = left;
