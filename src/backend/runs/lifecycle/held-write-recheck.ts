@@ -105,7 +105,8 @@ function continuationQueuedRun(repositories: AuthorityRepositories, run: RunReco
   const proof = readWriteAudit(() => authenticateStoredParkedWriteRecheck(repositories, intent, intent.recheck));
   if (proof.state !== "read" || proof.value.command.type === "fail-read-back" || proof.value.audit.cancelledSave !== undefined) return undefined;
   const { request, applied } = continuation;
-  const answer = { absent: proof.value.command.type === "resolve-write-absent", fencedAt: intent.fencedAt, requestedAt: intent.recheck.requestedAt };
+  const answer = { absent: proof.value.command.type === "resolve-write-absent", writeIntentId: intent.writeIntentId, intentGeneration: intent.generation,
+    fencedAt: intent.fencedAt, requestedAt: intent.recheck.requestedAt };
   return request.runId === run.envelope.runId && applied.runId === run.envelope.runId
     && applied.appliedVersion === request.expectedVersion + 1 && applied.appliedVersion <= end.version
     && applied.terminal === undefined ? authenticatedEdits(repositories, run, applied, { ...end, answer, attemptedAt: Date.parse(proof.value.attempt.recordedAt) }) : undefined;
