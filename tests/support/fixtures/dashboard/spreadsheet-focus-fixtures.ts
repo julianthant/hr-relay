@@ -103,10 +103,16 @@ export async function checkWorkbookCorner(page: Page, wide: boolean) {
   await expect(trail.locator("button")).toHaveCount(1);
   const parent = trail.getByRole("button", { name: "Spreadsheets", exact: true });
   const box = await pane.boundingBox();
+  const path = await trail.boundingBox();
+  const paneWidth = await pane.evaluate(node => node.clientWidth);
   const link = await parent.boundingBox();
   const current = await trail.locator('[aria-current="page"]').boundingBox();
   const heading = await pane.locator(".ds-page-heading").boundingBox();
   if (!box || !link || !current || !heading) throw new Error("Missing workbook layout");
+  if (!path) throw new Error("Missing workbook breadcrumb");
+  const rightInset = box.x + paneWidth - path.x - path.width;
+  expect(rightInset).toBeGreaterThanOrEqual(28);
+  expect(rightInset).toBeLessThanOrEqual(30);
   expect(link.x - box.x).toBeGreaterThanOrEqual(28);
   expect(link.x - box.x).toBeLessThanOrEqual(30);
   const center = link.y + link.height / 2;
