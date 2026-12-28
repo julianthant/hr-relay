@@ -1,4 +1,3 @@
-import type { ChildProcess } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -42,12 +41,12 @@ function holdReady(marker: string, outcome: Outcome) {
   return vi.spyOn(backendEntry, "workerExecArgv").mockReturnValue([...argv, "--import", `data:text/javascript,${encodeURIComponent(preload)}`]);
 }
 
-function shutdown(notificationObserver: ReturnType<typeof createTestTrustNotifications>["observer"], selected: string) {
+function shutdown(notificationObserver: ReturnType<typeof createTestTrustNotifications>["observer"], selected: string, resources: DisposableStack) {
   const close = vi.fn(async () => undefined);
   const prepare = vi.fn(async () => undefined);
   const activity = vi.fn<Parameters<typeof composeDashboardShutdown>[0]["profile"]["runtime"]["activity"]["registerCommandActivity"]>();
   const unexpected = (): never => { throw new Error("unexpected-note"); };
-  const timer = setInterval(unexpected, 60_000);
+  const timer = resources.use(setInterval(unexpected, 60_000));
   const dashboard = composeDashboardShutdown({
     profile: { token: "synthetic", runtime: {
       activity: { registerCommandActivity: activity },
@@ -69,13 +68,13 @@ function shutdown(notificationObserver: ReturnType<typeof createTestTrustNotific
 
 async function stopDuringAdmission(phase: string, outcome: Outcome) {
   const f = await fixture();
+  await using _fixture = { [Symbol.asyncDispose]: f.close };
   const admission = syntheticStateRoot(f.root);
   const selected = admission.profileBinding.profileId;
   const store = storeOwner(admission, selected);
   const { observer } = createTestTrustNotifications({ admission, database: f.db, clock: f.clock,
     ids: sequentialIdFactory("health"), reader: f.reader, stateRoot: f.root });
   const marker = join(f.root, "before-ready");
-  const release = () => writeFileSync(marker + ".release", "");
   using _loader = holdReady(marker, outcome);
   using owned = vi.spyOn(RuntimeLifetimeLock.prototype, "observeOwnedChildClosure");
   using closed = vi.spyOn(RuntimeLifetimeLock.prototype, "assertOwnedChildClosed");
@@ -83,14 +82,24 @@ async function stopDuringAdmission(phase: string, outcome: Outcome) {
   const lifetime = admission.lifetime;
   if (!(lifetime instanceof RuntimeLifetimeLock)) throw new Error("missing-root-lifetime");
   const share = lifetime.share.bind(lifetime);
-  const trace = (child: ChildProcess) => vi.spyOn(child, "send");
+  await using children = new AsyncDisposableStack();
+  const trace = (child: Parameters<typeof lifetime.share>[0]) => children.use(vi.spyOn(child, "send"));
   const sends: ReturnType<typeof trace>[] = [];
+  let drain: () => Promise<void> | void = () => observer.stop();
+  await using _drain = { async [Symbol.asyncDispose]() { await drain(); } };
+  using resources = new DisposableStack();
   using transfers = vi.spyOn(lifetime, "share").mockImplementation(child => {
+    const exited = new Promise<void>(resolve => child.once("close", () => resolve()));
+    children.defer(() => exited);
+    resources.defer(() => {
+      if (child.exitCode === null && child.signalCode === null && !child.kill("SIGKILL")) throw new Error("health-helper-stop-failed");
+    });
     sends.push(trace(child));
     return share(child);
   });
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  try {
+  {
+    using _timers = { [Symbol.dispose]() { vi.useRealTimers(); } };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const at = f.clock.now().toISOString();
     if (phase === "prepared") f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({
       concern: "wal-growth", observedAt: at, createdAt: at, active: false, occurrence: 0, samples: [],
@@ -117,13 +126,15 @@ async function stopDuringAdmission(phase: string, outcome: Outcome) {
       if (message.kind === "cancel" && Object.keys(message).length === 1) return "cancel";
       return "unexpected";
     });
-    const { dashboard, prepare, close, producer } = shutdown(observer, selected);
+    const { dashboard, prepare, close, producer } = shutdown(observer, selected, resources);
     const stopped = dashboard.stop();
+    drain = () => stopped;
     const pending = producer.hasUnquiescedWork(selected);
     const aborted = write.mock.calls[0][1]?.aborted;
     const beforeRelease = sent();
-    release();
+    writeFileSync(marker + ".release", "");
     const failure: unknown = await stopped.catch((error: unknown) => error);
+    drain = () => undefined;
     expect(pending).toBe(true);
     expect(aborted).toBe(true);
     expect(beforeRelease).toEqual(["lock", "grant"]);
@@ -169,17 +180,6 @@ async function stopDuringAdmission(phase: string, outcome: Outcome) {
     if (failure === undefined) return [];
     const { dashboardStopOrigins } = await import("../../../../support/helpers/backend/dashboard-stop-origins.js");
     return dashboardStopOrigins(failure);
-  } finally {
-    vi.useRealTimers();
-    release();
-    try {
-      await observer.stop().catch((error: unknown) => {
-        if (!hasUnprovedSourceClosure(error)) throw error;
-      });
-    } finally {
-      for (const send of sends) send.mockRestore();
-      await f.close();
-    }
   }
 }
 
