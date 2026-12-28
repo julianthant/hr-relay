@@ -28,13 +28,19 @@ registerHooks({
     const loader = new URL(url).pathname.endsWith(".tsx") ? "tsx" : "ts";
     const hash = createHash("sha256").update(loader).update("\0").update(source).digest("hex");
     const compiled = join(cache, `${hash}.js`);
-    if (!existsSync(compiled)) {
+    let javascript: string;
+    try {
+      javascript = readFileSync(compiled, "utf8");
+    } catch (error) {
+      if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT"
+        || !("path" in error) || error.path !== compiled || !("syscall" in error) || error.syscall !== "open") throw error;
       const { transformSync } = require("esbuild") as { transformSync: typeof transform };
       const output = transformSync(source, { loader, format: "esm", target: "node26", jsx: "automatic" });
       const pending = `${compiled}.${process.pid}`;
       writeFileSync(pending, output.code, { mode: 0o600 });
       renameSync(pending, compiled);
+      javascript = readFileSync(compiled, "utf8");
     }
-    return { format: "module", source: readFileSync(compiled, "utf8"), shortCircuit: true };
+    return { format: "module", source: javascript, shortCircuit: true };
   },
 });
