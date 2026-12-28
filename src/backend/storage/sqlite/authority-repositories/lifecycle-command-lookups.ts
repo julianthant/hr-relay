@@ -43,8 +43,8 @@ function readRows(connection: LookupConnection, order: LookupOrder, index: Looku
         'claimGeneration', json_extract(request_json,'$.request.claim.claimGeneration'),
         'expectedVersion', json_extract(request_json,'$.request.expectedVersion')) AS lookup_json
         FROM commands WHERE ${scope} AND json_extract(request_json,'$.operation') IN (
-          'create','retry','recover','requeue','recover-crash','pause','resume','delegation-retry','worker-transition','transition','terminalize',
-          'claim-next','renew-claim','acknowledge-pause','delegation-refresh','delegation-invocation','delegation-admission')`;
+          'create','retry','recover','resume','delegation-retry','worker-transition','transition','terminalize',
+          'delegation-refresh','delegation-invocation','delegation-admission')`;
   const sql = order === "commands" ? `${selection} ORDER BY commands.rowid`
     : `WITH candidates AS MATERIALIZED (${selection})
         SELECT candidates.* FROM history_command_order AS position
@@ -57,24 +57,26 @@ function readRows(connection: LookupConnection, order: LookupOrder, index: Looku
   });
 }
 
-type RevisionConnection = Pick<AuthorityConnection, "prepare"> & Readonly<{ runQueries: Pick<AuthorityConnection["runQueries"], "historyOwned"> }>;
+export type RunResultRead = (query: Readonly<{ columns: string; clause: string; values?: readonly (string | number)[] }>) => readonly unknown[];
+const REVISION_OPERATIONS = JSON.stringify(["worker-transition", "transition", "pause", "resume", "requeue", "recover-crash", "claim-next", "renew-claim", "acknowledge-pause"]);
 const RevisionSchema = z.strictObject({ commandId: z.string(), operation: z.string(), state: z.string().nullable(),
   version: PositiveIntSchema, position: PositiveIntSchema.nullable() });
 
-export function runRevisions(connection: RevisionConnection, runId: string) {
-  const position = connection.runQueries.historyOwned() ? "NULL" : "commands.rowid";
-  return connection.prepare(`SELECT id AS commandId, json_extract(request_json,'$.operation') AS operation,
-    json_extract(request_json,'$.request.lifecycle.state') AS state, json_extract(outcome_json,'$.result.appliedVersion') AS version,
-    ${position} AS position FROM commands WHERE family='run-lifecycle'
-    AND json_extract(outcome_json,'$.result.kind')='run' AND json_extract(outcome_json,'$.result.runId')=? ORDER BY version`)
-    .all(runId).map(row => RevisionSchema.parse(row));
+export function* revisionRows(read: RunResultRead, runId: string, version: number) {
+  for (let offset = 0; ; offset += 2) {
+    const rows = read({ columns: "*", clause: `AND json_extract(request_json,'$.operation') IN (SELECT value FROM json_each(?))
+      AND (target_id=? OR json_extract(request_json,'$.operation')='claim-next')
+      AND json_extract(outcome_json,'$.result.appliedVersion')=? ORDER BY id LIMIT 2 OFFSET ?`,
+    values: [REVISION_OPERATIONS, runId, version, offset] });
+    yield* rows;
+    if (rows.length < 2) return;
+  }
 }
 
-export function claimVersions(connection: RevisionConnection & Pick<AuthorityConnection, "projectedLifecycleRows">, runId: string) {
-  const projected = connection.projectedLifecycleRows(runId);
-  if (projected !== undefined) return projected.filter(row => row.operation === "claim-next" && row.resultKind === "run" && row.resultRunId === runId)
-    .map(row => PositiveIntSchema.parse(row.version)).sort((left, right) => left - right);
-  return runRevisions(connection, runId).filter(row => row.operation === "claim-next").map(row => row.version);
+export function runRevisions(read: RunResultRead, historyOwned: boolean) {
+  return read({ columns: `id AS commandId, json_extract(request_json,'$.operation') AS operation,
+    json_extract(request_json,'$.request.lifecycle.state') AS state, json_extract(outcome_json,'$.result.appliedVersion') AS version,
+    ${historyOwned ? "NULL" : "commands.rowid"} AS position`, clause: "ORDER BY version" }).map(row => RevisionSchema.parse(row));
 }
 
 export function createLifecycleCommandLookups(connection: LookupConnection) {

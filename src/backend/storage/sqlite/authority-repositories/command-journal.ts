@@ -119,24 +119,24 @@ const WRITE_ANSWERS = ["recheck-write", "resolve-write-absent", "fail-read-back"
 type RunCommandKind = Readonly<{ family: "run"; type: "resume" | "rename" | "bump" | "pause" | (typeof WRITE_ANSWERS)[number] }>
   | Readonly<{ family: "worker-browser"; type: "check-parked-write" }>;
 
-function listRunCommands(connection: CommandConnection, { family, type, appliedOnly }: RunCommandKind & { appliedOnly?: boolean }, runId: string, version?: number) {
-  const id = RunIdSchema.parse(runId);
-  if (type === "pause" && appliedOnly === false && version !== undefined) {
-    return connection.prepare(`SELECT * FROM commands WHERE family='application' AND json_extract(request_json,'$.type')='pause-all-and-quit'
-      AND EXISTS (SELECT 1 FROM json_each(request_json,'$.payload.targets') WHERE json_extract(value,'$.runId')=? AND json_extract(value,'$.expectedVersion')=?)`)
-      .all(id, version).map(row => parseCommand(commandFromRow(row)));
-  }
-  const interrupt = (type === "pause" || appliedOnly) && version !== undefined;
-  const filter = interrupt
-    ? `family IN ('run','application','worker-browser') AND json_extract(request_json,'$.type') IN (SELECT value FROM json_each(?))
+type RunCommandRead = RunCommandKind & Readonly<{ appliedOnly?: boolean }>;
+function runCommandFilter({ family, type, appliedOnly }: RunCommandRead, id: string, version?: number) {
+  if (type === "pause" && appliedOnly === false && version !== undefined) return { values: [id, version],
+    filter: `family='application' AND json_extract(request_json,'$.type')='pause-all-and-quit'
+      AND EXISTS (SELECT 1 FROM json_each(request_json,'$.payload.targets') WHERE json_extract(value,'$.runId')=? AND json_extract(value,'$.expectedVersion')=?)` };
+  const kinds = type === "pause" ? ["pause", "pause-all", "pause-all-and-quit", "pause-worker"] : ["resume", "resume-worker"];
+  if ((type === "pause" || appliedOnly) && version !== undefined) return { values: [JSON.stringify(kinds), id, version, version + 1],
+    filter: `family IN ('run','application','worker-browser') AND json_extract(request_json,'$.type') IN (SELECT value FROM json_each(?))
        AND outcome_json=(SELECT payload_json FROM command_audits WHERE command_id=commands.id)
        AND EXISTS (SELECT 1 FROM json_each(outcome_json,'$.versionChanges') WHERE json_extract(value,'$.target.runId')=?
-       AND json_extract(value,'$.before')=? AND json_extract(value,'$.after')=?)`
-    : `family=? AND json_extract(request_json,'$.type')=? AND json_extract(request_json,'$.target.runId')=?
-       AND (? IS NULL OR json_extract(request_json,'$.target.expectedVersion')=?)`;
-  const kinds = type === "pause" ? ["pause", "pause-all", "pause-all-and-quit", "pause-worker"] : ["resume", "resume-worker"];
-  return connection.prepare(`SELECT * FROM commands WHERE ${filter} ORDER BY id`)
-    .all(...(interrupt ? [JSON.stringify(kinds), id, version, version + 1] : [family, type, id, version ?? null, version ?? null])).map(row => parseCommand(commandFromRow(row)));
+       AND json_extract(value,'$.before')=? AND json_extract(value,'$.after')=?)` };
+  return { values: [family, type, id, version ?? null, version ?? null],
+    filter: `family=? AND json_extract(request_json,'$.type')=? AND json_extract(request_json,'$.target.runId')=?
+       AND (? IS NULL OR json_extract(request_json,'$.target.expectedVersion')=?)` };
+}
+function listRunCommands(connection: CommandConnection, kind: RunCommandRead, runId: string, version?: number) {
+  const { filter, values } = runCommandFilter(kind, RunIdSchema.parse(runId), version);
+  return connection.prepare(`SELECT * FROM commands WHERE ${filter} ORDER BY id`).all(...values).map(row => parseCommand(commandFromRow(row)));
 }
 function listUnsettledParkedChecks(connection: CommandConnection, runId: string) {
   return listRunCommands(connection, { family: "worker-browser", type: "check-parked-write" }, runId)
