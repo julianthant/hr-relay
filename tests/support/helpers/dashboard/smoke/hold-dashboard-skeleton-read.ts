@@ -157,3 +157,40 @@ function installStreamHold({ gate: { read, hold }, target }: { gate: StreamGate;
   };
   return read;
 }
+
+export function watchGeneralOpening(page: Page) {
+  return page.evaluateHandle(() => {
+    const first = Promise.withResolvers<{ title: string | null; rows: number; waiting: boolean }>();
+    const observer = new MutationObserver(() => {
+      const content = document.querySelector("#dashboard-settings-content");
+      if (!content) return;
+      observer.disconnect();
+      const title = content.querySelector("h1");
+      const form = content.querySelector('[aria-label="Loading general"]');
+      first.resolve({
+        title: title?.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ? title.textContent : null,
+        rows: content.querySelectorAll(".settings-compact-form .settings-compact-row").length,
+        waiting: !!form?.classList.contains("invisible"),
+      });
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return { first: first.promise };
+  });
+}
+
+export async function generalFrame(page: Page, pending: boolean, formSelector: string) {
+  const frame = await page.waitForFunction(({ selector, pending }) => {
+    const form = document.querySelector(selector);
+    const target = pending ? form?.querySelector('[data-slot="skeleton"]') : form;
+    if (!form || !target?.getClientRects().length || !target.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return null;
+    const assistant = [...document.querySelectorAll('#dashboard-settings-content .ds-form-group[aria-label="Assistant"] > .settings-compact-row')];
+    const rows = [...form.querySelectorAll(".ds-form-group > .settings-compact-row")];
+    const boxes = [form, ...assistant, ...rows].map(element => element.getBoundingClientRect())
+      .map(({ x, y, width, height }) => ({ x, y, width, height }));
+    const links = [...document.querySelectorAll('nav[aria-label="Settings sections"] a[aria-current="page"]')].map(link => [link.textContent, link.getAttribute("href")]);
+    return { boxes, labels: assistant.map(row => row.textContent), rows: rows.length, links, url: location.href };
+  }, { selector: formSelector + (pending ? "[data-loading-layout]" : ":is(form)"), pending });
+  const value = await frame.jsonValue();
+  if (!value) throw new Error("Missing General frame");
+  return value;
+}

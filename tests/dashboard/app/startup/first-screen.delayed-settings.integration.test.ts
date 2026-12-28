@@ -37,11 +37,16 @@ async function advance(ms: number) {
   await act(async () => vi.advanceTimersByTimeAsync(ms));
 }
 
-async function loadingCodeArrives() {
-  await act(async () => {
-    await import("../../../../src/dashboard/surfaces/settings/settings-loading.js");
-    await new Promise(resolve => setImmediate(resolve));
-  });
+function openingFrame(host: HTMLElement, waiting: boolean) {
+  const content = host.querySelector("#dashboard-settings-content");
+  assert.ok(content);
+  assert.equal(content.querySelector("h1")?.textContent, "General");
+  assert.equal(content.querySelectorAll('[aria-label="Loading page"]').length, 0);
+  assert.deepEqual([...content.querySelectorAll(form + " .ds-form-group")].map(group =>
+    [group.getAttribute("aria-label"), group.querySelectorAll(".settings-compact-row").length]), [
+    ["App loading", 4], ["Runs loading", 2], ["Notifications loading", 4],
+  ]);
+  generalLoading(host, waiting);
 }
 
 function deferSettingsCode() {
@@ -73,23 +78,28 @@ it.each([250, 299, 300])("keeps the General opening delay when Settings code arr
   try {
     await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000 });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const gear = host.querySelector<HTMLButtonElement>("#settings-gear");
+    assert.ok(gear);
+    gear.focus();
     await click(host, "#settings-gear");
+    gear.blur();
     const opening = new URL(window.location.href);
     assert.deepEqual(opening.searchParams.getAll("day"), [FIXTURE_DAY_WIRE.day]);
     assert.deepEqual(opening.searchParams.getAll("settings"), [""]);
     assert.equal(requests, 0);
-    await loadingCodeArrives();
+    openingFrame(host, true);
     await advance(Math.min(handoff, 299));
     if (handoff === 300) {
-      generalLoading(host, true);
+      openingFrame(host, true);
       await advance(1);
-      generalLoading(host, false);
+      openingFrame(host, false);
     }
     await act(async () => {
       code.resolve();
       await vi.dynamicImportSettled();
     });
     assert.equal(requests, 1);
+    assert.equal(document.activeElement?.matches('section[aria-label="Settings"]'), true);
     generalDestination(host, opening.href);
     if (handoff < 300) {
       generalLoading(host, true);
@@ -113,8 +123,12 @@ it.each([250, 299, 300])("keeps the General opening delay when Settings code arr
     generalLoading(host, true);
     assert.equal(requests, 3);
     generalDestination(host, opening.href);
+    const account = host.querySelector<HTMLAnchorElement>('nav a[href="?settings=account"]');
+    assert.ok(account);
+    account.focus();
     await act(async () => read.resolve());
     assert.ok(host.querySelector("form.settings-compact-form"));
+    assert.equal(document.activeElement === account, true);
     generalDestination(host, opening.href);
     await advance(1);
     assert.equal(host.querySelectorAll(form + " " + leaf).length, 0);
@@ -178,7 +192,8 @@ it.each([
         window.history.pushState(state, "", route);
         window.dispatchEvent(new PopStateEvent("popstate", { state }));
       });
-      await loadingCodeArrives();
+      openingFrame(host, true);
+      assistantLayout(host, rows);
       await advance(250);
       generalLoading(host, true);
       assistantLayout(host, rows);
@@ -223,7 +238,7 @@ it("keeps the original Settings code deadline when General changes to Account", 
     await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000 });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await click(app.host, "#settings-gear");
-    await loadingCodeArrives();
+    openingFrame(app.host, true);
     await advance(19_000);
     generalLoading(app.host, false);
     const state: unknown = window.history.state;
