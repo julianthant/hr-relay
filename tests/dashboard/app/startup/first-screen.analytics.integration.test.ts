@@ -8,6 +8,7 @@ import { MOCK_WORKFLOW_COMPOSITION } from "../../../support/helpers/dashboard/mo
 import { resolveDateSelection } from "../../../../src/dashboard/app/navigation/date-state-model.js";
 import { parseRoute } from "../../../../src/dashboard/app/navigation/url-state.js";
 import { STARTUP_READ_DEADLINE_MS } from "../../../../src/dashboard/app/startup/first-screen.js";
+import { LocalDateSchema } from "../../../../src/rules/identity/ids.js";
 import { FIXTURE_BOOTSTRAP } from "../../../support/helpers/dashboard/mock-world/fixture-bootstrap.js";
 import { active, dashboardServer, never, start } from "./startup-harness.js";
 
@@ -162,7 +163,7 @@ it.each([
   const opening = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const counts = Promise.withResolvers<(count: number) => void>();
-  const server = dashboardServer(undefined, counts.resolve, current);
+  const server = dashboardServer(undefined, counts.resolve, LocalDateSchema.parse(current));
   const streams: string[] = [];
   const reads: string[] = [];
   const signals: AbortSignal[] = [];
@@ -233,7 +234,7 @@ function predictedOpening(backend: Awaited<ReturnType<typeof harness>>, current 
   });
   const stale = Promise.withResolvers<() => void>();
   const old = dashboardServer(stale.resolve);
-  const server = dashboardServer(undefined, undefined, current);
+  const server = dashboardServer(undefined, undefined, LocalDateSchema.parse(current));
   const launch = { at: `/?day=${DAY}&activity=${DAY}..${DAY}${suffix}`, prestartDay: predict };
   let bootstrapSent = false;
   const open = () => start({ ...profile, "/api/v1/bootstrap": () => bootstrap.promise }, (url, init) => {
