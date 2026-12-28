@@ -45,34 +45,37 @@ function roster(name: string, fields: readonly string[]) {
   }] };
 }
 
+function requestJson(body: RequestInit["body"]): unknown {
+  assert.ok(typeof body === "string");
+  return JSON.parse(body);
+}
+
 function traffic(origin: string, ids: string[], settings: boolean) {
   const plans: StartPlanRequest[] = [];
   const plan = Promise.withResolvers<Response>();
   const reads: { id: string; signal: AbortSignal; served: Promise<Response>; reply: PromiseWithResolvers<Response> }[] = [];
   const writes: string[] = [];
   const reports: { route: string; reason: string | undefined }[] = [];
-  const client = createDashboardClient({ baseUrl: origin, surface: () => "run-start", fetchImpl: async (url, init) => {
-    const headers = new Headers(init?.headers);
+  const client = createDashboardClient({ baseUrl: origin, surface: () => "run-start", fetchImpl: async (url, init = {}) => {
+    const headers = new Headers(init.headers);
     headers.set("origin", origin);
     const { pathname, search } = new URL(url);
-    const method = init?.method ?? "GET";
+    const method = init.method ?? "GET";
     if (method !== "GET") writes.push(method + " " + pathname);
     if (method === "POST" && pathname + search === "/api/v1/debug/errors") {
-      assert.ok(typeof init?.body === "string");
-      const { route, reason, reportId } = DashboardErrorReportSchema.parse(JSON.parse(init.body));
+      const { route, reason, reportId } = DashboardErrorReportSchema.parse(requestJson(init.body));
       reports.push({ route, reason });
       return Response.json({ state: "recorded", reportId }, { status: 201 });
     }
     if (settings && method === "GET" && pathname === "/api/v1/preflight") return Response.json(RUN_DIALOG_READY);
     if (settings && method !== "GET") {
       assert.equal(method + " " + pathname, "POST /api/v1/start-plans");
-      assert.equal(typeof init?.body, "string");
-      plans.push(StartPlanRequestSchema.parse(JSON.parse(String(init?.body))));
+      plans.push(StartPlanRequestSchema.parse(requestJson(init.body)));
       return plan.promise;
     }
     const id = ids.find(key => pathname + search === "/api/v1/workbooks/" + encodeURIComponent(key));
     if (!id || method !== "GET") return fetch(url, { ...init, headers });
-    assert.ok(init?.signal);
+    assert.ok(init.signal);
     const reply = Promise.withResolvers<Response>();
     reads.push({ id, signal: init.signal, served: fetch(url, { ...init, headers, signal: null }), reply });
     return reply.promise;

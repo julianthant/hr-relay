@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { act, createElement, startTransition, Suspense, useLayoutEffect } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { suspendedRender } from "./run-start.suspense.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { DashboardClientError } from "../../../../src/dashboard/client/errors.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
@@ -37,8 +38,7 @@ function mount(uploadOcrSource: DashboardClient["uploadOcrSource"]) {
   const other = h.stubClient({});
   const host = document.createElement("div");
   const root = createRoot(host);
-  const pending = Promise.withResolvers<void>();
-  const suspend = vi.fn((): never => { throw pending.promise; });
+  const suspend = suspendedRender();
   const renders: ReturnType<typeof snapshot>[] = [];
   let current: Input;
   const commit = (input: Input) => { current = input; };

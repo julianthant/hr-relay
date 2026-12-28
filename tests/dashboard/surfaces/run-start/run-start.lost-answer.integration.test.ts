@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { act, createElement, startTransition, Suspense } from "react";
 import { createRoot } from "react-dom/client";
+import { suspendedRender } from "./run-start.suspense.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
 import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
@@ -84,8 +85,7 @@ function fallbackScreen(h: Harness, backend: DashboardClient, source: Awaited<Re
   const feedback = vi.fn(), applied = vi.fn(), close = vi.fn();
   const actorId = "local-operator";
   const catalog = buildWorkflowCatalog([h.workflow], servedFixtureSources([h.workflow]));
-  const blocked = Promise.withResolvers<void>();
-  const Suspend = vi.fn((): never => { throw blocked.promise; });
+  const Suspend = suspendedRender();
   function Launcher() {
     const controller = useRunLaunch(false, "launch-main");
     const launch = () => source === undefined ? controller.openStart()

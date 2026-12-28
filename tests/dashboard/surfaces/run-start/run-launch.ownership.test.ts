@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { act, createElement, startTransition, Suspense } from "react";
 import { createRoot } from "react-dom/client";
+import { suspendedRender } from "./run-start.suspense.js";
 import { afterEach, it, vi } from "vitest";
 import { ViewNavigationProvider } from "../../../../src/dashboard/app/navigation/view-navigation.js";
 import { useDashboardRouting } from "../../../../src/dashboard/app/dashboard-session-model.js";
@@ -65,8 +66,7 @@ function launchFixture(ordinary = false) {
   const client = h.stubClient({ rerunValues: read, readPreflight: checks, rerunPreflight: unexpected, submitStartPlan: unexpected,
     executeCommand: unexpected, previewRerunWarnings: unexpected, workbookCatalog: books, workbookList: books,
     workbookCompatibility: async () => projectWorkbookCompatibility([{ ...workflow, id: workflow.workflowId }], []), workbookTypes: books, workbookOpen: unexpected });
-  const blocked = Promise.withResolvers<void>();
-  const suspended = vi.fn((): never => { throw blocked.promise; });
+  const suspended = suspendedRender();
   function draw(actorId: string, rollover: boolean, pending?: "close" | "hidden-close" | "scope") {
     const workspace = createElement(Workspace, { ordinary, closing: pending === "close" || pending === "hidden-close", hidden: pending === "hidden-close" });
     mounted.render(createElement(ToastProvider, null, createElement(DashboardClientProvider, { client,
