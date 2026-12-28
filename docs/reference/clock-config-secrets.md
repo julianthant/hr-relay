@@ -626,6 +626,15 @@ the constructor names. An undeclared global matches by name everywhere. The guar
 passed as a value, returned, assigned or held in a local. A class method reached only through
 injection from a module the caller does not import remains outside the walk.
 
+`npm run dashboard -- --seeded --interactive` serves the everyday store through the ordinary backend
+instead of the read-only root. It runs Person Lookup in real worker processes over synthetic sessions.
+It refuses `main`, `--ref`, `--window` and every other scenario. A preload in the backend, each child
+and each thread refuses connections outside loopback and to the installed profiles' ports, commands
+other than guarded Node processes, SQLite observers and `/bin/ps`, and the system keychain. `HOME`
+points beside the temporary store. The request gate admits reads, run lifecycle commands,
+notifications, workers and starts for Person Lookup only, and refuses test subjects, workbooks,
+settings, accounts, Duo, the Assistant and uploads. The preload does not confine file reads.
+
 A store serves one seeded dashboard at a time. The launcher holds the reservation folder
 `<store>.seeded-running` beside the store until both the backend and Vite have closed. Each launch
 has a private Vite optimizer cache in the OS temporary directory. On a normal stop the launcher

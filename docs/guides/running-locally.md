@@ -26,6 +26,7 @@ run `npm run app` to open that copy in its own window. Close the window or press
 both. To use a browser instead, run `npm run dashboard` and open the printed Vite address. To
 start the services separately,
 run `npm run backend` and `npm run web` in separate terminals in that checkout.
+To rehearse Person Lookup with synthetic workers, run `npm run dashboard -- --seeded --interactive`.
 For sample data on any non-production branch, run `npm run app -- --seeded` or
 `npm run dashboard -- --seeded`. The window always shows this checkout, so it does not take
 `--ref`. The first `npm run app` in a checkout downloads Electron.
