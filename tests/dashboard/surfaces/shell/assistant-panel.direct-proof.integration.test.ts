@@ -49,8 +49,9 @@ async function directProof(mode: string) {
   const chat = createHubAssistantSession(chatId, adapter);
   const prompt = 'Show the selected rows';
   chat.draft.retain({ text: prompt, files: [] });
-  const connected = FIXTURE_CHATGPT_OCR_AVAILABLE.account;
-  assert.ok(connected.state === 'connected');
+  const fixtureAccount = FIXTURE_CHATGPT_OCR_AVAILABLE.account;
+  assert.ok(fixtureAccount.state === 'connected');
+  const connected = fixtureAccount;
   let resource: ChatGptAccountResource = { state: 'loaded', account: connected };
   const account = { ...assistantAccountPort(connected), getResource: () => resource };
   const snapshot = vi.spyOn(account, 'getSnapshot');
