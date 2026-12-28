@@ -394,7 +394,7 @@ body { cursor: default; }
 .ds-tooltip, [data-radix-popper-content-wrapper]:has(> .ds-tooltip) { pointer-events: none !important; }
 .ds-tooltip:not(.ds-tooltip--card) { overflow-wrap: anywhere; }
 .ds-tooltip:not(:has(.ds-tooltip-key)) { padding-right: 12px; }
-.ds-tooltip.ds-tooltip--breadcrumb { max-width: calc(100vw - 16px); padding-block: 2px; line-height: 16px; }
+.ds-tooltip.ds-tooltip--breadcrumb { max-width: calc(100vw - 16px); padding-block: 2px; font-size: var(--ds-text-body); line-height: var(--ds-lh-body); }
 .ds-tooltip.ds-tooltip--card { display: block; height: auto; width: 256px; max-width: calc(100vw - 16px); padding: 0; border-radius: 12px; white-space: normal; }
 .ds-tooltip[data-state="delayed-open"] { animation: ds-tooltip-in var(--ds-dur-2) ease-out; }
 @keyframes ds-tooltip-in { from { opacity: 0; } }

@@ -340,6 +340,8 @@ Show a dot and a plain word, without a background or frame. A `solid` dot is fil
 - It sits below its control, above when there is no room. The sidebar and rows in a list to pick from use `side="right"`,
   so the label does not cover the next row. Clipped Analytics breadcrumbs prefer the space above the path and
   can use the viewport width with 8px clear on each side. They flip below when there is too little room above.
+  The label uses the 12px size of the path, so three lines fit between the path and the Logs heading or the top of the window.
+  A longer label still shows its whole text and can cover the Logs heading until the pointer leaves.
 - Three things get a label: an icon without words (`IconButton` does it from `label`), a text that is cut off (`whenCut`, only
   while it is), and a reason that shows nowhere else (`variant="wrap"`). Dismiss, Clear search, previous and next
   arrows and Close get none: pass `title=""`; the accessible name stays. Close in the Assistant header does get a label.

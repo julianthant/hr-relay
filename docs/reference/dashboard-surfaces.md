@@ -1173,7 +1173,8 @@ Runs and child Logs keep one breadcrumb line in the Settings pane above the cent
 Analytics returns to the overview. In Logs, the middle button restores the selected list with
 its search, order and page. Both parents remain reachable when a label truncates. Hover reveals
 the full clipped name above the path when space permits. Keyboard focus does the same for a
-clipped parent. The current name stays accessible without a Tab stop. The path stays
+clipped parent. Up to three lines stay clear of the Logs heading. A longer name can cover it until
+the label closes. The current name stays accessible without a Tab stop. The path stays
 in place during loading, empty results, refresh and refusal. A failed list read keeps the report
 heading and one centered failure with Retry. Unavailable Logs keep their own message.
 
