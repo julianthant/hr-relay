@@ -91,7 +91,9 @@ it("undoes footer Discard from the last record heading and keeps focus on Close 
 it("undoes Discard from the last heading after the disabled button survives the frame", () => footerDiscard("held"));
 it("keeps Close focused through the frame and the delayed Discard reply", () => footerDiscard("close"));
 
-async function footerDiscard(order: "early" | "held" | "close") {
+it("undoes only the second Discard when refresh removes the field reached after the first frame", () => footerDiscard("field"));
+
+async function footerDiscard(order: "early" | "held" | "close" | "field") {
   stubEditorGlobals();
   vi.useFakeTimers();
   const world = editorWorld(false, true, undefined, true);
@@ -146,11 +148,23 @@ async function footerDiscard(order: "early" | "held" | "close") {
     if (release) {
       assert.ok(discard.isConnected && discard.disabled);
       assert.equal(list.scrollTop, 137);
+      const employee = second.querySelector<HTMLInputElement>('input[name="employee.employeeId"]');
+      if (order === "field") {
+        assert.ok(employee && !employee.disabled);
+        assert.ok(heading.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })));
+        employee.focus();
+        assertFocus(employee);
+      }
       await act(async () => release());
-      assertFocus(expected);
+      if (order === "field") {
+        assert.ok(employee?.isConnected && employee.disabled);
+        employee.blur();
+        assertFocus(document.body);
+      } else assertFocus(expected);
       await act(async () => world.resumeRefresh());
       await saveEdits();
       assert.ok(!discard.isConnected);
+      if (order === "field") assert.ok(!employee?.isConnected);
       assertFocus(expected);
     }
     assert.equal(list.scrollTop, 137);
