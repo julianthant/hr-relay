@@ -12,11 +12,17 @@ import { assertSourceClosuresProved, createBrowserSourceRecovery, retainAuthorit
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
 
+export const WitnessFailureStageSchema = z.enum([
+  "request", "grant", "machine-acquire", "profile-registry", "profile-admit", "authority-open", "ready-reply", "post-ready",
+  "profile-release", "machine-release",
+]);
+
 const Reply = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("request-admission") }),
   z.strictObject({ kind: z.literal("ready"), binding: ProfileDatabaseBindingSchema }),
   z.strictObject({ kind: z.literal("settled"), generation: z.int().positive() }),
-  z.strictObject({ kind: z.literal("failed"), causes: z.array(z.string().max(160).regex(/^[a-z0-9]+(?:-[a-z0-9]+)+$/u)).min(1).max(16) }),
+  z.strictObject({ kind: z.literal("failed"), stage: WitnessFailureStageSchema,
+    causes: z.array(z.string().max(160).regex(/^[a-z0-9]+(?:-[a-z0-9]+)+$/u)).min(1).max(16) }),
 ]);
 
 type WriteOptions = { signal?: AbortSignal; onUnusedClosed?: () => void; onReady?: () => void };
@@ -40,10 +46,13 @@ type Exchange = {
   timeout?: Error;
   disconnected: boolean;
   helperCauses: readonly string[];
+  refusal?: { stage: z.infer<typeof WitnessFailureStageSchema>; aborted: boolean };
 };
 
 function receive(child: ChildProcess, admission: RuntimeAdmission, state: Exchange, options: {
-  ready(): void; fail(error: unknown): void;
+  ready(): void;
+  fail(error: unknown): void;
+  aborted(): boolean;
 }) {
   child.on("message", (message: unknown) => {
     try {
@@ -51,6 +60,7 @@ function receive(child: ChildProcess, admission: RuntimeAdmission, state: Exchan
       const reply = Reply.parse(message);
       if (reply.kind === "failed") {
         state.helperCauses = reply.causes;
+        state.refusal = Object.freeze({ stage: reply.stage, aborted: options.aborted() });
         return;
       }
       if (reply.kind === "request-admission") {
@@ -111,7 +121,7 @@ function exchange(child: ChildProcess, admission: RuntimeAdmission, payload: obj
     });
   });
   child.on("error", fail);
-  receive(child, admission, state, { fail, ready() {
+  receive(child, admission, state, { fail, aborted: () => signal?.aborted === true, ready() {
     clearTimeout(startup);
     ready.resolve();
     onReady?.();
@@ -196,7 +206,7 @@ function finishExchange(child: ChildProcess, state: Exchange, lifetime: RuntimeL
   if (state.phase === "admitting") {
     const release = new Error("witness-write-admission-release-unproved");
     Object.defineProperty(release, "witnessAdmission", {
-      value: Object.freeze({ disconnected: state.disconnected, failedReply: state.helperCauses.length > 0 }),
+      value: Object.freeze({ disconnected: state.disconnected, failedReply: state.helperCauses.length > 0, refusal: state.refusal }),
     });
     failures.push(release, state.timeout ?? new Error("witness-write-admission-exited", { cause: exitCause(child, state.helperCauses) }));
     if (state.failure !== undefined) failures.push(state.failure);

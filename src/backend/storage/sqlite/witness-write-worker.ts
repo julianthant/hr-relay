@@ -8,7 +8,9 @@ import { receiveRuntimeLifetimeLock } from "../admission/lifetime-lock.js";
 import { AuthorityDatabase } from "./authority-database.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 import { NotificationHealthSchema } from "./notification-publications.js";
+import type { WitnessFailureStageSchema } from "./witness-write-client.js";
 
+type Trace = { stage: z.infer<typeof WitnessFailureStageSchema> };
 type Write = (repos: AuthorityRepositories, payload: unknown) => void;
 
 function reply(message: object) {
@@ -18,13 +20,15 @@ function reply(message: object) {
   });
 }
 
-async function writeOnce(admission: RuntimeAdmission, write: Write) {
+async function writeOnce(admission: RuntimeAdmission, write: Write, trace: Trace) {
   const path = join(admission.stateRoot, "state.db");
   using database = AuthorityDatabase.open(admission, {
     path, busyTimeoutMs: 5000, migrationOwner: "witness-write-worker", checkpointOwner: "dashboard-navigation",
   });
   const request = new Promise<unknown>(resolve => process.once("message", resolve));
+  trace.stage = "ready-reply";
   await reply({ kind: "ready", binding: admission.profileBinding });
+  trace.stage = "post-ready";
   const payload = await request;
   if (z.strictObject({ kind: z.literal("cancel") }).safeParse(payload).success) return;
   return database.withAuthorityTransaction(repos => {
@@ -34,22 +38,35 @@ async function writeOnce(admission: RuntimeAdmission, write: Write) {
   });
 }
 
-async function serve(write: Write) {
+function release(owner: RuntimeAdmission, trace: Trace, stage: "machine-release" | "profile-release") {
+  const previous = trace.stage;
+  trace.stage = stage;
+  owner.release();
+  trace.stage = previous;
+}
+
+async function serve(write: Write, trace: Trace) {
   const [port, fixture] = z.tuple([z.coerce.number().int().positive(), z.literal("fixture").optional()]).parse(process.argv.slice(2));
   const lifetime = await receiveRuntimeLifetimeLock(port, () => process.exit(1));
   const permission = new Promise<unknown>(resolve => process.once("message", resolve));
   await reply({ kind: "request-admission" });
+  trace.stage = "grant";
   const grant = z.strictObject({ kind: z.literal("admit"), profileId: z.uuid() }).parse(await permission);
   if (fixture) useCopySigninFixtureWorkspace(lifetime.workspace);
+  trace.stage = "machine-acquire";
   const machine = RuntimeAdmission.issue.acquireWorker(lifetime.workspace, lifetime);
   try {
+    trace.stage = "profile-registry";
     const { activeProfileId } = machine.readProfileRegistry();
     if (activeProfileId === null) throw new Error("witness-write-profile-required");
     if (activeProfileId !== grant.profileId) throw new Error("witness-write-owner-mismatch");
+    trace.stage = "profile-admit";
     const admission = machine.profiles.admitProfile(activeProfileId);
-    try { return await writeOnce(admission, write); }
-    finally { admission.release(); }
-  } finally { machine.release(); }
+    try {
+      trace.stage = "authority-open";
+      return await writeOnce(admission, write, trace);
+    } finally { release(admission, trace, "profile-release"); }
+  } finally { release(machine, trace, "machine-release"); }
 }
 
 export function causeTokens(error: unknown): string[] {
@@ -59,8 +76,9 @@ export function causeTokens(error: unknown): string[] {
 
 export function runWitnessWriteWorker(write: Write) {
   const refuse = () => process.exit(1);
-  void serve(write).then(generation => generation === undefined ? undefined : reply({ kind: "settled", generation }))
-    .then(() => process.exit(0), (error: unknown) => reply({ kind: "failed", causes: causeTokens(error) }).then(refuse, refuse));
+  const trace: Trace = { stage: "request" };
+  void serve(write, trace).then(generation => generation === undefined ? undefined : reply({ kind: "settled", generation }))
+    .then(() => process.exit(0), (error: unknown) => reply({ kind: "failed", stage: trace.stage, causes: causeTokens(error) }).then(refuse, refuse));
 }
 
 if (isBackendEntrypoint(import.meta.url)) {
