@@ -8,6 +8,7 @@ import { disposeHttpRouteHarness, harness } from "../../../support/helpers/backe
 import { chatGptStatusFixture } from "../../../support/helpers/chatgpt-status-fixture.js";
 import { STARTUP_READ_DEADLINE_MS } from "../../../../src/dashboard/app/startup/first-screen.js";
 import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
+import { FIXTURE_BOOTSTRAP } from "../../../support/helpers/dashboard/mock-world/fixture-bootstrap.js";
 import { FIXTURE_DAY_WIRE } from "../../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { browseResult, selection } from "../../../support/helpers/dashboard/activity-wiring-fixtures.js";
 import { ActivityPopulationSelectedRequestSchema } from "../../../../src/models/dashboard/activity.js";
@@ -34,6 +35,21 @@ async function focusWorkflowMenu(app: ParentNode, toolbar: HTMLElement): Promise
   return item;
 }
 
+it("keeps a future cold Failed runs link editable without reading its population", async () => {
+  const browse = { metric: "failed", page: 0 };
+  const activity = "2026-08-04..2026-08-07";
+  const at = `/?settings=activity&activity=${activity}&view=${encodeURIComponent(JSON.stringify({ activityBrowse: browse }))}`;
+  const app = await start({ "/api/v1/profile/state": () => Response.json(active) }, dashboardServer(), at, servedAnalytics);
+  try {
+    await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000, interval: 50 });
+    assert.deepEqual(app.frames, ["loading", "dashboard"]);
+    assert.match(app.firstDashboard(), /Start is after today/u);
+    assert.equal(app.paths.some(path => path.startsWith("/api/v1/reports/activity")), false);
+    assert.equal(parseRoute(window.location.search).activity, activity);
+    assert.deepEqual(parseRoute(window.location.search).view?.activityBrowse, browse);
+  } finally { await app.stop(); }
+}, 30_000);
+
 it.each([
   ["HTTP 503 refusal", "results", 503],
   ["HTTP 503 refusal with moved focus", "outside", 503],
@@ -44,7 +60,9 @@ it.each([
   const selected = selection(undefined, "2026-08-04");
   assert.ok(selected.report.from > FIXTURE_DAY_WIRE.day);
   const browse = { metric: "failed", page: 0 } as const;
-  const at = `/?settings=activity&activity=${selected.report.from}..${selected.report.to}&view=${encodeURIComponent(JSON.stringify({ activityBrowse: browse }))}`;
+  const activity = `${selected.report.from}..${selected.report.to}`;
+  const at = `/?day=${FIXTURE_DAY_WIRE.day}&settings=activity&activity=${activity}&view=${encodeURIComponent(JSON.stringify({ activityBrowse: browse }))}`;
+  const serverClock = { ...FIXTURE_BOOTSTRAP.serverClock, now: selected.report.generatedAt };
   const server = dashboardServer();
   const retryResponse = Promise.withResolvers<Response>();
   const populationPath = "/api/v1/reports/activity/population";
@@ -53,10 +71,11 @@ it.each([
     ? Response.json({ state: "error", code: "DASHBOARD_READ_FAILED", message: "Synthetic read failure", retryable: true }, { status })
     : Response.json({});
   let reads = 0;
-  const app = await start({}, (url, init) => {
+  const app = await start({ "/api/v1/bootstrap": () => Response.json({ ...FIXTURE_BOOTSTRAP, serverClock }) }, (url, init) => {
     const request = new URL(url);
     if (request.pathname === "/api/v1/profile/state") return Response.json(active);
     if (request.pathname === populationPath) {
+      assert.deepEqual([...request.searchParams], [["from", selected.report.from], ["to", selected.report.to]]);
       reads += 1;
       return reads === 1 ? firstResponse : retryResponse.promise;
     }
@@ -111,6 +130,8 @@ it.each([
     assert.equal(app.paths.filter(path => path === browsePath).length, 1);
     assert.deepEqual(parseRoute(window.location.search).view?.activityBrowse, browse);
     assert.equal(parseRoute(window.location.search).settings, "activity");
+    assert.equal(parseRoute(window.location.search).activity, activity);
+    assert.equal(parseRoute(window.location.search).day, FIXTURE_DAY_WIRE.day);
     assert.equal(period.isConnected, false);
     if (moveFocus === "menu") assert.equal(destination.isConnected, false);
     assert.equal(document.activeElement === (moveFocus === "outside" ? outside : region), true);
@@ -119,6 +140,137 @@ it.each([
     assert.ok(search && search.tabIndex === 0 && !search.disabled);
   } finally { await app.stop(); }
 }, 30_000);
+
+it("shares one cold population after the opening day while independent Assistant dates load in parallel", async () => {
+  const backend = await harness();
+  const server = dashboardServer();
+  const opening = Promise.withResolvers<void>();
+  const activityPeriods = { workflows: `${DAY}..${DAY}`, assistant: "2026-08-01..2026-08-02" };
+  const at = `/?activity=${DAY}..${DAY}&view=${encodeURIComponent(JSON.stringify({ activityPeriods }))}`;
+  const reads: string[] = [];
+  const app = await start({}, async (url, init) => {
+    const { pathname, search } = new URL(url);
+    if (pathname === "/api/v1/profile/state") return Response.json(active);
+    if (url.includes("/events/v1?")) await opening.promise;
+    if (pathname.startsWith("/api/v1/reports/activity")) {
+      reads.push(pathname + search);
+      return backend.app.request(url, init);
+    }
+    return server(url, init);
+  }, at, servedAnalytics);
+  try {
+    const summary = "/api/v1/reports/activity?from=2026-08-01&to=2026-08-02";
+    await vi.waitFor(() => assert.ok(reads.length), { timeout: 10_000, interval: 50 });
+    assert.deepEqual(reads, [summary]);
+    assert.deepEqual(app.frames, ["loading"]);
+    await act(async () => opening.resolve());
+    await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000, interval: 50 });
+    assert.deepEqual(app.frames, ["loading", "dashboard"]);
+    assert.deepEqual(reads, [summary, `/api/v1/reports/activity/population?from=${DAY}&to=${DAY}`]);
+    assert.match(app.firstDashboard(), /No runs in this period/u);
+    assert.match(app.firstDashboard(), /No finished runs/u);
+    assert.match(app.firstDashboard(), /No assistant use/u);
+  } finally {
+    opening.resolve();
+    await app.stop();
+  }
+}, 30_000);
+
+it.each(["queue", "inbox"])("refreshes cold Analytics during a stalled %s reset and rejects the superseded population", async source => {
+  const backend = await harness();
+  const opening = Promise.withResolvers<void>();
+  const snapshot = Promise.withResolvers<() => void>();
+  const server = dashboardServer(snapshot.resolve);
+  const reconnect = Promise.withResolvers<void>();
+  const original = Promise.withResolvers<Response>();
+  const replacement = Promise.withResolvers<void>();
+  const signals: AbortSignal[] = [];
+  let streams = 0;
+  const composition: typeof servedAnalytics = workflows => source === "queue" ? servedAnalytics(workflows)
+    : { ...servedAnalytics(workflows), servedDay: false, harness: undefined };
+  const app = await start({ "/api/v1/profile/state": () => Response.json(active) }, async (url, init) => {
+    const { pathname, search } = new URL(url);
+    if (pathname === "/events/v1") {
+      streams += 1;
+      await (streams === 1 ? opening.promise : reconnect.promise);
+    }
+    if (pathname === "/api/v1/reports/activity/population") {
+      assert.equal(search, `?from=${DAY}&to=${DAY}`);
+      assert.ok(init?.signal);
+      signals.push(init.signal);
+      if (signals.length === 1) return original.promise;
+      await replacement.promise;
+      return backend.app.request(url, init);
+    }
+    return server(url, init);
+  }, `/?activity=${DAY}..${DAY}`, composition);
+  try {
+    await vi.waitFor(() => assert.ok(app.host.querySelector('[aria-label="Analytics results"]')), { timeout: 10_000, interval: 50 });
+    assert.equal(signals.length, 0);
+    await act(async () => opening.resolve());
+    await vi.waitFor(() => assert.equal(signals.length, 1), { timeout: 10_000, interval: 50 });
+    const reset = await snapshot.promise;
+    await act(async () => reset());
+    await vi.waitFor(() => assert.equal(streams, 2), { timeout: 5_000, interval: 50 });
+    assert.equal(signals[0].aborted, true);
+    await act(async () => original.resolve(new Response("stale", { status: 503 })));
+    assert.deepEqual(app.frames, ["loading"]);
+    await vi.waitFor(() => assert.equal(signals.length, 2), { timeout: 5_000, interval: 50 });
+    await act(async () => replacement.resolve());
+    await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 5_000, interval: 50 });
+    assert.deepEqual(app.frames, ["loading", "dashboard"]);
+    assert.match(app.firstDashboard(), /No runs in this period/u);
+    assert.doesNotMatch(app.firstDashboard(), /Could not load Analytics/u);
+    await act(async () => reconnect.resolve());
+    await vi.waitFor(() => assert.equal(signals.length, 3), { timeout: 5_000, interval: 50 });
+  } finally {
+    opening.resolve();
+    original.resolve(new Response("closed", { status: 503 }));
+    replacement.resolve();
+    reconnect.resolve();
+    await app.stop();
+  }
+}, 30_000);
+
+async function beforeOpeningDeadline() {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, STARTUP_READ_DEADLINE_MS - 1_000));
+  });
+}
+
+it("offers Analytics Retry at the shared opening deadline when both the day and population stall", async () => {
+  const backend = await harness();
+  const server = dashboardServer();
+  const population = "/api/v1/reports/activity/population";
+  let retrying = false;
+  const app = await start({ "/api/v1/profile/state": () => Response.json(active) }, (url, init) => {
+    const { pathname } = new URL(url);
+    if (pathname === "/events/v1") return never();
+    if (pathname === population) return retrying ? backend.app.request(url, init) : never();
+    return server(url, init);
+  }, `/?activity=${DAY}..${DAY}`, servedAnalytics);
+  try {
+    await beforeOpeningDeadline();
+    assert.ok(app.host.querySelector('[aria-label="Analytics results"]'));
+    assert.ok(app.paths.includes("/events/v1"));
+    assert.deepEqual(app.frames, ["loading"]);
+    await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 5_000, interval: 50 });
+    assert.deepEqual(app.frames, ["loading", "dashboard"]);
+    assert.match(app.firstDashboard(), /Could not load Analytics/u);
+    assert.equal(app.paths.includes(population), false);
+    const results = app.host.querySelector('[aria-label="Analytics results"]');
+    assert.ok(results);
+    const retry = [...results.querySelectorAll("button")].find(button => button.textContent === "Retry");
+    assert.ok(retry);
+    retrying = true;
+    await act(async () => retry.click());
+    await vi.waitFor(() => assert.match(results.textContent ?? "", /No runs in this period/u), { timeout: 5_000, interval: 50 });
+    assert.equal(app.paths.filter(path => path === population).length, 1);
+    assert.equal(results.querySelector('[role="alert"]') === null, true);
+  } finally {
+    await app.stop();
+  }
+}, STARTUP_READ_DEADLINE_MS + 20_000);
 
 async function delayedStart(at: string) {
   const backend = await harness();
@@ -152,7 +304,7 @@ it("fails reads still pending at the startup deadline into their notices, then s
     return path === "/api/v1/profile/state" ? Response.json(active) : url.includes("/events/v1?") || path === "/api/v1/assistant/model-preference" ? never() : server(url, init);
   });
   try {
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, STARTUP_READ_DEADLINE_MS - 1_000)); });
+    await beforeOpeningDeadline();
     assert.deepEqual(app.frames, ["loading"], "the loader holds while reads are pending");
     await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 5_000, interval: 50 });
     console.log(`[frames deadline] ${app.frames.join(" > ")}`);

@@ -11,6 +11,29 @@ import { AnalyticsRuns, AssistantCharts } from "../../../../src/dashboard/surfac
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
+function assertRunsBuckets(host: HTMLElement, { unit, count, first, last }: {
+  unit: string; count: number; first: string; last: string;
+}) {
+  const runs = host.querySelector(`figure[aria-label="Runs per ${unit}"]`);
+  assert.ok(runs);
+  assert.equal(runs.querySelector('[role="grid"]')?.getAttribute("aria-label"), `Runs per ${unit}`);
+  assert.equal(runs.querySelector("caption")?.textContent, `Runs per ${unit}`);
+  assert.equal(runs.querySelector("thead th")?.textContent?.toLowerCase(), unit);
+  const bars = [...runs.querySelectorAll('[role="gridcell"]')];
+  const rows = [...runs.querySelectorAll("tbody th")].map(row => row.textContent);
+  assert.equal(bars.length, count);
+  assert.equal(rows.length, count);
+  assert.deepEqual([rows[0], rows.at(-1)], unit === "day" ? (count === 7 ? ["Sun 20", "Sat 26"] : ["Aug 28", "Sep 26"]) : [first, last]);
+  if (count === 5) assert.equal(rows[2], "Dec 29, 2025 – Jan 4, 2026");
+  if (count === 13) assert.equal(rows[4], "Jan 29 – Feb 4, 2026");
+  assert.deepEqual(bars.map(bar => bar.getAttribute("aria-label")), rows.map(date => `${date}: Done 0 · Failed 0 · Needs attention 0`));
+  assert.deepEqual([...runs.querySelectorAll("thead th")].map(th => th.textContent), [
+    unit[0].toUpperCase() + unit.slice(1), "Runs", "Done", "Failed", "Needs attention", "Typical time",
+  ]);
+  const prefix = unit === "day" ? `${last} · ` : "";
+  assert.equal(bars.at(-1)?.getAttribute("aria-description"), `${prefix}Runs 0 · Done — · Failed — · Needs attention — · Typical time —`);
+}
+
 it.each([
   { from: "2026-09-20", to: "2026-09-26", unit: "day", ticks: ["Sun", "Wed", "Sat"], first: "Sep 20, 2026", last: "Sep 26, 2026", count: 7 },
   { from: "2026-08-28", to: "2026-09-26", unit: "day", ticks: ["Aug 28", "Sep 12", "Sep 26"], first: "Aug 28, 2026", last: "Sep 26, 2026", count: 30 },
@@ -26,24 +49,7 @@ it.each([
     await act(async () => root.render(createElement("section", { "aria-label": "Runs" }, createElement(AnalyticsRuns, {
       data: { running: 1, typicalSeconds: null, workflows: [], assistant }, range: { from, to }, workflow: "all", openRunsState: "current",
     }), createElement(AssistantCharts, { range: { from, to }, assistant }))));
-    const runs = host.querySelector(`figure[aria-label="Runs per ${unit}"]`);
-    assert.ok(runs);
-    assert.equal(runs.querySelector('[role="grid"]')?.getAttribute("aria-label"), `Runs per ${unit}`);
-    assert.equal(runs.querySelector("caption")?.textContent, `Runs per ${unit}`);
-    assert.equal(runs.querySelector("thead th")?.textContent?.toLowerCase(), unit);
-    const bars = [...runs.querySelectorAll('[role="gridcell"]')];
-    const rows = [...runs.querySelectorAll("tbody th")].map(row => row.textContent);
-    assert.equal(bars.length, count);
-    assert.equal(rows.length, count);
-    assert.deepEqual([rows[0], rows.at(-1)], unit === "day" ? (count === 7 ? ["Sun 20", "Sat 26"] : ["Aug 28", "Sep 26"]) : [first, last]);
-    if (count === 5) assert.equal(rows[2], "Dec 29, 2025 – Jan 4, 2026");
-    if (count === 13) assert.equal(rows[4], "Jan 29 – Feb 4, 2026");
-    assert.deepEqual(bars.map(bar => bar.getAttribute("aria-label")), rows.map(date => `${date}: Done 0 · Failed 0 · Needs attention 0`));
-    assert.deepEqual([...runs.querySelectorAll("thead th")].map(th => th.textContent), [
-      unit[0].toUpperCase() + unit.slice(1), "Runs", "Done", "Failed", "Needs attention", "Typical time",
-    ]);
-    const prefix = unit === "day" ? `${last} · ` : "";
-    assert.equal(bars.at(-1)?.getAttribute("aria-description"), `${prefix}Runs 0 · Done — · Failed — · Needs attention — · Typical time —`);
+    assertRunsBuckets(host, { unit, count, first, last });
     for (const [title, name, value] of [["Messages", "Messages", 3], ["Proposed actions", "Proposed", 2]] as const) {
       const label = `${title} per ${unit}`;
       const figure = host.querySelector(`figure[aria-label="${label}"]`);

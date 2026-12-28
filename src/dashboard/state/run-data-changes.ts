@@ -9,6 +9,12 @@ export interface RunDataRevision {
   version: number;
 }
 
+export const expiredOpeningReads = new WeakMap<Error, WeakSet<RunDataRevision>>();
+
+export function rememberOpeningExpiry(revision: RunDataRevision, error: unknown): void {
+  if (error instanceof Error) expiredOpeningReads.get(error)?.add(revision);
+}
+
 export const keptActivityRanges = createKeptResults<{
   readonly revision: RunDataRevision;
   readonly selection: ActivityPopulationSelection;
@@ -17,7 +23,7 @@ export const keptActivityRanges = createKeptResults<{
   readonly lifetimeMs: number;
 }>(16);
 
-type ChangeListener = (touched: ReadonlySet<string>, version: number) => void;
+type ChangeListener = (revise: (revision: RunDataRevision) => boolean) => void;
 
 interface Changes {
   seq: number;
@@ -53,19 +59,21 @@ function changedCountDays(held: ReadonlyMap<string, number>, counts: ReadonlyMap
   return [...new Set([...held.keys(), ...counts.keys()])].filter(day => held.get(day) !== counts.get(day));
 }
 
-export function noteRunData(client: object, frame: DashboardDayWire, previous: DashboardDayWire | undefined, monthCounts: MonthCountsState): void {
+export function noteRunData(client: object, frame: DashboardDayWire, previous: DashboardDayWire | WeakSet<RunDataRevision> | undefined, monthCounts: MonthCountsState): void {
   const state = stateFor(client);
   const touched = new Set<string>();
-  if (previous === undefined || queueRunsChanged(previous.queueSurfaces, frame.queueSurfaces)) touched.add(frame.day);
   if (monthCounts === "ready") {
     const counts = new Map<string, number>(frame.monthCounts.map(row => [row.day, row.count]));
     if (state.counts !== undefined) for (const day of changedCountDays(state.counts, counts)) touched.add(day);
     state.counts = counts;
   }
+  const baseline = previous instanceof WeakSet ? { expired: previous, counts: new Set(touched) } : undefined;
+  if (previous === undefined || previous instanceof WeakSet || queueRunsChanged(previous.queueSurfaces, frame.queueSurfaces)) touched.add(frame.day);
   if (touched.size === 0) return;
   const version = ++state.seq;
-  keptActivityRanges.forEach(client, ({ value }) => { reviseRange(value.revision, touched, version); });
-  for (const listener of [...state.listeners]) listener(touched, version);
+  const revise = (revision: RunDataRevision) => reviseRange(revision, baseline?.expired.has(revision) ? baseline.counts : touched, version);
+  keptActivityRanges.forEach(client, ({ value }) => { revise(value.revision); });
+  for (const listener of [...state.listeners]) listener(revise);
 }
 
 function reviseRange(revision: RunDataRevision, touched: ReadonlySet<string>, version: number): boolean {
@@ -79,7 +87,7 @@ function reviseRange(revision: RunDataRevision, touched: ReadonlySet<string>, ve
 
 export function subscribeRunData(client: object, revision: RunDataRevision, notify: () => void): () => void {
   const { listeners } = stateFor(client);
-  const listener: ChangeListener = (touched, version) => { if (reviseRange(revision, touched, version)) notify(); };
+  const listener: ChangeListener = revise => { if (revise(revision)) notify(); };
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }

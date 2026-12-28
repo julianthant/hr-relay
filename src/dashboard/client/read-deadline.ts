@@ -2,6 +2,7 @@ import { ERROR_CATALOG, type ErrorCatalogCode } from "../../models/failures/erro
 import type { JsonReadOptions } from "./transport.js";
 import { DashboardClientError } from "./errors.js";
 
+export const STARTUP_READ_DEADLINE_MS = 20_000;
 export const SETTINGS_READ_DEADLINE_MS = 10_000;
 export const CHATGPT_ACCOUNT_READ_DEADLINE_MS = 30_000;
 export const PREFLIGHT_RERUN_DEADLINE_MS = 60_000;

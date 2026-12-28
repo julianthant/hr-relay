@@ -12,15 +12,22 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 if (typeof Element.prototype.scrollIntoView !== "function") Element.prototype.scrollIntoView = () => {};
 
-export function dashboardServer() {
+export function dashboardServer(onSnapshot?: (reset: () => void) => void, deferred?: (publish: (count?: number) => void) => void, selectedDay = FIXTURE_DAY_WIRE.day) {
   const { app } = createFixtureBff();
   return (url: string, init?: RequestInit): Response | Promise<Response> => {
     if (!url.includes("/events/v1?")) return app.request(url, init);
-    const day = FIXTURE_DAY_WIRE;
+    const day = { ...FIXTURE_DAY_WIRE, day: selectedDay };
     const body = new ReadableStream<Uint8Array>({ start(controller) {
       const send = (message: unknown) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(message)}\n\n`));
       send({ type: "hello", wireVersion: 1, descriptorHash: day.descriptorHash, projectionGeneration: day.projectionGeneration, cursor: day.snapshotCursor });
-      send({ type: "snapshot", topic: "dashboard-day", rows: [], position: 0, cursor: day.snapshotCursor, payload: day });
+      send({ type: "snapshot", topic: "dashboard-day", rows: [], position: 0, cursor: day.snapshotCursor,
+        ...(deferred ? { monthCountsPending: true, payload: { ...day, monthCounts: [] } } : { payload: day }) });
+      let cursor = 1;
+      deferred?.(count => {
+        const monthCountResult = count === undefined ? { state: "unavailable", code: "DASHBOARD_READ_FAILED" } : { state: "available", value: [{ day: day.day, count }] };
+        send({ type: "change", topic: "dashboard-day", rows: [], position: 0, after: `pc:${cursor}`, cursor: `pc:${++cursor}`, monthCountResult });
+      });
+      onSnapshot?.(() => send({ type: "reset-required", reason: "cursor-expired", cursor: day.snapshotCursor }));
       init?.signal?.addEventListener("abort", () => { try { controller.close(); } catch { return; } }, { once: true });
     } });
     return new Response(body, { headers: { "content-type": "text/event-stream" } });
@@ -28,10 +35,14 @@ export function dashboardServer() {
 }
 
 export type Answer = () => Response | Promise<Response>;
-export async function start(answers: Record<string, Answer>, fallback?: (url: string, init?: RequestInit) => Response | Promise<Response>, at = "/", workflowComposition = MOCK_WORKFLOW_COMPOSITION) {
+export async function start(answers: Record<string, Answer>, fallback?: (url: string, init?: RequestInit) => Response | Promise<Response>,
+  launch: string | { at: string; prestartDay: () => string | undefined } = "/", workflowComposition = MOCK_WORKFLOW_COMPOSITION) {
+  const at = typeof launch === "string" ? launch : launch.at;
   const previous = window.location.href; window.history.replaceState(null, "", at);
   const paths: string[] = [];
-  const client = createDashboardClient({ baseUrl: "http://localhost:3938", fetchImpl: async (url, init) => {
+  const client = createDashboardClient({ baseUrl: "http://localhost:3938",
+    ...(typeof launch === "string" ? {} : { prestartDay: launch.prestartDay }),
+    fetchImpl: async (url, init) => {
     const path = new URL(url).pathname; paths.push(path);
     const answer = answers[path]; if (answer === undefined && fallback !== undefined) return fallback(url, init); assert.ok(answer, `unexpected request ${path}`); return answer();
   } });

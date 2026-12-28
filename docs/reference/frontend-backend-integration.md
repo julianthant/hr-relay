@@ -28,12 +28,13 @@ production dispatch; its absence remains explicit in the lifecycle query.
 owns the profile authority and its stored credentials. `transport.ts` builds the transport: `transport-requests.ts` owns JSON/binary
 requests, read deadlines and failure reports, and `transport-stream.ts` owns event streams. `errors.ts` owns
 `DashboardClientError`. `subscriptions/day-stream-session.ts` runs the day stream's connection phases and
-`subscriptions/day-stream-envelopes.ts` applies its envelopes. `subscriptions/day-stream-prestart.ts` opens the day stream for the
-window's predicted day alongside the first bootstrap read and hands it to the first matching day subscription,
+`subscriptions/day-stream-envelopes.ts` applies its envelopes. `subscriptions/day-stream-prestart.ts` opens a predicted day stream
+alongside the first bootstrap read only in a visible window and hands it to the first matching day subscription,
 so the Queue does not wait for bootstrap. The client discards unclaimed frames when the stream ends,
 another stream opens, a new bootstrap starts, or the bootstrap request or schema validation fails.
-The 20-second startup deadline aborts the bootstrap read and closes any unclaimed day stream.
-A subscription that already claimed the stream keeps it.
+Hiding the window or retiring the bootstrap owner closes the unclaimed stream and clears its buffer.
+The prediction expires 20 seconds after it starts, even if bootstrap succeeded without a workspace.
+The bootstrap read keeps its own 20-second deadline. Once a subscription claims the stream, it owns cleanup.
 Feature code uses this facade rather than a second fetch,
 stream, API, or schema layer. Responses are parsed through canonical `src/models/dashboard/**`
 schemas. `src/rules/commands/commands.ts` defines command envelopes and exports the result schema
@@ -238,6 +239,20 @@ accepted options, selected steps, and a plan token. A displayed preview does not
 backend paths are connected to that preview.
 
 ### Analytics
+
+On a cold Analytics link, intervals containing the opening queue or inbox day wait for its first
+snapshot or failure before reading. The first snapshot establishes the run revision for that day.
+Pending and unavailable month counts leave the last known counts intact. The first available
+counts establish a baseline. Repeated counts preserve the current read or refusal, while later
+changes refresh affected intervals. A reset invalidates the population without reopening that wait.
+Other intervals can load in parallel. History navigation and midnight can replace the day,
+but every replacement shares the original opening deadline. A hidden replacement waits for
+visibility before subscribing. If the deadline expires first, Analytics shows Retry on return
+without sending a report request. The current deferred stream opens after reveal. Its first
+snapshot establishes a missing day baseline for the expired population and Assistant reads.
+It leaves their refusal or manual Retry in place. Changed counts, later run changes, resets
+and newly selected intervals still refresh normally. Retry uses the current interval and the
+normal read deadline.
 
 Runs and Workflows share one population read per distinct calendar interval. Assistant reuses a
 matching population, including one still loading. For a separate interval it reads the activity
@@ -772,6 +787,8 @@ and monotonic browser time. Terminal durations stop at `endedAt`. Missing timing
 
 The checklist's acceptance files live under `tests/dashboard/`, grouped by source owner.
 `tests/dashboard/state/use-bootstrap.test.ts` checks session admission and superseded bootstrap replies.
+`tests/dashboard/app/startup/first-screen.analytics.integration.test.ts` checks the visible handoff,
+hidden openings, late events, replacement, expiry and teardown.
 `tests/dashboard/client/subscriptions/subscription.test.ts` checks cursor idempotence, stream failure
 classification and reconnect/resume. `tests/dashboard/app/dashboard-app.command-refusals.test.ts`
 checks refused commands through the mounted app. These checks do not establish live service admission.

@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import type { FrontendBootstrapWire } from "../../models/dashboard/bootstrap.js";
 import { observeAsyncResource, LOADING, type AsyncResource } from "./async-resource.js";
 import { useDashboardClient } from "./client-context-model.js";
-import { readWithDeadline } from "../client/read-deadline.js";
+import { readWithDeadline, STARTUP_READ_DEADLINE_MS } from "../client/read-deadline.js";
 
-export const STARTUP_READ_DEADLINE_MS = 20_000;
+export { STARTUP_READ_DEADLINE_MS };
 
 export function useBootstrap(authority: unknown = true, enabled = true): AsyncResource<FrontendBootstrapWire> {
   const client = useDashboardClient();
@@ -13,7 +13,13 @@ export function useBootstrap(authority: unknown = true, enabled = true): AsyncRe
 
   useEffect(() => {
     if (!enabled) return;
-    return observeAsyncResource(() => readWithDeadline(signal => client.bootstrap(signal), "DASHBOARD_READ_FAILED", STARTUP_READ_DEADLINE_MS), resource => setResult({ request, resource }));
+    const owner = new AbortController();
+    const read = () => readWithDeadline(signal => client.bootstrap(AbortSignal.any([signal, owner.signal])), "DASHBOARD_READ_FAILED", STARTUP_READ_DEADLINE_MS);
+    const stop = observeAsyncResource(read, resource => setResult({ request, resource }));
+    return () => {
+      stop();
+      owner.abort();
+    };
   }, [client, request, enabled]);
 
   return result?.request === request ? result.resource : LOADING;

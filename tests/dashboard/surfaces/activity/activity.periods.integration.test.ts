@@ -93,8 +93,9 @@ it("exports all Runs while a filtered workflow opens its own month and returns t
     const request = new URL(url);
     if (request.pathname.endsWith("population.csv")) exports.push(request.searchParams.get("from") ?? "");
     if (request.pathname.endsWith("population/selected")) {
-      assert.equal(typeof init?.body, "string");
-      const input = ActivityPopulationSelectedRequestSchema.parse(JSON.parse(String(init?.body)));
+      const body = init?.body;
+      assert.ok(typeof body === "string", "Expected a JSON string for the selected population");
+      const input = ActivityPopulationSelectedRequestSchema.parse(JSON.parse(body));
       assert.deepEqual(input.browse, { workflow: "person-lookup", metric: "completed", page: 0 });
       selections.push(input.from);
     }
@@ -108,9 +109,9 @@ it("exports all Runs while a filtered workflow opens its own month and returns t
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
     downloads.push(this.download);
   });
-  const original = URL.createObjectURL;
+  const createDescriptor = Object.getOwnPropertyDescriptor(URL, "createObjectURL");
+  const revokeDescriptor = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL");
   URL.createObjectURL = () => "blob:synthetic";
-  const revoke = URL.revokeObjectURL;
   URL.revokeObjectURL = () => undefined;
   try {
     const page = createElement(ActivityReport, { client, today, range: "", onRange() {} });
@@ -152,8 +153,10 @@ it("exports all Runs while a filtered workflow opens its own month and returns t
     assert.equal(relay.stored.writeIntents(), 0);
   } finally {
     click.mockRestore();
-    URL.createObjectURL = original;
-    URL.revokeObjectURL = revoke;
+    if (createDescriptor) Object.defineProperty(URL, "createObjectURL", createDescriptor);
+    else Reflect.deleteProperty(URL, "createObjectURL");
+    if (revokeDescriptor) Object.defineProperty(URL, "revokeObjectURL", revokeDescriptor);
+    else Reflect.deleteProperty(URL, "revokeObjectURL");
     await screen.dispose();
   }
 }, 180_000);
@@ -194,7 +197,16 @@ async function routedAnalytics(view: ViewRoute, refuseMonth = false) {
 
 const weekRead = "population 2026-03-03 2026-03-09";
 const monthRead = "population 2026-02-08 2026-03-09";
-const bounds = (name: string) => [...section(name).querySelectorAll<HTMLInputElement>('[aria-label="Custom dates"] input[name]')].map(input => input.value);
+function bounds(name: string) {
+  const fields = [...section(name).querySelectorAll('[aria-label="Custom dates"] .ds-date-picker')];
+  assert.deepEqual(fields.map(field => field.querySelector(".ds-date-label")?.textContent), ["Start", "End"]);
+  return fields.map(field => {
+    const parts = [...field.querySelectorAll('[role="spinbutton"]')];
+    assert.deepEqual(parts.map(part => part.getAttribute("data-type")), ["month", "day", "year"]);
+    const [month, day, year] = parts.map(part => part.textContent);
+    return `${year}-${month}-${day}`;
+  });
+}
 
 it("keeps future section bounds off the wire and a manual invalid Runs draft over its labelled week", async () => {
   try {
