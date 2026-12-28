@@ -495,6 +495,51 @@ function changedStop(command: string): Damage[] {
 
 const histories = ["lost read", "lost prepare", "failed read", "stopped lookup"] as const;
 
+function damagedRenewal(h: World["h"], { run, intent }: ReturnType<World["parked"]>, history: typeof histories[number], stop: string) {
+  const runId = WRITE_FIXTURE_RUN_ID;
+  const read = history.endsWith("read");
+  const facts = h.database.authority.runStateFacts.list(runId);
+  const last = facts.at(-1)?.fact;
+  assert.ok(last && "execution" in last);
+  const path = run.envelope.traceId + "/";
+  const probe = path + run.envelope.startAt + "/probe#2";
+  assert.equal(last.execution, read ? path + "confirmed#2.1" : history === "lost prepare" ? path + run.envelope.startAt + "/prepare#2" : probe);
+  assert.equal(last.kind, history.startsWith("lost") ? "step-started" : "step-finished");
+  if (history === "failed read") assert.ok(last.kind === "step-finished" && last.outcome === "failed");
+  const damage: Damage[] = [
+    ({ writeAttempts }) => ({ writeAttempts: { ...writeAttempts, listByIntent: id => {
+      const attempts = writeAttempts.listByIntent(id);
+      const current = attempts.at(-1);
+      if (!current || id !== intent.writeIntentId) return attempts;
+      return [...attempts, { ...current, generation: PositiveIntSchema.parse(current.generation + 1), outcome: { state: "attempting" as const } }];
+    } } }),
+    changeTail((rows, row) => {
+      assert.ok("execution" in row.fact);
+      return [...rows, { ...row, fact: { ...row.fact, execution: row.fact.execution + "2" } }];
+    }),
+    changeTail((rows, row) => [...rows, row, { ...row, cursor: PositiveIntSchema.parse(row.cursor + 1) }]),
+    ({ lifecycleJournal }) => ({ lifecycleJournal: { ...lifecycleJournal, findRunRevision: (id, version, paused) =>
+      id === runId && version === run.version ? undefined : lifecycleJournal.findRunRevision(id, version, paused) } }),
+  ];
+  if (history === "lost read") damage.push(changeTail((rows, row) => {
+    assert.ok(row.fact.kind === "step-started");
+    return [...rows, { ...row, fact: { ...row.fact, name: "foreign read" } }];
+  }));
+  if (history === "lost prepare") {
+    const end = facts.at(-2)?.fact;
+    assert.ok(end?.kind === "step-finished" && end.execution === probe && end.outcome === "done");
+    damage.push(changeTail((rows, row) => [...rows.slice(0, -2), row]));
+    damage.push(changeTail((rows, row) => [...rows.map(step => step.fact.kind === "step-finished" && step.fact.execution === probe
+      ? { ...step, fact: { ...step.fact, outcome: "failed" as const } } : step), row]));
+  }
+  if (history === "failed read") damage.push(changeTail((rows, row) => {
+    assert.ok(row.fact.kind === "step-finished");
+    return [...rows, { ...row, fact: { ...row.fact, outcome: "cancelled" } }];
+  }));
+  if (history === "stopped lookup") damage.push(...changedStop(stop));
+  return damage;
+}
+
 it.each(histories.flatMap(history => (["cold", "held"] as const).map(recovery => ({ history, recovery }))))(
   "restores a fresh Not saved through $recovery after $history", async ({ history, recovery }) => {
     const read = history === "lost read" || history === "failed read";
@@ -527,35 +572,7 @@ it.each(histories.flatMap(history => (["cold", "held"] as const).map(recovery =>
     assert.equal(intent.message, history === "failed read" ? UNREAD : history === "stopped lookup" ? STOPPED : INTERRUPTED);
     assert.equal(intent.currentAttemptId, currentAttemptId);
     assert.equal(intent.recheck, undefined);
-    const facts = database.authority.runStateFacts.list(runId);
-    const last = facts.at(-1)?.fact;
-    assert.ok(last && "execution" in last);
-    const path = run.envelope.traceId + "/";
-    const probe = path + run.envelope.startAt + "/probe#2";
-    assert.equal(last.execution, read ? path + "confirmed#2.1" : history === "lost prepare" ? path + run.envelope.startAt + "/prepare#2" : probe);
-    assert.equal(last.kind, history.startsWith("lost") ? "step-started" : "step-finished");
-    if (history === "failed read") assert.ok(last.kind === "step-finished" && last.outcome === "failed");
-    const damage: Damage[] = [
-      changeTail((rows, row) => {
-        assert.ok("execution" in row.fact);
-        return [...rows, { ...row, fact: { ...row.fact, execution: row.fact.execution + "2" } }];
-      }),
-      changeTail((rows, row) => [...rows, row, { ...row, cursor: PositiveIntSchema.parse(row.cursor + 1) }]),
-      ({ lifecycleJournal }) => ({ lifecycleJournal: { ...lifecycleJournal, findRunRevision: (id, version, paused) =>
-        id === runId && version === run.version ? undefined : lifecycleJournal.findRunRevision(id, version, paused) } }),
-    ];
-    if (history === "lost prepare") {
-      const end = facts.at(-2)?.fact;
-      assert.ok(end?.kind === "step-finished" && end.execution === probe && end.outcome === "done");
-      damage.push(changeTail((rows, row) => [...rows.slice(0, -2), row]));
-      damage.push(changeTail((rows, row) => [...rows.map(step => step.fact.kind === "step-finished" && step.fact.execution === probe
-        ? { ...step, fact: { ...step.fact, outcome: "failed" as const } } : step), row]));
-    }
-    if (history === "failed read") damage.push(changeTail((rows, row) => {
-      assert.ok(row.fact.kind === "step-finished");
-      return [...rows, { ...row, fact: { ...row.fact, outcome: "cancelled" } }];
-    }));
-    if (history === "stopped lookup") damage.push(...changedStop(stop));
+    const damage = damagedRenewal(h, { run, intent }, history, stop);
     answerNotSaved();
     const queued = database.authority.runs.get(runId);
     assert.ok(queued?.lifecycle.state === "queued");
