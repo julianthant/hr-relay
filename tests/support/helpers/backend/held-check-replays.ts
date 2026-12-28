@@ -85,7 +85,28 @@ export function requireReplayProof({ database, clock }: { database: AuthorityDat
   assert.deepEqual(attempts(), before);
 }
 
-export function requireApprovalProof(database: AuthorityDatabase, descriptor: AnyWorkflowDescriptor, runId: string) {
+export function rejectCheckDamage({ database, clock }: { database: AuthorityDatabase; clock: Clock }, descriptor: AnyWorkflowDescriptor,
+  runId: string, damage: Partial<AuthorityRepositories>) {
+  const { runs, writeIntents, writeAttempts } = database.authority;
+  const paused = runs.get(runId);
+  assert.ok(paused?.pause?.state === "paused");
+  const pending = writeIntents.listByRun(runId);
+  const attempts = () => pending.map(row => writeAttempts.listByIntent(row.writeIntentId));
+  const before = attempts();
+  const service = testRunService(database, clock, descriptor);
+  const transact = database.withAuthorityTransaction.bind(database);
+  const spy = vi.spyOn(database, "withAuthorityTransaction").mockImplementation(
+    <Result>(work: (ports: AuthorityRepositories) => Result) => transact(ports => work({ ...ports, ...damage })));
+  try {
+    assert.equal(database.withAuthorityTransaction(ports => queuedCheckControl(ports, paused, descriptor)), "held");
+    assert.equal(service.resumePaused({ commandId: randomUUID(), runId, expectedVersion: paused.version }).state, "refused");
+  } finally { spy.mockRestore(); }
+  assert.deepEqual(runs.get(runId), paused);
+  assert.deepEqual(writeIntents.listByRun(runId), pending);
+  assert.deepEqual(attempts(), before);
+}
+
+export function requireApprovalProof(database: AuthorityDatabase, descriptor: AnyWorkflowDescriptor, runId: string, clock: Clock) {
   const ports = database.authority;
   const paused = ports.runs.get(runId);
   assert.ok(paused?.pause?.state === "paused");
@@ -100,8 +121,9 @@ export function requireApprovalProof(database: AuthorityDatabase, descriptor: An
     const row = timelineEvents.get(id, owner);
     return row?.payload.kind === "span" && row.payload.event.t === "gate.resolved" ? undefined : row;
   } };
-  assert.equal(queuedCheckControl({ ...ports, timelineEvents: missing }, paused, descriptor), "held");
-  if ("commandId" in gate) assert.equal(queuedCheckControl({ ...ports, commands: { ...commands, matchesGateApproval: () => false } }, paused, descriptor), "held");
+  rejectCheckDamage({ database, clock }, descriptor, runId, { timelineEvents: missing });
+  if ("commandId" in gate) rejectCheckDamage({ database, clock }, descriptor, runId, { commands: { ...commands, matchesGateApproval: () => false } });
+  else rejectCheckDamage({ database, clock }, descriptor, runId, { lifecycleJournal: { ...ports.lifecycleJournal, findGatePark: () => undefined } });
   assert.deepEqual(ports.runs.get(runId), paused);
   assert.deepEqual(ports.writeIntents.listByRun(runId), intents);
 }

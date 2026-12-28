@@ -1,4 +1,4 @@
-import { interruptedBinding } from "../../../support/helpers/backend/held-check-replays.js";
+import { interruptedBinding, rejectCheckDamage } from "../../../support/helpers/backend/held-check-replays.js";
 import { timelineCheckpointReference } from "../../../../src/models/events/timeline.js";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { WORK_CONTROL_POLL_MS } from "../../../../src/backend/runtime/workers/worker-loop.js";
@@ -375,7 +375,7 @@ it.each(["cold", "held"] as const)("replays the fresh predecessor after Resume a
   for (const generation of [parked.claimGeneration, first.claimGeneration]) {
     const damaged = { ...runCheckpoints, get: (key: Parameters<typeof runCheckpoints.get>[0]) =>
       key.nodeId === "eligible" && key.claimGeneration === Number(generation) ? undefined : runCheckpoints.get(key) };
-    assert.equal(queuedCheckControl({ ...database.authority, runCheckpoints: damaged }, paused, descriptor), "held");
+    rejectCheckDamage({ database, clock: h.clock }, descriptor, runId, { runCheckpoints: damaged });
   }
   h.clock.advanceWall(30_001);
   recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
@@ -456,7 +456,10 @@ it.each([
   const ends = rows.flatMap(({ fact }) => fact.kind === "step-finished" && fact.execution.startsWith(prefix) ? [[fact.execution, fact.outcome]] : []);
   assert.deepEqual(ends, stop === "backoff" ? [[prefix + "1", "failed"]] : [[prefix + "1", "failed"], [prefix + "2", stop]]);
   const damaged = rows.filter(({ fact }) => fact.kind !== "step-finished" || fact.execution !== prefix + "1");
-  assert.equal(queuedCheckControl({ ...database.authority, runStateFacts: { ...runStateFacts, list: () => damaged } }, paused, descriptor), "held");
+  rejectCheckDamage({ database, clock: h.clock }, descriptor, runId, { runStateFacts: { ...runStateFacts, list: () => damaged } });
+  const wrong = rows.map(row => "execution" in row.fact && row.fact.execution === prefix + "1"
+    ? { ...row, fact: { ...row.fact, execution: prefix + "3" } } : row);
+  rejectCheckDamage({ database, clock: h.clock }, descriptor, runId, { runStateFacts: { ...runStateFacts, list: () => wrong } });
   recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
   assert.deepEqual(h.world.events, stop === "backoff" ? [] : ["read:absent"]);
 });

@@ -1,6 +1,5 @@
 import { pauseAtPrerequisite, recoverInterruptedCheck, resumeCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
-import { queuedCheckControl } from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
-import { requireReplayProof } from "../../../support/helpers/backend/held-check-replays.js";
+import { rejectCheckDamage, requireReplayProof } from "../../../support/helpers/backend/held-check-replays.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, it } from "vitest";
@@ -437,7 +436,7 @@ it.each([[true, "cold"], [false, "cold"], [true, "held"], [false, "held"]] as co
     const facts = runStateFacts.list(WRITE_FIXTURE_RUN_ID);
     const last = facts.at(-1)?.fact;
     assert.ok(last?.kind === "step-finished" && last.outcome === (cancel ? "cancelled" : "done"));
-    assert.equal(queuedCheckControl({ ...database.authority, runStateFacts: { ...runStateFacts, list: () => facts.slice(0, -1) } }, paused, descriptor), "held");
+    rejectCheckDamage({ database, clock: h.clock }, descriptor, WRITE_FIXTURE_RUN_ID, { runStateFacts: { ...runStateFacts, list: () => facts.slice(0, -1) } });
     h.clock.advanceWall(READ_AGE_LIMIT_MS + 1);
     recoverInterruptedCheck({ ...h, database }, run, descriptor, recovery);
     assert.deepEqual(h.world.events.slice(offset), ["read:absent"]);
@@ -461,7 +460,7 @@ it.each(["cold", "held"] as const)("restores a continued settled draft without a
   assert.ok(paused?.pause?.state === "paused");
   assert.equal(timelineEvents.page({ runId: WRITE_FIXTURE_RUN_ID, limit: 1000 }).some(({ payload }) =>
     payload.kind === "checkpoint-replayed" && payload.claimGeneration === Number(paused.claimGeneration) && payload.checkpoint.nodeId === "draft"), false);
-  assert.equal(queuedCheckControl({ ...database.authority, writeIntents: { ...writeIntents, getPublication: () => undefined } }, paused, descriptor), "held");
+  rejectCheckDamage({ database, clock: h.clock }, descriptor, WRITE_FIXTURE_RUN_ID, { writeIntents: { ...writeIntents, getPublication: () => undefined } });
   recoverInterruptedCheck({ ...h, database }, run, descriptor, recovery);
   assert.deepEqual(h.world.events.slice(offset), []);
   assert.equal(clicks(), 2);

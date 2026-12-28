@@ -593,7 +593,7 @@ it.each([[false, "cold"], [true, "cold"], [false, "held"], [true, "held"]] as co
   const offset = world.events.length;
   await pauseAtPrerequisite(h.kernel, h.clock, ["submit-write"], () => h.resume(external ? releaseSource(h, descriptor).runtime : undefined));
   const { database } = h.restart();
-  requireApprovalProof(database, descriptor, runId);
+  requireApprovalProof(database, descriptor, runId, h.clock);
   recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
   assert.deepEqual(world.events.slice(offset), []);
   assert.equal(world.events.filter(event => event.startsWith("commit-click:")).length, 1);
