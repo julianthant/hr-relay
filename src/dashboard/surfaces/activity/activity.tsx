@@ -39,10 +39,12 @@ function usePeriods(range: string, today: string, onRange: ChangeRange, routed: 
   const [choices, setChoices] = useViewState("activityPeriods", undefined);
   const [origin, setOrigin] = useViewState("activityOrigin", undefined);
   const [attempts, setAttempts] = useState<Record<string, number>>({});
+  const missingDay = parseActivityRange("", today).refusal;
   const values = choices ?? { workflows: range, assistant: range };
   const resolve = (value: string) => {
     const parsed = parseActivityRange(value, today);
-    const dates = parsed.refusal ? { from: "", to: "", refusal: parsed.refusal } : parsed;
+    const dates = parsed.refusal ? { from: "", to: "", refusal: parsed.refusal }
+      : missingDay || parsed.to > today ? { ...parsed, refusal: "Choose a valid date range" } : parsed;
     return { ...dates, attempt: attempts[activityRangeValue(dates)] ?? 0 };
   };
   const retry = (dates: ActivityDateRange) => () => {
@@ -114,7 +116,7 @@ export function ActivityReport({ range, onRange, routed = false, client, today =
     onRange: (next: ActivityDateRange) => {
       if (section === "Runs") setNotice(undefined);
       if (selection && !routed) select("Runs")(null);
-      periods.change(section, next);
+      periods.change(selection && request.refusal && periods.origin ? periods.origin.section : section, next);
     },
   });
   const period = { ...periodFor("Runs", request),
