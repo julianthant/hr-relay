@@ -38,12 +38,6 @@ it.each([
   ["person-lookup", "crm-dates", "skipped condition-false"],
   ["oath-signature", "skipped-signature", "skipped branch-not-selected"],
   ["oath-signature", "signature-save", "previewed"],
-  ["oath-upload", "members", undefined],
-  ["oath-upload", "read-signers", undefined],
-  ["oath-upload", "read-attachment", undefined],
-  ["oath-upload", "submit-inquiry", undefined],
-  ["emergency-contact", "members", undefined],
-  ["emergency-contact", "read-result", undefined],
   ["i9-check-start", "read-documents", "done"],
   ["i9-check-start", "check-people", "done"],
   ["separations", "file-termination", "previewed"],
@@ -56,6 +50,14 @@ it.each([
   ["i9-check-start", "save-workbook", undefined],
 ])("records a completed %s sample's %s action as %s", (workflow, node, outcome) => {
   expect(completed(workflow).get(node)).toBe(outcome);
+});
+
+it("leaves every action after a previewed delegation unrecorded", () => {
+  const upload = completed("oath-upload"), contact = completed("emergency-contact");
+  expect([upload.get("read-document"), upload.get("approved-records"), contact.get("read-document"), contact.get("approved-records")])
+    .toEqual(["done", "done", "done", "done"]);
+  expect(["members", "read-signers", "read-attachment", "submit-inquiry"].filter(node => upload.has(node))).toEqual([]);
+  expect(["members", "read-result"].filter(node => contact.has(node))).toEqual([]);
 });
 
 const previewedDelegations = ["oath-upload/members", "emergency-contact/members"];
