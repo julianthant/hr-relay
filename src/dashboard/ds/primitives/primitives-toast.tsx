@@ -85,11 +85,12 @@ function toastStack(toasts: ToastObject<NamedToast>[], modal: boolean) {
   return { active, shown };
 }
 
-function toastPosition(shown: ToastObject<NamedToast>[], index: number): CSSProperties & Record<`--toast-${string}`, string | number> {
-  return {
-    "--toast-index": index,
-    "--toast-offset-y": `${shown.slice(0, index).reduce((sum, item) => sum + (item.height ?? 0), 0)}px`,
-  };
+function useToastSlot(item: ToastObject<NamedToast>, shown: ToastObject<NamedToast>[]) {
+  const index = shown.indexOf(item);
+  const offset = index > 0 ? shown.slice(0, index).reduce((sum, card) => sum + (card.height ?? 0), 0) : 0;
+  const [slot, setSlot] = useState({ index, offset });
+  if (item.transitionStatus !== "ending" && (slot.index !== index || slot.offset !== offset)) setSlot({ index, offset });
+  return slot;
 }
 
 function restoreToastFocus(before: ToastObject<NamedToast>[], shown: ToastObject<NamedToast>[]) {
@@ -138,26 +139,36 @@ function ToastViewport({ modal }: { modal: boolean }) {
   const { active, shown } = toastStack(toasts, modal);
   useToastLayout(shown, expanded, inert);
   return <BaseToastViewport ref={viewportRef} aria-label="Notifications" data-ds-toast-viewport="default" inert={inert || undefined}>
-    {toasts.map(item => {
-      const index = shown.indexOf(item);
-      const moved = index >= 0 && active[index] !== item;
-      const limited = item.transitionStatus === "ending" ? item.limited : index < 0;
-      const title = typeof item.title === "string" ? item.title : "";
-      return <Tooltip key={item.id} content={title} whenCut variant="wrap">
-        <BaseToast toast={limited === item.limited ? item : { ...item, limited }} role={item.type === "error" ? "alert" : "status"}
-          style={moved ? toastPosition(shown, index) : undefined}
-          data-ds-toast-state="full" tabIndex={0} aria-label="Dismiss notification"
-          onClick={() => close(item.id)} onKeyDown={event => {
-            if (event.key !== "Enter" && event.key !== "Escape" && event.key !== " ") return;
-            event.preventDefault();
-            close(item.id);
-          }}
-          className={cn(inert && "pointer-events-none", modal && item.data?.hideDuringModal && "invisible")}>
-          <BaseToastContent style={moved && index === 0 ? { opacity: 1 } : undefined}><BaseToastIcon type={item.type} />
-            <ToastSentence title={title} name={item.data?.name} />
-          </BaseToastContent>
-        </BaseToast>
-      </Tooltip>;
-    })}
+    {toasts.map(item => <ToastCard key={item.id} item={item} active={active} shown={shown} inert={inert} modal={modal} close={close} />)}
   </BaseToastViewport>;
+}
+
+function ToastCard({ item, active, shown, inert, modal, close }: {
+  item: ToastObject<NamedToast>;
+  active: ToastObject<NamedToast>[];
+  shown: ToastObject<NamedToast>[];
+  inert: boolean;
+  modal: boolean;
+  close: (id: string) => void;
+}) {
+  const { index, offset } = useToastSlot(item, shown);
+  const limited = index < 0;
+  const moved = !limited && active[index] !== item;
+  const position: CSSProperties & Record<`--toast-${string}`, string | number> = { "--toast-index": index, "--toast-offset-y": `${offset}px` };
+  const title = typeof item.title === "string" ? item.title : "";
+  return <Tooltip content={title} whenCut variant="wrap">
+    <BaseToast toast={limited === item.limited ? item : { ...item, limited }} role={item.type === "error" ? "alert" : "status"}
+      style={moved ? position : undefined}
+      data-ds-toast-state="full" tabIndex={0} aria-label="Dismiss notification"
+      onClick={() => close(item.id)} onKeyDown={event => {
+        if (event.key !== "Enter" && event.key !== "Escape" && event.key !== " ") return;
+        event.preventDefault();
+        close(item.id);
+      }}
+      className={cn(inert && "pointer-events-none", modal && item.data?.hideDuringModal && "invisible")}>
+      <BaseToastContent style={moved && index === 0 ? { opacity: 1 } : undefined}><BaseToastIcon type={item.type} />
+        <ToastSentence title={title} name={item.data?.name} />
+      </BaseToastContent>
+    </BaseToast>
+  </Tooltip>;
 }
