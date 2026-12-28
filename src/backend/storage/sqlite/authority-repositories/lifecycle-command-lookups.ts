@@ -57,15 +57,24 @@ function readRows(connection: LookupConnection, order: LookupOrder, index: Looku
   });
 }
 
-export function claimVersions(connection: Pick<AuthorityConnection, "prepare" | "projectedLifecycleRows">, runId: string) {
+type RevisionConnection = Pick<AuthorityConnection, "prepare"> & Readonly<{ runQueries: Pick<AuthorityConnection["runQueries"], "historyOwned"> }>;
+const RevisionSchema = z.strictObject({ commandId: z.string(), operation: z.string(), state: z.string().nullable(),
+  version: PositiveIntSchema, position: PositiveIntSchema.nullable() });
+
+export function runRevisions(connection: RevisionConnection, runId: string) {
+  const position = connection.runQueries.historyOwned() ? "NULL" : "commands.rowid";
+  return connection.prepare(`SELECT id AS commandId, json_extract(request_json,'$.operation') AS operation,
+    json_extract(request_json,'$.request.lifecycle.state') AS state, json_extract(outcome_json,'$.result.appliedVersion') AS version,
+    ${position} AS position FROM commands WHERE family='run-lifecycle'
+    AND json_extract(outcome_json,'$.result.kind')='run' AND json_extract(outcome_json,'$.result.runId')=? ORDER BY version`)
+    .all(runId).map(row => RevisionSchema.parse(row));
+}
+
+export function claimVersions(connection: RevisionConnection & Pick<AuthorityConnection, "projectedLifecycleRows">, runId: string) {
   const projected = connection.projectedLifecycleRows(runId);
   if (projected !== undefined) return projected.filter(row => row.operation === "claim-next" && row.resultKind === "run" && row.resultRunId === runId)
     .map(row => PositiveIntSchema.parse(row.version)).sort((left, right) => left - right);
-  const claimed = z.strictObject({ version: PositiveIntSchema });
-  return connection.prepare(`SELECT json_extract(outcome_json,'$.result.appliedVersion') AS version FROM commands
-    WHERE family='run-lifecycle' AND json_extract(request_json,'$.operation')='claim-next'
-    AND json_extract(outcome_json,'$.result.kind')='run' AND json_extract(outcome_json,'$.result.runId')=? ORDER BY version`)
-    .all(runId).map(row => claimed.parse(row).version);
+  return runRevisions(connection, runId).filter(row => row.operation === "claim-next").map(row => row.version);
 }
 
 export function createLifecycleCommandLookups(connection: LookupConnection) {

@@ -1,6 +1,6 @@
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { CanonicalPauseRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
+import { CanonicalPauseRequestSchema, CanonicalWorkerTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 
 export type ParkCommand = NonNullable<ReturnType<AuthorityRepositories["lifecycleJournal"]["findRunRevision"]>>;
 
@@ -37,4 +37,15 @@ function matchingInterruptRequest(entry: NonNullable<ReturnType<typeof appliedLi
 
 export function sameContinuation(left: Applied["continuation"], right: Applied["continuation"]) {
   return canonicalJsonStringify(left ?? null) === canonicalJsonStringify(right ?? null);
+}
+
+export function ownsClaim(command: ParkCommand, runId: string, owner: { workerId: string; claimGeneration: number }) {
+  const { workerId, claimGeneration } = owner, { fence, commandId } = command;
+  if (fence.kind !== "claim" || fence.workerId !== workerId || fence.claimGeneration !== claimGeneration) return false;
+  const claim = { workerId, claimGeneration };
+  if (command.operation === "worker-transition") {
+    const parsed = CanonicalWorkerTransitionRequestSchema.safeParse(command.request);
+    return parsed.success && canonicalJsonStringify(command.request) === canonicalJsonStringify({ commandId, runId, claim, lifecycle: parsed.data.lifecycle });
+  }
+  return canonicalJsonStringify(command.request) === canonicalJsonStringify({ commandId, runId, claim });
 }

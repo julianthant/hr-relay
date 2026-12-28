@@ -1,4 +1,4 @@
-import { claimVersions } from "./lifecycle-command-lookups.js";
+import { claimVersions, runRevisions } from "./lifecycle-command-lookups.js";
 import { z } from "zod";
 import { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, CommandIdReusedError, RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema } from "../../../../rules/commands/commands.js";
 import { lifecycleCommandId } from "../../../../rules/identity/identifiers.js";
@@ -282,7 +282,7 @@ export function createLifecycleJournalRepository(connection: JournalConnection):
     findContinuationIssue: (runId: string, appliedVersion?: number) => findContinuationIssue(connection, runId, appliedVersion),
     findDelegationParentHold: (runId: string, sourceCommandId: string, appliedVersion: number) => findDelegationParentHold(connection, { runId, sourceCommandId, appliedVersion }),
     findRunOrigin: (runId: string) => onlyCommand(runCommandRows(connection, runId, null), "delegation-root-origin-ambiguous"),
-    claimVersions: (runId: string) => claimVersions(connection, RunIdSchema.parse(runId)),
+    claimVersions: (runId: string) => claimVersions(connection, RunIdSchema.parse(runId)), runRevisions: (runId: string) => runRevisions(connection, RunIdSchema.parse(runId)),
     findRunRevision: (runId: string, version: number, pausedBefore?: boolean) => findRunRevision(connection, runId, PositiveIntSchema.parse(version), pausedBefore),
     findGatePark: (runId: string, gateId: string, throughVersion: number) => findGatePark(connection, runId, gateId, throughVersion),
     findCancellation: (runId: string) => findCancellation(connection, runId),

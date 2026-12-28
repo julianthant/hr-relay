@@ -12,7 +12,7 @@ import type { AuthorityRepositories } from "../../storage/sqlite/authority-repos
 import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
 import { CanonicalClaimNextRequestSchema, CanonicalWorkerTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 import { authenticatedRunEdit } from "../commands/command-replay.js";
-import { appliedLifecycleCommand, interruptEdit, sameContinuation, type Applied, type ParkCommand } from "./held-check-journal.js";
+import { appliedLifecycleCommand, interruptEdit, ownsClaim, sameContinuation, type Applied, type ParkCommand } from "./held-check-journal.js";
 import { authenticatedStop } from "./held-check-stop.js";
 
 type Claim = { workerId: string; claimGeneration: number; claimedAt: string };
@@ -97,17 +97,6 @@ function workerPhase(run: RunRecord, owner: ParkCommand, current: Progress, vers
   current.entered = lifecycle.heartbeatAt;
   current.nodes.push(lifecycle.currentNodeId);
   return "node";
-}
-
-function ownsClaim(command: ParkCommand, runId: string, owner: Claim) {
-  const { workerId, claimGeneration } = owner, { fence, commandId } = command;
-  if (fence.kind !== "claim" || fence.workerId !== workerId || fence.claimGeneration !== claimGeneration) return false;
-  const claim = { workerId, claimGeneration };
-  if (command.operation === "worker-transition") {
-    const parsed = CanonicalWorkerTransitionRequestSchema.safeParse(command.request);
-    return parsed.success && canonicalJsonStringify(command.request) === canonicalJsonStringify({ commandId, runId, claim, lifecycle: parsed.data.lifecycle });
-  }
-  return canonicalJsonStringify(command.request) === canonicalJsonStringify({ commandId, runId, claim });
 }
 
 function applicationPauseId(repositories: AuthorityRepositories, run: RunRecord, commandId: string) {
