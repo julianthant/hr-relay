@@ -28,6 +28,7 @@ function useActivityOwner(client: ActivityClient | undefined) {
   return useMemo(() => [authority, actor, client], [authority, actor, client]);
 }
 function useActivityRange(client: ActivityClient | undefined, range: PeriodRequest & { readers: string }) {
+  const { waiting } = range;
   const enabled = !range.refusal;
   const attempt = range.attempt ?? 0;
   const request = useMemo<ActivityRequest>(() => ({ client, from: range.from, to: range.to, enabled }), [client, range.from, range.to, enabled]);
@@ -37,17 +38,17 @@ function useActivityRange(client: ActivityClient | undefined, range: PeriodReque
   const { activeClient, revision, currentPopulation, obsolete, base, started } = usePopulationSource(
     enabled ? client : undefined, owner, range, { resource, snapshot, reset, attempt });
   const subscribe = useCallback((listener: () => void) => {
-    if (!activeClient) return () => undefined;
+    if (!activeClient || waiting) return () => undefined;
     if (obsolete?.state === "loaded" && resource.snapshot() === obsolete) resource.invalidate();
     return subscribeRunData(activeClient, revision, () => {
       resource.invalidate();
       listener();
     });
-  }, [activeClient, resource, revision, obsolete]);
+  }, [activeClient, resource, revision, obsolete, waiting]);
   const version = useSyncExternalStore(subscribe, () => revision.version, () => revision.version);
   const refusal = base.state === "failed" ? base : base.state === "loading" ? base.refusal : undefined;
   useEffect(() => {
-    if (activeClient === undefined) return;
+    if (activeClient === undefined || waiting) return;
     const kept = keptActivityRanges.get(activeClient, owner, rangeKey)?.value;
     if (kept !== undefined && resource.snapshot().value !== kept.selection) resource.accept(kept.selection);
     if (kept !== undefined && currentPopulation(kept, version)) return;
@@ -68,7 +69,7 @@ function useActivityRange(client: ActivityClient | undefined, range: PeriodReque
       }, () => resource.snapshot());
     });
     return () => controller.abort();
-  }, [activeClient, request, resource, revision, version, owner, rangeKey, attempt, reset, currentPopulation, started]);
+  }, [activeClient, request, resource, revision, version, owner, rangeKey, attempt, reset, currentPopulation, started, waiting]);
   return { request, resource, base, activeClient, selection: enabled ? base.value : undefined, owner, rangeKey, reset, refusal };
 }
 type ActivityRange = ReturnType<typeof useActivityRange>;
@@ -167,9 +168,9 @@ function activityNotice(range: ActivityRange, view: ActivityBrowseState, state: 
   return state.pending && (state.retain || history !== undefined) ? "Refreshing Analytics selection…" : "";
 }
 export function useActivityWiring(client: ActivityClient | undefined, range: ActivityDateRange, browse: ActivityBrowse | null,
-  { sources, enabled, attempt = 0, periods }: { sources: WorkflowSourcePolicy; enabled: boolean; attempt?: number; periods?: ActivityPeriods }) {
+  { sources, enabled, attempt = 0, periods, pendingDay }: { sources: WorkflowSourcePolicy; enabled: boolean; attempt?: number; periods?: ActivityPeriods; pendingDay?: string }) {
   const primary = { from: range.from, to: range.to, attempt, refusal: enabled ? undefined : "disabled" };
-  const plan = usePeriodSlots(primary, browse ? undefined : periods);
+  const plan = usePeriodSlots(primary, browse ? undefined : periods, pendingDay);
   const ranges = [useActivityRange(client, plan.slots[0]), useActivityRange(client, plan.slots[1]), useActivityRange(client, plan.slots[2])];
   const activityRange = ranges[plan.index(primary)];
   const workflows = ranges[plan.index(plan.workflows)];

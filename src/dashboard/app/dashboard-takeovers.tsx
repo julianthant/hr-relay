@@ -40,11 +40,18 @@ function dataSectionOf({ takeover, route }: Workspace): string | undefined {
   return takeover === "archive" || takeover === "activity" ? takeover : undefined;
 }
 
+function pendingActivityDay({ revealed, dayView }: Workspace) {
+  if (revealed) return undefined;
+  if (dayView.requested !== undefined) return dayView.loading ? dayView.requested : undefined;
+  return dayView.inboxState.day.state === "loading" ? dayView.inboxDay : undefined;
+}
+
 function dataContentOf(workspace: Workspace, section: string | undefined): ReactNode {
   const { catalog: { composition, workflowCatalog }, commandScope: { client }, dayView: { today }, route, setRoute, navigation: { selectRun } } = workspace;
   if (section === "records") return <DailyRecords onOpenRun={selectRun} />;
   if (section === "activity") {
-    return <ActivityReport routed client={client} today={today} useReport={composition.useActivityReport} workflowSources={composition.sources} range={route.activity ?? ""}
+    return <ActivityReport routed pendingDay={pendingActivityDay(workspace)}
+      client={client} today={today} useReport={composition.useActivityReport} workflowSources={composition.sources} range={route.activity ?? ""}
       onRange={(next, activityPeriods) => setRoute(current => ({ ...current, settings: "activity", activity: next,
         view: { ...current.view, activityPeriods, activityOrigin: undefined, activityBrowse: undefined } }))} />;
   }

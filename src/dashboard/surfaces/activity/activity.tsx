@@ -32,8 +32,8 @@ function currentBrowse(wire: ActivityReportWiring) {
   return wire.browse ?? (wire.authoritativeBrowse ? null : undefined);
 }
 
-export function ActivityReport({ range, onRange, routed = false, client, today = "", useReport = useActivityWiring, workflowSources = WORKFLOW_SOURCES }: {
-  range: string; onRange: ChangeRange; routed?: boolean; client?: ActivityClient; today?: string; useReport?: ActivityReportHook; workflowSources?: WorkflowSourcePolicy
+export function ActivityReport({ range, onRange, routed = false, pendingDay, client, today = "", useReport = useActivityWiring, workflowSources = WORKFLOW_SOURCES }: {
+  range: string; onRange: ChangeRange; routed?: boolean; pendingDay?: string; client?: ActivityClient; today?: string; useReport?: ActivityReportHook; workflowSources?: WorkflowSourcePolicy
 }) {
   const periods = usePeriods(range, today, onRange, routed);
   const [notice, setNotice] = useState<{ scope: object; text: string }>();
@@ -42,7 +42,7 @@ export function ActivityReport({ range, onRange, routed = false, client, today =
   const value = selection && periods.origin ? periods.origin.period : range;
   const request = periods.resolve(value);
   const resolved = useMemo(() => ({ from: request.from, to: request.to, refusal: request.refusal }), [request.from, request.to, request.refusal]);
-  const wire = useReport(client, resolved, selection, { sources: workflowSources, enabled: !resolved.refusal, attempt: request.attempt, periods });
+  const wire = useReport(client, resolved, selection, { sources: workflowSources, enabled: !resolved.refusal, attempt: request.attempt, pendingDay, periods });
   const scope = useMemo(() => ({ client, owner: wire.owner, from: resolved.from, to: resolved.to }), [client, wire.owner, resolved.from, resolved.to]);
   const select = (section: "Runs" | "Workflows"): ActivitySelectionHandler => (next, mode = "push") => {
     const ready = section === "Workflows" && wire.workflows ? !wire.workflows.blocked : wire.exportReady;

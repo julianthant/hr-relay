@@ -12,11 +12,15 @@ import { keptActivityRanges, subscribeRunData } from "./run-data-changes.js";
 import { useSettingsRead, type RetainedRead, type SettingsRead } from "./settings-read-model.js";
 import { projectActivityPopulation, projectAssistantUsage } from "./activity-population.js";
 
-export type PeriodRequest = ActivityDateRange & { refusal?: string; attempt?: number };
+export type PeriodRequest = ActivityDateRange & { refusal?: string; attempt?: number; waiting?: boolean };
 export type ActivityPeriods = { workflows: PeriodRequest; assistant: PeriodRequest };
 const keyOf = (range: ActivityDateRange) => `${range.from}:${range.to}`;
 
-export function usePeriodSlots(primary: PeriodRequest, periods?: ActivityPeriods) {
+function duringStartup(range: PeriodRequest, day?: string) {
+  return { ...range, waiting: day !== undefined && range.from <= day && day <= range.to };
+}
+
+export function usePeriodSlots(primary: PeriodRequest, periods?: ActivityPeriods, pendingDay?: string) {
   const [previous, setPrevious] = useState(["", "", ""]);
   const workflows = periods?.workflows ?? primary;
   const assistant = periods?.assistant ?? primary;
@@ -29,10 +33,10 @@ export function usePeriodSlots(primary: PeriodRequest, periods?: ActivityPeriods
   if (keys.some((key, index) => key !== previous[index])) setPrevious(keys);
   const readers = Object.entries({ runs: primary, workflows, assistant });
   const slots = keys.map((key, index) => ({
-    ...(needed.get(key) ?? { from: "", to: String(index), refusal: "unused" }),
+    ...duringStartup(needed.get(key) ?? { from: "", to: String(index), refusal: "unused" }, pendingDay),
     readers: readers.flatMap(([name, range]) => keyOf(range) === key ? [name] : []).join(),
   }));
-  return { slots, index: (range: ActivityDateRange) => keys.indexOf(keyOf(range)), workflows, assistant };
+  return { slots, index: (range: ActivityDateRange) => keys.indexOf(keyOf(range)), workflows, assistant: duringStartup(assistant, pendingDay) };
 }
 
 type KeptPopulation = NonNullable<ReturnType<typeof keptActivityRanges.get>>["value"];
@@ -52,18 +56,18 @@ type PopulationSource = {
 
 export function usePopulationSource(client: ActivityClient | undefined, owner: readonly unknown[], range: PeriodRequest & { readers: string },
   { resource, snapshot, reset, attempt }: PopulationSource) {
-  const { from, to, readers } = range;
+  const { from, to, readers, waiting } = range;
   const rangeKey = keyOf(range);
   const revision = useMemo(() => (client && keptActivityRanges.get(client, owner, rangeKey)?.value.revision)
     ?? { from, to, version: 0 }, [client, owner, rangeKey, from, to]);
   const currentPopulation = useCurrentPopulation();
   const obsolete = useMemo(() => {
-    if (!client || !readers) return undefined;
+    if (!client || !readers || waiting) return undefined;
     const kept = keptActivityRanges.get(client, owner, rangeKey)?.value;
     const loaded = resource.snapshot();
     return kept && kept.selection === loaded.value && currentPopulation(kept, revision.version) ? undefined : loaded;
-  }, [client, owner, rangeKey, revision, resource, readers, currentPopulation]);
-  const base: RetainedRead<ActivityPopulationSelection> = snapshot === obsolete && snapshot.state === "loaded"
+  }, [client, owner, rangeKey, revision, resource, readers, currentPopulation, waiting]);
+  const base: RetainedRead<ActivityPopulationSelection> = waiting || (snapshot === obsolete && snapshot.state === "loaded")
     ? { state: "loading", value: snapshot.value } : snapshot;
   const request = useMemo(() => ({ resource, reset, attempt }), [resource, reset, attempt]);
   const [lastStarted, setLastStarted] = useState<typeof request>();
@@ -85,7 +89,7 @@ function activityProjection(selection: ActivityPopulationSelection) {
 type Usage = { range: ActivityDateRange; assistant: AnalyticsData["assistant"] };
 const unavailable = {};
 function useUsageRead(client: ActivityClient | undefined, range: PeriodRequest, separate: boolean) {
-  const { from, to, attempt } = range;
+  const { from, to, attempt, waiting } = range;
   const active = separate && !range.refusal ? client : undefined;
   const resource = useSettingsRead<Usage>(client ?? unavailable, active ? `activity-usage:${from}:${to}` : "activity-usage:inactive", { invalidation: "retain-deferred" });
   const reset = resource.stale();
@@ -93,7 +97,7 @@ function useUsageRead(client: ActivityClient | undefined, range: PeriodRequest, 
   const subscribe = useCallback((notify: () => void) => {
     const { from, to, reset } = request;
     const unsubscribe = resource.subscribe(notify);
-    if (!active) return unsubscribe;
+    if (!active || waiting) return unsubscribe;
     const controller = new AbortController();
     const stop = subscribeRunData(active, { from, to, version: 0 }, () => resource.invalidate());
     const refresh = () => {
@@ -113,8 +117,9 @@ function useUsageRead(client: ActivityClient | undefined, range: PeriodRequest, 
       unsubscribe();
       controller.abort();
     };
-  }, [active, resource, request]);
+  }, [active, resource, request, waiting]);
   const read = useSyncExternalStore(subscribe, resource.snapshot, resource.snapshot);
+  if (waiting && active) return { reading: true, usage: read.value, failed: false };
   return { reading: !!active && (read.state === "loading" || read.state === "idle"), usage: read.value,
     failed: !active || read.state === "failed" || read.state === "loading" && !!read.refusal };
 }
