@@ -125,7 +125,8 @@ it('reports every seeded store difference by change and category without reveali
     rmSync(sidecar);
     writeFileSync(database + '-shm', 'added');
     assert.throws(() => assertUnchanged(before, fingerprint(directory)), {
-      message: 'Seeded store changed (added SQLite shared memory, bytes changed SQLite database, removed SQLite WAL)',
+      message: 'Seeded store changed (added SQLite shared memory, bytes changed SQLite database, removed SQLite WAL) ' +
+        '[before WAL=1 SHM=0 journal=0, after WAL=0 SHM=1 journal=0]',
     });
   } finally {
     rmSync(directory, { recursive: true, force: true });
