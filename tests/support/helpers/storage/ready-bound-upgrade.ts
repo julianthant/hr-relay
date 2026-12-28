@@ -86,6 +86,7 @@ function applySettings(database: AuthorityDatabase, profile: UpgradeProfile, cre
 async function queueUpgradeRun(database: AuthorityDatabase, profile: UpgradeProfile, workbookEvidence: WorkbookEvidence) {
   const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock: systemClock });
   const service = new RunRecordService({ database, clock: systemClock, ids: { uuid: randomUUID },
+    resolveDescriptor: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined,
     publishQueued: run => { emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Upgrade custody proof" })); } });
   const snapshot = selectActiveRunSettings(database.authority);
   const resolvedInstance = InstanceSelectionSchema.parse(QUEUED_RUN.envelope.resolvedInstance);
@@ -96,7 +97,7 @@ async function queueUpgradeRun(database: AuthorityDatabase, profile: UpgradeProf
     resolvedInstance, input: { ...QUEUED_RUN.input,
       ...(workbookEvidence?.owner === "run" || workbookEvidence?.owner === "terminal-run"
         ? { workbookReferences: [{ schemaHash: FingerprintSchema.parse(workbookEvidence.schemaHash),
-          value: workbookEvidence.value ?? workbookReferenceValue }] } : {}) }, priority: "bulk", shape: "single", dryRun: true,
+          value: workbookEvidence.value ?? workbookReferenceValue }] } : {}) }, priority: "bulk", shape: "single", dryRun: false,
     runtimeConfig: selectRunRuntime(database.authority) }));
   assert.equal(run.lifecycle.state, "queued");
   if (workbookEvidence?.owner === "terminal-run") {
