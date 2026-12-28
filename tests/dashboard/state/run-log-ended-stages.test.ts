@@ -283,6 +283,11 @@ describe("a running run with an earlier step whose end was not recorded", () => 
   const save = (state: State): Stage => ["save", state, [["save-it", state], ["file-it", "pending"]]];
   type Passed = Readonly<{ name: string; stages: readonly Stage[]; history: readonly Recorded[]; expected: ReturnType<typeof labels>; states: readonly string[] }>;
   const plain = [undefined, [undefined]], plainPair = [undefined, [undefined, undefined]];
+  const source = (state: State): Stage => ["source", state, [["source-it", state]]];
+  const readAfter = (first: string, state: State): Stage => ["read", "active", [[first, state], ["read-it", "active"]]];
+  const children: Stage = ["children", "pending", [["children-run", "pending"]]];
+  const ownChild: Stage = ["read", "active", [["read-it", "active"], ["own-run", "pending"]]];
+  const before: readonly Recorded[] = [["source-it#1.1", "done"], ["find-it#1.1", "done"], ["read-it#1.1", "active"]];
 
   const passed: readonly Passed[] = [
     { name: "a later stage is in progress", stages: [read, save("active")], history: [["read-it#1.1", "active"], ["save-it#1.1", "active"]],
@@ -303,6 +308,16 @@ describe("a running run with an earlier step whose end was not recorded", () => 
       history: [["read-it#1.1", "active"]], expected: [[undefined, ["Not recorded", undefined]]], states: ["waiting"] },
     { name: "the next step of the same stage failed", stages: [["save", "failed", [["read-it", "active", 2], ["save-it", "failed", 1]]]],
       history: [["read-it#1.1", "active"], ["save-it#1.1", "failed"]], expected: [[undefined, ["Partly recorded", undefined]]], states: ["failed"] },
+    { name: "an earlier stage runs again after the child runs", stages: [source("active"), readAfter("find-it", "done"), children], history: [...before, ["source-it#2.1", "active"]],
+      expected: [plain, ["Partly recorded", [undefined, "Not recorded"]], plain], states: ["active", "pending", "pending"] },
+    { name: "an earlier stage has run again and no step is open", stages: [source("done"), readAfter("find-it", "done"), children], history: [...before, ["source-it#2.1", "done"]],
+      expected: [plain, ["Partly recorded", [undefined, "Not recorded"]], plain], states: ["completed", "pending", "pending"] },
+    { name: "an earlier step of the same stage runs again", stages: [source("done"), readAfter("find-it", "active"), children],
+      history: [...before, ["source-it#2.1", "done"], ["find-it#2.1", "active"]], expected: [plain, [undefined, [undefined, "Not recorded"]], plain], states: ["completed", "active", "pending"] },
+    { name: "an earlier stage runs again before the child run of its own stage", stages: [source("active"), ownChild], history: [["source-it#1.1", "done"], ["read-it#1.1", "active"], ["source-it#2.1", "active"]],
+      expected: [plain, ["Not recorded", ["Not recorded", undefined]]], states: ["active", "pending"] },
+    { name: "its own stage can be waiting on a child run after the repeat", stages: [source("done"), ownChild], history: [["source-it#1.1", "done"], ["read-it#1.1", "active"], ["source-it#2.1", "done"]],
+      expected: [plain, [undefined, ["Not recorded", undefined]]], states: ["completed", "active"] },
   ];
   it.each(passed)("stops saying In progress once $name", ({ stages, history, expected, states }) => {
     const timeline = project(open("running"), stages, { history });
@@ -335,8 +350,14 @@ describe("a running run with an earlier step whose end was not recorded", () => 
       over: { stages: [["check", "blocked", [["read-it", "active"], ["review", "blocked"]]]], history: [["read-it#1.1", "active"], ["review", "blocked"]] },
       running: { stages: [["check", "active", [["read-it", "active"], ["review", "done"]]]],
         history: [["read-it#1.1", "active"], ["review", "blocked"], ["review", "done"], ["read-it#2.1", "active"]] } },
+    { name: "an earlier stage ran again", state: "active",
+      over: { stages: [source("done"), read], history: [["source-it#1.1", "done"], ["read-it#1.1", "active"], ["source-it#2.1", "done"]] },
+      running: { stages: [source("done"), read], history: [["source-it#1.1", "done"], ["read-it#1.1", "active"], ["source-it#2.1", "done"], ["read-it#2.1", "active"]] } },
+    { name: "an earlier stage was only skipped", state: "active",
+      over: { stages: [source("done"), read], history: [["source-it#1.1", "skipped"], ["read-it#1.1", "active"], ["source-it#2.1", "done"]] },
+      running: { stages: [source("skipped"), read], history: [["source-it#1.1", "done"], ["read-it#1.1", "active"], ["source-it#2.1", "skipped"]] } },
   ];
-  it.each(retried)("says In progress again only when the step really runs again after $name", ({ over, running, state }) => {
+  it.each(retried)("says In progress only while the step can still be running after $name", ({ over, running, state }) => {
     const readIt = ({ stages, history }: Reading) => {
       const timeline = project(open("running"), stages, { history });
       const stage = timeline.find(({ substeps }) => substeps.some(step => step.id === "read-it"));
