@@ -26,7 +26,7 @@ import type { LifecycleOperation, LifecycleFence, LifecycleJournalInspection } f
 import { cancellationOrigin, cascadeMembers, transitionRefusal, verifyResolution, TERMINAL_SELF_EDGE_REFUSAL,
   type StateChange, type Transition } from "./run-transition-policy.js";
 
-export const coldPreflightRecheckPort = RunDelegation.coldPreflightRecheckPort;
+export const coldPreflightRecheckPort = RunDelegation.coldPreflightRecheckPort.bind(RunDelegation);
 export const CreateRunRequestSchema = CanonicalCreateRunRequestSchema;
 export type CreateRunRequest = z.input<typeof CreateRunRequestSchema>;
 export type RelatedRunChange = Readonly<{ runId: RunRecord["envelope"]["runId"]; before: number; after: number }>;

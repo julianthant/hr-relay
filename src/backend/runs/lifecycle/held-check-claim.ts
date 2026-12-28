@@ -204,7 +204,7 @@ function provedRelease(repositories: AuthorityRepositories, run: RunRecord, prog
 export function checkClaimRelease(repositories: AuthorityRepositories, run: RunRecord, owner: ParkCommand, range: Range) {
   const claim = claimOwner(repositories, run, owner, range);
   if (!claim) return undefined;
-  const { runId } = run.envelope, generation = claim.claimGeneration;
+  const generation = claim.claimGeneration;
   const progress: Progress = { nodes: [], claim, phase: "claimed", workerVersion: range.version, pause: undefined };
   for (let version = range.version + 1; version <= range.through; version++) {
     const entry = claimRevision(repositories, run, progress, { ...range, version });

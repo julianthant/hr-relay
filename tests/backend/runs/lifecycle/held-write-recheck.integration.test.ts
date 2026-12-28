@@ -383,7 +383,8 @@ it("binds executor acknowledgment to the Pause remaining when the claim is relea
 });
 it("reads the Check version and applies validation and running under the same authority transaction", async () => {
   const { harness } = await queueCheck("original");
-  const transition = RunRecordService.prototype.workerTransition;
+  const transition = Reflect.get(RunRecordService.prototype, "workerTransition");
+  assert.ok(transition);
   const transactions: boolean[] = [];
   const worker = vi.spyOn(RunRecordService.prototype, "workerTransition").mockImplementation(function (this: RunRecordService, input) {
     transactions.push(harness.database.hasOpenTransaction());

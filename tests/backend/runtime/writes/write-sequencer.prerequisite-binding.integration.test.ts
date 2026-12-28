@@ -37,7 +37,7 @@ afterEach(async () => {
 
 async function prerequisiteWorld(replay: "checkpoint" | "always-rerun", binding?: ReturnType<typeof interruptedBinding>) {
   const source = { eid: String(WRITE_FIXTURE_EID) };
-  const { commit, descriptor } = prerequisiteWriteFixture(replay, () => source.eid, undefined, binding?.prepare);
+  const { commit, descriptor } = prerequisiteWriteFixture(replay, () => source.eid, undefined, binding?.prepare.bind(binding));
   const h = await roundTrip(descriptor, undefined, descriptor, commit);
   const request = (type: "recheck-write" | "resolve-write-absent", runId: string = WRITE_FIXTURE_RUN_ID) => {
     const intent = parkedIntent(h.database);

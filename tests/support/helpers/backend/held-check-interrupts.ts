@@ -62,7 +62,7 @@ export function historicalRelease(harness: Harness, boundary: "raced" | "release
       withdrawn = pending.pause?.commandId;
       current = operatorEdit(harness, "resume");
     } else {
-      current = advance("running", current.version, claimed.envelope.startAt);
+      advance("running", current.version, claimed.envelope.startAt);
       current = requireLifecycleApplied(service.renewClaim({ commandId: randomUUID(), runId, claim }));
       assert.equal(current.pause?.commandId, pending.pause?.commandId);
     }
@@ -223,7 +223,8 @@ export function checkResumeSources(input: { clock: Clock; path: string; recovery
 }
 
 export async function pauseAtPrerequisite(kernel: Pick<Harness["kernel"], "execute">, clock: Clock, nodes: readonly string[], execute: () => Promise<unknown>) {
-  const transition = RunRecordService.prototype.workerTransition;
+  const transition = Reflect.get(RunRecordService.prototype, "workerTransition");
+  assert.ok(transition);
   const observed: string[] = [];
   const spy = vi.spyOn(RunRecordService.prototype, "workerTransition").mockImplementation(function (this: RunRecordService, input) {
     const result = transition.call(this, input);

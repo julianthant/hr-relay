@@ -37,7 +37,7 @@ export abstract class RunInterrupts extends RunHistory {
   protected heldRecheckRestore(repositories: AuthorityRepositories, now: string) {
     return { repositories, dependencies: this.dependencies, now, journal: {
       inspectJournal: this.inspectJournal.bind(this), recordJournal: this.recordJournal.bind(this),
-      transitionRun: this.#operationPort.transitionRun,
+      transitionRun: this.#operationPort.transitionRun.bind(this.#operationPort),
     } };
   }
 

@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { loseCheckAtEntry } from "../../support/helpers/backend/held-check-renewal.js";
 import { requireReplayProof } from "../../support/helpers/backend/held-check-replays.js";
 import { selectRunRuntime } from "../../../src/backend/runs/settings/run-settings.js";
@@ -432,7 +433,8 @@ async function pausedSigner() {
   const parked = f.database.authority.runs.get(f.runId);
   if (parked?.lifecycle.state !== "parked-write") throw new Error("Expected a parked signer");
   const events = [...f.events];
-  const transition = RunRecordService.prototype.workerTransition;
+  const transition = Reflect.get(RunRecordService.prototype, "workerTransition");
+  assert.ok(transition);
   const nodes: string[] = [];
   const spy = vi.spyOn(RunRecordService.prototype, "workerTransition").mockImplementation(function (this: RunRecordService, input) {
     const result = transition.call(this, input);

@@ -370,7 +370,7 @@ function releaseSource(h: Pick<Awaited<ReturnType<typeof roundTrip>>, "database"
   } };
 }
 async function recoverApprovedRun(external: boolean, binding: ReturnType<typeof interruptedBinding>) {
-  const descriptor = approvedWriteDescriptor(external, binding.prepare);
+  const descriptor = approvedWriteDescriptor(external, binding.prepare.bind(binding));
   const h = await roundTrip(descriptor, undefined, descriptor);
   const { database, kernel, clock } = h;
   const source = external ? releaseSource(h, descriptor) : undefined;

@@ -5,7 +5,7 @@ import { parseDashboardWorkflowSources } from "../../../../models/config/dashboa
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import { createCopyAssistantAccess } from "../../../accounts/assistant-api-key-account.js";
 import { ProfileSessionRefusedError } from "../../../profiles/profile-errors.js";
-import { RunWorkerStartupError } from "../../../runs/commands/run-worker-capacity.js";
+import { emitFaultWithCauses } from "../../../logs/debug-events.js";
 import { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import { createRunHistoryService } from "../../../runs/commands/run-history-service.js";
 import { readAdmittedProfileIdentity } from "../../../runtime/settings/settings-runtime.js";
