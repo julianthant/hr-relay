@@ -240,7 +240,7 @@ export async function pauseAtPrerequisite(kernel: Pick<Harness["kernel"], "execu
   } finally { spy.mockRestore(); }
 }
 
-export function requireTaskProof(database: Harness["database"], descriptor: AnyWorkflowDescriptor, parked: RunRecord, node: string) {
+export function requireTaskProof({ database, clock }: { database: Harness["database"]; clock: Clock }, descriptor: AnyWorkflowDescriptor, parked: RunRecord, node: string) {
   const repositories = database.authority;
   const { runStateFacts, timelineEvents, runCheckpoints } = repositories;
   const paused = repositories.runs.get(parked.envelope.runId);
@@ -249,10 +249,12 @@ export function requireTaskProof(database: Harness["database"], descriptor: AnyW
   const control = (overrides: Partial<AuthorityRepositories>, run = paused) => queuedCheckControl({ ...repositories, ...overrides }, run, descriptor);
   assert.equal(control({}), "resume");
   const facts = runStateFacts.list(envelope.runId);
-  const end = facts.findLast(({ fact }) => fact.kind === "step-finished" && fact.execution.includes("/" + node + "#"));
+  const execution = `${envelope.traceId}/${node}#${claimGeneration}.1`;
+  const end = facts.find(({ fact }) => fact.kind === "step-finished" && fact.execution === execution);
   assert.ok(end?.fact.kind === "step-finished");
-  const asserted = end.fact.notRunReason === "operator-asserted";
+  const asserted = envelope.stepOmissions !== undefined;
   assert.equal(end.fact.outcome, asserted ? "skipped" : "done");
+  assert.equal(end.fact.notRunReason, asserted ? "operator-asserted" : null);
   const without = facts.filter(row => row.cursor !== end.cursor);
   assert.equal(control({ runStateFacts: { ...runStateFacts, list: () => without } }), "held");
   assert.equal(control({ runStateFacts: { ...runStateFacts, list: () => [...facts, end] } }), "held");
@@ -265,10 +267,24 @@ export function requireTaskProof(database: Harness["database"], descriptor: AnyW
       && payload.claimGeneration === claimGeneration && payload.checkpoint.nodeId === node) return undefined;
     return event;
   } } }), "held");
+  assert.equal(control({ runCheckpoints: { ...runCheckpoints, get: key => key.nodeId === node ? undefined : runCheckpoints.get(key) } }), "held");
   if (asserted) {
-    assert.equal(control({}, { ...paused, envelope: { ...envelope, stepOmissions: [] } }), "held");
+    assert.equal(control({}, { ...paused, envelope: { ...envelope, stepOmissions: undefined } }), "held");
+    if (node === "reference-fields-read-contacts") {
+      const stepOmissions = [{ step: "reference-check", facts: { referenceResult: "Unconfirmed" } }];
+      assert.equal(control({}, { ...paused, envelope: { ...envelope, stepOmissions } }), "held");
+    }
     assert.equal(control({ runCheckpoints: { ...runCheckpoints, listByAttempt: (...args) => runCheckpoints.listByAttempt(...args)
       .map(row => row.nodeId === node && row.assertion ? { ...row, assertion: { ...row.assertion, step: "foreign" } } : row) } }), "held");
   }
+  const service = testRunService(database, clock, descriptor);
+  const transact = database.withAuthorityTransaction.bind(database);
+  const intercept = vi.spyOn(database, "withAuthorityTransaction").mockImplementation(
+    <Result>(work: (ports: AuthorityRepositories) => Result) => transact(ports => work({
+      ...ports, runStateFacts: { ...ports.runStateFacts, list: () => without },
+    })));
+  try {
+    assert.equal(service.resumePaused({ commandId: randomUUID(), runId: envelope.runId, expectedVersion: paused.version }).state, "refused");
+  } finally { intercept.mockRestore(); }
   assert.deepEqual(repositories.runs.get(envelope.runId), paused);
 }

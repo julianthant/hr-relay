@@ -1,3 +1,5 @@
+import { coldPreflightRecheckPort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { pauseAtPrerequisite, recoverInterruptedCheck, requireTaskProof } from "../../../support/helpers/backend/held-check-interrupts.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -207,7 +209,7 @@ it.each(["cold", "held"] as const)("restores Saved after a retry replays the man
   request("recheck-write", runId);
   await pauseAtPrerequisite(h.kernel, h.clock, ["eligible"], () => h.resume());
   const { database } = h.restart();
-  requireTaskProof(database, descriptor, parked, "eligible");
+  requireTaskProof({ database, clock: h.clock }, descriptor, parked, "eligible");
   recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
   assert.deepEqual(h.world.events, []);
 });
@@ -220,7 +222,7 @@ it.each(["cold", "held"] as const)("restores Not saved after one fresh prerequis
   request("resolve-write-absent");
   await pauseAtPrerequisite(h.kernel, h.clock, ["eligible", "eligible"], () => h.resume());
   const { database } = h.restart();
-  requireTaskProof(database, descriptor, parked, "eligible");
+  requireTaskProof({ database, clock: h.clock }, descriptor, parked, "eligible");
   recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
   assert.deepEqual(h.world.events, ["read:absent"]);
 });
@@ -256,6 +258,11 @@ it.each(["cold", "held"] as const)("keeps a skipped Not saved read distinct from
   assert.notEqual(first, second);
   assert.deepEqual(commandAudits.findByCommand(first), audit);
   assert.equal(commandAudits.findByCommand(second)?.result.state, "applied");
+  const queued = runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(queued?.lifecycle.state === "queued");
+  const service = testRunService(h.database, h.clock, descriptor);
+  assert.equal(coldPreflightRecheckPort(service).restoreColdPreflightRechecks([queued], descriptor.id), true);
+  assert.deepEqual(runs.get(WRITE_FIXTURE_RUN_ID)?.lifecycle, parked.lifecycle);
   assert.deepEqual(writeAttempts.listByIntent(writeIntentId), attempts);
   assert.deepEqual(h.world.events, []);
 });

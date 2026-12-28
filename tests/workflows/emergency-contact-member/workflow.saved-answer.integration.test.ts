@@ -404,7 +404,7 @@ it.each(["cold", "held"] as const)("restores Saved after the confirmed reference
   await queueAnswer(f, runId);
   const node = "reference-fields-read-contacts";
   await pauseAtPrerequisite(f.execution.kernel, f.clock, [node], () => f.execution.execute(f.run, world.SIGNAL));
-  requireTaskProof(f.database, compiled.descriptor, parked, node);
+  requireTaskProof(f, compiled.descriptor, parked, node);
   recoverInterruptedCheck({ ...f, profile: f.authority }, parked, compiled.descriptor, recovery);
   assert.equal(f.persistence.submissions.length, 1);
   assert.deepEqual(f.children(), []);
