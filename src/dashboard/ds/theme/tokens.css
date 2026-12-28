@@ -1187,7 +1187,7 @@ body { cursor: default; }
   }
 }
 
-.ds-date-picker .date-picker__trigger { border-radius: 6px; }
+.ds-date-picker .date-picker__trigger { --ds-focus-ring-offset: -3px; border-radius: 6px; }
 .ds-date-picker .date-picker__trigger:hover { background: var(--ui-selected); }
 
 .ds-calendar {
