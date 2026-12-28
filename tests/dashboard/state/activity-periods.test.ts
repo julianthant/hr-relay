@@ -5,7 +5,9 @@ import { createRoot } from "react-dom/client";
 import { it, vi } from "vitest";
 import { useActivityWiring } from "../../../src/dashboard/state/activity-wiring-adapter.js";
 import { createServedClock, ServedClockContext, type ServedClock } from "../../../src/dashboard/state/served-clock.js";
-import { clientOf, selection, sources } from "../../support/helpers/dashboard/activity-wiring-fixtures.js";
+import { createActivityQueries } from "../../../src/dashboard/client/queries/activity-queries.js";
+import { createDashboardTransport } from "../../../src/dashboard/client/transport.js";
+import { changeRunData, clientOf, selection, sources } from "../../support/helpers/dashboard/activity-wiring-fixtures.js";
 
 it("keeps a pending population for its last reader and discards a departed range's late reply", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -189,5 +191,73 @@ it("reuses a seven-minute-old population only until its signed expiry on the ser
   } finally {
     elapsed.mockRestore();
     await dispose();
+  }
+});
+
+it.each(["invalidation", "Retry"])("reads only the Assistant summary after a shared population leaves on %s", async trigger => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const week = selection();
+  const other = selection([], "2026-08-02");
+  const initial = Promise.withResolvers<Response>();
+  const summary = Promise.withResolvers<Response>();
+  const reads: string[] = [];
+  const signals: (AbortSignal | null | undefined)[] = [];
+  const transport = createDashboardTransport({ baseUrl: "http://localhost", fetchImpl: async (url, init) => {
+    const { pathname, search } = new URL(url);
+    reads.push(pathname + search);
+    signals.push(init?.signal);
+    if (reads.length === 1) return initial.promise;
+    if (reads.length === 2) return Response.json(other);
+    return summary.promise;
+  } });
+  const client = { ...clientOf(week), ...createActivityQueries(transport) };
+  const root = createRoot(document.createElement("div"));
+  let state: ReturnType<typeof useActivityWiring>;
+  function Probe({ full, attempt }: { full: typeof week; attempt: number }) {
+    state = useActivityWiring(client, full.report, null, {
+      sources, enabled: true, periods: { workflows: full.report, assistant: { ...week.report, attempt } },
+    });
+    return null;
+  }
+  const show = (full: typeof week, attempt = 0) => act(async () => root.render(createElement(Probe, { full, attempt })));
+  const path = "/api/v1/reports/activity";
+  const shared = [path + "/population?from=2026-08-01&to=2026-08-07", path + "/population?from=2026-08-02&to=2026-08-07"];
+  try {
+    await show(week);
+    await show(other);
+    assert.deepEqual(reads, shared);
+    assert.equal(signals[0]?.aborted, false);
+    assert.ok(state!.assistant.reading && state!.exportReady && !state!.workflows.blocked);
+    await act(async () => initial.resolve(trigger === "Retry" ? Response.error() : Response.json(week)));
+    assert.equal(state!.assistant.failed, trigger === "Retry");
+    assert.equal(state!.assistant.usage?.range.from, trigger === "Retry" ? undefined : week.report.from);
+    assert.deepEqual(reads, shared);
+    visibility.mockReturnValue("hidden");
+    if (trigger === "Retry") await show(other, 1);
+    else {
+      await act(async () => changeRunData(client, week.report.from));
+      await act(async () => changeRunData(client, week.report.from));
+    }
+    assert.deepEqual(reads, shared);
+    visibility.mockReturnValue("visible");
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    assert.deepEqual(reads, [...shared, path + "?from=2026-08-01&to=2026-08-07"]);
+    assert.ok(state!.assistant.reading && state!.exportReady && !state!.workflows.blocked);
+    if (trigger === "Retry") {
+      await act(async () => summary.resolve(Response.json(week.report)));
+      assert.equal(state!.assistant.usage?.range.from, week.report.from);
+      assert.ok(!state!.assistant.failed && !state!.assistant.reading);
+    } else {
+      assert.equal(state!.assistant.usage?.range.from, week.report.from);
+      await act(async () => root.render(null));
+      assert.equal(signals[2]?.aborted, true);
+      await act(async () => summary.resolve(Response.json(week.report)));
+    }
+    assert.equal(reads.length, 3);
+  } finally {
+    visibility.mockRestore();
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
   }
 });
