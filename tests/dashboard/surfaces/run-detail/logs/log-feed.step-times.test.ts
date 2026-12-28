@@ -4,6 +4,9 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it } from "vitest";
 import { TooltipProvider } from "../../../../../src/dashboard/ds/ui.js";
+import { LogPanel } from "../../../../../src/dashboard/surfaces/run-detail/log-panel.js";
+import { claimedLogView } from "../../../../../src/dashboard/surfaces/run-detail/logs/duo-wait-model.js";
+import { logTimelineSample } from "../../../../support/fixtures/dashboard/log-preview/log-fixture.js";
 import { LogFeed } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed.js";
 import type { LogStep } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 
@@ -38,4 +41,42 @@ it("draws each recorded step's state as its own icon", async () => {
     { kind: "note", id: "f", time: "1:24:09 PM", message: "Read results · Failed", state: "failed", tone: "danger" }] }];
   await act(async () => root?.render(createElement(TooltipProvider, null, createElement(LogFeed, { steps: stateful }))));
   for (const icon of ["circle-check", "loader-circle", "circle-x"]) assert.equal(document.querySelectorAll(`svg.lucide-${icon}`).length, 1, icon);
+});
+
+it("shows the planned steps before logs and keeps Duo under the current stripe with approval in its step", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  const show = async (view: ReturnType<typeof claimedLogView>) => {
+    await act(async () => root?.render(createElement(TooltipProvider, null, createElement(LogPanel, { title: "Separation", ...view }))));
+  };
+  const timeline = logTimelineSample("empty");
+  await show(claimedLogView({ steps: [], timeline }, { time: "09:31:00" }));
+  const strip = 'nav[aria-label="Run timeline"]';
+  const logs = '[aria-label="Run logs"]';
+  assert.deepEqual([...host.querySelectorAll(`${strip} .log-word`)].map(node => node.textContent), timeline.map(stage => stage.label));
+  assert.equal(host.querySelector(`${strip} [aria-current="step"] .log-word`)?.textContent, "Read request");
+  assert.deepEqual([...host.querySelectorAll(`${logs} h3`)].map(node => node.textContent), ["Read request"]);
+  assert.equal(host.querySelector(`${logs} time`)?.textContent, "09:31:00");
+
+  const time = "09:31:25";
+  const running: LogStep = { id: "timecard", title: "Find and read the timecard", time, entries: [
+    { kind: "note", id: "sign-in", time, state: "active", message: "Sign in · Running" },
+  ] };
+  const duo = { system: "Kronos", since: "2026-01-01T09:31:25Z", nowIso: "2026-01-01T09:43:04Z" };
+  const recorded = [
+    { id: "request", title: "Read request", time: "09:31:00", entries: [] },
+    running,
+    { id: "session", title: "Browser session", time: "09:31:26", entries: [] },
+  ];
+  await show(claimedLogView({ steps: recorded, timeline: logTimelineSample("reading") }, { time, duo }));
+  const current = host.querySelector(`${strip} [data-stage="waiting"][data-duo-wait] [aria-current="step"]`);
+  assert.equal(host.querySelectorAll(`${strip} [data-duo-wait]`).length, 1);
+  assert.equal(current?.querySelector(".log-word")?.textContent, "Read timecard");
+  assert.equal(current?.querySelector('.log-word + [aria-hidden="true"] + .log-meta')?.textContent, "Duo · 11m 39s");
+  const approval = host.querySelectorAll(`${logs} section p`);
+  assert.equal(approval.length, 1);
+  assert.equal(approval[0].textContent, "Approve the Duo push on your phone to sign in to Kronos.");
+  assert.equal(approval[0].closest("section")?.querySelector("h3")?.textContent, running.title);
+  assert.deepEqual([...host.querySelectorAll(`${logs} time`)].map(node => node.textContent), ["09:31:00", time, time, "09:31:26"]);
+  assert.doesNotMatch(host.querySelector(logs)?.textContent ?? "", /Duo ·|Running/u);
 });
