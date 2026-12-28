@@ -201,13 +201,22 @@ function assertPauseProof(reopened: AuthorityDatabase, lifecycle: ReturnType<typ
     assert.equal(journal.findRunRevision(runId, pause.version)?.operation, "acknowledge-pause");
     assert.equal(reopened.authority.runStateFacts.list(runId).filter(row => row.fact.kind === "claimed").length, pause.claimGeneration);
   } else assert.equal(journal.findRunRevision(runId, pause.version)?.commandId, pause.pause.commandId);
+  for (let version = 2; version < queued.version; version++) {
+    const command = journal.findRunRevision(runId, version);
+    if (command?.operation === "claim-next") proof.set(String(version), command.commandId);
+  }
+  assert.equal([...proof.values()].filter(id => {
+    const command = journal.getCommand(id);
+    return command && "operation" in command && command.operation === "claim-next";
+  }).length, pause.claimGeneration);
   const pending = parkedIntent(reopened);
-  for (const hidden of [...proof.values(), ...claimFaults, ...claimFaults.map(key => "park " + key)]) {
+  for (const hidden of [...proof.values(), ...claimFaults, ...claimFaults.map(key => "park " + key), "first worker"]) {
     const transaction = reopened.withAuthorityTransaction.bind(reopened);
     const intercept = vi.spyOn(reopened, "withAuthorityTransaction").mockImplementation(
       <Result>(work: (repositories: AuthorityRepositories) => Result) => transaction(repositories => work({
         ...repositories, runStateFacts: { ...repositories.runStateFacts,
-          list: id => hidden.startsWith("park ") ? corruptClaim(repositories.runStateFacts.list(id), hidden.slice(5), queued.claimGeneration)
+          list: id => hidden === "first worker" ? corruptClaim(repositories.runStateFacts.list(id), "wrong worker", 1)
+            : hidden.startsWith("park ") ? corruptClaim(repositories.runStateFacts.list(id), hidden.slice(5), queued.claimGeneration)
             : corruptClaim(repositories.runStateFacts.list(id), hidden) },
         lifecycleJournal: { ...repositories.lifecycleJournal,
           findAuditByCommand: id => id === hidden ? undefined : repositories.lifecycleJournal.findAuditByCommand(id) },
