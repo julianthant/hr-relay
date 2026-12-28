@@ -140,12 +140,13 @@ async function startAdd(page: Page, { add, dialog, adding, progress, worker }: C
 }
 
 async function checkAdditions(page: Page, controls: Controls, state: WorkerState, publishWorkers: Publish) {
-  const { failedAdd, adding, add, worker, success } = controls;
+  const { failedAdd, adding, add, worker, success, progress } = controls;
   await startAdd(page, controls, state);
   state.reply?.resolve(false);
   await expect(failedAdd).toBeVisible();
   await expect(failedAdd).toHaveCount(1);
   await expect(adding).toBeHidden();
+  await expect(progress).toBeEmpty();
   await expect(add).toBeEnabled();
   await expect(worker).toBeHidden();
 
@@ -154,6 +155,7 @@ async function checkAdditions(page: Page, controls: Controls, state: WorkerState
   await expect(worker).toBeVisible();
   await expect(success).toBeVisible();
   await expect(adding).toBeHidden();
+  await expect(progress).toBeEmpty();
   await publishWorkers();
 }
 
@@ -178,21 +180,24 @@ async function checkRemovals({ remove, worker, progress, failedRemove }: Control
   await expect(progress).toHaveText("Removing Worker 99, Separations.");
   state.reply.resolve(true);
   await expect(worker).toBeHidden();
+  await expect(progress).toBeEmpty();
   await publishWorkers();
 }
 
 async function checkWorkflowSwitch(page: Page, dashboard: DashboardPage, controls: Controls, state: WorkerState) {
-  const { adding, failedAdd, add, worker } = controls;
+  const { adding, failedAdd, add, worker, progress } = controls;
   await startAdd(page, controls, state);
   const late = page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/commands"
     && CommandRequestSchema.parse(response.request().postDataJSON()).family === "worker-browser");
   await dashboard.openWorkflow("Separations");
   await expect(adding).toBeHidden();
+  await expect(progress).toBeEmpty();
   await expect(failedAdd).toBeHidden();
   await expect(add).toBeEnabled();
   state.reply?.resolve(false);
   await late;
   await dashboard.settleReads();
+  await expect(progress).toBeEmpty();
   await expect(failedAdd).toBeHidden();
   await expect(worker).toBeHidden();
   await expect(page.getByText(/outcome uncertain/i)).toBeHidden();
