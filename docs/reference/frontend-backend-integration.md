@@ -241,7 +241,9 @@ backend paths are connected to that preview.
 
 On a cold Analytics link, intervals containing the opening queue or inbox day wait for its first
 snapshot or failure before reading. The first snapshot establishes the run revision for that day.
-A reset invalidates the population without reopening that wait. A new day request has its own
+Pending and unavailable month counts leave the last known counts intact. The first available
+counts establish a baseline. Repeated counts preserve the current read or refusal, while later
+changes refresh affected intervals. A reset invalidates the population without reopening that wait. A new day request has its own
 first snapshot or failure. Other intervals can load in parallel. The day and Analytics share
 the startup deadline. If it expires before a deferred read starts, Analytics shows Retry
 without sending that read. Retry uses the normal read deadline after the dashboard appears.
