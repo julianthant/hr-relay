@@ -186,7 +186,9 @@ leaves the actions that need its receipt pending and marks the new-hire actions 
 Skipped · Another path was selected. Oath Signature examples follow a
 signed oath and skip the unsigned path the same way. Oath Upload and Emergency Contact dry runs only
 preview the runs they start for each person, so the actions that need those results stay pending. A
-sample waiting for Duo asks for the system its current action opens.
+sample waiting for Duo asks for the system its current action opens. A sample waiting at a spreadsheet
+review keeps each comparison before it. The spreadsheet row stays with the first comparison that has the
+Employee ID or email address, as in a live run.
 
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
 identity disclosure, and available actions. During a Duo wait, the card reads “Waiting for your Duo
