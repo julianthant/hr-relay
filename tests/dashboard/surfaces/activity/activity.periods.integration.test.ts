@@ -2,11 +2,12 @@
 import assert from "node:assert/strict";
 import { act, createElement, useState } from "react";
 import { afterEach, it, vi } from "vitest";
+import { ViewNavigationContext, type ViewNavigation, type ViewRoute } from "../../../../src/dashboard/app/navigation/view-route-model.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { ActivityReport } from "../../../../src/dashboard/surfaces/activity/activity.js";
 import { createDashboardAppMount } from "../../../support/helpers/dashboard/dashboard-app-mount.js";
-import { chooseRecordDates } from "../../../support/helpers/dashboard/records-dates.js";
+import { chooseRecordDates, typeRecordDate } from "../../../support/helpers/dashboard/records-dates.js";
 import { ActivityPopulationSelectedRequestSchema } from "../../../../src/models/dashboard/activity.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
 import { shiftDate } from "../../../../src/dashboard/surfaces/activity/analytics-model.js";
@@ -153,6 +154,92 @@ it("exports all Runs while a filtered workflow opens its own month and returns t
     click.mockRestore();
     URL.createObjectURL = original;
     URL.revokeObjectURL = revoke;
+    await screen.dispose();
+  }
+}, 180_000);
+
+async function routedAnalytics(view: ViewRoute, refuseMonth = false) {
+  const relay = await world.open(undefined, "2026-03-10T06:59:00.000Z");
+  const reads: string[] = [];
+  const client = createDashboardClient({ baseUrl: relay.origin, fetchImpl: async (url, init) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.startsWith("/api/v1/reports/activity")) {
+      const from = searchParams.get("from");
+      reads.push([pathname.split("/").at(-1), from, searchParams.get("to")].join(" "));
+      if (refuseMonth && from === "2026-02-08") {
+        refuseMonth = false;
+        return Response.json({}, { status: 503 });
+      }
+    }
+    const headers = new Headers(init?.headers);
+    headers.set("origin", relay.origin);
+    return fetch(url, { ...init, headers });
+  } });
+  await client.readProfileSession();
+  await client.bootstrap();
+  function Page() {
+    const [range, setRange] = useState("");
+    const [current, setView] = useState(view);
+    const navigation: ViewNavigation = { view: current, start: false, setStart() {}, update: patch => setView({ ...current, ...patch }) };
+    return createElement(ViewNavigationContext.Provider, { value: navigation }, createElement(ActivityReport, {
+      client, today: "2026-03-09", range, routed: true, onRange(next, activityPeriods) {
+        setRange(next);
+        setView({ activityPeriods });
+      },
+    }));
+  }
+  await screen.mountSurface(client, createElement(TooltipProvider, null, createElement(Page)));
+  return { relay, reads };
+}
+
+const weekRead = "population 2026-03-03 2026-03-09";
+const monthRead = "population 2026-02-08 2026-03-09";
+const bounds = (name: string) => [...section(name).querySelectorAll<HTMLInputElement>('[aria-label="Custom dates"] input[name]')].map(input => input.value);
+
+it("keeps future section bounds off the wire and a manual invalid Runs draft over its labelled week", async () => {
+  try {
+    const { relay, reads } = await routedAnalytics({ activityPeriods: { workflows: "2026-03-04..2026-03-11", assistant: "2026-03-12..2026-03-13" } });
+    const runs = section("Runs history");
+    await relay.waitFor(() => runs.textContent?.includes("No runs in this period") || undefined, "week");
+    assert.deepEqual(reads, [weekRead]);
+    assert.deepEqual(bounds("Workflows"), ["2026-03-04", "2026-03-11"]);
+    assert.deepEqual(bounds("Assistant"), ["2026-03-12", "2026-03-13"]);
+    assert.match(section("Workflows").textContent ?? "", /End is after today/);
+    assert.match(section("Assistant").textContent ?? "", /Start is after today/);
+    await chooseRecordDates(runs, "Custom date");
+    await typeRecordDate(runs, 1, ["1", "2"]);
+    await choose("Workflows", 30);
+    await relay.waitFor(() => section("Workflows").textContent?.includes("No finished runs") || undefined, "corrected month");
+    assert.deepEqual(bounds("Assistant"), ["2026-03-12", "2026-03-13"]);
+    await choose("Assistant", 7);
+    assert.deepEqual(bounds("Runs history"), ["2026-03-12", "2026-03-09"]);
+    assert.match(runs.textContent ?? "", /Start is after today/);
+    assert.equal(runs.querySelector("[data-analytics-period]")?.textContent, "Mar 3 – 9, 2026");
+    assert.match(section("Analytics report").textContent ?? "", /Full report · All workflows · Mar 3 – 9, 2026/);
+    assert.match(section("Assistant").textContent ?? "", /No assistant use/);
+    assert.deepEqual(reads, [weekRead, monthRead]);
+    assert.deepEqual(relay.stored.runs(), []);
+    assert.equal(relay.stored.writeIntents(), 0);
+  } finally {
+    await screen.dispose();
+  }
+}, 180_000);
+
+it("refuses a future Workflows drill origin before any read and corrects only its month", async () => {
+  try {
+    const { relay, reads } = await routedAnalytics({
+      activityOrigin: { section: "Workflows", period: "2026-03-01..2026-03-10" }, activityBrowse: { metric: "completed", page: 0 },
+    });
+    assert.deepEqual(reads, []);
+    assert.deepEqual(bounds("Runs history"), ["2026-03-01", "2026-03-10"]);
+    assert.match(section("Runs history").textContent ?? "", /End is after today/);
+    await choose("Runs history", 30);
+    await relay.waitFor(() => section("Workflows").textContent?.includes("No finished runs") && section("Assistant").textContent?.includes("No assistant use") || undefined, "summary");
+    assert.equal(section("Workflows").querySelector<HTMLInputElement>("input:checked")?.value, "Last 30 days");
+    assert.equal(section("Runs history").querySelector<HTMLInputElement>("input:checked")?.value, "Last 7 days");
+    assert.deepEqual(reads.sort(), [monthRead, weekRead]);
+    assert.equal(relay.stored.writeIntents(), 0);
+  } finally {
     await screen.dispose();
   }
 }, 180_000);
