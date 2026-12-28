@@ -525,7 +525,7 @@ it.each(["paused slot", "pause during Preflight", "stopped during Preflight", "s
   const [slot] = workerSlots.active(workflow);
   assert.ok(slot);
   const now = clock.now().toISOString();
-  database.withAuthorityTransaction(repositories => admitFixtureSlot(repositories, workflow, 2, now));
+  const spare = database.withAuthorityTransaction(repositories => admitFixtureSlot(repositories, workflow, 2, now));
   const request = writes.resolutionCommand("recheck-write", { runId, expectedVersion: parked.version,
     writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
   assert.equal(kernel.execute(request).state, "applied");
@@ -552,7 +552,12 @@ it.each(["paused slot", "pause during Preflight", "stopped during Preflight", "s
       throw refusal;
     }, assertReady: () => assert.fail("refused Preflight cannot be ready") } } });
   try {
-    if (mode !== "real claim" && mode !== "shutdown hold") {
+    if (mode === "real claim" || mode === "shutdown hold") {
+      await cold.workers.pool.start(workerPoolMember(spare));
+      assert.equal(cold.workers.running(workflow), true);
+      workerSlots.setPaused({ workerId: spare.workerId, paused: true, now });
+      assert.equal(cold.workers.running(workflow), false);
+    } else {
       await cold.workers.pool.start(workerPoolMember(slot));
       if (mode === "paused slot" || mode === "paused idle exit") workerSlots.setPaused({ workerId: slot.workerId, paused: true, now });
       if (mode === "paused idle exit") await cold.workers.seam.direct(slot.workerId, "pause");
