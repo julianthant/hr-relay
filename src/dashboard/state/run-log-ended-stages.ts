@@ -79,7 +79,8 @@ function provesStop(stage: LogTimelineStage, { header, timeline }: EndedRun["det
   if (stop?.nodeId === undefined || stop.attempt !== header.attempt) return false;
   const { nodeId } = stop;
   const members = timeline.steps?.find(step => step.key === stage.id)?.members ?? [];
-  if (!members.some(member => member.nodeId === nodeId || member.additionalNodeIds?.includes(nodeId))) return false;
+  const stopped = members.find(member => member.nodeId === nodeId || member.additionalNodeIds?.includes(nodeId));
+  if (stopped === undefined || stopped.state === "done") return false;
   const visits = events.filter(event => event.native?.nodeId === nodeId);
   return visits.every((event, index) => heldRunHere(event, visits[index + 1]));
 }

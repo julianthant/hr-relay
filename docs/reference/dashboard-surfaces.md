@@ -206,8 +206,9 @@ or Partly recorded in the timeline and its card. Its line in Logs says Not recor
 the run has left with only part of its record says Partly recorded or Not recorded. A step without a
 record says Not recorded in a stage the run has left once a later step has run, and stays Upcoming when
 none has. A stage with no record at all says Not recorded once a later stage has run or is in progress.
-A review is open only while the run is at it, so a lost answer event or a review left open by an earlier
-attempt does not keep it waiting. The Queue count shows the place of the current step.
+The review the run is parked at waits. Any other opened review stops waiting once the run is at another
+step, or once an answer stored at or after that opening exists, even when its answer event is missing. An
+opening after the stored answer still waits in Run Detail. The Queue count shows the place of the current step.
 
 A run that was just claimed, or whose write is parked, has no stored position. Its latest recorded step
 in this attempt, other than a skipped one, is the current step. Logs and the timeline also close a step
@@ -226,8 +227,8 @@ is open, because it may be waiting on a child run.
 
 A failed or cancelled run says Not reached only when its last recorded step is the stop: a recorded
 failure or cancellation, or a review that is still open. A last step without a recorded end proves
-nothing, because child runs may have started after it. A run repeats some steps when it continues after
-its child runs, so a stop on a repeated step, including a review that was approved and opened again, does
+nothing, because child runs may have started after it. Neither does a review
+with a stored answer. A run repeats some steps when it continues after its child runs, so a stop on a repeated step, including a review that was approved and opened again, does
 not prove that the later steps were not reached. If that step finished, was skipped or has no recorded end in an earlier
 pass or attempt, the unfinished steps after it say Not recorded or Partly recorded. Automatic retries
 that all failed keep Not reached. A save that stopped while it was submitting or checking the result

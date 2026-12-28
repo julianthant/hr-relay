@@ -101,7 +101,8 @@ function recordedPosition({ row, authority, delegationWait }: DetailFacts, stage
   const { attempt } = authority.envelope;
   const spans = row?.taskSpans ?? [];
   const recent = sinceRetry(spans, attempt);
-  const open = (row?.openGates ?? []).filter(({ openedAt }) => recent(openedAt));
+  const open = (row?.openGates ?? []).filter(({ gate, openedAt }) => recent(openedAt)
+    && !answers.some(({ gateId, resolvedAt }) => gateId === gate && resolvedAt >= openedAt));
   const recorded = recordedSteps(spans, attempt, [
     ...answers.map(({ gateId, resolvedAt }) => ({ nodeId: gateId, at: resolvedAt })),
     ...(row?.resolvedGates ?? []).map(({ gate, resolvedAt }) => ({ nodeId: gate, at: resolvedAt })),
