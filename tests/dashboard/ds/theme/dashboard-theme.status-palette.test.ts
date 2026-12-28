@@ -79,6 +79,7 @@ const STANDS = [
   { mode: "dark dialog or menu", colors: { ...ui(theme, DARK), ...ui(theme, RAISED) }, tint: tint(DARK) },
 ];
 
+const CALENDAR_HOVER = /\.date-picker__trigger:hover \{ background: var\(--([a-z0-9-]+)\)/u;
 const HOVERS = [
   {
     control: "the Assistant launcher",
@@ -96,7 +97,7 @@ const HOVERS = [
     control: "the calendar button in a date field",
     file: "ds/theme/tokens.css",
     rest: /\.ds-date-picker \{[^}]*--field: var\(--([a-z0-9-]+)\)/u,
-    hover: /\.date-picker__trigger:hover \{ background: var\(--([a-z0-9-]+)\)/u,
+    hover: CALENDAR_HOVER,
   },
 ];
 
@@ -160,6 +161,14 @@ describe("dashboard status palette", () => {
     for (const { mode, colors } of STANDS) {
       assert.notEqual(paint(colors, hovered), paint(colors, resting), `${mode}: ${hovered} looks like ${resting}`);
     }
+  });
+
+  it.each(STANDS)("distinguishes the calendar button from its hovered date field on a $mode", ({ colors }) => {
+    const file = "ds/theme/tokens.css";
+    const group = fill(file, /\.ds-date-picker \{[^}]*--field-hover: var\(--([a-z0-9-]+)\)/u);
+    const trigger = fill(file, CALENDAR_HOVER);
+    assert.match(tokens, /\.ds-date-picker \.date-input-group:hover[^{]*\{\s*background: var\(--field-hover\)/u);
+    assert.notEqual(paint(colors, trigger), paint(colors, group));
   });
 
   it("makes faint text the muted step, never an alpha wash", () => {
