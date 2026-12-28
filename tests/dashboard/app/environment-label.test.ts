@@ -116,5 +116,6 @@ it.each([
   ["an unseeded copy", { kind: "installed", profile: "development", interactive: true }],
   ["a withdrawn flag", { kind: "installed", profile: "development", scenario: "everyday", interactive: false }],
 ])("refuses an interactive environment on %s", (_title, environment) => {
+  assert.equal(DashboardEnvironmentSchema.safeParse({ kind: "installed", profile: "development", scenario: "everyday", interactive: true }).success, true);
   assert.equal(DashboardEnvironmentSchema.safeParse(environment).success, false);
 });

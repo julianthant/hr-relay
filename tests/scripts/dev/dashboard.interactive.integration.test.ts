@@ -1,16 +1,12 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
 import { runDevDashboard } from "../../../scripts/dev/dashboard.js";
-import { workerBootstrapEnvironment } from "../../../src/models/config/secrets.js";
 import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
-
-const root = fileURLToPath(new URL("../../..", import.meta.url));
+import { runEntry } from "../seeds/node-child.js";
 
 async function freePorts(): Promise<readonly number[]> {
   const locks = await Promise.all([0, 0, 0].map(port => RuntimeLifetimeLock.acquire(port)));
@@ -19,17 +15,11 @@ async function freePorts(): Promise<readonly number[]> {
   return ports;
 }
 
-function seedStore(store: string): void {
-  mkdirSync(store, { mode: 0o700 });
-  const seeded = spawnSync(process.execPath, ["--conditions=development", "--import", "tsx", "scripts/seeds/scenarios.ts", "everyday", store],
-    { cwd: root, encoding: "utf8", env: { ...workerBootstrapEnvironment(), RELAY_RUNTIME_PROFILE: "development" } });
-  assert.equal(seeded.status, 0, seeded.stderr);
-}
-
 it("serves an interactive rehearsal that names itself, refuses outside work and closes cleanly", async () => {
   const temporary = mkdtempSync(join(realpathSync(tmpdir()), "relay-interactive-")), storeDirectory = join(temporary, "store");
   try {
-    seedStore(storeDirectory);
+    mkdirSync(storeDirectory, { mode: 0o700 });
+    await runEntry(["scripts/seeds/scenarios.ts", "everyday", storeDirectory], "development");
     const [backendPort, lockPort, frontendPort] = await freePorts();
     assert.ok(backendPort && lockPort && frontendPort);
     const signals = new EventEmitter(), errors: string[] = [], origin = `http://127.0.0.1:${String(frontendPort)}`;
