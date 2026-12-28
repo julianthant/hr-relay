@@ -245,7 +245,10 @@ it('keeps later mapping edits until the operator discards them and opens a newer
     await act(async () => finish.resolve());
     await vi.waitFor(() => assert.ok(reload()));
 
-    assert.deepEqual([...open.mock.calls], [['plain'], ['plain'], ['plain']]);
+    const panelSignal = open.mock.calls[0][1];
+    assert.ok(panelSignal instanceof AbortSignal);
+    assert.equal(panelSignal.aborted, false);
+    assert.deepEqual([...open.mock.calls], [['plain', panelSignal], ['plain'], ['plain']]);
     open.mockResolvedValueOnce(original);
     await click(reload());
     assert.equal([...open.mock.calls].length, 4, 'Reload reads the original revision after both failed readbacks');
@@ -264,6 +267,7 @@ it('keeps later mapping edits until the operator discards them and opens a newer
     assert.ok(back);
     await act(async () => back.focus());
     await click(back);
+    assert.equal(panelSignal.aborted, true);
     assert.equal(document.activeElement === row(), true, 'Back returns focus to the workbook row');
     await click(row());
     assert.match(panel(), /Employee IDNotes/u);

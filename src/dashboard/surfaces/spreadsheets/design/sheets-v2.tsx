@@ -76,9 +76,23 @@ function SheetLibrary({ status, filter, actions, unconfirmed }: {
   </div>;
 }
 
+type SheetView = ReturnType<typeof useSheetView>;
+
+function renderOpeningSheet(open: Sheet, wiring: SheetView['wiring'], focus: SheetView['focus']) {
+  if (wiring.openFailure?.id !== open.id) return <SheetDetailGridSkeleton name={open.name} />;
+  return <div data-open-failure ref={element => focus.failure(element)} onKeyDown={event => {
+    if (event.key === 'Enter' && event.repeat) event.preventDefault();
+  }}>
+    <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="Could not open this spreadsheet" action={{ label: 'Retry', onClick: () => {
+      focus.hold();
+      wiring.retryOpen();
+    } }} />
+  </div>;
+}
+
 export function SheetsV2({ onOpenRun, leaveSheet }: { onOpenRun?: (runId: string, partitionDay: string) => void; leaveSheet?: RefObject<(() => void) | undefined> }) {
   const { openId, setOpenId, wiring, focus, access } = useSheetView();
-  const { adapter, catalogLoading, catalogError, openFailure, draft } = wiring;
+  const { adapter, catalogLoading, catalogError, draft } = wiring;
   const { sheets, fields, workbookFields, catalogSettled } = useSheetCatalog(wiring);
   const toasts = useSheetToasts();
   const { importDraft, importFile, importMenu: menuProps, sharePoint } = useSheetImport(adapter, toasts, access);
@@ -131,15 +145,7 @@ export function SheetsV2({ onOpenRun, leaveSheet }: { onOpenRun?: (runId: string
     {open ? (<SheetDetail key={open.id} sheet={open} onBack={onBack} onMenu={openMenu(open)}
       focusRef={focus.detail} mappingReadOnly={columnSave.readOnly} notice={pending(open) || columnSave.notice}>
       {draft ? <SheetDetailGrid draft={draft} fields={workbookFields} {...mapping} {...setup} readOnly={columnSave.readOnly} />
-        : openFailure?.id === open.id ? <div data-open-failure ref={element => focus.failure(element)} onKeyDown={event => {
-          if (event.key === 'Enter' && event.repeat) event.preventDefault();
-        }}>
-          <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="Could not open this spreadsheet" action={{ label: 'Retry', onClick: () => {
-            focus.hold();
-            wiring.retryOpen();
-          } }} />
-        </div>
-        : <SheetDetailGridSkeleton name={open.name} />}
+        : renderOpeningSheet(open, wiring, focus)}
     </SheetDetail>) : importDraft
     ? <DraftDetail bank={bank} fields={fields} {...importDraft} />
     : <div ref={element => focus.list(element)}><SheetLibrary unconfirmed={unconfirmed} status={status} filter={filter} actions={rows} /></div>}

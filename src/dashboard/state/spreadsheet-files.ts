@@ -1,5 +1,5 @@
 import { ERROR_CATALOG } from '../../models/failures/error-catalog.js';
-import type { SavedWorkbook } from '../../models/dashboard/workbooks.js';
+import type { SavedWorkbook, WorkbookSummary } from '../../models/dashboard/workbooks.js';
 import { spreadsheetSaveMatches } from '../surfaces/spreadsheets/spreadsheet-editor-model.js';
 import { beginRead, discardReads, libraryRead } from './spreadsheet-demand.js';
 import { draftHoldsSave, isDraftRefusal } from './spreadsheet-draft.js';
@@ -12,7 +12,13 @@ async function requestList(library: SpreadsheetLibrary, passive: boolean) {
   library.readReady = false;
   publishLibrary(library, { loading: !library.listed, refreshing: true, error: '' });
   try {
-    const records = await libraryRead(group, signal => client.workbookList(signal));
+    let records: readonly WorkbookSummary[];
+    try {
+      records = await libraryRead(group, signal => client.workbookList(signal));
+    } catch {
+      if (request === library.listing) publishLibrary(library, { loading: false, refreshing: false, error: ERROR_CATALOG.DASHBOARD_READ_FAILED.text });
+      return;
+    }
     if (request !== library.listing) return;
     library.discovery.complete(records);
     const files = records.map(record => {
@@ -24,9 +30,6 @@ async function requestList(library: SpreadsheetLibrary, passive: boolean) {
     library.readReady = true;
     publishLibrary(library, { files, loading: false, refreshing: false });
     return records;
-  } catch {
-    if (request === library.listing) publishLibrary(library, { loading: false, refreshing: false, error: ERROR_CATALOG.DASHBOARD_READ_FAILED.text });
-    return undefined;
   } finally {
     if (request === library.listing) library.passive.list = undefined;
   }
@@ -192,7 +195,6 @@ export function discardFiles(library: SpreadsheetLibrary): void {
   library.ordinaryOpen = undefined;
   if (library.panelOpen) releasePanel(library, library.panelOpen.owner);
   library.pendingList = undefined;
-
   for (const key of library.drafts.keys()) closeFile(library, key);
   publishLibrary(library, { loading: false, refreshing: false, opening: undefined });
 }
