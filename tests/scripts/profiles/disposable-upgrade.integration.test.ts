@@ -236,6 +236,52 @@ it.each(["staging", "branches", "registered", "inode", "ancestor"] as const)("re
   assert.deepEqual(readFileSync(join(source, queue)), bytes);
 });
 
+function registerAlias(target: string) {
+  const branches = launch.branchProfilesRoot(launch.currentApplicationDataHostFacts());
+  const row = allocateBranch("fix/copy", []);
+  mkdirSync(branches);
+  writeRegistry(branches, [row]);
+  const alias = join(branches, row.binding.folder);
+  symlinkSync(target, alias, "junction");
+  return alias;
+}
+
+it.each(["temporary", "ancestor", "inode", "ancestor inode"] as const)("rejects a registered %s alias before reading pending state and on admission", async kind => {
+  const temporary = join(root, "temporary");
+  mkdirSync(temporary);
+  vi.mocked(tmpdir).mockReturnValue(temporary);
+  const alias = registerAlias(kind.startsWith("ancestor") ? root : temporary);
+  const inodeOnly = kind.endsWith("inode");
+  if (inodeOnly) overrides.inodeAlias = alias;
+  const message = inodeOnly ? "disposable-profile-aliases-installed-profile" : "disposable-profile-overlaps-installed-profile";
+  const inspect = vi.spyOn(shutdown, "readPendingShutdownBackup");
+  const clone = vi.spyOn(rehearsal, "copyDisposableProfile");
+  await refusedBeforeCopy(message);
+  assert.equal(inspect.mock.calls.length, 0);
+  assert.equal(clone.mock.calls.length, 0);
+  assert.deepEqual(readdirSync(temporary), []);
+  assert.deepEqual(readFileSync(join(source, queue)), bytes);
+  const { assertDisposableDirectory } = await import("../../../src/backend/app/config/runtime-isolation.js");
+  assert.throws(() => assertDisposableDirectory(temporary, launch.currentApplicationDataHostFacts()), { message });
+});
+
+it("admits a fresh sibling of registered storage but refuses a workspace containing it", async () => {
+  const child = join(root, "registered");
+  mkdirSync(child);
+  registerAlias(child);
+  assert.equal(await copy(), 0);
+  const [folder] = readdirSync(root).filter(name => name.startsWith("relay-upgrade-"));
+  const target = join(root, folder);
+  const { assertDisposableDirectory } = await import("../../../src/backend/app/config/runtime-isolation.js");
+  const host = launch.currentApplicationDataHostFacts();
+  assertDisposableDirectory(target, host);
+  assert.throws(() => assertDisposableDirectory(root, host), { message: "disposable-profile-overlaps-installed-profile" });
+  assert.deepEqual(readFileSync(join(target, queue)), bytes);
+  assert.deepEqual(readdirSync(child), []);
+  assert.deepEqual(report.mock.calls, [[`Disposable profile: ${target}\n`]]);
+  assert.equal(vi.mocked(runDevDashboard).mock.calls.length, 0);
+});
+
 it.each(["temporary", "installed", "inode", "ancestor"] as const)("rejects a %s alias before allocating a copy", async kind => {
   const installed = launch.installedApplicationDataWorkspace(launch.currentApplicationDataHostFacts(), "staging");
   const nested = join(root, "nested");
