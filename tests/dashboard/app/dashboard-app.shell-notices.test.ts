@@ -31,12 +31,35 @@ async function mountApp(override: Record<string, unknown>) {
 }
 
 it("a failed lifecycle read has its own notice and never claims Relay is unreachable", async () => {
-  const { host, close } = await mountApp({ applicationLifecycle: async () => { throw new DashboardClientError({ kind: "network", message: "lifecycle down" }); } });
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  let unavailable = true;
+  const { host, close } = await mountApp({
+    applicationLifecycle: async () => {
+      if (unavailable) throw new DashboardClientError({ kind: "network", message: "lifecycle down" });
+      return { runtimeGeneration: 1, state: "ready", pause: "running", targets: [], update: "installer-unavailable" };
+    },
+  });
+  const warning = "Reopen the app to pause or quit Relay";
+  const cards = () => [...document.querySelectorAll<HTMLElement>('[data-ds-toast-viewport] [data-slot="toast"]:not([data-ending-style])')]
+    .filter(card => card.textContent === warning);
+  const refresh = () => act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
   try {
-    const text = host.ownerDocument.body.textContent ?? "";
-    assert.ok(text.includes("Reopen the app to pause or quit Relay"));
-    assert.ok([...host.querySelectorAll("[data-notice]")].some(row => row.textContent === "Reopen the app to pause or quit Relay"));
-    assert.ok(!text.includes("Could not reach Relay"));
+    assert.ok(host.ownerDocument.body.textContent?.includes(warning));
+    assert.deepEqual(cards().map(card => [card.getAttribute("data-type"), card.getAttribute("role")]), [["warning", "status"]]);
+    assert.ok(![...host.querySelectorAll("[data-notice]")].some(row => row.textContent === warning));
+    assert.ok(!host.ownerDocument.body.textContent?.includes("Could not reach Relay"));
+    await refresh();
+    assert.equal(cards().length, 1);
+    unavailable = false;
+    await refresh();
+    assert.equal(cards().length, 0);
+    unavailable = true;
+    await refresh();
+    const [card] = cards();
+    assert.ok(card);
+    await act(async () => card.click());
+    await refresh();
+    assert.equal(cards().length, 0);
   } finally { await close(); }
 });
 
