@@ -5,6 +5,7 @@ import { readPrivateFile } from "../configuration/credential-safe-file.js";
 import { LOG_DATABASE_NAMES } from "../events/log-mutations.js";
 import { fileStatus, privateFileNumber } from "../file-identity.js";
 import { privatePathRejects } from "../private-path.js";
+import type { BackupCopyInspection } from "./backup-inspection.js";
 import { authoritySourceDatabaseIdentity, type AuthorityBackupExpectedSource } from "./database-identity.js";
 import { LOG_DATABASE_CUTOVER_VERSION } from "./migrations.js";
 import { StoppedAuthorityBackupManifestSchema, type AuthorityBackupManifest, type StoppedAuthorityBackupManifest } from "./recovery-contracts.js";
@@ -60,4 +61,17 @@ export function readStoppedBackupMembership(admissionInput: RuntimeAdmission, ma
       || (rule === "owner" && sqliteCompanions.some(suffix => fileStatus(path + suffix, true) !== undefined))) throw new Error("profile-maintenance-backup-identity-invalid");
   }
   return Object.freeze({ manifestPath, backupPath, manifest, files: members.map(member => member.path) });
+}
+
+export const backupLogPaths = (backupPath: string) => LOG_DATABASE_NAMES.map(name => `${backupPath}.${name}.db`);
+
+export function assertBackupInspection(manifest: StoppedAuthorityBackupManifest, inspection: BackupCopyInspection,
+  expected: AuthorityBackupExpectedSource): void {
+  assertExpectedBackupSource(expected, manifest);
+  assertExpectedBackupSource(expected, inspection);
+  for (const field of ["applicationId", "schemaVersion", "installationId", "profileId", "pageCount", "authorityGeneration", "authorityContentFingerprint"] as const) {
+    if (inspection[field] !== manifest[field]) {
+      throw new Error(`backup-manifest-field-mismatch: ${manifest.backupFileName} ${field}`);
+    }
+  }
 }

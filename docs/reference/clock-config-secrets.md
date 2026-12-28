@@ -1367,14 +1367,16 @@ The confirmed `POST /api/v1/profile/delete-account` command requires the confirm
 `expectedProfileId` and `expectedEpoch`. The server compares both against the session-authenticated
 selection before acquiring its transition lock, with no intervening await. A mismatch refuses before
 draining work, detaching or erasing data. The command stops work and awaits native settlement.
-The route checks for retained upgrade archives before closing any open Duo re-enrolment.
-It rechecks the session and drains work. The Assistant disconnect proves its resource closure,
+The route checks maintenance custody, retained upgrade archives and native process support
+before closing any open Duo re-enrolment. If any of these checks fails, Relay
+leaves the pending re-enrolment and its browser open. After closing re-enrolment, the route
+rechecks the session and drains work. The Assistant disconnect proves its resource closure,
 then holds credential custody while stopping the log writer and preparing any provider revocation,
 including discovery. It then rechecks native custody, session owner, confirmed epoch, protected
-registry and retained upgrade archives. A refusal before intent publication leaves the Assistant
-connection and session epoch intact. The existing `account-deletion.json` intent binds the
-installation, operation, person and confirmed epoch. Relay publishes it and starts revocation or
-local credential clearing without yielding. The workspace epoch advances after successful
+registry and retained upgrade archives. A refusal before intent publication leaves an active
+Assistant connection and the session epoch intact. The `account-deletion.json` intent binds the
+installation, operation, person and confirmed epoch. Relay publishes it and starts any required
+revocation or local credential clearing without yielding. The workspace epoch advances after successful
 disconnect and account closure.
 The same checks and intent publication run when no Assistant session exists. Only that live attempt can replace the
 intent with a full erasure plan after native settlement at the next epoch. The plan captures exact
@@ -1429,6 +1431,12 @@ that note and a withdrawn deletion gets its backup.
 
 The intent records the Assistant disconnect as `not-needed`, `local`, `unconfirmed` or `confirmed`.
 `local` means that Relay cleared a stored sign-in that had nothing to revoke.
+Relay can clear a lapsed Assistant sign-in before a late busy check refuses deletion. It keeps
+only the resulting credential revision for retries of the held command in the same profile and
+epoch. If that revision still matches, the retry records `local` in the intent. If startup then
+withdraws the deletion, the notice asks the operator to sign back in to the Assistant.
+A replacement account changes the revision, so Relay discards the earlier reminder and records
+the replacement account's own disconnect result.
 Relay writes `unconfirmed` before it sends a revocation. The workspace shows the notice until the
 operator dismisses it with `POST /api/v1/profile/account/deletion-notice/dismiss`. A new deletion
 uses a new operation and removes the earlier notice.

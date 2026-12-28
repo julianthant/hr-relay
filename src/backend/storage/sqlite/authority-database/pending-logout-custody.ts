@@ -78,6 +78,25 @@ export function assertPendingLogoutCompletion(
     || observed.authorityContentFingerprint !== operation.settlement?.after) throw new Error("profile-logout-completion-source-changed");
 }
 
+async function probeLogoutBrowsers(
+  admission: RuntimeAdmission, clock: Clock, profileBrowserClosure: ProfileBrowserClosure,
+  phase: "copy" | Pick<LogoutCompletionSource, "readInventory">,
+) {
+  const { probeStoppedProfileBrowsersClosed, enumerateProfileCredentialMembership } = await import("../../maintenance/profile-inventory.js");
+  if (phase !== "copy") {
+    const { readInventory } = phase;
+    assertLogoutResourcesClosed(readInventory(admission));
+  }
+  await probeStoppedProfileBrowsersClosed(admission, clock, profileBrowserClosure);
+  return enumerateProfileCredentialMembership;
+}
+
+export async function probeLogoutCopyBrowsers(
+  admission: RuntimeAdmission, clock: Clock, profileBrowserClosure: ProfileBrowserClosure,
+): Promise<void> {
+  await probeLogoutBrowsers(admission, clock, profileBrowserClosure, "copy");
+}
+
 async function completePendingLogout(
   source: LogoutCompletionSource, admission: RuntimeAdmission, profileBrowserClosure: ProfileBrowserClosure,
 ): Promise<void> {
@@ -86,9 +105,7 @@ async function completePendingLogout(
     if (custody.completion === undefined) {
       const path = join(admission.stateRoot, "state.db"), operation = admission.logout.assertPendingLogoutSettlementDatabase(path);
       if (operation.settlement?.phase !== "done") throw new Error("profile-logout-settlement-incomplete");
-      const { probeStoppedProfileBrowsersClosed, enumerateProfileCredentialMembership } = await import("../../maintenance/profile-inventory.js");
-      assertLogoutResourcesClosed(readInventory(admission));
-      await probeStoppedProfileBrowsersClosed(admission, clock, profileBrowserClosure);
+      const enumerateProfileCredentialMembership = await probeLogoutBrowsers(admission, clock, profileBrowserClosure, { readInventory });
       await admission.stopped.reclaimBeforeInventory();
       const facts = readInventory(admission);
       assertLogoutResourcesClosed(facts);
