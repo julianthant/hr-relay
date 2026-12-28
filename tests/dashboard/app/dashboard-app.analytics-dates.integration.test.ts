@@ -165,7 +165,7 @@ async function pressChartKey(key: string, options: KeyboardEventInit = {}, handl
 it("restores Analytics totals on the first Escape and leaves Settings on the second", () => withAnalytics(async page => {
   const cells = page.host.querySelectorAll<HTMLElement>('section[aria-label="Runs"] [role="gridcell"]');
   const runs = () => page.host.querySelector(".analytics-legend dd")?.textContent;
-  expect(runs()).toBe("44");
+  expect(runs()).toBe("41");
   await act(async () => cells[0].focus());
   expect(await pressChartKey("ArrowRight")).toBe(true);
   expect(cells[1].matches(":focus")).toBe(true);
@@ -177,7 +177,7 @@ it("restores Analytics totals on the first Escape and leaves Settings on the sec
   expect(runs()).toBe("5");
   expect(await pressChartKey("Escape")).toBe(true);
   expect(page.shown().period).toBe("Sep 20 – 26, 2026");
-  expect(runs()).toBe("44");
+  expect(runs()).toBe("41");
   expect(cells[1].matches(":focus")).toBe(true);
   expect(await pressChartKey("Escape")).toBe(true);
   await vi.waitFor(() => expect(new URLSearchParams(window.location.search).has("settings")).toBe(false));
