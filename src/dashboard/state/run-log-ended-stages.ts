@@ -2,14 +2,16 @@ import type { RunDetailWire } from "../../models/dashboard/run-detail.js";
 import { previewCoverage, type ServedPreviewStage } from "../surfaces/run-detail/logs/dry-run-preview-model.js";
 import type { LogTimelineStage, LogTimelineSubstep } from "../surfaces/run-detail/logs/log-timeline-model.js";
 import type { NotePage } from "../surfaces/run-detail/logs-model.js";
+import { requireNative, type TimelineEvent } from "./run-log-identity.js";
 
 type EndedRun = Readonly<{
-  detail: Pick<RunDetailWire, "header" | "outcome">;
+  detail: Pick<RunDetailWire, "header" | "outcome" | "timeline">;
   preview: NotePage["dryRunPreview"];
 }>;
 type MemberLabel = (step: LogTimelineSubstep) => string;
 
 const PREVIEW_LABEL = { previewed: "Previewed", "already-present": "Already present", "not-run": "Not run", unrecorded: "Not recorded" } as const;
+const SAVE_ROLES: readonly string[] = ["probe", "prepare", "commit", "verify"];
 
 function recordLabel(step: LogTimelineSubstep): string {
   return step.durationLabel === undefined ? "Not recorded" : "Partly recorded";
@@ -51,12 +53,31 @@ function endedStage(stage: LogTimelineStage, labelOf: MemberLabel): LogTimelineS
   return { ...unrun, substeps, statusLabel };
 }
 
-function recordsStop(stage: LogTimelineStage): boolean {
-  return stage.substeps.some(step => step.state !== "pending" && step.state !== "completed" && step.state !== "skipped");
+function saveRole(event: TimelineEvent): number {
+  const role = /\/(?:reuse-)?(probe|prepare|commit|verify)#\d+$/u.exec(requireNative(event.native).spanPath)?.[1];
+  return role === undefined ? -1 : SAVE_ROLES.indexOf(role);
 }
 
-function stoppedStage(stage: LogTimelineStage, labelOf: MemberLabel): LogTimelineStage {
-  if (!recordsStop(stage)) return { ...stage, substeps: labelPending(stage, labelOf) };
+function heldRunHere(event: TimelineEvent, next: TimelineEvent | undefined): boolean {
+  const role = saveRole(event);
+  if (role >= SAVE_ROLES.indexOf("commit")) return false;
+  if (event.state === "failed" || event.state === "cancelled") return true;
+  return next === undefined ? event.state === "active" || event.state === "blocked" : event.state === "done" && role >= 0 && saveRole(next) > role;
+}
+
+function provesStop(stage: LogTimelineStage, { header, timeline }: EndedRun["detail"]): boolean {
+  const events = [...timeline.events].sort((a, b) => requireNative(a.native).order - requireNative(b.native).order);
+  const stop = events.at(-1)?.native;
+  if (stop?.nodeId === undefined || stop.attempt !== header.attempt) return false;
+  const { nodeId } = stop;
+  const members = timeline.steps?.find(step => step.key === stage.id)?.members ?? [];
+  if (!members.some(member => member.nodeId === nodeId || member.additionalNodeIds?.includes(nodeId))) return false;
+  const visits = events.filter(event => event.native?.nodeId === nodeId);
+  return visits.every((event, index) => heldRunHere(event, visits[index + 1]));
+}
+
+function stoppedStage(stage: LogTimelineStage, labelOf: MemberLabel, proven: boolean): LogTimelineStage {
+  if (!proven) return { ...stage, substeps: labelPending(stage, labelOf) };
   const last = stage.substeps.findLastIndex(step => step.state !== "pending");
   return { ...stage, substeps: stage.substeps.map((step, index) => index > last ? { ...step, statusLabel: "Not reached" } : step) };
 }
@@ -71,9 +92,9 @@ export function endedTimeline(stages: readonly LogTimelineStage[], run: EndedRun
   const labelOf = memberLabels(run);
   const stopped = header.status === "failed" || header.status === "cancelled" ? header.status : undefined;
   const last = stages.findLastIndex(stage => stage.state !== "pending" || stage.substeps.some(step => step.state !== "pending"));
-  const stoppedAtLast = stopped !== undefined && stages[last]?.state === stopped && recordsStop(stages[last]);
+  const stoppedAtLast = stopped !== undefined && stages[last]?.state === stopped && provesStop(stages[last], run.detail);
   return stages.map((stage, index) => {
     if (stoppedAtLast && index > last) return unreachedStage(stage);
-    return stopped !== undefined && stage.state === stopped ? stoppedStage(stage, labelOf) : endedStage(stage, labelOf);
+    return stopped !== undefined && stage.state === stopped ? stoppedStage(stage, labelOf, stoppedAtLast && index === last) : endedStage(stage, labelOf);
   });
 }
