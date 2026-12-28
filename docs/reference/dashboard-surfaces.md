@@ -991,9 +991,12 @@ Spreadsheets lists the served library and workflow outputs. The list supports se
 Records is a read-only page of its own in Settings, under Spreadsheets. `app/dashboard-takeovers.tsx` loads it from
 `surfaces/spreadsheets/design/daily-records.tsx`. Choose a workflow and one day or range of up to
 31 Pacific days through today. The workflow choice includes declared workflows in every month. The page
-keeps the server's order, newest first over all workflows, and names the person on every row. One line under the toolbar
-holds the custom Start and End fields at the left and the counts at the right, so neither moves
-the table. Refresh for changed records and Open Logs for an unreadable run take the place of the counts after an export; any other failed export is a toast and the counts stay. The columns have the same widths while loading and for any rows. The selection reports distinct identified people and
+keeps the server's order, newest first over all workflows, and names the person on every row.
+The table follows the toolbar directly unless Custom date adds Start and End fields. A live region
+announces record and person counts. When records are not fully identified, the info button beside
+Person names the affected count for screen readers and opens the breakdown by reason. After an export,
+Refresh for changed records or Open Logs for an unreadable run replaces the live counts. Other export
+failures show a toast and keep the counts. The columns have the same widths while loading and for any rows. The selection reports distinct identified people and
 five exclusive counts that add up to the record total. Rows explain restricted, unidentified and
 unverified identities, older evidence, and identified people whose labels are unavailable. Expand
 a row for its evidence, copy the run ID or open Logs at the served run partition. Closed rows and their

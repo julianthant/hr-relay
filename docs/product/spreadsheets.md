@@ -27,10 +27,9 @@ on the line under the toolbar: type a date or pick one day from the field's cale
 on Enter or on picking a day. A day the month does not have empties the field and is not read. A
 date Relay cannot use leaves the last result in place and says why.
 
-The same line shows, at its right end, the number of records and the number of distinct identified
-people. When some records are not fully identified, select that count to see how many are
-unidentified, restricted, from older evidence or not verified. Each row says why a person's name is
-unavailable.
+When some records are not fully identified, select the info button beside **Person** to see how
+many are unidentified, restricted, from older evidence or not verified. Each row says why a person's
+name is unavailable. Screen readers announce the number of records and distinct identified people.
 
 Search finds records by any words of the person's name, in any order, without regard to accents or
 capitals. A whole employee ID finds the records Relay has proven for that ID. Search covers every record of the
