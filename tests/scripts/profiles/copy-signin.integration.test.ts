@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { afterEach, expect, it, vi } from "vitest";
 import { WORKER_PROCESS_MECHANIC_KEYS } from "../../../src/models/config/secrets.js";
@@ -40,6 +40,9 @@ const { applicationDataWorkspace, rebuildRuntimeIsolation, runtimeProfile } = aw
 const { acquireEntrypointAdmission } = await import("../../../src/backend/storage/admission/bootstrap-admission.js");
 const { RuntimeLifetimeLock } = await import("../../../src/backend/storage/admission/lifetime-lock.js");
 const { createCredentialKeyCustody } = await import("../../../src/backend/storage/configuration/credential-key-custody.js");
+const { readPendingShutdownBackup } = await import("../../../src/backend/storage/maintenance/shutdown-backup-launch.js");
+const { parseCurrentBackupManifest } = await import("../../../src/backend/storage/sqlite/backup-manifests.js");
+const { verifyBackupBytesAtPath, verifyBackupLogFiles } = await import("../../../src/backend/storage/sqlite/backup-service.js");
 const duo = await import("../../../src/backend/runtime/browser/onboarding-duo-provider.js");
 const { runtimeProfiles } = await import("../../../src/models/config/define-runtime-isolation.js");
 
@@ -197,23 +200,52 @@ async function openCopy(root: string): Promise<{ status: number; state: string }
   return { status: await finished, state };
 }
 
-function stoppedLifetime() {
-  return vi.waitFor(() => RuntimeLifetimeLock.acquire(runtimeProfiles.development.lockPort), { timeout: 60_000, interval: 250 });
+function stoppedLifetime(copy: string) {
+  const log = join(copy, rebuildRuntimeIsolation.stateRoot, "logs", "shutdown-backup.log");
+  return vi.waitFor(() => {
+    if (readPendingShutdownBackup(copy) !== undefined) throw new Error(`shutdown backup pending\n${existsSync(log) ? readFileSync(log, "utf8") : ""}`);
+    return RuntimeLifetimeLock.acquire(runtimeProfiles.development.lockPort);
+  }, { timeout: 60_000, interval: 250 });
 }
 
-function isolateCopyProcesses(copy: string): void {
+async function verifiedShutdownBackups(copy: string, profileId: string): Promise<number> {
+  const directory = join(copy, rebuildRuntimeIsolation.stateRoot, "profiles", profileId, "backups", "authority");
+  const names = readdirSync(directory).filter(name => name.endsWith(".shutdown.sqlite.manifest.json"));
+  for (const name of names) {
+    const manifest = parseCurrentBackupManifest(JSON.parse(readFileSync(join(directory, name), "utf8")));
+    const path = join(directory, manifest.backupFileName);
+    await verifyBackupBytesAtPath(path, manifest);
+    await verifyBackupLogFiles(path, manifest);
+  }
+  return names.length;
+}
+
+function writeCopyPreload(root: string): string {
+  const preload = join(root, "copy-process-preload.mjs");
+  writeFileSync(preload, `
+    import { appendFileSync } from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    import os from "node:os";
+    import { isMainThread } from "node:worker_threads";
+    const read = os.userInfo;
+    os.userInfo = options => ({ ...read(options), homedir: ${JSON.stringify(fixture.home)} });
+    syncBuiltinESMExports();
+    if (isMainThread && process.argv.includes("finish-shutdown-backup")) appendFileSync(${JSON.stringify(join(root, "isolated-finishers"))}, "started\\n");
+  `);
+  return pathToFileURL(preload).href;
+}
+
+function isolateCopyProcesses(root: string, copy: string): void {
   const kept = new Set<string>([...WORKER_PROCESS_MECHANIC_KEYS, "NODE_ENV", "VITEST"]);
   for (const key of Object.keys(process.env)) if (!kept.has(key)) vi.stubEnv(key, undefined);
-  const home = `import os from "node:os";import { syncBuiltinESMExports } from "node:module";const read = os.userInfo;`
-    + `os.userInfo = options => ({ ...read(options), homedir: ${JSON.stringify(fixture.home)} });syncBuiltinESMExports();`;
   const keychain = credentialKeychainTestEnvironment({});
-  const environment = { ...keychain, NODE_OPTIONS: `${keychain.NODE_OPTIONS ?? ""} --import=data:text/javascript,${encodeURIComponent(home)}`,
+  const environment = { ...keychain, NODE_OPTIONS: `${keychain.NODE_OPTIONS ?? ""} --import=${writeCopyPreload(root)}`,
     HOME: fixture.home, PLAYWRIGHT_BROWSERS_PATH: browsers, RELAY_RUNTIME_PROFILE: "development", RELAY_DISPOSABLE_PROFILE_WORKSPACE: copy };
   for (const [key, value] of Object.entries(environment)) vi.stubEnv(key, value);
 }
 
 it.skipIf(process.platform === "win32")("opens and reopens a disposable copy whose active settings name the installed browser folder", async () => {
-  const root = temporaryRoot(), copy = join(root, "copy");
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-copy-reopen-"))), copy = join(root, "copy");
   fixture.home = join(root, "home");
   fixture.copiedKeys = true;
   const installed = applicationDataWorkspace({ platform: "darwin", homeDirectory: fixture.home }, "development");
@@ -229,13 +261,18 @@ it.skipIf(process.platform === "win32")("opens and reopens a disposable copy who
     const bytes = readFileSync(source.path);
     copyDisposableProfile(installed, copy, "tracker");
     rebindControlWorkspace(copy, copy);
-    isolateCopyProcesses(copy);
+    isolateCopyProcesses(root, copy);
     expect(process.env.NODE_OPTIONS).toContain("/credential-keychain-process-preload.mjs");
     expect(FakeKeyringEntry.snapshot().map(([account]) => account)).toContain(`Relay:development:${installationId}:${profileId}`);
     expect(process.env.RELAY_TEST_KEYCHAIN).toBe(JSON.stringify(FakeKeyringEntry.snapshot()));
-    for (const start of ["first start", "reopen"]) expect(await openCopy(root), start).toEqual({ status: 0, state: "active" });
+    for (const [index, start] of ["first start", "reopen"].entries()) {
+      expect(await openCopy(root), start).toEqual({ status: 0, state: "active" });
+      await (await stoppedLifetime(copy)).close();
+      expect(await verifiedShutdownBackups(copy, profileId), start).toBe(index + 1);
+      expect(readFileSync(join(root, "isolated-finishers"), "utf8"), start).toBe("started\n".repeat(index + 1));
+    }
 
-    const lifetime = await stoppedLifetime();
+    const lifetime = await stoppedLifetime(copy);
     try {
       const machine = acquireEntrypointAdmission(copy, "exclusive", lifetime);
       try {
@@ -253,7 +290,8 @@ it.skipIf(process.platform === "win32")("opens and reopens a disposable copy who
   } finally {
     vi.unstubAllEnvs();
     fixture.copiedKeys = false;
-    await (await stoppedLifetime()).close();
-    await source.close();
+    try { await (await stoppedLifetime(copy)).close(); }
+    finally { await source.close(); }
   }
+  rmSync(root, { recursive: true, force: true });
 }, 300_000);
