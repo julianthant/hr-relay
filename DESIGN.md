@@ -404,7 +404,7 @@ when it changes what the operator should do.
   A refused tag, sync or column save also says what to do next ("Could not sync Hiring tracker.xlsx, try again").
   A success takes two or three words. `name` marks the part that is shortened, at its end only and with one ellipsis;
   the words around it stay whole. Hover or keyboard focus on the toast opens the whole sentence, and a screen reader
-  reads it. While a dialog is open, its reason stands in the dialog and no toast shows. Codes and ids
+  reads it. A dialog shows its own errors inline. Unrelated toasts stay visible and inert. Codes and ids
   stay in diagnostics. What the operator needs later (an unclear save, a possible second submission, a refused
   start) is a row on its page or in its dialog, never a second line.
   Toasts sit top centre, 12px from the top and 400px wide, never wider than the window; at most three show.
@@ -413,7 +413,7 @@ when it changes what the operator should do.
   earlier one (`ds/primitives/primitives-toast.tsx`, `ds/primitives/base-toast.tsx`).
   “Could not reach Relay, reconnecting” uses `sticky="pinned"`. If three newer toasts arrive, the warning
   keeps the third slot and the displaced toast stays in the stack. Hover or focus expands the stack.
-  A dialog hides the stack without restarting notices. The warning clears on dismissal, a failed day or
+  A dialog hides only the connection toasts without restarting them. The warning clears on dismissal, a failed day or
   recovery. “Reconnected” starts its brief display period on recovery, even behind a dialog.
 - A refresh shows a spinner only; the word "Updating" never appears in the dashboard
   (`tests/architecture/dashboard/dashboard-design-rules.test.ts`).

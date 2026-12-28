@@ -10,6 +10,7 @@ export interface DsToast {
   name?: string;
   duration?: number;
   sticky?: boolean | "pinned";
+  hideDuringModal?: boolean;
   key?: string;
 }
 

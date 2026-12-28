@@ -9,11 +9,12 @@ import { useAnyOverlayOpen, useDsModalOpen } from "./overlay-model.js";
 import { Tooltip } from "./primitives-core.js";
 import { ToastContext, toastLine, type DsToast, type ToastContextValue } from "./toast-model.js";
 
-type NamedToast = Pick<DsToast, "name" | "sticky">;
+const TOAST_LIMIT = 3;
+type NamedToast = Pick<DsToast, "name" | "sticky" | "hideDuringModal">;
 
 export function ToastProvider({ children, hold = false }: { children: ReactNode; hold?: boolean }) {
   const modal = useDsModalOpen();
-  return <ToastPrimitive.Provider limit={3}><ToastActions hold={hold}>{children}</ToastActions><ToastViewport modal={modal} /></ToastPrimitive.Provider>;
+  return <ToastPrimitive.Provider limit={TOAST_LIMIT}><ToastActions hold={hold}>{children}</ToastActions><ToastViewport modal={modal} /></ToastPrimitive.Provider>;
 }
 
 function ToastActions({ children, hold }: { children: ReactNode; hold: boolean }) {
@@ -27,7 +28,7 @@ function ToastActions({ children, hold }: { children: ReactNode; hold: boolean }
       const earlier = byKey.current.get(key);
       if (earlier !== undefined) close(earlier);
       byKey.current.set(key, id);
-      add({ id, title: input.title, data: { name: input.name, sticky: input.sticky },
+      add({ id, title: input.title, data: { name: input.name, sticky: input.sticky, hideDuringModal: input.hideDuringModal },
         type: input.tone === "danger" ? "error" : input.tone,
         timeout: input.sticky || hold ? 0 : input.duration ?? (input.tone === "danger" ? 12000 : 3000),
       });
@@ -38,13 +39,13 @@ function ToastActions({ children, hold }: { children: ReactNode; hold: boolean }
   return <ToastContext.Provider value={value}>{children}</ToastContext.Provider>;
 }
 
-export function Notice({ tone, title, name, sticky = false }: Pick<DsToast, "tone" | "title" | "description" | "name" | "sticky">) {
+export function Notice({ tone, title, name, sticky = false, hideDuringModal }: NamedToast & Pick<DsToast, "tone" | "title" | "description">) {
   const toasts = useContext(ToastContext);
   useEffect(() => {
     if (toasts === null) return;
-    const id = toasts.toast({ tone, title, name, sticky, duration: 6000 });
+    const id = toasts.toast({ tone, title, name, sticky, hideDuringModal, duration: 6000 });
     return () => toasts.dismiss(id);
-  }, [toasts, tone, title, name, sticky]);
+  }, [toasts, tone, title, name, sticky, hideDuringModal]);
   if (toasts !== null) return null;
   return <div role={tone === "danger" ? "alert" : "status"}>{title}</div>;
 }
@@ -75,36 +76,51 @@ function ToastSentence({ title, name }: Pick<DsToast, "title" | "name">) {
   </BaseToastTitle>;
 }
 
-function toastStack(toasts: ToastObject<NamedToast>[]) {
-  const shown = toasts.filter(item => !item.limited && item.transitionStatus !== "ending");
-  const pinned = toasts.find(item => item.limited && item.data?.sticky === "pinned" && item.transitionStatus !== "ending");
-  if (!pinned) return { shown, cards: toasts };
-  const displaced = shown.pop();
-  const position: CSSProperties & Record<`--toast-${string}`, string | number> = {
-    "--toast-index": shown.length,
-    "--toast-offset-y": `${shown.reduce((sum, item) => sum + (item.height ?? 0), 0)}px`,
-  };
-  shown.push(pinned);
-  const cards = toasts.map(item => {
-    if (item === pinned) return { ...item, limited: false };
-    if (item === displaced) return { ...item, limited: true };
-    return item;
-  });
-  return { shown, cards, pinnedId: pinned.id, position };
+function toastStack(toasts: ToastObject<NamedToast>[], modal: boolean) {
+  const active = toasts.filter(item => item.transitionStatus !== "ending");
+  const eligible = modal ? active.filter(item => !item.data?.hideDuringModal) : active;
+  const shown = eligible.slice(0, TOAST_LIMIT);
+  const pinned = eligible.find(item => item.data?.sticky === "pinned");
+  if (pinned && !shown.includes(pinned)) shown[TOAST_LIMIT - 1] = pinned;
+  return { active, shown };
 }
 
-function useToastFocus(shown: ToastObject<NamedToast>[], inert: boolean) {
+function toastPosition(shown: ToastObject<NamedToast>[], index: number): CSSProperties & Record<`--toast-${string}`, string | number> {
+  return {
+    "--toast-index": index,
+    "--toast-offset-y": `${shown.slice(0, index).reduce((sum, item) => sum + (item.height ?? 0), 0)}px`,
+  };
+}
+
+function restoreToastFocus(before: ToastObject<NamedToast>[], shown: ToastObject<NamedToast>[]) {
+  if (!before.some(item => item.data?.sticky === "pinned")) return;
+  const focused = before.findIndex(item => item.ref?.current === document.activeElement);
+  if (focused < 0 || shown.some(item => item.ref?.current === document.activeElement)) return;
+  const neighbor = before.slice(0, focused).findLast(item => shown.some(card => card.id === item.id));
+  (neighbor ?? shown[0])?.ref?.current?.focus();
+}
+
+function useToastLayout(shown: ToastObject<NamedToast>[], expanded: boolean, inert: boolean) {
   const previous = useRef(shown);
+  const stackBottom = shown.length === 0 ? 0 : 12 + (expanded
+    ? shown.reduce((sum, item) => sum + (item.height ?? 0), 0) + 8 * (shown.length - 1)
+    : (shown[0]?.height ?? 0) + 14 * (shown.length - 1));
+  const [published, setPublished] = useState(stackBottom);
+  useEffect(() => {
+    if (stackBottom >= published) {
+      setPublished(stackBottom);
+      return;
+    }
+    const timer = window.setTimeout(() => setPublished(stackBottom), 300);
+    return () => window.clearTimeout(timer);
+  }, [stackBottom, published]);
   useLayoutEffect(() => {
-    const before = previous.current;
+    if (!inert) restoreToastFocus(previous.current, shown);
     previous.current = shown;
-    if (inert) return;
-    const focused = before.findIndex(item => item.ref?.current === document.activeElement);
-    const survives = (item: ToastObject<NamedToast>) => shown.some(card => card.id === item.id);
-    if (focused < 0 || shown.some(item => item.ref?.current === document.activeElement)) return;
-    const neighbor = before.slice(0, focused).findLast(survives) ?? shown[0];
-    neighbor?.ref?.current?.focus();
-  }, [shown, inert]);
+    const root = document.documentElement;
+    root.style.setProperty("--toast-stack-bottom", `${String(Math.max(stackBottom, published))}px`);
+    return () => { root.style.removeProperty("--toast-stack-bottom"); };
+  }, [stackBottom, published, shown, inert]);
 }
 
 function ToastViewport({ modal }: { modal: boolean }) {
@@ -119,41 +135,29 @@ function ToastViewport({ modal }: { modal: boolean }) {
     observer.observe(viewport, { attributes: true, attributeFilter: ["data-expanded"] });
     return () => observer.disconnect();
   }, []);
-  const { shown, cards, pinnedId, position } = toastStack(toasts);
-  useToastFocus(shown, inert);
-  const stackBottom = shown.length === 0 ? 0 : 12 + (expanded
-    ? shown.reduce((sum, item) => sum + (item.height ?? 0), 0) + 8 * (shown.length - 1)
-    : (shown[0]?.height ?? 0) + 14 * (shown.length - 1));
-  const [published, setPublished] = useState(stackBottom);
-  useEffect(() => {
-    if (stackBottom >= published) {
-      setPublished(stackBottom);
-      return;
-    }
-    const timer = window.setTimeout(() => setPublished(stackBottom), 300);
-    return () => window.clearTimeout(timer);
-  }, [stackBottom, published]);
-  useLayoutEffect(() => {
-    const root = document.documentElement;
-    root.style.setProperty("--toast-stack-bottom", `${String(Math.max(stackBottom, published))}px`);
-    return () => { root.style.removeProperty("--toast-stack-bottom"); };
-  }, [stackBottom, published]);
-  return <BaseToastViewport ref={viewportRef} aria-label="Notifications" data-ds-toast-viewport="default" inert={inert || undefined} className={modal ? "invisible" : undefined}>
-    {cards.map(item => {
+  const { active, shown } = toastStack(toasts, modal);
+  useToastLayout(shown, expanded, inert);
+  return <BaseToastViewport ref={viewportRef} aria-label="Notifications" data-ds-toast-viewport="default" inert={inert || undefined}>
+    {toasts.map(item => {
+      const index = shown.indexOf(item);
+      const moved = index >= 0 && active[index] !== item;
+      const limited = item.transitionStatus === "ending" ? item.limited : index < 0;
       const title = typeof item.title === "string" ? item.title : "";
-      return <Tooltip key={item.id} content={title} whenCut variant="wrap"><BaseToast toast={item} role={item.type === "error" ? "alert" : "status"}
-        style={item.id === pinnedId ? position : undefined}
-        data-ds-toast-state="full" tabIndex={0} aria-label="Dismiss notification"
-        onClick={() => close(item.id)} onKeyDown={event => {
-          if (event.key !== "Enter" && event.key !== "Escape" && event.key !== " ") return;
-          event.preventDefault();
-          close(item.id);
-        }}
-        className={cn(inert && "pointer-events-none")}>
-        <BaseToastContent><BaseToastIcon type={item.type} />
-          <ToastSentence title={title} name={item.data?.name} />
-        </BaseToastContent>
-      </BaseToast></Tooltip>;
+      return <Tooltip key={item.id} content={title} whenCut variant="wrap">
+        <BaseToast toast={limited === item.limited ? item : { ...item, limited }} role={item.type === "error" ? "alert" : "status"}
+          style={moved ? toastPosition(shown, index) : undefined}
+          data-ds-toast-state="full" tabIndex={0} aria-label="Dismiss notification"
+          onClick={() => close(item.id)} onKeyDown={event => {
+            if (event.key !== "Enter" && event.key !== "Escape" && event.key !== " ") return;
+            event.preventDefault();
+            close(item.id);
+          }}
+          className={cn(inert && "pointer-events-none", modal && item.data?.hideDuringModal && "invisible")}>
+          <BaseToastContent style={moved && index === 0 ? { opacity: 1 } : undefined}><BaseToastIcon type={item.type} />
+            <ToastSentence title={title} name={item.data?.name} />
+          </BaseToastContent>
+        </BaseToast>
+      </Tooltip>;
     })}
   </BaseToastViewport>;
 }

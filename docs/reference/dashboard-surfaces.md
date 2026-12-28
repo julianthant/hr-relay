@@ -59,9 +59,9 @@ appears for unavailable authority and links to Settings rather than performing r
 Sessions stays at the bottom across views. Its Settings gear opens the guarded Settings page.
 Toasts sit top centre, 12px from the top. After three seconds without the day stream, Relay shows one sticky
 “Could not reach Relay, reconnecting” toast. It stays among the three reachable cards until dismissed,
-the day fails or the stream recovers. Dialogs hide the stack. The brief “Reconnected” period starts
-when the stream recovers, even while a dialog is open. Command recovery stays visible across pages. Bulk feedback and the result feed
-sit above Queue and Logs and retain results when a target changes.
+the day fails or the stream recovers. Dialogs hide only connection toasts. Other results stay visible and inert.
+The brief “Reconnected” period starts when the stream recovers, even while a dialog is open. Command recovery
+stays visible across pages. Bulk feedback and the result feed sit above Queue and Logs and retain results when a target changes.
 
 The bottom-right corner label names what is running. The build stamps the branch and short commit
 into the page; a build with `--ref` takes the branch from that ref. The backend serves
