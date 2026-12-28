@@ -64,7 +64,14 @@ afterEach(() => steps([
   ['restore mocks', () => vi.restoreAllMocks()],
 ]), 60_000);
 
-function observe(origin: string) {
+type Stage = (name: string) => void;
+
+async function checkpoint(stage: string, action: (at: Stage) => Promise<void>) {
+  try { await action(name => { stage = name; }); }
+  catch (error) { throw new SheetsFailure(describeFailure(stage, error)); }
+}
+
+function observe(origin: string, responses?: Promise<Response>[]) {
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   const requests: string[] = [];
   const mutations: string[] = [];
@@ -78,73 +85,102 @@ function observe(origin: string) {
     else if (path.startsWith('/api/v1/workbooks/')) requests.push(path.slice('/api/v1/workbooks/'.length));
     const headers = new Headers(init?.headers);
     headers.set('origin', origin);
-    return fetch(input, { ...init, headers });
+    const response = fetch(input, { ...init, headers });
+    responses?.push(response);
+    return response;
   } });
   const show = (state: DocumentVisibilityState) => act(async () => {
     visibility.mockReturnValue(state);
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  function check(expected: string[]) {
+  function check(at: Stage, phase: string, expected: string[]) {
+    at(phase + ' reads');
     assert.deepEqual(requests.toSorted(), expected.toSorted());
+    at(phase + ' writes');
     assert.deepEqual(mutations, []);
+    at(phase + ' debug posts');
     assert.deepEqual(diagnostics, []);
   }
   return { client, show, check };
 }
 
-it.each(['palette', 'run'])('keeps Assistant idle and waits for visibility in the served %s picker', async consumer => {
+it.each(['palette', 'run'])('keeps Assistant idle and waits for visibility in the served %s picker', async consumer => checkpoint('picker startup', async at => {
   const relay = await world.open();
+  at('picker import');
   const file = await relay.importSpreadsheet({ name, sheet: 'People', fields: ['eid', 'fullName'], rows: [['10800001', 'Example, Robin']] });
+  at('picker profile');
   await relay.client.readProfileSession();
+  at('initial workbook');
   const before = await relay.client.workbookOpen(file.libraryId);
+  at('picker mount');
   const net = observe(relay.origin);
   await screen.mountSurface(net.client, createElement(DashboardApp));
   await loadLazyPages();
   const panel = () => document.querySelector('#hub-shell-assistant:not([hidden])');
+  at('Assistant reveal');
   await relay.press(() => document.querySelector('[data-startup-loading]') ? null : document, /^Assistant$/u);
   assert.ok(!document.querySelector('[data-startup-loading]'));
   assert.ok(panel(), 'the revealed launcher opened the Assistant');
+  at('signed-out Assistant');
   const signIn = await relay.waitFor(() => {
     const button = panel()?.querySelector<HTMLButtonElement>('[role="region"][aria-label="Relay assistant"] [data-notice][role="alert"] button:enabled');
     if (!button || button.closest('[hidden], [inert], [aria-hidden="true"]')) return undefined;
     return (button.getAttribute('aria-label') ?? button.textContent) === 'Sign in' ? button : undefined;
   }, 'signed-out Assistant');
   assert.equal(signIn.textContent, 'Sign in');
+  at('Assistant refusal');
   assert.match(signIn.closest('[role="alert"]')?.textContent ?? '', /Connect ChatGPT to use the assistant/u);
+  at('model control');
   assert.ok(!panel()?.querySelector('#hub-model-trigger'));
+  at('Assistant close');
   await relay.press(panel, /^Close assistant$/u);
   assert.ok(!panel());
+  at('launcher focus');
   assert.ok(document.activeElement?.matches('[data-assistant-launcher]'));
-  net.check([]);
+  net.check(at, 'Assistant idle', []);
   const dialog = () => document.querySelector('[role="dialog"]');
   if (consumer === 'palette') {
+    at('hidden palette UI');
     await net.show('hidden');
     await relay.press(() => document, /^Search$/u);
     await relay.waitFor(() => document.querySelector('input[aria-label="Search Relay"]'), 'search palette');
+    at('palette query');
     await relay.type(dialog, 'Search Relay', 'Journey');
-    net.check([]);
+    net.check(at, 'hidden', []);
+    at('visible picker UI');
     await net.show('visible');
     await relay.waitFor(() => [...document.querySelectorAll('.search-palette-row-label')].find(row => row.textContent === name), 'matching workbook');
   } else {
+    at('run launcher');
     await relay.press(() => document, /^Start run$/u);
     await net.show('hidden');
+    at('hidden run UI');
     await relay.press(dialog, /^Oath Upload$/u);
     await relay.waitFor(() => dialog()?.querySelector('input[type="file"]'), 'Oath Upload input');
-    net.check([]);
+    net.check(at, 'hidden', []);
+    at('visible picker UI');
     await net.show('visible');
     await relay.press(dialog, /^Add spreadsheet$/u);
+    at('spreadsheet query');
     await relay.type(() => document, 'Find a spreadsheet', 'Journey');
+    at('visible reference workbook');
     await relay.waitFor(() => [...document.querySelectorAll('[role="menuitem"]')].find(row => row.textContent?.includes(name)), 'reference workbook');
   }
+  at('picker disposal');
   await screen.dispose();
+  at('disposed picker visibility');
   await net.show('hidden');
   await net.show('visible');
-  net.check(consumer === 'palette' ? ['catalog'] : full);
+  net.check(at, 'disposed picker', consumer === 'palette' ? ['catalog'] : full);
+  at('stored runs');
   assert.deepEqual(relay.stored.runs(), []);
+  at('write intents');
   assert.equal(relay.stored.writeIntents(), 0);
+  at('write attempts');
   assert.deepEqual(relay.stored.writeAttempts(), []);
+  at('workbook readback');
   assert.deepEqual(await relay.client.workbookOpen(file.libraryId), before);
-}, 180_000);
+}), 180_000);
 
 it('reports every seeded store difference by change and category without revealing entry names or bytes', async () => {
   const directory = temporaryStore('relay-seeded-diff-');
@@ -269,7 +305,9 @@ function temporaryStore(prefix: string) {
   catch (error) { throw new SheetsFailure(describeFailure('temporary directory', error)); }
 }
 
-async function seeded() {
+type Network = ReturnType<typeof observe>;
+
+async function seeded(journey: (net: Network) => Promise<void>) {
   const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: 'development', [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
     ...(process.platform === 'win32' ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) };
   const flags = ['--conditions=development', '--import', 'tsx'];
@@ -291,40 +329,63 @@ async function seeded() {
     throw new SheetsFailure(primary);
   }
   const entry = 'import { runEphemeralSeeded } from "./src/backend/app/bootstrap/seeded-dashboard.ts"; await runEphemeralSeeded(process.argv[1]);';
-  let origin = '';
-  const server = await startOwnedChild({
-    command: process.execPath, args: [...flags, '--input-type=module', '-e', entry, directory],
-    env, stdio: 'ipc', readyMs: 30_000, stopMs: 5_000, skipTerm: true, reportForcedStop: true,
+  const signal = await serve({
+    args: [...flags, '--input-type=module', '-e', entry, directory], env,
     release: () => finishStore(release, () => assertUnchanged(before, fingerprint(directory)), remove),
+  }, journey);
+  if (signal) process.stderr.write('Seeded dashboard ' + signal + '\n');
+}
+
+async function serve(options: { args: string[]; env: NodeJS.ProcessEnv; release: () => Promise<void> }, journey: (net: Network) => Promise<void>) {
+  let origin = '';
+  let stderr = false;
+  const responses: Promise<Response>[] = [];
+  const report = (message: string) => new SheetsFailure(message + (stderr ? ' [stderr present]' : ' [stderr absent]'));
+  const server = await startOwnedChild({
+    ...options, command: process.execPath, stdio: 'ipc', readyMs: 30_000, stopMs: 5_000, skipTerm: true, reportForcedStop: true,
     async ready(child, signal) {
-      child.stderr.resume();
+      child.stderr.on('data', () => { stderr = true; });
       child.stdout.resume();
       const message = z.strictObject({ type: z.literal('hrauto-dashboard-ready'), backendPort: z.number().int().positive(), lockPort: z.number().int().positive() });
       const ports = message.parse((await once(child, 'message', { signal }))[0]);
       origin = 'http://127.0.0.1:' + ports.backendPort;
     },
-  }).catch((error: unknown) => { throw new SheetsFailure(describeFailure('readiness', error)); });
-  return { origin, stop: server.stop };
+  }).catch((error: unknown) => { throw report(describeFailure('readiness', error)); });
+  await steps([
+    ['journey', () => journey(observe(origin, responses))],
+    ['dispose', screen.dispose],
+    ['stop', server.stop],
+    ['seeded responses', async () => {
+      const results = await Promise.allSettled(responses);
+      if (results.some(result => result.status === 'fulfilled' && result.value.status >= 500)) throw new SheetsFailure('HTTP 5xx');
+    }],
+  ]).catch((error: unknown) => {
+    throw report(error instanceof SheetsFailure ? error.message : describeFailure('seeded journey', error));
+  });
+  return stderr ? 'stderr present' : undefined;
 }
 
 it('loads only the four visible Sheets reads on the read-only everyday server and leaves its store unchanged', async () => {
-  const server = await seeded();
-  async function journey() {
-    const net = observe(server.origin);
+  await seeded(net => checkpoint('profile read', async at => {
     const { client } = net;
     await client.readProfileSession();
+    at('hidden mount');
     await net.show('hidden');
     const sheet = createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(SheetsV2)));
     await screen.mountSurface(client, createElement(EnvironmentLabel, null, sheet));
+    at('hidden UI');
     await vi.waitFor(() => assert.ok(document.querySelector('[aria-label="Runtime profile"]')));
-    net.check([]);
+    net.check(at, 'hidden', []);
+    at('visible UI');
     await net.show('visible');
     await vi.waitFor(() => assert.ok(document.querySelector('[data-sheet][aria-label="Sample Work Study Roster.xlsx"]')));
+    at('write control refusal');
     assert.ok(!document.querySelector('button[aria-label^="Pin "], button[aria-label^="Unpin "], input[type="file"]'));
+    at('Sheets disposal');
     await screen.dispose();
+    at('disposed visibility');
     await net.show('hidden');
     await net.show('visible');
-    net.check(['list', ...full]);
-  }
-  await steps([['journey', journey], ['dispose', screen.dispose], ['stop', server.stop]]);
+    net.check(at, 'disposed Sheets', ['list', ...full]);
+  }));
 }, 180_000);
