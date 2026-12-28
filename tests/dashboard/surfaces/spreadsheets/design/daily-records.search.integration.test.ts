@@ -238,3 +238,94 @@ it("shows page 1 when a search is cleared after page 2 and a record arrived mean
     expect(names(host)[0]).toBe("Example, Person 950");
     expect(text(host)).not.toContain("Records changed");
   }));
+
+const advanceSearch = (ms: number) => act(async () => {
+  await vi.advanceTimersByTimeAsync(ms);
+});
+
+it("stops the search delay when Records closes just before the read", () =>
+  withSearchableRecords(async ({ host, exchanges, type, leave }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    const reads = exchanges.length;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await type("person");
+      await advanceSearch(249);
+      expect(vi.getTimerCount()).toBe(1);
+      await leave();
+      expect(vi.getTimerCount()).toBe(0);
+      await advanceSearch(250);
+      expect(exchanges).toHaveLength(reads);
+    } finally {
+      vi.useRealTimers();
+    }
+  }));
+
+it("resumes only the latest Records search after a fresh visible pause", () =>
+  withSearchableRecords(async ({ host, exchanges, type }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    await chooseFiling(host);
+    await vi.waitFor(() => expect(names(host)).toHaveLength(52));
+    const reads = exchanges.length;
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    const show = (state: DocumentVisibilityState) => act(async () => {
+      visibility.mockReturnValue(state);
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await type("person");
+      await advanceSearch(249);
+      await show("hidden");
+      expect(vi.getTimerCount()).toBe(0);
+      await advanceSearch(250);
+      await type(TYPED);
+      await advanceSearch(500);
+      expect(exchanges).toHaveLength(reads);
+      await show("visible");
+      await advanceSearch(249);
+      expect(exchanges).toHaveLength(reads);
+      await advanceSearch(1);
+      expect(exchanges).toHaveLength(reads + 1);
+      expect(JSON.parse(exchanges.at(-1)?.body ?? "{}")).toEqual({
+        month: "2026-08", from: "2026-08-03", to: "2026-08-03", workflow: "made-up-filing", search: TYPED,
+      });
+      await show("hidden");
+      await show("visible");
+      await advanceSearch(500);
+      expect(exchanges).toHaveLength(reads + 1);
+    } finally {
+      vi.useRealTimers();
+      visibility.mockRestore();
+    }
+    await vi.waitFor(() => expect(names(host)).toEqual([FOUND]));
+  }));
+
+it("drops a hidden browse replaced by a search and never wakes a closed Records page", () =>
+  withSearchableRecords(async ({ host, exchanges, leave, open, type }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    const reads = exchanges.length;
+    await leave();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const reveal = () => act(async () => {
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    try {
+      await open();
+      expect(exchanges).toHaveLength(reads);
+      await type(TYPED);
+      await reveal();
+      await vi.waitFor(() => expect(names(host)).toEqual([FOUND]));
+      expect(exchanges).toHaveLength(reads + 1);
+      expect(exchanges.at(-1)?.method).toBe("POST");
+      await leave();
+      visibility.mockReturnValue("hidden");
+      await open();
+      await leave();
+      await reveal();
+      expect(exchanges).toHaveLength(reads + 1);
+    } finally {
+      visibility.mockRestore();
+    }
+  }));

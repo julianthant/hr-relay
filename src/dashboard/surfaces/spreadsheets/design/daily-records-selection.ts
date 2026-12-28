@@ -1,4 +1,4 @@
-import { useCallback, useContext, useMemo, useState } from "react";
+import { useCallback, useContext, useLayoutEffect, useMemo, useState } from "react";
 import { DailyRecordsViewSchema, type DailyRecordsQuery } from "../../../../models/dashboard/daily-records.js";
 import { PACIFIC_TIME_ZONE } from "../../../../models/dashboard/search-calendar.js";
 import { systemClock } from "../../../../rules/time/clock.js";
@@ -19,15 +19,27 @@ function useRecordsSearch(client: DashboardClient, fresh: boolean) {
     return typedSearches.get(client) ?? "";
   });
   const [search, setSearch] = useState(() => ({ text: text.trim() }));
-  const [pause] = useState(() => createPause(RECORDS_SEARCH_PAUSE_MS));
-  const commit = (next: string) => setSearch(current => current.text === next ? current : { text: next });
+  useLayoutEffect(() => {
+    const words = text.trim();
+    if (!words || words === search.text) return;
+    const pause = createPause(RECORDS_SEARCH_PAUSE_MS);
+    const sync = () => {
+      if (document.visibilityState === "hidden") pause.stop();
+      else if (!pause.waiting()) pause.start(() => {
+        if (document.visibilityState !== "hidden") setSearch({ text: words });
+      });
+    };
+    document.addEventListener("visibilitychange", sync);
+    sync();
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      pause.stop();
+    };
+  }, [text, search.text]);
   const type = (next: string) => {
-    pause.stop();
     typedSearches.set(client, next);
     setText(next);
-    const words = next.trim();
-    if (words === "") commit("");
-    else pause.start(() => commit(words));
+    if (!next.trim()) setSearch(current => current.text === "" ? current : { text: "" });
   };
   return { text, type, committed: search };
 }
