@@ -386,13 +386,15 @@ export function restoreHeldWriteRecheck(input: HeldRecheckRestore, run: RunRecor
   return restoreProvedRecheck(input, run, held);
 }
 
-export function restoreColdPreflightRechecks(input: HeldRecheckRestore, candidates: readonly RunRecord[], homeWorkflow: string): void {
-  if (input.repositories.runs.admission().state !== "open") return;
+export function restoreColdPreflightRechecks(input: HeldRecheckRestore, candidates: readonly RunRecord[], homeWorkflow: string): boolean {
+  if (input.repositories.runs.admission().state !== "open") return false;
+  let restored = false;
   for (const candidate of candidates) {
     const run = input.repositories.runs.get(candidate.envelope.runId);
     if (run?.version !== candidate.version || run.claimGeneration !== candidate.claimGeneration || recordedFailure(input.repositories, run) !== undefined) continue;
     const held = heldRecheck(input.repositories, run);
     if (held !== undefined && authenticateDescendantHome(input.repositories, run, homeWorkflow)
-      && input.repositories.dependencies.readiness(run.envelope.runId, "join").state === "ready") restoreProvedRecheck(input, run, held);
+      && input.repositories.dependencies.readiness(run.envelope.runId, "join").state === "ready") restored = restoreProvedRecheck(input, run, held);
   }
+  return restored;
 }

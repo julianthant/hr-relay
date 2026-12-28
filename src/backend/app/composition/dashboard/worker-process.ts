@@ -14,9 +14,9 @@ import type { MonotonicDeadlineScheduler } from "../../../runtime/scheduling/dea
 import { createWorkerPool, WorkerPoolError, type WorkerMemberView, type WorkerPool, type WorkerPoolMember } from "../../../runtime/workers/worker-pool.js";
 import { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
-import { claimFailure, coldCapacityLifecycle, createWorkerDemand, openWorkerSlots, prepareWorkerLaunch } from "./worker-process-capacity.js";
+import { claimFailure, coldCapacityLifecycle, createWorkerDemand, openWorkerSlots } from "./worker-process-capacity.js";
+import { prepareWorkerLaunch, trackWorkerStarts } from "./worker-process-start.js";
 import { profileCleanup, type WorkerCliLaunchSpec, type WorkerProcessSpawner } from "./worker-spawner.js";
-
 export interface WorkerPoolCompositionInput {
   readonly admission: RuntimeAdmission;
   readonly sessionGeneration: number;
@@ -95,7 +95,7 @@ function openPool(input: WorkerPoolCompositionInput, state: PoolState, work: {
     if (reason === "crashed") try { work.demand().settleCrash(view, respawn); } catch (error) { input.onFault(workerFault(error), { workerId: view.member.workerId }); }
     if (reason !== "reset") serviceWaiting();
   };
-  const pool: WorkerPool = createWorkerPool({
+  const pool = trackWorkerStarts(createWorkerPool({
     profileId, sessionGeneration: input.sessionGeneration, clock: input.clock, scheduler: input.scheduler, ids: input.ids,
     platform: input.platform ?? process.platform,
     hasQueuedWork: queuedWork,
@@ -115,7 +115,7 @@ function openPool(input: WorkerPoolCompositionInput, state: PoolState, work: {
     onChange: onMemberChange,
     onFault: (member, error, pid) => { input.onFault(workerFault(error), { workerId: member.workerId, ...(pid === undefined ? {} : { pid }) }); },
     onStopChannelClosed: (_member, error) => { input.onStopChannelClosed?.(workerFault(error)); },
-  });
+  }));
   return { pool, queuedWork };
 }
 function memberTargets(pool: WorkerPool) {

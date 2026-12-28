@@ -942,6 +942,9 @@ Preflight and when a worker finishes stopping. Shutdown retains custody of pause
 The lifecycle service checks the queued version, workflow, dependencies, command audit and
 original park again in one transaction. A changed or claimed run stays with its current owner.
 A failed start with no poller still reports the startup failure when another slot must wait.
+For a queued Check, startup waits for the automatic replacement to report ready or finish
+exiting. If both launches fail, Relay retains the first error and reports whether the save
+returned to its park. This wait does not start another worker.
 Each Check must trace back to the command that parked the write, even when only one park
 appears in the timeline. Relay matches that event to the journal for the exact run version
 and verifies each earlier restoration against its own Check request, attempt and audit,
