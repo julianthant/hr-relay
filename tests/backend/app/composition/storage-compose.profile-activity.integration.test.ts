@@ -46,7 +46,8 @@ async function fixture() {
   const clock = manualClock(new Date(AT));
   const context = composeSelectedProfileStorage({ machineAdmission: f.machine, admission: f.admission, credentials: boundProfileCredentials(f.admission), clock, hostFacts: { primaryDisplay: null } });
   bindFixtureLogQueue(context.database);
-  const lifecycle = new RunRecordService({ database: context.database, clock, ids: { uuid: randomUUID }, publishQueued: () => { throw new Error("activity proof cannot enqueue"); } });
+  const lifecycle = new RunRecordService({ database: context.database, clock, ids: { uuid: randomUUID },
+    resolveDescriptor: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined, publishQueued: () => { throw new Error("activity proof cannot enqueue"); } });
   const input = { admission: f.admission, database: context.database, clock, lifecycle };
   return { ...f, context, input, profileId: f.admission.profileBinding.profileId,
     async cleanup() { await context.account.close(); context.database.close(); await f.close(); } };

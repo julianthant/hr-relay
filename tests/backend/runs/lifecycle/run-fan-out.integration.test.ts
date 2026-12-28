@@ -19,6 +19,10 @@ import { personLookupDescriptor } from "../../../support/helpers/registered-work
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 
+function resolvePersonLookup(id: string) {
+  return id === personLookupDescriptor.id ? personLookupDescriptor : undefined;
+}
+
 const roots: string[] = [];
 const databases: AuthorityDatabase[] = [];
 const profiles: { close(): Promise<void> }[] = [];
@@ -83,8 +87,9 @@ describe("fanOutQueuedRuns", () => {
     const profile = await createBoundProfileFixture();
     const database = await openDatabase(profile);
     const clock = manualClock(new Date(NOW));
-    const lifecycle = new RunRecordService({ database, clock, ids: sequentialIdFactory("a"), publishQueued: () => {} });
     const descriptor = { ...personLookupDescriptor, enqueue: "supersede-active" as const };
+    const lifecycle = new RunRecordService({ database, clock, ids: sequentialIdFactory("a"),
+      resolveDescriptor: id => id === descriptor.id ? descriptor : undefined, publishQueued: () => {} });
     const seed = (sessionId: string, eid: string) => database.withAuthorityTransaction(repositories => fanOutQueuedRuns(
       repositories, lifecycle, message => { throw new Error(message); }, {
         descriptor,
@@ -130,7 +135,8 @@ describe("fanOutQueuedRuns", () => {
 
   it("refuses to adopt an existing session id and enqueues nothing for it", async () => {
     const database = await openDatabase();
-    const lifecycle = new RunRecordService({ database, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("a"), publishQueued: () => {} });
+    const lifecycle = new RunRecordService({ database, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("a"),
+      resolveDescriptor: resolvePersonLookup, publishQueued: () => {} });
     const sessionId = "bbbbbbbb-0007-4000-8000-000700000000";
     const fanOut = (commandId: string, eid: string) => database.withAuthorityTransaction(repositories => fanOutQueuedRuns(
       repositories, lifecycle, message => { throw new Error(message); }, {
@@ -152,7 +158,8 @@ describe("fanOutQueuedRuns", () => {
 
   it("refuses a later active item and leaves none of the fan-out enqueued", async () => {
     const database = await openDatabase();
-    const lifecycle = new RunRecordService({ database, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("a"), publishQueued: () => {} });
+    const lifecycle = new RunRecordService({ database, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("a"),
+      resolveDescriptor: resolvePersonLookup, publishQueued: () => {} });
     const fanOut = (sessionId: string, eids: readonly string[]) => database.withAuthorityTransaction(repositories => fanOutQueuedRuns(
       repositories, lifecycle, message => { throw new Error(message); }, {
         descriptor: personLookupDescriptor,
@@ -219,7 +226,8 @@ describe("fanOutQueuedRuns", () => {
     const stepOmissions = [{ step: "kronos-timecard", facts: { lastDayWorked: "06/18/2026", separationDate: "06/19/2026" } }];
     database.withAuthorityTransaction((repositories) => fanOutQueuedRuns(
       repositories,
-      new RunRecordService({ database, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("a"), publishQueued: () => {} }),
+      new RunRecordService({ database, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("a"),
+        resolveDescriptor: resolvePersonLookup, publishQueued: () => {} }),
       (message) => { throw new Error(message); },
       {
         descriptor: personLookupDescriptor,
@@ -238,7 +246,8 @@ describe("fanOutQueuedRuns", () => {
     const database = await openDatabase();
     database.withAuthorityTransaction((repositories) => fanOutQueuedRuns(
       repositories,
-      new RunRecordService({ database, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("a"), publishQueued: () => {} }),
+      new RunRecordService({ database, clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("a"),
+        resolveDescriptor: resolvePersonLookup, publishQueued: () => {} }),
       (message) => { throw new Error(message); },
       {
         descriptor: personLookupDescriptor,

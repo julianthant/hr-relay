@@ -71,16 +71,15 @@ describe("the served queue's Duo wait", () => {
       return workerSlots.allocate({ workflow: queued.workflow, poolIndex: 1, now: queued.ts });
     });
     const unexpected = (): never => { throw new Error("unexpected write or Activity read"); };
-    const runReader = new RunRecordService({ database: w.database, clock: w.clock, ids: { uuid: unexpected }, publishQueued: unexpected });
+    const runReader = new RunRecordService({ database: w.database, clock: w.clock, ids: { uuid: unexpected },
+      resolveDescriptor: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined, publishQueued: unexpected });
     const runtime = w.database.authority.runtimeConfig.get();
     assert.ok(runtime);
     const claimed = runReader.claimNext({ commandId: uuidOf(30), workflow: queued.workflow, workerId: slot.workerId,
       runtimeConfig: { generation: runtime.generation, settingsRevision: runtime.settingsRevision,
         settingsFingerprint: runtime.settingsFingerprint, configFingerprint: runtime.configFingerprint } });
     assert.ok(claimed.state === "applied");
-    // What the claimed worker publishes once its browser starts Duo sign-in.
     const emitted = workerActivityOf({ browsing: ["authenticating"], claimedRun: claimed.run.envelope.runId, paused: false, standing: undefined });
-    // The pool parses every child message with this schema and faults the worker on a refusal.
     const received = WorkerChildMessageSchema.parse(JSON.parse(JSON.stringify({ kind: "worker-activity", activity: emitted })));
     assert.ok(received.kind === "worker-activity");
     const worker = runningWorkerView(slot, { activity: received.activity });

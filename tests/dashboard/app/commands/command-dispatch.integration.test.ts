@@ -79,6 +79,7 @@ async function createHarness(): Promise<{
     database,
     clock,
     ids,
+    resolveDescriptor: id => id === personLookupDescriptor_m0.id ? personLookupDescriptor_m0 : undefined,
     publishQueued: () => {},
   });
 

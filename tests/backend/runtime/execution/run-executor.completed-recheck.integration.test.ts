@@ -15,7 +15,6 @@ import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/w
 import { absentProbeEvidence, WRITE_FIXTURE_EID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { approvedWriteDescriptor, phasedWriteFixture } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
-
 const { cleanup, roundTrip, resolutionCommand } = createParkedWriteRoundTripTestWorld();
 afterEach(cleanup);
 
@@ -406,7 +405,8 @@ async function recoverApprovedRun(external = false) {
     assert.equal(kernel.execute(answer).state, "applied");
     assert.equal(kernel.execute(answer).state, "already-applied");
   }
-  const lifecycle = new RunRecordService({ database, clock, ids: { uuid: randomUUID }, publishQueued: () => {} });
+  const lifecycle = new RunRecordService({ database, clock, ids: { uuid: randomUUID },
+    resolveDescriptor: id => id === descriptor.id ? descriptor : undefined, publishQueued: () => {} });
   const { workerId } = testWorkerLifetime(database, descriptor.id, 1);
   const claim = lifecycle.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId, runtimeConfig: selectRunRuntime(database.authority) });
   assert.ok(claim.state === "applied" && claim.run.envelope.runId === runId);
