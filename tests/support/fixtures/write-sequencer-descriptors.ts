@@ -189,12 +189,10 @@ export const writeFixtureDescriptorAtVersion2 = buildDescriptor("receipt", {
   contractFingerprint: WRITE_FIXTURE_MOVED_FINGERPRINT,
   version: 2,
 });
-
 export const writeFixtureDescriptorWithChangedInput = buildDescriptor("receipt", { contractFingerprint: WRITE_FIXTURE_MOVED_FINGERPRINT, memo: true });
 export const writeFixtureSaveDescriptorAfterUnrelatedEdit = buildDescriptor("save-verify", {
   contractFingerprint: WRITE_FIXTURE_MOVED_FINGERPRINT,
 });
-
 export function writeFixtureTransactionNode(
   descriptor: AnyWorkflowDescriptor,
 ): Extract<RuntimeFlowNode, { kind: "transaction" }> {
@@ -285,14 +283,17 @@ export function phasedWriteFixture(review: boolean | "bound" | "unrelated" | "ch
   return { descriptor, commit };
 }
 
-export const approvedWriteDescriptor = (external = false) => defineWorkflowDescriptor({ ...descriptorMetadata({}, WriteFixtureCanonicalInput),
+export const approvedWriteDescriptor = (external = false, beforePrepare?: () => void) => defineWorkflowDescriptor({ ...descriptorMetadata({}, WriteFixtureCanonicalInput),
   flow: flow(WriteFixtureInput).gate("approval", external ? {
       dependsOn: [], label: "Release", resolvedBy: "external", result: z.strictObject({ approved: z.boolean() }),
       subscribes: { kind: "external", sourceId: "release", correlationKey: "eid", event: WriteFixtureInput.extend({ approved: z.boolean() }) },
       resolve: (event: { approved: boolean }) => ({ approved: event.approved }),
     } : { dependsOn: [], label: "Release", result: z.strictObject({ approved: z.literal(true) }), resolvedBy: "operator" })
     .transaction(WRITE_FIXTURE_NODE_ID, { dependsOn: ["approval"],
-      prepare: { uses: WriteFixturePrepare, bind: ({ input }) => ({ eid: input.eid }) },
+      prepare: { uses: WriteFixturePrepare, bind: ({ input }) => {
+        beforePrepare?.();
+        return { eid: input.eid };
+      } },
       commit: { uses: WriteFixtureCommit, bind: ({ input }) => ({ eid: input.eid }) },
       dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000,
     }).build({ schema: WriteFixtureCommit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output }),

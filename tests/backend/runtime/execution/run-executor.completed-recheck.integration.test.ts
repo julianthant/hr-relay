@@ -1,5 +1,5 @@
 import { pauseAtPrerequisite, recoverInterruptedCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
-import { requireApprovalProof } from "../../../support/helpers/backend/held-check-replays.js";
+import { interruptedBinding, requireApprovalProof } from "../../../support/helpers/backend/held-check-replays.js";
 import { createGateSourceRuntime, type GateSourcePort } from "../../../../src/backend/runtime/gates/gate-source-runtime.js";
 import { GateIdSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { lifecycleCommandId, RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
@@ -369,8 +369,8 @@ function releaseSource(h: Pick<Awaited<ReturnType<typeof roundTrip>>, "database"
     }
   } };
 }
-async function recoverApprovedRun(external = false) {
-  const descriptor = approvedWriteDescriptor(external);
+async function recoverApprovedRun(external: boolean, binding: ReturnType<typeof interruptedBinding>) {
+  const descriptor = approvedWriteDescriptor(external, binding.prepare);
   const h = await roundTrip(descriptor, undefined, descriptor);
   const { database, kernel, clock } = h;
   const source = external ? releaseSource(h, descriptor) : undefined;
@@ -406,9 +406,8 @@ async function recoverApprovedRun(external = false) {
   assert.equal(database.authority.runs.get(target.runId)?.envelope.continuation?.gates[0]?.runId, runId);
   return { h, runId: target.runId };
 }
-
-async function queuedApprovedWrite(external = false) {
-  const { h, runId } = await recoverApprovedRun(external);
+async function queuedApprovedWrite(external = false, binding = interruptedBinding()) {
+  const { h, runId } = await recoverApprovedRun(external, binding);
   const { world, database, kernel } = h;
   world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
   world.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("lost submission reply"); };
@@ -423,7 +422,6 @@ async function queuedApprovedWrite(external = false) {
   assert.equal(kernel.execute(request).state, "already-applied");
   return { h, parked, world, writeIntentId, intentGeneration, original, runId };
 }
-
 async function restartedApprovedWrite(external = false) {
   const { h, world, writeIntentId, intentGeneration, original, runId } = await queuedApprovedWrite(external);
   const restarted = h.restart();
@@ -588,7 +586,9 @@ it.each(["result", "missing event", "wrong trace", "wrong attempt"] as const)("h
 });
 
 it.each([[false, "cold"], [true, "cold"], [false, "held"], [true, "held"]] as const)("restores a paused successor with external approval %s through %s", async (external, recovery) => {
-  const { h, parked, world, runId } = await queuedApprovedWrite(external);
+  const binding = interruptedBinding();
+  const { h, parked, world, runId } = await queuedApprovedWrite(external, binding);
+  binding.arm();
   const descriptor = approvedWriteDescriptor(external);
   const offset = world.events.length;
   await pauseAtPrerequisite(h.kernel, h.clock, ["submit-write"], () => h.resume(external ? releaseSource(h, descriptor).runtime : undefined));

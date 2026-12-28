@@ -105,3 +105,15 @@ export function requireApprovalProof(database: AuthorityDatabase, descriptor: An
   assert.deepEqual(ports.runs.get(runId), paused);
   assert.deepEqual(ports.writeIntents.listByRun(runId), intents);
 }
+
+export function interruptedBinding() {
+  let armed = false;
+  return {
+    arm() { armed = true; },
+    prepare() {
+      if (!armed) return undefined;
+      armed = false;
+      throw new Error("Synthetic unavailable prepare input before probe");
+    },
+  };
+}

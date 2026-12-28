@@ -1,3 +1,4 @@
+import { interruptedBinding } from "../../../support/helpers/backend/held-check-replays.js";
 import { timelineCheckpointReference } from "../../../../src/models/events/timeline.js";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { WORK_CONTROL_POLL_MS } from "../../../../src/backend/runtime/workers/worker-loop.js";
@@ -44,9 +45,9 @@ function substituteCheckpoint(database: AuthorityDatabase) {
     output: { ...original.output, value: { eid: OTHER_EID } } }).state, "inserted");
 }
 
-async function prerequisiteWorld(replay: "checkpoint" | "always-rerun") {
+async function prerequisiteWorld(replay: "checkpoint" | "always-rerun", binding?: ReturnType<typeof interruptedBinding>) {
   const source = { eid: String(WRITE_FIXTURE_EID) };
-  const { commit, descriptor } = prerequisiteWriteFixture(replay, () => source.eid);
+  const { commit, descriptor } = prerequisiteWriteFixture(replay, () => source.eid, undefined, binding?.prepare);
   const h = await roundTrip(descriptor, undefined, descriptor, commit);
   const request = (type: "recheck-write" | "resolve-write-absent", runId: string = WRITE_FIXTURE_RUN_ID) => {
     const intent = parkedIntent(h.database);
@@ -349,7 +350,8 @@ it("restores a retry paused before resubmission with the earlier run's replayed 
 });
 
 it.each(["cold", "held"] as const)("replays the fresh predecessor after Resume and restores through %s", async recovery => {
-  const { h, request, descriptor } = await prerequisiteWorld("always-rerun");
+  const binding = interruptedBinding();
+  const { h, request, descriptor } = await prerequisiteWorld("always-rerun", binding);
   const runId = WRITE_FIXTURE_RUN_ID;
   assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
   const parked = h.database.authority.runs.get(runId);
@@ -361,6 +363,7 @@ it.each(["cold", "held"] as const)("replays the fresh predecessor after Resume a
   const resumed = resumeCheck(h.database, h.clock, first, descriptor);
   const selected = resumed.envelope.continuation?.checkpoints.find(row => row.nodeId === "eligible");
   assert.ok(selected && selected.claimGeneration === Number(first.claimGeneration));
+  binding.arm();
   await pauseAtPrerequisite(h.kernel, h.clock, ["submit-write"], () => h.resume());
   const { database } = h.restart();
   const { runs, timelineEvents, runCheckpoints } = database.authority;

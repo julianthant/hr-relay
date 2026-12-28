@@ -52,7 +52,7 @@ export function branchWriteFixture(choose: () => "current" | "former", eids: Rea
 }
 
 export function prerequisiteWriteFixture(replay: "checkpoint" | "always-rerun", readEid = () => String(WRITE_FIXTURE_EID),
-  commit = matchingWriteCommit(false)) {
+  commit = matchingWriteCommit(false), beforePrepare?: () => void) {
   const descriptor = defineWorkflowDescriptor({
     ...definition,
     timeline: [
@@ -66,6 +66,10 @@ export function prerequisiteWriteFixture(replay: "checkpoint" | "always-rerun", 
       .step("confirmed", eligibilityRead, { dependsOn: [], replay: "checkpoint", bind: ({ input }) => ({ eid: input.eid }) })
       .step("eligible", eligibilityRead, { dependsOn: [], replay, bind: () => ({ eid: EidSchema.parse(readEid()) }) })
       .transaction(WRITE_FIXTURE_NODE_ID, { ...save, dependsOn: ["confirmed", "eligible"],
+        prepare: { uses: WriteFixturePrepare, bind: ({ input }) => {
+        beforePrepare?.();
+        return { eid: input.eid };
+      } },
         commit: { uses: commit, bind: ({ outputs }) => ({ eid: outputs.eligible.eid }) } })
       .build({ schema: commit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output }),
   });

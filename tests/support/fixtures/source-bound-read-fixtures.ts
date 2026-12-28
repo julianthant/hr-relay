@@ -42,11 +42,8 @@ export function sourceBoundReadStores(world: WriteFixtureWorld, failOnCall?: num
   let calls = 0;
   const retry = contract === retryingRead ? { attempts: 2, backoffMs: 17, retryOn: "transient" } as const : undefined;
   const task = defineTask(contract, { sessions: [], ...(retry ? { retry } : {}), async run({ input, ctx }) {
-    if (retry && calls === 1) {
-      calls += 1;
-      ctx.fail("provider-unavailable", "Synthetic temporary read failure", { transient: true });
-    }
     calls += 1;
+    if (retry && calls === 2) ctx.fail("provider-unavailable", "Synthetic temporary read failure", { transient: true });
     if ((typeof failOnCall === "number" ? calls === failOnCall : failOnCall?.includes(calls)) || failedReadCalls.get(world)?.includes(calls)) throw new Error("fixture downstream failure");
     ctx.recordData({ direction: "read", field: "eid", value: input.eid });
     onRead?.();
