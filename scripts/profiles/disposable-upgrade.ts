@@ -28,7 +28,7 @@ async function copyStoppedProfile(): Promise<string> {
     throw new Error("disposable-upgrade-source-refused");
   }
   const temporary = realpathSync(tmpdir());
-  assertDisposableDirectory(temporary, host);
+  assertDisposableDirectory(temporary, host, "temporary");
   for (const directory of [join(source, ".tracker"), join(source, ".tracker", "data")]) {
     if (!lstatSync(directory).isDirectory()) throw new Error("disposable-upgrade-source-refused");
   }
@@ -39,6 +39,7 @@ async function copyStoppedProfile(): Promise<string> {
   const control = z.looseObject({ workspace: z.literal(source) });
   const workspace = mkdtempSync(join(temporary, "relay-upgrade-"));
   try {
+    assertDisposableDirectory(workspace, host);
     copyDisposableProfile(source, workspace, "tracker");
     for (const file of rehearsalControlFiles) {
       const record = readControl(join(workspace, file));

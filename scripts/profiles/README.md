@@ -70,11 +70,14 @@ From the checkout whose code you want to prove, run
 `npx tsx scripts/profiles/disposable-upgrade.ts --copy-only` with no workspace overrides.
 The command takes the development launcher lock and then the lifetime lock. It checks
 that Development is a canonical directory separate from production, staging, the branch
-root and each registered branch, including aliases. It then refuses a pending or
-unreadable shutdown backup record, including one still marked `stopping`. It checks
-that the temporary directory is separate from production,
-staging, development and branch storage, including aliases. It then copies the tracker
-into a marked temporary directory and rebinds its three workspace records.
+root and each registered branch, including aliases. Before reading shutdown state, it
+checks that the temporary parent is separate from installed profiles and the branch
+root and is neither a registered folder nor inside one. It refuses a pending or
+unreadable shutdown backup record, including one still marked `stopping`. A registered
+folder can share the temporary parent with a fresh copy. Before copying the tracker
+and whenever Relay opens the copy, it checks that the copy itself does not overlap
+any installed profile, the branch root or any registered folder, including aliases.
+The command marks the copy and rebinds its three workspace records.
 It releases both locks before printing the path and exits without starting Relay.
 
 For a guarded upgrade, keep that copy and use the same code for both starts. Follow the

@@ -49,22 +49,20 @@ function assertSeparateWorkspace(workspace: string, installedRoots: readonly str
   }
 }
 
-function assertCopyDirectory(workspace: string, host: ApplicationDataHostFacts, role: "source" | "destination"): void {
+function assertCopyDirectory(workspace: string, host: ApplicationDataHostFacts, role: "source" | "temporary" | "destination"): void {
   const overlaps = (path: string) => within(path, workspace) || within(workspace, path);
   const branches = branchProfilesRoot(host);
   const roots = RuntimeProfileSchema.options
-    .filter(profile => role === "destination" || profile !== "development")
+    .filter(profile => role !== "source" || profile !== "development")
     .map(profile => installedApplicationDataWorkspace(host, profile));
   roots.push(branches);
   if (roots.some(overlaps)) throw new Error("disposable-profile-overlaps-installed-profile");
-  if (role === "destination" && (realpathSync(workspace) !== workspace || !lstatSync(workspace).isDirectory())) {
+  if (role !== "source" && (realpathSync(workspace) !== workspace || !lstatSync(workspace).isDirectory())) {
     throw new Error("disposable-profile-directory-refused");
   }
   assertSeparateWorkspace(workspace, roots, overlaps);
-  if (role === "source") {
-    const registered = readRegistry(branches).map(row => join(branches, row.binding.folder));
-    assertSeparateWorkspace(workspace, registered, overlaps);
-  }
+  const registered = readRegistry(branches).map(row => join(branches, row.binding.folder));
+  assertSeparateWorkspace(workspace, registered, role === "temporary" ? path => within(path, workspace) : overlaps);
 }
 
 export function developmentCopySource(host: ApplicationDataHostFacts): string {
@@ -76,8 +74,8 @@ export function developmentCopySource(host: ApplicationDataHostFacts): string {
   return source;
 }
 
-export function assertDisposableDirectory(workspace: string, host: ApplicationDataHostFacts): void {
-  assertCopyDirectory(workspace, host, "destination");
+export function assertDisposableDirectory(workspace: string, host: ApplicationDataHostFacts, role: "temporary" | "destination" = "destination"): void {
+  assertCopyDirectory(workspace, host, role);
 }
 
 function validateDisposableProfileWorkspace(workspace: string): string {
