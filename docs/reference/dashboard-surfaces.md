@@ -198,8 +198,16 @@ recorded, or Partly recorded when an earlier pass has a time, unless a readable 
 it did. It never says Not run, because it started. Its stage follows from its substeps unless the stage
 itself failed or was cancelled.
 
-A run works on one step at a time. While it is running, a step without a recorded end uses the same
-labels once any of these shows that it is over:
+A run works on one step at a time. Queue and Run Detail read the current step from the run's stored
+position: the step it is running, the review it is parked at, or the step whose child runs it waits for.
+Only that step and its stage are In progress. An earlier start without a recorded end says Not recorded
+or Partly recorded in the timeline and its card. Its line in Logs says Not recorded and does not spin. A stage
+the run has left with only part of its record says Partly recorded or Not recorded. A step without a
+record says Not recorded when a later step has run, and stays Upcoming when none has. A stage with no
+record at all also stays Upcoming.
+
+A run that was just claimed, or whose write is parked, has no stored position. Then a step without a
+recorded end uses the same labels once any of these shows that it is over:
 
 - A later step has started or its review is open, in the same stage or a later one.
 - A step before it that already had a record has run again. A run repeats some steps when it continues
@@ -208,10 +216,9 @@ labels once any of these shows that it is over:
 
 A skipped step does not count. A step that runs again is In progress, and so is an open step with nothing
 after it. A stage that is waiting or has failed keeps its own status while its earlier steps use these
-labels. A stage in progress is no longer current once the run has moved to another stage. After an earlier
-stage repeats, a stage with a step still to come stays In progress while no step is open, because it may be
-waiting on a child run. When a child run of the same stage is running and needs no answer, Logs has no
-record of which step the run waits on, so an earlier step without a recorded end stays In progress.
+labels. A stage in progress is no longer current once the run has moved to another stage. Without a stored
+position, a stage with a step still to come stays In progress after an earlier stage repeats while no step
+is open, because it may be waiting on a child run.
 
 A failed or cancelled run says Not reached only when its last recorded step is the stop: a recorded
 failure or cancellation, or a review that is still open. A last step without a recorded end proves
