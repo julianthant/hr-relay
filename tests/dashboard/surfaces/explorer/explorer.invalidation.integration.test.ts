@@ -49,7 +49,9 @@ it("retains the selected Explorer definition across hidden resets and reads it o
   const requests: string[] = [];
   const send = globalThis.fetch;
   vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
-    requests.push([init?.method ?? "GET", new URL(String(url)).pathname].join(" "));
+    const request = typeof url !== "string" && "url" in url;
+    const method = init?.method ?? (request ? url.method : "GET");
+    requests.push([method, new URL(request ? url.url : url).pathname].join(" "));
     assert.ok(init?.signal);
     signals.push(init.signal);
     if (requests.length === 3) return held.promise;

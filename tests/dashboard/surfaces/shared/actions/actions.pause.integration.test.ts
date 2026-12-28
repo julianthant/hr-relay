@@ -26,7 +26,8 @@ it("queues Resume on the same Queue row until the real Pause reply arrives", asy
     const before = await relay.queueRow(runId);
     const send = globalThis.fetch;
     vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
-      if (!String(url).endsWith("/api/v1/commands") || typeof init?.body !== "string") return send(url, init);
+      const href = typeof url === "string" ? url : "url" in url ? url.url : url.href;
+      if (!href.endsWith("/api/v1/commands") || typeof init?.body !== "string") return send(url, init);
       const command = RunCommandRequestSchema.parse(JSON.parse(init.body));
       sent.push([command.type, command.target]);
       const response = await send(url, init);
