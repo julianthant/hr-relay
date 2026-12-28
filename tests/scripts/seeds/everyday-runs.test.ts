@@ -66,7 +66,9 @@ const readRow = (field: string, value: string) => ({ matches: [{ sheet, row: 14,
   captured: [{ source, sheet, rows: [{ row: 14, values: [{ field, value }, { field: "fullName", value: "Synthetic Taylor" }] }] }] });
 const noRow = { captured: null, matches: [] };
 const agrees = { mismatches: [], review: null };
-const differs = { mismatches: [{ source, sheet, row: 14, field: "fullName", expected: "Synthetic Taylor", actual: "Synthetic Casey" }], review: true };
+const nameDiffers = (actual: string) => ({
+  mismatches: [{ source, sheet, row: 14, field: "fullName", expected: "Synthetic Taylor", actual }], review: true });
+const differs = nameDiffers("Synthetic Casey");
 
 it.each([
   ["person-lookup", [
@@ -80,7 +82,7 @@ it.each([
   ]],
   ["onboarding", [
     ["reference-fields-start", { ...readRow("email", "casey.synthetic@example.test"), ...agrees }],
-    ["reference-fields-crm-source", { ...noRow, ...differs }],
+    ["reference-fields-crm-source", { ...noRow, ...nameDiffers("Casey Synthetic") }],
   ]],
   ["work-study", [
     ["reference-fields-start", { ...readRow("eid", "10000001"), ...agrees }],
