@@ -13,7 +13,7 @@ import { sha256Hex } from "../../src/rules/validation/sha256.js";
 import { JsonValueSchema } from "../../src/rules/validation/canonical-json.js";
 import { projectRunTimeline } from "../../src/workflow-kit/workflow-definition.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
-import { seedSettlements, seedWaitGate } from "./seed-walk.js";
+import { browserSystem, seedSettlements, seedWaitGate } from "./seed-walk.js";
 
 export const seedStates = ["succeeded", "failed", "waiting", "paused", "cancelled", "needs-review"] as const;
 type SeedState = typeof seedStates[number];
@@ -77,9 +77,10 @@ function seedSteps(context: ReturnType<typeof seedContext>) {
   const spanless = new Set<string>(runtimeNodes.filter(node => node.kind === "gate" || node.kind === "child-run").map(node => node.id));
   const tasks = new Set<string>(runtimeNodes.filter(node => node.kind === "task" && settlements.get(node.id) === "run").map(node => node.id));
   const candidates = timelineNodes.filter(node => !spanless.has(node.id));
-  const position = state === "needs-duo" ? 0 : Math.max(Math.min(1, candidates.length - 1),
+  const position = Math.max(Math.min(1, candidates.length - 1),
     live?.workerId !== undefined ? Math.floor(candidates.length / 2) : Number.parseInt(hash.slice(4, 8), 16) % candidates.length);
   const step = writeNode !== undefined ? timelineNodes.find(node => node.id === writeNode.id)
+    : state === "needs-duo" ? candidates.find(node => tasks.has(node.id) && browserSystem(workflow, node.id) !== undefined)
     : candidates.slice(0, position + 1).findLast(node => tasks.has(node.id)) ?? candidates.find(node => tasks.has(node.id));
   if (step === undefined || settlements.get(step.id) !== "run") throw new Error(`seed-copy-step-missing: ${workflow.id}/${state}`);
   const title = demoPersonName(state === "needs-review" && writeNode === undefined ? "interrupted" : state);

@@ -184,7 +184,8 @@ at Extract. In Onboarding, the running example shows step 5 of 7 and keeps later
 The Onboarding examples follow an existing person, so the completed one previews the concurrent hire,
 leaves the actions that need its receipt pending and marks the new-hire actions as
 Skipped · Another path was selected. Oath Signature examples follow a
-signed oath and skip the unsigned path the same way.
+signed oath and skip the unsigned path the same way. A sample waiting for Duo asks for the system its
+current action opens.
 
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
 identity disclosure, and available actions. During a Duo wait, the card reads “Waiting for your Duo

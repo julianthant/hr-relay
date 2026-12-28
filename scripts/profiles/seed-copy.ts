@@ -22,7 +22,7 @@ import { CopySampleSessionSchema, SAMPLE_WORKER_ORDINAL_FLOOR, sampleWorkerId, t
 import configuredWorkflowSources from "../../config/dashboard-workflow-sources.json" with { type: "json" };
 import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../src/models/config/dashboard-workflow-sources.js";
 import { liveStates, seedDigest, seedNamespace, seedRun, seedStates, type SeedSlot } from "./seed-run.js";
-import { seedWaitGate } from "./seed-walk.js";
+import { browserSystem, seedWaitGate } from "./seed-walk.js";
 
 type SeedState = typeof seedStates[number];
 type LiveState = typeof liveStates[number];
@@ -143,8 +143,11 @@ function planLiveRuns(now: Date, descriptors: readonly AnyWorkflowDescriptor[], 
 
 function sampleSession({ session, state, workflow }: ReturnType<typeof planLiveRuns>["sessions"][number], run: RunRecord | undefined): CopySampleSession {
   const systems = BrowserSystemIdSchema.array().parse(workflowProjections(workflow).systems);
-  const browsers = systems.map((system, index) => ({ system, duo: state === "needs-duo" && index === 0,
-    health: index > 0 || state === "idle" || state === "stopped" ? "authenticated" as const
+  const active = state !== "needs-duo" ? systems[0]
+    : run?.lifecycle.state === "running" ? browserSystem(workflow, run.lifecycle.currentNodeId) : undefined;
+  if (state === "needs-duo" && active === undefined) throw new Error(`seed-copy-duo-system-missing: ${workflow.id}`);
+  const browsers = systems.map(system => ({ system, duo: state === "needs-duo" && system === active,
+    health: system !== active || state === "idle" || state === "stopped" ? "authenticated" as const
       : state === "needs-duo" || state === "starting" || state === "waiting" ? "starting" as const : "unknown" as const }));
   return CopySampleSessionSchema.parse({ ...session, ...(run === undefined ? {} : { runId: run.envelope.runId, startedAt: run.envelope.enqueuedAt }), browsers });
 }

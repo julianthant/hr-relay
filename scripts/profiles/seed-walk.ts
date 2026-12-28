@@ -1,7 +1,7 @@
 import { REFERENCE_CHECK_ID, referenceComparisonForGate, referenceReviewId } from "../../src/models/processing/workbooks/reference-identity.js";
 import { evaluateNodeCondition } from "../../src/models/workflow/node-condition.js";
 import type { JsonObject, JsonValue } from "../../src/rules/validation/canonical-json.js";
-import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
+import { descriptorRuntimeNodes, workflowProjections, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
 
 type RuntimeNode = ReturnType<typeof descriptorRuntimeNodes>[number];
 type SeedSettlement = "run" | "skip" | "unselected" | "empty-join" | "join" | "preview" | "omit" | "wait";
@@ -29,6 +29,12 @@ export function seedWaitGate(workflowId: string): string | undefined {
 
 export function previewsSaves(workflow: AnyWorkflowDescriptor): boolean {
   return descriptorRuntimeNodes(workflow).some(node => node.kind === "transaction" || node.kind === "child-run" || node.kind === "task" && node.dryRun !== undefined);
+}
+
+export function browserSystem(workflow: AnyWorkflowDescriptor, nodeId: string | undefined): string | undefined {
+  const node = descriptorRuntimeNodes(workflow).find(candidate => candidate.id === nodeId);
+  if (node?.kind !== "task") return undefined;
+  return workflowProjections(workflow).systems.find(system => node.uses.id.startsWith(`${system}/`));
 }
 
 function unselectedNodes(workflow: string, nodes: readonly RuntimeNode[]) {
