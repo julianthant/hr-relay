@@ -19,7 +19,7 @@ import { sourceBoundHarness } from "../../../support/fixtures/integration/source
 import { oneTimeWriteDescriptor, unverifiedWriteDescriptor, writeFixtureDescriptorWithoutDryRunArm } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { WRITE_FIXTURE_EID, WriteFixtureCommit } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { childWriteRecoveryRoot } from "../../../support/fixtures/child-execution-write-workflow.js";
-import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
+import { compileWorkflow, defineWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { bindWorkflowDelegationTargets } from "../../../../src/workflow-kit/workflow.js";
 import { UUID_4 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 
@@ -204,11 +204,23 @@ it("limits OnBase launch to delegated filing in both modes", () => {
 
 it("retains the filing delegation restriction from the workflow definition when its ID changes", () => {
   const filing = compileWorkflow({ ...onbaseWorkflow, id: WorkflowIdSchema.parse("filing-fixture") }).descriptor;
+  assert.equal(Object.hasOwn(filing, "requiredDelegation"), false);
   for (const dryRun of [true, false]) {
     assert.equal(launchRefusal(filing, dryRun), "OnBase filing requires an Emergency Contact run");
     assert.equal(launchRefusal(filing, dryRun, { edgeId: "other" }), "OnBase filing requires an Emergency Contact run");
     assert.equal(launchRefusal(filing, dryRun, { edgeId: "onbase-filing" }), undefined);
   }
+});
+
+it.each([
+  { edgeId: "", reason: "Filing requires its parent" },
+  { edgeId: "onbase-filing", reason: " " },
+  { edgeId: "onbase-filing", reason: "Filing requires its parent", unexpected: true },
+])("refuses invalid definition-only delegation restrictions %j", requiredDelegation => {
+  assert.throws(() => defineWorkflow({
+    ...onbaseWorkflow, requiredDelegation,
+    steps: () => ({ steps: onbaseWorkflow.steps, result: onbaseWorkflow.result }),
+  }));
 });
 
 it.each([false, true])("checks the composed Oath receipt reader before worker preparation, installed %s", async installed => {
