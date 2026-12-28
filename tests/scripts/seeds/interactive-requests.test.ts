@@ -7,6 +7,7 @@ const commandId = "11111111-1111-4111-8111-111111111111", runId = "22222222-2222
 const digest = "a".repeat(64);
 const envelope = { commandId, requestedAt: "2026-11-10T12:00:00.000Z", requestedBy: "local-operator", source: "dashboard" };
 const run = { ...envelope, family: "run", target: { runId, expectedVersion: 1 } };
+const bulk = { ...envelope, family: "run", type: "cancel", bulkCommandId: commandId, targets: [{ runId, expectedVersion: 1 }], mode: "best-effort" };
 const start = (workflowId: string) => ({ ...envelope, family: "start", type: "start-run",
   target: { workflowId, startPlanId: "33333333-3333-4333-8333-333333333333", expectedVersion: 1 },
   payload: { descriptorFingerprint: digest, configFingerprint: digest, ingressSchemaHash: digest, canonicalInputSchemaHash: digest, inputFingerprint: digest } });
@@ -24,7 +25,7 @@ it.each([
   ["a cancellation", "/api/v1/commands", { ...run, type: "cancel" }, "POST"],
   ["a pause", "/api/v1/commands", { ...run, type: "pause" }, "POST"],
   ["a resume", "/api/v1/commands", { ...run, type: "resume" }, "POST"],
-  ["a bulk cancellation", "/api/v1/commands/bulk", { ...run, type: "cancel" }, "POST"],
+  ["a bulk cancellation", "/api/v1/commands/bulk", bulk, "POST"],
   ["a Person Lookup worker count", "/api/v1/commands", pool("person-lookup"), "POST"],
 ])("admits %s", async (_title, path, body, method) => {
   assert.equal(await send(path, body, method), undefined);
@@ -48,6 +49,10 @@ it.each([
   ["a workbook reference", "/api/v1/start-plans", { ...plan, workbookReferences: [{}] }, "POST"],
   ["a plan that is not JSON", "/api/v1/start-plans", "{", "POST"],
   ["an unknown command", "/api/v1/commands", { ...envelope, family: "shell", type: "open" }, "POST"],
+  ["a single cancellation sent as a bulk request", "/api/v1/commands/bulk", { ...run, type: "cancel" }, "POST"],
+  ["a bulk request without runs", "/api/v1/commands/bulk", { ...bulk, targets: [] }, "POST"],
+  ["a bulk deletion", "/api/v1/commands/bulk", { ...bulk, type: "delete" }, "POST"],
+  ["a bulk request with an unknown field", "/api/v1/commands/bulk", { ...bulk, workflowId: "separations" }, "POST"],
   ["a duplicate-slash command path", "/api/v1//commands", { ...run, type: "cancel" }, "POST"],
   ["an encoded command path", "/api/v1/%63ommands", start("separations"), "POST"],
   ["a file picker", "/api/v1/settings/path-picker", {}, "POST"],
