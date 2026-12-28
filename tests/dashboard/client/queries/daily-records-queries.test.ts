@@ -148,7 +148,7 @@ it.each(["GET", "POST"])("waits for visibility before a Records %s and its retry
     expect(fetchImpl).toHaveBeenCalledTimes(3);
     for (const [url, init] of fetchImpl.mock.calls.slice(1)) {
       expect(init?.method ?? "GET").toBe(method);
-      if (method === "POST") expect(JSON.parse(String(init?.body))).toEqual(input);
+      if (method === "POST") expect(await new Response(init?.body).json()).toEqual(input);
       else expect(Object.fromEntries(new URL(url).searchParams)).toEqual({ ...query, offset: "100" });
     }
   } finally {
