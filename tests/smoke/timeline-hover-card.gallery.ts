@@ -64,7 +64,13 @@ for (const { width, story, name, wait } of [
     await expect(elapsed).toBeVisible();
     await expect(elapsed).toHaveText(`Duo · ${wait}`);
     expect((await page.locator(".log-strip").innerText()).match(/Duo ·/gu)).toHaveLength(1);
-    await expect(page.getByText("Needs Duo", { exact: true })).toBeVisible();
+    const header = page.locator('[aria-label="Selected run logs"] header');
+    await expect(header.getByRole("heading", { name: "Alex Morgan", exact: true })).toBeVisible();
+    await expect(header).not.toContainText("Needs Duo");
+    await expect(header.locator(".log-status")).toBeEmpty();
+    await expect(header.locator(".log-status")).toHaveCSS("display", "none");
+    await expect(header.getByRole("button", { name: "Search logs" })).toBeVisible();
+    await expect(header.getByRole("button", { name: "More actions" })).toBeVisible();
     await expect(elapsed).toBeInViewport({ ratio: 1 });
     await expect(elapsed).toHaveCSS("white-space", "nowrap");
     expect(await elapsed.evaluate(node => getComputedStyle(node, "::before").content)).toBe("none");

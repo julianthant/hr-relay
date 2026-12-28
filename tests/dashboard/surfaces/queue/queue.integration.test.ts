@@ -555,16 +555,21 @@ describe("queue and run panel loading and status", () => {
     assert.match(renderToStaticMarkup(createElement(RunStateChips, { row: waiting })), /Queued/);
   });
 
-  it("says Needs Duo from the served operatorWait only, in the row and the panel header", () => {
+  it("shows Needs Duo only on the Queue row and keeps Dry run in the header during a Duo wait", () => {
     const absent = { state: "absent", reason: "none" } as const;
     const waitingOnDuo = QueueSurfaceWireSchema.parse({ ...live("awaiting-approval", { state: "present", value: "Waiting for Duo approval" }),
       operatorWait: { state: "present", kind: "duo", system: "ucpath", since: FIXTURE_NOW } });
     assert.equal(rowMarkup(waitingOnDuo).match(/aria-label="[^"]+ — needs duo(?: · [^"]+)?"/gu)?.length, 2);
     assert.match(rowMarkup(waitingOnDuo), />Needs Duo</);
     assert.doesNotMatch(rowMarkup(waitingOnDuo), />Review</);
-    assert.match(renderToStaticMarkup(createElement(RunStateChips, { row: waitingOnDuo })), />Needs Duo</);
+    assert.equal(renderToStaticMarkup(createElement(RunStateChips, { row: { ...waitingOnDuo, dryRun: false } })), "");
+    const dry = document.createElement("div");
+    dry.innerHTML = renderToStaticMarkup(createElement(RunStateChips, { row: { ...waitingOnDuo, dryRun: true } }));
+    assert.equal(dry.textContent, "Dry run");
+    assert.equal(dry.querySelectorAll(".ds-table-dot").length, 0);
     const review = QueueSurfaceWireSchema.parse({ ...live("awaiting-approval", { state: "present", value: "Waiting for Duo approval" }), operatorWait: { state: "absent" } });
     assert.match(rowMarkup(review), />Review</);
+    assert.match(renderToStaticMarkup(createElement(RunStateChips, { row: review })), />Review</);
     assert.doesNotMatch(rowMarkup(review), /Needs Duo/);
     assert.doesNotMatch(renderToStaticMarkup(createElement(RunStateChips, { row: live("running", absent) })), /Needs Duo/);
   });
