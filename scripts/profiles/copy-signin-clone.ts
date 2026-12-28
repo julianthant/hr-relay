@@ -15,6 +15,7 @@ const refusals = new Set(["admission-held", "external-settings-path-refused", "c
 
 function soleOwner(machine: RuntimeAdmission): string | undefined {
   const { activeProfileId, profiles } = machine.readProfileRegistry(), person = readyPeople(profiles).at(0);
+  if (profiles.length === 0) throw new CopySigninError(`${owner}-owner-unselected`);
   if (person === undefined || profiles.length !== 1 || person.credentialState !== "saved"
     || (activeProfileId !== null && activeProfileId !== person.profileId)
     || startupStandingForProfile(machine.lifetime, person.profileId)?.standing === "held") return undefined;
