@@ -100,7 +100,8 @@ async function directProof(mode: string) {
     const reason = 'ASSISTANT_CONVERSATION_STALE', text = ERROR_CATALOG[reason].text;
     await act(async () => response.resolve({ kind: 'result', result: { state: 'no-reply', reason, turn: null, canRetry: false } }));
     assert.equal(current.state.turn.state, 'idle');
-    assert.deepEqual(current.state.messages, []);
+    const initialMessages = current.state.messages;
+    assert.deepEqual(initialMessages, []);
     assert.equal(host.querySelectorAll('.hub-message.operator').length, 0);
     assert.ok(!host.textContent?.includes(text.split('.')[0]));
     assert.equal(host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')?.disabled, false);
