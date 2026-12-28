@@ -10,7 +10,7 @@ import { ChatGptAccountContext, type ChatGptAccountResource } from '../../../../
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { createSpreadsheetWiringAdapter } from '../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
-import { countSubscriptions, historyGates, openChat, scenario, verifyConversation } from '../../../support/helpers/dashboard/assistant-retention-scenario.js';
+import { countSubscriptions, historyGates, openChat, scenario, traceConversationReads, verifyConversation } from '../../../support/helpers/dashboard/assistant-retention-scenario.js';
 import { AssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
 import { createHubAssistantSession } from '../../../../src/dashboard/surfaces/shell/hub-assistant-model.js';
 import type { AssistantAccessView } from '../../../../src/models/dashboard/chatgpt-account.js';
@@ -41,6 +41,7 @@ it.each([
   'direct switch', 'direct cancel', 'direct cancel lost response', 'direct pushed lost response',
   'direct answer text', 'direct pushed answer text', 'direct lost answer text', 'direct switch answer text', 'pushed unidentified partial', 'pushed unidentified added',
   'mode replacement', 'direct mode replacement', 'direct pushed', 'direct pushed unidentified', 'direct refusal', 'direct uncertain', 'disabled during staging',
+  'pushed email replacement',
 ] as const)('retains the stored attachment once after %s', async mode => {
   const chat = await openChat(world);
   const { reads, relay, client, profileId, lifetime, history, chatId, change, conversation } = chat;
@@ -71,8 +72,8 @@ it.each([
   const retained = vi.spyOn(session.conversationPort, 'retain'), navigation = vi.fn(), toast = vi.fn();
   const subscriptions = countSubscriptions(session);
   let unavailable = mode.startsWith('late'), refusal: string | undefined, directSignal: AbortSignal | undefined;
-  let failedReads = 0, pushed = false;
-  const { releaseRead, heldView, early, repeated, readFailed, listFailed } = historyGates(mode, chat, stored, () => pushed);
+  let pushed = false;
+  const { releaseRead, heldView, early, repeated, readFailed, listFailed, readQuery, failedReads } = historyGates(mode, chat, stored, () => pushed);
   const storeRequest = Promise.withResolvers<void>();
   let delivery: ReturnType<typeof client.assistantRespond> | undefined;
   const queries: AssistantQueries = {
@@ -101,19 +102,7 @@ it.each([
       if (mode.includes('lost response') || mode === 'direct lost answer text') throw new Error('Response lost after acceptance');
       return result;
     },
-    async assistantConversation(id, signal) {
-      if (unavailable || pushed || repeated || mode === 'direct failed list lost response') {
-        failedReads++;
-        throw new Error('Readback unavailable');
-      }
-      if (crossed && stored.length) {
-        const view = await conversation(id, signal);
-        heldView.resolve(view);
-        await releaseRead.promise;
-        return view;
-      }
-      return conversation(id, signal);
-    },
+    assistantConversation: (id, signal) => readQuery(id, signal, unavailable, crossed),
     async assistantChangeTurn(operation, signal) {
       operations.push(operation.operation);
       if (operation.operation === 'enqueue') attempt(operation.request);
@@ -125,6 +114,7 @@ it.each([
     },
   };
   if (direct) delete queries.assistantChangeTurn;
+  const checkReads = traceConversationReads(chat, queries);
   let turn: string | undefined;
   let controller!: ReturnType<typeof useAssistantController>;
   function Harness({ current, version, open }: { current: typeof session; version: number; open: boolean }) {
@@ -201,6 +191,7 @@ it.each([
     if (mode === 'wrapped replacement') await unread('replacement@example.test');
   }
   async function replaceOwner() {
+    if (mode === 'email replacement') await refresh('enabled', 'replacement@example.test');
     if (mode === 'port replacement') {
       port = assistantAccountPort(connected);
       await show();
@@ -212,13 +203,14 @@ it.each([
     }
   }
   async function pushConversation() {
+    if (crossed) assert.equal(observed.mock.calls.length, 0);
     observed.mockClear();
     await act(async () => {
       rows.apply([{ model: 'assistant', key: 'chats', value: { state: 'available', value: {
         serverId: crypto.randomUUID(), change: 1, chats: [{ id: chatId, change: 1 }],
       } } }]);
     });
-    const view = crossed ? await heldView.promise : await relay.waitFor(() => observed.mock.calls[0]?.[0], 'the pushed conversation');
+    const view = crossed ? await heldView() : await relay.waitFor(() => observed.mock.calls[0]?.[0], 'the pushed conversation');
     assert.ok(view.messages.some(row => row.id === stored[0]));
     assert.deepEqual([view.turnQueue?.activeId, view.turnQueue?.items.length], [null, 0]);
     pushed = true;
@@ -227,6 +219,7 @@ it.each([
       if (replaced) await refresh('enabled', 'replacement@example.test');
       else await unread();
       assert.equal(observed.mock.calls.length, 0);
+      checkReads.heldPush();
       await act(async () => { releaseRead.resolve(); });
       assert.deepEqual(controller.state.messages, messages);
       assert.deepEqual(observed.mock.calls, replaced ? [] : [[view]]);
@@ -242,16 +235,25 @@ it.each([
       await sending.value;
     });
   }
+  function checkReplacement(messages: typeof controller.state.messages, acknowledged: boolean) {
+    assert.deepEqual(controller.state.messages, messages);
+    assert.deepEqual([observed.mock.calls.length, retained.mock.calls.length, navigation.mock.calls.length, toast.mock.calls.length], [0, 0, 0, 0]);
+    checkReads.replacement(crossed, acknowledged, stored[0]);
+  }
   async function settleQueue() {
     await relay.waitFor(() => stored[0], 'a confirmed queue write');
+    const messages = controller.state.messages;
     await changeHeldAccount();
     await switchChats();
     if (mode === 'remount' || mode === 'held quota') await show(session, 2);
     assert.equal(session.conversationPort.initial().files.length, 0);
     assert.equal(host.querySelector('textarea')?.value, prompt);
     if (mode === 'aborted history') lifetime.abort();
+    const email = mode.endsWith('email replacement');
+    if (email) checkReplacement(messages, false);
     await releaseSend();
-    if (pushedFinal || crossed) assert.ok(failedReads > 0);
+    if (email) checkReplacement(messages, true);
+    if (pushedFinal || crossed) assert.ok(failedReads() > 0);
     if (crossed) assert.equal(observed.mock.calls.length, replaced ? 0 : 1);
     if (unavailable) await proveLateSend();
   }
@@ -323,7 +325,7 @@ it.each([
     assert.equal(directSignal?.aborted, cancelled || mode === 'direct mode replacement');
     await act(async () => { gate.resolve(); });
     if (repeated) {
-      assert.ok((await heldView.promise).messages.some(row => row.id === stored[0]));
+      assert.ok((await heldView()).messages.some(row => row.id === stored[0]));
       await refresh();
       await refresh();
       releaseRead.resolve();
@@ -352,6 +354,7 @@ it.each([
   }
   async function visibleOutcome() {
     await relay.waitFor(() => turn === 'idle' ? true : undefined, 'the recovered direct reply');
+    if (retry) checkReads.afterRetry();
     reads.assistantConversation = conversation;
     const storedReply = await history.outcome(chatId, attempts[0].messageId);
     assert.ok(storedReply?.text);
@@ -383,6 +386,7 @@ it.each([
       await refresh();
     }
     assert.equal(turn, 'failed');
+    if (textOnly) checkReads.beforeRetry();
     await relay.press(() => host, /^Retry$/u);
     await relay.waitFor(() => attempts.length === 2 && turn !== 'waiting' ? true : undefined, 'the completed retry');
     assert.deepEqual(attempts[1], attempts[0]);
@@ -394,6 +398,10 @@ it.each([
       assert.equal(host.querySelector('textarea')?.value, prompt);
       assert.ok(!host.querySelector('button[aria-label="Retry"]'));
       await assertBlockedSend();
+      await relay.waitFor(() => history.observedOutcome(chatId, attempts[0].messageId), 'the receipt refresh while Retry is unknown');
+      assert.equal(turn, 'unknown');
+      assert.deepEqual(controller.state.messages.map(row => row.text), [prompt]);
+      checkReads.afterRetry();
       await refresh();
       await visibleOutcome();
     }

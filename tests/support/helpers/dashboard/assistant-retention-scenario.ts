@@ -1,5 +1,6 @@
 import { replyText } from '../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js';
 import type { AssistantM1Request } from '../../../../src/models/dashboard/assistant.js';
+import type { AssistantQueries } from '../../../../src/dashboard/client/index.js';
 import { vi } from 'vitest';
 import type { createHubAssistantSession } from '../../../../src/dashboard/surfaces/shell/hub-assistant-model.js';
 import assert from 'node:assert/strict';
@@ -41,7 +42,7 @@ function transport(mode: string) {
 export function scenario(mode: string) {
   const flags = transport(mode), withWorkbook = flags.spreadsheet;
   const initialMissing = mode.includes('initial owner missing'), pushedFinal = mode.startsWith('pushed unidentified'), editedBack = mode === 'pushed unidentified edited' || mode === 'late unidentified edited text';
-  const textOnly = textScenario(mode), spreadsheet = !textOnly && withWorkbook, crossed = mode === 'crossed usage' || mode === 'email replacement', unidentified = mode.includes('unidentified');
+  const textOnly = textScenario(mode), spreadsheet = !textOnly && withWorkbook, crossed = mode === 'crossed usage' || mode === 'pushed email replacement', unidentified = mode.includes('unidentified');
   const answer = mode.endsWith('answer text'), prompt = answer ? 'include them anyway' : 'Read this note';
   const switching = mode === 'switch' || mode.startsWith('direct switch'), cancelled = switching || mode.startsWith('direct cancel');
   const names = textOnly ? [] : spreadsheet ? ['note.txt', 'sample.csv'] : ['note.txt'];
@@ -49,12 +50,25 @@ export function scenario(mode: string) {
   return { ...flags, initialMissing, pushedFinal, editedBack, textOnly, spreadsheet, crossed, unidentified, answer, prompt, switching, cancelled, names, initialKey };
 }
 
-export function historyGates(mode: string, { reads, conversation }: Awaited<ReturnType<typeof openChat>>, stored: string[], pushed: () => boolean) {
-  const releaseRead = Promise.withResolvers<void>(), heldView = Promise.withResolvers<Awaited<ReturnType<typeof conversation>>>();
+export function historyGates(mode: string, { reads, conversation, relay }: Awaited<ReturnType<typeof openChat>>, stored: string[], pushed: () => boolean) {
+  const releaseRead = Promise.withResolvers<void>();
+  let held: Awaited<ReturnType<typeof conversation>> | undefined;
+  const heldView = () => relay.waitFor(() => held, 'the stored conversation before publication');
+  let failures = 0;
 
   const early = mode === 'direct cancel before storage', repeated = mode === 'direct repeated refresh lost response';
   const readFailed = Promise.withResolvers<void>(), listFailed = Promise.withResolvers<void>();
-  let held = false;
+  async function readQuery(id: string, signal: AbortSignal | undefined, unavailable: boolean, crossed: boolean) {
+    if (unavailable || pushed() || repeated || mode === 'direct failed list lost response') {
+      failures++;
+      throw new Error('Readback unavailable');
+    }
+    if (!crossed || !stored.length) return conversation(id, signal);
+    const view = await conversation(id, signal);
+    held = view;
+    await releaseRead.promise;
+    return view;
+  }
   function gateHistory() {
     if (!mode.startsWith('direct')) return;
     const list = reads.assistantHistory;
@@ -71,15 +85,41 @@ export function historyGates(mode: string, { reads, conversation }: Awaited<Retu
       if (mode === 'direct failed list lost response' && stored.length) await listFailed.promise;
       const view = await conversation(id, signal);
       if (repeated && stored.length) {
-        held = true;
-        heldView.resolve(view);
+        held = view;
         await releaseRead.promise;
       }
       return view;
     };
   }
   gateHistory();
-  return { releaseRead, heldView, early, repeated, readFailed, listFailed };
+  return { releaseRead, heldView, early, repeated, readFailed, listFailed, readQuery, failedReads: () => failures };
+}
+
+export function traceConversationReads({ reads, chatId }: Awaited<ReturnType<typeof openChat>>, queries: AssistantQueries) {
+  const query = vi.spyOn(queries, 'assistantConversation'), history = vi.spyOn(reads, 'assistantConversation');
+  function check(queryResults: string[], historyResults: string[]) {
+    assert.deepEqual(query.mock.calls.map(([id]) => id), queryResults.map(() => chatId));
+    assert.deepEqual(history.mock.calls.map(([id]) => id), historyResults.map(() => chatId));
+    assert.deepEqual(query.mock.settledResults.map(result => result.type), queryResults);
+    assert.deepEqual(history.mock.settledResults.map(result => result.type), historyResults);
+  }
+  return {
+    beforeRetry: () => check([], ['fulfilled']),
+    afterRetry: () => check([], ['fulfilled', 'fulfilled']),
+    heldPush: () => check(['incomplete'], []),
+    replacement(pushed: boolean, acknowledged: boolean, messageId: string) {
+      const expected = pushed ? ['fulfilled'] : [];
+      if (acknowledged) expected.push(pushed ? 'rejected' : 'fulfilled');
+      check(expected, []);
+      if (!acknowledged || pushed) return;
+      const result = query.mock.settledResults[0];
+      assert.ok(result.type === 'fulfilled');
+      assert.equal(query.mock.calls[0][1]?.aborted, false);
+      assert.equal(result.value.id, chatId);
+      assert.ok(result.value.turnQueue);
+      assert.ok(result.value.messages.some(row => row.id === messageId));
+    },
+  };
 }
 
 export function countSubscriptions(session: ReturnType<typeof createHubAssistantSession>) {
