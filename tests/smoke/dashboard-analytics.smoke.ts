@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
+import { checkSectionHeader } from "./analytics-header.js";
 
 test.use({ scenario: "everyday" });
 
@@ -99,7 +100,8 @@ async function checkDayPreview(runs: Locator, report: Locator) {
   const counts = table.locator("tbody td:first-of-type");
   await expect(counts).toHaveCount(30);
   const heading = runs.getByRole("heading", { name: "Run history" });
-  const initial = await bounds(heading);
+  const headingWidth = () => heading.evaluate(node => node.getBoundingClientRect().width);
+  const initial = await headingWidth();
   const monthTotal = (await counts.allTextContents()).reduce((sum, count) => sum + Number(count), 0);
   const dayTotal = await table.getByRole("row", { name: /^Jul 8 /u }).getByRole("cell").first().innerText();
   await expect(total).toHaveText(String(monthTotal));
@@ -113,8 +115,7 @@ async function checkDayPreview(runs: Locator, report: Locator) {
     await expect(period).toHaveText("Jul 8, 2026");
     await expect(runs.getByRole("radio", { name: "30d" })).toBeChecked();
     await expect(runs.getByRole("button", { name: `${RUNS_MONTH} · Last 30 days Dates` })).toBeVisible();
-    const inspected = await bounds(heading);
-    expect(inspected.right - inspected.left).toBe(initial.right - initial.left);
+    expect(await headingWidth()).toBe(initial);
     await expect(total).toHaveText(dayTotal);
     await expect(bars.nth(3)).toHaveCSS("opacity", "1");
     await expect(bars.nth(4)).toHaveCSS("opacity", "0.38");
@@ -126,48 +127,6 @@ async function checkDayPreview(runs: Locator, report: Locator) {
     await expect(total).toHaveText(String(monthTotal));
     await expect(bars.nth(4)).toHaveCSS("opacity", "1");
     await expect(report).toBeVisible();
-  }
-}
-
-function bounds(locator: Locator) {
-  return locator.evaluate(node => {
-    const { left, right, top, bottom } = node.getBoundingClientRect();
-    return { left, right, top, bottom };
-  });
-}
-
-async function checkSectionHeader(section: Locator, title: string) {
-  const header = section.locator("header");
-  const heading = header.getByRole("heading", { level: 2, name: title, exact: true });
-  await expect(heading).toHaveCSS("font-size", "16px");
-  await expect(heading).toHaveCSS("font-weight", "500");
-  await expect(header).toHaveCSS("border-bottom-width", "1px");
-  await expect(header).toHaveCSS("border-top-width", "0px");
-  const period = section.locator("[data-analytics-period]");
-  await expect(period).toHaveCount(1);
-  await expect(period).toHaveCSS("font-size", "13px");
-  await expect(period).toHaveCSS("font-weight", "400");
-  await expect(period).not.toHaveCSS("color", await heading.evaluate(node => getComputedStyle(node).color));
-  const [box, date, name] = await Promise.all([bounds(header), bounds(period), bounds(heading)]);
-  expect(date.left).toBe(name.left);
-  expect(date.top).toBeGreaterThanOrEqual(name.bottom);
-  expect(date.bottom).toBeLessThan(box.bottom);
-  const trigger = header.getByRole("button", { name: "Jul 28 – Aug 3, 2026 · Last 7 days Dates", exact: true });
-  await expect(trigger.locator("[data-analytics-period]")).toHaveCount(1);
-  await expect(section.getByText("More", { exact: true })).toHaveCount(0);
-  await expect(header.getByRole("radio")).toHaveCount(2);
-  const group = header.locator("fieldset");
-  const menu = await bounds(group);
-  const last = title === "Assistant" ? group : header.getByRole("button", { name: "All workflows" });
-  const edge = await bounds(last);
-  expect(Math.abs(edge.right - box.right)).toBeLessThanOrEqual(1);
-  expect(menu.left).toBeGreaterThan(date.right);
-  expect(menu.top).toBeLessThan(name.bottom);
-  expect(menu.top).toBe(edge.top);
-  expect(menu.bottom).toBeLessThan(box.bottom);
-  if (title !== "Assistant") {
-    expect(edge.left).toBeGreaterThan(menu.right);
-    expect(edge.left - menu.right).toBeLessThanOrEqual(12);
   }
 }
 
