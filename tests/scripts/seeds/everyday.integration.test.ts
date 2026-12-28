@@ -1,11 +1,13 @@
 import { afterEach, expect, it } from "vitest";
 import { demoPeople } from "../../../scripts/seeds/everyday-runs.js";
-import { seedDemoContent } from "../../../scripts/seeds/everyday.js";
+import { demoRunInput } from "../../../scripts/seeds/everyday-inputs.js";
+import { everydayHistory, seedDemoContent } from "../../../scripts/seeds/everyday.js";
 import { planCopySeed } from "../../../scripts/profiles/seed-copy.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
 import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
 import { SavedWorkbookSchema } from "../../../src/models/dashboard/workbooks.js";
+import { OnboardingCanonicalInput } from "../../../src/models/workflows/onboarding/input.js";
 import { deriveStableUuid } from "../../../src/rules/identity/identifiers.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { openBoundDatabaseFixture } from "../../support/helpers/admission-fixture.js";
@@ -57,6 +59,63 @@ it("replaces the workbooks and chat an earlier demo seed left", async () => {
   expect(transcript).toContain("Stops before the commit: Clear Pending Terminations.");
   expect(transcript).toContain("Reply yes to start this dry run, or tell me what to change.");
   expect(transcript).not.toContain("Reply yes to file it");
+});
+
+it("saves the lookup workbook with only the person its run found, when that run finished", async () => {
+  const { authority, profileId, seed } = await openDemo();
+  seed(day);
+  const run = planCopySeed({ now: day, existing: [], modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities, profileId,
+    buildId: COPY_HISTORY_SEED_BUILD, inputFor: demoRunInput }).runs.find(row => row.workflow.id === "person-lookup" && row.state === "succeeded")?.run;
+  const entry = authority.workbooks.catalog().find(book => book.name === lookup);
+  const saved = authority.workbooks.read(entry?.libraryId ?? "");
+  expect(entry?.state.origin).toMatchObject({ kind: "workflow", runId: run?.envelope.runId, rowCount: 1, rowSubject: "person" });
+  expect(saved?.workbook.sheets[0]?.rows.map(row => row.cells.map(cell => cell.value))).toEqual([
+    ["Name", "EID", "Email", "HR status"], ["Synthetic Sam", "10000001", "sam.synthetic@example.test", "Active"]]);
+  expect(run?.input.parsed.value).toMatchObject({ name: "Synthetic Sam" });
+  expect(saved?.savedAt).toBe(run?.updatedAt);
+});
+
+it("links every Onboarding run to its hire's row in the saved tracker", async () => {
+  const { authority, profileId, seed } = await openDemo();
+  seed(day);
+  const runs = everydayHistory(day, profileId).build([]).runs.filter(({ run }) => run.envelope.workflow === "onboarding");
+  expect(runs.length).toBeGreaterThan(1);
+  for (const { run } of runs) {
+    const { email, roster: chosen } = OnboardingCanonicalInput.parse(run.input.parsed.value);
+    if (chosen.state !== "resolved") throw new Error("sample onboarding roster row missing");
+    const { binding, references } = chosen.row;
+    const tracker = authority.workbooks.read(binding.workbookId);
+    const row = tracker?.workbook.sheets.find(sheet => sheet.id === binding.sheetId)?.rows.find(candidate => candidate.id === binding.rowId);
+    expect(tracker?.workbook.name).toBe("Sample Onboarding Tracker.xlsx");
+    expect(row?.cells.map(cell => cell.value).slice(0, 3)).toEqual([run.displayName, expect.stringMatching(/^10\d{6}$/u), email]);
+    expect(references.legalName).toBe(run.displayName);
+    expect(Date.parse(binding.capturedAt)).toBeLessThanOrEqual(Date.parse(run.envelope.enqueuedAt));
+    expect(Date.parse(tracker?.savedAt ?? "")).toBeLessThan(Date.parse(binding.capturedAt));
+  }
+});
+
+it("tells the sample chat in order, titled by its first question, about a document no run holds", async () => {
+  const { authority, profileId, chat, seed } = await openDemo(), at = day.toISOString();
+  seed(day);
+  const [saved] = chat(day).chats;
+  const messages = authority.assistantHistory.conversation(saved?.id ?? "", at)?.messages ?? [];
+  const times = messages.map(message => Date.parse(message.createdAt));
+  expect(saved?.title).toBe("Who on the Work Study roster is still pending review?");
+  expect(times).toEqual([...new Set(times)].sort((left, right) => left - right));
+  expect(times.at(-1)).toBeLessThanOrEqual(day.getTime());
+  expect(JSON.stringify(messages[1])).toContain("10000002");
+  const usage = messages.flatMap(({ payload: { recording } }) => recording.kind === "accepted-turn" ? [recording.usage] : []);
+  expect(usage).toEqual([6_538, 6_984].map(totalTokens => expect.objectContaining({ state: "measured", totalTokens, callCount: 2 })));
+  const proposal = authority.assistantProposals.read(deriveStableUuid(saved?.id ?? "", "proposal"));
+  const [row] = proposal?.snapshot.rows ?? [];
+  if (row?.display.kind !== "document") throw new Error("sample proposal document missing");
+  const { documentNumber } = row.display;
+  expect(row).toMatchObject({ title: documentNumber, operation: { workflowId: "separations", submission: { documentNumber } } });
+  expect(JSON.stringify(messages.slice(2))).toContain(`document ${documentNumber}`);
+  expect(JSON.stringify(messages.slice(2))).not.toContain("Synthetic ");
+  expect(proposal?.snapshot.createdAt).toBe(messages[3]?.createdAt);
+  const held = everydayHistory(day, profileId).build([]).runs.map(({ run }) => run.input.raw);
+  expect(held).not.toContainEqual(expect.objectContaining({ documentNumber }));
 });
 
 it("binds the lookup workbook to the run a next-day refresh keeps", async () => {
