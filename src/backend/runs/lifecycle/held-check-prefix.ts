@@ -4,7 +4,7 @@ import type { RunRecord } from "../../../models/run/record.js";
 import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import { runWorkbookReferenceTypeIds } from "../../../models/dashboard/workbooks.js";
 import { REFERENCE_CHECK_ID, REFERENCE_LOOKUP_NODE } from "../../../models/processing/workbooks/reference-fields.js";
-import { loadCheckpoint, checkpointRecordKey, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
+import { loadCheckpoint, checkpointLookupKey, checkpointRecordKey, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { evaluateNodeCondition } from "../../../models/workflow/node-condition.js";
@@ -21,7 +21,8 @@ import { AuthenticatedRunContinuation } from "../../storage/sqlite/run-continuat
 
 export type CheckAnswer = { absent: boolean; fencedAt: string; requestedAt: string };
 type Task = Extract<RuntimeFlowNode, { kind: "task" }>;
-type Walk = { answer: CheckAnswer & { continued: boolean }; events: Map<string, TimelineEventRecord>; omissions: StepOmissionPlan; fresh: Map<string, JsonValue>; lastStep: number;
+type Walk = { answer: CheckAnswer & { continued: boolean }; events: Map<string, TimelineEventRecord>;
+  pending: number; omissions: StepOmissionPlan; fresh: Map<string, JsonValue>; lastStep: number;
   repositories: AuthorityRepositories; run: RunRecord; generation: number; descriptor: AnyWorkflowDescriptor };
 type Branch = Extract<RuntimeFlowNode, { kind: "branch" }>;
 
@@ -74,12 +75,13 @@ function stepFacts(walk: Walk, node: RuntimeFlowNode) {
   return facts;
 }
 
-function finishedControl(walk: Walk, node: RuntimeFlowNode, reason?: "operator-asserted" | "condition-false") {
+function finishedControl(walk: Walk, node: RuntimeFlowNode, reason?: "operator-asserted" | "condition-false" | "cancelled") {
   const facts = stepFacts(walk, node);
   if (!facts) return false;
   const end = facts[1]?.fact;
+  const skipped = reason === "cancelled" ? undefined : reason;
   if (facts.length !== 2 || !facts[0] || !facts[1] || facts[0].cursor <= walk.lastStep || facts[1].cursor <= facts[0].cursor || facts[0].fact.kind !== "step-started"
-    || end?.kind !== "step-finished" || end.outcome !== (reason ? "skipped" : "done") || end.notRunReason !== (reason ?? null)) return false;
+    || end?.kind !== "step-finished" || end.outcome !== (skipped ? "skipped" : reason ?? "done") || end.notRunReason !== (skipped ?? null)) return false;
   walk.lastStep = facts[1].cursor;
   return true;
 }
@@ -208,6 +210,22 @@ function freshOrigins({ run, generation }: Walk, node: Task, record: RunCheckpoi
     : node.dependsOn.includes(origin.nodeId));
 }
 
+function cancelledRead(walk: Walk, node: Task) {
+  const { repositories, run, generation, events, fresh } = walk;
+  const { runId, workflow, itemId, attempt } = run.envelope;
+  const key = { runId, nodeId: node.id, claimGeneration: generation };
+  const checkpoint = { ...key, workflowId: workflow, itemId, attempt };
+  if (repositories.timelineEvents.get(deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(checkpoint)))) return false;
+  if (events.has(node.id) || repositories.timelineEvents.get(lifecycleCommandId("timeline-checkpoint-replayed", key))
+    || repositories.runCheckpoints.get(checkpoint)
+    || !finishedControl(walk, node, "cancelled")) return false;
+  const rows = repositories.runStateFacts.list(runId);
+  const next = rows.filter(row => row.fact.kind === "claimed")[generation];
+  if (rows.some(row => row.cursor > walk.lastStep && (!next || row.cursor < next.cursor))) return false;
+  return repositories.runCheckpoints.listByRunAttempt(workflow, itemId, runId, attempt)
+    .every(record => record.claimGeneration !== generation || fresh.has(record.nodeId));
+}
+
 function freshTask(walk: Walk, node: Task, observed: string[]) {
   const { run, generation, repositories, answer } = walk;
   const { runId, workflow, itemId, attempt } = run.envelope;
@@ -217,7 +235,9 @@ function freshTask(walk: Walk, node: Task, observed: string[]) {
     return !rows.length && !walk.events.has(node.id) && finishedControl(walk, node, "condition-false");
   }
   const record = rows[0];
-  if (observed.shift() !== node.id || rows.length !== 1 || !record || record.assertion || !freshOrigins(walk, node, record)
+  if (observed.shift() !== node.id) return false;
+  if (!rows.length) return !observed.length && !walk.pending && cancelledRead(walk, node);
+  if (rows.length !== 1 || !record || record.assertion || !freshOrigins(walk, node, record)
     || Date.parse(record.writtenAt) < Date.parse(answer.requestedAt) || !recordedTask(walk, node, record) || !finishedControl(walk, node)) return false;
   walk.fresh.set(node.id, record.output.value);
   return true;
@@ -275,15 +295,14 @@ function checkPrefix(walk: Walk, observed: readonly string[]) {
   if (!orderedEvents(walk, nodes.slice(0, target))) return false;
   const needed = requiredReads(walk, nodes, target);
   const remaining = [...observed];
-  let pending = walk.events.size;
   for (const node of nodes.slice(0, target)) {
     if (!applies(walk, node, skipped)) {
       if (walk.events.has(node.id)) return false;
       continue;
     }
-    if (walk.events.has(node.id)) pending--;
+    if (walk.events.has(node.id)) walk.pending--;
     if (!matchesNode(walk, node, remaining, { needed, skipped })) return false;
-    if (!remaining.length && !pending) break;
+    if (!remaining.length && !walk.pending) break;
   }
   return matchesTarget(walk, nodes[target], skipped, remaining);
 }
@@ -308,5 +327,5 @@ export function provedCheckPrefix(repositories: AuthorityRepositories, run: RunR
   const omissions = planStepOmissions(stepOmissionGraphView(descriptor), run.envelope.stepOmissions ?? []);
   const events = claimEvents(repositories, run, generation);
   if (!events || omissions.refusals.length) return false;
-  return checkPrefix({ repositories, run, descriptor, generation, omissions, answer, events, fresh: new Map(), lastStep: 0 }, nodes);
+  return checkPrefix({ repositories, run, descriptor, generation, omissions, answer, events, pending: events.size, fresh: new Map(), lastStep: 0 }, nodes);
 }
