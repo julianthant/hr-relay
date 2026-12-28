@@ -30,6 +30,7 @@ const ReadbackSchema = z.strictObject({
   workbooks: z.array(z.string()), messageKinds: z.array(z.string()), notices: z.array(z.unknown()),
   search: z.array(z.strictObject({ runId: z.string(), workflowId: z.string(), dryRun: z.boolean(), subject: z.string() })),
   loginCleared: z.boolean().nullable(), saves: z.number().int().nullable(), marker: z.string(), environment: DashboardEnvironmentSchema, referenceGate: GateDecisionWireSchema.nullable(),
+  lookupFields: z.array(z.strictObject({ label: z.string(), value: z.string() })),
 });
 
 function needsYouSentences(notices: readonly unknown[]) {
@@ -56,7 +57,7 @@ async function seedAndRead(name: string) {
 
 it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through the dashboard backend", async name => {
   expect(Object.keys(seedScenarios).sort()).toEqual(["empty", "everyday", "needs-you", "signed-out"]);
-  const { rows, workbooks, messageKinds, notices, search, marker, environment, referenceGate, loginCleared, saves, compiledAgain } = await seedAndRead(name);
+  const { rows, workbooks, messageKinds, notices, search, marker, environment, referenceGate, lookupFields, loginCleared, saves, compiledAgain } = await seedAndRead(name);
   expect(compiledAgain).toBe(0);
   expect(saves).toBe(seedSaves.get(name));
   expect(loginCleared).toBe(name === "signed-out" ? null : true);
@@ -65,7 +66,7 @@ it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through 
   expect(NotificationWireSchema.array().parse(notices)).not.toContainEqual(expect.objectContaining({ trigger: "verified-done" }));
   if (name === "empty" || name === "signed-out") {
     expect({ rows, workbooks, messageKinds, notices }).toEqual({ rows: [], workbooks: [], messageKinds: [], notices: [] });
-    expect({ search, referenceGate }).toEqual({ search: [], referenceGate: null });
+    expect({ search, referenceGate, lookupFields }).toEqual({ search: [], referenceGate: null, lookupFields: [] });
   } else if (name === "everyday") {
     for (const workflowId of servedWorkflows) {
       const workflowRows = rows.filter(row => row.workflowId === workflowId);
@@ -85,12 +86,18 @@ it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through 
       spreadsheetDifferences: [{ source: "Sample reference roster › Spring 2026, row 14", rows: [{ label: "Legal name", run: "Synthetic Casey", spreadsheet: "Synthetic Taylor" }] }],
       options: [expect.objectContaining({ label: "Continue anyway" }), expect.objectContaining({ label: "Cancel run" })],
     } });
+    expect(lookupFields).toEqual(expect.arrayContaining([
+      { label: "Employee ID", value: "10000001" }, { label: "Name", value: "Synthetic Sam" }, { label: "Employment status", value: "Active" }]));
     expect(messageKinds).toEqual(["turn", "answer", "turn", "proposal"]);
     expect(search.length).toBeGreaterThan(0);
     expect(search.every(row => row.workflowId === "person-lookup" && row.dryRun === false && row.subject.includes("Morgan"))).toBe(true);
     expect(JSON.stringify(notices)).not.toContain("Synthetic example");
-    const runNotices = NotificationWireSchema.array().parse(notices).filter(notice => notice.link?.kind === "run");
+    const runNotices = NotificationWireSchema.array().parse(notices)
+      .filter(notice => notice.kind === "notification" && (notice.link?.kind === "run" || notice.link?.kind === "failure"));
     expect(runNotices).toHaveLength(3);
+    expect(runNotices.map(notice => notice.sourceEvent)).toEqual(expect.arrayContaining(
+      ["gate-opened", "run-failed", "write-parked"].map(kind => ({ state: "available", kind })),
+    ));
     expect(runNotices.every(notice => Date.parse(notice.occurredAt) < Date.parse("2026-11-24T20:00:00.000Z"))).toBe(true);
     expect(needsYouSentences(notices)).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: "run", tone: "warning", detail: "A write is parked." }),

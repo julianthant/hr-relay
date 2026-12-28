@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { demoPeople, demoPersonName, demoPlan, previewSeedPlan } from "../../../scripts/seeds/everyday-runs.js";
-import { demoRunInput } from "../../../scripts/seeds/everyday.js";
+import { demoRunInput } from "../../../scripts/seeds/everyday-inputs.js";
 import { planCopySeed } from "../../../scripts/profiles/seed-copy.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
@@ -32,8 +32,10 @@ it("names every demo run after a made-up person and records the values its finis
   }
   const lookup = demo.runs.find(row => "live" in row && row.workflow.id === "person-lookup" && row.state === "succeeded");
   const read = lookup?.events.flatMap(event => event.t === "data.observed" ? event.points : []) ?? [];
-  expect(read).toContainEqual(expect.objectContaining({ direction: "read", field: "results.emplId",
-    values: [expect.objectContaining({ state: "allowed", value: "00000001" })] }));
+  expect(read).toContainEqual(expect.objectContaining({ direction: "read", field: "results",
+    values: [expect.objectContaining({ state: "allowed", key: "results", value: [expect.objectContaining({ emplId: "10000001", name: "Synthetic Sam" })] })] }));
+  expect(read).toContainEqual(expect.objectContaining({ direction: "read", field: "selection",
+    values: expect.arrayContaining([expect.objectContaining({ state: "allowed", key: "selection.selected.emplId", value: "10000001" })]) }));
   expect(demo.runs.find(row => row.state === "queued")?.events.some(event => event.t === "data.observed")).toBe(false);
   const interrupted = demo.runs.filter(row => row.run.lifecycle.state === "terminal" && row.run.lifecycle.outcome === "interrupted");
   const parked = demo.runs.filter(row => row.run.lifecycle.state === "parked-write");
@@ -66,35 +68,44 @@ const readRow = (field: string, value: string) => ({ matches: [{ sheet, row: 14,
   captured: [{ source, sheet, rows: [{ row: 14, values: [{ field, value }, { field: "fullName", value: "Synthetic Taylor" }] }] }] });
 const noRow = { captured: null, matches: [] };
 const agrees = { mismatches: [], review: null };
-const nameDiffers = (actual: string) => ({
-  mismatches: [{ source, sheet, row: 14, field: "fullName", expected: "Synthetic Taylor", actual }], review: true });
-const differs = nameDiffers("Synthetic Casey");
+const differs = {
+  mismatches: [{ source, sheet, row: 14, field: "fullName", expected: "Synthetic Taylor", actual: "Synthetic Casey" }], review: true };
 
 it.each([
-  ["person-lookup", [
+  ["person-lookup", "today", [
     ["reference-fields-start", { ...noRow, ...agrees }],
     ["reference-fields-matching", { ...noRow, ...agrees }],
-    ["reference-fields-search-identity", { ...readRow("eid", "10000001"), ...differs }],
+    ["reference-fields-search-identity", { ...readRow("eid", "10000002"), ...differs }],
   ]],
-  ["separations", [
+  ["person-lookup", "earlier", [
+    ["reference-fields-start", { ...readRow("eid", "10000002"), ...agrees }],
+    ["reference-fields-matching", { ...noRow, ...agrees }],
+    ["reference-fields-search-identity", { ...noRow, ...differs }],
+  ]],
+  ["separations", "any day", [
     ["reference-fields-start", { ...noRow, ...agrees }],
-    ["reference-fields-document", { ...readRow("eid", "10000001"), ...differs }],
+    ["reference-fields-document", { ...readRow("eid", "10000002"), ...differs }],
   ]],
-  ["onboarding", [
+  ["onboarding", "today", [
     ["reference-fields-start", { ...readRow("email", "casey.synthetic@example.test"), ...agrees }],
-    ["reference-fields-crm-source", { ...noRow, ...nameDiffers("Casey Synthetic") }],
+    ["reference-fields-crm-source", { ...noRow, ...differs }],
   ]],
-  ["work-study", [
-    ["reference-fields-start", { ...readRow("eid", "10000001"), ...agrees }],
+  ["onboarding", "earlier", [
+    ["reference-fields-start", { ...readRow("email", "casey.synthetic.rehire@example.test"), ...agrees }],
+    ["reference-fields-crm-source", { ...noRow, ...differs }],
+  ]],
+  ["work-study", "any day", [
+    ["reference-fields-start", { ...readRow("eid", "10000002"), ...agrees }],
     ["reference-fields-paypath-position", { ...noRow, ...differs }],
   ]],
-  ["oath-signature", [
-    ["reference-fields-start", { ...readRow("eid", "10000001"), ...agrees }],
+  ["oath-signature", "any day", [
+    ["reference-fields-start", { ...readRow("eid", "10000002"), ...agrees }],
     ["reference-fields-signature-profile", { ...noRow, ...differs }],
   ]],
-])("keeps the spreadsheet row where a waiting %s sample first knew whose row to read", (workflow, comparisons) => {
+])("keeps the spreadsheet row where a waiting %s sample first knew whose row to read (%s)", (workflow, planned, comparisons) => {
   const preview = previewSeedPlan(demoPlan(planCopySeed({ ...seed, inputFor: demoRunInput })));
-  const waiting = preview.runs.filter(row => row.workflow.id === workflow && row.state === "waiting");
+  const waiting = preview.runs.filter(row => row.workflow.id === workflow && row.state === "waiting"
+    && (planned === "any day" || (planned === "today") === "live" in row));
   expect(waiting.length).toBeGreaterThan(0);
   for (const { checkpoints } of waiting) {
     expect(checkpoints.map(({ nodeId, output }) => [nodeId, output.value])).toEqual(comparisons);
