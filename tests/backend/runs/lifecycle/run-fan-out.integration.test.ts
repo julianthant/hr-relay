@@ -13,7 +13,8 @@ import type { StepOmissions } from "../../../../src/models/workflow/step-omissio
 import { deriveItemId } from "../../../../src/rules/identity/identifiers.js";
 import { ActorIdSchema,StartPlanIdSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import { PersonLookupCanonicalInput,PersonLookupInput } from "../../../../src/workflows/person-lookup/workflow.js";
+import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
+import { personLookupWorkflow, PersonLookupCanonicalInput,PersonLookupInput } from "../../../../src/workflows/person-lookup/workflow.js";
 import { NOW,UUID_4 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
@@ -87,18 +88,18 @@ describe("fanOutQueuedRuns", () => {
     const profile = await createBoundProfileFixture();
     const database = await openDatabase(profile);
     const clock = manualClock(new Date(NOW));
-    const descriptor = { ...personLookupDescriptor, enqueue: "supersede-active" as const };
+    const descriptor = compileWorkflow({ ...personLookupWorkflow, enqueue: "supersede-active" }).descriptor;
     const lifecycle = new RunRecordService({ database, clock, ids: sequentialIdFactory("a"),
       resolveDescriptor: id => id === descriptor.id ? descriptor : undefined, publishQueued: () => {} });
     const seed = (sessionId: string, eid: string) => database.withAuthorityTransaction(repositories => fanOutQueuedRuns(
       repositories, lifecycle, message => { throw new Error(message); }, {
         descriptor,
-        envelope: baseEnvelope(database, sessionId), planned: [plannedEntry(eid)], now: NOW, origin: "fixture fan-out",
+        envelope: { ...baseEnvelope(database, sessionId), contractFingerprint: descriptor.contractFingerprint }, planned: [plannedEntry(eid)], now: NOW, origin: "fixture fan-out",
       },
     )).runs[0];
     const owned = seed("bbbbbbbb-0003-4000-8000-000300000000", "20202020");
     assert.ok(owned);
-    const worker = testWorkerPorts(database, clock, { path: profile.path, descriptor: personLookupDescriptor, poolIndex: 1 });
+    const worker = testWorkerPorts(database, clock, { path: profile.path, descriptor, poolIndex: 1 });
     const [slot] = database.authority.workerSlots.active(descriptor.id);
     assert.ok(slot);
     const claim = worker.claimNext({ commandId: "bbbbbbbb-0004-4000-8000-000400000000", workflow: descriptor.id, workerId: slot.workerId });
@@ -115,7 +116,8 @@ describe("fanOutQueuedRuns", () => {
       assert.throws(() => database.withAuthorityTransaction(repositories => fanOutQueuedRuns(
         repositories, lifecycle, message => { throw new Error(message); }, {
           descriptor,
-          envelope: baseEnvelope(database, sessionId), planned: [plannedEntry("10101010"), plannedEntry("20202020")], now: NOW, origin: "fixture fan-out",
+          envelope: { ...baseEnvelope(database, sessionId), contractFingerprint: descriptor.contractFingerprint },
+          planned: [plannedEntry("10101010"), plannedEntry("20202020")], now: NOW, origin: "fixture fan-out",
         },
       )), new RegExp(`^Error: superseding run ${owned.envelope.runId} unexpectedly reported refused inside an exclusive authority transaction$`, "u"));
 
@@ -129,7 +131,7 @@ describe("fanOutQueuedRuns", () => {
         expectedVersion: owner.version, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: NOW } }));
       requireLifecycleApplied(lifecycle.terminalize({ kind: "cancelled", commandId: randomUUID(), runId: owned.envelope.runId,
         expectedVersion: cancelling.version, claim: { workerId: slot.workerId, claimGeneration: claim.run.claimGeneration }, endedAt: NOW },
-      personLookupDescriptor));
+      descriptor));
     }
   });
 
