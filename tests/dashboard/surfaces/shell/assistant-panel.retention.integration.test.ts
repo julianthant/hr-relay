@@ -578,14 +578,14 @@ it.each([
       assert.deepEqual([registered.mock.calls.length, create.mock.calls.length, save.mock.calls.length], [0, 0, 0]);
       assert.deepEqual(session.draft.read().files.map(file => file.name), names);
       assert.equal(retained.mock.calls.length, 0);
-      return;
+    } else {
+      if (direct) await settleDirect();
+      else await settleQueue();
+      if (unidentified) await recoverIdentity();
+      if (direct && unidentified) await visibleOutcome();
+      await verifyDraft();
+      await verifyStoredSend();
     }
-    if (direct) await settleDirect();
-    else await settleQueue();
-    if (unidentified) await recoverIdentity();
-    if (direct && unidentified) await visibleOutcome();
-    await verifyDraft();
-    await verifyStoredSend();
   } finally {
     releaseRead.resolve();
     gate.resolve();
