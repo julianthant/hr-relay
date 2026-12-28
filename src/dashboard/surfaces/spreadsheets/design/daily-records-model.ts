@@ -14,19 +14,18 @@ function useServedRecords(storeOwner: object, search: string | undefined, value:
   return { metadata: served.current?.metadata, shownSearch: served.current?.shownSearch };
 }
 
-function useRecordsSnapshot(store: ReturnType<typeof createRecordsRead>, { query, searchField, saveDefault }: ReturnType<typeof useRecordsQuery>) {
+function useRecordsSnapshot(store: ReturnType<typeof createRecordsRead>, { query, pending, searchField, saveDefault }: ReturnType<typeof useRecordsQuery>) {
   const committed = query.search ?? "";
-  const typing = searchField.text.trim() !== committed;
   const subscribe = useCallback((listener: () => void) => {
     saveDefault();
-    return typing ? () => undefined : store.subscribe(listener);
-  }, [saveDefault, store, typing]);
+    return pending ? pending() : store.subscribe(listener);
+  }, [pending, saveDefault, store]);
   const snapshot = useSyncExternalStore(subscribe, store.snapshot, store.snapshot);
   const type = (text: string) => {
     if (text.trim() !== committed) store.cancel();
     searchField.type(text);
   };
-  return { snapshot, typing, searchField: { text: searchField.text, type } };
+  return { snapshot, typing: pending !== undefined, searchField: { text: searchField.text, type } };
 }
 
 export function useDailyRecords(section: RefObject<HTMLElement | null>) {

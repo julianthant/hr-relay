@@ -1,4 +1,4 @@
-import { useCallback, useContext, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useMemo, useRef, useState } from "react";
 import { DailyRecordsViewSchema, type DailyRecordsQuery } from "../../../../models/dashboard/daily-records.js";
 import { PACIFIC_TIME_ZONE } from "../../../../models/dashboard/search-calendar.js";
 import { systemClock } from "../../../../rules/time/clock.js";
@@ -14,14 +14,10 @@ const RECORDS_SEARCH_PAUSE_MS = 250;
 const typedSearches = new WeakMap<DashboardClient, string>();
 
 function useRecordsSearch(client: DashboardClient, fresh: boolean) {
-  const [text, setText] = useState(() => {
-    if (fresh) typedSearches.delete(client);
-    return typedSearches.get(client) ?? "";
-  });
+  const [text, setText] = useState(() => fresh ? "" : typedSearches.get(client) ?? "");
   const [search, setSearch] = useState(() => ({ text: text.trim() }));
-  useLayoutEffect(() => {
+  const waitForSearch = useCallback(() => {
     const words = text.trim();
-    if (!words || words === search.text) return;
     const pause = createPause(RECORDS_SEARCH_PAUSE_MS);
     const sync = () => {
       if (document.visibilityState === "hidden") pause.stop();
@@ -35,13 +31,13 @@ function useRecordsSearch(client: DashboardClient, fresh: boolean) {
       document.removeEventListener("visibilitychange", sync);
       pause.stop();
     };
-  }, [text, search.text]);
+  }, [text]);
   const type = (next: string) => {
     typedSearches.set(client, next);
     setText(next);
     if (!next.trim()) setSearch(current => current.text === "" ? current : { text: "" });
   };
-  return { text, type, committed: search };
+  return { text, type, committed: search, pending: text.trim() !== search.text ? waitForSearch : undefined };
 }
 
 export function useRecordsQuery(client: DashboardClient) {
@@ -50,10 +46,17 @@ export function useRecordsQuery(client: DashboardClient) {
   const [selection, setSaved] = useViewState("dailyRecords", undefined, "replace");
   const [initial] = useState<NonNullable<typeof selection>>(() => ({ month: today.slice(0, 7), from: today, to: today }));
   const [opened] = useState(() => selection === undefined ? initial.from : undefined);
-  const { text, type, committed } = useRecordsSearch(client, opened !== undefined);
+  const { text, type, committed, pending } = useRecordsSearch(client, opened !== undefined);
   const { month, from, to, workflow, outcome } = selection ?? initial;
   const saved = useMemo(() => ({ month, from, to, workflow, outcome }), [month, from, to, workflow, outcome]);
-  const saveDefault = useCallback(() => setSaved(current => current ?? initial), [initial, setSaved]);
+  const resetSearch = useRef(opened !== undefined);
+  const saveDefault = useCallback(() => {
+    if (resetSearch.current) {
+      typedSearches.delete(client);
+      resetSearch.current = false;
+    }
+    setSaved(current => current ?? initial);
+  }, [client, initial, setSaved]);
   const [local, setLocal] = useState<{ saved: typeof saved; committed: typeof committed; query: DailyRecordsQuery }>();
   const draft: DailyRecordsQuery = local?.saved === saved ? local.query : saved;
   const paged = local?.committed === committed;
@@ -73,5 +76,5 @@ export function useRecordsQuery(client: DashboardClient) {
   };
   const page = (offset: number, selectionDigest: DailyRecordsQuery["selectionDigest"]) =>
     setLocal({ saved, committed, query: { ...saved, offset, selectionDigest } });
-  return { query, searchField: { text, type }, today, opened, change, page, saveDefault };
+  return { query, pending, searchField: { text, type }, today, opened, change, page, saveDefault };
 }
