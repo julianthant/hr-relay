@@ -1,3 +1,5 @@
+import { supervisorFaultMessage } from "../../../../src/backend/app/composition/dashboard/supervisor-fault.js";
+import { PARKED_START_FAILURE } from "../../../../src/backend/app/composition/dashboard/worker-process-start.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -33,10 +35,8 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 import { RerunSourceSchema } from "../../../../src/models/run/rerun.js";
 import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 import type { ControlHarness } from "../../../support/helpers/backend/dashboard-pool-world.js";
-
 const { WORKFLOW, WORKER_1, openControlHarness, dashboardLaunch, launchCommands, planWorkers, nextCommandId, envelope, memberTarget, view, waitForWorkerExit, cleanup } = createDashboardPoolTestWorld();
 afterEach(cleanup);
-
 const blockedJoin = childWaitModules("blocked");
 const delegationWorld = createDelegationExecutionWorld(blockedJoin);
 afterEach(delegationWorld.cleanup);
@@ -44,7 +44,6 @@ const writes = createParkedWriteRoundTripTestWorld();
 afterEach(writes.cleanup);
 const onboarding = createOnboardingRunWorld();
 afterEach(onboarding.cleanup);
-
 function coldPool({ database, clock, profile }: Pick<ControlHarness, "database" | "clock"> & { profile: BoundProfileStorageFixture },
   lifecycle: ReturnType<typeof testRunService>, maxWorkers = 1,
   options: Partial<Pick<Parameters<typeof composeWorkerPool>[0], "preflight" | "spawn">> = {}) {
@@ -94,7 +93,6 @@ function coldPool({ database, clock, profile }: Pick<ControlHarness, "database" 
   const close = async () => { requireStoppedPool(await workers.pool.stopAll("shutdown")); };
   return { workers, capacity, service, envelope, expire, claim, settle, close, children, failures };
 }
-
 async function delegatedFixture(workflows: ReturnType<typeof childWaitModules>, mode: "ok" | "fail", maxWorkers = 1) {
   const owner: { cold?: ReturnType<typeof coldPool> } = {};
   const f = await delegationWorld.fixture(undefined, mode, workflows, { workerRuntime: (authority, lifecycle) => {
@@ -122,7 +120,6 @@ async function delegatedFixture(workflows: ReturnType<typeof childWaitModules>, 
   };
   return { ...f, ...cold, cold, slot, commands, middle, leaf, expire, claim };
 }
-
 async function stopWorker(): Promise<void> {
   const f = await delegatedFixture(childWaitModules("manual-recovery"), "ok", 2);
   const home = f.run.envelope.workflow, leafId = f.leaf.envelope.runId;
@@ -159,7 +156,6 @@ async function stopWorker(): Promise<void> {
     f.cold.claim(other, parent);
   } finally { await f.close(); }
 }
-
 async function resolveGate(): Promise<void> {
   const workflows = childWaitModules("gate"), f = await delegatedFixture(workflows, "ok");
   try {
@@ -175,7 +171,6 @@ async function resolveGate(): Promise<void> {
     f.claim(leaf.envelope.runId);
   } finally { await f.close(); }
 }
-
 async function cancelRun(): Promise<void> {
   const f = await delegatedFixture(childWaitModules("manual-recovery"), "ok");
   try {
@@ -390,6 +385,7 @@ it.each([["recheck-write", "blocked"], ["resolve-write-absent", "blocked"], ["re
     const failure = cold.failures[0];
     assert.ok(failure?.cause instanceof Error);
     assert.equal(failure.cause.cause, refusal);
+    assert.equal(supervisorFaultMessage(failure), PARKED_START_FAILURE);
     assert.equal(preflightRunnerTimeout(failure), mode === "timeout" ? timeout : undefined);
     const restored = runs.get(parked.envelope.runId);
     assert.ok(restored?.lifecycle.state === "parked-write");
@@ -567,8 +563,15 @@ it.each(["paused slot", "pause during Preflight", "stopped during Preflight", "s
     }
     if (mode === "paused idle exit") {
       await cold.expire([slot]);
-      await vi.waitFor(() => assert.equal(cold.failures[0]?.cause, refusal));
-    } else await assert.rejects(cold.workers.ensureRunning(workflow), error => error instanceof Error && error.cause === refusal);
+      await vi.waitFor(() => assert.equal(cold.failures.length, 1));
+      const failure = cold.failures[0];
+      assert.ok(failure?.cause instanceof Error && failure.cause.cause === refusal);
+      assert.equal(supervisorFaultMessage(failure), PARKED_START_FAILURE);
+    } else await assert.rejects(cold.workers.ensureRunning(workflow), error => {
+      const parked = !["real claim", "shutdown hold", "stop after refusal"].includes(mode);
+      return error instanceof Error && (parked ? supervisorFaultMessage(error) === PARKED_START_FAILURE && error.cause instanceof Error && error.cause.cause === refusal
+        : error.cause === refusal && supervisorFaultMessage(error) === undefined);
+    });
     if (mode === "stop after refusal") {
       assert.deepEqual(runs.get(runId), queued);
       assert.deepEqual(writes.parkedIntent(database), requested);
