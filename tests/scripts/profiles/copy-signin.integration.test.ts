@@ -6,6 +6,8 @@ import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { afterEach, expect, it, vi } from "vitest";
+import { WORKER_PROCESS_MECHANIC_KEYS } from "../../../src/models/config/secrets.js";
+import { credentialKeychainTestEnvironment, FakeKeyringEntry } from "../../support/helpers/credential-keychain-fake.js";
 
 const fixture = vi.hoisted(() => {
   process.env.RELAY_RUNTIME_PROFILE = "development";
@@ -45,7 +47,7 @@ const { launchDashboard } = await import("../../../scripts/dev/dashboard.js");
 const { readCopyWorkspace } = await import("../../../scripts/profiles/copy-signin.js");
 const { copyDisposableProfile, rebindControlWorkspace } = await import("../../../scripts/verify/prelogin-rehearsal.js");
 const { createBoundProfileFixture } = await import("../../support/helpers/admission-fixture.js");
-const { activeState, holdAdmission, saveSettings } = await import("../../support/helpers/backend/copied-profile-settings.js");
+const { activeState, holdAdmission, queueCopiedRuns, saveSettings } = await import("../../support/helpers/backend/copied-profile-settings.js");
 
 const copySignin = { profile: "development" as const,
   credentials(): never { throw new Error("UCPath credentials read during composition"); },
@@ -199,6 +201,17 @@ function stoppedLifetime() {
   return vi.waitFor(() => RuntimeLifetimeLock.acquire(runtimeProfiles.development.lockPort), { timeout: 60_000, interval: 250 });
 }
 
+function isolateCopyProcesses(copy: string): void {
+  const kept = new Set<string>([...WORKER_PROCESS_MECHANIC_KEYS, "NODE_ENV", "VITEST"]);
+  for (const key of Object.keys(process.env)) if (!kept.has(key)) vi.stubEnv(key, undefined);
+  const home = `import os from "node:os";import { syncBuiltinESMExports } from "node:module";const read = os.userInfo;`
+    + `os.userInfo = options => ({ ...read(options), homedir: ${JSON.stringify(fixture.home)} });syncBuiltinESMExports();`;
+  const keychain = credentialKeychainTestEnvironment({});
+  const environment = { ...keychain, NODE_OPTIONS: `${keychain.NODE_OPTIONS ?? ""} --import=data:text/javascript,${encodeURIComponent(home)}`,
+    HOME: fixture.home, PLAYWRIGHT_BROWSERS_PATH: browsers, RELAY_RUNTIME_PROFILE: "development", RELAY_DISPOSABLE_PROFILE_WORKSPACE: copy };
+  for (const [key, value] of Object.entries(environment)) vi.stubEnv(key, value);
+}
+
 it.skipIf(process.platform === "win32")("opens and reopens a disposable copy whose active settings name the installed browser folder", async () => {
   const root = temporaryRoot(), copy = join(root, "copy");
   fixture.home = join(root, "home");
@@ -207,18 +220,19 @@ it.skipIf(process.platform === "win32")("opens and reopens a disposable copy who
   for (const directory of [installed, copy]) mkdirSync(directory, { recursive: true, mode: 0o700 });
   const source = await createBoundProfileFixture({ workspace: installed });
   try {
-    const { profileId } = source.admission.profileBinding;
+    const { installationId, profileId } = source.admission.profileBinding;
     saveSettings(source.admission, {});
+    queueCopiedRuns(source.admission);
     holdAdmission(source.admission);
     const before = activeState(source.admission);
     await source.closeController();
     const bytes = readFileSync(source.path);
     copyDisposableProfile(installed, copy, "tracker");
     rebindControlWorkspace(copy, copy);
-    const home = `import os from "node:os";import { syncBuiltinESMExports } from "node:module";const read = os.userInfo;`
-      + `os.userInfo = options => ({ ...read(options), homedir: ${JSON.stringify(fixture.home)} });syncBuiltinESMExports();`;
-    vi.stubEnv("NODE_OPTIONS", `${process.env.NODE_OPTIONS ?? ""} --import=data:text/javascript,${encodeURIComponent(home)}`);
-    vi.stubEnv("RELAY_DISPOSABLE_PROFILE_WORKSPACE", copy);
+    isolateCopyProcesses(copy);
+    expect(process.env.NODE_OPTIONS).toContain("/credential-keychain-process-preload.mjs");
+    expect(FakeKeyringEntry.snapshot().map(([account]) => account)).toContain(`Relay:development:${installationId}:${profileId}`);
+    expect(process.env.RELAY_TEST_KEYCHAIN).toBe(JSON.stringify(FakeKeyringEntry.snapshot()));
     for (const start of ["first start", "reopen"]) expect(await openCopy(root), start).toEqual({ status: 0, state: "active" });
 
     const lifetime = await stoppedLifetime();
@@ -230,6 +244,7 @@ it.skipIf(process.platform === "win32")("opens and reopens a disposable copy who
           const opened = activeState(person);
           expect(opened.paths.browserProfileRoot).toBe(join(person.stateRoot, "browsers"));
           expect(opened.saved).toEqual(before.saved);
+          expect(opened.runs.map(run => [run.lifecycle.state, run.pause?.state, run.claimGeneration])).toEqual([["queued", "paused", 0], ["queued", "paused", 0]]);
         } finally { person.release(); }
       } finally { machine.release(); }
     } finally { await lifetime.close(); }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,14 +9,17 @@ import { copyDisposableProfile, rebindControlWorkspace } from "../../../scripts/
 import { runSecureEnvironmentBootstrap } from "../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import { composeSelectedProfileStorage } from "../../../src/backend/app/composition/profile-runtime.js";
 import * as launch from "../../../src/backend/app/config/launch-workspace.js";
+import { createProfileSession } from "../../../src/backend/profiles/profile-session.js";
 import { captureBuildId } from "../../../src/backend/runtime/build-id.js";
 import type { RuntimeAdmission } from "../../../src/backend/storage/admission/admission.js";
 import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { createCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
 import { startupStandingForProfile } from "../../../src/backend/storage/maintenance/startup-person-stores.js";
+import type { ProfileRegistryDocument } from "../../../src/models/profiles/profile.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
-import { activeState, holdAdmission, saveSettings } from "../../support/helpers/backend/copied-profile-settings.js";
+import { activeState, holdAdmission, queueCopiedRuns, saveSettings } from "../../support/helpers/backend/copied-profile-settings.js";
+import { persistRegistry } from "../../support/helpers/backend/historical-profile.js";
 
 const copy = vi.hoisted((): { workspace: string | undefined } => {
   process.env.RELAY_RUNTIME_PROFILE = "development";
@@ -46,11 +50,13 @@ function mount(machine: RuntimeAdmission): void {
   } finally { admission.release(); }
 }
 
-function readActive(machine: RuntimeAdmission, profileId: string) {
+function withPerson<Result>(machine: RuntimeAdmission, profileId: string, work: (person: RuntimeAdmission) => Result): Result {
   const person = machine.profiles.admitProfile(profileId);
-  try { return activeState(person); }
+  try { return work(person); }
   finally { person.release(); }
 }
+
+function readActive(machine: RuntimeAdmission, profileId: string) { return withPerson(machine, profileId, activeState); }
 
 async function start(prepareCopySignin: ((machine: RuntimeAdmission) => void) | undefined, work: (machine: RuntimeAdmission) => void): Promise<void> {
   await runSecureEnvironmentBootstrap(["cli", "dashboard"], {
@@ -65,7 +71,22 @@ async function start(prepareCopySignin: ((machine: RuntimeAdmission) => void) | 
   });
 }
 
-async function withStoppedCopy(work: (stopped: Readonly<{ profileId: string }>) => Promise<void>, hold: "shutdown" | "update" = "shutdown"): Promise<void> {
+async function refuseLaunch(profileId: string, message: string): Promise<ReturnType<typeof readActive>> {
+  let before: ReturnType<typeof readActive> | undefined, after: ReturnType<typeof readActive> | undefined, reached = false;
+  await assert.rejects(start(machine => {
+    before = readActive(machine, profileId);
+    try { adoptDisposableCopy(machine); }
+    finally { after = readActive(machine, profileId); }
+  }, () => { reached = true; }), { name: "CopySigninError", message });
+  assert.equal(reached, false);
+  assert.ok(before && after);
+  assert.deepEqual(after, before);
+  assert.deepEqual(after.runs.map(run => [run.lifecycle.state, run.claimGeneration, run.pause?.state]).sort((left, right) => Number(right[2] !== undefined) - Number(left[2] !== undefined)),
+    [["queued", 0, "paused"], ["queued", 0, undefined]]);
+  return after;
+}
+
+async function withStoppedCopy(work: (stopped: Readonly<{ profileId: string; root: string }>) => Promise<void>, hold: "shutdown" | "update" = "shutdown"): Promise<void> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-signin-copy-")));
   const host = process.platform === "win32" ? { platform: "win32", localAppData: root } as const : { platform: "darwin", homeDirectory: root } as const;
   const installed = launch.installedApplicationDataWorkspace(host, "development"), workspace = join(root, "copy");
@@ -74,6 +95,7 @@ async function withStoppedCopy(work: (stopped: Readonly<{ profileId: string }>) 
   try {
     const { profileId } = source.admission.profileBinding;
     saveSettings(source.admission, {});
+    queueCopiedRuns(source.admission);
     holdAdmission(source.admission, hold);
     await source.closeController();
     copyDisposableProfile(installed, workspace, "tracker");
@@ -81,7 +103,7 @@ async function withStoppedCopy(work: (stopped: Readonly<{ profileId: string }>) 
     captureBuildId();
     vi.spyOn(launch, "currentApplicationDataHostFacts").mockReturnValue(host);
     copy.workspace = workspace;
-    await work({ profileId });
+    await work({ profileId, root });
   } finally {
     copy.workspace = undefined;
     await source.close();
@@ -106,16 +128,82 @@ it("prepares a classified copy before the mount and leaves it alone on reopen", 
   });
 });
 
-it("stops the launch with the admission reason and keeps the copied hold", async () => {
+it("stops the first launch with the copied hold and queued work unchanged", async () => {
   await withStoppedCopy(async ({ profileId }) => {
-    let reached = false;
-    await assert.rejects(start(adoptDisposableCopy, () => { reached = true; }), { name: "CopySigninError", message: "copy-signin-admission-held" });
-    assert.equal(reached, false);
-    await start(undefined, machine => {
-      const { admission } = readActive(machine, profileId);
-      assert.equal(admission.state === "draining" && admission.hold, "update");
-    });
+    const { admission } = await refuseLaunch(profileId, "copy-signin-admission-held");
+    assert.equal(admission.state === "draining" && admission.hold, "update");
   }, "update");
+});
+
+it.each(["update", "logout"] as const)("stops the reopen of an adjusted copy with a %s hold and queued work unchanged", async hold => {
+  await withStoppedCopy(async ({ profileId }) => {
+    await start(adoptDisposableCopy, machine => {
+      mount(machine);
+      withPerson(machine, profileId, person => { holdAdmission(person, hold); });
+    });
+    const { admission } = await refuseLaunch(profileId, "copy-signin-admission-held");
+    assert.equal(admission.state === "draining" && admission.hold, hold);
+  });
+});
+
+it("stops the reopen of an adjusted copy whose saved downloads folder leaves the copy", async () => {
+  await withStoppedCopy(async ({ profileId, root }) => {
+    const downloadsDir = join(root, "downloads");
+    mkdirSync(downloadsDir, { mode: 0o700 });
+    await start(adoptDisposableCopy, machine => {
+      mount(machine);
+      withPerson(machine, profileId, person => { saveSettings(person, { downloadsDir }); });
+    });
+    const { saved } = await refuseLaunch(profileId, "copy-signin-external-settings-path-refused");
+    assert.equal(saved.paths?.downloadsDir, downloadsDir);
+  });
+});
+
+type Registry = ProfileRegistryDocument;
+const other = (registry: Registry) => ({ ...registry.profiles[0], profileId: randomUUID() });
+const ineligible: readonly (readonly [string, (registry: Registry) => Partial<Registry>, string])[] = [
+  ["the selected person is one of two", registry => ({ profiles: [...registry.profiles, other(registry)] }), "PROFILE_MULTIPLE_PEOPLE"],
+  ["two people are ready and none is selected", registry => ({ profiles: [other(registry), ...registry.profiles], activeProfileId: null }), "PROFILE_MULTIPLE_PEOPLE"],
+  ["the selection names someone else", () => ({ activeProfileId: randomUUID() }), "PROFILE_TRANSITION_BLOCKED"],
+  ["the only person was wiped", registry => ({ profiles: registry.profiles.map(row => ({ ...row, credentialState: "wiped" })) }), "PROFILE_AUTHORITY_UNAVAILABLE"],
+];
+
+function withRegistry(machine: RuntimeAdmission, change: (registry: Registry) => Partial<Registry>, work: () => void): void {
+  const registry = machine.readProfileRegistry(), changed = { ...registry, ...change(registry) };
+  persistRegistry(machine, changed);
+  try {
+    work();
+    assert.deepEqual(machine.readProfileRegistry(), changed);
+  } finally { persistRegistry(machine, registry); }
+}
+
+it.each(ineligible)("leaves the copy for the opener to refuse when %s", async (_case, change, code) => {
+  await withStoppedCopy(async ({ profileId }) => {
+    await start(undefined, machine => {
+      const copied = readActive(machine, profileId);
+      withRegistry(machine, change, () => {
+        adoptDisposableCopy(machine);
+        const session = createProfileSession({ admission: machine, machineRoot: machine.stateRoot });
+        try {
+          const opened = session.openInstallationPerson({ at: systemClock.now().toISOString(), createWorkspace: true });
+          assert.equal(opened.state === "refused" && opened.code, code);
+        } finally { session.close(); }
+      });
+      assert.deepEqual(readActive(machine, profileId), copied);
+    });
+  });
+});
+
+it("refuses a copy whose only person is not selected before the opener can select them", async () => {
+  await withStoppedCopy(async ({ profileId }) => {
+    await start(undefined, machine => {
+      const copied = readActive(machine, profileId);
+      withRegistry(machine, () => ({ activeProfileId: null }), () => {
+        assert.throws(() => { adoptDisposableCopy(machine); }, { name: "CopySigninError", message: "copy-signin-owner-unselected" });
+      });
+      assert.deepEqual(readActive(machine, profileId), copied);
+    });
+  });
 });
 
 it("refuses to prepare an installation that is not the selected disposable copy", async () => {

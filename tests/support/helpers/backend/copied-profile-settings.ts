@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { executeSettingsCommand } from "../../../../src/backend/runs/commands/settings-command.js";
 import { createSettingsApplicationExecutor } from "../../../../src/backend/runs/commands/settings-service.js";
+import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { activeSettingsConfig, readBootSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
@@ -13,6 +14,8 @@ import { deriveSettingsPatchFingerprint, SettingsPatchSchema } from "../../../..
 import { systemIdFactory } from "../../../../src/rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
+import { testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
+import { runRecordOf } from "./dashboard-run-seeds.js";
 
 const host = hostConfigFacts({});
 
@@ -48,7 +51,21 @@ export function saveSettings(person: RuntimeAdmission, paths: Readonly<Record<st
   } finally { authority.close(); }
 }
 
-export function holdAdmission(person: RuntimeAdmission, reason: "shutdown" | "update" = "shutdown"): void {
+export function queueCopiedRuns(person: RuntimeAdmission): void {
+  const { authority } = openSettings(person);
+  try {
+    const active = authority.authority.runtimeConfig.get();
+    assert.ok(active);
+    const { configSnapshotId, configFingerprint } = active;
+    const [queued, paused] = [1, 2].map(seed => runRecordOf({ seed, dryRun: true, enqueuedAt: systemClock.now().toISOString() }))
+      .map(run => ({ ...run, envelope: { ...run.envelope, configSnapshotId, configFingerprint } }));
+    for (const run of [queued, paused]) authority.authority.runs.enqueue(run);
+    requireLifecycleApplied(testRunService(authority, systemClock).pause({ commandId: randomUUID(), runId: paused.envelope.runId,
+      expectedVersion: paused.version, origin: "shutdown" }));
+  } finally { authority.close(); }
+}
+
+export function holdAdmission(person: RuntimeAdmission, reason: "shutdown" | "update" | "logout" = "shutdown"): void {
   const { authority } = openSettings(person);
   try {
     authority.withAuthorityTransaction(repositories => {
@@ -65,7 +82,8 @@ export function activeState(person: RuntimeAdmission) {
     return authority.withAuthorityReadSnapshot(() => {
       const saved = readBootSettings(authority.authority);
       return { paths: activeSettingsConfig(authority.authority).paths, saved: saved.settings, revision: saved.revision,
-        active: authority.authority.runtimeConfig.get(), admission: authority.authority.runs.admission() };
+        active: authority.authority.runtimeConfig.get(), admission: authority.authority.runs.admission(),
+        runs: authority.authority.runs.listNonTerminal() };
     });
   } finally { authority.close(); }
 }

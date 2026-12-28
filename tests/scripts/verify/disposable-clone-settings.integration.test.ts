@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { it, vi } from "vitest";
 import { adoptCopiedBrowserRoot, rebaseCloneSettings } from "../../../scripts/verify/disposable-clone-settings.js";
 import { copyDisposableProfile, rebindControlWorkspace } from "../../../scripts/verify/prelogin-rehearsal.js";
@@ -153,4 +153,24 @@ it("refuses to move the browser folder past an admission hold that shutdown did 
     assert.throws(() => adopt(workspace, person, source), { message: "clone-settings-test-admission-held" });
     assert.deepEqual(activeState(person), held);
   }, "update");
+});
+
+it.each(["update", "logout"] as const)("keeps an adjusted copy unchanged when a later %s hold is in place", async hold => {
+  await withClone(() => ({}), ({ workspace, person, source }) => {
+    assert.equal(adopt(workspace, person, source), true);
+    holdAdmission(person, hold);
+    const held = activeState(person);
+    assert.throws(() => adopt(workspace, person, source), { message: "clone-settings-test-admission-held" });
+    assert.deepEqual(activeState(person), held);
+  });
+});
+
+it("keeps an adjusted copy unchanged when a later saved path leaves the copy", async () => {
+  await withClone(() => ({}), ({ workspace, person, source }) => {
+    assert.equal(adopt(workspace, person, source), true);
+    saveSettings(person, outsidePaths(dirname(workspace)));
+    const saved = activeState(person);
+    assert.throws(() => adopt(workspace, person, source), { message: "clone-settings-test-external-settings-path-refused" });
+    assert.deepEqual(activeState(person), saved);
+  });
 });
