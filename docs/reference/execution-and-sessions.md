@@ -937,6 +937,8 @@ the named error to the command caller and leaves the roster as it was.
 At startup and when a command requests capacity, a refused Preflight or failed worker start
 can leave a queued write recheck without a worker to poll it. While starts are open and no
 worker can poll that workflow, Relay returns the recheck to its original parked state.
+A worker needs an active, unpaused slot and a Run directive. Relay checks again after
+Preflight and when a worker finishes stopping. Shutdown retains custody of paused work.
 The lifecycle service checks the queued version, workflow, dependencies, command audit and
 original park again in one transaction. A changed or claimed run stays with its current owner.
 The original attempt and uncertainty remain in place. Recovery neither checks the external

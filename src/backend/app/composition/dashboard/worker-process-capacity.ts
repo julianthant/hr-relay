@@ -23,6 +23,7 @@ export function coldCapacityLifecycle(service: RunRecordService): ColdCapacityLi
 }
 
 interface DemandInput extends SignInHoldCancellationInput {
+  readonly pendingRechecks: Map<string, readonly RunRecord[]>;
   readonly maxWorkers: number;
   readonly pool: WorkerPool;
   readonly waiting: Set<string>;
@@ -133,28 +134,39 @@ function setupRefusal(input: DemandInput, workflowId: string): WorkerSetupRefusa
   return undefined;
 }
 
-function pollingPossible(input: DemandInput, workflowId: string): boolean {
-  return input.pool.snapshot().some(view => view.member.workflowId === workflowId
-    && (view.state !== "exited" || view.exit?.settlement !== "settled"));
+function pollingPossible(input: DemandInput, workflowId: string, includeUnsettled = true): boolean {
+  const active = input.database.authority.workerSlots.active(workflowId);
+  return input.pool.snapshot().some(view => {
+    if (view.member.workflowId !== workflowId) return false;
+    if (view.state === "stopping" || view.state === "exited") return includeUnsettled && view.exit?.settlement !== "settled";
+    return view.directive === "run" && active.some(slot => slot.workerId === view.member.workerId && !slot.paused);
+  });
 }
 
 function restoreRechecks(input: DemandInput, candidates: readonly RunRecord[], workflowId: string): readonly unknown[] {
-  if (candidates.length === 0 || input.signal.aborted || running(input, workflowId)) return [];
-  try { input.lifecycle.restoreColdPreflightRechecks(candidates, workflowId); }
-  catch (restorationError) { return [restorationError]; }
+  if (candidates.length === 0 || input.signal.aborted) return [];
+  try {
+    if (pollingPossible(input, workflowId)) {
+      const pending = candidates.filter(run => run.envelope.startAt !== undefined && !run.envelope.dryRun);
+      if (pending.length > 0) input.pendingRechecks.set(workflowId, pending);
+      return [];
+    }
+    input.pendingRechecks.delete(workflowId);
+    input.lifecycle.restoreColdPreflightRechecks(candidates, workflowId);
+  } catch (restorationError) { return [restorationError]; }
   return [];
 }
 
 function publishLaunchTimeout(input: DemandInput, error: unknown, workflowId: string): readonly unknown[] {
-  if (!(error instanceof WorkerLaunchTimeoutRefusal) || running(input, workflowId)) return [];
-  try { recordWorkerLaunchTimeout(input, runnableRuns(input, workflowId), error); }
+  if (!(error instanceof WorkerLaunchTimeoutRefusal) || input.signal.aborted) return [];
+  try { if (!pollingPossible(input, workflowId)) recordWorkerLaunchTimeout(input, runnableRuns(input, workflowId), error); }
   catch (publicationError) { return [publicationError]; }
   return [];
 }
 
 function coldRestoreFailures(input: DemandInput, error: unknown, candidates: readonly RunRecord[], workflowId: string): readonly unknown[] {
   const restorable = error instanceof WorkerLaunchTimeoutRefusal || error instanceof WorkerControlRefusal && error.cause instanceof PreflightAdmissionRefusal;
-  return restorable && !pollingPossible(input, workflowId) ? restoreRechecks(input, candidates, workflowId) : [];
+  return restorable ? restoreRechecks(input, candidates, workflowId) : [];
 }
 
 function rethrowLaunch(error: unknown, failures: readonly unknown[]): never {
@@ -163,10 +175,9 @@ function rethrowLaunch(error: unknown, failures: readonly unknown[]): never {
 }
 
 async function prepareColdCapacity(input: DemandInput, workflowId: string, runnable: readonly RunRecord[]): Promise<void> {
-  const candidates = pollingPossible(input, workflowId) ? [] : runnable;
   try { await input.preflight(); }
   catch (error) {
-    rethrowLaunch(error, [...publishLaunchTimeout(input, error, workflowId), ...coldRestoreFailures(input, error, candidates, workflowId)]);
+    rethrowLaunch(error, [...publishLaunchTimeout(input, error, workflowId), ...coldRestoreFailures(input, error, runnable, workflowId)]);
   }
 }
 
@@ -181,7 +192,7 @@ async function ensureRunning(input: DemandInput, workflowId: string): Promise<vo
   const deferred = members.length < capacity.shortfall && members.length < capacity.stopped.length + capacity.closing;
   if (deferred) input.waiting.add(workflowId); else input.waiting.delete(workflowId);
   const outcomes = await Promise.allSettled(members.map(slot => input.ensure(workerPoolMember(slot))));
-  if (deferred || capacity.shortfall === 0 || running(input, workflowId)) return;
+  if (deferred || capacity.shortfall === 0 || pollingPossible(input, workflowId, false)) return;
   try {
     const failed = outcomes.find(result => result.status === "rejected");
     if (failed !== undefined) throw failed.reason;
@@ -200,9 +211,18 @@ function releaseSignInHold(input: DemandInput, view: WorkerMemberView): readonly
   return cancelSignInHeldRuns(input, runnableRuns(input, workflowId), { workerId, code: exit.failureCode, at: exit.at });
 }
 
-export function createWorkerDemand(input: DemandInput) {
+export function createWorkerDemand(options: Omit<DemandInput, "pendingRechecks">) {
+  const input: DemandInput = { ...options, pendingRechecks: new Map() };
   return {
-    running: (workflowId: string) => running(input, workflowId),
+    hasQueuedCheck: (workflowId: string) => runnableRuns(input, workflowId).some(run => run.envelope.startAt !== undefined
+      && input.database.authority.writeIntents.listByRun(run.envelope.runId).some(intent => intent.status === "parked" && intent.recheck !== undefined)),
+    settleRechecks: (workflowId: string) => {
+      const pending = input.pendingRechecks.get(workflowId);
+      if (pending === undefined) return;
+      const errors = restoreRechecks(input, pending, workflowId);
+      if (errors.length > 0) throw errors[0];
+    },
+    running: (workflowId: string) => pollingPossible(input, workflowId, false),
     setupRefusal: (workflowId: string) => setupRefusal(input, workflowId),
     settleCrash: (view: WorkerMemberView, respawn: (view: WorkerMemberView) => void) => {
       if (claimFailure(view) === undefined) respawn(view); else releaseSignInHold(input, view);

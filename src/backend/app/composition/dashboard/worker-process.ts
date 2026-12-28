@@ -70,7 +70,6 @@ function poolState(input: WorkerPoolCompositionInput) {
   };
   return { profileId, children, respawned, waiting, claimedAtExit, control, starts, owned, ownedFailures, assertStartsOpen, own, lifecycle };
 }
-
 type PoolState = ReturnType<typeof poolState>;
 type Demand = ReturnType<typeof createWorkerDemand>;
 
@@ -89,7 +88,9 @@ function openPool(input: WorkerPoolCompositionInput, state: PoolState, work: {
     if (!lifecycle.respawnOpen || view.state !== "exited" || view.exit?.settlement !== "settled") return;
     const reason = view.exit.outcome === "stopped" ? view.exit.reason : view.exit.outcome;
     const { workflowId } = view.member;
-    if (reason === "idle" && view.directive === "run" && queuedWork(workflowId)) waiting.add(workflowId);
+    try { work.demand().settleRechecks(workflowId); }
+    catch (error) { input.onFault(workerFault(error), { workerId: view.member.workerId }); }
+    if (reason === "idle" && (view.directive === "run" ? queuedWork(workflowId) : work.demand().hasQueuedCheck(workflowId))) waiting.add(workflowId);
     if (["operator", "remove", "setup-refused", "crashed"].includes(reason ?? "")) waiting.delete(workflowId);
     if (reason === "crashed") try { work.demand().settleCrash(view, respawn); } catch (error) { input.onFault(workerFault(error), { workerId: view.member.workerId }); }
     if (reason !== "reset") serviceWaiting();
@@ -117,7 +118,6 @@ function openPool(input: WorkerPoolCompositionInput, state: PoolState, work: {
   });
   return { pool, queuedWork };
 }
-
 function memberTargets(pool: WorkerPool) {
   const viewOf = (workerId: string): WorkerMemberView | undefined => pool.snapshot().find(view => view.member.workerId === workerId);
   const targetOf = (view: WorkerMemberView) => ({ workerId: view.member.workerId, lifetimeId: view.lifetimeId, expectedVersion: view.version });
