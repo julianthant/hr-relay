@@ -6,7 +6,7 @@ import { StepOmissionsSchema } from "../../../../src/models/workflow/step-omissi
 import { rebuildCommitInput } from "../../../../src/backend/runtime/writes/write-resolution-binding.js";
 import type { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
-import { prerequisiteWriteFixture } from "../../../support/fixtures/write-prerequisite-fixtures.js";
+import { conditionalReadFixture, prerequisiteWriteFixture } from "../../../support/fixtures/write-prerequisite-fixtures.js";
 import {
   absentProbeEvidence, unknownProbeVerdict, WRITE_FIXTURE_EID, WRITE_FIXTURE_RUN_ID,
 } from "../../../support/fixtures/write-sequencer-contracts.js";
@@ -223,4 +223,39 @@ it.each(["cold", "held"] as const)("restores Not saved after one fresh prerequis
   requireTaskProof(database, descriptor, parked, "eligible");
   recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
   assert.deepEqual(h.world.events, ["read:absent"]);
+});
+
+it.each(["cold", "held"] as const)("keeps a skipped Not saved read distinct from a later Saved answer with %s recovery", async recovery => {
+  const { descriptor, commit } = conditionalReadFixture();
+  const h = await roundTrip(descriptor, undefined, descriptor, commit);
+  assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
+  const { runs, writeAttempts, runStateFacts, commandAudits } = h.database.authority;
+  const parked = runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(parked?.lifecycle.state === "parked-write");
+  const { writeIntentId, intentGeneration } = parked.lifecycle;
+  const attempts = writeAttempts.listByIntent(writeIntentId);
+  const answer = (type: "resolve-write-absent" | "recheck-write") => {
+    const run = runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(run?.lifecycle.state === "parked-write");
+    const request = resolutionCommand(type, { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: run.version, writeIntentId, intentGeneration }, {});
+    assert.equal(h.kernel.execute(request).state, "applied");
+    return request.commandId;
+  };
+  const first = answer("resolve-write-absent");
+  const audit = commandAudits.findByCommand(first);
+  assert.equal(audit?.result.state, "applied");
+  h.world.events.length = 0;
+  await pauseAtPrerequisite(h.kernel, h.clock, ["optional-read"], () => h.resume());
+  const paused = runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(paused?.pause?.state === "paused");
+  const execution = `${paused.envelope.traceId}/optional-read#${paused.claimGeneration}.1`;
+  const finish = runStateFacts.list(WRITE_FIXTURE_RUN_ID).find(({ fact }) => fact.kind === "step-finished" && fact.execution === execution)?.fact;
+  assert.ok(finish?.kind === "step-finished" && finish.outcome === "skipped" && finish.notRunReason === "condition-false");
+  recoverInterruptedCheck(h, parked, descriptor, recovery);
+  const second = answer("recheck-write");
+  assert.notEqual(first, second);
+  assert.deepEqual(commandAudits.findByCommand(first), audit);
+  assert.equal(commandAudits.findByCommand(second)?.result.state, "applied");
+  assert.deepEqual(writeAttempts.listByIntent(writeIntentId), attempts);
+  assert.deepEqual(h.world.events, []);
 });

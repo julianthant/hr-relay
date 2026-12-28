@@ -87,3 +87,13 @@ export function saveAfterReadFixture(readEid: () => string, readBy: "commit" | "
     .build({ schema: commit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output }) });
   return { commit, descriptor };
 }
+
+export function conditionalReadFixture() {
+  const commit = matchingWriteCommit(false);
+  const descriptor = defineWorkflowDescriptor({ ...definition, flow: flow(Input)
+    .step("optional-read", eligibilityRead, { dependsOn: [], replay: "always-rerun", bind: save.prepare.bind,
+      when: { kind: "not-equals", of: { from: "input", path: "eid" }, value: WRITE_FIXTURE_EID } })
+    .transaction(WRITE_FIXTURE_NODE_ID, { ...save, dependsOn: [], commit: { uses: commit, bind: save.prepare.bind } })
+    .build({ schema: commit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output }) });
+  return { descriptor, commit };
+}
