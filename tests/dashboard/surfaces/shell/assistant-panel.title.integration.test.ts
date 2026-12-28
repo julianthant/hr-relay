@@ -344,6 +344,32 @@ async function twoChats(screen: Awaited<ReturnType<typeof openShell>>) {
   assert.ok(previous && current && other);
   return { previous, current, conversationId, other };
 }
+it('keeps a confirmed rename after leaving and returning to a queued History row', async () => {
+  const screen = await openShell('switch', true);
+  const { relay, host, selections, renames } = screen;
+  try {
+    const { previous, current, conversationId, other } = await twoChats(screen);
+    await act(async () => current.click());
+    await screen.saved.promise;
+    await act(async () => previous.click());
+    await relay.press(() => host.querySelector('.hub-slot-header'), /^History$/u);
+    await screen.press(/^History$/u);
+    const row = () => host.querySelector('.hub-chat-row[data-current="false"]');
+    await relay.press(row, /^Rename chat New chat$/u);
+    await relay.type(() => document, 'Chat title', 'Kept title');
+    await relay.press(() => document, /^Save$/u);
+    screen.response.resolve();
+    await screen.reading.promise;
+    screen.readback.resolve();
+    await relay.waitFor(() => row()?.querySelector('strong')?.textContent === 'Kept title' ? true : undefined, 'confirmed rename');
+    assert.deepEqual(selections, [{ operation: 'select', conversationId: other.id, expectedRevision: 1 }]);
+    assert.deepEqual(renames, [{ operation: 'rename', conversationId, expectedRevision: 3, title: 'Kept title' }]);
+    assert.equal((await screen.list()).selectedId, other.id);
+    const saved = await screen.read(conversationId);
+    assert.deepEqual([saved.title, saved.revision], ['Kept title', 4]);
+    assert.equal(screen.requests.length, 1);
+  } finally { await screen.close(); }
+});
 it.each(['Back', 'New chat'])('drops an unsent History selection after %s while the current save is held', async exit => {
   const screen = await openShell('switch', true);
   const { relay, host, creates, selections, renames, requests } = screen;
