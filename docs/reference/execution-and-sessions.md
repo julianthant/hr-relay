@@ -1028,9 +1028,11 @@ worker’s subsequent park. Stop can name the run or a parent whose Stop cascade
 For a parent, Relay rebuilds the cascade as it stood at that Stop. The audit must list
 exactly those runs in order, their version changes and every cascading dependency.
 Each listed run needs its own matching cancellation record. A claimed run that was
-already stopping keeps its version and needs its earlier Stop instead. A cascading run
-missing from the audit must have ended before the Stop. Any other difference leaves
-the Check held. If the claim is lost first, only claim renewals may
+already stopping keeps its version and needs its earlier Stop instead. Its worker may
+have renewed that claim or advanced its step since. Relay takes the order of the Stop,
+each child’s creation and each child’s ending from the stored command order, never from
+clock times. A cascading run missing from the audit must have ended before the Stop, and
+a child created after it is left out. Any other difference leaves the Check held. If the claim is lost first, only claim renewals may
 intervene between Stop and the matching recovery park. Stop can also arrive while the
 worker closes its browser after an inconclusive lookup. Relay then accepts only the park
 from that transaction. None of these paths completes the read or permits a new save.
