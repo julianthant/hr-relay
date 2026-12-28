@@ -53,13 +53,14 @@ export function publishLayoutStage(stage: string, path: string, bytes: Buffer, o
   return identity;
 }
 
-export function publishLayoutBindings(bindings: ReturnType<typeof fixedLayoutBindingEntries>, { target, held, checkStage, operationId }: {
+export function publishLayoutBindings(bindings: ReturnType<typeof fixedLayoutBindingEntries>, options: {
   target: string; held(): void; checkStage(): void; operationId: string;
 }) {
-  checkStage();
+  const { target, operationId } = options;
+  options.checkStage();
   const identities = new Map(bindings.map(row => [row.role, backupFile(join(target, row.tree, row.path)).identity]));
   const check = () => {
-    held();
+    options.held();
     for (const row of bindings) {
       const expected = identities.get(row.role);
       if (!expected || !sameDirectory(expected, backupFile(join(target, row.tree, row.path)).identity)) throw new Error("fixed-layout-binding-changed");
@@ -71,7 +72,7 @@ export function publishLayoutBindings(bindings: ReturnType<typeof fixedLayoutBin
     const path = join(target, binding.tree, binding.path);
     if (backupHash(backupFile(path, "managed data").bytes) === binding.after) continue;
     const stage = join(dirname(path), `.fixed-layout-${operationId}.stage`);
-    if (first) checkStage();
+    if (first) options.checkStage();
     identities.set(binding.role, publishLayoutStage(stage, path, Buffer.from(binding.content), { resume: first, before: check }));
     first = false;
     fsyncPath(dirname(path));

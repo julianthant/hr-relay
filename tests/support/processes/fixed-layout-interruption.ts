@@ -22,7 +22,7 @@ function containsFailure(error: unknown, fault: Error): boolean {
 
 if (point.endsWith("disposal")) {
   const primary = new Error("layout-read-fault"), cleanup = new Error("layout-disposal-fault");
-  const remove = fs.rmSync, execute = DatabaseSync.prototype.exec;
+  const remove = fs.rmSync, execute = Reflect.get(DatabaseSync.prototype, "exec");
   let attempts = 0, reading = false;
   const prior = readFileSync(pin);
   DatabaseSync.prototype.exec = function (sql) {
@@ -68,7 +68,7 @@ if (point === "close") {
   assert.equal(releases, 1);
   let calls = 0;
   AuthorityDatabase.prototype.withAuthorityTransaction = () => { throw primary; };
-  const close = AuthorityDatabase.prototype.close;
+  const close = Reflect.get(AuthorityDatabase.prototype, "close");
   AuthorityDatabase.prototype.close = function () {
     calls++;
     close.call(this);
@@ -112,7 +112,7 @@ if (point === "lost lock" || point === "WAL failure") {
   await lifetime.close();
   process.exit(0);
 }
-const exec = DatabaseSync.prototype.exec;
+const exec = Reflect.get(DatabaseSync.prototype, "exec");
 DatabaseSync.prototype.exec = function (sql) {
   if (sql === "COMMIT" && readFileSync(pin, "utf8").includes('"pending"')) {
     if (point === "after commit") exec.call(this, sql);

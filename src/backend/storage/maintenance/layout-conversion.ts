@@ -50,7 +50,7 @@ export function legacyLayout(intent: FixedLayoutIntent) {
 type LaterRestore = ReturnType<typeof readAuthorityRestoreJournal>;
 
 function assertLaterPublication(source: ReturnType<typeof layoutStore>, plan: FixedLayoutActivation, members?: readonly string[], restore?: LaterRestore) {
-  const { store, paths, current, pin } = source;
+  const { paths, current, pin } = source;
   if (current.generation < plan.preAuthorityGeneration + 1 || pin.upgrade) throw new StoreWitnessRefused("stale");
   checkEnrollment(StoreWitnessRefused, paths, current);
   const published = readSignedWitness(StoreWitnessRefused, paths, "witness", StoreWitnessSchema);

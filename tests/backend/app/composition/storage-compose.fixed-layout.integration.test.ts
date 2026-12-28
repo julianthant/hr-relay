@@ -592,7 +592,7 @@ async function interruptLayout(point: string, workspace: string, target: string,
     readyMs: 20_000, stopMs: 2_000, signal: deadline, ready: async () => {},
   });
   try {
-    const [code, signal] = await once(owned.child, "exit", { signal: deadline });
+    const [code, signal] = z.tuple([z.number().nullable(), z.string().nullable()]).parse(await once(owned.child, "exit", { signal: deadline }));
     assert.equal(signal ?? code, expectedExit);
   } finally { await owned.stop(); }
   if (expectedExit === 0) return;

@@ -209,7 +209,7 @@ function protectedPrior(store: Store, paths: Files, { upgrade: source, database,
     admission.stopped.assertFixedLayoutDatabase(capture.layout.authorityPath);
     capture.files.check({ profileId: capture.layout.profileId, locked: true, writing: true });
     if (source || !same(pin, capture.pin)) throw new StoreWitnessRefused("replay");
-    return { prior, pin: undefined, recheck(expected?: Head) {
+    return { prior, pin: undefined, recheck: (expected?: Head) => {
       admission.stopped.assertFixedLayoutDatabase(capture.layout.authorityPath);
       capture.files.check({ profileId: capture.layout.profileId, locked: true, writing: true });
       if (!expected) return;
@@ -221,7 +221,7 @@ function protectedPrior(store: Store, paths: Files, { upgrade: source, database,
   const publication = canonicalJsonStringify(pin ?? null);
   if (expectedPin !== undefined && expectedPin !== publication) throw new StoreWitnessRefused("replay");
   if (prior && !matches(prior, imageOf(store, database, prior.epoch))) throw new StoreWitnessRefused("generation");
-  return { prior, pin: publication, recheck(expected = pin) {
+  return { prior, pin: publication, recheck: (expected = pin) => {
     const latest = read(paths, "pin", Pin);
     if (!same(expected ?? null, latest ?? null) || !same(prior, upgradePrior(store, paths, source, latest))) throw new StoreWitnessRefused("replay");
   } };

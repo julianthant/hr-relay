@@ -109,7 +109,7 @@ export function witnessDigest(database: FenceSource, version: 1 | 2) {
 }
 
 type Changes = Map<Table, Set<Key>>;
-type Capture = { schema: number; temp: number; changes: Changes; remaining: number; release(): void };
+type Capture = { schema: number; temp: number; changes: Changes; remaining: number; release: () => void };
 const captures = new WeakMap<FenceWriter, Capture>();
 const cookie = (db: FenceWriter, schema: "main" | "temp") =>
   z.number().int().parse(db.prepare(`PRAGMA ${schema}.schema_version`).get()?.schema_version);
@@ -144,7 +144,7 @@ function install(db: FenceWriter, tables: readonly Table[]): Capture {
   }
   const capture = {
     changes, remaining: -1, schema: cookie(db, "main"), temp: cookie(db, "temp"),
-    release() {
+    release: () => {
       changes.clear();
       capture.remaining = -1;
     },
@@ -201,7 +201,7 @@ export function trackFenceRows(db: FenceWriter, prior: Tree) {
 type Committed = Readonly<{ publication: string; high: number; dataVersion: number; schema: number; tree: Tree }>;
 const committed = new WeakMap<FenceWriter, Committed>();
 
-type Pending = { paths: FencePaths; release(): void };
+type Pending = { paths: FencePaths; release: () => void };
 const pending = new WeakMap<FenceWriter, Pending>();
 
 function unregister(release: () => void) {
@@ -212,7 +212,7 @@ function unregister(release: () => void) {
 }
 
 function stage(db: FenceWriter, paths: FencePaths) {
-  const owner = { paths, release() { if (pending.get(db) === owner) discardPending(db); } };
+  const owner = { paths, release: () => { if (pending.get(db) === owner) discardPending(db); } };
   pending.set(db, owner);
   outermostOperationProof()?.release.push(owner.release);
   return owner;
