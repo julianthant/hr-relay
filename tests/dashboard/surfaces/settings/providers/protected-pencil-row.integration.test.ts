@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import { it, vi } from "vitest";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { DashboardAccessContext } from "../../../../../src/dashboard/state/client-context-model.js";
+import type { ProfileDetailsChangeResult } from "../../../../../src/dashboard/surfaces/settings/account/account-settings.js";
 import { SettingsPage } from "../../../../../src/dashboard/surfaces/settings/settings.js";
 import { ProtectedSettingsCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
 import { syntheticSettingsAuthority } from "../../../../support/helpers/dashboard/settings-harness.js";
@@ -44,7 +45,7 @@ async function heldAccount(conflict = false) {
     createElement(SettingsPage, {
       navigation: { section, onClose: () => undefined, onSection: () => undefined },
       profile: { actorId: "local-operator", profileName: "Synthetic Operator", descriptorFingerprint: "d".repeat(64),
-        accountPage: { values: {}, details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" }) } },
+        accountPage: { values: {}, details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" } satisfies ProfileDetailsChangeResult) } },
     })));
   await render(true);
   if (conflict) {

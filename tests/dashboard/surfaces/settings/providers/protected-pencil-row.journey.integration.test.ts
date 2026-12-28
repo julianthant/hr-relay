@@ -7,6 +7,7 @@ import { ToastProvider } from "../../../../../src/dashboard/ds/ui.js";
 import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../../../src/dashboard/state/client-context.js";
 import { DashboardAccessContext, useDashboardClient } from "../../../../../src/dashboard/state/client-context-model.js";
 import { protectedReadbackConfirms } from "../../../../../src/dashboard/surfaces/settings/editor/settings-attempt-model.js";
+import type { ProfileDetailsChangeResult } from "../../../../../src/dashboard/surfaces/settings/account/account-settings.js";
 import { SettingsPage } from "../../../../../src/dashboard/surfaces/settings/settings.js";
 import { CommandResultSchema, ProtectedSettingsCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
 import { FixtureCommandBinding } from "../../../../support/helpers/dashboard/command-binding.js";
@@ -84,7 +85,7 @@ function accountMount(workspace = false) {
     const page = open ? createElement(SettingsPage, {
       navigation: { section: "account", onClose: () => undefined, onSection: () => undefined },
       profile: { actorId, profileName: "Synthetic Operator", descriptorFingerprint: boot.descriptorHash,
-        accountPage: { values: {}, details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" }) } },
+        accountPage: { values: {}, details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" } satisfies ProfileDetailsChangeResult) } },
     }) : null;
     const children = createElement(DashboardAccessContext, { value: access }, page);
     const binding = workspace ? createElement(SettingsWorkspace, { boot, profileTarget: { profileId, epoch }, children })
