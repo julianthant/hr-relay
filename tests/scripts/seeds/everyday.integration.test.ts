@@ -99,7 +99,7 @@ it("tells the sample chat in order, titled by its first question, about a docume
   seed(day);
   const [saved] = chat(day).chats;
   const messages = authority.assistantHistory.conversation(saved?.id ?? "", at)?.messages ?? [];
-  const times = messages.map(message => Date.parse(message.createdAt));
+  const times = messages.map(message => Date.parse(message.at));
   expect(saved?.title).toBe("Who on the Work Study roster is still pending review?");
   expect(times).toEqual([...new Set(times)].sort((left, right) => left - right));
   expect(times.at(-1)).toBeLessThanOrEqual(day.getTime());
@@ -113,7 +113,7 @@ it("tells the sample chat in order, titled by its first question, about a docume
   expect(row).toMatchObject({ title: documentNumber, operation: { workflowId: "separations", submission: { documentNumber } } });
   expect(JSON.stringify(messages.slice(2))).toContain(`document ${documentNumber}`);
   expect(JSON.stringify(messages.slice(2))).not.toContain("Synthetic ");
-  expect(proposal?.snapshot.createdAt).toBe(messages[3]?.createdAt);
+  expect(proposal?.snapshot.createdAt).toBe(messages[3]?.at);
   const held = everydayHistory(day, profileId).build([]).runs.map(({ run }) => run.input.raw);
   expect(held).not.toContainEqual(expect.objectContaining({ documentNumber }));
 });
