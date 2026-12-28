@@ -1,9 +1,10 @@
+import { ChatGptAccountStatusSchema, type AssistantAccessView } from "../../src/models/dashboard/chatgpt-account.js";
 import { chatGptStatusFixture } from "../support/helpers/chatgpt-status-fixture.js";
 import { primeSettings, tryDisabledLink } from "./interaction-probes.js";
-import type { Page, Route } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { analyticsPeriodLabel, shiftDate } from "../../src/dashboard/surfaces/activity/analytics-model.js";
 import { DESKTOP_VIEWPORTS, type DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
-import { holdDashboardSkeletonRead, openWithColdSettingsHold } from "../support/helpers/dashboard/smoke/hold-dashboard-skeleton-read.js";
+import { holdDashboardSkeletonRead, holdSettingsCode, openWithColdSettingsHold } from "../support/helpers/dashboard/smoke/hold-dashboard-skeleton-read.js";
 import { seedWorkbook } from "../support/helpers/dashboard/smoke/seed-workbook.js";
 import { measure, OPEN_RUNS, REPORT_TOOLBAR, RUNS_SECTION } from "./skeleton-measurements.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
@@ -226,20 +227,21 @@ async function generalFrame(page: Page, pending: boolean) {
   return value;
 }
 
-function settingsGeometry(connection: boolean) {
-  test(`General keeps its layout through code and data loading ${connection ? "with" : "without"} Connection`, async ({ dashboard, page, seeded }) => {
+function settingsGeometry(name: string, assistantAccess?: AssistantAccessView) {
+  test(`General keeps its layout through code and data loading ${name}`, async ({ dashboard, page, seeded }) => {
     const status = chatGptStatusFixture({ state: "signed-out" });
-    const account = connection ? { ...status, assistantAccess: { mode: "subscription", apiKeyAvailable: false } } : status;
-    await page.route("**/api/v1/environment", route => route.fulfill({ json: { kind: "installed", profile: "development" } }));
-    await page.route("**/api/v1/settings/chatgpt-account", route => route.fulfill({ json: account }));
-    const script = Promise.withResolvers<Route>();
-    await page.route(/\/assets\/settings-[\w-]{8}\.js$/u, route => script.resolve(route));
+    const account = ChatGptAccountStatusSchema.parse({ ...status, assistantAccess });
+    await page.route(seeded.baseUrl + "/api/v1/environment", route => route.fulfill({ json: { kind: "installed", profile: "development" } }));
+    await page.route(seeded.baseUrl + "/api/v1/settings/chatgpt-account", route => route.fulfill({ json: account }));
+    const { script, requests, editorResponse } = await holdSettingsCode(page, seeded.baseUrl);
     const hold = await openWithColdSettingsHold(page, seeded.baseUrl, () => dashboard.open());
     await expect(seededQueueCard(dashboard, dashboard.runId("doneRun"))).toBeVisible();
     const open = page.getByRole("button", { name: "Settings", exact: true });
-    const [code, route] = await Promise.all([generalFrame(page, true), script.promise, open.click()]);
+    expect(requests).toEqual([]);
+    const [code, route] = await Promise.all([generalFrame(page, true), script, open.click()]);
+    expect(requests).toEqual(["GET script"]);
     await expect(page.getByRole("navigation", { name: "Settings sections" })).toBeHidden();
-    const editor = page.waitForResponse(response => response.url() === seeded.baseUrl + "/api/v1/settings/editable" && response.request().method() === "GET");
+    const editor = editorResponse();
     await route.continue();
     expect((await editor).ok()).toBe(true);
     await expect(page.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
@@ -247,9 +249,12 @@ function settingsGeometry(connection: boolean) {
     await hold.evaluate(read => read.startWindow());
     await expect(page.locator(THEME_FIELD)).toBeVisible();
     const settled = await generalFrame(page, false);
-    const labels = connection ? [/Connection/u, /ChatGPT/u, /Full access/u] : [/ChatGPT/u, /Full access/u];
+    expect(requests).toEqual(["GET script", "GET editor"]);
+    const usesKey = assistantAccess?.mode === "api-key";
+    const labels = assistantAccess ? [/^Connection/u, usesKey ? /^API key/u : /^ChatGPT/u, /Full access/u] : [/ChatGPT/u, /Full access/u];
     for (const frame of [code, data, settled]) {
       expect(frame.labels).toEqual(labels.map(label => expect.stringMatching(label)));
+      if (assistantAccess?.apiKeyProblem) expect(frame.labels[usesKey ? 1 : 0]).toContain("key file or its folder");
       expect(frame.rows).toBe(10);
     }
     for (const [index, box] of settled.boxes.entries()) {
@@ -283,8 +288,11 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     test.use({ viewport, colorScheme: "dark" });
 
     coldSettings();
-    settingsGeometry(false);
-    settingsGeometry(true);
+    settingsGeometry("without Connection");
+    settingsGeometry("with Connection", { mode: "subscription", apiKeyAvailable: false });
+    for (const mode of ["subscription", "api-key"] as const) {
+      settingsGeometry(`with a refused key file in ${mode} mode`, { mode, apiKeyAvailable: false, apiKeyProblem: "CHATGPT_KEY_FILE_REFUSED" });
+    }
     test.describe("after dashboard boot", afterBoot);
   });
 }
