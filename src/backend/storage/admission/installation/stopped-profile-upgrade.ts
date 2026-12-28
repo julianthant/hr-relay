@@ -103,11 +103,24 @@ function startupIds(stateRoot: string, document: ProfileRegistryDocument,
       || lstatMaybe(join(stateRoot, "machine", "credential-keys", `${operation.profileId}.json`)) !== undefined)).map(operation => operation.profileId)])];
 }
 
-export function movingProfileIds(stateRoot: string, control: string, installationId: string,
-  plans: readonly { profileId: string; logout?: z.infer<typeof LogoutOperationSchema> | undefined }[] = []) {
+type LayoutRegistryRead = (control: string, locator: InstallationLocator, recover: false) => ProfileRegistryDocument;
+
+function readLaterRegistry(readRegistry: LayoutRegistryRead, control: string, locator: InstallationLocator) {
+  const path = join(control, "profile-publication.json");
+  const intent = lstatMaybe(path) && readProfileEvidence(path, ProfilePublicationSchema);
+  if (intent?.kind !== "profile") return readRegistry(control, locator, false);
+  const source = readProfilePublicationSource(control, locator);
+  prepareProfileRegistryPublication({ control, resolvedLocator: locator, ...source, intent });
+  return source.document;
+}
+
+type LayoutPlans = readonly { profileId: string; logout?: z.infer<typeof LogoutOperationSchema> | undefined }[];
+
+export function movingProfileIds(stateRoot: string, control: string, installationId: string, plans: LayoutPlans | LayoutRegistryRead) {
   const locator: InstallationLocator = { schemaVersion: 3, generation: 0, installationId, stateRoot, artifactRoot: join(stateRoot, "artifacts") };
+  if (typeof plans === "function") return startupIds(stateRoot, readLaterRegistry(plans, control, locator), readProfileOperations(stateRoot, ProfileOperationSchema));
   const registry = readProfilePublicationSource(control, locator);
-  if (!matchesProfileRegistryContinuity(locator, registry)) fail("fixed-layout-registry-changed");
+  if (lstatMaybe(join(control, "profile-publication.json")) || !matchesProfileRegistryContinuity(locator, registry)) fail("fixed-layout-registry-changed");
   const operations = readProfileOperations(stateRoot, ProfileOperationSchema);
   for (const plan of plans) {
     const pending = operations.filter(row => row.kind === "logout" && row.profileId === plan.profileId && row.phase !== "complete");
