@@ -175,6 +175,32 @@ function stepFacts(walk: Steps, node: RuntimeFlowNode) {
   return facts;
 }
 
+export function uncreditedEntry(walk: Steps, node: RuntimeFlowNode, entered: string | undefined, asserted: boolean) {
+  const { answer, events } = walk;
+  if (!entered || !answer.running || stepFacts(walk, node)?.length !== 0) return false;
+  const at = Date.parse(entered);
+  if (at < Date.parse(answer.running) || at < Date.parse(answer.requestedAt) || at > Date.parse(answer.released)) return false;
+  if (!noLaterStep(walk, at)) return false;
+  for (const [id, event] of events) {
+    if (id === node.id && asserted) {
+      if (event.payload.kind !== "checkpoint-replayed" || Date.parse(event.occurredAt) < at || event.occurredAt !== event.recordedAt) return false;
+    } else if (Date.parse(event.recordedAt) > at || Date.parse(event.occurredAt) > at) return false;
+  }
+  return asserted && events.has(node.id) || missingResult(walk, node.id);
+}
+
+function noLaterStep({ repositories, run, generation, lastStep }: Steps, at: number) {
+  const rows = repositories.runStateFacts.list(run.envelope.runId);
+  const claims = rows.filter(row => row.fact.kind === "claimed");
+  const first = claims[generation - 1], next = claims[generation];
+  if (!first) return false;
+  for (const row of rows) {
+    if (row.cursor <= first.cursor || next && row.cursor >= next.cursor) continue;
+    if (row.cursor > lastStep || !("execution" in row.fact) || Date.parse(row.fact.at) > at) return false;
+  }
+  return true;
+}
+
 export function finishedControl(walk: Steps, node: RuntimeFlowNode, reason?: "operator-asserted" | "condition-false") {
   const facts = stepFacts(walk, node);
   if (!facts) return false;

@@ -16,7 +16,7 @@ import { jsonLeafPaths } from "../provenance/task-provenance.js";
 import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify, type JsonValue } from "../../../rules/validation/canonical-json.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { claimExecutions, transactionSteps, finishedControl, interruptedRead, observedRead, readAttempts } from "./held-check-steps.js";
+import { claimExecutions, transactionSteps, uncreditedEntry, finishedControl, interruptedRead, observedRead, readAttempts } from "./held-check-steps.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { continuationEvidenceDigest, readContinuationGate } from "../../storage/sqlite/run-continuation.js";
 import { AuthenticatedRunContinuation } from "../../storage/sqlite/run-continuation-delegation.js";
@@ -26,7 +26,7 @@ export type { CheckAnswer };
 type Task = Extract<RuntimeFlowNode, { kind: "task" }>;
 type Walk = { executions: Set<string>; answer: CheckClaim; events: Map<string, TimelineEventRecord>;
   retained: Map<string, TimelineEventRecord>; outputs: Map<string, JsonValue>; conditions: Set<string>;
-  pending: number; omissions: StepOmissionPlan; fresh: Set<string>; lastStep: number;
+  entered: string | undefined; pending: number; omissions: StepOmissionPlan; fresh: Set<string>; lastStep: number;
   repositories: AuthorityRepositories; run: RunRecord; generation: number; descriptor: AnyWorkflowDescriptor };
 type Branch = Extract<RuntimeFlowNode, { kind: "branch" }>;
 
@@ -134,20 +134,20 @@ function recordedEvent({ repositories, run, answer, generation, events }: Walk, 
     && canonicalJsonStringify(payload.checkpoint) === canonicalJsonStringify(timelineCheckpointReference(record));
 }
 
-function assertionRecord(walk: Walk, node: Task) {
+function assertionRecord(walk: Walk, node: Task, step: string) {
   const { repositories, run, generation, answer } = walk;
   const { workflow, itemId, attempt, runId } = run.envelope;
   const rows = repositories.runCheckpoints.listByAttempt(workflow, itemId, node.id, attempt)
     .filter(record => record.runId === runId && record.claimGeneration <= generation);
   const original = rows[0];
   if (rows.length !== 1 || !original || original.claimGeneration >= generation || !recordedTask(walk, node, original)
-    || Date.parse(original.writtenAt) > Date.parse(answer.fencedAt) || !replay(walk, node)) return undefined;
+    || Date.parse(original.writtenAt) > Date.parse(answer.fencedAt) || !selectedRecord(walk, node, step)) return undefined;
   return finishedControl({ ...walk, generation: original.claimGeneration, lastStep: 0 }, node, "operator-asserted") ? original : undefined;
 }
 
-function assertedTask(walk: Walk, node: Task) {
+function provedAssertion(walk: Walk, node: Task) {
   const assertion = walk.omissions.asserted.get(node.id);
-  const original = assertionRecord(walk, node);
+  const original = assertion && assertionRecord(walk, node, assertion.step);
   if (!assertion || !original?.assertion || original.assertion.step !== assertion.step) return false;
   const { assertedAt } = original.assertion;
   if (Date.parse(assertedAt) > Date.parse(original.writtenAt)) return false;
@@ -155,8 +155,7 @@ function assertedTask(walk: Walk, node: Task) {
   const parsed = node.uses.output.safeParse(expected);
   const provenance = jsonLeafPaths(original.output.value).map(path => ({ path, source: "operator", observedAt: assertedAt, originalObservedAt: assertedAt }));
   return parsed.success && canonicalJsonStringify(parsed.data) === canonicalJsonStringify(original.output.value)
-    && canonicalJsonStringify(provenance) === canonicalJsonStringify(original.provenance)
-    && finishedControl(walk, node, "operator-asserted");
+    && canonicalJsonStringify(provenance) === canonicalJsonStringify(original.provenance);
 }
 
 function freshTask(walk: Walk, node: Task, observed: string[]) {
@@ -217,7 +216,7 @@ function repeatRead(walk: Walk, node: Task, needed: Needed, entered: boolean) {
 function taskTransition(walk: Walk, node: Task, needed: Needed, observed: string[]) {
   if (walk.omissions.asserted.has(node.id)) {
     if (node.when?.of.from === "input" && !evaluateNodeCondition(node.when, taskScope(walk, node))) return conditionSkip(walk, node);
-    return observed.shift() === node.id && assertedTask(walk, node);
+    return observed.shift() === node.id && provedAssertion(walk, node) && replay(walk, node) && finishedControl(walk, node, "operator-asserted");
   }
   if (!repeatRead(walk, node, needed, observed[0] === node.id)) {
     if (node.when && !evaluateNodeCondition(node.when, taskScope(walk, node))) return conditionSkip(walk, node);
@@ -245,6 +244,27 @@ function orderedEvents(walk: Walk, ancestors: readonly RuntimeFlowNode[]) {
   return true;
 }
 
+function interruptedEntry(walk: Walk, node: RuntimeFlowNode, needed: Needed) {
+  const { release } = walk.answer;
+  const asserted = walk.omissions.asserted.has(node.id);
+  if (release !== "interrupted" && (release !== "stopped" && release !== "pause" || asserted || node.kind !== "task")) return false;
+  if (!uncreditedEntry(walk, node, walk.entered, asserted)) return false;
+  if (node.kind === "parallel") return true;
+  if (node.kind === "branch") return node.dependsOn.every(id => walk.outputs.has(id) || walk.conditions.has(id));
+  return node.kind === "task" && interruptedTask(walk, node, needed, asserted);
+}
+
+function interruptedTask(walk: Walk, node: Task, needed: Needed, asserted: boolean) {
+  if (asserted) {
+    if (node.when?.of.from === "input" && !evaluateNodeCondition(node.when, taskScope(walk, node))) return false;
+    return provedAssertion(walk, node) && (!walk.events.has(node.id)
+      || retainedValue(walk, node, taskScope(walk, node), walk.omissions.asserted.get(node.id)?.step) !== undefined);
+  }
+  if (!repeatRead(walk, node, needed, true)) return false;
+  if (node.when && !evaluateNodeCondition(node.when, taskScope(walk, node))) return walk.answer.release === "interrupted" && conditionSkip(walk, node);
+  return selectedRecord(walk, node) !== undefined;
+}
+
 function checkPrefix(walk: Walk, observed: readonly string[]) {
   const { descriptor, run } = walk;
   const nodes = descriptorRuntimeNodes(descriptor);
@@ -260,6 +280,7 @@ function checkPrefix(walk: Walk, observed: readonly string[]) {
       continue;
     }
     if (walk.events.has(node.id)) walk.pending--;
+    if (remaining.length === 1 && remaining[0] === node.id && !walk.pending && interruptedEntry(walk, node, needed)) return true;
     if (!matchesNode(walk, node, remaining, { needed, skipped })) return false;
     if (!remaining.length && !walk.pending) break;
   }
@@ -341,6 +362,6 @@ export function provedCheckPrefix(repositories: AuthorityRepositories, run: RunR
   if (!matchesDescriptor(run, descriptor)) return parked && !history.events.size && onlyParkedTransaction(run, descriptor, nodes, executions);
   const omissions = planStepOmissions(stepOmissionGraphView(descriptor), run.envelope.stepOmissions ?? []);
   if (omissions.refusals.length) return false;
-  return checkPrefix({ repositories, run, descriptor, generation, omissions, executions, answer, ...history, pending: history.events.size,
+  return checkPrefix({ repositories, run, descriptor, generation, omissions, executions, answer, entered: prefix.entered, ...history, pending: history.events.size,
     outputs: new Map(), conditions: new Set(), fresh: new Set(), lastStep: 0 }, nodes) && !executions.size;
 }

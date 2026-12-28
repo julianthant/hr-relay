@@ -1,3 +1,4 @@
+import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { histories, damagedRenewal, checkCommit, commitDamage } from "../../../support/helpers/backend/held-check-renewal.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { pauseAtPrerequisite, recoverInterruptedCheck, resumeCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
@@ -561,7 +562,7 @@ it.each(["lost", "stopped"] as const)("restores Check when the worker is %s at c
   const input = { ...h, database: h.restart().database };
   const beforeRestore = refuseDamagedHistory(input, descriptor, runId, [
     ({ runCheckpoints }) => ({ runCheckpoints: { ...runCheckpoints, listByRunAttempt: (...args) =>
-      runCheckpoints.listByRunAttempt(...args).map(row => row.nodeId === "confirmed" ? { ...row, claimGeneration: run.claimGeneration } : row) } }),
+      runCheckpoints.listByRunAttempt(...args).map(row => row.nodeId === "confirmed" ? { ...row, claimGeneration: PositiveIntSchema.parse(run.claimGeneration) } : row) } }),
     ({ timelineEvents }) => ({ timelineEvents: { ...timelineEvents, page: request => timelineEvents.page(request).filter(({ payload }) =>
       payload.kind !== "checkpoint-replayed" || payload.claimGeneration !== run.claimGeneration || payload.checkpoint.nodeId !== "draft") } }),
   ]);
