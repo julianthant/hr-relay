@@ -25,10 +25,10 @@ const served = launchWorkflows(parseWorkflows(FIXTURE_START_PICKER_BOOTSTRAP.wor
 const catalog = buildWorkflowCatalog(served).map(entry => entry.served === undefined ? entry : { ...entry, served: { ...entry.served, version: versions.get(entry.id) ?? entry.served.version } });
 const client = { workflowExplorer: async () => FIXTURE_EXPLORER_WIRE } as never;
 
-async function mount(explorerClient: DashboardClient = client) {
+async function mount(explorerClient: DashboardClient = client, workflows = catalog) {
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(WorkflowExplorer, { catalog, client: explorerClient }))));
+  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(WorkflowExplorer, { catalog: workflows, client: explorerClient }))));
   return host;
 }
 const click = async (node: Element | null) => { assert.ok(node instanceof HTMLElement); await act(async () => { node.focus(); node.click(); }); };
@@ -46,6 +46,16 @@ it("lists the main workflows only; sub-workflows and mock workflows are absent",
   for (const sub of ["OCR", "OCR Page", "I-9 Lookup", "Emergency Contact member", "OnBase Emergency Contact"]) assert.ok(!listed.includes(sub), sub);
   for (const mock of ["Kronos Pay Rule", "CRM Document Download"]) assert.ok(!listed.includes(mock), mock);
   assert.ok(options.every(option => option.textContent === option.textContent?.trim()), "no indented entries");
+});
+
+it("lists exactly the served main workflows in catalog order under their served names", async () => {
+  const mains = catalog.filter(entry => entry.source === "served").reverse().map((entry, index) => ({
+    ...entry, label: index === 0 ? "Zulu request" : `Alpha ${entry.label}`,
+  }));
+  const hidden = { ...mains[0], source: "assistant-only" as const, id: "assistant-request", label: "Assistant request" };
+  const options = await openPicker(await mount(client, [hidden, ...mains]));
+  assert.deepEqual(options.map(option => [option.getAttribute("data-value"), option.textContent]),
+    mains.map(entry => [entry.id, entry.label]));
 });
 
 it("a step's starts line naming a sub-workflow shows a main workflow that starts it", async () => {
