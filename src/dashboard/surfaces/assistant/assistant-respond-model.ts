@@ -17,20 +17,17 @@ type AssistantM1Result = Extract<AssistantM1RespondEnvelope, { kind: 'result' }>
 type SentTurn = Exclude<AssistantTurn, { state: 'idle' }>;
 
 const replyLine = (requestId: number, text: string) => ({ id: `assistant-${requestId}`, role: 'assistant' as const, text });
-
 function presentResult(result: AssistantM1Result, requestId: number): AssistantMessage {
   if (result.state !== 'answered') return { ...replyLine(requestId, ASSISTANT_FAILURES[result.reason]), code: result.reason };
   const { parts } = result.reply;
   return { ...replyLine(requestId, replyText(parts)), parts };
 }
-
 const preferenceText = ({ preference }: AssistantModelPreferenceView) =>
   `Assistant model: ${assistantModelLabel(preference.slug)} (${ASSISTANT_EFFORT_LABELS[preference.effort]}).`;
 
 async function storeLocal(history: AssistantControllerHistory | undefined, message: string): Promise<void> {
   await history?.local(message);
 }
-
 async function complete(ctx: ControllerContext, request: Outstanding, text: string): Promise<void> {
   if (!live(ctx, request)) return;
   await Promise.allSettled([storeLocal(ctx.history, text)]);
@@ -39,7 +36,6 @@ async function complete(ctx: ControllerContext, request: Outstanding, text: stri
   publish(ctx, assistantReducer(ctx.state, { type: "settle", requestId, message: replyLine(requestId, text) }));
   request.onReceived?.();
 }
-
 async function showPreference(ctx: ControllerContext, request: Outstanding): Promise<void> {
   const { client } = ctx;
   if (client.assistantModelPreference === undefined) return complete(ctx, request, ASSISTANT_FAILURES.ASSISTANT_UNAVAILABLE);
@@ -134,16 +130,20 @@ async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: Sent
   settleAnswer(ctx, request, result, reply);
 }
 
-async function respond(ctx: ControllerContext, turn: SentTurn, action: AssistantAction) {
-  const { requestId, prompt, messageId = crypto.randomUUID() } = turn;
+function receiptCallback(ctx: ControllerContext, action: AssistantAction, messageId: string) {
   const retry = ctx.failed;
   ctx.failed = undefined;
   let receive = action.type === 'send' ? action.onDispatch?.() : retry?.messageId === messageId ? retry.onReceived : undefined;
-  const onReceived = () => {
+  return () => {
     const settle = receive;
     receive = undefined;
     settle?.();
   };
+}
+
+async function respond(ctx: ControllerContext, turn: SentTurn, action: AssistantAction) {
+  const { requestId, prompt, messageId = crypto.randomUUID() } = turn;
+  const onReceived = receiptCallback(ctx, action, messageId);
   const request = { requestId, messageId, onReceived, abort: new AbortController(), binding: ctx.binding };
   ctx.outstanding = request;
   const setup = assistantSetupCommand(prompt);
@@ -171,6 +171,17 @@ function editDraft(ctx: ControllerContext, action: Extract<AssistantAction, { ty
   else retainEdit(ctx, next);
 }
 
+function interruptTurn(ctx: ControllerContext, type: 'cancel' | 'new-chat') {
+  if (type === 'new-chat') {
+    ctx.recovery = undefined;
+    ctx.title?.revoke();
+    ctx.conversationId = crypto.randomUUID();
+  }
+  ctx.failed = undefined;
+  abortTurn(ctx);
+  recoverDirect(ctx);
+}
+
 export function controllerAction(ctx: ControllerContext, action: AssistantAction): void {
   const { type } = action;
   if (ctx.retired || type === 'settle' || type === 'fail' || type === 'uncertain') return;
@@ -179,16 +190,7 @@ export function controllerAction(ctx: ControllerContext, action: AssistantAction
     return;
   }
   ctx.refusal = undefined;
-  if (type === 'new-chat') {
-    ctx.recovery = undefined;
-    ctx.title?.revoke();
-    ctx.conversationId = crypto.randomUUID();
-  }
-  if (type === 'new-chat' || type === 'cancel') {
-    ctx.failed = undefined;
-    abortTurn(ctx);
-    recoverDirect(ctx);
-  }
+  if (type === 'new-chat' || type === 'cancel') interruptTurn(ctx, type);
   const previous = ctx.state;
   publish(ctx, assistantReducer(previous, action.type === 'send'
     ? { ...action, messageId: action.messageId ?? crypto.randomUUID(), screen: ctx.screen, subjectRef: ctx.subjectRef, origin: ctx.origin }

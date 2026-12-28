@@ -27,6 +27,11 @@ export function checkTarget(store: HistoryStore, operation: AssistantHistoryOper
 
 type Receipt = Exclude<AssistantHistoryResult, { state: 'refused' }>;
 
+function advanceMinimum(store: HistoryStore, id: string, result: Extract<Receipt, { state: 'saved' }>) {
+  const prior = store.minimum.get(id);
+  if (prior !== 'cleared') store.minimum.set(id, Math.max(prior ?? 0, result.revision));
+}
+
 export function recordReceipt(store: HistoryStore, operation: AssistantHistoryOperation, result: Receipt) {
   if (operation.operation === 'create' || operation.operation === 'import') return;
   const id = operation.conversationId;
@@ -37,8 +42,7 @@ export function recordReceipt(store: HistoryStore, operation: AssistantHistoryOp
     }
     if (operation.operation !== 'clear' && result.state === 'saved'
       && (operation.operation === 'draft' || result.revision === operation.expectedRevision + 1)) {
-      const prior = store.minimum.get(id);
-      if (prior !== 'cleared') store.minimum.set(id, Math.max(prior ?? 0, result.revision));
+      advanceMinimum(store, id, result);
       if (operation.operation === 'select' || operation.operation === 'local') store.titles.get(id)?.advance();
       return;
     }
