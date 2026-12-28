@@ -297,6 +297,12 @@ describe("a running run with an earlier step whose end was not recorded", () => 
     { name: "the next step of the same stage is in progress", stages: [["read", "active", [["read-it", "active"], ["check-it", "active"]]], ["save", "pending", [["save-it", "pending"]]]],
       history: [["read-it#1.1", "active"], ["check-it#1.1", "active"]],
       expected: [[undefined, ["Not recorded", undefined]], plain], states: ["active", "pending"] },
+    { name: "a review in the same stage is open", stages: [["check", "blocked", [["read-it", "active"], ["review", "blocked"], ["approve", "pending"]]]],
+      history: [["read-it#1.1", "active"], ["review", "blocked"]], expected: [[undefined, ["Not recorded", undefined, undefined]]], states: ["waiting"] },
+    { name: "a child run of the same stage needs an answer", stages: [["document", "blocked", [["read-it", "active"], ["document-run", "pending"]]]],
+      history: [["read-it#1.1", "active"]], expected: [[undefined, ["Not recorded", undefined]]], states: ["waiting"] },
+    { name: "the next step of the same stage failed", stages: [["save", "failed", [["read-it", "active", 2], ["save-it", "failed", 1]]]],
+      history: [["read-it#1.1", "active"], ["save-it#1.1", "failed"]], expected: [[undefined, ["Partly recorded", undefined]]], states: ["failed"] },
   ];
   it.each(passed)("stops saying In progress once $name", ({ stages, history, expected, states }) => {
     const timeline = project(open("running"), stages, { history });
@@ -317,6 +323,28 @@ describe("a running run with an earlier step whose end was not recorded", () => 
     const started = project(open("running"), [read, save("active")], { history: [...history, ["save-it#3.1", "active"]] });
     assert.deepEqual(labels(started), [["Not recorded", ["Not recorded"]], plainPair]);
     assert.deepEqual(started.map(stage => stage.state), ["pending", "active"]);
+  });
+
+  type Reading = Readonly<{ stages: readonly Stage[]; history: readonly Recorded[] }>;
+  const retried: readonly Readonly<{ name: string; over: Reading; running: Reading; state: string }>[] = [
+    { name: "a later step of its stage failed", state: "failed",
+      over: { stages: [["save", "failed", [["read-it", "active"], ["save-it", "failed", 1]]]], history: [["read-it#1.1", "active"], ["save-it#1.1", "failed"]] },
+      running: { stages: [["save", "failed", [["read-it", "active", 2], ["save-it", "failed", 1]]]],
+        history: [["read-it#1.1", "done"], ["save-it#1.1", "failed"], ["read-it#2.1", "active"]] } },
+    { name: "a review of its stage was answered", state: "active",
+      over: { stages: [["check", "blocked", [["read-it", "active"], ["review", "blocked"]]]], history: [["read-it#1.1", "active"], ["review", "blocked"]] },
+      running: { stages: [["check", "active", [["read-it", "active"], ["review", "done"]]]],
+        history: [["read-it#1.1", "active"], ["review", "blocked"], ["review", "done"], ["read-it#2.1", "active"]] } },
+  ];
+  it.each(retried)("says In progress again only when the step really runs again after $name", ({ over, running, state }) => {
+    const readIt = ({ stages, history }: Reading) => {
+      const timeline = project(open("running"), stages, { history });
+      const stage = timeline.find(({ substeps }) => substeps.some(step => step.id === "read-it"));
+      const step = stage?.substeps.find(({ id }) => id === "read-it");
+      return { stage: [stage?.state, stage?.statusLabel], step: [step?.state, step?.statusLabel] };
+    };
+    assert.deepEqual(readIt(over).step, ["pending", "Not recorded"]);
+    assert.deepEqual(readIt(running), { stage: [state, undefined], step: ["active", undefined] });
   });
 });
 
