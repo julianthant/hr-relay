@@ -20,7 +20,7 @@ const display = {
     draft: freshLaunchDraft(undefined), typedValues: {}, typedInputRef: { current: null },
     preview: { entries: [], submissions: [], problem: null }, busy: false, sending: false,
     spreadsheets: {
-      library: { ...adapter.snapshot(), adapter, key: null, draft: undefined },
+      library: { ...adapter.snapshot(), adapter, currentPanel: () => false, retryOpen: noop, key: null, draft: undefined },
       selectedWorkflow: undefined, workbookReference: undefined, workbookCheck: undefined, requiredTypes: [],
       referenceId: undefined, compatibilityMissing: false, referenceSources: [],
       checkSheets: [], checkPending: false, checkSelections: [], worksheetSources: [],
