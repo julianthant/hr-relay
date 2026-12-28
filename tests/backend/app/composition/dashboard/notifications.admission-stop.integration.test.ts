@@ -62,6 +62,7 @@ function holdReady(marker: string, outcome: Outcome, registryFault?: string, reg
     };
     fs.readFileSync = function (path, ...args) {
       if (readingRegistry && path === registryDescriptor && registryFault !== "observation-changed") {
+        if (registryFault === "non-error") throw { detail: "Synthetic private data" };
         const error = new Error(registryFault);
         error.stack = "runtime-control: profile-registry-observation-changed";
         throw error;
@@ -303,6 +304,7 @@ it.each([
   { label: "continuity", fault: "runtime-control: profile-registry-continuity-mismatch", category: "continuity-mismatch", causes: ["runtime-control"] },
   { label: "publication", fault: "runtime-control: profile-registry-publication-pending", category: "publication-pending", causes: ["runtime-control"] },
   { label: "suffix", fault: "runtime-control: profile-registry-observation-changed synthetic-private-data", category: "other", causes: ["runtime-control"] },
+  { label: "non-error", fault: "non-error", category: "other", causes: ["cause-unknowncause"] },
   { label: "private-text", fault: "Synthetic private text /synthetic/private/path runtime-control: profile-registry-observation-changed",
     category: "other", causes: ["cause-error"] },
 ])("masks $label registry read errors as $category without changing its causes", async registry => {
