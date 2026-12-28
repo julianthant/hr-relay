@@ -77,18 +77,16 @@ function RecordsLoading() {
 function PageLoading({ section }: { section: string | undefined }) {
   const records = section === "records";
   const report = section !== undefined && SETTINGS_DATA_SECTION_IDS.has(section);
-  return <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS}>
-    <LoadingRegion label="Loading page" className="mx-auto w-full max-w-[828px]">
-      <div className="flex h-[var(--ds-settings-title-lh)] items-center justify-between">
-        <Skeleton className="h-6 w-32" />
-        {report && !records && <Skeleton className="h-7 w-32" />}
-      </div>
-      {report ? <>
-        {section !== "explorer" && <Skeleton className={records ? "mt-6 h-8" : "mt-6 h-7 w-60"} />}
-        {records && <RecordsLoading />}
-      </> : <div className="mt-[var(--ds-settings-heading-content)]"><SettingsRowsSkeleton rows={4} /></div>}
-    </LoadingRegion>
-  </CodeLoading>;
+  return <LoadingRegion label="Loading page" className="mx-auto w-full max-w-[828px]">
+    <div className="flex h-[var(--ds-settings-title-lh)] items-center justify-between">
+      <Skeleton className="h-6 w-32" />
+      {report && !records && <Skeleton className="h-7 w-32" />}
+    </div>
+    {report ? <>
+      {section !== "explorer" && <Skeleton className={records ? "mt-6 h-8" : "mt-6 h-7 w-60"} />}
+      {records && <RecordsLoading />}
+    </> : <div className="mt-[var(--ds-settings-heading-content)]"><SettingsRowsSkeleton rows={4} /></div>}
+  </LoadingRegion>;
 }
 
 function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
@@ -101,8 +99,10 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
   const resolution = resolveSettingsSection(buildSettingsNav(), requested);
   const general = resolution.state === "open" && resolution.entry.id === "general";
   const loading = <PageLoading section={section} />;
-  const fallback = general ? <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS}><GeneralCodeLoading /></CodeLoading>
-    : <div className="ml-[var(--ds-sidebar-width)] flex-1 px-7 pt-8">{loading}</div>;
+  const fallback = <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS}>
+    {general ? <GeneralCodeLoading /> : <div className="ml-[var(--ds-sidebar-width)] flex-1 px-7 pt-8">{loading}</div>}
+  </CodeLoading>;
+  const dataLoading = <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS}>{loading}</CodeLoading>;
   return <PanelBoundary resetKey={route.settings ?? takeover} sentence="Could not open Settings" className="m-4" failed={passThrough}>
     <GeneralOpening active={general}><Suspense fallback={<>{passThrough}{fallback}</>}>
       <SettingsPage
@@ -118,7 +118,7 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
         save={{ onSaved: notice => toast({ tone: "success", ...notice }) }}
         onOpenRun={selectRun}
         appearance={<AppearanceSettings {...appearance} />}
-        dataContent={dataContent === undefined ? undefined : <Suspense fallback={loading}>{dataContent}</Suspense>}
+        dataContent={dataContent === undefined ? undefined : <Suspense fallback={dataLoading}>{dataContent}</Suspense>}
       />
     </Suspense></GeneralOpening>
   </PanelBoundary>;
