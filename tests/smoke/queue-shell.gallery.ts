@@ -21,6 +21,15 @@ for (const width of [1024, 1440]) {
     await expect(page.getByRole("tooltip")).toHaveText(names);
     expect(await title.boundingBox()).toEqual(before);
   });
+  test(`the connection warning sits in the notification viewport at ${width}`, async ({ page }) => {
+    await mount(page, "shell/banner/unreachable", width);
+    const toast = page.locator('[data-ds-toast-viewport] [data-slot="toast"]');
+    await expect(toast).toHaveText("Could not reach Relay, reconnecting");
+    await expect(toast).toHaveAttribute("role", "status");
+    await expect(toast).toBeInViewport({ ratio: 1 });
+    await expect(page.locator("[data-notice]")).toHaveCount(0);
+    await expect(toast).not.toBeFocused();
+  });
   test(`the Mac save failure, standing rows and toast stay separate at ${width}`, async ({ page }) => {
     await mount(page, "shell/banner/combined", width);
     const field = page.locator('[data-settings-path="preferences.notifications.failures"] [role="switch"]');
