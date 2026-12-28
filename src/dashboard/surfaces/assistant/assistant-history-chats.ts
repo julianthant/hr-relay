@@ -40,15 +40,15 @@ async function saveSelection(store: HistoryStore, id: string) {
 }
 
 type Selection = { id: string; navigation: AbortSignal | undefined; visit: AbortSignal | undefined };
-type Readback = Promise<number | undefined>;
+type Readback = Promise<number | 'unsent' | undefined>;
 
-async function selectChat(store: HistoryStore, selection: Selection, served: ServedChanges | undefined, previous?: Readback) {
+async function selectChat(store: HistoryStore, selection: Selection, served: ServedChanges | undefined, previous?: Readback): Readback {
   const { id } = selection;
   const title = store.titles.get(id);
   title?.holdSelection();
   try {
     if (previous) await previous;
-    if (selection.visit?.aborted) return;
+    if (selection.visit?.aborted) return 'unsent';
     const revision = await saveSelection(store, id);
     const loaded = store.conversations.has(id);
     const changes = served?.();
@@ -71,7 +71,7 @@ async function selectChat(store: HistoryStore, selection: Selection, served: Ser
 function chatSelections(store: HistoryStore, served?: ServedChanges) {
   const pending = new Map<string, Readback>();
   let last: { selection: Selection; ready: Readback } | undefined;
-  let editing: { id: string; ready: Readback } | undefined;
+  let editing: { id: string; ready: Readback; expectedRevision: number } | undefined;
   return {
     async select(id: string, navigation?: AbortSignal, visit?: AbortSignal) {
       if (last?.selection.id === id && last.selection.visit === visit) {
@@ -93,13 +93,15 @@ function chatSelections(store: HistoryStore, served?: ServedChanges) {
     beginEdit(id: string, rename: boolean) {
       if (rename) store.titles.get(id)?.revoke();
       const ready = pending.get(id);
-      editing = ready && { id, ready };
+      editing = ready && { id, ready, expectedRevision: target(store, id).expectedRevision };
     },
     async editTarget(id: string) {
-      const ready = editing?.id === id ? editing.ready : pending.get(id);
+      const edit = editing?.id === id ? editing : undefined;
+      const ready = edit?.ready ?? pending.get(id);
       editing = undefined;
       if (!ready) return target(store, id);
       const revision = await ready;
+      if (revision === 'unsent' && edit) return { conversationId: id, expectedRevision: edit.expectedRevision };
       const listed = store.view.chats.find(chat => chat.id === id);
       if (revision === undefined || listed?.revision !== revision || store.conversations.get(id)?.revision !== revision) {
         throw Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
