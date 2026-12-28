@@ -110,9 +110,25 @@ for (const width of [1024, 1440]) {
     const card = page.getByRole("article").first();
     const before = await card.boundingBox();
     expect(before).not.toBeNull();
-    for (const story of ["sessions/bar/loading", "sessions/combination/adding-empty", "sessions/operation/refused"]) {
+    expect(before?.height).toBe(195);
+    const lastChip = card.getByRole("listitem").last();
+    await expect(card.getByRole("listitem")).toHaveCount(3);
+    const chip = await lastChip.boundingBox();
+    const divider = await card.locator("footer").boundingBox();
+    if (!chip || !divider) throw new Error("Missing browser chip or worker footer");
+    expect(divider.y - chip.y - chip.height).toBe(12);
+    for (const story of ["sessions/bar/loading", "sessions/combination/adding-empty", "sessions/combination/all-states", "sessions/combination/wide",
+      "sessions/operation/pending", "sessions/operation/confirmed", "sessions/operation/refused"]) {
       await mount(page, story);
       expect(await panel.boundingBox()).toEqual(bounds);
+      const footers = await panel.locator("footer").evaluateAll(rows => rows.map(row => row.getBoundingClientRect().top));
+      if (story !== "sessions/bar/loading") expect([...new Set(footers)]).toEqual([divider.y]);
+      if (story === "sessions/combination/wide") await expect(card.getByRole("listitem")).toHaveCount(5);
+      if (story === "sessions/operation/pending") {
+        await expect(card.getByRole("status")).toHaveText("Pausing the worker…");
+        await expect(card.getByRole("button", { name: "Pause" })).toBeDisabled();
+      }
+      if (story === "sessions/operation/confirmed") await expect(card.getByRole("status")).toHaveText("Worker paused.");
     }
     await expect(card.getByRole("alert")).toHaveText("Review the current state");
     expect(await card.boundingBox()).toEqual(before);
