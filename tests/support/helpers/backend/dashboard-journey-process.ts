@@ -38,16 +38,18 @@ function listeningOrigin(child: OwnedChild, output: string[]): Promise<string> {
   return listening.promise;
 }
 
+function readFrom(file: string, sql: string, ...values: string[]) {
+  using database = new DatabaseSync(file, { readOnly: true });
+  return database.prepare(sql).all(...values);
+}
+
+function lastPid(file: string, table: string, event: string, runId: string) {
+  const [row] = readFrom(file, `SELECT ${EVENT_PID} AS pid FROM ${table} WHERE run_id = ? AND ${event} ORDER BY cursor DESC LIMIT 1`, runId);
+  return row === undefined ? undefined : Number(row.pid);
+}
+
 export function storedRows(path: string) {
-  const readFrom = (file: string, sql: string, ...values: string[]) => {
-    using database = new DatabaseSync(file, { readOnly: true });
-    return database.prepare(sql).all(...values);
-  };
   const read = (sql: string, ...values: string[]) => readFrom(path, sql, ...values);
-  const lastPid = (file: string, table: string, event: string, runId: string) => {
-    const [row] = readFrom(file, `SELECT ${EVENT_PID} AS pid FROM ${table} WHERE run_id = ? AND ${event} ORDER BY cursor DESC LIMIT 1`, runId);
-    return row === undefined ? undefined : Number(row.pid);
-  };
   return {
     assistantPreference() {
       const [row] = read("SELECT payload_json FROM assistant_model_preference WHERE id='current'");
