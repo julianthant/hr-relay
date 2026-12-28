@@ -282,6 +282,7 @@ function publishLayout(movingProfileIds: MovingIds, intent: FixedLayoutIntent, l
     if (current === undefined || current.phase !== "configuring") fail("fixed-layout-publication-missing");
     assertOwnerBindings(current);
     assertFixedLayoutConfiguring(current);
+    if (intent.phase === "configuring") publishFixedLayoutIntent(operation, current);
     proveProfileRootsUnused([fixedLayoutDataRoot(intent.sourceWorkspace), fixedLayoutDataRoot(intent.targetWorkspace)]);
     consume();
   } catch (error) {

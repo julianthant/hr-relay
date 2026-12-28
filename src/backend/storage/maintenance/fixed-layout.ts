@@ -59,7 +59,10 @@ export function publishFixedLayoutIntent(operation: OfflineMaintenanceOperation,
   const path = join(directory, "fixed-layout.json"), stage = join(directory, `.fixed-layout-${intent.operationId}-${intent.phase}.stage`);
   const previous = assertPublication(intent, directory);
   const content = Buffer.from(`${JSON.stringify(intent)}\n`);
-  if (lstatSync(path, { throwIfNoEntry: false }) !== undefined && previous?.phase === intent.phase) return previous;
+  if (lstatSync(path, { throwIfNoEntry: false }) !== undefined && previous?.phase === intent.phase) {
+    fsyncPath(directory);
+    return previous;
+  }
   operation.assertHeld();
   files?.check();
   publishLayoutStage(stage, path, content, { resume: true, before() {
