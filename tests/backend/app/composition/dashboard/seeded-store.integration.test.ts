@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { constants, copyFileSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import fs, { constants, copyFileSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import type { StartupCleanup } from "../../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
 import { openSeededStore } from "../../../../../src/backend/app/composition/dashboard/seeded-store.js";
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../../../src/backend/storage/source-closure.js";
+import { AuthorityDatabase as NativeDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
 import { openPreviewReadLane } from "../../../../../src/backend/storage/sqlite/read-lane-admission.js";
 import { readonlyAuthorityCopyPrefix } from "../../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { AuthorityDatabase, createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
@@ -171,6 +173,89 @@ it("reports the retained lane failure on release and still closes the preview an
     assert.ok(failures[0] === failure);
     assert.equal(existsSync(preview), false);
     assert.throws(() => profile.assertLive(), /missing or released admission/u);
+    assert.equal(fingerprint(fixture.workspace), before);
+  } finally { await fixture.close(); }
+});
+
+it.each(["generation", "valid"] as const)("rejects a transient %s WAL copied and removed before the final source check", async change => {
+  const fixture = await createBoundProfileFixture({ sharedMachine: true });
+  const cleanups: StartupCleanup[] = [];
+  try {
+    AuthorityDatabase.open({ path: fixture.path, busyTimeoutMs: 500, migrationOwner: "preview-fixture" }).close();
+    const before = fingerprint(fixture.workspace);
+    const admission = fixture.machine.profiles.admitSeededProfile(fixture.admission.profileBinding.profileId);
+    cleanups.push(() => admission.release());
+    const wal = fixture.path + "-wal";
+    const copy = fs.copyFileSync;
+    const steps: string[] = [];
+    let preview: string | undefined;
+    const spy = vi.spyOn(fs, "copyFileSync").mockImplementation((source, destination, mode) => {
+      copy(source, destination, mode);
+      if (source === fixture.path && preview === undefined) {
+        preview = dirname(String(destination));
+        stageWal(fixture.path, change);
+        steps.push("installed");
+      } else if (source === wal) {
+        assert.ok(readFileSync(destination).equals(readFileSync(wal)));
+        steps.push("copied");
+      } else if (source === join(fixture.stateRoot, "timeline.db")) {
+        rmSync(wal);
+        if (change === "valid") rmSync(fixture.path + "-shm");
+        steps.push("removed");
+      }
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => openPreviewReadLane(admission, resource => cleanups.push(() => resource.close())), /authority-readonly-source-changed/u);
+      assert.deepEqual(steps, ["installed", "copied", "removed"]);
+      assert.ok(preview);
+      assert.ok(existsSync(join(preview, "state.db-wal")));
+      assert.equal(fingerprint(fixture.workspace), before);
+    } finally {
+      spy.mockRestore();
+      syncBuiltinESMExports();
+      const failures = await drain(cleanups);
+      if (failures.length) throw new AggregateError(failures);
+    }
+    assert.equal(existsSync(preview), false);
+    assert.equal(fingerprint(fixture.workspace), before);
+  } finally { await fixture.close(); }
+});
+
+it("refuses a different opened generation and drains the partial preview despite a reader close error", async () => {
+  const fixture = await createBoundProfileFixture({ sharedMachine: true });
+  const cleanups: StartupCleanup[] = [];
+  try {
+    const before = fingerprint(fixture.workspace);
+    const admission = fixture.machine.profiles.admitSeededProfile(fixture.admission.profileBinding.profileId);
+    cleanups.push(() => admission.release());
+    const failure = new Error("synthetic-reader-close");
+    let reader: AuthorityDatabase | undefined;
+    let checked = false;
+    let failures: unknown[];
+    try {
+      assert.throws(() => openPreviewReadLane(admission, resource => {
+        cleanups.push(() => resource.close());
+        if (!(resource instanceof NativeDatabase)) return;
+        reader = resource;
+        const meta = resource.getMeta();
+        vi.spyOn(resource, "getMeta").mockImplementationOnce(() => {
+          checked = true;
+          return { ...meta, authorityGeneration: meta.authorityGeneration + 1 };
+        });
+        const close = resource.close.bind(resource);
+        vi.spyOn(resource, "close").mockImplementationOnce(() => {
+          close();
+          throw failure;
+        });
+      }), /authority-readonly-source-changed/u);
+      assert.ok(checked);
+      assert.ok(reader);
+    } finally { failures = await drain(cleanups); }
+    assert.equal(failures.length, 1);
+    assert.ok(failures[0] === failure);
+    assert.throws(() => reader?.getMeta(), /closed/u);
+    assert.throws(() => admission.assertLive(), /missing or released admission/u);
     assert.equal(fingerprint(fixture.workspace), before);
   } finally { await fixture.close(); }
 });
