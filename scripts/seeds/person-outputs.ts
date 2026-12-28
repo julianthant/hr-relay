@@ -80,8 +80,9 @@ function oathProfile(_bound: unknown, { name, emplId, observedAt }: SampleFacts)
 }
 
 function documentsPresent(bound: unknown) {
-  OnbaseLookupDocuments.input.parse(bound);
-  return { state: "present", comparisonMode: "document-presence", matches: 1 };
+  const { pageSha256 } = OnbaseLookupDocuments.input.parse(bound);
+  return pageSha256 === undefined ? { state: "present", comparisonMode: "document-presence", matches: 1 }
+    : { state: "exact-page-present", comparisonMode: "exact-page", matches: 1 };
 }
 
 function foundJobRow(bound: unknown) {
