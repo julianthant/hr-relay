@@ -13,7 +13,7 @@ import { blurredSettingsPath, type SettingsBlurEvent } from "./settings-autosave
 import { useSettingsClient } from "./settings-client.js";
 import { useSettingsDrafts } from "./settings-editor-drafts.js";
 import { ordinaryCommand, orderedSave, runOrdinarySave, type EditorPorts } from "./settings-editor-save.js";
-import { currentDocument, editorShowing, failureText, INITIAL_READ_UNAVAILABLE, useEditorObservation, type EditableSettingsState } from "./settings-editor-reads.js";
+import { currentDocument, editorShowing, failureText, INITIAL_READ_UNAVAILABLE, useEditorObservation, visibleEditor, type EditableSettingsState } from "./settings-editor-reads.js";
 export type { SettingsSaveState } from "./settings-attempt-model.js";
 export type { EditableSettingsState } from "./settings-editor-reads.js";
 
@@ -193,7 +193,8 @@ export function useEditableSettings(input: EditorInput) {
       if (protectedEditor.save.state === "idle" && !protectedEditor.explicitSave) protectedEditor.submit();
     } else if (Object.keys(draft).some(key => path === key || path.startsWith(`${key}.`))) submit();
   };
-  return Object.freeze({ ...drafts[0], editor, savingPaths, refreshing, uncertain: !!document && uncertain === document, save: saveState,
+  return Object.freeze({ ...drafts[0], editor: visibleEditor(editor, protectedEditor.concealed), savingPaths, refreshing,
+    uncertain: !!document && uncertain === document, save: saveState,
     protectedEditor, credentialsUncertain, readProblem, locked: !editable, submit, onFieldBlur, setDiscardChecking,
     reload: (): void => { void refresh().catch(() => undefined); }, readCurrent: () => refresh() });
 }

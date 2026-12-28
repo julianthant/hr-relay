@@ -1,16 +1,20 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement } from "react";
+import { act, createElement, useMemo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { ToastProvider } from "../../../../../src/dashboard/ds/ui.js";
-import { DashboardClientProvider } from "../../../../../src/dashboard/state/client-context.js";
-import { DashboardAccessContext } from "../../../../../src/dashboard/state/client-context-model.js";
+import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../../../src/dashboard/state/client-context.js";
+import { DashboardAccessContext, useDashboardClient } from "../../../../../src/dashboard/state/client-context-model.js";
 import { protectedReadbackConfirms } from "../../../../../src/dashboard/surfaces/settings/editor/settings-attempt-model.js";
 import { SettingsPage } from "../../../../../src/dashboard/surfaces/settings/settings.js";
 import { CommandResultSchema, ProtectedSettingsCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
 import { FixtureCommandBinding } from "../../../../support/helpers/dashboard/command-binding.js";
 import { createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
+import { useWorkspaceCatalog } from "../../../../../src/dashboard/app/workspace-catalog-model.js";
+import { useWorkspaceScope } from "../../../../../src/dashboard/app/workspace-command-scope-model.js";
+import { useWorkspaceDay } from "../../../../../src/dashboard/app/workspace-day-model.js";
+import { MOCK_WORKFLOW_COMPOSITION } from "../../../../support/helpers/dashboard/mock-world/workflow-composition.js";
 
 const world = createRunJourneyWorld();
 afterEach(world.cleanup, 60_000);
@@ -27,7 +31,7 @@ async function owner() {
   const boot = await client.bootstrap();
   const before = (await client.editableSettings()).protectedSettings;
   assert.ok(before.state === "available" && before.entries.ucpathUserId?.value !== username);
-  return { client, origin, profileId: session.profileId, boot, before };
+  return { client, origin, profileId: session.profileId, epoch: session.epoch, boot, before };
 }
 
 function holdSave(origin: string) {
@@ -58,11 +62,24 @@ function holdSave(origin: string) {
   return { refresh, reply, attempts: () => attempts, reads: () => reads, receipt: () => receipt };
 }
 
-function accountMount() {
+function SettingsWorkspace({ boot, profileTarget, children }: {
+  boot: Awaited<ReturnType<typeof owner>>["boot"]; profileTarget: { profileId: string; epoch: number }; children: ReactNode;
+}) {
+  const client = useDashboardClient();
+  const epoch = useMemo(() => Object.freeze({ client, bootstrap: boot, profileTarget }), [client, boot, profileTarget]);
+  const route = { start: false };
+  const catalog = useWorkspaceCatalog(boot, () => ({ ...MOCK_WORKFLOW_COMPOSITION([]), servedDay: false }));
+  const dayView = useWorkspaceDay(epoch, route, catalog);
+  const { binding } = useWorkspaceScope({ actorId: boot.actor.id, dayView, toast: () => "",
+    authority: { epoch, catalog: catalog.workflowCatalog, profileTarget, route, workflowId: "" } });
+  return createElement(DashboardCommandBindingProvider, { binding, children });
+}
+
+function accountMount(workspace = false) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  const render = async ({ client, boot }: Awaited<ReturnType<typeof owner>>, access: "installed" | "unavailable", open = true) => {
+  const render = async ({ client, boot, profileId, epoch }: Awaited<ReturnType<typeof owner>>, access: "installed" | "unavailable", open = true) => {
     const actorId = boot.actor.id;
     const page = open ? createElement(SettingsPage, {
       navigation: { section: "account", onClose: () => undefined, onSection: () => undefined },
@@ -70,7 +87,8 @@ function accountMount() {
         accountPage: { values: {}, details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" }) } },
     }) : null;
     const children = createElement(DashboardAccessContext, { value: access }, page);
-    const binding = createElement(FixtureCommandBinding, { actorId, nowIso: boot.serverClock.now, children });
+    const binding = workspace ? createElement(SettingsWorkspace, { boot, profileTarget: { profileId, epoch }, children })
+      : createElement(FixtureCommandBinding, { actorId, nowIso: boot.serverClock.now, children });
     await act(async () => root.render(createElement(ToastProvider, { children: createElement(DashboardClientProvider, { client, children: binding }) })));
   };
   const dispose = async () => {
@@ -165,6 +183,94 @@ it("settles one served Account Save across restored access and isolates the repl
     vi.useRealTimers();
     held.refresh.resolve();
     held.reply.resolve();
+    await screen.dispose();
+  }
+}, 180_000);
+
+function loseAccountReply(origin: string, competing: boolean) {
+  const send = globalThis.fetch;
+  const gates = new Map([2, 4, 6].map(index => [index, Promise.withResolvers<void>()] as const));
+  let reads = 0;
+  let writes = 0;
+  let applied = false;
+  const signals = new Map<number, AbortSignal>();
+  vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+    const route = new URL(url instanceof Request ? url.url : url);
+    if (route.pathname === "/api/v1/commands") {
+      writes++;
+      assert.equal(route.origin, origin);
+      assert.ok(typeof init?.body === "string");
+      const request = ProtectedSettingsCommandRequestSchema.parse(JSON.parse(init.body));
+      const command = competing ? { ...request, commandId: crypto.randomUUID(), payload: { ...request.payload, writeId: crypto.randomUUID() } } : request;
+      const result = CommandResultSchema.parse(await (await send(url, { ...init, body: JSON.stringify(command) })).json());
+      assert.equal(result.commandId, command.commandId);
+      assert.equal(result.commandId !== request.commandId, competing);
+      applied = result.state === "applied";
+      throw new Error("lost synthetic command reply");
+    }
+    if (route.origin !== origin || route.pathname !== "/api/v1/settings/editable") return send(url, init);
+    const response = await send(url, init);
+    const gate = gates.get(++reads);
+    if (gate) {
+      assert.ok(init?.signal);
+      signals.set(reads, init.signal);
+      await gate.promise;
+    }
+    return response;
+  });
+  return { reads: () => reads, writes: () => writes, applied: () => applied, gates, signals };
+}
+
+it.each([false, true])("keeps a lost Account save private and locked across profiles with an identical competing write %s", async competing => {
+  const first = await owner();
+  const other = await owner();
+  assert.ok(first.profileId !== other.profileId && first.boot.actor.id === other.boot.actor.id);
+  const held = loseAccountReply(first.origin, competing);
+  const screen = accountMount(true);
+  const waitReads = async (count: number) => vi.waitFor(async () => {
+    await act(async () => undefined);
+    assert.equal(held.reads(), count);
+  }, { timeout: 30_000 });
+  const hidden = () => {
+    assertPencilsLocked();
+    assert.ok(!visible() && !input());
+    assert.ok(![...document.querySelectorAll("input")].some(field => field.value.includes(username)));
+    assert.equal(held.writes(), 1);
+  };
+  try {
+    await screen.render(first, "installed");
+    await ready();
+    await saveUsername();
+    await waitReads(2);
+    assert.ok(held.applied());
+    await screen.render(other, "installed");
+    await vi.waitFor(() => assertPencilsLocked(), { timeout: 30_000 });
+    hidden();
+    await act(async () => held.gates.get(2)?.resolve());
+    await screen.render(other, "installed", false);
+    await screen.render(other, "installed");
+    await vi.waitFor(() => assertPencilsLocked(), { timeout: 30_000 });
+    hidden();
+    await screen.render({ ...first, boot: await first.client.bootstrap() }, "installed");
+    await waitReads(4);
+    assertPencilsLocked();
+    await screen.render(other, "installed");
+    assert.equal(held.signals.get(4)?.aborted, true);
+    await act(async () => held.gates.get(4)?.resolve());
+    await vi.waitFor(() => assertPencilsLocked(), { timeout: 30_000 });
+    hidden();
+    await screen.render({ ...first, boot: await first.client.bootstrap() }, "installed");
+    await waitReads(6);
+    assertPencilsLocked();
+    await act(async () => held.gates.get(6)?.resolve());
+    assertPencilsLocked();
+    assert.ok(visible());
+    const stored = (await first.client.editableSettings()).protectedSettings;
+    assert.ok(stored.state === "available" && stored.entries.ucpathUserId?.value === username);
+    assert.equal(stored.readback.revision, first.before.readback.revision + 1);
+    assert.equal(held.writes(), 1);
+  } finally {
+    for (const gate of held.gates.values()) gate.resolve();
     await screen.dispose();
   }
 }, 180_000);

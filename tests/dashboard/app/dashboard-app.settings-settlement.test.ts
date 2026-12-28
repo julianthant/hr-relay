@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, describe, it, vi } from "vitest";
+import { CommandExecutor } from "../../../src/dashboard/app/commands/command-executor.js";
 import { createPersonPreferences } from "../../../src/dashboard/state/person-preferences-model.js";
 import { ProtectedSettingsApplyInputSchema } from "../../../src/models/config/protected-settings.js";
 import { CommandRequestSchema, deriveSettingsCommandFingerprint, ProtectedSettingsCommandRequestSchema } from "../../../src/rules/commands/commands.js";
@@ -202,7 +203,12 @@ describe("real mounted dashboard through the typed mock transport", () => {
     assert.equal(liveToasts().length, 0);
   });
 
-  for (const landed of [true, false]) it(`reads a lost credentials save back without resending it (${landed ? "landed" : "not landed"}) and the next save reaches Relay`, async () => {
+  it.each(["stored loss", "unstored loss"] as const)("holds credentials without resending after %s", async mode => credentialSettlement(mode));
+  it.each(["confirmed", "refused"] as const)("allows a new save but blocks replay after a %s credential reply", async mode => credentialSettlement(mode));
+
+  async function credentialSettlement(mode: "stored loss" | "unstored loss" | "confirmed" | "refused") {
+    const execute = vi.spyOn(CommandExecutor.prototype, "execute");
+    disposers.push(() => { execute.mockRestore(); });
     const commands: unknown[] = [];
     const authority = await syntheticSettingsAuthority(); disposers.push(authority.close);
     let readbackStarted = false;
@@ -217,7 +223,11 @@ describe("real mounted dashboard through the typed mock transport", () => {
     }, command: body => {
       commands.push(body);
       const command = ProtectedSettingsCommandRequestSchema.parse(body);
-      if (landed || commands.length > 1) {
+      if (mode === "confirmed" || commands.length > 1) return Promise.resolve(Response.json(authority.execute(command)));
+      if (mode === "refused") return Promise.resolve(Response.json({
+        state: "rejected", commandId: command.commandId, code: "not-editable", message: "Synthetic refusal",
+      }));
+      if (mode === "stored loss") {
         const applied = authority.credentials.apply(ProtectedSettingsApplyInputSchema.parse({
           ...command.payload,
           commandId: command.commandId,
@@ -227,7 +237,6 @@ describe("real mounted dashboard through the typed mock transport", () => {
         }));
         assert.equal(applied.state, "applied");
       }
-      if (commands.length > 1) return Promise.resolve(Response.json(authority.execute(command)));
       return Promise.reject(new Error("private-transport-sentinel"));
     } });
     const type = async (value: string) => {
@@ -246,26 +255,48 @@ describe("real mounted dashboard through the typed mock transport", () => {
       return input;
     };
     const input = await type("private-credential-sentinel");
-    await vi.waitFor(() => assert.equal(readbackStarted, true), { timeout: 3000 });
-    assert.equal(liveToasts().length, 0, "nothing is shown while the save is read back");
-    if (landed) assert.equal(input.disabled, true, "the credential stays locked during read-back");
-    await act(async () => readback.resolve());
-    if (landed) {
-      await vi.waitFor(async () => {
-        await act(async () => {});
-        assert.equal(input.disabled, false, "the credential unlocks after read-back");
-      }, { timeout: 3000 });
-    } else await settledRow(/Credentials weren't saved/u);
-    assert.equal(liveToasts().length, 0, "the failure is no toast");
-    assert.equal(saveRows().length, landed ? 0 : 1, landed ? "a save found by reading back shows no message" : "one failure row");
-    assert.equal(commands.length, 1, "a lost reply is read back, never resent");
+    if (mode === "refused") {
+      await settledRow(/^Credentials not saved, your draft is kept$/u);
+      assert.equal(input.disabled, false);
+      assert.equal(liveToasts().length, 0);
+    } else {
+      await vi.waitFor(() => assert.equal(readbackStarted, true), { timeout: 3000 });
+      assert.equal(liveToasts().length, 0, "nothing is shown while the save is read back");
+      assert.equal(input.disabled, true, "the credential stays locked during read-back");
+      await act(async () => readback.resolve());
+    }
+    assert.equal(commands.length, 1);
     assert.doesNotMatch(document.body.textContent ?? "", /unconfirmed|outcome is uncertain|Command result|private-credential-sentinel|private-transport-sentinel/u);
     assert.equal([...document.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry exact attempt"), false);
+    if (mode === "confirmed") {
+      await settledToast(/Saved UCSD username/u);
+      assert.equal(saveRows().length, 0);
+      assert.equal(input.disabled, false);
+    } else if (mode !== "refused") {
+      await settledRow(/^Could not confirm the save$/u);
+      assert.equal(input.disabled, true);
+      assert.equal(liveToasts().length, 0);
+      assert.ok(!saveRows()[0]?.querySelector("button"));
+      await type("Synthetic credential");
+      await settle();
+      assert.equal(commands.length, 1, "a lost reply never frees another write");
+      assert.equal(input.disabled, true);
+      return;
+    }
+    readback.resolve();
     await type("Synthetic credential");
     await settledToast(/Saved UCSD username/u);
     assert.equal(saveRows().length, 0, "a save that works takes the row away");
-    assert.equal(commands.length, 2, "the read-back freed the lock: the next save reaches Relay");
-  });
+    assert.equal(commands.length, 2, "only a definitive result frees the next write");
+    const first = ProtectedSettingsCommandRequestSchema.parse(commands[0]);
+    const executor = execute.mock.contexts.find(context => context instanceof CommandExecutor);
+    assert.ok(executor instanceof CommandExecutor);
+    const saved = executor.retainedAttempts().find(item => item.request.commandId === first.commandId);
+    assert.ok(saved);
+    const replay = await executor.replay(first.commandId, { scope: saved.scope, readback: async () => assert.fail("unexpected replay") });
+    assert.ok(replay.kind === "refused" && replay.reason === "locked");
+    assert.equal(commands.length, 2);
+  }
   it("settles a lost ordinary save and a lost credentials save independently, each with its own result", async () => {
     const commands: ReturnType<typeof CommandRequestSchema.parse>[] = [];
     const authority = await syntheticSettingsAuthority(); disposers.push(authority.close);
@@ -281,7 +312,9 @@ describe("real mounted dashboard through the typed mock transport", () => {
     const credentials = [...h.host.querySelectorAll<HTMLAnchorElement>("a")].find(button => button.textContent?.trim() === "Account");
     assert.ok(credentials); await act(async () => credentials.click()); await settle();
     await edit("UCSD username", "Synthetic credential");
-    await settledRow(/Credentials weren't saved/u);
+    await settledRow(/^Could not confirm the save$/u);
+    assert.ok(!saveRows()[0]?.querySelector("button"));
+    assert.equal(liveToasts().length, 0);
     assert.equal(commands.length, 2, "each lost save is read back, never resent");
     assert.notEqual(commands[0]?.commandId, commands[1]?.commandId);
     assert.doesNotMatch(document.body.textContent ?? "", /unconfirmed|Retry exact attempt|outcome is uncertain/u);

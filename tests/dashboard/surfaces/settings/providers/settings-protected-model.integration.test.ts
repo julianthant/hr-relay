@@ -26,6 +26,20 @@ async function unlocked(h: Awaited<ReturnType<typeof mountRecovery>>) {
   await vi.waitFor(async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); }); assert.equal(h.controller().locked, false); }, { timeout: 5000, interval: 50 });
 }
 
+async function held(h: Awaited<ReturnType<typeof mountRecovery>>) {
+  await vi.waitFor(async () => {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    assert.equal(h.controller().save.state, "unconfirmed");
+    assert.equal(h.controller().locked, true);
+    assert.equal(h.controller().verification?.retry, undefined);
+    assert.equal(h.binding().executor.retainedAttempts().some(attemptUnresolved), true);
+  }, { timeout: 5000, interval: 50 });
+  const { executor, scope } = h.binding();
+  const attempt = executor.retainedAttempts().find(attemptUnresolved);
+  assert.ok(attempt);
+  assert.equal(executor.resolve(attempt.request.commandId, true, scope), undefined);
+}
+
 async function mountRecovery(read?: (signal?: AbortSignal) => Promise<EditableSettingsWire> | undefined, discard?: Parameters<typeof useProtectedSettings>[1]) {
   const authority = await syntheticSettingsAuthority(); cleanups.push(authority.close);
   const sent: string[] = [];
@@ -163,15 +177,14 @@ it("retains marked-only pseudonym recovery without a render throw or a metadata 
   await h.render();
   assert.equal(h.controller().locked, true, "the adopted unknown attempt holds the control while it is read back");
   const before = h.sent.length;
-  await unlocked(h);
+  await held(h);
   assert.equal(h.sent.length, before, "a marked-only recovery is read back, never posted again");
-  assert.equal(h.controller().save.state, "idle");
-  assert.equal(binding.executor.retainedAttempts().some(attemptUnresolved), false, "the read-back settled the attempt");
+  assert.equal(binding.executor.retainedAttempts().some(attemptUnresolved), true, "a marker cannot settle the attempt");
   await h.render();
-  assert.equal(h.controller().locked, false, "a later render does not adopt the settled attempt again");
+  assert.equal(h.controller().locked, true, "the hold survives a later render");
   await act(async () => h.controller().update("sharepointOnboardingRosterUrl", "https://example.test/after-recovery"));
   await h.action(() => h.controller().submit());
-  assert.equal(h.sent.length, before + 1, "the next save reaches Relay");
+  assert.equal(h.sent.length, before, "the unresolved write blocks a new submit");
 });
 
 it("writes a literal marker UCPath password once and reports the lost reply as unconfirmed", async () => {
@@ -179,12 +192,11 @@ it("writes a literal marker UCPath password once and reports the lost reply as u
   const before = h.authority.credentials.read();
   await act(async () => h.controller().update("ucpathPassword", "<set>"));
   await h.action(() => h.controller().submit());
-  await unlocked(h);
-  assert.equal(h.controller().save.state, "idle");
+  await held(h);
   assert.equal(h.sent.length, 1, "the lost reply is read back without resending the password");
   assert.equal(h.authority.credentials.read().revision, before.revision + 1);
   assert.equal(h.authority.credentials.read().entries.ucpathPassword?.value, "<set>");
-  assert.deepEqual(h.problems, ["Credentials weren't saved"], "the marker cannot confirm the original value");
+  assert.deepEqual(h.problems, [], "the marker cannot confirm the original value");
 });
 
 it("reads a stored write with a lost reply back once, across losing and regaining authority, and never resends it", async () => {
@@ -194,15 +206,16 @@ it("reads a stored write with a lost reply back once, across losing and regainin
   await h.action(() => h.controller().submit());
   h.setAvailable(false); await h.render();
   h.setAvailable(true); await h.render();
-  await unlocked(h);
+  await held(h);
   assert.equal(h.sent.length, 1, "the lost reply is read back, never resent");
   assert.equal(h.authority.credentials.read().revision, before + 1);
-  assert.equal(h.controller().save.state, "idle"); assert.equal(h.controller().dirtyCount, 0);
-  assert.equal(h.binding().executor.retainedAttempts().some(attemptUnresolved), false);
+  assert.equal(h.controller().dirtyCount, 0);
+  assert.equal(h.binding().executor.retainedAttempts().some(attemptUnresolved), true);
   h.restoreReply();
   await act(async () => h.controller().update("sharepointOnboardingRosterUrl", "https://example.test/next-operator"));
   await h.action(() => h.controller().submit());
-  assert.equal(h.sent.length, 2); assert.equal(h.controller().save.state, "applied");
+  assert.equal(h.sent.length, 1);
+  await held(h);
 });
 
 it("writes a dialog-held credential only on explicit submit, never on the autosave timer or after reset", async () => {
@@ -221,7 +234,7 @@ it("writes a dialog-held credential only on explicit submit, never on the autosa
   assert.equal(h.sent.length, 1, "one dispatch for the confirmed Save");
 });
 
-it("ends with one failure when the save never arrived and another save set a different value", async () => {
+it("holds an unresolved save when the save never arrived and another save set a different value", async () => {
   const h = await mountRecovery();
   const before = h.authority.credentials.read().revision;
   h.beforeEffect(body => {
@@ -233,10 +246,10 @@ it("ends with one failure when the save never arrived and another save set a dif
   });
   await act(async () => h.controller().update("sharepointOnboardingRosterUrl", "https://example.test/mine"));
   await h.action(() => h.controller().submit());
-  await unlocked(h);
+  await held(h);
   assert.equal(h.authority.credentials.read().revision, before + 1, "only the other save landed");
   assert.equal(h.authority.credentials.read().entries.sharepointOnboardingRosterUrl?.value, "https://example.test/someone-else");
-  assert.deepEqual(h.problems, ["Credentials weren't saved"], "a newer revision with another value is no proof of this save");
+  assert.deepEqual(h.problems, [], "a newer revision with another value is no proof of this save");
   assert.equal(h.sent.length, 1, "read back, never resent");
 });
 
@@ -260,10 +273,16 @@ it("follows a save still in flight across a remount and unlocks the new editor w
   assert.equal(h.sent.length, 2, "the next save reaches Relay");
 });
 
-async function holdRecovery() {
+async function holdRecovery(receipt = false) {
   const read = Promise.withResolvers<EditableSettingsWire>();
   const current = vi.fn(() => read.promise);
-  const h = await mountRecovery(current);
+  let first = receipt;
+  const h = await mountRecovery(() => {
+    if (!first) return current();
+    first = false;
+    return Promise.reject(new Error("initial read unavailable"));
+  });
+  if (receipt) h.restoreReply();
   const revision = h.authority.credentials.read().revision;
   await h.action(() => h.controller().update("sharepointOnboardingRosterUrl", "https://example.test/held"));
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -273,7 +292,19 @@ async function holdRecovery() {
   await flush();
   assert.equal(current.mock.calls.length, 1);
   assert.equal(h.controller().locked, true);
-  return { ...h, current, flush, reject: read.reject, finish: async () => {
+  const { executor, scope } = h.binding();
+  const attempt = executor.retainedAttempts().find(attemptUnresolved);
+  assert.ok(attempt);
+  const reply = attempt.outcome?.reply;
+  if (receipt) assert.ok(reply && "state" in reply && reply.state === "applied" && reply.commandId === attempt.request.commandId);
+  else assert.equal(reply, undefined);
+  assert.equal(executor.resolve(attempt.request.commandId, true, scope), undefined);
+  const assertReceipt = () => {
+    const settled = executor.retainedAttempts().find(item => item.request === attempt.request);
+    assert.equal(settled?.outcome?.kind, receipt ? "confirmed" : "uncertain");
+    assert.equal(settled?.outcome?.reply, reply);
+  };
+  return { ...h, current, flush, assertReceipt, reject: read.reject, finish: async () => {
     await act(async () => { read.resolve(h.authority.read()); });
     assert.equal(h.sent.length, 1);
     assert.equal(h.authority.credentials.read().revision, revision + 1);
@@ -282,7 +313,7 @@ async function holdRecovery() {
 }
 
 it("joins one protected recovery across Settings visits and releases the reopened editor", async () => {
-  const h = await holdRecovery();
+  const h = await holdRecovery(true);
   const resolve = vi.spyOn(h.binding().executor, "resolve");
   await h.remount();
   await h.flush();
@@ -290,15 +321,16 @@ it("joins one protected recovery across Settings visits and releases the reopene
   assert.equal(h.current.mock.calls.length, 1);
   await h.finish();
   assert.equal(resolve.mock.calls.length, 1);
+  h.assertReceipt();
   assert.equal(h.binding().executor.retainedAttempts().some(attemptUnresolved), false);
   assert.equal(h.controller().locked, false);
   assert.equal(h.controller().save.state, "idle");
 });
 
-it("keeps the protected draft and command locked when authority changes during recovery", async () => {
+it("clears the protected draft and keeps the command locked when authority changes during recovery", async () => {
   const h = await holdRecovery();
   const original = h.binding();
-  const draft = structuredClone(h.controller().draft);
+  assert.ok(h.controller().draft.sharepointOnboardingRosterUrl);
   assert.equal(h.controller().dirtyCount, 1);
   await h.replaceAuthority();
   assert.equal(original.executor.isCurrentAuthority(original.scope), false);
@@ -307,7 +339,7 @@ it("keeps the protected draft and command locked when authority changes during r
   await h.render();
   assert.equal(original.executor.retainedAttempts().some(attemptUnresolved), true);
   assert.equal(h.controller().locked, true);
-  assert.deepEqual(h.controller().draft, draft);
+  assert.deepEqual(h.controller().draft, {});
   assert.ok(h.controller().verification);
   assert.equal(h.controller().verification?.retry, undefined);
   await h.remount();
@@ -319,7 +351,7 @@ it("keeps the protected draft and command locked when authority changes during r
   assert.equal(h.sent.length, 1);
 });
 
-it("cancels the stalled credential read and recovers the lost save on the next read", async () => {
+it("cancels the stalled credential read and holds the lost save without a receipt", async () => {
   let reads = 0, aborts = 0;
   const h = await mountRecovery(signal => {
     if (++reads > 1) return undefined;
@@ -332,7 +364,13 @@ it("cancels the stalled credential read and recovers the lost save on the next r
     await h.action(() => h.controller().submit());
     await act(async () => { await vi.advanceTimersByTimeAsync(3400); });
     assert.equal(aborts, 1);
-    assert.equal(h.controller().locked, false);
+    assert.equal(reads, 1);
+    assert.equal(h.controller().locked, true);
+    assert.equal(h.controller().verification?.retry, undefined);
+    await h.remount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    assert.equal(reads, 2);
+    assert.equal(h.controller().locked, true);
     assert.equal(h.sent.length, 1);
     assert.deepEqual(h.problems, []);
   } finally { vi.useRealTimers(); }
@@ -342,15 +380,26 @@ it("clears a credential without claiming refusal or resending when no read succe
   const h = await mountRecovery(async () => { throw new Error("offline"); });
   await act(async () => h.controller().update("ucpathPassword", "synthetic-password"));
   await h.action(() => h.controller().submit());
-  await unlocked(h);
-  assert.deepEqual(h.problems, ["Could not confirm the save"]);
+  await held(h);
+  assert.deepEqual(h.problems, []);
+  assert.equal(h.controller().verification?.title, "Could not confirm the save");
   assert.equal(h.controller().dirtyCount, 0);
+  const { executor, scope } = h.binding();
+  const attempt = executor.retainedAttempts().find(attemptUnresolved);
+  assert.ok(attempt);
+  const replay = await executor.replay(attempt.request.commandId, { scope, readback: async () => assert.fail("unexpected replay") });
+  assert.equal(replay.kind, "refused");
+  const check = await executor.check(attempt.request.commandId, {
+    scope, observe: async () => assert.fail("unexpected observation"), readback: async () => assert.fail("unexpected readback"),
+  });
+  assert.equal(check.kind, "refused");
+  assert.equal(executor.retainedAttempts().some(attemptUnresolved), true);
   await h.action(() => h.controller().submit());
   assert.equal(h.sent.length, 1);
 });
 
 it.each(["current", "replaced"])("verifies recovery settled between render and adoption with %s authority", async authority => {
-  const h = await holdRecovery();
+  const h = await holdRecovery(true);
   const { executor, scope } = h.binding();
   const retained = executor.retainedAttempts().find(attemptUnresolved);
   assert.ok(retained);
@@ -359,10 +408,11 @@ it.each(["current", "replaced"])("verifies recovery settled between render and a
   h.current.mockReturnValueOnce(fresh.promise);
   await h.remount(() => {
     assert.equal(h.controller().locked, true);
-    assert.equal(executor.resolve(retained.request.commandId, true, scope)?.kind, "confirmed");
+    assert.equal(executor.resolve(retained.request.commandId, true, scope, h.authority.read())?.kind, "confirmed");
   });
   await h.flush();
   assert.equal(h.current.mock.calls.length, 2);
+  h.assertReceipt();
   assert.equal(h.controller().locked, true);
   await h.finish();
   assert.deepEqual(h.accepted, []);
@@ -449,10 +499,13 @@ it("keeps a negative recovery settlement uncertain when the adoption read fails"
   const resolve = vi.spyOn(executor, "resolve");
   h.current.mockImplementationOnce(async () => { throw new Error("offline"); });
   await h.remount(() => {
-    assert.equal(executor.resolve(retained.request.commandId, false, scope)?.kind, "refused");
+    assert.equal(executor.resolve(retained.request.commandId, false, scope), undefined);
   });
+  await h.changeDay();
   await h.flush();
-  assert.deepEqual(h.problems, ["Could not confirm the save"]);
+  assert.deepEqual(h.problems, []);
+  assert.equal(h.controller().verification?.title, "Could not confirm the save");
+  assert.equal(h.controller().locked, true);
   assert.deepEqual(h.accepted, []);
   await act(async () => h.reject(new Error("offline")));
   await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
@@ -461,8 +514,11 @@ it("keeps a negative recovery settlement uncertain when the adoption read fails"
   assert.equal(h.sent.length, 1);
 });
 
-it("settles a lost reply only from the current day’s recovery read", async () => {
-  const h = await holdRecovery();
+it("retains the applied receipt when the current day verifies recovery", () => checkDayRecovery(true));
+it("holds a lost reply after the current day reads the saved value", () => checkDayRecovery(false));
+
+async function checkDayRecovery(receipt: boolean) {
+  const h = await holdRecovery(receipt);
   const fresh = Promise.withResolvers<EditableSettingsWire>();
   h.current.mockReturnValueOnce(fresh.promise);
   const resolve = vi.spyOn(h.binding().executor, "resolve");
@@ -475,7 +531,8 @@ it("settles a lost reply only from the current day’s recovery read", async () 
   assert.equal(resolve.mock.calls.length, 0);
   await act(async () => fresh.resolve(h.authority.read()));
   assert.deepEqual(h.accepted, [0]);
-  assert.equal(h.controller().locked, false);
-  assert.equal(resolve.mock.calls.length, 1);
+  h.assertReceipt();
+  assert.equal(h.controller().locked, !receipt);
+  assert.equal(resolve.mock.calls.length, receipt ? 1 : 0);
   assert.equal(h.sent.length, 1);
-});
+}
