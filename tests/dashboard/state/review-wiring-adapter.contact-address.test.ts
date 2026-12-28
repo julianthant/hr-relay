@@ -64,7 +64,6 @@ it.each([
   await act(async () => world.externalChange({ "employee.address1": "1 Example Street", "contact.address1": "2 Example Street",
     ...(savedMode === "" ? {} : { "contactAddress.kind": savedMode }) }));
   assert.equal(addressMode(host).dataset.value, savedMode);
-
   await chooseAddressMode(host, "same-as-employee");
   await saveEdits();
   assert.equal(world.commands.length, 0);
@@ -83,11 +82,14 @@ it.each([
   assert.deepEqual(world.page().ocr?.revision.records[0].contactAddress, request.payload.contactAddress);
   assert.equal(addressMode(host).dataset.value, "same-as-employee");
 });
-
-it("discards only the waiting record's draft, then saves the other record's edit", async () => {
+it("discards only the waiting record's draft, then saves the other record's edit", () => discardWaitingDraft(false));
+it("keeps focus in the second record when the operator moves there before the discard frame", () => discardWaitingDraft(true));
+async function discardWaitingDraft(moveFocus: boolean) {
   const world = editorWorld(false, true, undefined, true), host = await mountEditor(world);
   const first = reviewRow(host, 0), second = reviewRow(host, 1);
-  const saved = world.page().ocr?.revision.records[0].contactAddress;
+  const saved = world.page().ocr?.revision.records[0];
+  const list = host.querySelector<HTMLElement>('[aria-label="Record review cards"]');
+  assert.ok(list);
   await act(async () => changeInput(first, "contact.address1", "2 Example Street"));
   await chooseAddressMode(first, "explicit");
   await saveEdits();
@@ -97,21 +99,31 @@ it("discards only the waiting record's draft, then saves the other record's edit
   await saveEdits();
   assert.equal(world.commands.length, 0);
   const discard = button(host, "Discard changes");
+  list.scrollTop = 137;
   discard.focus();
   await act(async () => discard.click());
   assert.equal(addressMode(first).dataset.value, "explicit");
+  const field = second.querySelector<HTMLInputElement>('input[name="contact.name"]');
+  assert.ok(field && !field.disabled && !discard.isConnected);
+  if (moveFocus) field.focus();
+  const expected = moveFocus ? field : first.querySelector("[data-ocr-review-heading]");
+  await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+  assert.ok(document.activeElement === expected);
+  assert.equal(list.scrollTop, 137);
   await saveEdits();
-  assert.equal(document.activeElement === first.querySelector("[data-ocr-review-heading]"), true);
+  assert.ok(document.activeElement === expected);
+  assert.equal(list.scrollTop, 137);
   assert.equal(world.commands.length, 1);
   const [request] = world.commands;
   assert.ok(request.family === "ocr-review" && request.type === "correct-ocr-record");
   const [firstRecord, secondRecord] = world.page().ocr?.revision.records ?? [];
-  assert.deepEqual(firstRecord.contactAddress, saved);
+  assert.deepEqual(firstRecord, saved);
+  const name = secondRecord.fields.answers.find(answer => answer.path === "contact.name");
+  assert.ok(name?.state === "read" && name.raw === "Updated Fixture Contact");
   assert.equal(request.payload.recordId, secondRecord.recordId);
   assert.equal(second.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Updated Fixture Contact");
   assert.equal(first.querySelector<HTMLButtonElement>('[role="checkbox"]')?.disabled, false);
-});
-
+}
 it("keeps a waiting address draft blocked when the saved review changes", async () => {
   const world = editorWorld(false, true, undefined, true), host = await mountEditor(world);
   await act(async () => world.externalChange({ "contact.address1": "2 Example Street" }));
@@ -125,7 +137,6 @@ it("keeps a waiting address draft blocked when the saved review changes", async 
   assert.ok(button(host, "Discard changes"));
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contactAddress.fields.address1"]')?.value, "2 Example Street");
 });
-
 it("requires an explicit keyboard-accessible mode and country before approval of an older record", async () => {
   const world = editorWorld(false, true, undefined, false), host = await mountEditor(world);
   await act(async () => world.externalChange({ "employee.address1": "1 Example Street" }));
@@ -156,7 +167,6 @@ it("requires an explicit keyboard-accessible mode and country before approval of
   assert.equal(world.commands.every(request => request.family === "ocr-review"), true);
   assert.equal(world.page().ocr?.approvedSnapshots.length, 0);
 });
-
 it("recovers a phone-only lost reply with the original address and restores it on reopen", async () => {
   const world = editorWorld(true, true, undefined, true), host = await mountEditor(world);
   await act(async () => changeInput(host, "contact.cellPhone", "3105550100"));
@@ -177,7 +187,6 @@ it("recovers a phone-only lost reply with the original address and restores it o
   assert.equal(reopened.querySelector<HTMLInputElement>('input[name="contactAddress.fields.address2"]')?.value, "Unit 2");
   assert.equal(reopened.querySelector<HTMLInputElement>('input[name="contactAddress.fields.country"]')?.value, "Canada");
 });
-
 it.each([
   { from: "same-as-employee", to: "explicit", firstSaved: false, expectedStreet: "" },
   { from: "same-as-employee", to: "explicit", firstSaved: true, expectedStreet: "" },
@@ -215,7 +224,6 @@ it.each([
   assert.equal(saved?.fields.address2, null);
   assert.equal(button(host, "Approve records").disabled, expectedStreet === "");
 });
-
 it("restores the saved choice when switching back before autosave", async () => {
   const world = editorWorld(false, true, undefined, true), host = await mountEditor(world);
   const row = reviewRow(host, 0);
@@ -236,13 +244,11 @@ it("restores the saved choice when switching back before autosave", async () => 
   assert.ok(request.family === "ocr-review" && request.type === "correct-ocr-record");
   assert.deepEqual(request.payload.contactAddress, world.page().ocr?.revision.records[0].contactAddress);
 });
-
 function reviewRow(host: HTMLElement, index: number) {
   const row = host.querySelectorAll<HTMLElement>("[data-review-record-id]")[index];
   assert.ok(row);
   return row;
 }
-
 async function setReviewedMode(row: HTMLElement, mode: "explicit" | "same-as-employee") {
   await chooseAddressMode(row, mode);
   await act(async () => {
@@ -251,7 +257,6 @@ async function setReviewedMode(row: HTMLElement, mode: "explicit" | "same-as-emp
     changeInput(row, "contactAddress.fields.country", "Canada");
   });
 }
-
 async function conflictingModes(host: HTMLElement) {
   const first = reviewRow(host, 0), second = reviewRow(host, 1);
   await act(async () => changeInput(first, "employee.employeeId", "10800000"));
@@ -263,7 +268,6 @@ async function conflictingModes(host: HTMLElement) {
   await saveEdits();
   return { first, second };
 }
-
 function assertConflictRows(host: HTMLElement, rows: readonly HTMLElement[]) {
   const blockers = host.querySelector('[aria-label="Blocking records"]');
   assert.match(blockers?.textContent ?? "", /Record 1 needs review.*Record 2 needs review/u);
@@ -273,7 +277,6 @@ function assertConflictRows(host: HTMLElement, rows: readonly HTMLElement[]) {
     assert.equal(addressMode(row).disabled, false);
   }
 }
-
 it.each(["correct", "deselect"] as const)("blocks different address modes for one person, then approves after %s", async resolution => {
   const world = editorWorld(false, true, undefined, true), host = await mountEditor(world);
   const { first, second } = await conflictingModes(host);
@@ -299,7 +302,6 @@ it.each(["correct", "deselect"] as const)("blocks different address modes for on
   await act(async () => button(host, "Approve records").click());
   assert.equal(world.page().ocr?.approvedSnapshots[0]?.records.length, resolution === "correct" ? 2 : 1);
 });
-
 it("keeps the conflict visible when the correction save is refused", async () => {
   const world = editorWorld(false, true, undefined, true), host = await mountEditor(world);
   const { first, second } = await conflictingModes(host);
@@ -314,7 +316,6 @@ it("keeps the conflict visible when the correction save is refused", async () =>
   assert.ok(button(host, "Discard changes"));
   assert.equal(world.page().ocr?.approvedSnapshots.length, 0);
 });
-
 type ShownAddress = Readonly<{ kind: "explicit" | "same-as-employee"; address1: string; address2: string; country: string }>;
 const SEPARATE: ShownAddress = { kind: "explicit", address1: "1 Example Street", address2: "Unit 2", country: "Canada" };
 const EMPLOYEE: ShownAddress = { kind: "same-as-employee", address1: "2 Example Street", address2: "Unit 3", country: "United States" };
@@ -336,7 +337,6 @@ const MODE_SWITCHES = [
       await chooseAddressMode(row, "explicit");
     } },
 ];
-
 function assertFixedMode(row: HTMLElement, kind: ShownAddress["kind"]) {
   assert.ok(row.querySelector('button[aria-label="Contact address mode"]') === null);
   const mode = [...row.querySelectorAll("dt")].find(label => label.textContent === "Contact address mode");
