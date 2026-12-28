@@ -47,6 +47,13 @@ function dispose(pending: Pending): void {
   attempt?.controller.abort();
 }
 
+function disposeAfterUnmount(pending: Pending, mounted: RefObject<boolean>): void {
+  if (!pending.current) return;
+  queueMicrotask(() => {
+    if (!mounted.current) dispose(pending);
+  });
+}
+
 function visibleAttempt(served: InboxWiring, scope: object | undefined, attempt: OpenAttempt): boolean {
   if (attempt.scope !== scope) return false;
   const row = listedItems(served.state).find(item => item.id === attempt.item.id);
@@ -105,7 +112,7 @@ export function useNotificationRailModel(input: NotificationRailInput): Notifica
     return () => {
       mounted.current = false;
       unsubscribe();
-      if (pending.current) queueMicrotask(() => { if (!mounted.current) dispose(pending); });
+      disposeAfterUnmount(pending, mounted);
     };
   }, [served, input.scope]);
   const intent = useNotificationIntent(input, pending, mounted);

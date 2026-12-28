@@ -63,7 +63,7 @@ function explorerWake(refresh: () => void) {
       reset = true;
       wake();
     },
-    defer(retry: () => void) {
+    defer: (retry: () => void) => {
       mismatches.add(retry);
       wake();
       return () => {
@@ -92,7 +92,7 @@ function createExplorerOwner(resource: ExplorerResource, read: ReadExplorer) {
   return {
     readers: 0, reopening,
     defer: wake.defer,
-    retry() {
+    retry: () => {
       wake.clear();
       return read(controller.signal, true);
     },
