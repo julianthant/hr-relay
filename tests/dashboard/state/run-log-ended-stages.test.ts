@@ -101,7 +101,8 @@ it.each(["failed", "cancelled"] as const)("marks what a %s run never reached", s
   ]);
 });
 
-it.each(["queued", "running", "cancelling", "awaiting-approval", "blocked", "interrupted"])("keeps future steps of a %s run upcoming", status => {
-  const timeline = project(open(status), [["read", "done", [["read-it", "done", 2]]], ["save", "pending", [["save-it", "pending"]]]]);
-  assert.deepEqual(labels(timeline), [[undefined, [undefined]], [undefined, [undefined]]]);
+it.each(["queued", "running", "cancelling", "awaiting-approval", "blocked", "interrupted"])("labels unfinished steps after a run ends and leaves them upcoming in a %s run", status => {
+  const stages: readonly Stage[] = [["read", "done", [["read-it", "done", 2]]], ["save", "pending", [["save-it", "pending"]]]];
+  assert.deepEqual(labels(project(open(status), stages)), [[undefined, [undefined]], [undefined, [undefined]]]);
+  assert.deepEqual(labels(project(dryRun, stages)), [[undefined, [undefined]], ["Not run", ["Not run"]]]);
 });
