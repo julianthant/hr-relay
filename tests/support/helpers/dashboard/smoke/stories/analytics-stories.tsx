@@ -4,7 +4,7 @@ import { ActivityReport } from "../../../../../../src/dashboard/surfaces/activit
 import type { ActivityBrowse, ActivityDrilldownData } from "../../../../../../src/dashboard/surfaces/activity/activity-drilldown-model.js";
 import type { ActivityViewState } from "../../../../../../src/dashboard/surfaces/activity/activity-view-model.js";
 import type { ViewRoute } from "../../../../../../src/dashboard/app/navigation/view-route-model.js";
-import { ANALYTICS_STORY_RANGE, ANALYTICS_STORY_TODAY, analyticsStoryReport, type AnalyticsStoryOptions } from "../../../../fixtures/dashboard/analytics-story-fixtures.js";
+import { ANALYTICS_STORY_RANGE, ANALYTICS_STORY_TODAY, LONG_LOG_PATH, analyticsStoryReport, type AnalyticsStoryOptions } from "../../../../fixtures/dashboard/analytics-story-fixtures.js";
 import type { ActivitySampleState } from "../../../../fixtures/dashboard/activity-sample.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
@@ -130,13 +130,63 @@ const LIST = {
   unavailable: drill("A workflow with no runs in the period", { workflow: "nowhere" }, 'text="This workflow has no runs in the selected period"'),
 } satisfies Record<ActivityDrilldownData["state"], Story>;
 
+async function inspectLogPath(page: Page) {
+  const path = page.getByRole("navigation", { name: "Analytics breadcrumbs" });
+  const first = path.getByRole("button", { name: "Analytics", exact: true });
+  const title = `${LONG_LOG_PATH.workflowLabel} · done runs`;
+  const parent = path.getByRole("button", { name: title, exact: true });
+  const current = path.getByRole("group", { name: LONG_LOG_PATH.subject, exact: true });
+  const logs = page.getByRole("region", { name: "Selected run logs" });
+  const heading = logs.getByRole("heading", { level: 2, name: LONG_LOG_PATH.subject, exact: true });
+  await heading.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const before = await heading.boundingBox();
+  if (!before || await current.evaluate(node => node.tabIndex >= 0)) throw new Error("Expected visible Logs and a static current label");
+  for (const item of [parent, current]) {
+    const clipped = await item.evaluate(node => node.clientWidth > 0 && node.scrollWidth > node.clientWidth && getComputedStyle(node).textOverflow === "ellipsis");
+    if (!clipped) throw new Error("Expected both long path labels to truncate");
+  }
+  const reveal = async (name: string) => {
+    const tip = page.getByRole("tooltip", { name, exact: true });
+    await tip.waitFor();
+    const fits = await tip.evaluate((node, text) => node.textContent === text &&
+      node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight, name);
+    if (!fits) throw new Error("The visible tooltip must show the whole name");
+    const box = await tip.boundingBox();
+    const nav = await path.boundingBox();
+    const after = await heading.boundingBox();
+    const viewport = page.viewportSize();
+    if (!box || !nav || !viewport || box.x < 0 || box.x + box.width > viewport.width || box.y < 0 ||
+      box.y + box.height > before.y || (box.y < nav.y + nav.height + 2 && box.y + box.height > nav.y - 2)) {
+      throw new Error("The full label must fit clear of the path focus ring and Logs heading");
+    }
+    if (!after || after.x !== before.x || after.y !== before.y || after.width !== before.width || after.height !== before.height) throw new Error("The Logs heading moved");
+  };
+  await logs.focus();
+  await page.keyboard.press("Shift+Tab");
+  if (!await parent.evaluate(node => node.matches(":focus-visible") && getComputedStyle(node).outlineWidth === "2px")) throw new Error("Missing middle parent focus ring");
+  await reveal(title);
+  await page.keyboard.press("Shift+Tab");
+  if (!await first.evaluate(node => node.matches(":focus-visible"))) throw new Error("Cannot reach Analytics");
+  await page.getByRole("tooltip").waitFor({ state: "hidden" });
+  await parent.hover();
+  await reveal(title);
+  await current.hover();
+  await reveal(LONG_LOG_PATH.subject);
+  await page.mouse.move(0, 0);
+  await page.getByRole("tooltip").waitFor({ state: "hidden" });
+  await logs.focus();
+}
+
 type Browse = "search" | "search-none" | "ordered" | "second-page" | "run-open" | "run-missing" | "page-missing" | "reading" | "outstanding-status";
 const BROWSE = {
   search: drill("A search that matches some runs", { query: "morgan" }, 'text=/ of \\d+ runs/'),
   "search-none": drill("A search that matches nothing", { query: "zzz" }, 'text="No runs match your search"'),
   ordered: drill("Runs ordered by duration, longest first", { sort: { column: "duration", direction: "descending" } }, '[aria-label="Run order"]'),
   "second-page": drill("The second page of runs", { page: 1 }, 'text=/21–\\d+ of/'),
-  "run-open": drill("One run's logs", { workflow: "sample-person-lookup", run: "activity-sample-29" }, 'text="Run input"'),
+  "run-open": drill("One run's logs", { workflow: "sample-person-lookup", run: "activity-sample-29" }, 'text="Run input"', {
+    report: { scenario: "long-name" }, play: inspectLogPath,
+  }),
   "run-missing": drill("A run that is not in the result", { run: "nowhere" }, 'text="This run is not part of the selected Analytics result"'),
   "page-missing": scene("A page past the last one", { browse: browse({ page: 9 }), story: { ready: 'text="This list is gone"' } }),
   reading: scene("A list being read", { browse: browse({}), report: { browsePending: true }, story: { ready: '[aria-label="Loading Analytics runs"]', slowFetch: { region: '[aria-label="Loading Analytics runs"]' } } }),
