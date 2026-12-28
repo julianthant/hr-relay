@@ -12,7 +12,7 @@ import { captureDelegationResume, delegationResumeCommandId } from "../../storag
 import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { actsOnNotSaved, canCancelWaitingSave, hasUnreadableEnding, linkedFailure } from "../../storage/sqlite/write-answer-authority.js";
-import { activeRunsForItem, requireApplied, runTarget, type TargetReference, type VersionChange } from "../lifecycle/run-fan-out.js";
+import { activeRunsForItem, runTarget, type TargetReference, type VersionChange } from "../lifecycle/run-fan-out.js";
 import { lifecycleCommandId, type RelatedRunChange } from "../lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../settings/run-settings.js";
 import { protectedSubjectDisplay } from "../start/protected-input.js";
@@ -347,7 +347,7 @@ export function executeBump(
     runId: request.target.runId,
     expectedVersion: request.target.expectedVersion,
   });
-  requireApplied(outcome, `bumping run ${request.target.runId}`);
+  lifecycleRun(request, outcome);
   return applied(request, [runTarget(request.target.runId)], [{
     target: runTarget(request.target.runId),
     before: current.version,
