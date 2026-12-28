@@ -69,10 +69,14 @@ it.each(['palette', 'run'])('keeps Assistant idle and waits for visibility in th
   await loadLazyPages();
   const panel = () => document.querySelector('#hub-shell-assistant:not([hidden])');
   await relay.press(() => document, /^Assistant$/u);
+  assert.ok(!document.querySelector('[data-startup-loading]'));
+  assert.ok(panel(), 'the revealed launcher opened the Assistant');
   await relay.waitFor(() => panel()?.querySelector('.hub-chat-notice-action')?.textContent === 'Sign in' || undefined, 'signed-out Assistant');
   assert.match(panel()?.textContent ?? '', /Connect ChatGPT to use the assistant/u);
   assert.ok(!panel()?.querySelector('#hub-model-trigger'));
   await relay.press(panel, /^Close assistant$/u);
+  assert.ok(!panel());
+  assert.ok(document.activeElement?.matches('[data-assistant-launcher]'));
   net.check([]);
   const dialog = () => document.querySelector('[role="dialog"]');
   if (consumer === 'palette') {
