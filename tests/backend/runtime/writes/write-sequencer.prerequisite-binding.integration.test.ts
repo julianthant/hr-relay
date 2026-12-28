@@ -1,3 +1,5 @@
+import { timelineCheckpointReference } from "../../../../src/models/events/timeline.js";
+import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { WORK_CONTROL_POLL_MS } from "../../../../src/backend/runtime/workers/worker-loop.js";
 import { queuedCheckControl } from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
 import { coldPreflightRecheckPort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
@@ -311,10 +313,37 @@ it.each([
   const control = (rows: typeof facts) => queuedCheckControl({ ...database.authority, runStateFacts: { ...runStateFacts, list: () => rows } }, paused, descriptor);
   assert.equal(control(facts), "resume");
   assert.equal(control(facts.filter(row => row !== end)), "held");
-  assert.equal(control([...facts, { ...end, cursor: end.cursor + 1, fact: { ...end.fact, execution: `${traceId}/later#${paused.claimGeneration}.1` } }]), "held");
-  const stray = { ...original, claimGeneration: paused.claimGeneration };
+  assert.equal(control([...facts, { ...end, cursor: PositiveIntSchema.parse(end.cursor + 1), fact: { ...end.fact, execution: `${traceId}/later#${paused.claimGeneration}.1` } }]), "held");
+  const generation = PositiveIntSchema.parse(paused.claimGeneration);
+  const stray = { ...original, claimGeneration: generation };
+  const { timelineEvents } = database.authority;
+  const replay = timelineEvents.page({ runId, limit: 1000 }).find(({ payload }) => payload.kind === "checkpoint-replayed" && payload.claimGeneration === generation);
+  assert.ok(replay?.payload.kind === "checkpoint-replayed" && replay.payload.checkpoint.nodeId === "confirmed");
+  const extra = { ...replay, payload: { ...replay.payload, checkpoint: timelineCheckpointReference(original) } };
+  assert.equal(queuedCheckControl({ ...database.authority, timelineEvents: { ...timelineEvents,
+    page: input => [...timelineEvents.page(input), extra] } }, paused, descriptor), "held");
+  assert.equal(queuedCheckControl({ ...database.authority, runCheckpoints: { ...runCheckpoints,
+    get: key => key.nodeId === "eligible" ? undefined : runCheckpoints.get(key) } }, paused, descriptor), "held");
   assert.equal(queuedCheckControl({ ...database.authority, runCheckpoints: { ...runCheckpoints,
     listByAttempt: (...args) => [...runCheckpoints.listByAttempt(...args), stray] } }, paused, descriptor), "held");
   recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
   assert.deepEqual(h.world.events, ["read:absent"]);
+});
+
+it("restores a retry paused before resubmission with the earlier run's replayed prerequisites", async () => {
+  const { h, request, runId, descriptor } = await parkedRetry(false);
+  const parked = h.database.authority.runs.get(runId);
+  assert.ok(parked?.lifecycle.state === "parked-write");
+  request("resolve-write-absent", runId);
+  h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
+  h.world.onPrepare = hook("Pause after replay on the retry", () => {
+    const run = h.database.authority.runs.get(runId);
+    assert.ok(run?.lifecycle.state === "running");
+    assert.equal(h.kernel.execute({ commandId: randomUUID(), family: "run", type: "pause", source: "dashboard",
+      requestedBy: "local-operator", requestedAt: h.clock.now().toISOString(), target: { runId, expectedVersion: run.version } }).state, "applied");
+  });
+  assert.deepEqual((await h.resume()).outcomes[0], { state: "abandoned", runId, reason: "paused" });
+  const { database } = h.restart();
+  recoverInterruptedCheck({ ...h, database }, parked, descriptor, "cold");
+  assert.deepEqual(h.world.events.filter(event => event.startsWith("commit-click:")), []);
 });

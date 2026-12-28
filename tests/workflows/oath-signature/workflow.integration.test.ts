@@ -1,3 +1,4 @@
+import { requireReplayProof } from "../../support/helpers/backend/held-check-replays.js";
 import { selectRunRuntime } from "../../../src/backend/runs/settings/run-settings.js";
 import { recoverInterruptedCheck } from "../../support/helpers/backend/held-check-interrupts.js";
 import { lifecycleCommandId, requireLifecycleApplied, RunRecordService } from "../../../src/backend/runs/lifecycle/run-record-service.js";
@@ -425,7 +426,7 @@ it("ends the run when Mark as failed is the first answer after a Relay update", 
   expect(f.events.slice(before)).toEqual([]);
 });
 
-it.each(["cold", "held"] as const)("restores the signer-route Check prefix after reopen with %s recovery", async recovery => {
+async function pausedSigner() {
   const f = await world.run({ failSave: "after" });
   const parked = f.database.authority.runs.get(f.runId);
   if (parked?.lifecycle.state !== "parked-write") throw new Error("Expected a parked signer");
@@ -446,6 +447,17 @@ it.each(["cold", "held"] as const)("restores the signer-route Check prefix after
     expect((await f.recheck()).outcomes[0]).toMatchObject({ state: "abandoned", reason: "paused" });
   } finally { spy.mockRestore(); }
   expect(nodes).toEqual(["signer-route"]);
+  return { f, parked, events };
+}
+
+it("holds a signer route with the plan but without its unconditional CRM witness", async () => {
+  const { f, events } = await pausedSigner();
+  requireReplayProof(f, oathCompiled.descriptor, f.runId, "crm-witness");
+  expect(f.events).toEqual(events);
+});
+
+it.each(["cold", "held"] as const)("restores the signer-route Check prefix after reopen with %s recovery", async recovery => {
+  const { f, parked, events } = await pausedSigner();
   recoverInterruptedCheck(f, parked, oathCompiled.descriptor, recovery);
   expect(f.events).toEqual(events);
   expect(f.events.filter(event => event === "save")).toHaveLength(1);

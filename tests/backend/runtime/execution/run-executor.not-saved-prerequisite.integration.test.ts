@@ -1,3 +1,4 @@
+import { requireReplayProof } from "../../../support/helpers/backend/held-check-replays.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, it } from "vitest";
@@ -84,7 +85,7 @@ async function secondSaveWorld(review: Review = false) {
     const { occurrenceKeyDigest } = request.payload;
     assert.equal(h.kernel.execute(saved ? request : { ...request, payload: { occurrenceKeyDigest } }).state, "applied");
   };
-  return { h, eids, clicks, probes, approve, control, stop, assertStopRefused, parked,
+  return { h, descriptor, eids, clicks, probes, approve, control, stop, assertStopRefused, parked,
     answerSaved: () => answer("recheck-write"), checkAgain: () => answer("recheck-write", false), answerNotSaved: () => answer("resolve-write-absent") };
 }
 
@@ -402,4 +403,11 @@ describe("Not saved on a save behind an earlier save", () => {
     assert.equal(probes(), before);
     assert.equal(clicks(), 2);
   });
+});
+
+it("keeps the paused submit held without its exact draft replay and original checkpoint", async () => {
+  const { h, descriptor, clicks } = await pausedAfterLookUp();
+  const { database } = h.restart();
+  requireReplayProof({ database, clock: h.clock }, descriptor, WRITE_FIXTURE_RUN_ID, "draft");
+  assert.equal(clicks(), 2);
 });
