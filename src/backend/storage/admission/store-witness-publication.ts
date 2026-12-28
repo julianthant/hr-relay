@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { darwinWitness, fsyncPath, replacePrivateFile, writePrivateStage } from "../private-path.js";
 import { readIntPragma, readTextPragma } from "../sqlite/authority-connection.js";
+import type { StoreWitnessRefused } from "./stopped-store-witness.js";
 import type { Head, StoreWitness } from "./store-witness-schema.js";
 
 export type PublicationGuard = {
@@ -34,12 +35,12 @@ export function replaceWitnessFile(path: string, bytes: Buffer, sync?: "full" | 
   guard?.check();
 }
 
-export function witnessVolumes(input: { database: Parameters<typeof readIntPragma>[0]; path: string }, paths: Files) {
+export function witnessVolumes(Refused: typeof StoreWitnessRefused, input: { database: Parameters<typeof readIntPragma>[0]; path: string }, paths: Files) {
   if (process.platform !== "darwin") return { wal: undefined, machineSync: undefined };
   const { database, path } = input, { volume } = darwinWitness;
-  if (readTextPragma(database, "journal_mode") !== "wal" || readIntPragma(database, "synchronous") !== 2) return "wal-sync" as const;
+  if (readTextPragma(database, "journal_mode") !== "wal" || readIntPragma(database, "synchronous") !== 2) throw new Refused("wal-sync");
   const control = volume(dirname(paths.pin)), machine = volume(dirname(paths.witness)), db = volume(path), wal = path + "-wal";
-  if (volume(wal) !== db) return "wal-volume" as const;
+  if (volume(wal) !== db) throw new Refused("wal-volume");
   const machineSync: "full" | "barrier" = machine === control ? "barrier" : "full";
   return { wal: db !== control || machine !== control ? wal : undefined, machineSync };
 }
@@ -51,4 +52,25 @@ export function matchesCapture(prior: StoreWitness | null, capture: { digest: st
 export function matchesGeneration(prior: StoreWitness | null, next: StoreWitness, upgrade?: Pick<StoreWitness, "generation" | "schemaVersion">) {
   const before = upgrade ?? { generation: next.generation - 1, schemaVersion: next.schemaVersion };
   return !prior || (prior.generation === before.generation && prior.schemaVersion === before.schemaVersion);
+}
+
+export function assertUpgradeablePin(Refused: typeof StoreWitnessRefused, pin: Head, epoch: string) {
+  if (pin.pending && (pin.upgrade || pin.replaced || pin.pending.epoch !== epoch)) throw new Refused("transition");
+}
+
+export function matchesStoppedPublication(prior: StoreWitness, observed: StoreWitness, mode: "enroll" | "stop" | "restore", operationId?: string) {
+  return prior.version === observed.version && (mode !== "restore" || prior.epoch === operationId);
+}
+
+export function matchesStartupUpgrade(prior: StoreWitness, source: Pick<StoreWitness, "schemaVersion" | "generation">, pin: Head | undefined) {
+  return prior.schemaVersion === source.schemaVersion && prior.generation === source.generation && !pin?.replaced
+    && pin?.pending?.version === 1 && pin.pending.epoch === prior.epoch && pin.pending.schemaVersion > prior.schemaVersion;
+}
+
+export function matchesWitness(image: StoreWitness, observed: StoreWitness) {
+  return canonicalJsonStringify({ ...observed, publication: image.publication, epoch: image.epoch }) === canonicalJsonStringify(image);
+}
+
+export function stoppedWitnessVersion(pin: Head | undefined) {
+  return pin?.pending?.version ?? pin?.current?.version;
 }

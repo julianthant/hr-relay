@@ -1,3 +1,4 @@
+import { layoutWitness } from "./admission/derived-admissions.js";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
@@ -14,7 +15,8 @@ import type { RuntimeAdmission } from "./admission.js";
 import { hasAutomaticRestoreCustody } from "./profile-restore-custody.js";
 import { lstatMaybe } from "./process-root.js";
 import { assertLayoutPending, assertUnenrolledFiles, assertOwner as verifyOwner, checkEnrollment, initialEnrollmentStanding, readSignedWitness, same, witnessFiles } from "./store-witness-files.js";
-import { matchesCapture, matchesGeneration, publish, witnessVolumes, type Role } from "./store-witness-publication.js";
+import { assertUpgradeablePin, matchesWitness as matches, matchesStoppedPublication, matchesStartupUpgrade,
+  matchesCapture, matchesGeneration, stoppedWitnessVersion, publish, witnessVolumes, type Role } from "./store-witness-publication.js";
 import { Pin, StoreWitnessSchema, type Head, type StoreWitness, type UpgradeSource } from "./store-witness-schema.js";
 export { LostStoreSchema } from "./store-witness-schema.js";
 type Store = Readonly<{ control: string; stateRoot: string; binding: ProfileDatabaseBinding; assertRestoreHeld?(): void }>;
@@ -132,7 +134,6 @@ function settle(paths: Files, image: StoreWitness, prior?: StoreWitness | null, 
   publish(paths, "witness", image, sync);
   publish(paths, "pin", prior && prior.epoch !== image.epoch ? { current: image, replaced: prior } : { current: image }, sync && "full");
 }
-function matches(image: StoreWitness, observed: StoreWitness) { return same({ ...observed, publication: image.publication, epoch: image.epoch }, image); }
 function reconcile(store: Store, paths: Files, observed: StoreWitness, pin: Head) {
   const published = read(paths, "witness", StoreWitnessSchema) ?? null;
   if (!pin.pending || (!same(published, pin.current) && !same(published, pin.pending))) throw new StoreWitnessRefused("transition");
@@ -146,11 +147,11 @@ export function inspectStoppedStore(store: Store, mode: "enroll" | "stop" | "res
   const observed = withReadonlyAuthoritySnapshot(path, db => {
     const epoch = operationId ?? pin?.current?.epoch ?? randomUUID();
     if (pin?.current?.version === 1 && mode !== "restore" && (!pin.pending || pin.pending.version === 2)) {
-      if (pin.pending && (pin.upgrade || pin.replaced || pin.pending.epoch !== epoch)) throw new StoreWitnessRefused("transition");
+      assertUpgradeablePin(StoreWitnessRefused, pin, epoch);
       if (!matches(pin.current, imageOf(store, db, epoch, { version: 1 }))) throw new StoreWitnessRefused("generation");
       return imageOf(store, db, epoch);
     }
-    return imageOf(store, db, epoch, { version: pin?.pending?.version ?? pin?.current?.version });
+    return imageOf(store, db, epoch, { version: stoppedWitnessVersion(pin) });
   });
   if (pin?.pending) {
     reconcile(store, paths, observed, pin);
@@ -160,7 +161,7 @@ export function inspectStoppedStore(store: Store, mode: "enroll" | "stop" | "res
   if (pin) {
     const prior = current(store, paths);
     if (!same(prior, pin.current)) throw new StoreWitnessRefused("replay");
-    if (prior.version === observed.version && (mode !== "restore" || prior.epoch === operationId)) {
+    if (matchesStoppedPublication(prior, observed, mode, operationId)) {
       if (!matches(prior, observed)) throw new StoreWitnessRefused("generation");
       if (mode !== "stop") return;
     }
@@ -195,8 +196,7 @@ export function inspectStartupStore(machine: RuntimeAdmission, profileId: string
   const source = { schemaVersion: inspection.schemaVersion, generation: inspection.authorityGeneration, fingerprint: inspection.authorityContentFingerprint };
   const prior = upgradePrior(store, paths, source, pin);
   if (prior?.version !== 1) return;
-  if (prior.schemaVersion !== source.schemaVersion || prior.generation !== source.generation || pin?.replaced
-    || pin?.pending?.version !== 1 || pin.pending.epoch !== prior.epoch || pin.pending.schemaVersion <= prior.schemaVersion) throw new StoreWitnessRefused("transition");
+  if (!matchesStartupUpgrade(prior, source, pin)) throw new StoreWitnessRefused("transition");
   inspectStoppedStore(store, "enroll");
 }
 type Writer = Readonly<{ admission: RuntimeAdmission; database: Source; path: string }>;
@@ -234,7 +234,7 @@ export function prepareStoreUpgrade(input: Omit<Writer, "database">, source: Upg
 export function beginStoreWitness(input: Writer, cursor: number, dataVersion: number) {
   if (!enrolledWriter(input)) return undefined;
   const { admission, database, path } = input;
-  const layout = admission.stopped.layoutWitness();
+  const layout = layoutWitness(admission);
   if (layout) {
     admission.stopped.assertFixedLayoutDatabase(path);
     const store = storeOwner(admission, admission.profileBinding.profileId);
@@ -246,13 +246,14 @@ export function beginStoreWitness(input: Writer, cursor: number, dataVersion: nu
   }
   return prepareFenceCommit(database, cursor, dataVersion);
 }
-function postimage(store: Store, { database, capture, high }: Commit, prior: StoreWitness | null, held: { assertHeld(): void }) {
+function postimage(store: Store, { database, capture, high }: Commit, prior: StoreWitness | null,
+  { held, paths }: { held: { assertHeld(): void }; paths: Files }) {
   const fences = capture && "finish" in capture ? capture.finish(high) : undefined,
     next = imageOf(store, database, prior?.epoch ?? randomUUID(), { version: prior?.version, fences: fences?.digest });
   const guard = capture && "layout" in capture ? capture.files.guard(store.binding.profileId, held, () => {
     if (!matches(next, imageOf(store, database, next.epoch, { version: next.version }))) throw new StoreWitnessRefused("generation");
   }) : undefined;
-  return { fences, next, guard };
+  return { fences, next, guard, publication: guard ? { ...paths, guard } : paths };
 }
 export function commitWithStoreWitness(input: Commit, commit: () => void) { return commitStore(input, () => undefined, commit); }
 export function commitStore<T>(input: Commit, migrate: () => T, commit: (result: T) => void): T {
@@ -269,14 +270,12 @@ export function commitStore<T>(input: Commit, migrate: () => T, commit: (result:
     if (upgrade) held.assertHeld();
     const result = migrate();
     recheck?.();
-    const { fences, next, guard } = postimage(store, input, prior, held);
+    const { fences, next, guard, publication } = postimage(store, input, prior, { held, paths });
     if (!matchesGeneration(prior, next, upgrade)) throw new StoreWitnessRefused("generation");
-    const volumes = witnessVolumes(input, paths);
-    if (typeof volumes === "string") throw new StoreWitnessRefused(volumes);
+    const volumes = witnessVolumes(StoreWitnessRefused, input, paths);
     if (prior?.version === 1) recheck?.();
     held.assertHeld();
     const pending = { current: prior, pending: next, ...(upgrade && { upgrade }) };
-    const publication = guard ? { ...paths, guard } : paths;
     publish(publication, "pin", pending, "full");
     if (guard) recheck?.(pending);
     held.assertHeld();

@@ -1131,7 +1131,9 @@
         "src/backend/storage/admission/admission/profile-restore.ts",
         "src/backend/storage/admission/admission/ready-upgrade.ts",
         "src/backend/storage/admission/admission/settings-upgrade.ts",
-        "src/backend/storage/admission/admission/verified-copy.ts"
+        "src/backend/storage/admission/admission/verified-copy.ts",
+        "src/backend/storage/admission/stopped-store-witness.ts",
+        "src/backend/storage/sqlite/authority-database/fixed-layout-activation.ts"
       ],
       "frozenImports": []
     },

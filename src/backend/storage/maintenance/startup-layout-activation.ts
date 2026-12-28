@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { fsyncPath } from "../private-path.js";
 import { layoutProfileIds } from "../admission/installation.js";
-import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
 import { assertMaintenanceCustodyAvailable } from "./custody-availability.js";
@@ -36,9 +35,7 @@ export async function preflightLayoutTarget(intent: FixedLayoutIntent) {
   for (const plan of intent.profiles) {
     assertLayoutBackupBytes(data, intent.installationId, plan);
     const backup = join(data, "profiles", plan.profileId, "backups", "authority", plan.backupFileName);
-    const state = withReadonlyAuthoritySnapshot(plan.authorityPath, database =>
-      withReadonlyAuthoritySnapshot(backup, baseline =>
-        AuthorityDatabase.stopped.inspectLayoutPrefix(database, baseline, plan, intent.installationId), 250, "reader"), 250, "reader");
+    const state = AuthorityDatabase.stopped.inspectLayoutPrefix(backup, plan, intent.installationId);
     if (intent.phase === "complete" && state !== "committed") throw new Error("fixed-layout-activation-unproved");
     assertLayoutStage(intent, state);
   }
@@ -71,6 +68,12 @@ function assertLayoutStage(intent: FixedLayoutIntent, state: string) {
   if (state === "prestate" && existsSync(stage)) throw new Error("fixed-layout-journal-stage-changed");
 }
 
+function publishLayoutProfile(database: typeof import("../sqlite/authority-database.js").AuthorityDatabase,
+  admission: RuntimeAdmission, files: LayoutFiles, profileId: string) {
+  const result = database.stopped.publishFixedLayoutActivation(admission);
+  if (result.state === "activated") files.closed(profileId);
+}
+
 async function visitProfiles(machine: RuntimeAdmission, intent: FixedLayoutIntent, inspect: boolean, files: LayoutFiles) {
   const operation = machine.machine.maintenanceOperation();
   const { RuntimeAdmission } = await import("../admission/admission.js");
@@ -91,8 +94,7 @@ async function visitProfiles(machine: RuntimeAdmission, intent: FixedLayoutInten
       if (inspect) {
         assertLayoutStage(intent, AuthorityDatabase.stopped.inspectFixedLayoutActivation(admission).state);
       } else {
-        const result = AuthorityDatabase.stopped.publishFixedLayoutActivation(admission);
-        if (result.state === "activated") files.closed(plan.profileId);
+        publishLayoutProfile(AuthorityDatabase, admission, files, plan.profileId);
       }
       assertFixedLayoutConfiguring(intent);
       if (!inspect) {

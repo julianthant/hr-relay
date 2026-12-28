@@ -24,6 +24,12 @@ function fixedLayoutSource(self: RuntimeAdmission) {
   return requireFixedLayoutProfileClaim(r.layoutClaim, r.profileParent);
 }
 
+export function layoutWitness(self: RuntimeAdmission) {
+  if (recordOf(self).scope !== "profile-layout") return undefined;
+  const { activation, files } = fixedLayoutSource(self);
+  return { activation, files };
+}
+
 function fixedLayoutActivation(self: RuntimeAdmission): FixedLayoutActivation {
   return fixedLayoutSource(self).activation;
 }
@@ -184,11 +190,6 @@ export function createStopped(self: RuntimeAdmission, issue: IssueAdmission) {
     assertStoppedRestoreProjection: (path: string) => { assertStoppedRestoreProjection(self, path); },
     stoppedStagedAuthority: (path: string) => stoppedStagedAuthority(self, issue, path),
     fixedLayoutActivation: () => fixedLayoutActivation(self),
-    layoutWitness: () => {
-      if (recordOf(self).scope !== "profile-layout") return undefined;
-      const { activation, files } = fixedLayoutSource(self);
-      return { activation, files };
-    },
     assertFixedLayoutDatabase: (path: string) => { assertFixedLayoutDatabase(self, path); },
     readStoppedControlCredentialInventorySource: (claim: StoppedControlProfileInventory) => readStoppedControlCredentialInventorySource(self, claim),
     ...flatStoreMembers(self, issue),

@@ -1,3 +1,4 @@
+import { layoutWitness } from "../../admission/admission/derived-admissions.js";
 import { createBulkReservationReads } from "../authority-repositories/command-journal.js";
 import { stoppedProfileOwnsCredentialCommand } from "../../configuration/protected-settings-upgrade.js";
 import { dirname, join } from "node:path";
@@ -17,7 +18,8 @@ import { retainAuthoritySourceClosure } from "../../source-closure.js";
 import { readMetaRow } from "../authority-connection.js";
 import { authorityContentFingerprint, inspectOpenDatabase } from "../authority-inspection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
-import { assertFixedLayoutPublications, fixedLayoutAppSettings, fixedLayoutChangedAuthorityTables, fixedLayoutSettingsSnapshots, fixedLayoutUnchangedAuthorityFingerprint, FixedLayoutSettingsSnapshotRowSchema } from "../authority-upgrades.js";
+import { assertFixedLayoutPublications, fixedLayoutAppSettings, fixedLayoutChangedAuthorityTables, fixedLayoutSettingsSnapshots,
+  fixedLayoutUnchangedAuthorityFingerprint, FixedLayoutSettingsSnapshotRowSchema } from "../authority-upgrades.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../migrations.js";
 import { withVerifiedBackupCopy } from "../verified-backup-copy.js";
 import { withReadonlyAuthoritySnapshot, withAuthorityDatabaseReadOnly } from "../readonly-authority-snapshot.js";
@@ -46,7 +48,6 @@ type ActivationConnection = Readonly<{
   readCommand: (id: string) => z.output<typeof CommandRequestSchema> | undefined;
   readCommandAudit: (id: string) => z.output<typeof CommandAuditRecordSchema> | undefined;
 }>;
-
 function writeFixedLayoutActivation(intent: FixedLayoutActivation, readApp: ActivationTarget["readApp"], repositories: SettingsRepositories): void {
   const app = readApp();
   if (app === null) {
@@ -64,12 +65,11 @@ function writeFixedLayoutActivation(intent: FixedLayoutActivation, readApp: Acti
     }
   }
 }
-
 export function publishFixedLayoutActivation(admission: RuntimeAdmission, openTarget: (path: string, clock: Clock) => ActivationTarget) {
   const intent = admission.stopped.fixedLayoutActivation(), path = join(admission.stateRoot, "state.db");
   const clock = capturedInstantClock(intent.snapshot.capturedAt);
   admission.stopped.assertFixedLayoutDatabase(path);
-  const layout = admission.stopped.layoutWitness();
+  const layout = layoutWitness(admission);
   if (!layout) throw new Error("fixed-layout-admission-required");
   layout.files.check();
   const observed = inspectLayoutActivation(admission);
@@ -91,7 +91,6 @@ export function publishFixedLayoutActivation(admission: RuntimeAdmission, openTa
   if (primary !== undefined) throw primary.error;
   return { state: "activated" as const, configSnapshotId: intent.snapshot.configSnapshotId };
 }
-
 function baselineOutputPaths(baseline: DatabaseSync, intent: FixedLayoutActivation, baselineApp: ReturnType<typeof fixedLayoutAppSettings>,
   settings: ReturnType<typeof initialSettingsFileRecord>["settings"]): ReturnType<typeof fixedLayoutOutputPaths> {
   if (intent.priorActive !== null) {
@@ -104,7 +103,6 @@ function baselineOutputPaths(baseline: DatabaseSync, intent: FixedLayoutActivati
   if (baselineApp !== null || fixedLayoutSettingsSnapshots(baseline).length !== 0 || intent.settingsInitialization === undefined) throw new Error("fixed-layout-initialization-not-fresh");
   return {};
 }
-
 function assertFreshLayoutIds(baseline: DatabaseSync, intent: FixedLayoutActivation) {
   if (fixedLayoutSettingsSnapshots(baseline).some(row =>
     FixedLayoutSettingsSnapshotRowSchema.parse(JSON.parse(row)).id === intent.snapshot.configSnapshotId)) throw new Error("fixed-layout-snapshot-collision");
@@ -116,7 +114,6 @@ function assertFreshLayoutIds(baseline: DatabaseSync, intent: FixedLayoutActivat
     || read("command_audits", command.auditId, CommandAuditRecordSchema) !== undefined
     || reservations.parentsOf(command.commandId).length !== 0) throw new Error("fixed-layout-command-collision");
 }
-
 export function inspectMovingLayout(operation: OfflineMaintenanceOperation, store: ReturnType<typeof storeOwner>, input: FixedLayoutActivation) {
   const plan = FixedLayoutActivationSchema.parse(input);
   assertMovingLayoutOwner(operation, store, plan);
@@ -131,11 +128,13 @@ export function inspectMovingLayout(operation: OfflineMaintenanceOperation, stor
     return readMetaRow(database);
   }, 250, "reader");
 }
-
-function verifyBaselineSettings(baseline: DatabaseSync, intent: FixedLayoutActivation) {
+function assertLayoutLogoutSource(intent: FixedLayoutActivation) {
   const { logout, preAuthorityContentFingerprint: fingerprint } = intent, settlement = logout?.settlement;
   if (settlement && (settlement.phase === "done" || settlement.before !== fingerprint)
     && settlement.after !== fingerprint) throw new Error("profile-logout-settlement-source-changed");
+}
+function verifyBaselineSettings(baseline: DatabaseSync, intent: FixedLayoutActivation) {
+  assertLayoutLogoutSource(intent);
   assertFreshLayoutIds(baseline, intent);
   const baselineApp = fixedLayoutAppSettings(baseline), baselineSettings = baselineApp?.saved ?? initialSettingsFileRecord();
   if (baselineSettings.revision !== intent.settingsRevision || baselineSettings.settingsFingerprint !== intent.settingsFingerprint
@@ -147,7 +146,6 @@ function verifyBaselineSettings(baseline: DatabaseSync, intent: FixedLayoutActiv
   assertLayoutSnapshot(intent, settings);
   return { baselineApp, baselineSettings };
 }
-
 function assertFixedLayoutSnapshots(database: DatabaseSync, baseline: DatabaseSync, intent: FixedLayoutActivation): void {
   const snapshots = fixedLayoutSettingsSnapshots(database), prior = fixedLayoutSettingsSnapshots(baseline);
   const expectedSnapshots = new Map<string, ConfigSnapshotRecord>([intent.snapshot].map(snapshot => [snapshot.configSnapshotId, snapshot]));
@@ -159,14 +157,12 @@ function assertFixedLayoutSnapshots(database: DatabaseSync, baseline: DatabaseSy
     if (canonicalJsonStringify(ConfigSnapshotRecordSchema.parse(JSON.parse(parsed.payload_json))) !== canonicalJsonStringify(expectedSnapshots.get(parsed.id))) throw new Error("fixed-layout-snapshot-mismatch");
   }
 }
-
 type CommittedLayout = ReturnType<typeof verifyBaselineSettings> & Readonly<{
   intent: FixedLayoutActivation;
   before: ReturnType<typeof readMetaRow>;
   after: ReturnType<typeof readMetaRow>;
 }>;
 type LayoutReader = Pick<ActivationConnection, "database" | "readCommand" | "readCommandAudit">;
-
 function assertSettingsJournal(connection: LayoutReader, update: ReturnType<typeof fixedLayoutSettingsUpdate>): void {
   if (canonicalJsonStringify(connection.readCommand(update.request.commandId)) !== canonicalJsonStringify(update.request)
     || canonicalJsonStringify(connection.readCommandAudit(update.audit.auditId)) !== canonicalJsonStringify(update.audit)) throw new Error("fixed-layout-settings-journal-changed");
@@ -237,12 +233,15 @@ function compareLayoutImages(connection: LayoutReader, baseline: DatabaseSync, i
   return "committed";
 }
 
-export function inspectLayoutPrefix(database: DatabaseSync, baseline: DatabaseSync, plan: FixedLayoutActivation, installationId: string) {
-  for (const image of [baseline, database]) {
-    const owner = inspectOpenDatabase(image, false);
-    if (owner.installationId !== installationId || owner.profileId !== plan.profileId) throw new Error("fixed-layout-installation-required");
-  }
-  return compareLayoutImages(layoutReader(database), baseline, plan);
+export function inspectLayoutPrefix(backup: string, plan: FixedLayoutActivation, installationId: string) {
+  return withReadonlyAuthoritySnapshot(plan.authorityPath, database =>
+    withReadonlyAuthoritySnapshot(backup, baseline => {
+      for (const image of [baseline, database]) {
+        const owner = inspectOpenDatabase(image, false);
+        if (owner.installationId !== installationId || owner.profileId !== plan.profileId) throw new Error("fixed-layout-installation-required");
+      }
+      return compareLayoutImages(layoutReader(database), baseline, plan);
+    }, 250, "reader"), 250, "reader");
 }
 
 function layoutReader(database: DatabaseSync): LayoutReader {
