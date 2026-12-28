@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { it, onTestFinished } from "vitest";
 import { testProcessImport } from "./compiled-process.js";
@@ -20,6 +21,48 @@ function fixture() {
   return { root, run };
 }
 
+function observeCache(source: string, state: "refused" | "cold" | "warm") {
+  const hash = createHash("sha256").update("ts").update("\0").update(readFileSync(source)).digest("hex");
+  const compiled = join(dirname(realpathSync(fileURLToPath(testProcessImport()))), `${hash}.js`);
+  const observer = join(dirname(source), "observe-cache.mjs");
+  writeFileSync(observer, `import assert from "node:assert/strict";
+    import fs from "node:fs";
+    import { createRequire, syncBuiltinESMExports } from "node:module";
+    const compiled = ${JSON.stringify(compiled)};
+    const source = ${JSON.stringify(pathToFileURL(source).href)};
+    const state = ${JSON.stringify(state)};
+    const events = [];
+    const { existsSync, readFileSync } = fs;
+    let failure;
+    fs.existsSync = (path) => {
+      if (path === compiled) events.push("probe");
+      return existsSync(path);
+    };
+    fs.readFileSync = (path, ...args) => {
+      if (path === compiled && failure) {
+        events.push("denied");
+        throw failure;
+      }
+      if (path === compiled) events.push("read");
+      const bytes = readFileSync(path, ...args);
+      if (path?.href === source) events.push("source");
+      if (path === compiled) events.push("hit");
+      return bytes;
+    };
+    syncBuiltinESMExports();
+    if (state === "warm") {
+      failure = Object.assign(new Error("denied"), { code: "EACCES", path: compiled, syscall: "open" });
+      assert.throws(() => createRequire(import.meta.url)("./denied.ts"), error => error === failure);
+      assert.deepEqual(events.splice(0), ["denied"]);
+      failure = undefined;
+    }
+    process.on("exit", () => {
+      if (state === "refused") fs.writeSync(1, JSON.stringify(events));
+      else assert.deepEqual(events, state === "cold" ? ["source", "read", "read", "hit"] : ["source", "read", "hit"]);
+    });`);
+  return observer;
+}
+
 it("loads precompiled dependencies without rebuilding and preserves module paths and direct argv", () => {
   const { root, run } = fixture();
   const path = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
@@ -31,13 +74,18 @@ it("loads precompiled dependencies without rebuilding and preserves module paths
     } });`);
   assert.equal(run("--import", refuseCompiler, path), "");
   const entry = join(root, "entry.ts");
-  writeFileSync(entry, `// ${JSON.stringify(root)}
-const value: number = 42; process.stdout.write(JSON.stringify([value, import.meta.url, import.meta.dirname, process.argv[1]]));`);
-  const cold = spawnSync(process.execPath, ["--import", testProcessImport(), "--import", refuseCompiler, entry], { encoding: "utf8", env: {} });
+  writeFileSync(entry, `const value: number = 42;
+export const id = ${JSON.stringify(root)};
+process.stdout.write(JSON.stringify([value, import.meta.url, import.meta.dirname, process.argv[1]]));`);
+  const cold = spawnSync(process.execPath, [
+    "--import", testProcessImport(), "--import", refuseCompiler, "--import", observeCache(entry, "refused"), entry,
+  ], { encoding: "utf8", env: {} });
   assert.notEqual(cold.status, 0);
   assert.match(cold.stderr, /warm-child-requested-transpiler/u);
-  assert.deepEqual(JSON.parse(run(entry)), [42, pathToFileURL(entry).href, root, entry]);
-  assert.deepEqual(JSON.parse(run("--import", refuseCompiler, entry)), [42, pathToFileURL(entry).href, root, entry]);
+  assert.deepEqual(JSON.parse(cold.stdout), ["source", "read"]);
+  assert.deepEqual(JSON.parse(run("--import", observeCache(entry, "cold"), entry)), [42, pathToFileURL(entry).href, root, entry]);
+  writeFileSync(join(root, "denied.ts"), readFileSync(entry));
+  assert.deepEqual(JSON.parse(run("--import", refuseCompiler, "--import", observeCache(entry, "warm"), entry)), [42, pathToFileURL(entry).href, root, entry]);
 });
 
 it("invalidates changed entry and dependency bytes, including copies and .js-to-.ts imports", () => {
@@ -46,8 +94,9 @@ it("invalidates changed entry and dependency bytes, including copies and .js-to-
   writeFileSync(dependency, "export const value: number = 1;");
   writeFileSync(entry, "import { value } from './dependency.js'; process.stdout.write(String(value));");
   assert.equal(run(entry), "1");
-  writeFileSync(dependency, "export const value: number = 2;");
-  assert.equal(run(entry), "2");
+  writeFileSync(dependency, `export const value: number = 2;
+export const id = ${JSON.stringify(root)};`);
+  assert.equal(run("--import", observeCache(dependency, "cold"), entry), "2");
   const copy = join(root, "copy.ts");
   writeFileSync(copy, readFileSync(entry));
   assert.equal(run(copy), "2");
