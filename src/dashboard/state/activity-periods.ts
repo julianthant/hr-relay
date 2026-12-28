@@ -153,15 +153,19 @@ function useRefusedRefresh(range: PopulationRead) {
   return retained && !range.refusal;
 }
 
-export function usePeriodData(range: PopulationRead, history?: ActivityPopulationSelection, summary = true) {
-  const retrying = useRefusedRefresh(range);
+function useDisplayedSelection(range: PopulationRead, history: ActivityPopulationSelection | undefined, summary: boolean) {
   const [last, setLast] = useState<{ owner: readonly unknown[]; selection: ActivityPopulationSelection }>();
   const current = history ?? range.selection;
   const same = range.request.enabled && last?.owner.every((item, index) => item === range.owner[index]);
   const held = same && !range.refusal && summary ? last : undefined;
   const next = summary && current && current !== held?.selection && range.base.state === "loaded" ? { owner: range.owner, selection: current } : held;
   if (next !== last) setLast(next);
-  const displayed = current ?? held?.selection;
+  return current ?? held?.selection;
+}
+
+export function usePeriodData(range: PopulationRead, history?: ActivityPopulationSelection, summary = true) {
+  const retrying = useRefusedRefresh(range);
+  const displayed = useDisplayedSelection(range, history, summary);
   const projected = displayed && activityProjection(displayed);
   const data = summary && retrying ? { state: "loading" as const } : activityData(range, projected, summary);
   return { data, owner: range.resource, reading: range.base.state === "loading", blocked: range.base.state !== "loaded" };
