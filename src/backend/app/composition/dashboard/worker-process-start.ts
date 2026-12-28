@@ -7,7 +7,7 @@ import { RunWorkerStartupError } from "../../../runs/commands/run-worker-capacit
 import { WorkerControlRefusal } from "../../../../models/run/worker-control.js";
 import { preflightRunnerTimeout, type PreflightRunnerTimeoutError } from "../../../../models/preflight/preflight.js";
 import { PreflightAdmissionRefusal } from "../../../../rules/preflight/preflight-admission.js";
-import type { WorkerPool, WorkerPoolMember } from "../../../runtime/workers/worker-pool.js";
+import { WorkerPoolError, type WorkerMemberView, type WorkerPool, type WorkerPoolMember } from "../../../runtime/workers/worker-pool.js";
 import type { WorkerPoolCompositionInput } from "./worker-process.js";
 
 export class WorkerLaunchTimeoutRefusal extends WorkerControlRefusal {
@@ -47,7 +47,33 @@ export function trackWorkerStarts(pool: WorkerPool) {
   function startsFor(workflowId: string) {
     return [...pending].flatMap(([launch, home]) => home === workflowId ? [launch] : []);
   }
-  return { ...pool, start, startsFor };
+  const observers = new Set<{ workflowId: string; exits: WorkerMemberView["exit"][] }>();
+  function recordExit(workflowId: string, exit: WorkerMemberView["exit"]) {
+    if (exit?.outcome !== "crashed" || !exit.failureCode) return;
+    for (const observer of observers) if (observer.workflowId === workflowId) observer.exits.push(exit);
+  }
+  async function startMembers(workflowId: string, check: boolean, signal: AbortSignal, launch: () => readonly Promise<unknown>[]) {
+    const observer: { workflowId: string; exits: WorkerMemberView["exit"][] } = { workflowId, exits: [] };
+    if (check) observers.add(observer);
+    try {
+      const observed = check ? startsFor(workflowId) : [];
+      const outcomes = await Promise.allSettled([...launch(), ...observed]);
+      const failed = outcomes.find(result => result.status === "rejected");
+      if (!check || signal.aborted) return failed;
+      const replacements = startsFor(workflowId);
+      if (failed && replacements.length > 0) await Promise.allSettled(replacements);
+      let cause: unknown = failed?.reason;
+      for (const exit of observer.exits) cause = settledWorkerCause(exit, cause);
+      return cause === failed?.reason ? failed : { status: "rejected" as const, reason: new WorkerPoolError("WORKER_EXITED", { cause }) };
+    } finally { observers.delete(observer); }
+  }
+  return { ...pool, start, recordExit, startMembers };
+}
+
+export function settledWorkerCause(exit: WorkerMemberView["exit"], cause: unknown) {
+  if (exit?.settlement !== "settled" || exit.outcome !== "crashed" || exit.failureCode === undefined) return cause;
+  if (cause instanceof WorkerPoolError && cause.cause instanceof WorkerPoolError && cause.cause.code === exit.failureCode) return cause;
+  return new WorkerPoolError(exit.failureCode, { cause });
 }
 
 export const PARKED_START_FAILURE = "No worker could check the save. The save remains parked. Check its status before continuing.";

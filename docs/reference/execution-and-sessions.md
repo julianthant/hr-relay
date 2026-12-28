@@ -948,7 +948,10 @@ For a queued Check, startup waits for the automatic replacement to report ready 
 exiting. If both launches fail, Relay retains the first error and reports whether the save
 returned to its park. Readiness can precede the first poll. Relay retains the queued
 version until the last worker settles, checks for a claim or shutdown again and reports
-a confirmed park without copying the failure detail. This adds no replacement attempts.
+a confirmed park without copying the failure detail. Supervisor diagnostics retain
+the validated worker failure code with that outcome, even when the worker reports it
+before readiness or during replacement. A missing claim stops that worker without
+another launch. The operator sees the fixed save status message.
 Each Check must trace back to the command that parked the write, even when only one park
 appears in the timeline. Relay matches that event to the journal for the exact run version
 and verifies each earlier restoration against its own Check request, attempt and audit,

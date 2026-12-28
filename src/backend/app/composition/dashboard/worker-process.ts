@@ -61,8 +61,9 @@ type Demand = ReturnType<typeof createWorkerDemand>;
 
 type PoolWork = { demand(): Demand; serviceWaiting: () => void; settleProfiles: ReturnType<typeof profileCleanup>["settleProfiles"] };
 
-function settlePending(input: WorkerPoolCompositionInput, work: PoolWork, workflowId: string, workerId: string) {
-  try { work.demand().settleRechecks(workflowId); }
+function settlePending(input: WorkerPoolCompositionInput, work: PoolWork, member: WorkerMemberView["member"], exit?: WorkerMemberView["exit"]) {
+  const { workflowId, workerId } = member;
+  try { work.demand().settleRechecks(workflowId, exit); }
   catch (error) { input.onFault(workerFault(error), { workerId }); }
 }
 
@@ -75,10 +76,9 @@ function openPool(input: WorkerPoolCompositionInput, state: PoolState, work: Poo
     respawned.add(workerId);
     own(pool.start(member).then(() => undefined, (error: unknown) => {
       input.onFault(workerFault(error), { workerId });
-      settle(workflowId, workerId);
+      settlePending(input, work, member);
     }));
   };
-  const settle = (workflowId: string, workerId: string) => settlePending(input, work, workflowId, workerId);
   const onMemberChange = (view: WorkerMemberView): void => {
     input.onChange?.(view);
     if (!lifecycle.respawnOpen || view.state !== "exited" || view.exit?.settlement !== "settled") return;
@@ -86,7 +86,7 @@ function openPool(input: WorkerPoolCompositionInput, state: PoolState, work: Poo
     const { workflowId } = view.member;
     if (["operator", "remove", "setup-refused", "crashed"].includes(reason ?? "")) waiting.delete(workflowId);
     if (reason === "crashed") try { work.demand().settleCrash(view, respawn); } catch (error) { input.onFault(workerFault(error), { workerId: view.member.workerId }); }
-    settle(workflowId, view.member.workerId);
+    settlePending(input, work, view.member, view.exit);
     if (reason === "idle" && (view.directive === "run" ? queuedWork(workflowId) : work.demand().hasQueuedCheck(workflowId))) waiting.add(workflowId);
     if (reason !== "reset") serviceWaiting();
   };

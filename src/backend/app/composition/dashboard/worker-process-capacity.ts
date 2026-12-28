@@ -13,7 +13,7 @@ import type { AuthorityDatabase } from "../../../storage/sqlite/authority-databa
 import { authenticateDescendantHome } from "../../../storage/sqlite/delegation-authority.js";
 import { cancelledAnswerWorkflows } from "../../../runs/commands/cancelled-save-demand.js";
 import { coldPreflightRecheckPort, type RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
-import { parkedStartupError, WorkerLaunchTimeoutRefusal, type trackWorkerStarts } from "./worker-process-start.js";
+import { parkedStartupError, settledWorkerCause, WorkerLaunchTimeoutRefusal, type trackWorkerStarts } from "./worker-process-start.js";
 
 type ColdCapacityLifecycle = SignInHoldCancellationInput["lifecycle"] & ReturnType<typeof coldPreflightRecheckPort>;
 
@@ -159,18 +159,6 @@ function hasQueuedCheck(input: DemandInput, runs: readonly RunRecord[]): boolean
     && input.database.authority.writeIntents.listByRun(run.envelope.runId).some(intent => intent.status === "parked" && intent.recheck !== undefined));
 }
 
-async function startMembers(input: DemandInput, workflowId: string, capacity: ReturnType<typeof available>, members: ReturnType<typeof available>["stopped"]) {
-  const existing = input.pool.startsFor(workflowId);
-  const observed = existing.length > 0 && hasQueuedCheck(input, capacity.runnable) ? existing : [];
-  const launches = members.map(slot => input.ensure(workerPoolMember(slot)));
-  const outcomes = await Promise.allSettled([...launches, ...observed]);
-  const failed = outcomes.find(result => result.status === "rejected");
-  if (failed === undefined || input.signal.aborted) return failed;
-  const replacements = input.pool.startsFor(workflowId);
-  if (replacements.length > 0 && hasQueuedCheck(input, capacity.runnable)) await Promise.allSettled(replacements);
-  return failed;
-}
-
 function retainChecks(input: DemandInput, workflowId: string, runs: readonly RunRecord[], error: unknown) {
   const candidates = runs.filter(run => !run.envelope.dryRun && run.envelope.startAt !== undefined && hasQueuedCheck(input, [run]));
   if (candidates.length === 0 || input.signal.aborted) return false;
@@ -188,7 +176,8 @@ async function ensureRunning(input: DemandInput, workflowId: string): Promise<vo
   const members = capacity.stopped.slice(0, Math.min(capacity.shortfall, Math.max(0, capacity.open)));
   const deferred = members.length < capacity.shortfall && members.length < capacity.stopped.length + capacity.closing;
   if (deferred) input.waiting.add(workflowId); else input.waiting.delete(workflowId);
-  const failed = await startMembers(input, workflowId, capacity, members);
+  const failed = await input.pool.startMembers(workflowId, hasQueuedCheck(input, capacity.runnable), input.signal,
+    () => members.map(slot => input.ensure(workerPoolMember(slot))));
   const check = retainChecks(input, workflowId, capacity.runnable, failed?.reason);
   if (pollingPossible(input, workflowId, false)) return;
   if (deferred && (!check || failed === undefined && members.length === 0)) return;
@@ -220,11 +209,13 @@ export function createWorkerDemand(options: Omit<DemandInput, "pendingRechecks">
   const input: DemandInput = { ...options, pendingRechecks: new Map() };
   return {
     hasQueuedCheck: (workflowId: string) => hasQueuedCheck(input, runnableRuns(input, workflowId)),
-    settleRechecks: (workflowId: string) => {
+    settleRechecks: (workflowId: string, exit: WorkerMemberView["exit"]) => {
+      input.pool.recordExit(workflowId, exit);
       const pending = input.pendingRechecks.get(workflowId);
       if (pending === undefined) return;
-      const { restored, errors } = restoreRechecks(input, pending.candidates, workflowId, pending.cause);
-      if (restored) throw parkedStartupError(pending.cause ?? new WorkerPoolError("WORKER_EXITED"));
+      const cause = settledWorkerCause(exit, pending.cause);
+      const { restored, errors } = restoreRechecks(input, pending.candidates, workflowId, cause);
+      if (restored) throw parkedStartupError(cause ?? new WorkerPoolError("WORKER_EXITED"));
       if (errors.length > 0) throw errors[0];
     },
     running: (workflowId: string) => pollingPossible(input, workflowId, false),
