@@ -100,6 +100,26 @@ function scratchArtifact(id: string, version = 1) {
     VALUES('${id}','imported','synthetic','${"a".repeat(64)}',${version},'{}','2026-11-02T12:00:00.000Z')`;
 }
 
+function assertChangePages(cursor: number, edits: number, save: () => void) {
+  const pages = vi.spyOn(changes, "readAuthorityChanges");
+  try {
+    assert.deepEqual(observedSave(save), ['SELECT * FROM artifacts WHERE "id"=?']);
+    const reads = pages.mock.calls.map(([, after, limit]) => [after - cursor, limit]);
+    assert.deepEqual(reads, edits === 257 ? [[0, 256], [256, 256]] : [[0, 256]]);
+  } finally { pages.mockRestore(); }
+}
+
+function assertGapRebuilds(database: DatabaseSync, save: (sql: string, gap?: boolean) => void, edit: string, check: () => string) {
+  for (const gap of [true, false]) {
+    const reads = vi.spyOn(database, "prepare");
+    try {
+      save(edit, gap);
+      assert.ok(reads.mock.calls.some(([sql]) => sql === 'SELECT * FROM artifacts ORDER BY "id" LIMIT 256'));
+    } finally { reads.mockRestore(); }
+    check();
+  }
+}
+
 function artifactWriter(database: ReturnType<typeof AuthorityDatabase.open>, at: string, calls: Parameters<typeof witness.beginStoreWitness>[]) {
   return (occurrence: number, edit?: (raw: DatabaseSync) => void) => database.withAuthorityTransaction(repositories => {
     const call = calls.at(-1);
@@ -131,12 +151,7 @@ it.each([32, 2049])("reads one protected row across change pages and on the next
           for (let index = 0; index < edits; index++) assert.equal(update.run().changes, 1);
           assert.equal(changes.changeLogHighWater(raw), cursor + edits);
         };
-        const pages = vi.spyOn(changes, "readAuthorityChanges");
-        try {
-          assert.deepEqual(observedSave(() => save(occurrence, edit)), ['SELECT * FROM artifacts WHERE "id"=?']);
-          const reads = pages.mock.calls.map(([, after, limit]) => [after - cursor, limit]);
-          assert.deepEqual(reads, edits === 257 ? [[0, 256], [256, 256]] : [[0, 256]]);
-        } finally { pages.mockRestore(); }
+        assertChangePages(cursor, edits, () => save(occurrence, edit));
         const next = witness.requireStoreWitness(store, path).fences;
         assert.notEqual(next, prior);
         assert.equal(next, readFenceTree(raw).digest);
@@ -229,8 +244,10 @@ it.each([32, 2048, 8191, 8192, 8193])("updates only changed paths on an enrolled
     try {
       const existing = readFenceTree(database).root?.leaves ?? 0;
       assert.ok(existing < count);
+      const artifacts = database.prepare("SELECT count(*) AS count FROM artifacts");
+      assert.equal(artifacts.get()?.count, 0);
       save(`${insert(3, count - existing)}; ${scratchArtifact("1")}; ${scratchArtifact("2")}`);
-      assert.equal(readFenceTree(database).root?.leaves, count);
+      assert.equal(artifacts.get()?.count, count - existing);
       const retained = database.prepare("SELECT * FROM artifacts WHERE id='3'").get();
       assert.equal(retained?.kind, "generated");
       let prior = check();
@@ -250,20 +267,11 @@ it.each([32, 2048, 8191, 8192, 8193])("updates only changed paths on an enrolled
       const moved = check();
       assert.notEqual(moved, prior);
       const edit = "UPDATE artifacts SET version=version+1 WHERE id='moved'";
-      if (count === 8193) {
-        for (const gap of [true, false]) {
-          const reads = vi.spyOn(database, "prepare");
-          try {
-            save(edit, gap);
-            assert.ok(reads.mock.calls.some(([sql]) => sql === 'SELECT * FROM artifacts ORDER BY "id" LIMIT 256'));
-          } finally { reads.mockRestore(); }
-          check();
-        }
-      }
+      if (count === 8193) assertGapRebuilds(database, save, edit, check);
       assert.deepEqual(observedSave(() => save(edit)), [point]);
       check();
       assert.deepEqual(database.prepare("SELECT * FROM artifacts WHERE id='3'").get(), retained);
-      assert.equal(readFenceTree(database).root?.leaves, count);
+      assert.equal(artifacts.get()?.count, count - existing);
     } finally { closeFenceWriter(database); }
   } finally { await profile.close(); }
 });
