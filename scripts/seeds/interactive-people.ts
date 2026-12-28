@@ -1,6 +1,7 @@
 import { CrmDiscoveredRecordSchema, type CrmDiscoveredRecord } from "../../src/models/systems/crm/search-onboarding-records.js";
 import { UcpathCandidateSchema, type UcpathCandidate } from "../../src/models/systems/ucpath/search-person-org.js";
 import { demoPeople, demoPersonName, lookupOnlyPeople } from "./everyday-runs.js";
+import { sampleCrmDepartment, sampleDepartment, sampleJobTitle } from "./person-outputs.js";
 
 export interface PreviewPerson {
   readonly emplId: string;
@@ -37,7 +38,7 @@ export function previewPerson(query: Readonly<{ eid?: string | undefined; name?:
 
 export function ucpathCandidate({ emplId, name }: PreviewPerson): UcpathCandidate {
   return UcpathCandidateSchema.parse({
-    emplId, name, department: "Sample Department", jobTitle: "Sample Assistant", employeeStatus: "active", hdh: true, hrStatus: "Active",
+    emplId, name, department: sampleDepartment.name, jobTitle: sampleJobTitle, employeeStatus: "active", hdh: true, hrStatus: "Active",
     startDate: "09/01/2026", effectiveDate: "09/01/2026", terminationDate: "", terminationReason: "",
   });
 }
@@ -46,6 +47,6 @@ export function crmRecords({ emplId, name, script }: PreviewPerson): CrmDiscover
   if (script === "absent") return [];
   return [CrmDiscoveredRecordSchema.parse({
     recordId: `SAMPLE-${emplId}`, recordUrl: `https://crm.example.test/onboarding/${emplId}`, emplId, name,
-    department: "Sample Department", firstDayOfService: "09/01/2026", dateSigned: "08/25/2026",
+    department: sampleCrmDepartment, firstDayOfService: "09/01/2026", dateSigned: "08/25/2026",
   })];
 }
