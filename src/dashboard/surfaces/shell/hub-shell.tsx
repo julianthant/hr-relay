@@ -1,5 +1,5 @@
 import type { DashboardCommandBinding } from '../../app/dashboard-app-model.js';
-import { Suspense, useContext, useLayoutEffect, useState } from "react";
+import { Suspense, useContext, useLayoutEffect, useMemo, useState } from "react";
 import { ChatHistory, EditChatDialog } from "./hub-chat-history.js";
 import { assistantOpen, focusAssistantLauncher, useAssistantOpen, createAssistantPanelFocus } from "./assistant-launcher-model.js";
 import type { HubChatsPort } from "./hub-shell-model.js";
@@ -59,6 +59,10 @@ function closeHubPanel(runAside: HubRunAside | undefined, leave: () => void, res
   focusAssistantLauncher();
 }
 
+function historyUnavailable(history: ShellHistory): boolean {
+  return history.readOnlyReason !== undefined || history.pending || history.blocked || history.store === undefined;
+}
+
 function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
   shell: HubShellProps; history: ShellHistory; everOpened: boolean; listed: Parameters<typeof useHistoryList>[0]; restoreFocus: () => void;
 }) {
@@ -69,10 +73,11 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
   const [model, assistant] = useShellChats(shell.chatsPort, history.store, !hidden);
   const [editor, edit, announcement, setAnnouncement] = useChatEditing(model);
   const writable = history.readOnlyReason === undefined;
-  const historyPending = !writable || history.pending || history.blocked || history.store === undefined;
+  const historyPending = historyUnavailable(history);
   const current = currentChatOf(model);
   const currentSession = current ? assistant.session(current.id, current.title) : undefined;
-  const onAutomaticTitle = historyPending || editor[0] ? undefined : currentSession?.autoTitle;
+  const receiveTitle = useMemo(() => currentSession?.autoTitle.bind(currentSession), [currentSession]);
+  const onAutomaticTitle = historyPending || editor[0] ? undefined : receiveTitle;
   const controller = useShellAssistant(shell, history, { readModels: everOpened, panelOpen: !hidden, onAutomaticTitle }, [panel, model.currentId, list, restoreFocus]);
   const served = historyPending ? { ...controller, canCompose: false } : controller;
   const leave = () => setList(false);

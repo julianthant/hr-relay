@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, it, vi } from "vitest";
-import { AssistantModelPreferenceCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
+import { AssistantModelPreferenceViewSchema } from "../../../../src/models/dashboard/assistant.js";
+import { AssistantModelPreferenceCommandRequestSchema, CommandResultSchema } from "../../../../src/rules/commands/commands.js";
 import { createRunJourneyWorld } from "../../../support/helpers/dashboard/run-journey-world.js";
 
 const world = createRunJourneyWorld();
@@ -19,59 +20,102 @@ async function openModels(button: HTMLButtonElement) {
   return [...document.querySelectorAll<HTMLElement>('[data-menu="model"] [role="menuitemradio"]')];
 }
 
-it("saves the selected profile's Assistant model and keeps it through catalog loss and recovery", async () => {
-  const relay = await world.open("assistant-models");
-  await relay.client.readProfileSession();
-  assert.ok(relay.client.assistantModelPreference);
-  const before = await relay.client.assistantModelPreference();
-  assert.equal(relay.stored.assistantPreference(), undefined);
-  assert.equal(before.revision, 0);
-  const requests: string[] = [];
-  const catalogs: number[] = [];
-  let turns = 0;
+function observeModelTraffic() {
+  const requests: RequestInit["body"][] = [];
+  const replies: Response[] = [];
+  const preferences: Response[] = [];
+  let catalog: { status?: number };
+  let saving = false;
+  const turns: string[] = [];
   const send = globalThis.fetch;
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(input instanceof Request ? input.url : input);
-    if (init?.method === "POST" && url.pathname === "/api/v1/commands") requests.push(String(init.body));
-    if (url.pathname === "/api/v1/assistant/respond") turns++;
+    const { pathname } = new URL(input instanceof Request ? input.url : input);
+    const command = pathname === "/api/v1/commands" && init?.method === "POST";
+    if (command) requests.push(init.body);
+    const load = catalog;
+    const preference = saving && pathname === "/api/v1/assistant/model-preference";
+    if (pathname === "/api/v1/assistant/respond" || pathname === "/api/v1/assistant/turns") turns.push(pathname);
     const response = await send(input, init);
-    if (url.pathname === "/api/v1/assistant/models") catalogs.push(response.status);
+    if (command) replies.push(response.clone());
+    if (preference) preferences.push(response.clone());
+    if (pathname === "/api/v1/assistant/models") load.status = response.status;
     return response;
   });
+  return {
+    requests, replies, preferences, turns,
+    observeSave: (active: boolean) => { saving = active; },
+    nextCatalog() {
+      catalog = {};
+      return catalog;
+    },
+  };
+}
+
+it("saves the selected profile's Assistant model and keeps it through catalog loss and recovery", async () => {
+  const relay = await world.open("assistant-models");
+  const profile = await relay.client.readProfileSession();
+  assert.ok(profile.state === "active");
+  assert.ok(relay.client.assistantModelPreference !== undefined);
+  const before = await relay.client.assistantModelPreference();
+  assert.equal(relay.stored.assistantPreference(), undefined);
+  assert.equal(before.profileId, profile.profileId);
+  assert.equal(before.epoch, profile.epoch);
+  assert.equal(before.revision, 0);
+  assert.deepEqual(before.preference, { slug: "gpt-6.1-sol", effort: "medium" });
+  const traffic = observeModelTraffic();
+  const { requests, replies, preferences, turns } = traffic;
   const reopen = async () => {
     if (panel()) await relay.press(panel, /^Close assistant$/u);
+    const catalog = traffic.nextCatalog();
     await relay.show();
-    await relay.press(() => document, /^Assistant$/u);
+    await relay.press(() => document.querySelector("[data-startup-loading]") ? null : document, /^Assistant$/u);
+    assert.ok(panel(), "the revealed launcher opened the Assistant");
+    return relay.waitFor(() => catalog.status, "this dashboard's model catalog response");
   };
-  await reopen();
+  assert.equal(await reopen(), 200);
   const initial = await relay.waitFor(trigger, "the served model menu");
   assert.equal(initial.getAttribute("aria-label"), "Model: GPT-6.1 Sol, Medium effort");
   const items = await openModels(initial);
   assert.deepEqual(items.map(item => item.textContent), ["GPT-6.1 Sol", "GPT-6.1 Terra", "Light", "Medium", "High", "xHigh", "Max"]);
   assert.equal(requests.length, 0);
-  await act(async () => items[1]!.click());
-  const stored = await relay.waitFor(() => relay.stored.assistantPreference(), "the saved model");
+  const terra = items[1];
+  assert.ok(terra);
+  assert.equal(terra.getAttribute("aria-checked"), "false");
+  traffic.observeSave(true);
+  await act(async () => { terra.click(); });
+  const reply = await relay.waitFor(() => replies[0], "the preference command result");
+  const result = CommandResultSchema.parse(await reply.json());
+  assert.ok(result.state === "applied", result.state);
   const preference = { slug: "gpt-6.1-terra", effort: "medium" };
   const saved = { ...before, revision: 1, preference };
   assert.equal(requests.length, 1);
-  const command = AssistantModelPreferenceCommandRequestSchema.parse(JSON.parse(requests[0]!));
+  const [body] = requests;
+  assert.ok(typeof body === "string", "expected the dashboard command JSON");
+  const command = AssistantModelPreferenceCommandRequestSchema.parse(JSON.parse(body));
   assert.equal(command.requestedBy, "local-operator");
   assert.equal(command.source, "dashboard-assistant-model-preference");
   assert.deepEqual(command.target, { profileId: before.profileId, epoch: before.epoch, expectedRevision: before.revision });
   assert.deepEqual(command.payload, preference);
+  assert.equal(result.commandId, command.commandId);
+  assert.deepEqual(result.affectedTargets, [{ family: "assistant-model-preference", profileId: profile.profileId, revision: 1 }]);
+  const readback = await relay.waitFor(() => preferences[1], "the dashboard preference readback after the command");
+  traffic.observeSave(false);
+  assert.deepEqual(AssistantModelPreferenceViewSchema.parse(await preferences[0].json()), before);
+  assert.deepEqual(AssistantModelPreferenceViewSchema.parse(await readback.json()), saved);
+  const stored = relay.stored.assistantPreference();
   assert.deepEqual(stored, { profileId: before.profileId, revision: 1, commandId: command.commandId, preference });
   assert.deepEqual(await relay.client.assistantModelPreference(), saved);
   const selected = "Model: GPT-6.1 Terra, Medium effort";
   assert.equal(trigger()?.getAttribute("aria-label"), selected);
 
   relay.setAssistantCatalog("missing");
-  await reopen();
-  await relay.waitFor(() => catalogs.includes(503) && panel()?.querySelector("#hub-model-text")?.textContent === "GPT-6.1 Terra · Medium" ? true : undefined,
+  assert.equal(await reopen(), 503);
+  await relay.waitFor(() => panel()?.querySelector("#hub-model-text")?.textContent === "GPT-6.1 Terra · Medium" ? true : undefined,
     "the saved choice after the catalog failed");
   assert.ok(!panel()?.querySelector("#hub-model-trigger"));
   assert.deepEqual(await relay.client.assistantModelPreference(), saved);
   relay.setAssistantCatalog("recovered");
-  await reopen();
+  assert.equal(await reopen(), 200);
   const recovered = await relay.waitFor(trigger, "the recovered model menu");
   assert.equal(recovered.getAttribute("aria-label"), selected);
   const rows = await openModels(recovered);
@@ -80,7 +124,7 @@ it("saves the selected profile's Assistant model and keeps it through catalog lo
   assert.deepEqual(await relay.client.assistantModelPreference(), saved);
   assert.deepEqual(relay.stored.assistantPreference(), stored);
   assert.equal(requests.length, 1);
-  assert.equal(turns, 0);
+  assert.deepEqual(turns, []);
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);
 });
