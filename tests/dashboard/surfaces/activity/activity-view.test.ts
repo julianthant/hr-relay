@@ -73,11 +73,16 @@ it('resets the workflow filter to All when the selected workflow leaves the peri
   assert.doesNotMatch(document.body.textContent, /No finished runs in this period/);
 });
 const figure = (label: string) => Number([...document.querySelectorAll('section[aria-label="Runs"] dl dt')].find(item => item.textContent?.endsWith(label))?.nextElementSibling?.querySelector('span')?.textContent);
-it('counts the chart\'s runs in the header and does not announce open runs', async () => {
+it('counts the chart\'s runs below the plot and does not announce open runs', async () => {
   if (data.state !== 'loaded') throw new Error('sample not loaded');
   const [first] = data.report.analytics.workflows; assert(first);
   await render({ ...data, report: { ...data.report, analytics: { ...data.report.analytics, running: 1, workflows: [{ ...first, done: 0, failed: 0, attention: 1 }] } } });
   assert.equal(figure('Runs'), 1);
+  const plot = document.querySelector('[role="grid"][aria-label="Runs per day"]');
+  const legend = document.querySelector('section[aria-label="Runs"] dl');
+  assert(plot && legend);
+  assert(plot.compareDocumentPosition(legend) & Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.deepEqual([...legend.querySelectorAll('dt')].map(term => term.textContent), ['Runs', 'Done', 'Failed', 'Needs attention', 'Typical time']);
   assert.doesNotMatch(document.querySelector('section[aria-label="Runs"] dl')?.textContent ?? '', /open now/);
 });
 const days = (count: number) => Array.from({ length: count }, (_, index) => `2026-09-${String(20 + index)}`);
@@ -168,6 +173,26 @@ it('lists only workflows with a finished run in the period', async () => {
   await render({ ...data, report: { ...data.report, analytics: { ...data.report.analytics, workflows: [empty, { ...second, typicalSeconds: 90 }] } } });
   const rows = [...document.querySelectorAll('table[aria-label="Workflows"] tbody tr')];
   assert.equal(rows.length, 1); assert.match(rows[0]?.textContent ?? '', new RegExp(second.label));
+});
+
+it('shows attention counts alongside failures and opens the complete workflow breakdown', async () => {
+  if (data.state !== 'loaded') throw new Error('sample not loaded');
+  const [first] = data.report.analytics.workflows;
+  assert(first);
+  const row = { ...first, done: 5, failed: 2, attention: 1, failedAt: [{ label: 'Read record', runs: 2 }] };
+  await render({ ...data, report: { ...data.report, analytics: { ...data.report.analytics, workflows: [row] } } });
+  const table = document.querySelector('table[aria-label="Workflows"]');
+  const toggle = table?.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
+  assert(table && toggle);
+  assert.deepEqual([...table.querySelectorAll('th')].map(cell => cell.textContent),
+    ['Details', 'Workflow', 'Runs', 'Done', 'Failed', 'Needs attention', 'Typical time']);
+  assert.deepEqual([...table.querySelectorAll('tbody td')].slice(2, 6).map(cell => cell.textContent), ['8', '63%', '2', '1']);
+  await act(async () => toggle.click());
+  const details = table.querySelector('tbody tr:last-child');
+  assert(details);
+  assert.deepEqual([...details.querySelectorAll('dt')].map(term => term.textContent), ['Done', 'Failed', 'Needs attention', 'Read record']);
+  assert.deepEqual([...details.querySelectorAll('dd')].map(value => value.textContent), ['5 · 63%', '2 · 25%', '1 · 13%', '2']);
+  assert.match(details.textContent ?? '', /Failed at/);
 });
 
 it('while the report loads, shows a busy region and no guessed sections', async () => {

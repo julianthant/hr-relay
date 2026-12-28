@@ -1171,11 +1171,17 @@ Run links show the name and date. Screen readers also announce the row number. E
 The date controls show one validation message. Search runs keeps typed text in page memory across
 Logs and Back. Navigation drops the search from incoming links and never writes it into history.
 
-The page provides period/range selection, status/workflow filtering, outcome/duration/volume/transaction/
-coverage/performance sections, and snapshot-bound browse. The server filters and sorts before
-20-row paging; the view consumes its authoritative rows and counts once. Interrupted runs count toward Needs attention
-and appear in its drilldown. Screen readers announce each summary label once. The colored dots
-are decorative. Pending filter reads retain
+Dates offers the last 7, 30 or 90 days and Custom date. The interval above the chart names the
+displayed report, including both years when the range crosses New Year. The workflow picker filters
+the chart, its five figures and the Workflows table. Below the plot, Failed and Needs attention
+counts open the corresponding runs. Screen readers announce each label once. The strokes are
+decorative. Each workflow opens to show outcome counts and shares, failure steps and Open runs.
+Open runs selects failures if any exist, otherwise completed runs. Assistant shows messages and
+proposed actions for the period.
+
+Browse uses the report snapshot. The server filters and sorts before 20-row paging. The view consumes
+its authoritative rows and counts once. Interrupted runs count toward Needs attention and appear in
+its drilldown. Pending filter reads retain
 controls and settled rows, mark stale authority, and refuse row navigation and export until settlement.
 Analytics reuses a current report when you return to its date range. If runs changed in that range
 or the report expired, the previous figures stay visible while browsing and CSV export wait.

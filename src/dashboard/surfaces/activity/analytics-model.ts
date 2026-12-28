@@ -23,7 +23,7 @@ export const shiftDate = (date: string, days: number) => iso(parse(date) + days 
 export const rangeDays = (range: ActivityDateRange) => (parse(range.to) - parse(range.from)) / DAY + 1;
 
 export const finished = (counts: { done: number; failed: number; attention: number }) => counts.done + counts.failed + counts.attention;
-export const RUNS_CHART_HEIGHT = 160;
+export const RUNS_CHART_HEIGHT = 224;
 export const SMALL_LINE_HEIGHT = 48;
 export const rowTypicalSeconds = (row: AnalyticsWorkflow): number | null => finished(row) === 0 ? null : row.typicalSeconds;
 export function analyticsBuckets(range: ActivityDateRange, workflows: readonly AnalyticsWorkflow[]): AnalyticsBucket[] {
@@ -50,7 +50,8 @@ export const bucketCounts = (buckets: readonly AnalyticsBucket[], rows: readonly
 export function analyticsPeriodLabel(range: ActivityDateRange): string {
   const first = new Date(parse(range.from)), last = new Date(parse(range.to));
   if (range.from === range.to) return `${formatMonthDay(first, "UTC", "short")}, ${last.getUTCFullYear()}`;
-  const sameMonth = first.getUTCMonth() === last.getUTCMonth() && first.getUTCFullYear() === last.getUTCFullYear();
+  if (first.getUTCFullYear() !== last.getUTCFullYear()) return `${formatDay(first, "UTC")} – ${formatDay(last, "UTC")}`;
+  const sameMonth = first.getUTCMonth() === last.getUTCMonth();
   return `${formatMonthDay(first, "UTC", "short")} – ${sameMonth ? last.getUTCDate() : formatMonthDay(last, "UTC", "short")}, ${last.getUTCFullYear()}`;
 }
 
