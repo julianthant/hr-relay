@@ -16,7 +16,7 @@ import { jsonLeafPaths } from "../provenance/task-provenance.js";
 import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify, type JsonValue } from "../../../rules/validation/canonical-json.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { finishedControl, interruptedRead, observedRead, readAttempts } from "./held-check-steps.js";
+import { claimExecutions, transactionSteps, finishedControl, interruptedRead, observedRead, readAttempts } from "./held-check-steps.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { continuationEvidenceDigest, readContinuationGate } from "../../storage/sqlite/run-continuation.js";
 import { AuthenticatedRunContinuation } from "../../storage/sqlite/run-continuation-delegation.js";
@@ -24,7 +24,7 @@ import { checkHistory, retainedValue, selectedRecord, type CheckAnswer, type Che
 
 export type { CheckAnswer };
 type Task = Extract<RuntimeFlowNode, { kind: "task" }>;
-type Walk = { answer: CheckClaim; events: Map<string, TimelineEventRecord>;
+type Walk = { executions: Set<string>; answer: CheckClaim; events: Map<string, TimelineEventRecord>;
   retained: Map<string, TimelineEventRecord>; outputs: Map<string, JsonValue>; conditions: Set<string>;
   pending: number; omissions: StepOmissionPlan; fresh: Set<string>; lastStep: number;
   repositories: AuthorityRepositories; run: RunRecord; generation: number; descriptor: AnyWorkflowDescriptor };
@@ -48,7 +48,7 @@ function branchPath(walk: Walk, node: Branch, skipped: Set<string>) {
   return true;
 }
 
-function retainedChild({ repositories, run }: Walk, node: Extract<RuntimeFlowNode, { kind: "child-run" }>) {
+function retainedChild({ repositories, run, executions }: Walk, node: Extract<RuntimeFlowNode, { kind: "child-run" }>) {
   if (node.await !== "terminal") return false;
   const { runId, traceId, attempt } = run.envelope;
   const evidence = AuthenticatedRunContinuation.authenticate(repositories, run.envelope).dependency(node.id, node.edgeId);
@@ -56,6 +56,7 @@ function retainedChild({ repositories, run }: Walk, node: Extract<RuntimeFlowNod
     || canonicalJsonStringify(evidence.manifest.policy) !== canonicalJsonStringify(node.policy)
     || evidence.children.some(child => child.run.envelope.workflow !== node.target.id || child.run.envelope.dryRun)) return false;
   const execution = `${traceId}/${node.id}#join-${evidence.manifest.manifestId}`;
+  executions.delete(execution);
   return repositories.runStateFacts.list(runId).some(({ fact }) => fact.kind === "step-finished" && fact.attempt === attempt
     && fact.execution === execution && fact.outcome === (evidence.manifest.children.length ? "done" : "skipped"));
 }
@@ -268,7 +269,10 @@ function checkPrefix(walk: Walk, observed: readonly string[]) {
 function matchesNode(walk: Walk, node: RuntimeFlowNode, remaining: string[], plan: { needed: Needed; skipped: Set<string> }) {
   if (node.kind === "task") return taskTransition(walk, node, plan.needed, remaining);
   if (node.kind === "transaction") {
-    if (walk.answer.absent && walk.answer.continuation && remaining.shift() !== node.id) return false;
+    if (walk.answer.absent && walk.answer.continuation) {
+      if (remaining.shift() !== node.id) return false;
+      transactionSteps(walk.executions, walk.run, node.id);
+    }
     return replay(walk, node);
   }
   if (node.kind === "gate") return retainedGate(walk, node);
@@ -280,19 +284,12 @@ function matchesTarget(walk: Walk, write: RuntimeFlowNode | undefined, skipped: 
   if (!write || !applies(walk, write, skipped)) return false;
   if (!remaining.length) return true;
   if (remaining.length !== 1 || remaining[0] !== write.id) return false;
+  transactionSteps(walk.executions, walk.run, write.id);
   return write.dependsOn.every(id => {
     const node = descriptorRuntimeNodes(walk.descriptor).find(candidate => candidate.id === id);
     if (!node) return false;
     return node.kind === "parallel" || node.kind === "child-run" || walk.outputs.has(id) || walk.conditions.has(id);
   });
-}
-
-function noExecutedStep(repositories: AuthorityRepositories, run: RunRecord, generation: number) {
-  const facts = repositories.runStateFacts.list(run.envelope.runId);
-  const claims = facts.filter(row => row.fact.kind === "claimed");
-  const start = claims[generation - 1], next = claims[generation];
-  return start !== undefined && !facts.some(row => row.cursor > start.cursor && (!next || row.cursor < next.cursor)
-    && row.fact.kind === "step-finished" && row.fact.outcome !== "skipped");
 }
 
 function listedRecords(repositories: AuthorityRepositories, run: RunRecord, generation: number, events: Walk["events"]) {
@@ -311,10 +308,17 @@ function planningWindow({ validating, running, released }: CheckClaim) {
   return validating && running && Date.parse(validating) <= Date.parse(running) && Date.parse(running) <= Date.parse(released);
 }
 
-function onlyParkedTransaction(run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined, nodes: readonly string[]) {
+function onlyParkedTransaction(run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined, nodes: readonly string[], executions: Set<string>) {
   const first = descriptor && descriptorRuntimeNodes(descriptor)[0];
-  return descriptor?.id === run.envelope.workflow && first?.kind === "transaction" && first.id === run.envelope.startAt
-    && nodes.length === 1 && nodes[0] === first.id;
+  if (descriptor?.id !== run.envelope.workflow || first?.kind !== "transaction" || first.id !== run.envelope.startAt
+    || nodes.length !== 1 || nodes[0] !== first.id) return false;
+  transactionSteps(executions, run, first.id);
+  return !executions.size;
+}
+
+function matchesDescriptor(run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined): descriptor is AnyWorkflowDescriptor {
+  return descriptor !== undefined && descriptor.id === run.envelope.workflow && descriptor.version === run.envelope.descriptorVersion
+    && descriptor.contractFingerprint === run.envelope.contractFingerprint;
 }
 
 export function provedCheckPrefix(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined,
@@ -322,13 +326,13 @@ export function provedCheckPrefix(repositories: AuthorityRepositories, run: RunR
   const history = checkHistory({ repositories, run, generation, answer });
   if (!history) return false;
   if (!listedRecords(repositories, run, generation, history.events)) return false;
-  if (!nodes.length && !history.events.size) return noExecutedStep(repositories, run, generation);
+  const executions = claimExecutions(repositories, run, generation);
+  if (!executions) return false;
+  if (!nodes.length && !history.events.size) return !executions.size;
   if (!planningWindow(answer)) return false;
-  if (parked && !history.events.size && onlyParkedTransaction(run, descriptor, nodes)) return true;
-  if (!descriptor || descriptor.id !== run.envelope.workflow || descriptor.version !== run.envelope.descriptorVersion
-    || descriptor.contractFingerprint !== run.envelope.contractFingerprint) return false;
+  if (!matchesDescriptor(run, descriptor)) return parked && !history.events.size && onlyParkedTransaction(run, descriptor, nodes, executions);
   const omissions = planStepOmissions(stepOmissionGraphView(descriptor), run.envelope.stepOmissions ?? []);
   if (omissions.refusals.length) return false;
-  return checkPrefix({ repositories, run, descriptor, generation, omissions, answer, ...history, pending: history.events.size,
-    outputs: new Map(), conditions: new Set(), fresh: new Set(), lastStep: 0 }, nodes);
+  return checkPrefix({ repositories, run, descriptor, generation, omissions, executions, answer, ...history, pending: history.events.size,
+    outputs: new Map(), conditions: new Set(), fresh: new Set(), lastStep: 0 }, nodes) && !executions.size;
 }

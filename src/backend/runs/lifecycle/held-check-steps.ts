@@ -13,8 +13,43 @@ import type { AuthorityRepositories } from "../../storage/sqlite/authority-repos
 import type { CheckClaim } from "./held-check-replays.js";
 
 type Task = Extract<RuntimeFlowNode, { kind: "task" }>;
-type Steps = { repositories: AuthorityRepositories; run: RunRecord; generation: number; lastStep: number;
+type Steps = { executions: Set<string>; repositories: AuthorityRepositories; run: RunRecord; generation: number; lastStep: number;
   events: Map<string, TimelineEventRecord>; retained: Map<string, TimelineEventRecord>; fresh: Set<string>; answer: CheckClaim };
+
+type FactRow = ReturnType<AuthorityRepositories["runStateFacts"]["list"]>[number];
+
+function pairedExecution(start: FactRow, finish: FactRow | undefined, run: RunRecord) {
+  const { runId, attempt } = run.envelope;
+  if (start.fact.kind !== "step-started" || finish?.fact.kind !== "step-finished" || start.cursor >= finish.cursor
+    || start.runId !== runId || finish.runId !== runId || start.fact.attempt !== attempt || finish.fact.attempt !== attempt
+    || start.fact.execution !== finish.fact.execution) return undefined;
+  return finish.fact;
+}
+
+export function claimExecutions(repositories: AuthorityRepositories, run: RunRecord, generation: number) {
+  const rows = repositories.runStateFacts.list(run.envelope.runId);
+  const claims = rows.filter(row => row.fact.kind === "claimed");
+  const first = claims[generation - 1], next = claims[generation];
+  if (!first) return undefined;
+  const steps = rows.filter(row => row.cursor > first.cursor && (!next || row.cursor < next.cursor));
+  const seen = new Set<string>();
+  const executions = new Set<string>();
+  for (let index = 0; index < steps.length; index += 2) {
+    const start = steps[index];
+    const end = start && pairedExecution(start, steps[index + 1], run);
+    if (!end || seen.has(end.execution)) return undefined;
+    seen.add(end.execution);
+    if (end.outcome !== "skipped") executions.add(end.execution);
+  }
+  return executions;
+}
+
+export function transactionSteps(executions: Set<string>, run: RunRecord, nodeId: string) {
+  const prefix = `${run.envelope.traceId}/${nodeId}/`;
+  for (const execution of executions) {
+    if (execution.startsWith(prefix)) executions.delete(execution);
+  }
+}
 
 function stepFacts(walk: Steps, node: RuntimeFlowNode) {
   const { run, generation, repositories } = walk;
@@ -41,6 +76,7 @@ export function finishedControl(walk: Steps, node: RuntimeFlowNode, reason?: "op
   if (facts.length !== 2 || !start || !finish || start.cursor <= walk.lastStep || finish.cursor <= start.cursor || start.fact.kind !== "step-started") return false;
   const end = finish.fact;
   if (end.kind !== "step-finished" || end.outcome !== (reason ? "skipped" : "done") || end.notRunReason !== (reason ?? null)) return false;
+  if (!reason && !walk.executions.delete(end.execution)) return false;
   walk.lastStep = finish.cursor;
   return true;
 }
@@ -53,6 +89,7 @@ function attemptPair(walk: Steps, facts: Rows, index: number, after: number) {
     || start.cursor <= walk.lastStep || end.cursor <= start.cursor || end.fact.notRunReason !== null) return undefined;
   const from = Date.parse(start.fact.at), through = Date.parse(end.fact.at);
   if (from < after || through < from || through > Date.parse(walk.answer.released)) return undefined;
+  if (!walk.executions.delete(end.fact.execution)) return undefined;
   walk.lastStep = end.cursor;
   return { from, through, outcome: end.fact.outcome, execution: end.fact.execution };
 }
