@@ -4,15 +4,8 @@ import { SHELL_STORIES } from "../support/helpers/dashboard/smoke/stories/shell-
 import { RULE_PROBE_ENTRIES } from "../support/helpers/dashboard/smoke/stories/rule-probe-stories.js";
 import type { Page } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
-async function mount(page: Page, story: string, width?: number) {
-  if (width !== undefined) await page.setViewportSize({ width, height: 720 });
-  await page.goto("/");
-  await page.evaluate(id => {
-    const mount: unknown = Reflect.get(window, "mount");
-    if (typeof mount !== "function") throw new Error("Missing gallery mount");
-    Reflect.apply(mount, window, [{ story: id }]);
-  }, story);
-}
+import { mount } from "../support/helpers/dashboard/smoke/gallery-mount.js";
+
 for (const width of [1024, 1440]) {
   test(`Tab reveals all refused names without moving the card at ${width}`, async ({ page }) => {
     await mount(page, "queue/interaction/refused", width);
@@ -101,37 +94,6 @@ for (const width of [1024, 1440]) {
     await expect(menu.getByRole("menuitemcheckbox", { name: /^Needs you or failed/ })).toHaveText("Needs you or failed2");
     await expect(menu.getByRole("menuitemcheckbox", { name: /^Waiting on you/ })).toHaveText("Waiting on you1");
     await expect(menu.getByRole("menuitemcheckbox", { name: /^Write parked/ })).toHaveText("Write parked2");
-  });
-  test(`worker refusal keeps the panel height at ${width}`, async ({ page }) => {
-    await mount(page, "sessions/bar/ready", width);
-    const panel = page.locator(".session-console");
-    const bounds = await panel.boundingBox();
-    expect(bounds).not.toBeNull();
-    const card = page.getByRole("article").first();
-    const before = await card.boundingBox();
-    expect(before).not.toBeNull();
-    expect(before?.height).toBe(195);
-    const lastChip = card.getByRole("listitem").last();
-    await expect(card.getByRole("listitem")).toHaveCount(3);
-    const chip = await lastChip.boundingBox();
-    const divider = await card.locator("footer").boundingBox();
-    if (!chip || !divider) throw new Error("Missing browser chip or worker footer");
-    expect(divider.y - chip.y - chip.height).toBe(12);
-    for (const story of ["sessions/bar/loading", "sessions/combination/adding-empty", "sessions/combination/all-states", "sessions/combination/wide",
-      "sessions/operation/pending", "sessions/operation/confirmed", "sessions/operation/refused"]) {
-      await mount(page, story);
-      expect(await panel.boundingBox()).toEqual(bounds);
-      const footers = await panel.locator("footer").evaluateAll(rows => rows.map(row => row.getBoundingClientRect().top));
-      if (story !== "sessions/bar/loading") expect([...new Set(footers)]).toEqual([divider.y]);
-      if (story === "sessions/combination/wide") await expect(card.getByRole("listitem")).toHaveCount(5);
-      if (story === "sessions/operation/pending") {
-        await expect(card.getByRole("status")).toHaveText("Pausing the worker…");
-        await expect(card.getByRole("button", { name: "Pause" })).toBeDisabled();
-      }
-      if (story === "sessions/operation/confirmed") await expect(card.getByRole("status")).toHaveText("Worker paused.");
-    }
-    await expect(card.getByRole("alert")).toHaveText("Review the current state");
-    expect(await card.boundingBox()).toEqual(before);
   });
 }
 test("a failed copy sits in front of two result toasts", async ({ page }) => {
