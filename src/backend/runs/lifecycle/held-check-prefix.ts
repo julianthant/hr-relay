@@ -93,6 +93,10 @@ function retainedTarget(walk: Walk, write: RuntimeFlowNode) {
   });
 }
 
+function requiresTransition(walk: Walk, node: RuntimeFlowNode) {
+  return node.kind === "branch" || node.kind === "parallel" || node.kind === "child-run" && !unboundLookup(walk, node);
+}
+
 function checkPrefix(walk: Walk, observed: readonly string[]) {
   const { descriptor, run } = walk;
   const nodes = descriptorRuntimeNodes(descriptor);
@@ -105,8 +109,7 @@ function checkPrefix(walk: Walk, observed: readonly string[]) {
       skipped.add(node.id);
       continue;
     }
-    if (node.kind !== "branch" && node.kind !== "parallel" && node.kind !== "child-run") continue;
-    if (node.kind === "child-run" && unboundLookup(walk, node)) continue;
+    if (!requiresTransition(walk, node)) continue;
     if (observed[index++] !== prerequisite(walk, node, skipped)) return false;
     if (index === observed.length) break;
   }

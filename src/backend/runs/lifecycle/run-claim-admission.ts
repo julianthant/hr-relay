@@ -41,7 +41,8 @@ export function claimCandidateEligible(repositories: AuthorityRepositories, run:
   if (launchHeld(run, dependencies)) return hasHeldWriteRecheckEvidence(repositories, run, dependencies.resolveDescriptor?.(run.envelope.workflow));
   if (!queuedWriteRecheck(repositories, run)) return true;
   const interrupted = run.lifecycle.state === "queued" && run.lifecycle.requeuedFrom === "recovery"
-    || repositories.lifecycleJournal.findRunResume(run.envelope.runId, run.version) !== undefined;
+    || repositories.writeIntents.listByRun(run.envelope.runId).some(intent =>
+      intent.status === "parked" && intent.recheck !== undefined && intent.recheck.expectedRunVersion + 1 !== run.version);
   return !interrupted || hasHeldWriteRecheckEvidence(repositories, run, dependencies.resolveDescriptor?.(run.envelope.workflow));
 }
 
