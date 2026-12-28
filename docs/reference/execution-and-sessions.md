@@ -963,7 +963,13 @@ A claimed Check can enter validation, start running and pause between retained p
 or at its transaction. Queue and recovery match the steps in execution order against the
 run’s workflow version and contract. The signer route needs the claim’s replayed checkpoint
 and completed branch. A retained child needs the parent’s authenticated join and result.
-A missing prerequisite, a repeated transition or an unrelated step leaves the Check held.
+For a task marked done by hand, Relay checks the omission, the original operator checkpoint,
+the current claim’s replay and the skipped step marked as operator asserted. For **Not saved**,
+an always-rerun read enters the node before it checks the condition. A false condition needs
+one transition and a skipped step. A read that runs needs a second transition, a fresh
+checkpoint and a completed step from that claim. Relay checks each earlier answer against
+the continuation it held at claim time. A missing prerequisite, an extra transition or an
+unrelated step leaves the Check held.
 A heartbeat or pending Pause can overlap these steps. The executor reads the run version
 and applies each step in one authority transaction. An earlier version in a recorded step ID
 is valid only across proved Pause edits since the last claim, heartbeat or step.

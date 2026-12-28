@@ -1,4 +1,4 @@
-import { provedCheckPrefix } from "./held-check-prefix.js";
+import { provedCheckPrefix, type CheckAnswer } from "./held-check-prefix.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { captureDelegationResume, delegationResumeCommandId } from "../../storage/sqlite/delegation-retry-lineage.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
@@ -50,7 +50,7 @@ export function sameContinuation(left: Applied["continuation"], right: Applied["
 }
 
 type Claim = { workerId: string; claimGeneration: number; claimedAt: string };
-type Range = { descriptor: AnyWorkflowDescriptor | undefined; version: number; through: number; continuation: Applied["continuation"] };
+type Range = { answer: CheckAnswer; descriptor: AnyWorkflowDescriptor | undefined; version: number; through: number; continuation: Applied["continuation"] };
 
 type ClaimFact = ReturnType<AuthorityRepositories["runStateFacts"]["list"]>[number];
 
@@ -199,8 +199,9 @@ export function claimedPause(repositories: AuthorityRepositories, run: RunRecord
     }
     if (!ownsClaim(command, runId, claim)) return undefined;
     if (command.operation === "acknowledge-pause") {
+      const answer = { ...range.answer, continued: range.continuation !== undefined };
       if (!matchesRelease(command.commandId, runId, generation, progress)
-        || !provedCheckPrefix(repositories, run, range.descriptor, { generation, nodes: progress.nodes })) return undefined;
+        || !provedCheckPrefix(repositories, run, range.descriptor, { generation, nodes: progress.nodes, answer })) return undefined;
       return { version, generation, pause: progress.pause };
     }
     if (command.operation !== "renew-claim") {
