@@ -42,6 +42,7 @@ export interface SecureEnvironmentBootstrapDependencies {
   readonly acquireAdmission?: (mode: "shared" | "exclusive", lifetime: RuntimeLifetimeLock | WorkerRuntimeLifetimeLock) => RuntimeAdmission;
   readonly validateDashboardBundle?: (workspace: string) => void;
   readonly copySignin?: RuntimeLifetime["copySignin"];
+  readonly prepareCopySignin?: (admission: RuntimeAdmission) => void;
   readonly exit?: (code: number) => never;
 }
 
@@ -366,6 +367,7 @@ async function dispatchAdmitted({ dependencies, lifetime, entrypoint, entrypoint
       (dependencies.assertEnvironment ?? (() => assertNoMigratedEnvironmentKeys()))();
     }
     if (entrypoint === "cli") {
+      if (dependencies.copySignin !== undefined) dependencies.prepareCopySignin?.(admission);
       process.argv.splice(1, process.argv.length - 1, fileURLToPath(new URL("../../../cli.ts", import.meta.url)), ...entrypointArgs);
       const runCli = dependencies.runCli ?? (await import("../../../cli.js")).runCli;
       await runCli(admission, () => {

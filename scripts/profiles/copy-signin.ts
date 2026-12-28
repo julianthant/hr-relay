@@ -118,7 +118,9 @@ async function runCopyBackend({ profile, fixtureWorkspace, skipQueuedRestore }: 
   const { captureBuildId } = await import("../../src/backend/runtime/build-id.js");
   captureBuildId();
   const { runSecureEnvironmentBootstrap } = await import("../../src/backend/app/bootstrap/secure-env-bootstrap.js");
+  const prepareCopySignin = skipQueuedRestore ? (await import("./copy-signin-clone.js")).adoptDisposableCopy : undefined;
   await runSecureEnvironmentBootstrap(["cli", "dashboard"], {
+    ...(prepareCopySignin === undefined ? {} : { prepareCopySignin }),
     copySignin: {
       profile,
       ...(skipQueuedRestore ? { skipQueuedRestore: true } : {}),

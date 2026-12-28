@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { resolveConfigWithProvenance } from "../../src/backend/app/config/resolve.js";
 import { within } from "../../src/backend/app/config/launch-workspace.js";
 import { executeSettingsCommand } from "../../src/backend/runs/commands/settings-command.js";
 import { createSettingsApplicationExecutor } from "../../src/backend/runs/commands/settings-service.js";
-import { readBootSettings } from "../../src/backend/runtime/settings/settings-runtime.js";
+import { activeSettingsConfig, readBootSettings } from "../../src/backend/runtime/settings/settings-runtime.js";
 import type { RuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
 import { createCredentialStore } from "../../src/backend/storage/configuration/credential-store.js";
 import { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
@@ -53,26 +53,43 @@ function clearSavedPaths({ authority, owner, saved, patch, resolve }: CloneSetti
   if (applied.state !== "applied") throw new Error(`${owner}-clone-path-reset-refused`, { cause: new Error(applied.state) });
 }
 
-export function rebaseCloneSettings(options: Readonly<{ person: RuntimeAdmission; workspace: string; host: HostConfigFacts; owner: string }>): readonly string[] {
-  const { person, workspace, host, owner } = options;
+type CloneTarget = Readonly<{ person: RuntimeAdmission; workspace: string; host: HostConfigFacts; owner: string }>;
+
+function withCloneAuthority<Result>({ person, workspace, host, owner }: CloneTarget,
+  work: (clone: Pick<CloneSettings, "authority" | "workspace" | "owner" | "resolve">, credentials: CredentialStore) => Result): Result {
   const pair = { stateRoot: person.stateRoot, artifactRoot: person.artifactRoot };
   if (!Object.values(pair).every(root => within(workspace, root))) throw new Error(`${owner}-clone-root-refused`);
   const credentials = createCredentialStore({ admission: person, stateRoot: person.stateRoot });
   const authority = AuthorityDatabase.open(person, { path: join(person.stateRoot, "state.db"), busyTimeoutMs: 5000, migrationOwner: `${owner}-clone` },
     { clock: systemClock, credentials });
   try {
-    const resolve = (settings: unknown) => resolveConfigWithProvenance(settings, host, systemClock, pair);
+    return work({ authority, workspace, owner, resolve: settings => resolveConfigWithProvenance(settings, host, systemClock, pair) }, credentials);
+  } finally { authority.close(); }
+}
+
+export function rebaseCloneSettings(target: CloneTarget): readonly string[] {
+  return withCloneAuthority(target, (opened, credentials) => {
+    const { authority, workspace } = opened;
     const saved = readBootSettings(authority.authority);
     const outside = SAVED_PATHS.filter(key => {
       const location = saved.settings.paths?.[key];
       return location !== undefined && !within(workspace, location);
     });
     const patch = outside.length > 0 ? SettingsPatchSchema.parse(Object.fromEntries(outside.map(key => [`paths.${key}`, { clear: true }]))) : undefined;
-    const clone = { authority, workspace, owner, saved, patch, resolve };
+    const clone = { ...opened, saved, patch };
     authority.withAuthorityTransaction(() => {
       activateCloneSnapshot(clone);
       clearSavedPaths(clone, credentials);
     });
     return outside;
-  } finally { authority.close(); }
+  });
+}
+
+export function adoptCopiedBrowserRoot({ sourceWorkspace, ...target }: CloneTarget & Readonly<{ sourceWorkspace: string }>): boolean {
+  const copied = join(sourceWorkspace, relative(target.workspace, target.person.stateRoot), "browsers");
+  return withCloneAuthority(target, opened => opened.authority.withAuthorityTransaction(repositories => {
+    if (repositories.runtimeConfig.get() === undefined || activeSettingsConfig(repositories).paths.browserProfileRoot !== copied) return false;
+    activateCloneSnapshot({ ...opened, saved: readBootSettings(repositories), patch: undefined });
+    return true;
+  }));
 }
