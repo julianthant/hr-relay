@@ -8,6 +8,7 @@ import { button, mountSettingsPage, overlayButton, settingsClient } from "./sett
 
 async function passwordSave(mode: "lost" | "applied") {
   const { authority, rows } = await settingsClient([]);
+  assert.equal(authority.protectedApply({ ucpathPassword: { clear: true } }).state, "applied");
   const revision = authority.credentials.read().revision;
   const counts = { writes: 0, reads: 0 };
   let available = true;
@@ -27,6 +28,7 @@ async function passwordSave(mode: "lost" | "applied") {
   const page = await mountSettingsPage(client, "account", { accountPage: {
     values: {}, details: async () => { throw new Error("unexpected"); },
   } });
+  assert.match(page.querySelector('[data-settings-path="protected.ucpathPassword"]')?.textContent ?? "", /Not set/u);
   const field = () => document.querySelector<HTMLInputElement>('input[name="ucpathPassword"]');
   await act(async () => button("Edit UCSD password").click());
   const input = field();
