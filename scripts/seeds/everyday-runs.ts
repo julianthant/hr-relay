@@ -4,6 +4,7 @@ import { RunRecordSchema, type RunRecord } from "../../src/models/run/record.js"
 import { CompareReferenceFields, referenceComparisonForGate } from "../../src/models/processing/workbooks/reference-fields.js";
 import { deriveSchemaHash } from "../../src/models/validation/schema-bound-value.js";
 import { RunCheckpointRecordSchema } from "../../src/models/workflow/checkpoint.js";
+import { compareReferenceFields } from "../../src/workflow-kit/reference-check.js";
 import { taskImplFingerprint } from "../../src/workflow-kit/fingerprints.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
 import type { planCopySeed } from "../profiles/seed-copy.js";
@@ -94,10 +95,9 @@ function referenceCheckpoint(run: RunRecord) {
   const nodeId = referenceComparisonForGate(run.lifecycle.gateId);
   if (nodeId === undefined) throw new Error("preview-reference-comparison-missing");
   const { runId, itemId, workflow, attempt, descriptorVersion, contractFingerprint } = run.envelope;
-  const value = CompareReferenceFields.output.parse({ captured: null, matches: [], review: true, mismatches: [{
-    source: "Sample reference roster", sheet: "Spring 2026", row: 14,
-    field: "fullName", expected: "Synthetic Case", actual: demoPersonName("waiting"),
-  }] });
+  const captured = [{ source: "Sample reference roster", sheet: "Spring 2026", rows: [{ row: 14, values: [{ field: "fullName", value: "Synthetic Taylor" }] }] }];
+  const compared = compareReferenceFields(captured, [{ field: "fullName", value: demoPersonName("waiting") }], []);
+  const value = CompareReferenceFields.output.parse({ captured, ...compared, review: true });
   return RunCheckpointRecordSchema.parse({ runId, itemId, workflowId: workflow, nodeId, attempt,
     claimGeneration: run.claimGeneration, descriptorVersion, contractFingerprint, provenance: [],
     implFingerprint: taskImplFingerprint(CompareReferenceFields), writtenAt: run.lifecycle.parkedAt,

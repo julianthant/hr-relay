@@ -22,11 +22,14 @@ import { CopySampleSessionSchema, SAMPLE_WORKER_ORDINAL_FLOOR, sampleWorkerId, t
 import configuredWorkflowSources from "../../config/dashboard-workflow-sources.json" with { type: "json" };
 import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../src/models/config/dashboard-workflow-sources.js";
 import { liveStates, seedDigest, seedNamespace, seedRun, seedStates, type SeedSlot } from "./seed-run.js";
-import { browserSystem, seedWaitGate } from "./seed-walk.js";
+import { browserSystem, dryRunReachesBrowser, seedWaitGate } from "./seed-walk.js";
 
 type SeedState = typeof seedStates[number];
 type LiveState = typeof liveStates[number];
-const reaches = (workflow: AnyWorkflowDescriptor, state: SeedState | LiveState) => state !== "waiting" || seedWaitGate(workflow.id) !== undefined;
+function reaches(workflow: AnyWorkflowDescriptor, state: SeedState | LiveState): boolean {
+  if (state === "waiting") return seedWaitGate(workflow.id) !== undefined;
+  return state !== "needs-duo" || dryRunReachesBrowser(workflow);
+}
 const dayMs = 86_400_000;
 const workflowSources = WorkflowSourcePolicySchema.parse(configuredWorkflowSources);
 
@@ -118,9 +121,8 @@ function planLiveRuns(now: Date, descriptors: readonly AnyWorkflowDescriptor[], 
   const batches: { sessionId: string; workflow: AnyWorkflowDescriptor }[] = [];
   const sessions: { session: Omit<CopySampleSession, "browsers" | "runId">; state: LiveState | typeof spareWorkers[number]; workflow: AnyWorkflowDescriptor }[] = [];
   for (const workflow of descriptors) {
-    const browsers = workflowProjections(workflow).systems.length > 0;
     for (const [order, state] of liveStates.entries()) {
-      if (state === "needs-duo" && !browsers || !reaches(workflow, state)) continue;
+      if (!reaches(workflow, state)) continue;
       const held = heldBy(state);
       if (held === undefined) { slots.push({ workflow, state, day, live: { order } }); continue; }
       const session = { workflow: workflow.id, ordinal: ++ordinal, state: held, startedAt: now.toISOString() };

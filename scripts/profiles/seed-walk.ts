@@ -18,9 +18,11 @@ const conditionOutputs: ReadonlyMap<string, JsonObject> = new Map<string, JsonOb
 ]);
 
 const reviewedSteps: ReadonlyMap<string, string> = new Map([
-  ["person-lookup", "start"], ["separations", "document"], ["onboarding", "crm-source"],
+  ["person-lookup", "search-identity"], ["separations", "document"], ["onboarding", "crm-source"],
   ["work-study", "paypath-position"], ["oath-signature", "signature-profile"],
 ]);
+
+const previewedDelegations: ReadonlyMap<string, string> = new Map([["oath-upload", "members"], ["emergency-contact", "members"]]);
 
 export function seedWaitGate(workflowId: string): string | undefined {
   const step = reviewedSteps.get(workflowId);
@@ -35,6 +37,15 @@ export function browserSystem(workflow: AnyWorkflowDescriptor, nodeId: string | 
   const node = descriptorRuntimeNodes(workflow).find(candidate => candidate.id === nodeId);
   if (node?.kind !== "task") return undefined;
   return workflowProjections(workflow).systems.find(system => node.uses.id.startsWith(`${system}/`));
+}
+
+export function dryRunReachesBrowser(workflow: AnyWorkflowDescriptor): boolean {
+  const unavailable = new Set<string>();
+  for (const node of descriptorRuntimeNodes(workflow)) {
+    if (previewedDelegations.get(workflow.id) === node.id || node.dependsOn.some(id => unavailable.has(id))) unavailable.add(node.id);
+    else if (browserSystem(workflow, node.id) !== undefined) return true;
+  }
+  return false;
 }
 
 function unselectedNodes(workflow: string, nodes: readonly RuntimeNode[]) {
@@ -74,7 +85,7 @@ function executedSettlement(workflow: string, node: RuntimeNode, { dryRun, waiti
     throw new Error(`seed-copy-gate-unanswered: ${workflow}/${node.id}`);
   }
   if (node.kind === "child-run") {
-    if (node.join === "none") return "omit";
+    if (node.join === "none" || dryRun && previewedDelegations.get(workflow) === node.id) return "omit";
     return workflow === "onboarding" && node.id === "i9-lookup-child" ? "empty-join" : "join";
   }
   return dryRun && node.kind === "task" && node.dryRun !== undefined ? "omit" : "run";
