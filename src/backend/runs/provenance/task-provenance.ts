@@ -53,7 +53,7 @@ export type TaskProvenanceCollectorInput = Readonly<{
   readonly onRecord: (batch: RecordedDataBatch) => void;
 }>;
 
-export { jsonLeafPaths } from "./task-upstream.js";
+export { checkpointFacts, jsonLeafPaths } from "./task-upstream.js";
 
 export function transactionCheckpointProvenance(outcome: TransactionOutcome, observedAt: string): readonly FactProvenance[] {
   const instant = IsoInstantSchema.parse(observedAt);

@@ -1,4 +1,4 @@
-import { jsonLeafPaths, sourceFor } from "../provenance/task-provenance.js";
+import { checkpointFacts, jsonLeafPaths, sourceFor } from "../provenance/task-provenance.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { readObservationPath, observationLeafPaths, type DataObservationOrigin } from "../../../models/events/data-observation-origin.js";
 import type { RunRecord } from "../../../models/run/record.js";
@@ -79,7 +79,8 @@ function dependencyOrigin(walk: Steps, node: Task, origin: DataObservationOrigin
     const payload = (walk.events.get(id) ?? walk.retained.get(id))?.payload;
     if (payload?.kind !== "checkpoint-recorded" && payload?.kind !== "checkpoint-replayed") return false;
     const source = walk.repositories.runCheckpoints.get(payload.checkpoint);
-    return source && !source.assertion && source.observationOrigins?.some(entry =>
+    if (!source || source.assertion || typeof checkpointFacts(walk.run.envelope.workflow, source) === "string") return false;
+    return source.observationOrigins?.some(entry =>
       canonicalJsonStringify(entry.origin) === canonicalJsonStringify(origin)
       && canonicalJsonStringify(readObservationPath(source.output.value, entry.path)) === value);
   });
