@@ -82,11 +82,16 @@ function runMode(row: ListedRow, modes: RunModes): NotificationItem["mode"] {
   return row.trigger === "verified-done" || row.trigger === "operator-confirmed" ? "live" : modes.get(run);
 }
 
+function namedSubject({ context }: ListedRow): string {
+  return context.state === "available" && context.subject !== context.workflow ? context.subject : "";
+}
+
 function foldKey(row: ListedRow, modes: RunModes): string | undefined {
   if (row.kind !== "notification" || row.link === undefined) return undefined;
   if (row.link.kind === "storage") return `${row.trigger}\u0000${row.title}\u0000storage`;
-  if (row.trigger === "failed" && row.context.state === "available" && row.context.workflow !== UNAVAILABLE_WORKFLOW_LABEL) {
-    return ["failed", row.title, row.context.workflow, row.context.subject, row.personKey ?? "", runMode(row, modes) ?? "", notificationDetail(row) ?? ""].join("\u0000");
+  if (row.trigger === "failed" && row.context.state === "available" && row.context.workflow !== UNAVAILABLE_WORKFLOW_LABEL
+    && (namedSubject(row) !== "" || row.personKey !== undefined)) {
+    return ["failed", row.title, row.context.workflow, namedSubject(row), row.personKey ?? "", runMode(row, modes) ?? "", notificationDetail(row) ?? ""].join("\u0000");
   }
   return `${row.trigger}\u0000${row.title}\u0000${row.link.runId}`;
 }
@@ -125,9 +130,8 @@ export function foldRows(served: readonly NotificationWire[], modes: RunModes = 
 
 const SEVERITY_TONE: Readonly<Partial<Record<string, NotificationItem["tone"]>>> = { error: "danger", warning: "warning" };
 
-function notificationContext({ context }: ListedRow): Pick<NotificationItem, "subject" | "workflow"> {
-  if (context.state === "available") return { subject: context.subject, workflow: context.workflow };
-  return { subject: "", workflow: context.state === "workflow-only" ? context.workflow : "" };
+function notificationContext(row: ListedRow): Pick<NotificationItem, "subject" | "workflow"> {
+  return { subject: namedSubject(row), workflow: "workflow" in row.context ? row.context.workflow : "" };
 }
 
 function notificationOrigin(row: ListedRow, urgent: boolean): Pick<NotificationItem, "kind" | "priority" | "action"> {
