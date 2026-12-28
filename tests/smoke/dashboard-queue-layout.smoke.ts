@@ -72,18 +72,32 @@ async function checkDate(page: Page, menu: Locator, shot: Shot) {
   const calendar = page.getByRole("menu", { name: "Pick a date" });
   await expect(calendar).toBeVisible();
   await expect(calendar.locator('[role="gridcell"] :focus, [role="gridcell"]:focus')).toHaveCount(1);
+  await expect(calendar).toHaveCSS("width", "270px");
+  await expect(calendar.locator("th")).toHaveText(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]);
+  await expect(calendar.locator('[role="gridcell"] :focus, [role="gridcell"]:focus')).toHaveCSS("width", "36px");
   await shot("options-date");
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("Enter");
   await expect(date).not.toContainText("Today");
   const today = calendar.getByRole("button", { name: "Today", exact: true });
   for (let press = 0; press < 4 && !await today.evaluate(node => node === document.activeElement); press += 1) await page.keyboard.press("Tab");
+  await expect(today).toHaveCSS("font-size", "14px");
   await expect(today).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(date).toContainText("Today");
   await page.keyboard.press("Escape");
   await expect(calendar).toHaveCount(0);
   await expect(date).toBeFocused();
+}
+
+async function checkMenuText(menu: Locator) {
+  const rows = menu.locator('[role^="menuitem"], .queue-options-value, .queue-options-count');
+  await expect(rows.first()).toBeVisible();
+  for (const row of await rows.all()) {
+    await expect(row).toHaveCSS("font-size", "14px");
+    await expect(row).toHaveCSS("line-height", "20px");
+    expect(await row.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  }
 }
 
 async function checkOptions(page: Page, shot: Shot) {
@@ -93,6 +107,8 @@ async function checkOptions(page: Page, shot: Shot) {
   await page.keyboard.press("Enter");
   const menu = page.getByRole("menu", { name: "Queue options" });
   await expect(menu).toBeVisible();
+  for (const label of ["Filters", "Arrangement"]) await expect(menu.getByText(label, { exact: true })).toHaveCSS("font-size", "11px");
+  await checkMenuText(menu);
   await shot("options");
   await expect(page.getByRole("complementary", { name: "Workspace" }).getByRole("button", { name: "Log out" })).toHaveCount(0);
 
@@ -102,6 +118,7 @@ async function checkOptions(page: Page, shot: Shot) {
     await menu.getByRole("menuitem", { name }).focus();
     await page.keyboard.press("ArrowRight");
     await expect(page.getByRole("menu", { name: label })).toBeVisible();
+    await checkMenuText(page.getByRole("menu", { name: label }));
     await shot(frame);
     if (frame === "options-status") await expect(page.getByRole("menuitemcheckbox", { name: /^Waiting on you/ })).toBeVisible();
     if (frame === "options-group") {
