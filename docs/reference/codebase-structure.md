@@ -704,7 +704,8 @@ and `tests/support/helpers/dashboard/mounted-rerun-world.ts`; each test owns its
 `tests/support/helpers/dashboard/run-journey-world.ts` stubs `IntersectionObserver` for logs in jsdom and mounts the dashboard
 against the real backend process that `tests/support/helpers/backend/dashboard-journey-process.ts` starts over a temporary store.
 The journey reads the stored runs, answers, write intents and write attempts. `writeCountAndAttempts` reads both write tables through one read-only connection.
-`tests/support/helpers/backend/journey-worker-controls.ts` holds a search or a Duo sign-in open and starts a worker with Duo not set up.
+`tests/support/helpers/backend/journey-worker-controls.ts` holds a search or a Duo sign-in open, freezes the worker that holds a search and starts a worker with Duo not set up.
+`tests/scripts/dev/interactive-rehearsal.ts` starts the interactive sample for its journeys through `openHost`.
 One journey file runs at a time, because each one starts a dashboard with its own workers.
 `tests/support/helpers/dashboard/journey-requests.ts` starts its runs and imports its spreadsheets over HTTP. `tests/support/helpers/onboarding-journey-sessions.ts`
 fakes the CRM, UCPath and I-9 sessions of one Onboarding run from `tests/support/helpers/onboarding-journey-data.ts`.

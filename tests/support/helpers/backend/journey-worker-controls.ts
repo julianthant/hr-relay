@@ -5,7 +5,9 @@ import { DuoSetupRefusal } from "../../../../src/backend/storage/configuration/d
 import type { WorkerBrowserSessionFactory } from "../../../../src/workflow-kit/session.js";
 
 const POLL_MS = 25;
+const FREEZE_LIMIT_MS = 60_000;
 const searchReleased = (controls: string) => join(controls, "release");
+const freezeRequest = (controls: string) => join(controls, "freeze");
 const duoPush = (controls: string) => join(controls, "duo-push");
 const duoMissing = (controls: string) => join(controls, "duo-not-set-up");
 
@@ -45,10 +47,24 @@ export function journeyWorkerControls(controls: string) {
     holdSearch() { rmSync(searchReleased(controls)); },
     searchHeld: () => readdirSync(controls).some(name => name.startsWith("entered-")),
     releaseSearch() { writeFileSync(searchReleased(controls), ""); },
+    freeze() { writeFileSync(freezeRequest(controls), ""); },
+    frozen: () => readdirSync(controls).some(name => name.startsWith("frozen-")),
+    thaw() { rmSync(freezeRequest(controls), { force: true }); },
     askForDuo() { writeFileSync(duoPush(controls), ""); },
     approveDuo() { rmSync(duoPush(controls)); },
     removeDuoSetup() { writeFileSync(duoMissing(controls), ""); },
   };
+}
+
+export function stayFrozen(controls: string, onFrozen: () => void) {
+  if (!existsSync(freezeRequest(controls))) return;
+  onFrozen();
+  const cell = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+  const deadline = performance.now() + FREEZE_LIMIT_MS;
+  while (existsSync(freezeRequest(controls))) {
+    if (performance.now() > deadline) throw new Error("the journey never thawed its worker");
+    Atomics.wait(cell, 0, 0, POLL_MS);
+  }
 }
 
 export function journeySessionFactory(controls: string, factory: WorkerBrowserSessionFactory): WorkerBrowserSessionFactory {

@@ -80,8 +80,10 @@ it("pauses, resumes and cancels a held Person Lookup from the Queue, then cancel
   assert.equal(relay.started().length, 1, "Resume continues the same run");
 
   await cancel(relay, held);
-  await relay.waitFor(() => mark(held, "cancelling"), "the Queue row to wait for the worker");
   await relay.ends(held, "cancelled");
+  const { admittedBy, searchedBy, settledBy } = relay.stored.runProcesses(held);
+  assert.ok(searchedBy !== undefined && searchedBy !== admittedBy, "a worker held the search");
+  assert.equal(settledBy, searchedBy, "that worker acknowledged the cancel");
   await relay.waitFor(() => mark(held, "cancelled"), "the Queue row to show the cancelled run");
 
   await relay.show();

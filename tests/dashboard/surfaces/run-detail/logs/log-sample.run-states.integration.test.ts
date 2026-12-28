@@ -13,6 +13,8 @@ afterEach(world.cleanup, 60_000);
 const logs = () => document.querySelector<HTMLElement>('[aria-label="Selected run logs"]');
 const step = (state: string) => logs()?.querySelector(`nav[aria-label="Run timeline"] [aria-label^="${SEARCH} · ${state}"]`);
 const queueRow = (runId: string) => document.querySelector<HTMLElement>(`[data-demo-row-id="${runId}"]`);
+const mark = (runId: string, status: string) => queueRow(runId)?.querySelector(`[data-queue-mark="${status}"]`);
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
 function duoWait() {
   const stage = step("Duo");
   const line = stage?.querySelector('.log-word + [aria-hidden="true"] + .log-meta');
@@ -43,14 +45,19 @@ function assertDuoTimeline(text: string) {
   for (const time of times) assert.match(time.textContent ?? "", /^\d{1,2}:\d{2}:\d{2}(?: [AP]M)?$/u);
 }
 
+async function openHeldLookup() {
+  const relay = await world.open();
+  relay.worker.holdSearch();
+  const runId = await relay.start("person-lookup", LOOKUP);
+  await relay.waitFor(() => relay.worker.searchHeld() ? true : undefined, "the worker to reach the search");
+  await relay.show(runId);
+  await relay.waitFor(() => step("In progress"), "the search to be in progress");
+  return { relay, runId };
+}
+
 describe("a run that has not finished", () => {
   it("pauses during a step from the Queue row and finishes after Resume", async () => {
-    const relay = await world.open();
-    relay.worker.holdSearch();
-    const runId = await relay.start("person-lookup", LOOKUP);
-    await relay.waitFor(() => relay.worker.searchHeld() ? true : undefined, "the worker to reach the search");
-    await relay.show(runId);
-    await relay.waitFor(() => step("In progress"), "the search to be in progress");
+    const { relay, runId } = await openHeldLookup();
     assert.doesNotMatch(logs()?.textContent ?? "", /Paused|will restart/u);
     assert.equal((await relay.queueRow(runId)).facts.state, "absent");
 
@@ -70,6 +77,35 @@ describe("a run that has not finished", () => {
     assert.equal(relay.stored.runs().length, 1, "Resume continues the same run");
     assert.deepEqual(relay.stored.failures(), []);
     assert.equal(relay.stored.writeIntents(), 0);
+  }, 180_000);
+
+  it("shows Cancelling until the busy worker acknowledges the cancel, then stays cancelled", async () => {
+    const { relay, runId } = await openHeldLookup();
+    await relay.waitFor(() => mark(runId, "running"), "the Queue row to show the run as running");
+
+    relay.worker.freeze();
+    try {
+      await relay.waitFor(() => relay.worker.frozen() ? true : undefined, "the worker to stop responding");
+      await relay.press(() => queueRow(runId), /^Cancel run$/u);
+      await relay.press(dialog, /^Cancel the run$/u);
+      await relay.waitFor(() => mark(runId, "cancelling"), "the Queue row to wait for the worker");
+      assert.ok(!mark(runId, "cancelled"));
+      assert.deepEqual(relay.stored.runs(), [{ runId, state: "running", outcome: null }], "the cancel waits for the worker");
+      assert.equal(relay.stored.runProcesses(runId).settledBy, undefined);
+    } finally { relay.worker.thaw(); }
+
+    await relay.ends(runId, "cancelled");
+    await relay.waitFor(() => mark(runId, "cancelled"), "the Queue row to show the cancelled run");
+    const { admittedBy, searchedBy, settledBy } = relay.stored.runProcesses(runId);
+    assert.ok(searchedBy !== undefined && searchedBy !== admittedBy, "a worker held the search");
+    assert.equal(settledBy, searchedBy, "that worker acknowledged the cancel");
+    await relay.show(runId);
+    await relay.waitFor(() => mark(runId, "cancelled"), "the cancelled run after a reload");
+    assert.ok(!mark(runId, "cancelling"));
+    assert.deepEqual(relay.stored.runs(), [{ runId, state: "terminal", outcome: "cancelled" }]);
+    assert.deepEqual(relay.stored.failures(), []);
+    assert.equal(relay.stored.writeIntents(), 0);
+    assert.equal(relay.stored.writeAttempts().length, 0);
   }, 180_000);
 
   it("asks for the Duo push at the step that signs in, counts the wait, then finishes", async () => {
