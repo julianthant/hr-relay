@@ -31,7 +31,7 @@ it("persists static sample workflow titles across states and serves them in Queu
   const seed: CopyHistorySeed = { ...original, build(existing) {
     const plan = original.build(existing);
     return { ...plan, runs: plan.runs.map(row => row.run.envelope.workflow === "separations" && row.run.lifecycle.state === "terminal"
-      ? { ...row, run: { ...row.run, input: { ...row.run.input, parsed: { ...row.run.input.parsed, protectedBindings: [{
+      ? { ...row, run: { ...row.run, input: { ...row.run.input, parsed: { ...row.run.input.parsed, protectedBindings: [...row.run.input.parsed.protectedBindings, {
         kind: "test-data-local" as const, inputPath: "documentNumber" as const,
         name: "separationsKualiFinalizationCanaryDocumentNumber" as const, sourceId: row.run.envelope.runId,
       }] } } } } : row) };
@@ -67,11 +67,19 @@ it("persists static sample workflow titles across states and serves them in Queu
     expect(fixture.database.authority.runs.get(id)).toBeUndefined();
     if (run.envelope.workflow !== "separations") continue;
     states.add(run.lifecycle.state);
+    expect(run.input.parsed.protectedBindings).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "protected-store", inputPath: "timekeeperName", name: "timekeeperName" }),
+    ]));
+    expect(history.authority.runs.get(id)?.input).toEqual(run.input);
     const day = searchPartitionDay(new Date(run.envelope.enqueuedAt));
     const surface = projection.buildDashboardDayWire(day).queueSurfaces.find(row => row.runId === id);
     expect(surface?.title).toBe("Separations");
     if (run.input.parsed.protectedBindings?.length) {
       expect(surface?.displayName.state).toBe("absent");
+      const input = SeparationsInput.parse(run.input.parsed.value);
+      expect(JSON.stringify(surface)).not.toContain(input.timekeeperName);
+      expect(JSON.stringify(surface)).not.toContain(input.timekeeperInitials);
+      expect(JSON.stringify(surface)).not.toContain(run.displayName);
       expect(JSON.stringify(surface)).not.toContain(SeparationsInput.parse(run.input.parsed.value).documentNumber);
     } else expect(surface?.displayName).toEqual({ state: "present", value: run.displayName });
     expect(projection.queueSurface(id)).toEqual(surface);
@@ -87,20 +95,41 @@ it("persists static sample workflow titles across states and serves them in Queu
     expect(replacements).toContainEqual(surface);
   }
   expect([...states]).toEqual(expect.arrayContaining(["queued", "running", "parked-gate", "terminal"]));
-  const lookup = population.runs.find(row => row.run.envelope.workflow === "person-lookup" && row.run.lifecycle.state === "queued");
+  const lookup = population.runs.find(row => row.run.envelope.workflow === "person-lookup"
+    && row.run.lifecycle.state === "queued" && row.run.pause === undefined);
   if (lookup === undefined) throw new Error("sample lookup missing");
+  expect(lookup.run.input.parsed.protectedBindings).toEqual([]);
+  expect(lookup.run.displayName).toBe("Synthetic Penny");
+  const storedLookup = history.authority.runs.get(lookup.run.envelope.runId);
+  expect(storedLookup?.input.parsed.protectedBindings).toEqual([]);
+  expect(storedLookup?.displayName).toBe(lookup.run.displayName);
+  expect(projection.queueSurface(lookup.run.envelope.runId)?.displayName).toEqual({ state: "present", value: lookup.run.displayName });
   expect(projection.queueSurface(lookup.run.envelope.runId)?.title).toBe("Synthetic Penny");
-  const protectedRun = population.runs.find(row => row.run.input.parsed.protectedBindings?.length);
+  const protectedRun = population.runs.find(row => row.run.envelope.workflow === "separations"
+    && row.run.lifecycle.state === "terminal" && row.run.input.parsed.protectedBindings.some(binding => binding.inputPath === "documentNumber"));
   if (protectedRun === undefined) throw new Error("protected sample missing");
+  expect(protectedRun.run.input.parsed.protectedBindings).toEqual([
+    expect.objectContaining({ kind: "protected-store", inputPath: "timekeeperName", name: "timekeeperName" }),
+    { kind: "test-data-local", inputPath: "documentNumber", name: "separationsKualiFinalizationCanaryDocumentNumber",
+      sourceId: protectedRun.run.envelope.runId },
+  ]);
   const storedProtectedRun = history.authority.runs.get(protectedRun.run.envelope.runId);
   expect(storedProtectedRun?.input.parsed.protectedBindings).toEqual(protectedRun.run.input.parsed.protectedBindings);
   expect(storedProtectedRun?.displayName).toBeDefined();
+  expect(storedProtectedRun?.displayName).toBe(protectedRun.run.displayName);
+  expect(projection.queueSurface(protectedRun.run.envelope.runId)?.displayName.state).toBe("absent");
   expect(projection.queueSurface(protectedRun.run.envelope.runId)?.title).toBe("Separations");
   const unavailable = createOperatorProjection({ database: history, reader, clock, stateRoot: fixture.stateRoot,
     appVersion: "0.1.0", descriptorSetHash: descriptorSetHash([]), ledger: createTransactionHistory(history.authority),
     descriptors: { resolve: () => undefined } });
   expect(unavailable.queueSurface(lookup.run.envelope.runId)?.title).toBe("Synthetic Penny");
-  expect(unavailable.queueSurface(protectedRun.run.envelope.runId)?.title).toBe(UNAVAILABLE_WORKFLOW_LABEL);
+  const unavailableProtected = unavailable.queueSurface(protectedRun.run.envelope.runId);
+  expect(unavailableProtected?.title).toBe(UNAVAILABLE_WORKFLOW_LABEL);
+  expect(unavailableProtected?.displayName.state).toBe("absent");
+  const protectedInput = SeparationsInput.parse(protectedRun.run.input.parsed.value);
+  for (const value of [protectedInput.documentNumber, protectedInput.timekeeperName, protectedInput.timekeeperInitials, protectedRun.run.displayName]) {
+    expect(JSON.stringify(unavailableProtected)).not.toContain(value);
+  }
 }, 120_000);
 
 it.each(["id", "version", "contractFingerprint"] as const)("refuses a sample descriptor with a foreign %s before admitting its title", async field => {
