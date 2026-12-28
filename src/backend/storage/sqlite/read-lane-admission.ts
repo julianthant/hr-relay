@@ -73,7 +73,7 @@ type Retain = (resource: Readonly<{ close(): void }>) => void;
 
 function copyStoppedDatabases(stateRoot: string, retain: Retain): string {
   const archive = relative(stateRoot, historyArchivePath(stateRoot));
-  const copy = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-state-")));
+  const copy = mkdtempSync(join(realpathSync(tmpdir()), "relay-preview-state-"));
   retain({ close: () => { rmSync(copy, { recursive: true, force: true }); } });
   for (const file of ["state.db", "timeline.db", "dashboard.db", archive]) {
     for (const suffix of ["", "-wal", "-shm", "-journal"]) {
@@ -266,6 +266,7 @@ function mergePreviewTimeline(native: Timeline, events: readonly TimelineEventRe
 
 export function openPreviewReadLane(admission: RuntimeAdmission, retain: Retain) {
   const { lane, archiveEvents } = preparePreviewReadLane(admission, retain);
+  retain({ close: () => lane.admission.release() });
   const { native, history } = openReadLane(lane, 500);
   retain(native);
   const logSources = readLaneLogSources(lane.start, 500, retain);
