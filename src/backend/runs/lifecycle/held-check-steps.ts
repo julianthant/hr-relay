@@ -4,7 +4,8 @@ import { readObservationPath, observationLeafPaths, type DataObservationOrigin }
 import type { RunRecord } from "../../../models/run/record.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
-import { RetryPolicySchema } from "../../../models/sessions/session.js";
+import { retryingReads } from "./held-check-retry.js";
+import { shouldRetryTaskFailure } from "../../runtime/policies/task-retry.js";
 import { checkpointLookupKey, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { deriveStableUuid, lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { taskSpanPath } from "../../logs/span-emitter.js";
@@ -42,10 +43,6 @@ export function finishedControl(walk: Steps, node: RuntimeFlowNode, reason?: "op
   if (end.kind !== "step-finished" || end.outcome !== (reason ? "skipped" : "done") || end.notRunReason !== (reason ?? null)) return false;
   walk.lastStep = finish.cursor;
   return true;
-}
-
-function permittedAttempts(count: number) {
-  return RetryPolicySchema.shape.attempts.safeParse(count).success;
 }
 
 type Rows = NonNullable<ReturnType<typeof stepFacts>>;
@@ -103,8 +100,8 @@ function observedOrigins(walk: Steps, node: Task, record: RunCheckpointRecord, e
   });
 }
 
-function finalAttempt(pair: NonNullable<ReturnType<typeof attemptPair>>, count: number, record?: RunCheckpointRecord) {
-  if (!record) return pair.outcome === "cancelled" || pair.outcome === "failed" && permittedAttempts(count + 1);
+function finalAttempt(pair: NonNullable<ReturnType<typeof attemptPair>>, retry: boolean, record?: RunCheckpointRecord) {
+  if (!record) return pair.outcome === "cancelled" || pair.outcome === "failed" && retry;
   return pair.outcome === "done" && Date.parse(record.writtenAt) >= pair.from && Date.parse(record.writtenAt) <= pair.through;
 }
 
@@ -112,13 +109,14 @@ export function readAttempts(walk: Steps, node: Task, observed: string[], record
   const facts = stepFacts(walk, node);
   if (!facts?.length || facts.length % 2 || !walk.answer.running) return undefined;
   const count = facts.length / 2;
-  if (count !== 1 && !permittedAttempts(count)) return undefined;
+  const attempts = retryingReads().find(task => task.contract === node.uses)?.impl.retry?.attempts ?? 1;
+  if (count > attempts) return undefined;
   let after = Date.parse(walk.answer.running);
   for (let i = 0; i < count; i++) {
     const pair = attemptPair(walk, facts, i, after);
     if (!pair || observed.shift() !== node.id) return undefined;
     if (i + 1 === count) {
-      if (!finalAttempt(pair, count, record)) return undefined;
+      if (!finalAttempt(pair, shouldRetryTaskFailure(true, count, attempts), record)) return undefined;
       if (record && (!observedFacts(node, record, pair.from) || !observedOrigins(walk, node, record, pair.execution))) return undefined;
       return pair.execution;
     }

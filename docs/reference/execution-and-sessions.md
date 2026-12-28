@@ -988,7 +988,8 @@ For a task marked done by hand, Relay checks the omission, original operator che
 current replay and skipped step marked as operator asserted. A fresh read enters its
 node before checking the condition. A false condition there needs one transition and a
 skipped step. Each attempt needs its own transition and ordered start and finish facts.
-Only failed attempts can precede a retry. Completion needs a fresh checkpoint with the
+Only failed attempts can precede a retry. A failed attempt can end in backoff only
+when that exact read implementation permits another attempt. Completion needs a fresh checkpoint with the
 final attempt’s observation origins. Each output leaf needs the declared provenance source
 and an observation within the attempt, no later than the checkpoint. A live fact keeps
 that same original observation time. Local and upstream aliases must match the source
