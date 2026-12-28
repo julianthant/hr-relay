@@ -1,6 +1,8 @@
 import type { Locator } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 import { mount } from "../support/helpers/dashboard/smoke/gallery-mount.js";
+import { SHELL_STORIES } from "../support/helpers/dashboard/smoke/stories/shell-stories.js";
+import { storyOf } from "../support/helpers/dashboard/smoke/story-catalogue.js";
 
 async function expectReadable(card: Locator) {
   await expect(card).toBeVisible();
@@ -33,6 +35,22 @@ function watchExit(card: Locator) {
     });
     observer.observe(node, { attributes: true, attributeFilter: ["data-ending-style"] });
     return frames;
+  });
+}
+
+for (const id of ["shell/banner/animated-outage", "shell/banner/loaded-outage"]) {
+  test(`${id} reaches a readable pinned stack before catalogue capture`, async ({ page }) => {
+    const story = storyOf(SHELL_STORIES, id);
+    await mount(page, id);
+    const cards = page.locator('[data-slot="toast"]');
+    await expect(cards).toHaveCount(0);
+    await story.play?.(page);
+    await expect(page.locator(story.ready ?? "[data-app-root]").first()).toBeVisible();
+    const shown = page.getByRole("region", { name: "Notifications" }).getByRole("status")
+      .and(page.locator('[data-slot="toast"]:not([data-limited])'));
+    await expect(shown).toHaveText(["Third", "Second", "Could not reach Relay, reconnecting"]);
+    expect(await cards.evaluateAll(nodes => nodes.every(node => node.getAnimations({ subtree: true }).length === 0))).toBe(true);
+    for (const card of await shown.all()) await expectReadable(card);
   });
 }
 
