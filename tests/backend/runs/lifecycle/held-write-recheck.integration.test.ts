@@ -210,7 +210,8 @@ function assertPauseProof(reopened: AuthorityDatabase, lifecycle: ReturnType<typ
     return command && "operation" in command && command.operation === "claim-next";
   }).length, pause.claimGeneration);
   const pending = parkedIntent(reopened);
-  for (const hidden of [...proof.values(), ...claimFaults, ...claimFaults.map(key => "park " + key), "first worker"]) {
+  const wrongOrigin = pause.pause.origin === "operator" ? "shutdown" : "operator";
+  for (const hidden of [...proof.values(), ...claimFaults, ...claimFaults.map(key => "park " + key), "first worker", "wrong origin", "duplicate generation"]) {
     const transaction = reopened.withAuthorityTransaction.bind(reopened);
     const intercept = vi.spyOn(reopened, "withAuthorityTransaction").mockImplementation(
       <Result>(work: (repositories: AuthorityRepositories) => Result) => transaction(repositories => work({
@@ -219,6 +220,16 @@ function assertPauseProof(reopened: AuthorityDatabase, lifecycle: ReturnType<typ
             : hidden.startsWith("park ") ? corruptClaim(repositories.runStateFacts.list(id), hidden.slice(5), queued.claimGeneration)
             : corruptClaim(repositories.runStateFacts.list(id), hidden) },
         lifecycleJournal: { ...repositories.lifecycleJournal,
+          claimVersions: id => {
+            const versions = repositories.lifecycleJournal.claimVersions(id);
+            return hidden === "duplicate generation" ? [...versions, ...versions] : versions;
+          },
+          findRunPause: (id, version) => {
+            const audit = repositories.lifecycleJournal.findRunPause(id, version);
+            if (hidden !== "wrong origin" || !audit) return audit;
+            const request = { commandId: audit.request.commandId, runId, expectedVersion: version - 1, origin: wrongOrigin };
+            return { ...audit, request: { ...audit.request, request, requestFingerprint: runLifecycleRequestFingerprint("pause", request) } };
+          },
           findAuditByCommand: id => id === hidden ? undefined : repositories.lifecycleJournal.findAuditByCommand(id) },
       })));
     try {
