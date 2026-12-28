@@ -1,7 +1,7 @@
-import { useContext, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { dsText } from "../../ds/theme/tokens.js";
 import "./analytics-charts.css";
-import { RUNS_CHART_HEIGHT, SMALL_LINE_HEIGHT, RunsDateContext, analyticsClock, countScale, finished, share, type AnalyticsBucket } from "./analytics-model.js";
+import { RUNS_CHART_HEIGHT, SMALL_LINE_HEIGHT, useChartInspection, type ChartInspection, analyticsClock, countScale, finished, share, type AnalyticsBucket } from "./analytics-model.js";
 
 const AXIS = "text-caption tabular-nums text-ui-secondary";
 
@@ -21,32 +21,21 @@ function chartAxis(days: readonly ChartDay[], compact: boolean) {
   return { column, inset, showLabel, pointDate };
 }
 
-function ChartFrame({ label: title, days, scale, height, renderHeader, renderFooter, points, renderPlot, source, publish }: {
+function ChartFrame({ label: title, days, scale, height, renderHeader, renderFooter, points, renderPlot, inspection }: {
   label: string; days: readonly ChartDay[]; scale: ReturnType<typeof countScale>; height: number;
-  renderHeader?: Render; renderFooter?: Render; points: readonly Point[]; renderPlot: Render; source: object; publish?: (date: string | null) => void;
+  renderHeader?: Render; renderFooter?: Render; points: readonly Point[]; renderPlot: Render; inspection: ChartInspection;
 }) {
   const { ticks, top } = scale;
   const { column, inset, showLabel, pointDate } = chartAxis(days, ticks.length === 0);
   const label = `${title} per ${column.toLowerCase()}`;
   const pointer = useRef(false);
   const [current, setCurrent] = useState(0);
-  const [hover, setHover] = useState<number | null>(null);
-  const [keyboard, setKeyboard] = useState<number | null>(null);
-  const [previous, setPrevious] = useState(source);
+  const { setHover, setKeyboard } = inspection;
+  const active = inspection.active?.index ?? null;
   const reset = () => {
     setHover(null);
     setKeyboard(null);
   };
-  if (previous !== source) {
-    setPrevious(source);
-    reset();
-  }
-  const active = hover ?? keyboard;
-  const date = active === null ? null : days[active].date;
-  useLayoutEffect(() => {
-    publish?.(date);
-    return () => publish?.(null);
-  }, [date, publish]);
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (event.key === "Tab") return reset();
@@ -60,7 +49,7 @@ function ChartFrame({ label: title, days, scale, height, renderHeader, renderFoo
     pointer.current = false;
     const index = Math.min(days.length - 1, Math.max(0, next));
     setHover(null);
-    setKeyboard(index);
+    setKeyboard({ index, day: days[index] });
     const cell = event.currentTarget.children[index];
     if (cell instanceof HTMLElement) cell.focus();
   };
@@ -76,12 +65,12 @@ function ChartFrame({ label: title, days, scale, height, renderHeader, renderFoo
           aria-label={`${pointDate(day)}: ${points[index].name}`} aria-description={points[index].description}
           className="relative h-full min-w-0 flex-1 rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[color:var(--ds-accent)]"
           onPointerEnter={event => {
-            if (!event.currentTarget.closest("figure")?.querySelector("button:focus")) setHover(index);
+            if (!event.currentTarget.closest("figure")?.querySelector("button:focus")) setHover({ index, day });
           }}
           onPointerDown={event => {
             pointer.current = true;
             setKeyboard(null);
-            setHover(index);
+            setHover({ index, day });
             if (event.pointerType === "touch") event.currentTarget.focus({ preventScroll: true });
           }}
           onPointerUp={() => { pointer.current = false; }}
@@ -95,10 +84,10 @@ function ChartFrame({ label: title, days, scale, height, renderHeader, renderFoo
           }}
           onFocus={() => {
             setCurrent(index);
-            if (pointer.current) setHover(index);
+            if (pointer.current) setHover({ index, day });
             else {
               setHover(null);
-              setKeyboard(index);
+              setKeyboard({ index, day: days[index] });
             }
           }} onBlur={reset}>
           {showLabel(index) && <span aria-hidden className={`pointer-events-none absolute left-1/2 top-full mt-3 -translate-x-1/2 whitespace-nowrap ${AXIS}`}>{day.label}</span>}
@@ -129,12 +118,11 @@ function runPoint(day: AnalyticsBucket, outcomes: readonly Outcome[]): Point {
   };
 }
 
-export function StackedBars({ days, outcomes, renderFooter, source }: {
-  days: readonly AnalyticsBucket[]; outcomes: readonly Outcome[]; renderFooter: Render; source: object;
+export function StackedBars({ days, outcomes, renderFooter, inspection }: {
+  days: readonly AnalyticsBucket[]; outcomes: readonly Outcome[]; renderFooter: Render; inspection: ChartInspection;
 }) {
-  const publish = useContext(RunsDateContext);
   const scale = countScale(Math.max(...days.map(finished)));
-  return <ChartFrame label="Runs" days={days} scale={scale} height={RUNS_CHART_HEIGHT} renderFooter={renderFooter} source={source} publish={publish}
+  return <ChartFrame label="Runs" days={days} scale={scale} height={RUNS_CHART_HEIGHT} renderFooter={renderFooter} inspection={inspection}
     points={days.map(day => runPoint(day, outcomes))}
     renderPlot={active => <div className="pointer-events-none absolute inset-0 flex items-end">
       {days.map((day, index) => <div key={day.date} className="flex h-full min-w-0 flex-1 flex-col-reverse items-center">
@@ -149,10 +137,11 @@ export function StackedBars({ days, outcomes, renderFooter, source }: {
 export function SmallLine({ label, name, days, values, total, source }: {
   label: string; name: string; days: readonly ChartDay[]; values: readonly number[]; total: number; source: object;
 }) {
+  const inspection = useChartInspection(source);
   const { top } = countScale(Math.max(0, ...values));
   const x = (index: number) => (index + 0.5) / days.length * 100;
   const y = (value: number) => 100 - value / top * 100;
-  return <ChartFrame label={label} days={days} scale={{ top, ticks: [] }} height={SMALL_LINE_HEIGHT} source={source}
+  return <ChartFrame label={label} days={days} scale={{ top, ticks: [] }} height={SMALL_LINE_HEIGHT} inspection={inspection}
     renderHeader={active => <div className="mb-4">
       <p className="m-0 text-control text-ui-secondary">{label}{active !== null && ` · ${days[active].date}`}</p>
       <p className={`m-0 ${dsText.section} tabular-nums text-ui-primary`}>{active === null ? total : values[active]}</p>

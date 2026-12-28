@@ -12,7 +12,7 @@ import { SmallLine, StackedBars } from "./analytics-charts.js";
 import { isActivityCalendarDate, type ActivityDateRange } from "./activity-model.js";
 import {
   analyticsBuckets, analyticsClock, analyticsPeriodLabel, bucketCounts, finished, rowTypicalSeconds, share, shiftDate,
-  type AnalyticsData, type AnalyticsWorkflow,
+  type AnalyticsData, type AnalyticsWorkflow, type ChartInspection,
 } from "./analytics-model.js";
 
 const PRESET_DAYS = [7, 30, 90] as const;
@@ -202,8 +202,8 @@ export function AssistantCharts({ assistant, range }: { assistant: AnalyticsData
 
 type Results = { data: AnalyticsData; workflow: string; onOpenRuns?: OpenRuns; openRunsState: OpenRunsState };
 
-export function AnalyticsRuns({ data, range, requested = range, workflow, onOpenRuns, openRunsState }: {
-  data: AnalyticsData; range: ActivityDateRange; requested?: ActivityDateRange; workflow: string;
+export function AnalyticsRuns({ data, range, inspection, workflow, onOpenRuns, openRunsState }: {
+  data: AnalyticsData; range: ActivityDateRange; inspection: ChartInspection; workflow: string;
   onOpenRuns?: OpenRuns;
   openRunsState: OpenRunsState;
 }) {
@@ -228,8 +228,7 @@ export function AnalyticsRuns({ data, range, requested = range, workflow, onOpen
       <Figure label="Typical time" value={analyticsClock(counts.typicalSeconds)} />
     </dl>;
   };
-  const interval = `${range.from}/${range.to}/${requested.from}/${requested.to}`;
-  return <StackedBars key={`${interval}/${workflow}`} days={buckets} outcomes={OUTCOMES} renderFooter={renderLegend} source={data} />;
+  return <StackedBars key={inspection.interval} days={buckets} outcomes={OUTCOMES} renderFooter={renderLegend} inspection={inspection} />;
 }
 
 export function AnalyticsWorkflows({ data, workflow, onOpenRuns, openRunsState }: Results) {

@@ -7,9 +7,17 @@ import { ActivityView } from "../../../../src/dashboard/surfaces/activity/activi
 import { ACTIVITY_SAMPLE_RANGE, activitySample } from "../../../support/fixtures/dashboard/activity-sample.js";
 import { useActivityWiring } from "../../../../src/dashboard/state/activity-wiring-adapter.js";
 import { clientOf, selection, sources } from "../../../support/helpers/dashboard/activity-wiring-fixtures.js";
+import { useRunsInspection, type AnalyticsData } from "../../../../src/dashboard/surfaces/activity/analytics-model.js";
 import { AnalyticsRuns, AssistantCharts } from "../../../../src/dashboard/surfaces/activity/analytics-view.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+
+function Runs({ data, range, workflow, openRunsState }: {
+  data: AnalyticsData; range: { from: string; to: string }; workflow: string; openRunsState: "current";
+}) {
+  const inspection = useRunsInspection(data, range, range, workflow);
+  return createElement(AnalyticsRuns, { data, range, workflow, openRunsState, inspection });
+}
 
 function assertRunsBuckets(host: HTMLElement, { unit, count, first, last }: {
   unit: string; count: number; first: string; last: string;
@@ -46,7 +54,7 @@ it.each([
   const root = createRoot(host);
   const assistant = { messages: [{ date: to, count: 3 }], actions: [{ date: to, proposed: 2 }] };
   try {
-    await act(async () => root.render(createElement("section", { "aria-label": "Runs" }, createElement(AnalyticsRuns, {
+    await act(async () => root.render(createElement("section", { "aria-label": "Runs" }, createElement(Runs, {
       data: { running: 1, typicalSeconds: null, workflows: [], assistant }, range: { from, to }, workflow: "all", openRunsState: "current",
     }), createElement(AssistantCharts, { range: { from, to }, assistant }))));
     assertRunsBuckets(host, { unit, count, first, last });
@@ -118,6 +126,10 @@ it("inspects a Runs bucket in place and restores the right scope after pointer a
     const bars = [...host.querySelectorAll<HTMLElement>(".analytics-stack")];
     assert.deepEqual(bars.map(bar => bar.style.opacity), ["0.38", "0.38", "0.38", "0.38", "1", "0.38", "0.38"]);
     assert.equal(bars[4].style.filter, "");
+    await act(async () => cells[4].dispatchEvent(new MouseEvent("pointerout", { bubbles: true, relatedTarget: cells[0] })));
+    assert.equal(heading(), "Sep 20, 2026");
+    assert.deepEqual(figures(), ["0", "0 —", "0 —", "0 —", "—"]);
+    assert.equal(cells[0].getAttribute("aria-selected"), "true");
     await pointer(4, "pointerdown");
     await act(async () => cells[4].focus());
     await pointer(4, "pointerup");
@@ -136,7 +148,11 @@ it("inspects a Runs bucket in place and restores the right scope after pointer a
     assert.equal(heading(), "Sep 20, 2026");
     await key("ArrowRight");
     assert.equal(heading(), "Sep 21, 2026");
+    await key("ArrowLeft");
+    assert.equal(heading(), "Sep 20, 2026");
     await key("Escape");
+    assert.equal(heading(), "Sep 20 – 26, 2026");
+    assert.ok(document.activeElement === cells[0]);
     assert.deepEqual(figures(), totals);
     await key("End");
     assert.equal(heading(), "Sep 26, 2026");
@@ -156,6 +172,10 @@ it("inspects a Runs bucket in place and restores the right scope after pointer a
     assert.deepEqual(commits[0], ["Sep 20 – 26, 2026", undefined, figures()]);
     assert.equal(heading(), "Sep 20 – 26, 2026");
     assert.equal(figures().at(-1), "—");
+    await show(data);
+    assert.equal(heading(), "Sep 20 – 26, 2026");
+    assert.deepEqual(figures(), totals);
+    assert.ok(!selected());
     assert.equal(onSelection.mock.calls.length, 0);
     assert.equal(period.onRange.mock.calls.length, 0);
   } finally {
@@ -202,7 +222,7 @@ it("clears inspection on an equal-length range or workflow change and keeps miss
   const sample = activitySample(ACTIVITY_SAMPLE_RANGE, "normal");
   assert.ok(sample.state === "loaded");
   const data = { ...sample.report.analytics, bucketTimes: new Map<string | undefined, Map<number, number>>([[undefined, new Map([[1, 60]])]]) };
-  const show = (workflow: string, range = ACTIVITY_SAMPLE_RANGE) => act(async () => root.render(createElement("section", { "aria-label": "Runs" }, createElement(AnalyticsRuns, {
+  const show = (workflow: string, range = ACTIVITY_SAMPLE_RANGE) => act(async () => root.render(createElement("section", { "aria-label": "Runs" }, createElement(Runs, {
     data, range, workflow, openRunsState: "current",
   }))));
   const cells = () => host.querySelectorAll<HTMLElement>('section[aria-label="Runs"] [role="gridcell"]');

@@ -1,4 +1,4 @@
-import { createContext } from "react";
+import { useMemo, useState } from "react";
 import { activityMedian } from "../../../rules/activity/activity-stats.js";
 import type { ActivityPopulationRun } from "../../../models/dashboard/activity.js";
 import type { ActivityDateRange } from "./activity-model.js";
@@ -29,7 +29,24 @@ export const finished = (counts: { done: number; failed: number; attention: numb
 export const RUNS_CHART_HEIGHT = 224;
 export const SMALL_LINE_HEIGHT = 48;
 export const rowTypicalSeconds = (row: AnalyticsWorkflow): number | null => finished(row) === 0 ? null : row.typicalSeconds;
-export const RunsDateContext = createContext<((date: string | null) => void) | undefined>(undefined);
+type InspectedPoint = { index: number; day: { date: string } };
+export function useChartInspection(source: object | undefined, interval = "") {
+  const { owner } = useMemo(() => ({ source, interval, owner: Symbol() }), [source, interval]);
+  type Selection = { owner: typeof owner; point: InspectedPoint } | null;
+  const [hover, hoverPoint] = useState<Selection>(null);
+  const [keyboard, keyboardPoint] = useState<Selection>(null);
+  const active = hover?.owner === owner ? hover.point : keyboard?.owner === owner ? keyboard.point : null;
+  return {
+    active, interval,
+    setHover: (point: InspectedPoint | null) => hoverPoint(point && { owner, point }),
+    setKeyboard: (point: InspectedPoint | null) => keyboardPoint(point && { owner, point }),
+  };
+}
+export type ChartInspection = ReturnType<typeof useChartInspection>;
+
+export function useRunsInspection(source: AnalyticsData | undefined, shown: ActivityDateRange, requested: ActivityDateRange, workflow: string) {
+  return useChartInspection(source, `${shown.from}/${shown.to}/${requested.from}/${requested.to}/${workflow}`);
+}
 export const share = (count: number, total: number) => total === 0 ? "—" : `${Math.round(count / total * 100)}%`;
 
 type Timing = Pick<ActivityPopulationRun, "workflowId" | "day" | "terminal" | "durationMs">;
