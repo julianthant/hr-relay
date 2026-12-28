@@ -1,7 +1,7 @@
 import { Component, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, ExternalLink } from 'lucide-react';
+import { ExternalLink } from 'lucide-react';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '../../../ds/primitives/breadcrumb.js';
-import { IconButton, PageHeading, Skeleton, Tooltip } from '../../../ds/ui.js';
+import { PageHeading, Skeleton, Tooltip } from '../../../ds/ui.js';
 import { dsIcon, dsRadius } from '../../../ds/theme/tokens.js';
 import { LoadingRegion, SkeletonText } from '../../shared/loading/loading.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
@@ -35,13 +35,9 @@ function focusedMappingPicker(detail: HTMLElement): MappingFocus | null {
 export function LibraryLink({ name, onClick, disabled }: {
   name: string; onClick: (event: MouseEvent<HTMLButtonElement>) => void; disabled?: boolean;
 }) {
-  return <Breadcrumb className="mb-3 flex min-w-0 items-center gap-2" onKeyDown={event => {
+  return <Breadcrumb className="mb-3 min-w-0" onKeyDown={event => {
     if (event.key === 'Enter' && event.repeat) event.preventDefault();
   }}>
-    <div className="-ml-1.5 flex shrink-0 items-center">
-      <IconButton size="sm" label="Back" icon={<ArrowLeft aria-hidden className={dsIcon.md} />} disabled={disabled} onClick={onClick} />
-      <IconButton size="sm" label="Forward" icon={<ArrowRight aria-hidden className={dsIcon.md} />} disabled />
-    </div>
     <BreadcrumbList className="flex-nowrap font-normal">
       <BreadcrumbItem className="shrink-0">
         <BreadcrumbLink asChild>

@@ -1038,9 +1038,9 @@ selection digest before saving. OCR Records remains in run review.
 
 A saved worksheet without column bindings keeps its preview and picker. Set up columns is
 available with write access. Field pickers return after readback confirms the saved setup.
-When column edits did not save, Back and Spreadsheets ask before discarding them.
-If a mapping save or copy remains unconfirmed, Back and the Spreadsheets breadcrumb return to the
-library and restore focus to the workbook row. Other workbooks remain readable. Reopening the
+When column edits did not save, Spreadsheets asks before discarding them.
+If a mapping save or copy remains unconfirmed, the Spreadsheets breadcrumb returns to the
+library and restores focus to the workbook row. Other workbooks remain readable. Reopening the
 pending workbook in the same dashboard session restores its draft and read-only mapping preview.
 With write access, Reload columns checks whether Relay can confirm the earlier save or
 safely reopen the saved version. After a lost reply, the original revision keeps the draft held
@@ -1088,13 +1088,14 @@ If a catalog refresh fails, the last loaded entries, search and list actions sta
 A retained entry cannot authorize a change until a current list is served. A rename completion
 closes only the dialog that submitted it, and preserves any newer typed value.
 
-Opening a row moves focus to Spreadsheets in the breadcrumb. Back uses the same return action.
-Forward stays disabled at the end of the path. Screen readers get the full workbook or draft name.
+Opening a row moves focus to Spreadsheets, the only button in the breadcrumb. The breadcrumb
+sits at the top left of the Settings pane. The title and table stay centered in the page body.
+Screen readers get the full workbook or draft name.
 Hovering over the name shows it in full only when it is cut off.
-During import, Back and Spreadsheets follow Discard and lock
-while Add to library saves. Holding Enter cannot activate either return control, list rows or the failed-open Retry.
+During import, Spreadsheets follows Discard and locks
+while Add to library saves. Holding Enter cannot activate the return button, list rows or the failed-open Retry.
 A failed open announces the problem and offers Retry.
-Back and the breadcrumb restore the list's search, filters, ordering, scroll position and focused row.
+The breadcrumb restores the list's search, filters, ordering, scroll position and focused row.
 When the row is gone, focus goes to a nearby visible row or the search field. A late reply leaves
 focus where the operator moved it.
 

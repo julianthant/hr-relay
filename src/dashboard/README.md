@@ -25,7 +25,7 @@ then imports `app/boot.tsx`. Boot mounts `DashboardApp` from `app/dashboard-app.
 | `surfaces/settings/catalog/` | Retained row vocabulary model, without a catalog page |
 | `surfaces/activity/` | Analytics view, range, timing, population, drilldown, and local producer |
 | `surfaces/explorer/` | Workflow timeline, source views, choices, and local definitions |
-| `surfaces/spreadsheets/` | CSV/XLSX worker import/export, library, workbook and import breadcrumbs, typed mappings, editor, and undo history |
+| `surfaces/spreadsheets/` | CSV/XLSX worker import/export, library, shared workbook and import breadcrumb at the Settings pane inset, typed mappings, editor, and undo history |
 | `app/navigation/archive-route-model.ts` | Removal-notice URL state |
 | `surfaces/shared/` | Shared actions, recovery, loading, evidence styles, status, and formatting |
 | `client/` | Typed transport, query/command facades, errors, and subscription |

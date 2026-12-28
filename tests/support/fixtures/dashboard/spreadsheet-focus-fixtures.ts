@@ -81,7 +81,7 @@ export async function saveRoster(page: Page) {
     await expect(save).toBeDisabled();
     await expect(page.getByRole("button", { name: "Discard", exact: true })).toBeDisabled();
     const trail = page.getByRole("navigation", { name: "Breadcrumb" });
-    await expect(trail.getByRole("button", { name: "Back", exact: true })).toBeDisabled();
+    await expect(trail.locator("button")).toHaveCount(1);
     await expect(trail.getByRole("button", { name: "Spreadsheets", exact: true })).toBeDisabled();
     await expect(page.getByText("Spreadsheet imported", { exact: true })).toBeHidden();
     release.resolve();
@@ -91,5 +91,34 @@ export async function saveRoster(page: Page) {
   } finally {
     release.resolve();
     await page.unroute(importPath, holdImport);
+  }
+}
+
+export async function checkWorkbookCorner(page: Page, wide: boolean) {
+  const viewport = page.viewportSize();
+  if (!viewport) throw new Error("Expected a desktop viewport");
+  if (wide) await page.setViewportSize({ width: 1440, height: 900 });
+  const pane = page.locator("#dashboard-settings-content");
+  const trail = pane.getByRole("navigation", { name: "Breadcrumb" });
+  await expect(trail.locator("button")).toHaveCount(1);
+  const parent = trail.getByRole("button", { name: "Spreadsheets", exact: true });
+  const box = await pane.boundingBox();
+  const link = await parent.boundingBox();
+  const current = await trail.locator('[aria-current="page"]').boundingBox();
+  const heading = await pane.locator(".ds-page-heading").boundingBox();
+  if (!box || !link || !current || !heading) throw new Error("Missing workbook layout");
+  expect(link.x - box.x).toBeGreaterThanOrEqual(28);
+  expect(link.x - box.x).toBeLessThanOrEqual(30);
+  const center = link.y + link.height / 2;
+  expect(center - box.y).toBeGreaterThanOrEqual(24);
+  expect(center - box.y).toBeLessThanOrEqual(32);
+  expect(Math.abs(current.y + current.height / 2 - center)).toBeLessThan(1);
+  expect(current.x + current.width).toBeLessThanOrEqual(box.x + box.width - 28);
+  expect(link.y + link.height).toBeLessThan(heading.y);
+  if (wide) {
+    expect(heading.x - link.x).toBeGreaterThan(100);
+    expect(heading.width).toBe(828);
+    expect(Math.abs(heading.x + heading.width / 2 - box.x - box.width / 2)).toBeLessThan(10);
+    await page.setViewportSize(viewport);
   }
 }
