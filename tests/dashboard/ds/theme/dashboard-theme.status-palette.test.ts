@@ -89,7 +89,7 @@ const HOVERS = [
   {
     control: "plus and minus in Add workers",
     file: "surfaces/sessions/add-workers.tsx",
-    rest: /border-ui-stroke-control bg-(ui-[a-z-]+)/u,
+    rest: /border-ui-stroke bg-(ui-[a-z-]+)/u,
     hover: /const STEP_BUTTON = "[^"]* hover:bg-(ui-[a-z-]+)/u,
   },
   {
@@ -135,6 +135,16 @@ describe("dashboard status palette", () => {
       const hue = named(colors, name);
       const ratio = contrast(hue, mix(hue, named(colors, "panel"), tint));
       assert.ok(ratio >= 4.5, `ui-${name} on its tint is ${ratio.toFixed(2)}:1`);
+    }
+  });
+
+  it.each(STANDS)("matches field edges to cards and separates keyboard focus on a $mode", ({ colors }) => {
+    for (const edge of ["input", "ds-control-border", "field-border", "field-border-hover"]) {
+      assert.equal(paint(colors, edge), named(colors, "stroke"), edge);
+    }
+    for (const surface of SURFACES) {
+      const ratio = contrast(paint(colors, "ds-focus-ring"), named(colors, surface));
+      assert.ok(ratio >= 3, `Focus on ui-${surface} is ${ratio.toFixed(2)}:1`);
     }
   });
 
