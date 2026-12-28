@@ -306,14 +306,17 @@ describe("a running run with an earlier step whose end was not recorded", () => 
   });
 
   const live: readonly Omit<Passed, "expected" | "states">[] = [
-    { name: "it is the last recorded step", stages: [read, save("pending")], history: [["read-it#1.1", "active"]] },
+    { name: "nothing is recorded after it", stages: [read, save("pending")], history: [["read-it#1.1", "active"]] },
     { name: "it runs again after the later step", stages: [read, save("done")], history: [["read-it#1.1", "done"], ["save-it#1.1", "done"], ["read-it#2.1", "active"]] },
     { name: "the later step was only skipped", stages: [read, save("skipped")], history: [["read-it#1.1", "active"], ["save-it#1.1", "skipped"]] },
   ];
-  it.each(live)("stays in progress while $name", ({ stages, history }) => {
+  it.each(live)("stays in progress while $name and stops once the later step starts", ({ stages, history }) => {
     const timeline = project(open("running"), stages, { history });
     assert.deepEqual(labels(timeline), [plain, plainPair]);
     assert.deepEqual([timeline[0].state, timeline[0].substeps[0].state], ["active", "active"]);
+    const started = project(open("running"), [read, save("active")], { history: [...history, ["save-it#3.1", "active"]] });
+    assert.deepEqual(labels(started), [["Not recorded", ["Not recorded"]], plainPair]);
+    assert.deepEqual(started.map(stage => stage.state), ["pending", "active"]);
   });
 });
 
