@@ -95,6 +95,7 @@ it("refuses pause on a terminal run whatever its stale pause and stop fields say
 });
 
 const LIFECYCLE_EXCEPTIONS: readonly (readonly [from: RunState, to: RunState, interrupt: PendingInterrupt, answer: Expected])[] = [
+  ["parked-write", "queued", "pause-requested", "paused"],
   ...(["claimed", "validating", "running"] as const).flatMap(from => [
     [from, "queued", "pause-requested", "paused"] as const,
     [from, "parked-gate", "pause-requested", "paused"] as const,

@@ -156,3 +156,52 @@ export async function loseCheckAtEntry({ database, execution: { lifecycle } }: {
   assert.equal(database.authority.runStateFacts.list(runId).at(-1)?.fact.kind, "claimed");
   return parked;
 }
+
+function finishDamage(): Damage[] {
+  return [
+    changeTail((rows, row) => [...rows, row, { ...row, cursor: PositiveIntSchema.parse(row.cursor + 1) }]),
+    changeTail((rows, row) => {
+      assert.ok(row.fact.kind === "step-finished");
+      return [...rows, { ...row, fact: { ...row.fact, attempt: PositiveIntSchema.parse(row.fact.attempt + 1) } }];
+    }),
+  ];
+}
+
+export function probeFinishDamage(): Damage[] {
+  return [...finishDamage(), changeTail(rows => rows)];
+}
+
+export function commitFinishDamage(): Damage[] {
+  return [...finishDamage(), ...commitDamage(), changeTail((rows, row) => {
+    assert.ok(row.fact.kind === "step-finished");
+    return [...rows, { ...row, fact: { ...row.fact, outcome: "done" } }];
+  })];
+}
+
+export function interruptDamage(): Damage[] {
+  return [
+    ({ lifecycleJournal }) => ({ lifecycleJournal: { ...lifecycleJournal, findRunPause: () => undefined } }),
+    ({ commands }) => ({ commands: { ...commands, listRunPauses: () => [] } }),
+  ];
+}
+
+export async function beforeHold(database: AuthorityDatabase, role: "probe" | "commit", act: () => void, execute: () => Promise<unknown>) {
+  const transact = database.withAuthorityTransaction.bind(database);
+  let reached = false;
+  const finished = () => {
+    const run = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    const last = database.authority.runStateFacts.list(WRITE_FIXTURE_RUN_ID).at(-1)?.fact;
+    return run?.lifecycle.state === "running" && last?.kind === "step-finished" && last.execution.endsWith(`/${role}#${run.claimGeneration}`);
+  };
+  const intercept = vi.spyOn(database, "withAuthorityTransaction").mockImplementation(<Result>(work: (ports: AuthorityRepositories) => Result) => {
+    if (!reached && !database.hasOpenTransaction() && finished()) {
+      reached = true;
+      act();
+    }
+    return transact(work);
+  });
+  try {
+    await execute();
+  } finally { intercept.mockRestore(); }
+  assert.equal(reached, true);
+}

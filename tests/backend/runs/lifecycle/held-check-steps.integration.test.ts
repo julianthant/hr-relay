@@ -3,14 +3,16 @@ import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
 import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
 import { queuedCheckControl } from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
-import { coldPreflightRecheckPort, resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { coldPreflightRecheckPort, resumeSystemPausedRuns, RunLifecycleRefusedError } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { WORK_CONTROL_POLL_MS } from "../../../../src/backend/runtime/workers/worker-loop.js";
 import { reconcileExitedWorker } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { IsoInstantSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { WRITE_FIXTURE_RUN_ID as runId } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { absentProbeEvidence, WRITE_FIXTURE_RUN_ID as runId } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { writeFixtureDescriptor as descriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { operatorEdit, recoverInterruptedCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
+import { beforeHold, commitFinishDamage, interruptDamage, probeFinishDamage } from "../../../support/helpers/backend/held-check-renewal.js";
 import { refuseDamagedHistory } from "../../../support/helpers/backend/held-check-replays.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { reachedHooks } from "../../../support/helpers/backend/reached-hooks.js";
@@ -150,3 +152,219 @@ async function interruptedProbe(loss: typeof losses[number], pause: boolean) {
   assert.deepEqual(reopened.authority.writeAttempts.listByIntent(original.writeIntentId), attempts);
   assert.deepEqual(world.events, ["probe"]);
 }
+
+function answer(h: World, type: "recheck-write" | "resolve-write-absent") {
+  const run = h.database.authority.runs.get(runId);
+  assert.ok(run?.lifecycle.state === "parked-write");
+  const { writeIntentId, intentGeneration } = run.lifecycle;
+  const request = resolutionCommand(type, { runId, expectedVersion: run.version, writeIntentId, intentGeneration }, {});
+  const { occurrenceKeyDigest } = request.payload;
+  assert.equal(h.kernel.execute(type === "recheck-write" ? { ...request, payload: { occurrenceKeyDigest } } : request).state, "applied");
+  return run;
+}
+
+function stopCheck({ kernel, database, clock }: World) {
+  const run = database.authority.runs.get(runId);
+  assert.ok(run?.lifecycle.state === "running");
+  assert.equal(kernel.execute({ commandId: randomUUID(), family: "run", type: "cancel", source: "dashboard", requestedBy: "local-operator",
+    requestedAt: clock.now().toISOString(), target: { runId, expectedVersion: run.version } }).state, "applied");
+}
+
+function signalPause({ scheduler, clock }: World) {
+  const polls = scheduler.pending().filter(entry => entry.deadlineMonotonicMs <= clock.monotonicMs() + WORK_CONTROL_POLL_MS);
+  assert.ok(polls.length > 0);
+  for (const poll of polls) poll.fire();
+}
+
+function loseWorker(h: World, loss: "startup" | "lost claim") {
+  const run = h.database.authority.runs.get(runId);
+  assert.ok(run?.lifecycle.state === "running");
+  if (loss === "startup") startAfterCrash(h);
+  else {
+    const claim = { workerId: run.lifecycle.workerId, claimGeneration: run.claimGeneration };
+    const result = testRunService(h.database, h.clock, descriptor).requeue({ commandId: randomUUID(), runId, expectedVersion: run.version, claim, cause: "recovery" });
+    assert.ok(result.state === "recovery-required" && result.parked);
+  }
+  throw new RunLifecycleRefusedError({ state: "refused", refusal: { reason: "lost" } });
+}
+
+async function restoreAfterResume(h: World, parked: ReturnType<typeof answer>, changes: Parameters<typeof refuseDamagedHistory>[3], recovery: "held" | "cold") {
+  const { database, clock, world } = h;
+  const { writeIntentId } = parkedIntent(database);
+  const attempts = database.authority.writeAttempts.listByIntent(writeIntentId);
+  const events = [...world.events];
+  const paused = database.authority.runs.get(runId);
+  assert.ok(paused?.lifecycle.state === "queued");
+  if (paused.pause) assert.equal(paused.pause.state, "paused");
+  else {
+    const request = { commandId: randomUUID(), runId, expectedVersion: paused.version, origin: "shutdown" };
+    assert.equal(testRunService(database, clock, descriptor).pause(request).state, "applied");
+  }
+  const reopened = h.restart().database;
+  const held = reopened.authority.runs.get(runId);
+  assert.ok(held?.pause?.state === "paused");
+  assert.equal(coldPreflightRecheckPort(testRunService(reopened, clock, descriptor)).restoreColdPreflightRechecks([held], descriptor.id), false);
+  assert.deepEqual(reopened.authority.runs.get(runId), held);
+  const input = { ...h, database: reopened };
+  const beforeRestore = refuseDamagedHistory(input, descriptor, runId, changes);
+  recoverInterruptedCheck({ ...input, beforeRestore }, parked, descriptor, recovery);
+  assert.deepEqual(reopened.authority.writeAttempts.listByIntent(writeIntentId), attempts);
+  assert.deepEqual(world.events, events);
+}
+
+const recoveries = ["held", "cold"] as const;
+const parks = ["unknown", "thrown", "aborted", "closing", "same time"] as const;
+
+it.each(parks.flatMap(park => recoveries.map(recovery => ({ park, recovery }))))(
+  "keeps Pause when the worker parks the Check ($park) until manual Resume through $recovery", async ({ park, recovery }) => {
+    const h = await roundTrip();
+    const { database, clock, world } = h;
+    await h.park();
+    answer(h, "recheck-write");
+    world.events.length = 0;
+    if (park !== "same time") clock.advanceWall(1000);
+    world.probeResults.push({ state: "unknown", reason: "Synthetic inconclusive read", observedAt: clock.now().toISOString() });
+    const { hook, assertReached } = reachedHooks();
+    const pause = () => {
+      operatorEdit(h, "pause");
+      if (park === "aborted") signalPause(h);
+    };
+    if (park === "closing") await beforeHold(database, "probe", pause, () => h.resume());
+    else {
+      world.onProbe = hook("Pause during the Check", pause, park === "thrown" ? "Synthetic failed read" : undefined);
+      await h.resume();
+    }
+    assertReached();
+    const released = database.authority.runs.get(runId);
+    assert.ok(released?.lifecycle.state === "parked-write" && released.pause);
+    assert.equal(released.pause.state, park === "same time" ? "requested" : "paused");
+    const parked = answer(h, "recheck-write");
+    assert.equal(database.authority.runs.get(runId)?.pause?.commandId, released.pause.commandId);
+    await restoreAfterResume(h, parked, [...probeFinishDamage(), ...interruptDamage()], recovery);
+    assert.deepEqual(world.events, ["probe"]);
+  });
+
+it.each((["one", "replaced"] as const).flatMap(request => recoveries.map(recovery => ({ request, recovery }))))(
+  "keeps Pause from the original save ($request request) through its answer and $recovery restoration", async ({ request, recovery }) => {
+    const h = await roundTrip();
+    const { database } = h;
+    await beforeHold(database, "commit", () => {
+      operatorEdit(h, "pause");
+      if (request === "replaced") {
+        operatorEdit(h, "resume");
+        operatorEdit(h, "pause");
+      }
+    }, () => h.park());
+    const released = database.authority.runs.get(runId);
+    assert.ok(released?.lifecycle.state === "parked-write");
+    assert.equal(released.pause?.state, "requested");
+    const parked = answer(h, "recheck-write");
+    const queued = database.authority.runs.get(runId);
+    assert.equal(queued?.pause?.state, "paused");
+    assert.equal(queued?.pause?.commandId, released.pause?.commandId);
+    await restoreAfterResume(h, parked, interruptDamage(), recovery);
+  });
+
+const interruptions = ["failed", "Pause", "Stop", "Pause and Stop"] as const;
+const departures = ["startup", "lost claim"] as const;
+
+it.each(interruptions.flatMap(cause => departures.flatMap(loss => recoveries.map(recovery => ({ cause, loss, recovery })))))(
+  "restores Not saved when $loss follows a $cause commit finish before the park through $recovery", async ({ cause, loss, recovery }) => {
+    await unfinishedCommit(cause, () => loss, recovery);
+  });
+
+it.each((["Pause", "Stop", "Pause and Stop"] as const).flatMap(cause => recoveries.map(recovery => ({ cause, recovery }))))(
+  "restores Not saved when $cause arrives between a failed commit finish and its release through $recovery", async ({ cause, recovery }) => {
+    await unfinishedCommit("failed", h => { interrupt(h, cause); return undefined; }, recovery);
+  });
+
+it.each(recoveries)("keeps Pause when Stop settles the Check after its commit is cancelled through %s", async recovery => {
+  await unfinishedCommit("Pause and Stop", () => undefined, recovery);
+});
+
+function interrupt(h: World, cause: typeof interruptions[number]) {
+  if (cause.startsWith("Pause")) operatorEdit(h, "pause");
+  if (cause.endsWith("Stop")) stopCheck(h);
+}
+
+async function unfinishedCommit(cause: typeof interruptions[number], release: (h: World) => typeof departures[number] | undefined, recovery: "held" | "cold") {
+  const h = await roundTrip();
+  const { database, clock, world } = h;
+  await h.park();
+  const original = answer(h, "resolve-write-absent");
+  clock.advanceWall(1000);
+  world.probeResults.push(absentProbeEvidence(clock.now().toISOString()));
+  const clicks = () => world.events.filter(event => event.startsWith("commit-click:")).length;
+  const before = clicks();
+  let entered = false;
+  const beforeFence = async () => {
+    if (entered) return;
+    entered = true;
+    interrupt(h, cause);
+    if (cause === "failed") throw new Error("Synthetic refusal before fence");
+  };
+  await beforeHold(database, "commit", () => {
+    const loss = release(h);
+    if (loss) loseWorker(h, loss);
+  }, () => h.resume(undefined, undefined, beforeFence));
+  const last = database.authority.runStateFacts.list(runId).at(-1)?.fact;
+  assert.ok(last?.kind === "step-finished" && last.execution.endsWith("/commit#2"));
+  assert.equal(last.outcome, cause === "failed" ? "failed" : "cancelled");
+  const released = database.authority.runs.get(runId);
+  assert.ok(released);
+  const parked = released.lifecycle.state === "queued" ? original : answer(h, "resolve-write-absent");
+  const queued = database.authority.runs.get(runId);
+  assert.equal(queued?.pause?.commandId, released.pause?.commandId);
+  assert.equal(queued?.cancelRequested, undefined);
+  const changes = commitFinishDamage();
+  if (queued?.pause) changes.push(...interruptDamage());
+  if (cause === "Stop") changes.push(({ commands }) => ({ commands: { ...commands, get: id => {
+    const source = commands.get(id);
+    return source?.type === "cancel" ? undefined : source;
+  } } }));
+  await restoreAfterResume(h, parked, changes, recovery);
+  assert.equal(clicks(), before);
+}
+
+it.each(recoveries)("keeps Pause and Stop that arrive while an inconclusive Not saved lookup closes through %s", async recovery => {
+  const h = await roundTrip();
+  const { database, clock, world } = h;
+  await h.park();
+  answer(h, "resolve-write-absent");
+  world.events.length = 0;
+  clock.advanceWall(1000);
+  world.probeResults.push({ state: "unknown", reason: "Synthetic inconclusive read", observedAt: clock.now().toISOString() });
+  await beforeHold(database, "probe", () => { interrupt(h, "Pause and Stop"); }, () => h.resume());
+  const released = database.authority.runs.get(runId);
+  assert.ok(released?.lifecycle.state === "parked-write" && released.cancelRequested);
+  assert.equal(released.pause?.state, "paused");
+  const parked = answer(h, "resolve-write-absent");
+  await restoreAfterResume(h, parked, [...probeFinishDamage(), ...interruptDamage()], recovery);
+  assert.deepEqual(world.events, ["probe"]);
+});
+
+it("refuses a cancelled commit without its earlier Pause and a commit cancelled before that Pause", async () => {
+  const h = await roundTrip();
+  const { database, clock, world } = h;
+  await h.park();
+  answer(h, "resolve-write-absent");
+  clock.advanceWall(1000);
+  world.probeResults.push(absentProbeEvidence(clock.now().toISOString()));
+  const beforeFence = async () => {
+    clock.advanceWall(1000);
+    interrupt(h, "Pause");
+  };
+  await beforeHold(database, "commit", () => { loseWorker(h, "startup"); }, () => h.resume(undefined, undefined, beforeFence));
+  answer(h, "resolve-write-absent");
+  const repositories = h.restart().database.authority;
+  const run = repositories.runs.get(runId);
+  assert.ok(run?.pause?.state === "paused");
+  assert.equal(queuedCheckControl(repositories, run, descriptor), "resume");
+  const { runStateFacts, commands } = repositories;
+  const requestedAt = Date.parse(run.pause.requestedAt);
+  const early = runStateFacts.list(runId).map(row => row.fact.kind === "step-finished" && row.fact.execution.endsWith("/commit#2")
+    || row.fact.kind === "step-started" && row.fact.execution.endsWith("/commit#2")
+    ? { ...row, fact: { ...row.fact, at: IsoInstantSchema.parse(new Date(requestedAt - 1).toISOString()) } } : row);
+  assert.equal(queuedCheckControl({ ...repositories, runStateFacts: { ...runStateFacts, list: () => early } }, run, descriptor), "held");
+  assert.equal(queuedCheckControl({ ...repositories, commands: { ...commands, listRunPauses: () => [] } }, run, descriptor), "held");
+});
