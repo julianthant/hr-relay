@@ -29,12 +29,12 @@ const parkedTaskId = "ucpath/create-termination";
 
 function seedParkedWrite({ run, nodeId, parked, id, at }: Readonly<{ run: RunRecord; nodeId: string; at: string;
   parked: Readonly<{ writeIntentId: string; code: "unknown"; message: string }>; id: (kind: string) => string }>) {
-  const { runId, itemId, workflow, traceId } = run.envelope;
+  const { runId, itemId, workflow, traceId, attempt: runAttempt } = run.envelope;
   const subject = { kind: "person", identifierKind: "eid", bindingDigest: seedDigest, displaySuffix: "SYNTHETIC" } as const;
-  const bindingProof = { kind: "subject-match", version: 1, proofId: id("proof"), runId, attempt: 1, leaseId: id("lease"), taskId: parkedTaskId,
+  const bindingProof = { kind: "subject-match", version: 1, proofId: id("proof"), runId, attempt: runAttempt, leaseId: id("lease"), taskId: parkedTaskId,
     observationId: "ucpath.termination.subject", pageStateId: "ucpath.termination-ready", expected: subject, observed: subject, match: "match",
     observedAt: at, afterPrepareSpanPath: `${traceId}/${nodeId}/prepare` } as const;
-  const bound = { writeIntentId: parked.writeIntentId, generation: 1, runId, runAttempt: 1, bindingProof,
+  const bound = { writeIntentId: parked.writeIntentId, generation: 1, runId, runAttempt, bindingProof,
     bindingProofDigest: deriveWriteBindingProofDigest(bindingProof), fencedAt: at };
   const authorityReason = { version: 1, code: "inline-recovery-unknown", evidence: { kind: "probe", digest: seedDigest } } as const;
   const idempotencyKey = `${seedNamespace}|SYNTHETIC|${runId}`;
@@ -46,9 +46,10 @@ function seedParkedWrite({ run, nodeId, parked, id, at }: Readonly<{ run: RunRec
   return { intent, attempt, nodeId: NodeIdSchema.parse(nodeId) };
 }
 
-type SeedOptions = Readonly<{ profileId: string; now: Date; buildId: string; input: RunRecord["input"]; todayStart: number }>;
+type SeedOptions = Readonly<{ profileId: string; now: Date; buildId: string; input: RunRecord["input"]; todayStart: number;
+  itemId?: string; attempt?: number }>;
 
-function seedContext(slot: SeedSlot, { profileId, now, todayStart, input }: SeedOptions) {
+function seedContext(slot: SeedSlot, { profileId, now, todayStart, input, attempt = 1 }: SeedOptions) {
   const { workflow, day, state } = slot;
   const live = "live" in slot ? slot.live : undefined;
   const key = `${profileId}/${workflow.id}/${day}/${live === undefined ? "" : live.sessionId === undefined ? "live/" : "batch/"}${state}`;
@@ -64,7 +65,7 @@ function seedContext(slot: SeedSlot, { profileId, now, todayStart, input }: Seed
   const claimedAt = new Date(timeMs + Math.min(1000, spacingMs)).toISOString();
   const runId = id("run");
   const traceId = deriveTraceId(workflow.code, runId, capturedInstantClock(enqueuedAt));
-  return { workflow, state, live, id, hash, runId, traceId, enqueuedAt, claimedAt, settledAt, now, input };
+  return { workflow, state, live, id, hash, runId, traceId, enqueuedAt, claimedAt, settledAt, now, input, attempt };
 }
 
 function seedSteps(context: ReturnType<typeof seedContext>) {
@@ -97,12 +98,12 @@ function waitGate(workflow: AnyWorkflowDescriptor, nodes: ReturnType<typeof desc
 type SeedSteps = ReturnType<typeof seedSteps>;
 
 function seedStatus(context: SeedSteps) {
-  const { workflow, state, id, step, runId, traceId, settledAt, live, now, claimedAt } = context;
+  const { workflow, state, id, step, runId, traceId, settledAt, live, now, claimedAt, attempt } = context;
   const claim = { workerId: seedNamespace, claimGeneration: 1 };
   const completionFields = { schemaVersion: 1, expectedVersion: 2, claim, authorizedAt: settledAt } as const;
   const failure = state !== "failed" ? undefined : FailureRecordSchema.parse({
     failureId: id("failure"), fingerprint: sha256Hex(`${seedNamespace}/${workflow.id}/${step.id}`),
-    runId, traceId, attempt: 1, workflowId: workflow.id, nodeId: step.id,
+    runId, traceId, attempt, workflowId: workflow.id, nodeId: step.id,
     code: "RUN_INTERRUPTED_BY_CRASH", summary: "Synthetic example failure", transient: false, writeState: "not-attempted",
     causeChain: [{ code: "RUN_INTERRUPTED_BY_CRASH", summary: "Synthetic example failure", role: "primary", transient: false }],
     remediation: [{ kind: "no-safe-action", message: "This run is synthetic history." }], occurredAt: settledAt,
@@ -130,13 +131,13 @@ function seedLifecycle(status: SeedStatus) {
   return lifecycle;
 }
 
-function seedRecord(status: SeedStatus, { buildId, input }: SeedOptions) {
-  const { runId, workflow, id, traceId, writeNode, enqueuedAt, state, title, live, claimed, settledAt, completionFields, failure } = status;
+function seedRecord(status: SeedStatus, { buildId, input, itemId }: SeedOptions) {
+  const { runId, workflow, id, traceId, writeNode, enqueuedAt, state, title, live, claimed, settledAt, completionFields, failure, attempt } = status;
   const lifecycle = seedLifecycle(status);
   const run = RunRecordSchema.parse({
-    envelope: { runId, workflow: workflow.id, itemId: id("item"), traceId, descriptorVersion: workflow.version,
+    envelope: { runId, workflow: workflow.id, itemId: itemId ?? id("item"), traceId, descriptorVersion: workflow.version,
       contractFingerprint: workflow.contractFingerprint, buildId, configFingerprint: seedDigest,
-      configSnapshotId: id("config"), resolvedInstance: {}, shape: "single", priority: "interactive", dryRun: writeNode === undefined, attempt: 1, enqueuedAt },
+      configSnapshotId: id("config"), resolvedInstance: {}, shape: "single", priority: "interactive", dryRun: writeNode === undefined, attempt, enqueuedAt },
     input,
     lifecycle, claimGeneration: state === "queued" ? 0 : 1, displayName: title,
     ...(live?.sessionId === undefined ? {} : { sessionId: live.sessionId }),

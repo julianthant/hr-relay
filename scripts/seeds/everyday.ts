@@ -6,60 +6,38 @@ import { AssistantProposalOperationSchema, AssistantProposalSnapshotSchema, assi
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { WorkbookLibraryOriginSchema } from "../../src/models/dashboard/workbook-library.js";
 import { SavedWorkbookSchema } from "../../src/models/dashboard/workbooks.js";
-import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/input.js";
 import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
-import { canonicalJsonStringify } from "../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
-import { demoPeople, demoPersonName, demoPlan, previewSeedPlan } from "./everyday-runs.js";
-import { planCopySeed } from "../profiles/seed-copy.js";
-
-export function demoRunInput(workflowId: string, state: string): unknown {
-  if (workflowId === "person-lookup") return { name: demoPersonName(state === "needs-review" ? "interrupted" : state) };
-  if (workflowId !== "onboarding") return undefined;
-  const email = demoPeople[1][2];
-  const { row } = ONBOARDING_INPUT_EXAMPLE.roster;
-  return { ...ONBOARDING_INPUT_EXAMPLE, email, roster: { state: "resolved", row: {
-    binding: { ...row.binding, rowKey: { ...row.binding.rowKey, email } }, references: { ...row.references, legalName: demoPeople[1][0] },
-  } } };
-}
+import { bookContent, bookState, demoId, lookupBook, rosterBook, sampleBooks, sampleRowId, sampleSheetId } from "./everyday-books.js";
+import { demoRunInput } from "./everyday-inputs.js";
+import { demoPlan, namedPerson, previewSeedPlan } from "./everyday-runs.js";
+import { pacificDayStart, planCopySeed } from "../profiles/seed-copy.js";
 
 type Authority = AuthorityDatabase["authority"];
 type Seed = Readonly<{ now: Date; profileId: string }>;
-const demoId = (...parts: string[]) => deriveStableUuid("relay-docs-demo", parts.join("/"));
 
-const books = [
-  ["Sample Work Study Roster.xlsx", "Award status", ["Verified", "Pending review", "Verified", "Not awarded"], ["Work Study", "Fall 2026"], true, 2],
-  ["Sample Onboarding Tracker.xlsx", "Next step", ["Review complete", "Review hiring plan", "Verify I-9", "Send offer"], ["Onboarding"], true, 26],
-  ["Sample Person Lookup Results.xlsx", "HR status", ["Active", "Active", "Inactive", "Active"], [], false, 5],
-  ["Sample Separations Log.xlsx", "Separation status", ["Filed", "Waiting on timecard", "Filed", "Needs review"], ["Separations"], false, 74],
-  ["Sample Emergency Contacts.xlsx", "Form status", ["Updated", "Scan to review", "Updated", "Missing phone"], ["Emergency Contact"], false, 196],
-  ["Sample Hiring Plan.xlsx", "Plan status", ["Approved", "Draft", "Approved", "Waiting on budget"], ["Onboarding", "Fall 2026"], false, 410],
-  ["Sample Timekeeper Contacts.xlsx", "Timecard group", ["Group A", "Group B"], [], false, 1130],
-] as const;
-const [rosterBook, , lookupBook] = books;
-const bookState = (states: readonly string[], index: number) => states[index % states.length];
-
-function lookupOrigin({ now, profileId }: Seed) {
-  const run = planCopySeed({ now, existing: [], modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities, profileId,
-    buildId: COPY_HISTORY_SEED_BUILD }).runs.find(row => row.workflow.id === "person-lookup" && row.state === "succeeded");
-  if (run === undefined) throw new Error("docs-demo-lookup-run-missing");
-  const { runId, enqueuedAt } = run.run.envelope;
-  return WorkbookLibraryOriginSchema.parse({ kind: "workflow", runId, partitionDay: searchPartitionDay(new Date(enqueuedAt)), workflowId: run.workflow.id,
-    workflowLabel: run.workflow.label, rowCount: demoPeople.length, rowSubject: "person" });
+function lookupResults({ now, profileId }: Seed) {
+  const row = planCopySeed({ now, existing: [], modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities, profileId,
+    buildId: COPY_HISTORY_SEED_BUILD }).runs.find(({ workflow, state }) => workflow.id === "person-lookup" && state === "succeeded");
+  if (row === undefined) throw new Error("docs-demo-lookup-run-missing");
+  const { workflow, run: { envelope: { runId, enqueuedAt }, displayName, updatedAt } } = row;
+  const people = [namedPerson(displayName)];
+  const origin = WorkbookLibraryOriginSchema.parse({ kind: "workflow", runId, partitionDay: searchPartitionDay(new Date(enqueuedAt)), workflowId: workflow.id,
+    workflowLabel: workflow.label, rowCount: people.length, rowSubject: "person" });
+  return { book: { ...lookupBook, people }, origin, savedAt: updatedAt };
 }
 
 function seedWorkbooks(repository: Authority["workbooks"], seed: Seed): string {
   const at = seed.now.toISOString(), current = new Map<string, string>();
-  for (const [name, column, states, tags, pinned, hours] of books) {
-    const values = [["Name", "EID", "Email", column], ...demoPeople.map((person, index) => [...person, bookState(states, index)])];
-    const origin = name === lookupBook[0] ? lookupOrigin(seed) : { kind: "local" as const };
-    const libraryId = demoId(name, sha256Hex(canonicalJsonStringify({ values, tags, pinned, origin })));
+  const saved = sampleBooks.map(book => book === lookupBook ? lookupResults(seed)
+    : { book, origin: { kind: "local" as const }, savedAt: new Date(seed.now.getTime() - book.ageHours * 3_600_000).toISOString() });
+  for (const { book, origin, savedAt } of saved) {
+    const { name, tags, pinned } = book, { values, libraryId } = bookContent(book, origin);
     current.set(name, libraryId);
     if (repository.read(libraryId) === undefined) {
-      const savedAt = new Date(seed.now.getTime() - hours * 3_600_000).toISOString();
       const workbook = { name, libraryId, themes: [], hasFormulas: false,
-        sheets: [{ id: "roster", name: "Roster", hidden: [], width: values[0]?.length, headerRow: 1,
-          rows: values.map((cells, index) => ({ id: `row-${index + 1}`, cells: cells.map(value => ({ value })) })) }] };
+        sheets: [{ id: sampleSheetId, name: "Roster", hidden: [], width: values[0]?.length, headerRow: 1,
+          rows: values.map((cells, index) => ({ id: sampleRowId(index), cells: cells.map(value => ({ value })) })) }] };
       repository.create(SavedWorkbookSchema.parse({ libraryId, version: 1, createdAt: savedAt, savedAt, workbook }), origin);
     }
     const changes = [...(pinned ? [{ kind: "pin" as const }] : []), ...(tags.length === 0 ? [] : [{ kind: "set-tags" as const, tags: [...tags] }])];
@@ -71,13 +49,44 @@ function seedWorkbooks(repository: Authority["workbooks"], seed: Seed): string {
     if (!kept.has(libraryId)) repository.libraryAction(libraryId,
       { operationId: demoId(libraryId, "remove"), expectedRevision: state.revision, expectedVersion: version, change: { kind: "remove" } }, at);
   }
-  const roster = current.get(rosterBook[0]);
+  const roster = current.get(rosterBook.name);
   if (roster === undefined) throw new Error("docs-demo-roster-missing");
   return roster;
 }
 
 const plain = (text: string) => ({ kind: "plain" as const, text });
-const usage = { state: "measured" as const, inputTokens: 0, outputTokens: 0, totalTokens: 0, callCount: 0 };
+const measured = (inputTokens: number, outputTokens: number) =>
+  ({ state: "measured" as const, inputTokens, outputTokens, totalTokens: inputTokens + outputTokens, callCount: 2 });
+const question = "Who on the Work Study roster is still pending review?";
+const proposedDocument = "4510";
+
+type Turn = Readonly<{ key: string; text: string; asked: string; answered: string; usage: ReturnType<typeof measured> }>;
+type Reply = Pick<NonNullable<AssistantM1Settlement["reply"]>, "kind" | "parts" | "actionId" | "modelText">;
+
+function openChat(history: Authority["assistantHistory"], { conversationId, title, at }: Readonly<{ conversationId: string; title: string; at: string }>) {
+  const created = history.apply({ operation: "create", conversationId, title }, at);
+  if (created.state !== "saved") throw new Error("docs-demo-chat-not-saved");
+  let revision = created.revision;
+  return ({ key, text, asked, answered, usage }: Turn, reply: (accepted: { revision: number; messageId: string }) => Reply) => {
+    const messageId = deriveStableUuid(conversationId, `${key}-ask`);
+    const accepted = history.accept({ conversationId, expectedRevision: revision, messageId, text, modelText: text, subjectRef: null,
+      attachments: [], proposalAnswer: null, now: asked });
+    if (accepted.state !== "accepted") throw new Error("docs-demo-chat-not-saved");
+    const settled = history.settle(accepted, { delivery: "answered", usage,
+      reply: { id: deriveStableUuid(conversationId, `${key}-reply`), ...reply({ revision: accepted.revision, messageId }) } }, answered);
+    if (settled === undefined) throw new Error("docs-demo-chat-not-saved");
+    revision = settled;
+  };
+}
+
+function pendingReply(roster: string): Reply {
+  const pending = rosterBook.people.filter((_, index) => bookState(rosterBook, index) === "Pending review");
+  const count = `${String(pending.length)} people on `;
+  return { kind: "answer", modelText: `${count}Sample Work Study Roster are pending review: ${pending.map(([name, eid]) => `${name} (${eid})`).join(", ")}.`, parts: [
+    { kind: "text", runs: [plain(count),
+      { kind: "link", label: "Sample Work Study Roster", target: { kind: "workbook", libraryId: roster } }, plain(" are pending review:")] },
+    { kind: "bullets", items: pending.map(([name, eid]) => [{ kind: "value", value: name }, plain(" · EID "), { kind: "value", value: eid }]) }] };
+}
 
 function seedChat({ assistantHistory: history, assistantProposals: proposals }: Authority, { now, profileId }: Seed, roster: string): void {
   const at = now.toISOString(), conversationId = demoId("assistant-proposal", roster), id = (part: string) => deriveStableUuid(conversationId, part);
@@ -88,40 +97,25 @@ function seedChat({ assistantHistory: history, assistantProposals: proposals }: 
     history.apply({ operation: "clear", conversationId: chat.id, expectedRevision: chat.revision }, at);
   }
   if (complete) return;
-  const created = history.apply({ operation: "create", conversationId, title: "Review today’s sample queue" }, at);
-  if (created.state !== "saved") throw new Error("docs-demo-chat-not-saved");
-  let revision = created.revision;
-  type Reply = Pick<NonNullable<AssistantM1Settlement["reply"]>, "kind" | "parts" | "actionId">;
-  const turn = (key: string, text: string, reply: (accepted: { revision: number; messageId: string }) => Reply) => {
-    const messageId = id(`${key}-ask`);
-    const accepted = history.accept({ conversationId, expectedRevision: revision, messageId, text, modelText: text, subjectRef: null,
-      attachments: [], proposalAnswer: null, now: at });
-    if (accepted.state !== "accepted") throw new Error("docs-demo-chat-not-saved");
-    const settled = history.settle(accepted, { delivery: "answered", usage,
-      reply: { id: id(`${key}-reply`), modelText: "Sample reply.", ...reply({ revision: accepted.revision, messageId }) } }, at);
-    if (settled === undefined) throw new Error("docs-demo-chat-not-saved");
-    revision = settled;
-  };
-  const pending = demoPeople.filter((_, index) => bookState(rosterBook[2], index) === "Pending review");
-  turn("roster", "Who on the Work Study roster is still pending review?", () => ({ kind: "answer", parts: [
-    { kind: "text", runs: [plain(`${String(pending.length)} people on `),
-      { kind: "link", label: "Sample Work Study Roster", target: { kind: "workbook", libraryId: roster } }, plain(" are pending review:")] },
-    { kind: "bullets", items: pending.map(([name, eid]) => [{ kind: "value", value: name }, plain(" · EID "), { kind: "value", value: eid }]) }] }));
   const descriptor = WORKFLOW_MODULES.find(module => module.descriptor.id === "separations")?.descriptor;
   if (descriptor === undefined) throw new Error("docs-demo-workflow-missing");
-  const [person] = demoPeople[4], documentNumber = "4510";
+  const spanMs = Math.min(360_000, now.getTime() - pacificDayStart(now));
+  const [asked, answered, requested, proposed] = [360, 351, 120, 108].map(part => new Date(now.getTime() - Math.floor(spanMs * part / 360)).toISOString());
+  const turn = openChat(history, { conversationId, title: question, at: asked });
+  turn({ key: "roster", text: question, asked, answered, usage: measured(6_420, 118) }, () => pendingReply(roster));
   let issued: AssistantProposalSnapshot | undefined;
-  turn("start", `Start a Separations dry run for ${person}, document ${documentNumber}.`, ({ revision: rendered, messageId }) => {
-    const draft = { label: `Start ${descriptor.label}`, dryRun: true, effect: startEffect(descriptor, true),
-      options: { browserMode: "headless" as const, captureBrowserScreenshots: false, priority: "interactive" as const },
-      rows: [{ id: id("proposal-row"), ordinal: 1, title: person, display: { kind: "document" as const, documentNumber },
-        operation: AssistantProposalOperationSchema.parse({ kind: "workflow-start", workflowId: descriptor.id, submission: { documentNumber },
-          reviewed: sha256Hex("relay-docs-demo-proposal") }) }] };
-    const base = { id: id("proposal"), profileId, conversationId, revision: rendered, renderedMessageId: id("start-reply"), sourceMessageId: messageId,
-      createdAt: at, ...proposalStep(draft), options: draft.options, rows: draft.rows };
-    issued = AssistantProposalSnapshotSchema.parse({ ...base, renderedDigest: assistantProposalDigest(base) });
-    return { kind: "proposal", actionId: issued.id, parts: assistantProposalParts(draft) };
-  });
+  turn({ key: "start", text: `Start a Separations dry run for document ${proposedDocument}.`, asked: requested, answered: proposed, usage: measured(6_910, 74) },
+    ({ revision, messageId }) => {
+      const draft = { label: `Start ${descriptor.label}`, dryRun: true, effect: startEffect(descriptor, true),
+        options: { browserMode: "headless" as const, captureBrowserScreenshots: false, priority: "interactive" as const },
+        rows: [{ id: id("proposal-row"), ordinal: 1, title: proposedDocument, display: { kind: "document" as const, documentNumber: proposedDocument },
+          operation: AssistantProposalOperationSchema.parse({ kind: "workflow-start", workflowId: descriptor.id,
+            submission: { documentNumber: proposedDocument }, reviewed: sha256Hex("relay-docs-demo-proposal") }) }] };
+      const base = { id: id("proposal"), profileId, conversationId, revision, renderedMessageId: id("start-reply"), sourceMessageId: messageId,
+        createdAt: proposed, ...proposalStep(draft), options: draft.options, rows: draft.rows };
+      issued = AssistantProposalSnapshotSchema.parse({ ...base, renderedDigest: assistantProposalDigest(base) });
+      return { kind: "proposal", actionId: issued.id, modelText: `Proposed a Separations dry run for document ${proposedDocument}.`, parts: assistantProposalParts(draft) };
+    });
   if (issued !== undefined) proposals.issue(issued);
 }
 
