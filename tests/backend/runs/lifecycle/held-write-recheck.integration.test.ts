@@ -29,11 +29,19 @@ afterEach(cleanup);
 
 const origins = ["original", "read-back", "probe", "lost claim", "crash"] as const;
 
-async function shutdown(harness: Awaited<ReturnType<typeof roundTrip>>, database: AuthorityDatabase) {
+async function shutdown(harness: Awaited<ReturnType<typeof roundTrip>>, database: AuthorityDatabase, boundary?: "validating" | "running") {
   const { profile, clock } = harness;
   const activity = composeProfileActivity({ admission: profile.admission, database, clock, lifecycle: testRunService(database, clock),
     supervisor: { snapshot: () => [], stopAll: async () => [] } });
-  activity.requestShutdown(profile.admission.profileBinding.profileId);
+  const request = () => activity.requestShutdown(profile.admission.profileBinding.profileId);
+  if (boundary === undefined) request();
+  else {
+    const report = await harness.resume(undefined, async () => {
+      if (database.authority.runs.get(runId)?.lifecycle.state === boundary) request();
+    });
+    assert.deepEqual(report.outcomes[0], { state: "abandoned", runId, reason: "paused" });
+    assert.deepEqual(database.authority.runs.get(runId)?.lifecycle, { state: "queued", requeuedFrom: "recovery" });
+  }
   await activity.awaitCancellation();
   assert.equal(database.authority.runs.admission().state, "draining");
   const reopened = harness.restart().database;
@@ -45,7 +53,8 @@ async function shutdown(harness: Awaited<ReturnType<typeof roundTrip>>, database
   return reopened;
 }
 
-async function reopenPausedCheck(origin: typeof origins[number], twice: boolean) {
+type Boundary = "validating" | "running";
+async function reopenPausedCheck(origin: typeof origins[number], twice: boolean, boundary?: Boundary, live = false) {
   const descriptor = origin === "read-back" ? writeFixtureSaveDescriptor : writeFixtureDescriptor;
   const harness = await roundTrip(descriptor, undefined, descriptor);
   const { database, clock, world, kernel, profile } = harness;
@@ -86,25 +95,56 @@ async function reopenPausedCheck(origin: typeof origins[number], twice: boolean)
   if (repark) assert.notDeepEqual(latest.lifecycle, first.lifecycle);
   const prior = check(latest.version);
   assert.equal(kernel.execute(prior).state, "applied");
-  const firstOpen = await shutdown(harness, database);
+  const queued = database.authority.runs.get(runId);
+  assert.ok(queued);
+  const before = parkedIntent(database), attempts = database.authority.writeAttempts.listByIntent(intent.writeIntentId);
+  const firstOpen = await shutdown(harness, database, boundary);
   const pause = firstOpen.authority.runs.get(runId);
   assert.ok(pause?.pause?.origin === "shutdown");
   const pending = parkedIntent(firstOpen);
+  assert.deepEqual(pending, before);
+  assert.deepEqual(firstOpen.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
+  assert.equal(pause.claimGeneration, latest.claimGeneration + Number(boundary !== undefined));
   const reopened = twice ? await shutdown(harness, firstOpen) : firstOpen;
   assert.deepEqual(reopened.authority.runs.get(runId), pause);
   assert.deepEqual(parkedIntent(reopened), pending);
   const { configSnapshotId, configFingerprint } = latest.envelope;
   const held = unverifiedWriteDescriptor();
   assert.ok(launchRefusal(held, false, { inputs: [latest.input.parsed.value] }));
-  const lifecycle = testRunService(reopened, clock, held);
+  const lifecycle = testRunService(reopened, clock, live ? descriptor : held);
   const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
   const projection = createOperatorQueueProjection({ database: reopened, clock, reader: lifecycle, stateRoot: profile.stateRoot, appVersion: "0.1.0",
     descriptorSetHash: latest.envelope.contractFingerprint, ledger: createTransactionHistory(reopened.authority), descriptors });
   const row = reopened.withAuthorityReadSnapshot(() => projection.queueSurface(runId));
   assert.equal(row?.pauseControl?.command, "resume");
   assert.equal(row?.actions.some(action => ["pause", "rename", "bump"].includes(action.key)), false);
-  assert.equal(reopened.authority.lifecycleJournal.findRunRevision(runId, pause.version)?.commandId, pause.pause.commandId);
-  if (twice) rejectCompetingPauses(reopened, pause.version);
+  const journal = reopened.authority.lifecycleJournal;
+  const proof = new Map<string, string>();
+  if (boundary !== undefined) {
+    for (let version = queued.version + 1; version <= pause.version; version++) {
+      const command = journal.findRunRevision(runId, version);
+      assert.ok(command);
+      proof.set(String(version), command.commandId);
+    }
+    assert.equal(journal.findRunRevision(runId, queued.version + 1)?.operation, "claim-next");
+    assert.equal(journal.findRunRevision(runId, queued.version + 2)?.operation, "worker-transition");
+    assert.equal(journal.findRunRevision(runId, pause.version - 1)?.commandId, pause.pause.commandId);
+    assert.equal(journal.findRunRevision(runId, pause.version)?.operation, "acknowledge-pause");
+    for (const hidden of proof.values()) {
+      const transaction = reopened.withAuthorityTransaction.bind(reopened);
+      const intercept = vi.spyOn(reopened, "withAuthorityTransaction").mockImplementation(
+        <Result>(work: (repositories: AuthorityRepositories) => Result) => transaction(repositories => work({
+          ...repositories, lifecycleJournal: { ...repositories.lifecycleJournal,
+            findAuditByCommand: id => id === hidden ? undefined : repositories.lifecycleJournal.findAuditByCommand(id) },
+        })));
+      try {
+        assert.deepEqual(lifecycle.resumePaused({ commandId: randomUUID(), runId, expectedVersion: pause.version }),
+          { state: "refused", refusal: { reason: "policy-refused" } });
+        assert.deepEqual(reopened.authority.runs.get(runId), pause);
+      } finally { intercept.mockRestore(); }
+    }
+  } else assert.equal(journal.findRunRevision(runId, pause.version)?.commandId, pause.pause.commandId);
+  if (twice && boundary === undefined) rejectCompetingPauses(reopened, pause.version);
   const ids = { uuid: randomUUID };
   const operator = createCommandKernel({ authority: reopened, clock, ids, lifecycle, descriptors, appVersion: "0.1.0",
     configIdentity: { configSnapshotId, configFingerprint }, workerRuntime: { pool: unusedWorkerPool() },
@@ -126,7 +166,7 @@ async function reopenPausedCheck(origin: typeof origins[number], twice: boolean)
     preflight: { currentScope: () => scope, admission: { prepare: async () => { throw refusal; }, assertReady: () => assert.fail("Preflight refused") } },
   });
   const cold = () => assert.rejects(workers.ensureRunning(held.id), error => error instanceof Error && error.cause === refusal);
-  return { reopened, operator, clock, world, check, prior, latest, intent, claim, cold, sibling, workers, lostClaimId };
+  return { reopened, operator, clock, world, check, prior, latest, intent, claim, cold, sibling, workers, lostClaimId, proof };
 }
 
 function rejectCompetingPauses(database: AuthorityDatabase, version: number) {
@@ -153,8 +193,28 @@ it.each(origins)("requires the latest %s park and every earlier held Check on cl
 
 it("keeps the advancing Pause through two shutdowns and reopens before Resume, held claim and cold restore", () => exerciseCheck("original", true));
 
-async function exerciseCheck(origin: typeof origins[number], twice: boolean) {
-  const { reopened, operator, clock, world, check, prior, latest, intent, claim, cold, sibling, workers, lostClaimId } = await reopenPausedCheck(origin, twice);
+it.each(["validating", "running"] as const)("authenticates a Check paused while %s through held claim and cold restoration", boundary =>
+  exerciseCheck("original", true, boundary));
+
+it("allows manual Resume of a claimed shutdown Check without a launch hold", async () => {
+  const { reopened, operator, clock, world, cold, workers, latest, intent, sibling } = await reopenPausedCheck("original", false, "validating", true);
+  const { runs, writeAttempts } = reopened.authority;
+  const paused = runs.get(runId);
+  assert.ok(paused?.pause);
+  const attempts = writeAttempts.listByIntent(intent.writeIntentId);
+  assert.equal(attempts.length, 1);
+  assert.equal(operator.execute({ family: "run", type: "resume", commandId: randomUUID(), target: { runId, expectedVersion: paused.version },
+    requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard" }).state, "applied");
+  await cold();
+  requireStoppedPool(await workers.pool.stopAll("shutdown"));
+  assert.deepEqual(runs.get(runId)?.lifecycle, latest.lifecycle);
+  assert.deepEqual(runs.get(sibling.envelope.runId), sibling);
+  assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
+  assert.deepEqual(world.events, []);
+});
+
+async function exerciseCheck(origin: typeof origins[number], twice: boolean, boundary?: Boundary) {
+  const { reopened, operator, clock, world, check, prior, latest, intent, claim, cold, sibling, workers, lostClaimId, proof } = await reopenPausedCheck(origin, twice, boundary);
   const { runs, writeAttempts, commandAudits, timelineEvents } = reopened.authority;
   const paused = runs.get(runId);
   assert.ok(paused?.pause?.origin === "shutdown");
@@ -195,6 +255,7 @@ async function exerciseCheck(origin: typeof origins[number], twice: boolean) {
   const restoreId = lifecycleCommandId("held-write-recheck", { runId, version: queued.version });
   const transaction = reopened.withAuthorityTransaction.bind(reopened);
   const hiddenAudits = new Map<string, string>([
+    ...proof,
     ["pause", paused.pause.commandId],
     ["resume", lifecycleCommandId("operator-resume", resume.commandId)],
     ["rename", lifecycleCommandId("operator-rename", rename.commandId)],
@@ -247,7 +308,7 @@ async function exerciseCheck(origin: typeof origins[number], twice: boolean) {
   assert.deepEqual(final.lifecycle, latest.lifecycle);
   assert.equal(final.version, queued.version + 1);
   assert.equal(final.displayName, "Reviewed check");
-  assert.equal(final.claimGeneration, latest.claimGeneration);
+  assert.equal(final.claimGeneration, paused.claimGeneration);
   const retained = parkedIntent(reopened);
   assert.ok(retained.status === "parked" && retained.recheck === undefined);
   assert.equal(retained.currentAttemptId, intent.currentAttemptId);
