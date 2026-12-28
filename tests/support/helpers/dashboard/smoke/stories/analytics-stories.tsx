@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { useState } from "react";
 import { ActivityReport } from "../../../../../../src/dashboard/surfaces/activity/activity.js";
 import type { ActivityBrowse, ActivityDrilldownData } from "../../../../../../src/dashboard/surfaces/activity/activity-drilldown-model.js";
@@ -130,6 +130,19 @@ const LIST = {
   unavailable: drill("A workflow with no runs in the period", { workflow: "nowhere" }, 'text="This workflow has no runs in the selected period"'),
 } satisfies Record<ActivityDrilldownData["state"], Story>;
 
+type Box = NonNullable<Awaited<ReturnType<Locator["boundingBox"]>>>;
+
+function checkTooltipBounds(box: Box | null, nav: Box | null, viewport: ReturnType<Page["viewportSize"]>, before: Box) {
+  if (!box || !nav || !viewport || box.x < 0 || box.x + box.width > viewport.width || box.y < 0 ||
+    box.y + box.height > before.y || (box.y < nav.y + nav.height + 2 && box.y + box.height > nav.y - 2)) {
+    throw new Error("The full label must fit clear of the path focus ring and Logs heading");
+  }
+}
+
+function checkLogsHeading(before: Box, after: Box | null) {
+  if (!after || after.x !== before.x || after.y !== before.y || after.width !== before.width || after.height !== before.height) throw new Error("The Logs heading moved");
+}
+
 async function inspectLogPath(page: Page) {
   const path = page.getByRole("navigation", { name: "Analytics breadcrumbs" });
   const first = path.getByRole("button", { name: "Analytics", exact: true });
@@ -159,11 +172,8 @@ async function inspectLogPath(page: Page) {
     const nav = await path.boundingBox();
     const after = await heading.boundingBox();
     const viewport = page.viewportSize();
-    if (!box || !nav || !viewport || box.x < 0 || box.x + box.width > viewport.width || box.y < 0 ||
-      box.y + box.height > before.y || (box.y < nav.y + nav.height + 2 && box.y + box.height > nav.y - 2)) {
-      throw new Error("The full label must fit clear of the path focus ring and Logs heading");
-    }
-    if (!after || after.x !== before.x || after.y !== before.y || after.width !== before.width || after.height !== before.height) throw new Error("The Logs heading moved");
+    checkTooltipBounds(box, nav, viewport, before);
+    checkLogsHeading(before, after);
   };
   await logs.focus();
   await page.keyboard.press("Shift+Tab");
