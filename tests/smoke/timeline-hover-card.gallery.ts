@@ -3,11 +3,11 @@ import { expect, saveStateFrame, test } from "../support/helpers/dashboard/smoke
 
 const STORY = "run-panel/timeline/hover-card";
 
-async function mount(page: Page, story: string) {
+async function mount(page: Page, story: string | { labels: string[]; active: number }) {
   await page.evaluate(id => {
     const render: unknown = Reflect.get(window, "mount");
     if (typeof render !== "function") throw new Error("Missing gallery mount");
-    Reflect.apply(render, window, [{ story: id }]);
+    Reflect.apply(render, window, [typeof id === "string" ? { story: id } : id]);
   }, story);
 }
 
@@ -15,6 +15,110 @@ test.use({ viewport: { width: 1280, height: 720 } });
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
+});
+
+async function checkStrip(page: Page, width: number, labels: string[]) {
+  await page.setViewportSize({ width, height: width === 1440 ? 900 : 720 });
+  await page.getByRole("main").evaluate((main, collapsed) => {
+    main.style.marginLeft = collapsed ? "0px" : "var(--ds-sidebar-width)";
+  }, width === 1024);
+  const timeline = page.getByRole("navigation", { name: "Run timeline" });
+  const column = await page.locator(".dashboard-log-column").boundingBox();
+  expect(column!.width).toBe(width === 1440 ? 812 : 652);
+  const names = timeline.locator(".log-word > span:visible");
+  await expect(names).toHaveText(labels);
+  const bars = await timeline.locator(".log-word + span").evaluateAll(nodes => nodes.map(node => {
+    const { x, y, width, right } = node.getBoundingClientRect();
+    return { x, y, width, right };
+  }));
+  expect(bars).toHaveLength(labels.length);
+  for (const [index, bar] of bars.entries()) {
+    const name = names.nth(index);
+    await expect(name).toHaveCSS("white-space", "nowrap");
+    const label = await name.boundingBox();
+    expect(Math.abs(bar.width - bars[0].width)).toBeLessThan(1);
+    expect(bar.y).toBe(bars[0].y);
+    expect(label!.y + label!.height).toBeLessThan(bar.y);
+    expect(label!.x).toBeGreaterThanOrEqual(bar.x);
+    expect(label!.x + label!.width).toBeLessThanOrEqual(bar.right);
+  }
+}
+
+async function checkCardFit(page: Page, name: string, metadata?: string) {
+  const card = page.locator(".ds-tooltip--card > .log-step-card");
+  const title = card.locator(".log-step-card-title");
+  const meta = card.locator(".log-step-card-meta");
+  await expect(title).toBeVisible();
+  await expect(title).toHaveText(name);
+  await expect(title).toHaveCSS("text-overflow", "clip");
+  await expect(meta).toBeVisible();
+  await expect(meta).toHaveCSS("white-space", "nowrap");
+  for (const part of [card, title, meta]) {
+    expect(await part.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
+  }
+  const heading = await title.boundingBox();
+  const status = await meta.boundingBox();
+  expect(heading!.x + heading!.width).toBeLessThanOrEqual(status!.x);
+  if (metadata !== undefined) {
+    await expect(meta).toHaveText(metadata);
+    expect(heading!.height).toBeGreaterThan(status!.height);
+  }
+}
+
+async function checkCard(page: Page, name: string, metadata?: string) {
+  const step = page.getByRole("navigation", { name: "Run timeline" }).getByRole("group", { name: name + " · " });
+  await step.focus();
+  await checkCardFit(page, name, metadata);
+  await expect(step).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".ds-tooltip--card > .log-step-card .log-step-card-title")).toBeHidden();
+  await step.locator(".log-word > span").hover();
+  await checkCardFit(page, name, metadata);
+}
+
+test("crowded timeline names stay above their bars and reveal the full step on focus and hover", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const lookup = ["Search for person", "Cross-check identity", "Read employment status", "Read CRM dates"];
+  await mount(page, { labels: lookup, active: 1 });
+  const timeline = page.getByRole("navigation", { name: "Run timeline" });
+  for (const width of [1280, 1024]) {
+    await checkStrip(page, width, lookup);
+  }
+  const onboarding = [
+    "Read and validate hire data", "Check UCPath duplicates", "Search I-9 profiles", "Review UCPath hire findings",
+    "Create or reuse the I-9 record", "File and verify the UCPath hire", "Fill verified master results",
+  ];
+  await mount(page, { labels: onboarding, active: 0 });
+  await checkStrip(page, 1440, onboarding);
+  const active = timeline.locator('[aria-current="step"]');
+  await expect(active).toHaveCount(1);
+  await expect(active.locator(".log-meta > span")).toHaveText("In progress");
+  await expect(active.locator(".log-meta > span")).toBeVisible();
+  const title = active.locator(".log-word > span");
+  await expect(title).toHaveText("Read and validate hire data");
+  expect((await title.boundingBox())!.width).toBeLessThan(112);
+  await expect(title).toHaveCSS("overflow", "hidden");
+  await expect(title).toHaveCSS("text-overflow", "ellipsis");
+  expect(await title.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  await checkCard(page, "Read and validate hire data");
+  const i9 = ["Read and approve PDFs", "Look up in roster", "Check retention and collect results", "Save results and append to the tracker"];
+  await mount(page, { labels: i9, active: 3 });
+  await checkCard(page, "Check retention and collect results", "Done · 14s");
+  await mount(page, "run-panel/timeline/long-duo");
+  for (const width of [1280, 1024]) {
+    await checkStrip(page, width, ["Extract", "Check", "Timecard", "Approve", "Terminations", "UCPath", "Finalize"]);
+  }
+  const short = timeline.getByRole("group", { name: /^Pending terminations · /u }).locator(".log-word > span");
+  await expect(short).toHaveCSS("white-space", "nowrap");
+  await expect(short).toHaveCSS("text-overflow", "ellipsis");
+  const current = timeline.locator('[aria-current="step"] .log-word > span');
+  expect(await current.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await checkCard(page, "Pending terminations");
+  await mount(page, STORY);
+  const running = timeline.getByRole("button", { name: /^Read timecard · /u });
+  await expect(running.locator(".log-word > span")).toBeVisible();
+  await expect(timeline.locator('[aria-current="step"] .log-meta > span')).toHaveText("In progress");
+  await expect(running.locator(".log-meta > span")).toBeVisible();
 });
 
 test("the current step keeps focus when Duo begins and clears", async ({ page }) => {
