@@ -67,6 +67,26 @@ const CONTENTS = {
 
 type View = "independent" | "workflow-tooltip"
   | "chart-hover" | "chart-focus" | "dates" | "custom" | "workflows" | "focus" | "range-30d" | "range-90d" | "range-refused" | "period-updating" | "one-workflow" | "workflow-details";
+async function inspectChart(page: Page, input: "pointer" | "keyboard") {
+  const legend = history(page).locator(".analytics-legend");
+  const failed = legend.getByRole("button", { name: "Open failed runs" });
+  await failed.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const positions = () => legend.evaluate(node => {
+    const top = node.getBoundingClientRect().top;
+    const table = document.querySelector('table[aria-label="Workflows"]');
+    if (!table) throw new Error("Missing Workflows table");
+    return [...node.querySelectorAll("dd"), table].map(item => item.getBoundingClientRect().top - top);
+  });
+  const before = await positions();
+  const cells = page.getByRole("grid", { name: "Runs per day" }).getByRole("gridcell");
+  if (input === "pointer") await cells.nth(4).hover();
+  else await cells.first().press("End");
+  await failed.waitFor({ state: "detached" });
+  const after = await positions();
+  if (before.some((top, index) => top !== after[index])) throw new Error(`Chart inspection moved metrics or Workflows from ${before.join(", ")} to ${after.join(", ")}`);
+}
+
 const PICK = {
   independent: scene("A month of runs, a week of workflows and 90 days of Assistant usage", {
     play: async page => {
@@ -79,11 +99,11 @@ const PICK = {
   "workflow-tooltip": scene("Full workflow name on hover", { report: { scenario: "long-name" },
     play: then(selectLongWorkflow, async page => page.getByRole("button", { name: /^Separations for/u }).locator(".truncate").hover()), story: { ready: "role=tooltip" } }),
   "chart-hover": scene("Runs figures for the day under the pointer", {
-    play: async page => page.getByRole("grid", { name: "Runs per day" }).getByRole("gridcell").nth(4).hover(),
+    play: page => inspectChart(page, "pointer"),
     story: { ready: '[data-analytics-period]:text-is("Sep 24, 2026")' },
   }),
   "chart-focus": scene("Runs figures for the last day by keyboard", {
-    play: async page => page.getByRole("grid", { name: "Runs per day" }).getByRole("gridcell").first().press("End"),
+    play: page => inspectChart(page, "keyboard"),
     story: { ready: '[data-analytics-period]:text-is("Sep 26, 2026")' },
   }),
   dates: scene("Date presets", { play: openMenu(/ Dates$/u), story: { ready: "role=menu" } }),
