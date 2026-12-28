@@ -28,7 +28,7 @@ export function usePeriodSlots(primary: PeriodRequest, periods?: ActivityPeriods
   const readers = [primary, workflows, assistant].map(keyOf);
   const slots = keys.map((key, index) => ({
     ...(needed.get(key) ?? { from: "", to: String(index), refusal: "unused" }),
-    readers: readers.map(reader => reader === key).join(),
+    readers: readers.flatMap((reader, index) => reader === key ? [index] : []).join(),
   }));
   return { slots, index: (range: ActivityDateRange) => keys.indexOf(keyOf(range)), workflows, assistant };
 }

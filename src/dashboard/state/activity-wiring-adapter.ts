@@ -45,7 +45,8 @@ function useActivityRange(client: ActivityClient | undefined, range: PeriodReque
   const revision = useMemo(() => (activeClient && keptActivityRanges.get(activeClient, owner, rangeKey)?.value.revision)
     ?? { from: request.from, to: request.to, version: 0 }, [activeClient, owner, rangeKey, request]);
   const obsolete = useMemo(() => {
-    const kept = activeClient && keptActivityRanges.get(activeClient, owner, rangeKey)?.value;
+    if (!activeClient || !range.readers) return undefined;
+    const kept = keptActivityRanges.get(activeClient, owner, rangeKey)?.value;
     return kept && !currentPopulation(kept, revision.version) ? resource.snapshot() : undefined;
   }, [activeClient, owner, rangeKey, revision, resource, range.readers]);
   const base = admittedPopulation(snapshot, obsolete);
