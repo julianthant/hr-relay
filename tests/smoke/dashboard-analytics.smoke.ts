@@ -78,6 +78,12 @@ async function expectStickyHeadings(page: Page, table: Locator) {
   }
 }
 
+async function expectPeriodUnderline(section: Locator, selected: "7d" | "30d" | null) {
+  for (const label of ["7d", "30d"]) {
+    await expect(section.getByText(label, { exact: true })).toHaveCSS("text-decoration-line", label === selected ? "underline" : "none");
+  }
+}
+
 async function checkSectionPeriods(page: Page) {
   const runs = page.getByRole("region", { name: "Runs history", exact: true });
   const workflows = page.getByRole("region", { name: "Workflows", exact: true });
@@ -97,6 +103,19 @@ async function checkSectionPeriods(page: Page) {
   await expect(page.getByRole("button", { name: "Export", exact: true })).toBeEnabled();
   const interval = await runs.locator("[data-analytics-period]").innerText();
   await expect(page.getByText(`Full report · All workflows · ${interval}`, { exact: true })).toBeVisible();
+  await expect(month).not.toBeFocused();
+  await expectPeriodUnderline(runs, null);
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ forcedColors: "active", colorScheme });
+    await runs.getByText("7d", { exact: true }).hover();
+    await expectPeriodUnderline(runs, "30d");
+    await expectPeriodUnderline(workflows, null);
+    await expectPeriodUnderline(assistant, "7d");
+  }
+  await assistant.getByRole("button", { name: / Dates$/u }).click();
+  await page.getByRole("menuitemradio", { name: "Custom date" }).click();
+  await expect(assistant.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expectPeriodUnderline(assistant, null);
 }
 
 for (const viewport of DESKTOP_VIEWPORTS) {
