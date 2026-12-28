@@ -5,6 +5,7 @@ import { LoadingRegion, SettingsRowsSkeleton } from "../surfaces/shared/loading/
 import { CodeLoading } from "../lib/code-loading.js";
 import { preloadable } from "../lib/preloadable.js";
 import { AppearanceSettings } from "../surfaces/settings/general/appearance-settings.js";
+import { GeneralCodeLoading, GeneralOpening } from "../surfaces/settings/settings-loading.js";
 import { SETTINGS_DATA_SECTION_IDS, SETTINGS_GEAR_ID } from "../surfaces/settings/settings-model.js";
 import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
 import type { SettingsExitGuard } from "./navigation/navigation-model.js";
@@ -96,9 +97,12 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
   const accountPage = pending && profile.accountPage ? { ...profile.accountPage, returnFocus: undefined } : profile.accountPage;
   const section = dataSectionOf(workspace), dataContent = dataContentOf(workspace, section);
   const passThrough = <SettingsPassThrough onExitGuardChange={onSettingsExitGuardChange} />;
+  const general = section === "" || section === "general";
   const loading = <PageLoading section={section} />;
+  const fallback = general ? <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS}><GeneralCodeLoading /></CodeLoading>
+    : <div className="ml-[var(--ds-sidebar-width)] flex-1 px-7 pt-8">{loading}</div>;
   return <PanelBoundary resetKey={route.settings ?? takeover} sentence="Could not open Settings" className="m-4" failed={passThrough}>
-    <Suspense fallback={<>{passThrough}<div className="ml-[var(--ds-sidebar-width)] flex-1 px-7 pt-8">{loading}</div></>}>
+    <GeneralOpening active={general}><Suspense fallback={<>{passThrough}{fallback}</>}>
       <SettingsPage
         navigation={{
           section: route.settings ?? section ?? "",
@@ -114,7 +118,7 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
         appearance={<AppearanceSettings {...appearance} />}
         dataContent={dataContent === undefined ? undefined : <Suspense fallback={loading}>{dataContent}</Suspense>}
       />
-    </Suspense>
+    </Suspense></GeneralOpening>
   </PanelBoundary>;
 }
 
