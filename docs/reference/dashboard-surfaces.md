@@ -19,7 +19,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | Search | `surfaces/shell/search/navbar-view.tsx` | Served cross-date search; the harness may supply sample results |
 | Action panel and date | `surfaces/queue/queue-focus.tsx`, app composition | Selected workflow/day, filters, and shared served clock |
 | Queue | `surfaces/queue/queue.tsx` | Served day projection and row action descriptors; `queue-focus.tsx` shows a cut title in full on keyboard focus |
-| Logs | `surfaces/run-detail/log-panel.tsx`, `surfaces/run-detail/logs/log-sample.tsx` | Served ordered logs and first-fresh-snapshot opening anchor. A log of more than 200 entries draws only those near the view and names each undrawn block for screen readers. It also draws the entries with the next, the previous and the last screenshot, so Tab and Shift+Tab reach every one. Search logs and Copy log reach all of them, and End and Home go to the last and the first; the harness injects sample logs through `DashboardHarness.LogPreview` from `tests/support/fixtures/dashboard/log-preview/` |
+| Logs | `surfaces/run-detail/log-panel.tsx`, `surfaces/run-detail/logs/log-sample.tsx` | Served ordered logs, live progress marks and first-fresh-snapshot opening anchor. A log of more than 200 entries draws only those near the view and names each undrawn block for screen readers. It also draws the entries with the next, the previous and the last screenshot, so Tab and Shift+Tab reach every one. Search logs and Copy log reach all of them, and End and Home go to the last and the first; the harness injects sample logs through `DashboardHarness.LogPreview` from `tests/support/fixtures/dashboard/log-preview/` |
 | OCR Records | `surfaces/run-detail/review/review.tsx` | Authenticated review revisions, edit/gate authority and source-page manifest; explicit previews supply local records |
 | Run and Rerun | `surfaces/run-start/run-launch.tsx` | Catalog and planner/client for served launches |
 | Notifications | `surfaces/notifications/notifications-popover.tsx`, opened from the workspace rail bell | Served inbox, persisted read state and canonical destinations |
@@ -337,6 +337,8 @@ bound memory. Search, copy, jump, keyboard selection, and authoritative totals r
 when a later producer introduces paging.
 
 ## Logs and timeline
+
+In live Logs, the running note and the timeline card’s active or cancelling substeps spin while work is in progress. Waiting, paused and past runs keep still icons. Reduced motion and Animations off stop both spinners.
 
 When a live timeline is supplied and the workflow version or contract fingerprint differs from the retained run, Run Detail uses the current step names where recorded nodes have a current category. Removed nodes appear under Historical steps. A recorded reference check stays with its current source step when that source still exists. When the source was removed, the check appears under Historical steps in Run Detail and contributes to a Historical steps entry in Queue. Contiguous generated reference checks fold into one Check reference spreadsheets substep when every check has no not-run reason. A single check, a check that sits apart from the others, or a check in a group with a not-run reason keeps that name plus its source step label, or the owning step label when the check has no source. Ambiguous recorded node IDs and missing live category keys refuse as `LOGS_IDENTITY_REFUSED`.
 

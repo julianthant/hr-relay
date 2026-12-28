@@ -13,7 +13,7 @@ import { cn } from "../../lib/class-names.js";
 import { LinkedRunsButton } from "./linked-runs.js";
 import type { LinkedRunEntry } from "./linked-runs-model.js";
 import type { LinkedRunWire } from "../queue/queue-model.js";
-import type { LogTimelineStage } from "./logs/log-timeline-model.js";
+import { inProgress, LiveLogContext, type LogTimelineStage } from "./logs/log-timeline-model.js";
 import { LogTimeline } from "./logs/log-timeline.js";
 
 type LogHeaderProps = Readonly<{
@@ -124,9 +124,10 @@ function feedNavigation(head: PanelHeadProps, timeline: readonly LogTimelineStag
   </>;
 }
 
-export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecision, onCancelRun, header = NO_HEADER, body = NO_BODY, regionRef }: {
+export const LogPanel = memo(function LogPanel({ title, steps, timeline, live = false, onDecision, onCancelRun, header = NO_HEADER, body = NO_BODY, regionRef }: {
   title: string;
   steps: readonly LogStep[];
+  live?: boolean;
   timeline: readonly LogTimelineStage[];
   onDecision?: LogDecisionHandler;
   onCancelRun?: (entryId: string) => void;
@@ -138,8 +139,10 @@ export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecis
   const { notices, content, initialStepId, openingReady, cover, searchNotes, afterStep, trailingContent } = body;
   const head: PanelHeadProps = { title, header, searching, onSearching: setSearching };
   return <section ref={regionRef} id={DASHBOARD_LOGS_REGION_ID} tabIndex={-1} aria-label="Selected run logs" className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel font-ui text-ui-primary [--ds-control-bg:var(--ui-fill)] [--ds-control-fg:var(--ui-primary)] [--ds-control-bg-hover:var(--ui-hover)] [--ds-border-strong:var(--ui-stroke-control)] [--ds-focus-ring:var(--ui-info)]", regionRef && dsFocus)}>
-    {content ? <><PanelHead {...head} />{notices}{content}</> : <LogFeed steps={steps} afterStep={afterStep}
-      area={{ trailingContent, covered: cover !== undefined }} initialStepId={initialStepId} openingReady={openingReady} onDecision={onDecision} onCancelRun={onCancelRun}
-      searchNotes={searchNotes} navigation={feedNavigation(head, timeline, { notices, cover })} />}
+    <LiveLogContext.Provider value={live && timeline.some(stage => inProgress(stage.state))}>
+      {content ? <><PanelHead {...head} />{notices}{content}</> : <LogFeed steps={steps} afterStep={afterStep}
+        area={{ trailingContent, covered: cover !== undefined }} initialStepId={initialStepId} openingReady={openingReady} onDecision={onDecision} onCancelRun={onCancelRun}
+        searchNotes={searchNotes} navigation={feedNavigation(head, timeline, { notices, cover })} />}
+    </LiveLogContext.Provider>
   </section>;
 });

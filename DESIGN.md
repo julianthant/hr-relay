@@ -671,6 +671,8 @@ Review records opens in a dialog over the dashboard. The queue card, notificatio
 
 #### Status signals
 
+Running notes and active or cancelling substeps in live Logs use the Queue spinner. Paused, waiting, stopped and historical runs keep their marks still, as do reduced motion and Animations off.
+
 Each state has a Queue status icon and a timeline bar. The run header shows a status badge except while waiting for Duo. Waiting uses the warning colour of the queue's Needs you band for the hatched bar and wait label. Waiting and parked runs sit under Needs you, failed runs under Failed.
 
 | State | Header and queue | Step details |

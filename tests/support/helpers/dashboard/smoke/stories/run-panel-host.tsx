@@ -40,7 +40,8 @@ function PanelStory({
   steps, timeline, name = "Alex Morgan", operator, status, subtitle, toolbar, notices, logNotices, cover,
   refreshing, headerActions, linkedRuns, rerun, content, trailingContent, afterStep, initialStepId,
 }: PanelProps) {
-  const logPanel = <LogPanel title={name} steps={withInlineCaptures(steps)} timeline={timeline} onDecision={noop} onCancelRun={saveWaits(steps) ? undefined : noop}
+  const live = timeline.some(stage => stage.state === "active" || stage.state === "cancelling");
+  const logPanel = <LogPanel live={live} title={name} steps={withInlineCaptures(steps)} timeline={timeline} onDecision={noop} onCancelRun={saveWaits(steps) ? undefined : noop}
     header={{ status, subtitle, notices, refreshing, toolbar: <>{toolbar}{headerActions}</>, linkedRuns, rerun }}
     body={{ notices: logNotices, cover, content, trailingContent, afterStep, initialStepId }} />;
   return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">

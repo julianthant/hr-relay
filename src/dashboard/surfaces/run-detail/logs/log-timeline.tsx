@@ -1,10 +1,10 @@
-import { useId, useState } from "react";
+import { useContext, useId, useState } from "react";
 import { Check, Circle, Clock, LoaderCircle, Minus, Unplug, X } from "lucide-react";
 import { Tooltip } from "../../../ds/ui.js";
 import { formatDuration } from "../../../lib/date-format.js";
 import { cn } from "../../../lib/class-names.js";
 import { useDuoElapsed } from "./duo-wait-model.js";
-import { LOG_TIMELINE_STYLES, type LogTimelineStage, type LogTimelineState } from "./log-timeline-model.js";
+import { inProgress, LiveLogContext, LOG_TIMELINE_STYLES, type LogTimelineStage, type LogTimelineState } from "./log-timeline-model.js";
 import "./log-presentation.css";
 
 const GLYPHS: Readonly<Record<LogTimelineState, typeof Check>> = { completed: Check, active: LoaderCircle, waiting: Clock, parked: Clock, interrupted: Unplug, cancelling: LoaderCircle, failed: X, pending: Circle, skipped: Minus, cancelled: Minus };
@@ -19,13 +19,15 @@ const STRIP_LABELS = new Map([
 ]);
 
 function StepCard({ stage, label }: { stage: LogTimelineStage; label: string }) {
+  const live = useContext(LiveLogContext) && inProgress(stage.state);
   const when = stage.state === "pending" ? undefined : stage.durationLabel ?? stage.time;
   return <div className="log-step-card" data-dense={stage.substeps.length > 12 || undefined}>
     <p className="log-step-card-head"><span className="log-step-card-title">{stage.label}</span><span className="log-step-card-meta">{when === undefined ? label : `${label} · ${when}`}</span></p>
     {stage.substeps.length > 0 && <ol aria-label={`${stage.label} substeps`} className="log-step-card-rows">{stage.substeps.map(substep => {
       const Glyph = GLYPHS[substep.state];
       return <li key={substep.id}>
-        <Glyph aria-hidden className={cn("size-3.5 shrink-0", LOG_TIMELINE_STYLES[substep.state].color)} />
+        <Glyph aria-hidden className={cn("size-3.5 shrink-0", LOG_TIMELINE_STYLES[substep.state].color,
+          live && inProgress(substep.state) && "animate-spin motion-reduce:animate-none")} />
         <span className={cn("min-w-0 flex-1 truncate", substep.state === "pending" ? "text-ui-muted" : "text-ui-primary")}>{substep.label}</span>
         {substep.statusLabel !== undefined && <span className="shrink-0 text-ui-muted">{substep.statusLabel}</span>}
         {substep.durationLabel !== undefined && <span className="shrink-0 tabular-nums text-ui-muted">{substep.durationLabel}</span>}
