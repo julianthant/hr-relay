@@ -987,9 +987,9 @@ Check replays a settled draft. After Resume the transaction step can reuse that 
 without a replay event. It needs the same checkpoint digest, permanent key, committed
 intent, proof and confirmation publication.
 
-For a task marked done by hand, Relay checks the omission, original operator checkpoint,
+To credit a task marked done by hand, Relay checks the omission, original operator checkpoint,
 current replay and skipped step marked as operator asserted. A fresh read enters its
-node before checking the condition. A false condition there needs one transition and a
+node before checking the condition. Settling a false condition there needs one transition and a
 skipped step. Each attempt needs its own transition and ordered start and finish facts.
 Relay matches each executed step within its claim. A replay cannot also finish a read
 attempt. A skip may be silent. Child joins and transaction steps keep their own identities.
@@ -999,9 +999,19 @@ node and claim must match. For **Not saved**, a scheduled read can stop on its l
 started attempt. The worker timestamps that start before recording the transition into
 the attempt. Each preceding attempt must have failed and allowed another try.
 
-A transaction can stop in its probe or, for **Not saved**, during preparation before
-the next write fence. Relay checks the probe ordinal and requires a matching completed
-probe immediately before preparation. Each transaction step starts after node entry.
+A worker can lose its claim after entering a branch, parallel group, assertion or
+scheduled read and before it records a step. An audited Stop can also interrupt
+a read before the first attempt. Relay verifies the preceding steps, the scheduled
+node and the absence of later work. An assertion can replay its original checkpoint
+before recording the skipped step. Relay verifies that replay when present. Entry
+alone and replay alone give no completion credit.
+
+A transaction can stop in its probe or, for **Not saved**, during preparation or at
+commit entry before the next write fence. Relay checks the probe ordinal and requires
+a matching completed probe immediately before preparation. Commit entry also needs
+completed preparation in the same claim. Only claim loss can leave that start open.
+A finished commit at this boundary needs cancellation under Pause or Stop, or a failed
+step and the executor’s matching notice that the save never started.
 The interrupted step must be last, without a result, checkpoint or later write attempt.
 The original parked attempt remains unchanged. An ordinary worker park or Pause still
 requires paired steps.
@@ -1009,7 +1019,9 @@ requires paired steps.
 When a read fails without a retry, Relay checks the executor’s renewed park for that
 failed prerequisite. When the operator stops a lookup, Relay matches the dashboard
 Stop command, run, version change and audit to the cancellation request and the
-worker’s subsequent park. Neither path completes the read or permits a new save.
+worker’s subsequent park. If the claim is lost first, only claim renewals may
+intervene between Stop and the matching recovery park. Neither path completes the
+read or permits a new save.
 
 Only failed attempts can precede a retry. A failed attempt can end in backoff only
 when that exact read implementation permits another attempt. Completion needs a fresh checkpoint with the
@@ -1036,6 +1048,10 @@ A settled Resume captures the paused version, checkpoints and gates. Both forms 
 applied command audit and the exact run version change. Worker Resume releases only that
 worker’s pauses. A root Resume must match its pause, the descendant’s pause and the
 delegation path, with both version changes in the root audit.
+If a Check loses its worker before Pause acknowledgement, recovery settles the pending
+Pause when it parks the same write. A later answer keeps the original Pause command
+and origin. Queue offers manual Resume only after verifying that request and the
+interrupted claim. The answer cannot release the Pause.
 The executor releases the claim against the request still pending at settlement. After
 withdrawal it can release without a Pause ID. Startup leaves a settled Pause for manual
 Resume in Queue. Each released claim accounts for one generation since the original park.
