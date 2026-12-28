@@ -974,11 +974,14 @@ For **Not saved**, the first Check behind a branch, child or transaction refresh
 the reads the next save needs. Relay checks expiry between validation and the start
 of execution, including scheduled saves, freshness overrides and dependencies refreshed
 earlier in the plan. Each Resume captures the checkpoints available through that claim.
-Relay verifies the linked answers for the same parked attempt in claim order. A continued
-Check selects the latest checkpoint from its own attempt before that claim, then falls
+An inconclusive worker check can park the same attempt again with a new message.
+Relay follows each answer, claim and park back to the original attempt, then verifies
+the claims in order. Only a read proved in an earlier claim can supply a newer checkpoint
+to a later one. Restoring the Check returns the latest park without sending the write again.
+A continued Check selects the latest checkpoint from its own attempt before that claim, then falls
 back to the Resume snapshot if it has none. This includes reads made after an ordinary
 Resume and before the original park. A renewed **Not saved** can replay a fresh read
-proved under an earlier restored answer or repeat an expired always-rerun read.
+proved before restoration or a worker park, or repeat an expired always-rerun read.
 A later checkpoint cannot change an earlier Resume. The first
 Check replays a settled draft. After Resume the transaction step can reuse that draft
 without a replay event. It needs the same checkpoint digest, permanent key, committed
@@ -988,12 +991,16 @@ For a task marked done by hand, Relay checks the omission, original operator che
 current replay and skipped step marked as operator asserted. A fresh read enters its
 node before checking the condition. A false condition there needs one transition and a
 skipped step. Each attempt needs its own transition and ordered start and finish facts.
+Relay matches each executed step within its claim. A replay cannot also finish a read
+attempt. A skip may be silent. Child joins and transaction steps keep their own identities.
 Only failed attempts can precede a retry. A failed attempt can end in backoff only
 when that exact read implementation permits another attempt. Completion needs a fresh checkpoint with the
 final attempt’s observation origins. Each output leaf needs the declared provenance source
 and an observation within the attempt, no later than the checkpoint. A live fact keeps
 that same original observation time. Local and upstream aliases must match the source
-origin, typed address and value. Pause during a read ends with a cancelled attempt.
+origin, typed address and value. An upstream alias also needs exactly one provenance
+fact for every output leaf of the selected dependency.
+Pause during a read ends with a cancelled attempt.
 Pause during retry backoff ends with the failed attempt. Neither permits later work,
 a checkpoint or a replay for the interrupted read, even after withdrawal of Pause.
 Missing or conflicting evidence leaves the Check held and preserves the original attempt.
