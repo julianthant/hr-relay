@@ -27,7 +27,10 @@ const late = ["unclaimed", "shutdown", "claimed", "changed", "sibling"] as const
 it.each(late)("revalidates the ready replacement after settlement with %s work", checkStartup);
 it("reports the parked Check through a detached setup refusal", () => checkStartup("setup"));
 
-async function checkStartup(mode: "throw" | "exits" | "ready" | "setup" | typeof late[number]) {
+const reported = ["before ready", "after ready", "replacement before ready", "replacement after ready"] as const;
+it.each(reported)("reports the validated claim failure and park together %s without another launch", checkStartup);
+
+async function checkStartup(mode: "throw" | "exits" | "ready" | "setup" | typeof late[number] | typeof reported[number]) {
   const fixture = await writes.roundTrip(writeFixtureDescriptor, undefined, writeFixtureDescriptor);
   const { database, clock, profile, kernel, scheduler, world } = fixture;
   await fixture.park(true);
@@ -59,7 +62,7 @@ async function checkStartup(mode: "throw" | "exits" | "ready" | "setup" | typeof
   const settlement = Promise.withResolvers<void>();
   const settleExit = vi.fn(async () => {
     if (mode === "throw") assert.fail("no worker exists to exit");
-    if (children.length === (mode === "sibling" ? 3 : 2)) await settlement.promise;
+    if (children.length === (mode === "sibling" ? 3 : mode === "before ready" || mode === "after ready" ? 1 : 2)) await settlement.promise;
   });
   const requested = writes.parkedIntent(database);
   const lines: string[] = [], debug: unknown[] = [];
@@ -68,6 +71,7 @@ async function checkStartup(mode: "throw" | "exits" | "ready" | "setup" | typeof
     return "inserted";
   } });
   const report = supervisorReporter(writer, line => lines.push(line));
+  const coded = reported.some(value => value === mode);
   const lateExit = late.some(value => value === mode);
   const restoredLate = mode === "unclaimed";
   let expected = queued;
@@ -170,10 +174,53 @@ async function checkStartup(mode: "throw" | "exits" | "ready" | "setup" | typeof
       settlement.resolve();
     }
   };
+  const reportFailure = async () => {
+    await vi.waitFor(() => assert.equal(children.length, 1));
+    const count = mode.startsWith("replacement") ? 2 : 1;
+    if (count === 2) {
+      children[0]?.exit(1, null);
+      await vi.waitFor(() => assert.equal(children.length, count));
+    }
+    const child = children.at(-1);
+    assert.ok(child);
+    const ready = mode.endsWith("after ready");
+    if (ready) {
+      child.ready();
+      await vi.waitFor(() => assert.equal(capacity.startupPending(workflow), false));
+    }
+    child.emit({ kind: "worker-failed", code: "RUN_READ_UNAVAILABLE" });
+    child.exit(1, null);
+    await vi.waitFor(() => assert.equal(settleExit.mock.calls.length, count));
+    assert.deepEqual(runs.get(runId), queued);
+    assert.deepEqual(writes.parkedIntent(database), requested);
+    assert.equal(lifecycleJournal.findAuditByCommand(restoreId), undefined);
+    settlement.resolve();
+    await vi.waitFor(() => assert.ok(lifecycleJournal.findAuditByCommand(restoreId)));
+    const exit = workers.pool.snapshot()[0]?.exit;
+    assert.ok(exit?.outcome === "crashed" && exit.settlement === "settled");
+    assert.equal(exit.failureCode, "RUN_READ_UNAVAILABLE");
+    assert.equal(spawn.mock.calls.length, count);
+    const error = ready ? faults.at(-1) : failures.at(-1);
+    assert.ok(error instanceof RunWorkerStartupError);
+    assert.equal(error.failure.code, "RUN_QUEUED_WORKER_UNAVAILABLE");
+    assert.equal(error.failure.detail, "Worker unavailable");
+    assert.match(error.failure.message, /remains parked/u);
+    assert.doesNotMatch(JSON.stringify(error.failure), /RUN_READ_UNAVAILABLE|WORKER_EXITED/u);
+    const line = lines.find(value => value.includes("remains parked"));
+    assert.ok(line?.includes("RUN_READ_UNAVAILABLE"));
+    const events = debug.filter(event => JSON.stringify(event).includes("remains parked"));
+    assert.equal(events.length, 1);
+    const parkedEvent = events[0];
+    assert.ok(parkedEvent && typeof parkedEvent === "object" && "correlationId" in parkedEvent);
+    assert.ok(debug.some(event => event && typeof event === "object" && "correlationId" in event && event.correlationId === parkedEvent.correlationId
+      && "code" in event && event.code === "RUN_READ_UNAVAILABLE"));
+    assert.deepEqual(runs.get(runId)?.lifecycle, parked.lifecycle);
+  };
   const exerciseStartup = async () => {
     try {
       capacity.restore([workflow], configSnapshotId, clock.now());
-      if (mode === "setup") {
+      if (coded) await reportFailure();
+      else if (mode === "setup") {
         await vi.waitFor(() => assert.equal(children.length, 1));
         children[0]?.emit({ kind: "worker-setup-refused", code: "DUO_READY_CREDENTIAL_REQUIRED" });
         children[0]?.exit(1, null);
@@ -181,7 +228,7 @@ async function checkStartup(mode: "throw" | "exits" | "ready" | "setup" | typeof
         await replace();
       }
       await vi.waitFor(() => assert.equal(capacity.startupPending(workflow), false));
-      if (!lateExit) {
+      if (!lateExit && !coded) {
         checkEarlyOutcome();
       }
       const parkedReport = !lateExit && mode !== "ready" || restoredLate;
