@@ -68,11 +68,16 @@ it.each(['palette', 'run'])('keeps Assistant idle and waits for visibility in th
   await screen.mountSurface(net.client, createElement(DashboardApp));
   await loadLazyPages();
   const panel = () => document.querySelector('#hub-shell-assistant:not([hidden])');
-  await relay.press(() => document, /^Assistant$/u);
+  await relay.press(() => document.querySelector('[data-startup-loading]') ? null : document, /^Assistant$/u);
   assert.ok(!document.querySelector('[data-startup-loading]'));
   assert.ok(panel(), 'the revealed launcher opened the Assistant');
-  await relay.waitFor(() => panel()?.querySelector('.hub-chat-notice-action')?.textContent === 'Sign in' || undefined, 'signed-out Assistant');
-  assert.match(panel()?.textContent ?? '', /Connect ChatGPT to use the assistant/u);
+  const signIn = await relay.waitFor(() => {
+    const button = panel()?.querySelector<HTMLButtonElement>('[role="region"][aria-label="Relay assistant"] [data-notice][role="alert"] button:enabled');
+    if (!button || button.closest('[hidden], [inert], [aria-hidden="true"]')) return undefined;
+    return (button.getAttribute('aria-label') ?? button.textContent) === 'Sign in' ? button : undefined;
+  }, 'signed-out Assistant');
+  assert.equal(signIn.textContent, 'Sign in');
+  assert.match(signIn.closest('[role="alert"]')?.textContent ?? '', /Connect ChatGPT to use the assistant/u);
   assert.ok(!panel()?.querySelector('#hub-model-trigger'));
   await relay.press(panel, /^Close assistant$/u);
   assert.ok(!panel());
