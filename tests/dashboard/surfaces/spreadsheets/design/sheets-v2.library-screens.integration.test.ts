@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { act, createElement } from 'react';
 import { afterEach, it, vi } from 'vitest';
 import { z } from 'zod';
-import { reserveSeededFolders } from '../../../../../src/backend/app/config/launch-workspace.js';
+import { reserveSeededFolders, SEEDED_FOLDER_MARKERS } from '../../../../../src/backend/app/config/launch-workspace.js';
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, windowsLocalApplicationData, workerBootstrapEnvironment } from '../../../../../src/models/config/secrets.js';
 import { DashboardApp } from '../../../../../src/dashboard/app/dashboard-app.js';
 import { EnvironmentLabel } from '../../../../../src/dashboard/app/environment-label.js';
@@ -132,14 +132,50 @@ it('reports every seeded store difference by change and category without reveali
   }
 });
 
+function fileCategory(entry: string) {
+  if (entry.endsWith('-shm')) return 'SQLite shared memory';
+  if (entry.endsWith('-wal')) return 'SQLite WAL';
+  if (entry.endsWith('-journal')) return 'SQLite journal';
+  if (entry.endsWith('.db') || entry.endsWith('.sqlite')) return 'SQLite database';
+  if (entry.endsWith('.lock')) return 'lock';
+  if (entry.endsWith('.json')) return 'JSON document';
+  if (entry === SEEDED_FOLDER_MARKERS.store) return 'seed marker';
+  return 'other file';
+}
+
 function fingerprint(directory: string) {
   const digest = createHash('sha256');
+  const entries = new Map<string, { category: string; hash: string }>();
   for (const entry of readdirSync(directory, { recursive: true }).map(String).sort()) {
     const path = join(directory, entry);
     digest.update(entry);
-    if (lstatSync(path).isFile()) digest.update(readFileSync(path));
+    const stat = lstatSync(path);
+    if (stat.isDirectory()) {
+      entries.set(entry, { category: 'directory', hash: '' });
+      continue;
+    }
+    assert.ok(stat.isFile(), 'Unexpected seeded store entry type');
+    const bytes = readFileSync(path);
+    digest.update(bytes);
+    entries.set(entry, { category: fileCategory(entry), hash: createHash('sha256').update(bytes).digest('hex') });
   }
-  return digest.digest('hex');
+  return { digest: digest.digest('hex'), entries };
+}
+
+type Fingerprint = ReturnType<typeof fingerprint>;
+
+function assertUnchanged(before: Fingerprint, after: Fingerprint) {
+  const changes: string[] = [];
+  for (const [entry, original] of before.entries) {
+    const current = after.entries.get(entry);
+    if (!current) changes.push('removed ' + original.category);
+    else if (current.category !== original.category) changes.push('replaced ' + original.category + ' with ' + current.category);
+    else if (current.hash !== original.hash) changes.push('bytes changed ' + original.category);
+  }
+  for (const [entry, current] of after.entries) {
+    if (!before.entries.has(entry)) changes.push('added ' + current.category);
+  }
+  assert.ok(changes.length === 0 && before.digest === after.digest, 'Seeded store changed (' + changes.sort().join(', ') + ')');
 }
 
 async function seeded(directory: string) {
@@ -147,7 +183,7 @@ async function seeded(directory: string) {
     ...(process.platform === 'win32' ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) };
   const flags = ['--conditions=development', '--import', 'tsx'];
   const remove = () => rmSync(directory, { recursive: true, force: true });
-  let before: string;
+  let before: Fingerprint;
   let release: () => void;
   try {
     await captureNode([...flags, 'scripts/seeds/scenarios.ts', 'everyday', directory], { env, timeoutMs: 30_000 });
@@ -164,7 +200,7 @@ async function seeded(directory: string) {
     env, stdio: 'ipc', readyMs: 30_000, stopMs: 5_000, skipTerm: true, reportForcedStop: true,
     release() {
       release();
-      try { assert.equal(fingerprint(directory), before); }
+      try { assertUnchanged(before, fingerprint(directory)); }
       finally { remove(); }
     },
     async ready(child, signal) {
@@ -180,6 +216,7 @@ async function seeded(directory: string) {
 it('loads only the four visible Sheets reads on the read-only everyday server and leaves its store unchanged', async () => {
   const directory = mkdtempSync(join(realpathSync(tmpdir()), 'relay-seeded-reads-'));
   const server = await seeded(directory);
+  const failures: unknown[] = [];
   try {
     const net = observe(server.origin);
     const { client } = net;
@@ -196,7 +233,11 @@ it('loads only the four visible Sheets reads on the read-only everyday server an
     await net.show('hidden');
     await net.show('visible');
     net.check(['list', ...full]);
-  } finally {
-    await server.stop();
+  } catch (error) {
+    failures.push(error);
   }
+  try { await server.stop(); }
+  catch (error) { failures.push(error); }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, 'Sheets journey and seeded shutdown failed', { cause: failures[0] });
 }, 180_000);
