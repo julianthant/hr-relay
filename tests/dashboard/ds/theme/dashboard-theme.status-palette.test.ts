@@ -163,12 +163,14 @@ describe("dashboard status palette", () => {
     }
   });
 
-  it.each(STANDS)("distinguishes the calendar button from its hovered date field on a $mode", ({ colors }) => {
+  it.each(STANDS)("distinguishes the calendar button while keeping the hovered date field edge quiet on a $mode", ({ colors }) => {
     const file = "ds/theme/tokens.css";
     const group = fill(file, /\.ds-date-picker \{[^}]*--field-hover: var\(--([a-z0-9-]+)\)/u);
+    const edge = fill(file, /\.ds-date-picker \{[^}]*--field-border-hover: var\(--([a-z0-9-]+)\)/u);
     const trigger = fill(file, CALENDAR_HOVER);
     assert.match(tokens, /\.ds-date-picker \.date-input-group:hover[^{]*\{\s*background: var\(--field-hover\)/u);
     assert.notEqual(paint(colors, trigger), paint(colors, group));
+    assert.equal(paint(colors, edge), named(colors, "stroke"));
   });
 
   it("makes faint text the muted step, never an alpha wash", () => {
