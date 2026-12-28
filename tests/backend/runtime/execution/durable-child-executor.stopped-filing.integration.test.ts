@@ -1,4 +1,3 @@
-import { coldPreflightRecheckPort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { checkResumeSources } from "../../../support/helpers/backend/held-check-interrupts.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -333,7 +332,7 @@ it("resumes a batch without its damaged child and refuses to resume that child b
   unchanged();
 });
 
-it("withdraws a delegated Check pause under its root and resumes the replacement pause before cold recovery", async () => {
+it.each(["cold", "held"] as const)("withdraws a delegated Check pause and resumes its replacement before %s recovery", async recovery => {
   const f = await parkedSave(childSaveAndFileBatch, false);
   const { runs, writeAttempts, writeIntents } = f.database.authority;
   const attempts = writeAttempts.listByIntent(f.intent.writeIntentId);
@@ -373,9 +372,8 @@ it("withdraws a delegated Check pause under its root and resumes the replacement
     commandId: lifecycleCommandId("executor-pause", { runId: f.runId, generation: claim.claimGeneration, commandId }) }).state, "applied");
   checkResumeSources(f, f.current(f.runId), f.descriptor.id, [withdrawal]);
   const settled = resume();
-  checkResumeSources(f, f.current(f.runId), f.descriptor.id, [withdrawal, settled]);
   const root = f.current();
-  assert.equal(coldPreflightRecheckPort(f.execution.lifecycle).restoreColdPreflightRechecks([f.current(f.runId)], f.descriptor.id), true);
+  checkResumeSources({ ...f, recovery }, f.current(f.runId), f.descriptor.id, [withdrawal, settled]);
   assert.deepEqual(f.current(), root);
   assert.equal(f.current(f.runId).lifecycle.state, "parked-write");
   assert.deepEqual(writeAttempts.listByIntent(f.intent.writeIntentId), attempts);

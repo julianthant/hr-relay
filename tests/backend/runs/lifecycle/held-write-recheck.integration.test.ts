@@ -402,7 +402,6 @@ it.each(["operator", "sign-out"] as const)("keeps a claimed %s Pause through reo
 });
 it("authenticates the park behind a Check paused by profile sign-out", () => exerciseCheck("original", false, undefined, "sign-out"));
 it.each(["shutdown", "operator", "sign-out"] as const)("allows manual Resume of a claimed %s Check without a launch hold", source => resumeWithoutHold(source, "validating"));
-
 async function resumeWithoutHold(source: PauseOrigin, boundary: Boundary) {
   const { reopened, operator, clock, world, cold, workers, latest, intent, sibling } = await reopenPausedCheck("original", false, boundary, { live: true, source });
   const { runs, writeAttempts } = reopened.authority;
@@ -419,7 +418,6 @@ async function resumeWithoutHold(source: PauseOrigin, boundary: Boundary) {
   assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
   assert.deepEqual(world.events, []);
 }
-
 async function exerciseCheck(origin: typeof origins[number], twice: boolean, boundary?: Boundary, source: PauseOrigin = "shutdown") {
   const fixture = await reopenPausedCheck(origin, twice, boundary, { source });
   const { reopened, operator, clock, check, prior, latest, intent, claim, cold, lostClaimId, proof } = fixture;
@@ -573,8 +571,7 @@ async function exerciseCheck(origin: typeof origins[number], twice: boolean, bou
   assert.deepEqual(world.events, origin === "probe" ? ["probe"] : []);
   assert.deepEqual(reopened.authority.writeIntents.listByRun(runId), [parkedIntent(reopened)]);
 }
-
-it("restores a worker Resume only after its own Check pause settles", async () => {
+it.each(["cold", "held"] as const)("restores a settled worker Resume through %s recovery", async recovery => {
   const { harness, intent, latest } = await queueCheck("original");
   const { database, clock, world } = harness;
   let resume: (() => Promise<void>) | undefined;
@@ -585,14 +582,17 @@ it("restores a worker Resume only after its own Check pause settles", async () =
   });
   assert.equal(report.outcomes[0]?.state, "abandoned");
   assert.ok(resume);
+  const paused = database.authority.runs.get(runId);
+  assert.ok(paused?.pause?.state === "paused");
+  const input = { clock, path: harness.profile.path, resolve: () => writeFixtureDescriptor };
+  checkResumeSources(input, paused, paused.envelope.workflow, []);
   await resume();
   const queued = database.authority.runs.get(runId);
   assert.ok(queued && !queued.pause);
   const sources = database.authority.commands.listRunResumes(runId, queued.version - 1, true);
   assert.equal(sources.length, 1);
-  checkResumeSources({ clock, path: harness.profile.path, resolve: () => writeFixtureDescriptor }, queued, queued.envelope.workflow, sources.map(s => s.commandId));
+  checkResumeSources({ ...input, recovery }, queued, queued.envelope.workflow, sources.map(s => s.commandId));
   const reopened = harness.restart().database;
-  assert.equal(coldPreflightRecheckPort(testRunService(reopened, clock)).restoreColdPreflightRechecks([queued], queued.envelope.workflow), true);
   assert.deepEqual(reopened.authority.runs.get(runId)?.lifecycle, latest.lifecycle);
   assert.deepEqual(reopened.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
   assert.deepEqual(world.events, []);

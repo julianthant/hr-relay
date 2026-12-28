@@ -166,7 +166,7 @@ export function recoverInterruptedCheck(input: { database: Harness["database"]; 
   } finally { database.close(); }
 }
 
-export function checkResumeSources(input: Pick<Harness, "clock"> & { path: string; resolve: (id: string) => AnyWorkflowDescriptor | undefined },
+export function checkResumeSources(input: { clock: Clock; path: string; recovery?: "cold" | "held"; resolve: (id: string) => AnyWorkflowDescriptor | undefined },
   run: RunRecord, home: string, commands: readonly string[]) {
   const { clock, path, resolve } = input;
   const database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "resume-source" }, { clock });
@@ -177,8 +177,11 @@ export function checkResumeSources(input: Pick<Harness, "clock"> & { path: strin
   const hold = vi.spyOn(launch, "launchRefusal").mockReturnValue("Synthetic launch hold");
   try {
     const { workerId } = testWorkerLifetime(database, home, 1);
-    const current = database.authority.runs.get(runId);
-    assert.deepEqual(current, run);
+    const claim = () => {
+      const request = { commandId: randomUUID(), workerId, workflow: home, runtimeConfig: selectRunRuntime(database.authority) };
+      assert.deepEqual(service.claimNext(request, () => assert.fail("held Check executed")), { state: "refused", refusal: { reason: "none-eligible" } });
+    };
+    assert.deepEqual(database.authority.runs.get(runId), run);
     const intents = database.authority.writeIntents.listByRun(runId);
     const siblings = database.authority.runs.listChildren(run.envelope.parent?.runId ?? runId);
     if (run.pause) assert.equal(queuedCheckControl(database.authority, run, resolve(workflow)), "resume");
@@ -193,14 +196,22 @@ export function checkResumeSources(input: Pick<Harness, "clock"> & { path: strin
           assert.equal(database.withAuthorityTransaction(repos => queuedCheckControl(repos, run, resolve(workflow))), "held");
           assert.equal(service.resumePaused({ commandId: randomUUID(), runId, expectedVersion: run.version }).state, "refused");
         } else {
-          const request = { commandId: randomUUID(), workerId, workflow: home, runtimeConfig: selectRunRuntime(database.authority) };
-          assert.deepEqual(service.claimNext(request, () => assert.fail("unproved Check executed")), { state: "refused", refusal: { reason: "none-eligible" } });
+          claim();
           assert.equal(coldPreflightRecheckPort(service).restoreColdPreflightRechecks([run], home), false);
         }
         assert.deepEqual(database.authority.runs.get(runId), run);
         assert.deepEqual(database.authority.writeIntents.listByRun(runId), intents);
         assert.deepEqual(database.authority.runs.listChildren(run.envelope.parent?.runId ?? runId), siblings);
       } finally { intercept.mockRestore(); }
+    }
+    if (input.recovery === "held") claim();
+    if (input.recovery === "cold") assert.equal(coldPreflightRecheckPort(service).restoreColdPreflightRechecks([run], home), true);
+    if (input.recovery) {
+      const restored = database.authority.runs.get(runId);
+      assert.equal(restored?.lifecycle.state, "parked-write");
+      assert.equal(restored?.claimGeneration, run.claimGeneration);
+      const others = database.authority.runs.listChildren(run.envelope.parent?.runId ?? runId);
+      assert.deepEqual(others.filter(row => row.envelope.runId !== runId), siblings.filter(row => row.envelope.runId !== runId));
     }
   } finally {
     hold.mockRestore();
