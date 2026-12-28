@@ -8,6 +8,7 @@ import { it } from "vitest";
 import type { StartupCleanup } from "../../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
 import { openSeededStore } from "../../../../../src/backend/app/composition/dashboard/seeded-store.js";
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
+import { AuthoritySourceClosureUnprovedError } from "../../../../../src/backend/storage/source-closure.js";
 import { openPreviewReadLane } from "../../../../../src/backend/storage/sqlite/read-lane-admission.js";
 import { readonlyAuthorityCopyPrefix } from "../../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { AuthorityDatabase, createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
@@ -49,6 +50,15 @@ function stageWal(path: string, change: "valid" | "binding" | "generation" | "sc
 
 const snapshots = () => readdirSync(tmpdir()).filter(name => name.startsWith(`${readonlyAuthorityCopyPrefix}${process.pid}-`)).sort();
 
+async function drain(cleanups: StartupCleanup[]) {
+  const failures: unknown[] = [];
+  for (const close of cleanups.reverse()) {
+    try { await close(); }
+    catch (error) { failures.push(error); }
+  }
+  return failures;
+}
+
 async function checkStartup(workspace: string, refusal?: RegExp) {
   const before = fingerprint(workspace);
   const copies = snapshots();
@@ -67,11 +77,7 @@ async function checkStartup(workspace: string, refusal?: RegExp) {
     }
     assert.equal(fingerprint(workspace), before);
   } finally {
-    const failures: unknown[] = [];
-    for (const close of cleanups.reverse()) {
-      try { await close(); }
-      catch (error) { failures.push(error); }
-    }
+    const failures = await drain(cleanups);
     if (failures.length) throw new AggregateError(failures);
   }
   assert.equal(fingerprint(workspace), before);
@@ -110,17 +116,18 @@ it("refuses seeded admission during profile setup without creating an authority"
   } finally { await fixture.close(); }
 });
 
-it.each(["generation WAL", "replacement identity"])("refuses a $0 installed after witness verification as preview copying starts", async change => {
+it.each(["generation WAL", "replacement identity"])("refuses a %s installed after witness verification as preview copying starts", async change => {
   const fixture = await createBoundProfileFixture({ sharedMachine: true });
-  const resources: Array<{ close(): void }> = [];
+  const cleanups: StartupCleanup[] = [];
   try {
     AuthorityDatabase.open({ path: fixture.path, busyTimeoutMs: 500, migrationOwner: "preview-fixture" }).close();
     assert.equal(existsSync(fixture.path + "-wal"), false);
     const admission = fixture.machine.profiles.admitSeededProfile(fixture.admission.profileBinding.profileId);
+    cleanups.push(() => admission.release());
     let changed: string | undefined;
     try {
       assert.throws(() => openPreviewReadLane(admission, resource => {
-        resources.push(resource);
+        cleanups.push(() => resource.close());
         if (changed !== undefined) return;
         if (change === "generation WAL") stageWal(fixture.path, "generation");
         else {
@@ -133,10 +140,37 @@ it.each(["generation WAL", "replacement identity"])("refuses a $0 installed afte
       assert.ok(changed);
       assert.equal(fingerprint(fixture.workspace), changed);
     } finally {
-      try { for (const resource of resources.reverse()) resource.close(); }
-      finally { admission.release(); }
+      const failures = await drain(cleanups);
+      if (failures.length) throw new AggregateError(failures);
     }
     assert.throws(() => admission.assertLive(), /missing or released admission/u);
     assert.equal(fingerprint(fixture.workspace), changed);
+  } finally { await fixture.close(); }
+});
+
+it("reports the retained lane failure on release and still closes the preview and profile", async () => {
+  const fixture = await createBoundProfileFixture();
+  try {
+    await fixture.closeController();
+    const before = fingerprint(fixture.workspace);
+    const lock = await RuntimeLifetimeLock.acquire(0);
+    const cleanups: StartupCleanup[] = [() => lock.close()];
+    const failure = new AuthoritySourceClosureUnprovedError([new Error("preview-reader-close")]);
+    let failures: unknown[];
+    let preview: string;
+    let profile: ReturnType<typeof fixture.machine.profiles.admitSeededProfile>;
+    try {
+      const store = openSeededStore(fixture.workspace, lock, cleanups);
+      assert.ok(store.database);
+      profile = store.admission;
+      preview = store.lane.start.stateRoot;
+      store.lane.admission.retainSourceClosure(failure);
+      assert.equal(fingerprint(fixture.workspace), before);
+    } finally { failures = await drain(cleanups); }
+    assert.equal(failures.length, 1);
+    assert.ok(failures[0] === failure);
+    assert.equal(existsSync(preview), false);
+    assert.throws(() => profile.assertLive(), /missing or released admission/u);
+    assert.equal(fingerprint(fixture.workspace), before);
   } finally { await fixture.close(); }
 });
