@@ -126,20 +126,20 @@ async function assertOpenReview(base: string, sample: SampleReader) {
 }
 
 const endings = [
-  ["separations", "done", ["Partly run", "Not run", "Not run"]],
-  ["onboarding", "done", ["Not run", "Not run"]],
-  ["work-study", "done", ["Partly run"]],
-  ["i9-check-start", "done", ["Not run"]],
-  ["emergency-contact", "done", ["Not run"]],
-  ["oath-signature", "done", ["Partly run"]],
-  ["oath-upload", "done", ["Not run", "Not run"]],
-  ["person-lookup", "cancelled", ["Not reached"]],
-  ["person-lookup", "interrupted", ["Upcoming", "Upcoming"]],
+  ["separations", "done", [["Partly recorded", true], ["Not recorded", false], ["Not recorded", false]]],
+  ["onboarding", "done", [["Not recorded", true], ["Not recorded", true]]],
+  ["work-study", "done", [["Partly recorded", true]]],
+  ["i9-check-start", "done", [["Not recorded", false]]],
+  ["emergency-contact", "done", [["Not recorded", false]]],
+  ["oath-signature", "done", [["Partly recorded", true]]],
+  ["oath-upload", "done", [["Not recorded", false], ["Not recorded", false]]],
+  ["person-lookup", "cancelled", [["Not reached", false]]],
+  ["person-lookup", "interrupted", [["Upcoming", false], ["Upcoming", false]]],
 ] as const;
 
 function openStage(cell: Element) {
   const name = cell.querySelector("[aria-label]")?.getAttribute("aria-label") ?? "";
-  const status = /(?:Upcoming|Not reached|Not run|Partly run)/u.exec(name)?.[0];
+  const status = /(?:Upcoming|Not reached|Not run|Partly run|Not recorded|Partly recorded)/u.exec(name)?.[0];
   return { status, visible: cell.querySelector(".log-meta > span")?.textContent, timed: /\d{1,2}:\d{2}:\d{2}|\d+s/u.test(name) };
 }
 
@@ -148,7 +148,7 @@ async function assertEndedTimelines(base: string, sample: SampleReader) {
     const ended = await sample(workflow, status);
     await withTimeline(base, statusStages(ended), host => {
       const stages = Array.from(host.querySelectorAll('nav [data-stage="pending"]'), openStage);
-      assert.deepEqual(stages, expected.map(label => ({ status: label, visible: label === "Upcoming" ? undefined : label, timed: label === "Partly run" })), `${workflow} ${status}`);
+      assert.deepEqual(stages, expected.map(([label, timed]) => ({ status: label, visible: label === "Upcoming" ? undefined : label, timed })), `${workflow} ${status}`);
     });
   }
   const hire = await sample("onboarding", "done");
@@ -157,9 +157,9 @@ async function assertEndedTimelines(base: string, sample: SampleReader) {
     assert.ok(stage);
     await act(async () => stage.focus());
     const card = host.ownerDocument.querySelector(".log-step-card");
-    assert.equal(card?.querySelector(".log-step-card-meta")?.textContent, "Not run");
-    const unrun = Array.from(card?.querySelectorAll(".log-step-card-rows li") ?? []).filter(row => row.querySelector("svg.lucide-circle") !== null);
-    assert.deepEqual(unrun.map(row => row.querySelector("span:last-child")?.textContent), ["Not run", "Not run", "Not run"]);
+    assert.match(card?.querySelector(".log-step-card-meta")?.textContent ?? "", /^Not recorded · /u);
+    const unrecorded = Array.from(card?.querySelectorAll(".log-step-card-rows li") ?? []).filter(row => row.querySelector("svg.lucide-circle") !== null);
+    assert.deepEqual(unrecorded.map(row => row.querySelector("span:last-child")?.textContent), ["Not recorded", "Not recorded", "Not recorded"]);
   });
 }
 
