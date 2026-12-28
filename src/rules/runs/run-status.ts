@@ -61,6 +61,50 @@ export function foldCategoryState(states: readonly TimelineCategoryState[], runT
   return runTerminal ? "pending" : "active";
 }
 
+type TimelineStage = Readonly<{ key?: string; nodes: readonly Readonly<{ id: string }>[] }>;
+
+export type RunPosition = Readonly<{
+  currentNode: string | undefined;
+  running: boolean;
+  terminal: boolean;
+  wait: DelegationWaitState | null | undefined;
+}>;
+
+function holdsNode(stage: TimelineStage, nodeId: string): boolean {
+  return stage.key === nodeId || stage.nodes.some(node => node.id === nodeId);
+}
+
+function storedNodeOf(lifecycle: RunRecord["lifecycle"], wait: RunPosition["wait"]): string | undefined {
+  if (lifecycle.state === "running") return lifecycle.currentNodeId;
+  if (lifecycle.state === "parked-gate") return lifecycle.gateId;
+  return lifecycle.state === "queued" ? wait?.nodeId : undefined;
+}
+
+export function runPositionOf(lifecycle: RunRecord["lifecycle"], wait: RunPosition["wait"], stages: readonly TimelineStage[]): RunPosition {
+  const node = storedNodeOf(lifecycle, wait);
+  return {
+    currentNode: node !== undefined && stages.some(stage => holdsNode(stage, node)) ? node : undefined,
+    running: lifecycle.state === "running",
+    terminal: lifecycle.state === "terminal",
+    wait,
+  };
+}
+
+export function stepStateAt<State extends string>(state: State, nodeId: string, { currentNode }: RunPosition): State | "pending" {
+  return state === "active" && currentNode !== undefined && nodeId !== currentNode ? "pending" : state;
+}
+
+export function stageStateAt(stage: TimelineStage, states: readonly PipelineCategoryState[], position: RunPosition): PipelineCategoryState;
+export function stageStateAt(stage: TimelineStage, states: readonly TimelineCategoryState[], position: RunPosition): TimelineCategoryState;
+export function stageStateAt(stage: TimelineStage, states: readonly TimelineCategoryState[], position: RunPosition): TimelineCategoryState {
+  const { currentNode, running, terminal, wait } = position;
+  if (wait != null && holdsNode(stage, wait.nodeId)) return wait.state === "blocked" ? "blocked" : "active";
+  if (currentNode === undefined) return foldCategoryState(states, terminal);
+  const current = holdsNode(stage, currentNode);
+  const state = foldCategoryState(states, !current);
+  return current && running && state === "pending" ? "active" : state;
+}
+
 
 const TASK_OUTCOME_STATE = {
   done: "done",

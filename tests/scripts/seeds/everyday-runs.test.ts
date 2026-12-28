@@ -34,8 +34,8 @@ it("names every demo run after a made-up person and records the values its finis
   const read = lookup?.events.flatMap(event => event.t === "data.observed" ? event.points : []) ?? [];
   expect(read).toContainEqual(expect.objectContaining({ direction: "read", field: "results",
     values: [expect.objectContaining({ state: "allowed", key: "results", value: [expect.objectContaining({ emplId: "10000001", name: "Synthetic Sam" })] })] }));
-  expect(read).toContainEqual(expect.objectContaining({ direction: "read", field: "selection",
-    values: expect.arrayContaining([expect.objectContaining({ state: "allowed", key: "selection.selected.emplId", value: "10000001" })]) }));
+  const values: unknown = expect.arrayContaining([expect.objectContaining({ state: "allowed", key: "selection.selected.emplId", value: "10000001" })]);
+  expect(read).toContainEqual(expect.objectContaining({ direction: "read", field: "selection", values }));
   expect(demo.runs.find(row => row.state === "queued")?.events.some(event => event.t === "data.observed")).toBe(false);
   const interrupted = demo.runs.filter(row => row.run.lifecycle.state === "terminal" && row.run.lifecycle.outcome === "interrupted");
   const parked = demo.runs.filter(row => row.run.lifecycle.state === "parked-write");

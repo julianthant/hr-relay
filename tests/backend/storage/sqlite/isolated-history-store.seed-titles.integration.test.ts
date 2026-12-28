@@ -7,6 +7,7 @@ import { composeQueueSummaries } from "../../../../src/backend/app/composition/d
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import { DESCRIPTORS, descriptorSetHash } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { writePrivateStage } from "../../../../src/backend/storage/private-path.js";
 import { historyArchivePath, writeCopyHistorySeed, type CopyHistorySeed } from "../../../../src/backend/storage/sqlite/isolated-history-store.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../src/models/dashboard/projection.js";
@@ -43,6 +44,7 @@ it("persists static sample workflow titles across states and serves them in Queu
   ]);
   const path = historyArchivePath(fixture.stateRoot);
   using local = new DatabaseSync(fixture.path, { readOnly: true });
+  writePrivateStage(path, new Uint8Array());
   writeCopyHistorySeed(local, path, binding, false, seed);
   const history = fixture.database.history.dashboardHistory();
   const resolve = (id: string) => DESCRIPTORS.find(descriptor => descriptor.id === id);
@@ -95,40 +97,49 @@ it("persists static sample workflow titles across states and serves them in Queu
     expect(replacements).toContainEqual(surface);
   }
   expect([...states]).toEqual(expect.arrayContaining(["queued", "running", "parked-gate", "terminal"]));
-  const lookup = population.runs.find(row => row.run.envelope.workflow === "person-lookup"
-    && row.run.lifecycle.state === "queued" && row.run.pause === undefined);
-  if (lookup === undefined) throw new Error("sample lookup missing");
-  expect(lookup.run.input.parsed.protectedBindings).toEqual([]);
-  expect(lookup.run.displayName).toBe("Synthetic Penny");
-  const storedLookup = history.authority.runs.get(lookup.run.envelope.runId);
-  expect(storedLookup?.input.parsed.protectedBindings).toEqual([]);
-  expect(storedLookup?.displayName).toBe(lookup.run.displayName);
-  expect(projection.queueSurface(lookup.run.envelope.runId)?.displayName).toEqual({ state: "present", value: lookup.run.displayName });
-  expect(projection.queueSurface(lookup.run.envelope.runId)?.title).toBe("Synthetic Penny");
-  const protectedRun = population.runs.find(row => row.run.envelope.workflow === "separations"
-    && row.run.lifecycle.state === "terminal" && row.run.input.parsed.protectedBindings.some(binding => binding.inputPath === "documentNumber"));
-  if (protectedRun === undefined) throw new Error("protected sample missing");
-  expect(protectedRun.run.input.parsed.protectedBindings).toEqual([
-    expect.objectContaining({ kind: "protected-store", inputPath: "timekeeperName", name: "timekeeperName" }),
-    { kind: "test-data-local", inputPath: "documentNumber", name: "separationsKualiFinalizationCanaryDocumentNumber",
-      sourceId: protectedRun.run.envelope.runId },
-  ]);
-  const storedProtectedRun = history.authority.runs.get(protectedRun.run.envelope.runId);
-  expect(storedProtectedRun?.input.parsed.protectedBindings).toEqual(protectedRun.run.input.parsed.protectedBindings);
-  expect(storedProtectedRun?.displayName).toBeDefined();
-  expect(storedProtectedRun?.displayName).toBe(protectedRun.run.displayName);
-  expect(projection.queueSurface(protectedRun.run.envelope.runId)?.displayName.state).toBe("absent");
-  expect(projection.queueSurface(protectedRun.run.envelope.runId)?.title).toBe("Separations");
+  const { lookup, protectedRun } = assertSampleDisplayNames();
   const unavailable = createOperatorProjection({ database: history, reader, clock, stateRoot: fixture.stateRoot,
     appVersion: "0.1.0", descriptorSetHash: descriptorSetHash([]), ledger: createTransactionHistory(history.authority),
     descriptors: { resolve: () => undefined } });
   expect(unavailable.queueSurface(lookup.run.envelope.runId)?.title).toBe("Synthetic Penny");
   const unavailableProtected = unavailable.queueSurface(protectedRun.run.envelope.runId);
-  expect(unavailableProtected?.title).toBe(UNAVAILABLE_WORKFLOW_LABEL);
-  expect(unavailableProtected?.displayName.state).toBe("absent");
-  const protectedInput = SeparationsInput.parse(protectedRun.run.input.parsed.value);
-  for (const value of [protectedInput.documentNumber, protectedInput.timekeeperName, protectedInput.timekeeperInitials, protectedRun.run.displayName]) {
-    expect(JSON.stringify(unavailableProtected)).not.toContain(value);
+  assertUnavailableSamplePrivacy();
+
+  function assertSampleDisplayNames() {
+    const lookup = population.runs.find(row => row.run.envelope.workflow === "person-lookup"
+      && row.run.lifecycle.state === "queued" && row.run.pause === undefined);
+    if (lookup === undefined) throw new Error("sample lookup missing");
+    expect(lookup.run.input.parsed.protectedBindings).toEqual([]);
+    expect(lookup.run.displayName).toBe("Synthetic Penny");
+    const storedLookup = history.authority.runs.get(lookup.run.envelope.runId);
+    expect(storedLookup?.input.parsed.protectedBindings).toEqual([]);
+    expect(storedLookup?.displayName).toBe(lookup.run.displayName);
+    expect(projection.queueSurface(lookup.run.envelope.runId)?.displayName).toEqual({ state: "present", value: lookup.run.displayName });
+    expect(projection.queueSurface(lookup.run.envelope.runId)?.title).toBe("Synthetic Penny");
+    const protectedRun = population.runs.find(row => row.run.envelope.workflow === "separations"
+      && row.run.lifecycle.state === "terminal" && row.run.input.parsed.protectedBindings.some(binding => binding.inputPath === "documentNumber"));
+    if (protectedRun === undefined) throw new Error("protected sample missing");
+    expect(protectedRun.run.input.parsed.protectedBindings).toEqual([
+      expect.objectContaining({ kind: "protected-store", inputPath: "timekeeperName", name: "timekeeperName" }),
+      { kind: "test-data-local", inputPath: "documentNumber", name: "separationsKualiFinalizationCanaryDocumentNumber",
+        sourceId: protectedRun.run.envelope.runId },
+    ]);
+    const storedProtectedRun = history.authority.runs.get(protectedRun.run.envelope.runId);
+    expect(storedProtectedRun?.input.parsed.protectedBindings).toEqual(protectedRun.run.input.parsed.protectedBindings);
+    expect(storedProtectedRun?.displayName).toBeDefined();
+    expect(storedProtectedRun?.displayName).toBe(protectedRun.run.displayName);
+    expect(projection.queueSurface(protectedRun.run.envelope.runId)?.displayName.state).toBe("absent");
+    expect(projection.queueSurface(protectedRun.run.envelope.runId)?.title).toBe("Separations");
+    return { lookup, protectedRun };
+  }
+
+  function assertUnavailableSamplePrivacy() {
+    expect(unavailableProtected?.title).toBe(UNAVAILABLE_WORKFLOW_LABEL);
+    expect(unavailableProtected?.displayName.state).toBe("absent");
+    const protectedInput = SeparationsInput.parse(protectedRun.run.input.parsed.value);
+    for (const value of [protectedInput.documentNumber, protectedInput.timekeeperName, protectedInput.timekeeperInitials, protectedRun.run.displayName]) {
+      expect(JSON.stringify(unavailableProtected)).not.toContain(value);
+    }
   }
 }, 120_000);
 
