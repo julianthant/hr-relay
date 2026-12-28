@@ -192,9 +192,21 @@ when the result is missing or cannot be read. A cancelled parent has no record o
 waiting for. When no step in the cancelled stage records the stop, that stage's unfinished substeps and
 the later steps say Not recorded, because child runs may already have started.
 
-A failed or cancelled run says Not reached only when its last recorded step is the stop. A run repeats
-some steps when it continues after its child runs, so a stop on a repeated step does not prove that the
-later steps were not reached. If that step finished, was skipped or has no recorded end in an earlier
+When a run has ended, a step with a recorded start and no recorded end is never In progress or the
+current step. A crash leaves its step this way, and a finished step can lose its end. The step says Not
+recorded, or Partly recorded when an earlier pass has a time, unless a readable dry-run result says what
+it did. It never says Not run, because it started. Its stage follows from its substeps unless the stage
+itself failed or was cancelled.
+
+A run works on one step at a time. While it is running, once a later step has started or the run waits
+on the child runs of a later stage, an earlier step without a recorded end uses the same labels and is no
+longer current. A skipped later step does not count. An open step with nothing after it stays In progress.
+
+A failed or cancelled run says Not reached only when its last recorded step is the stop: a recorded
+failure or cancellation, or a review that is still open. A last step without a recorded end proves
+nothing, because child runs may have started after it. A run repeats some steps when it continues after
+its child runs, so a stop on a repeated step, including a review that was approved and opened again, does
+not prove that the later steps were not reached. If that step finished, was skipped or has no recorded end in an earlier
 pass or attempt, the unfinished steps after it say Not recorded or Partly recorded. Automatic retries
 that all failed keep Not reached. A save that stopped while it was submitting or checking the result
 also uses Not recorded, because the save can be confirmed later without a new record.
