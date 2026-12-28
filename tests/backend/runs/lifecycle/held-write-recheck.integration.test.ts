@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { composeWorkerPool } from "../../../../src/backend/app/composition/dashboard/worker-process.js";
+import { launchRefusal } from "../../../../src/backend/runs/start/launch-modes.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { requireStoppedPool } from "../../../../src/backend/runtime/workers/worker-pool.js";
@@ -15,19 +16,21 @@ import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/w
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { testRunContinuation, testRunService, testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { WRITE_FIXTURE_RUN_ID as runId } from "../../../support/fixtures/write-sequencer-contracts.js";
-import { unverifiedWriteDescriptor, writeFixtureDescriptor as descriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { unverifiedWriteDescriptor, writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
 
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
 afterEach(cleanup);
 
-type Origin = "original" | "probe" | "lost claim" | "crash";
+const origins = ["original", "read-back", "probe", "lost claim", "crash"] as const;
 
-async function reopenPausedCheck(origin: Origin) {
+async function reopenPausedCheck(origin: typeof origins[number]) {
+  const descriptor = origin === "read-back" ? writeFixtureSaveDescriptor : writeFixtureDescriptor;
   const harness = await roundTrip(descriptor, undefined, descriptor);
   const { database, clock, world, kernel, profile } = harness;
-  await harness.park(true);
+  if (origin === "read-back") world.verifyResults.push({ state: "unknown", reason: "Read unavailable", observedAt: clock.now().toISOString() });
+  await harness.park(origin !== "read-back");
   const intent = parkedIntent(database);
   assert.ok(intent.status === "parked");
   const check = (expectedVersion: number) => resolutionCommand("recheck-write", {
@@ -37,7 +40,8 @@ async function reopenPausedCheck(origin: Origin) {
   assert.ok(first?.lifecycle.state === "parked-write");
   world.events.length = 0;
   const lostClaimId = randomUUID();
-  if (origin !== "original") {
+  const repark = origin !== "original" && origin !== "read-back";
+  if (repark) {
     assert.equal(kernel.execute(check(first.version)).state, "applied");
     clock.advanceWall(1_000);
     if (origin === "probe") {
@@ -59,7 +63,7 @@ async function reopenPausedCheck(origin: Origin) {
   }
   const latest = database.authority.runs.get(runId);
   assert.ok(latest?.lifecycle.state === "parked-write");
-  if (origin !== "original") assert.notDeepEqual(latest.lifecycle, first.lifecycle);
+  if (repark) assert.notDeepEqual(latest.lifecycle, first.lifecycle);
   const prior = check(latest.version);
   assert.equal(kernel.execute(prior).state, "applied");
   const activity = composeProfileActivity({ admission: profile.admission, database, clock, lifecycle: testRunService(database, clock),
@@ -72,6 +76,7 @@ async function reopenPausedCheck(origin: Origin) {
   const { settingsRevision, settingsFingerprint, configSnapshotId, configFingerprint } = active;
   reopened.authority.runtimeConfig.activate({ settingsRevision, settingsFingerprint, configSnapshotId, configFingerprint, activatedAt: clock.now().toISOString() });
   const held = unverifiedWriteDescriptor();
+  assert.ok(launchRefusal(held, false, { inputs: [latest.input.parsed.value] }));
   const lifecycle = testRunService(reopened, clock, held);
   const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
   const ids = { uuid: randomUUID };
@@ -98,7 +103,7 @@ async function reopenPausedCheck(origin: Origin) {
   return { reopened, operator, clock, world, check, prior, latest, intent, claim, cold, sibling, workers, lostClaimId };
 }
 
-it.each(["original", "probe", "lost claim", "crash"] as const)("requires the latest %s park and every earlier held Check on claim and cold startup", async origin => {
+it.each(origins)("requires the latest %s park and every earlier held Check on claim and cold startup", async origin => {
   const { reopened, operator, clock, world, check, prior, latest, intent, claim, cold, sibling, workers, lostClaimId } = await reopenPausedCheck(origin);
   const { runs, writeAttempts, commandAudits, timelineEvents } = reopened.authority;
   const paused = runs.get(runId);
@@ -134,7 +139,7 @@ it.each(["original", "probe", "lost claim", "crash"] as const)("requires the lat
   const timeline = timelineEvents.page({ runId });
   assert.ok(audit);
   const parks = timeline.filter(event => event.payload.kind === "write-parked");
-  assert.equal(parks.length, origin === "original" ? 1 : 2);
+  assert.equal(parks.length, origin === "original" || origin === "read-back" ? 1 : 2);
   const owner = parks.at(-1);
   assert.ok(owner);
   const restoreId = lifecycleCommandId("held-write-recheck", { runId, version: queued.version });
@@ -200,6 +205,7 @@ it.each(["original", "probe", "lost claim", "crash"] as const)("requires the lat
   assert.equal(operator.execute(repeat).state, "applied");
   const repeated = runs.get(runId);
   assert.ok(repeated?.lifecycle.state === "queued");
+  const repeatedIntent = parkedIntent(reopened);
   const missingFirst = vi.spyOn(reopened, "withAuthorityTransaction").mockImplementation(
     <Result>(work: (repositories: AuthorityRepositories) => Result) => transaction(repositories => work({
       ...repositories, lifecycleJournal: { ...repositories.lifecycleJournal,
@@ -209,7 +215,7 @@ it.each(["original", "probe", "lost claim", "crash"] as const)("requires the lat
     assert.deepEqual(claim(), { state: "refused", refusal: { reason: "none-eligible" } });
     await cold();
     assert.deepEqual(runs.get(runId), repeated);
-    assert.equal(parkedIntent(reopened).status, "parked");
+    assert.deepEqual(parkedIntent(reopened), repeatedIntent);
   } finally { missingFirst.mockRestore(); }
   await cold();
   requireStoppedPool(await workers.pool.stopAll("shutdown"));
