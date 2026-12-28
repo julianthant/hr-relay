@@ -1,3 +1,4 @@
+import { claimVersions } from "./lifecycle-command-lookups.js";
 import { z } from "zod";
 import { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, CommandIdReusedError, RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema } from "../../../../rules/commands/commands.js";
 import { lifecycleCommandId } from "../../../../rules/identity/identifiers.js";
@@ -8,7 +9,6 @@ import type { AuthorityRepositories } from "../authority-repositories.js";
 import { commandFromRow } from "../command-record-row.js";
 import { CanonicalPauseRequestSchema } from "../run-store-contracts.js";
 import type { AuthorityConnection, AuthorityNativeOperations, LifecycleLookupRow } from "./connection.js";
-
 type JournalConnection = Pick<AuthorityConnection, "assertCommandIdentity" | "authorityWrite" | "parseNativeRow" | "prepare" | "projectedLifecycleRows"
   | "readDelegationInvocations" | "readProjectedAudit" | "readProjectedCommand" | "readRecord"> & Readonly<{
   runQueries: Pick<AuthorityConnection["runQueries"], "historyOwned">;
@@ -275,7 +275,6 @@ function insertAudit(connection: JournalConnection, input: unknown) {
     return { result: Object.freeze({ state: "inserted" as const, record }), changes: sqliteChanges(result.changes) };
   });
 }
-
 export function createLifecycleJournalRepository(connection: JournalConnection): AuthorityRepositories["lifecycleJournal"] {
   return Object.freeze({
     findRunPause: (runId: string, version: number) => findInterrupt(connection, "pause", runId, version),
@@ -283,6 +282,7 @@ export function createLifecycleJournalRepository(connection: JournalConnection):
     findContinuationIssue: (runId: string, appliedVersion?: number) => findContinuationIssue(connection, runId, appliedVersion),
     findDelegationParentHold: (runId: string, sourceCommandId: string, appliedVersion: number) => findDelegationParentHold(connection, { runId, sourceCommandId, appliedVersion }),
     findRunOrigin: (runId: string) => onlyCommand(runCommandRows(connection, runId, null), "delegation-root-origin-ambiguous"),
+    claimVersions: (runId: string) => claimVersions(connection, RunIdSchema.parse(runId)),
     findRunRevision: (runId: string, version: number) => findRunRevision(connection, runId, PositiveIntSchema.parse(version)),
     findGatePark: (runId: string, gateId: string, throughVersion: number) => findGatePark(connection, runId, gateId, throughVersion),
     findCancellation: (runId: string) => findCancellation(connection, runId),

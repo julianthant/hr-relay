@@ -57,6 +57,17 @@ function readRows(connection: LookupConnection, order: LookupOrder, index: Looku
   });
 }
 
+export function claimVersions(connection: Pick<AuthorityConnection, "prepare" | "projectedLifecycleRows">, runId: string) {
+  const projected = connection.projectedLifecycleRows(runId);
+  if (projected !== undefined) return projected.filter(row => row.operation === "claim-next" && row.resultKind === "run" && row.resultRunId === runId)
+    .map(row => PositiveIntSchema.parse(row.version)).sort((left, right) => left - right);
+  const claimed = z.strictObject({ version: PositiveIntSchema });
+  return connection.prepare(`SELECT json_extract(outcome_json,'$.result.appliedVersion') AS version FROM commands
+    WHERE family='run-lifecycle' AND json_extract(request_json,'$.operation')='claim-next'
+    AND json_extract(outcome_json,'$.result.kind')='run' AND json_extract(outcome_json,'$.result.runId')=? ORDER BY version`)
+    .all(runId).map(row => claimed.parse(row).version);
+}
+
 export function createLifecycleCommandLookups(connection: LookupConnection) {
   const byRun = new Map<string, readonly LifecycleLookupRow[]>();
   const byManifest = new Map<string, readonly LifecycleLookupRow[]>();

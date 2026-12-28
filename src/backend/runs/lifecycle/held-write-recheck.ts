@@ -1,4 +1,4 @@
-import { appliedLifecycleCommand, claimedPause, interruptEdit, sameContinuation, type Applied, type ParkCommand } from "./held-check-claim.js";
+import { appliedLifecycleCommand, claimedPause, interruptEdit, parkClaimWorker, sameContinuation, type Applied, type ParkCommand } from "./held-check-claim.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -184,11 +184,11 @@ function parkedLifecycle(intent: RequestedIntent, parkedAt: TimelineEvent["occur
     parkedAt, code: intent.parkedCode, message: intent.message };
 }
 
-type ParkOwner = { envelope: RunRecord["envelope"]; claimGeneration: number };
+type ParkOwner = { workerId: string; envelope: RunRecord["envelope"]; claimGeneration: number };
 
 function workerPark(command: ParkCommand, run: ParkOwner, lifecycle: ParkedLifecycle, expectedVersion: number): boolean {
   const { commandId, fence } = command;
-  if (fence.kind !== "claim" || fence.claimGeneration !== Number(run.claimGeneration)) return false;
+  if (fence.kind !== "claim" || fence.workerId !== run.workerId || fence.claimGeneration !== Number(run.claimGeneration)) return false;
   const runId = run.envelope.runId, identity = { runId, generation: run.claimGeneration, version: expectedVersion };
   const sequencer = commandId === lifecycleCommandId("sequencer-transition", identity);
   if (!sequencer && commandId !== lifecycleCommandId("executor-transition", identity)) return false;
@@ -214,7 +214,7 @@ function recoveryPark(command: ParkCommand, run: ParkOwner, intent: RequestedInt
   if (operation === "recover-crash" && fence.kind === "terminal") {
     const claim = { workerId: fence.workerId, claimGeneration: fence.claimGeneration };
     const request = { commandId, runId, expectedVersion: fence.expectedVersion, claim, now: lifecycle.parkedAt };
-    return fence.claimGeneration === Number(run.claimGeneration) && canonicalJsonStringify(command.request) === canonicalJsonStringify(request)
+    return fence.workerId === run.workerId && fence.claimGeneration === Number(run.claimGeneration) && canonicalJsonStringify(command.request) === canonicalJsonStringify(request)
       && (recoveryReason(intent, "recheck-worker-crashed") || recoveryReason(intent, "absence-unused-before-crash"));
   }
   if (operation !== "requeue" || fence.kind !== "version") return false;
@@ -224,7 +224,8 @@ function recoveryPark(command: ParkCommand, run: ParkOwner, intent: RequestedInt
 function lostClaimPark(command: ParkCommand, run: ParkOwner, version: number): boolean {
   const request = CanonicalRequeueRequestSchema.safeParse(command.request);
   return request.success && request.data.commandId === command.commandId && request.data.runId === run.envelope.runId
-    && request.data.expectedVersion === version && request.data.claim?.claimGeneration === Number(run.claimGeneration);
+    && request.data.expectedVersion === version
+    && request.data.claim?.workerId === run.workerId && request.data.claim.claimGeneration === Number(run.claimGeneration);
 }
 
 function authenticatedPark(repositories: AuthorityRepositories, run: RunRecord,
@@ -234,7 +235,9 @@ function authenticatedPark(repositories: AuthorityRepositories, run: RunRecord,
   const entry = appliedLifecycleCommand(repositories, command.commandId, command);
   if (entry === undefined || entry.applied.runId !== run.envelope.runId || entry.applied.appliedVersion !== version || entry.applied.terminal !== undefined
     || Date.parse(event.recordedAt) > Date.parse(entry.completedAt) || !sameContinuation(entry.applied.continuation, check.queued.continuation)) return false;
-  const owner = { envelope: run.envelope, claimGeneration: check.queued.generation };
+  const workerId = parkClaimWorker(repositories, run, check.queued.generation, version);
+  if (workerId === undefined) return false;
+  const owner = { workerId, envelope: run.envelope, claimGeneration: check.queued.generation };
   if (command.operation === "worker-transition") return workerPark(command, owner, lifecycle, version - 1);
   return "expectedVersion" in command.fence && command.fence.expectedVersion === version - 1 && recoveryPark(command, owner, check.intent, lifecycle);
 }

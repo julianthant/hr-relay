@@ -27,6 +27,7 @@ export function interruptEdit(repositories: AuthorityRepositories, runId: string
   const entry = appliedLifecycleCommand(repositories, audit.request.commandId);
   if (entry === undefined || entry.command.operation !== operation || entry.command.fence.kind !== "version"
     || entry.command.fence.expectedVersion !== version - 1 || entry.applied.runId !== runId || entry.applied.terminal !== undefined
+    || canonicalJsonStringify(entry.command) !== canonicalJsonStringify(audit.request)
     || canonicalJsonStringify(entry.applied) !== canonicalJsonStringify(audit.result)) return undefined;
   return matchingInterruptRequest(entry, runId, version);
 }
@@ -44,18 +45,34 @@ export function sameContinuation(left: Applied["continuation"], right: Applied["
 type Claim = { workerId: string; claimGeneration: number; claimedAt: string };
 type Range = { version: number; through: number; continuation: Applied["continuation"] };
 
-function claimFact(repositories: AuthorityRepositories, run: RunRecord, version: number, workerId: string): Claim | undefined {
+type ClaimFact = ReturnType<AuthorityRepositories["runStateFacts"]["list"]>[number];
+
+function matchesClaim(repositories: AuthorityRepositories, run: RunRecord, row: ClaimFact, entry: NonNullable<ReturnType<typeof appliedLifecycleCommand>>) {
+  const { command, applied, completedAt } = entry;
   const { runId, attempt } = run.envelope;
-  const journal = repositories.lifecycleJournal;
-  const next = journal.findRunRevision(runId, version + 1);
-  const worker = next?.operation === "pause" ? journal.findRunRevision(runId, version + 2) : next;
-  if (worker?.fence.kind !== "claim" || worker.fence.workerId !== workerId) return undefined;
-  const { claimGeneration } = worker.fence;
+  if (command.operation !== "claim-next" || command.fence.kind !== "none" || applied.runId !== runId
+    || applied.terminal !== undefined) return false;
+  const request = CanonicalClaimNextRequestSchema.safeParse(command.request);
+  return request.success && request.data.commandId === command.commandId && row.runId === runId && row.fact.kind === "claimed"
+    && row.fact.workerId === request.data.workerId && row.fact.attempt === attempt
+    && authenticateDescendantHome(repositories, run, request.data.workflow)
+    && Date.parse(row.fact.at) >= Date.parse(command.recordedAt) && Date.parse(row.fact.at) <= Date.parse(completedAt);
+}
+
+export function parkClaimWorker(repositories: AuthorityRepositories, run: RunRecord, generation: number, parkVersion: number) {
+  const { runId } = run.envelope;
+  const versions = repositories.lifecycleJournal.claimVersions(runId);
   const claims = repositories.runStateFacts.list(runId).filter(row => row.fact.kind === "claimed");
-  const row = claims[claimGeneration - 1];
-  if (claims.length !== run.claimGeneration || row?.runId !== runId || row.fact.kind !== "claimed"
-    || row.fact.attempt !== attempt || row.fact.workerId !== workerId) return undefined;
-  return { workerId, claimGeneration, claimedAt: row.fact.at };
+  if (claims.length !== run.claimGeneration || versions.length !== claims.length || versions.filter(version => version < parkVersion).length !== generation) return undefined;
+  for (const [index, version] of versions.entries()) {
+    const owner = repositories.lifecycleJournal.findRunRevision(runId, version);
+    const entry = owner && appliedLifecycleCommand(repositories, owner.commandId, owner);
+    const row = claims[index];
+    if (!entry || !row || entry.applied.appliedVersion !== version || version <= (versions[index - 1] ?? 1)) return undefined;
+    if (!matchesClaim(repositories, run, row, entry)) return undefined;
+  }
+  const fact = claims[generation - 1]?.fact;
+  return fact?.kind === "claimed" ? fact.workerId : undefined;
 }
 
 function revision(repositories: AuthorityRepositories, runId: string, owner: ParkCommand, range: Range) {
@@ -67,13 +84,11 @@ function revision(repositories: AuthorityRepositories, runId: string, owner: Par
 
 function claimOwner(repositories: AuthorityRepositories, run: RunRecord, owner: ParkCommand, range: Range) {
   const entry = revision(repositories, run.envelope.runId, owner, range);
-  const request = CanonicalClaimNextRequestSchema.safeParse(owner.request);
-  if (!entry || owner.operation !== "claim-next" || owner.fence.kind !== "none" || !request.success
-    || request.data.commandId !== owner.commandId
-    || !authenticateDescendantHome(repositories, run, request.data.workflow)) return undefined;
-  const claim = claimFact(repositories, run, range.version, request.data.workerId);
-  if (!claim || Date.parse(claim.claimedAt) < Date.parse(owner.recordedAt) || Date.parse(claim.claimedAt) > Date.parse(entry.completedAt)) return undefined;
-  return claim;
+  if (!entry) return undefined;
+  const generation = repositories.lifecycleJournal.claimVersions(run.envelope.runId).indexOf(range.version) + 1;
+  const row = repositories.runStateFacts.list(run.envelope.runId).filter(item => item.fact.kind === "claimed")[generation - 1];
+  if (!row || row.fact.kind !== "claimed" || !matchesClaim(repositories, run, row, entry)) return undefined;
+  return { workerId: row.fact.workerId, claimGeneration: generation, claimedAt: row.fact.at };
 }
 
 type Phase = "claimed" | "validating" | "running" | "node";
@@ -113,7 +128,7 @@ export function claimedPause(repositories: AuthorityRepositories, run: RunRecord
     if (command.operation === "pause") {
       if (pause) return undefined;
       pause = interruptEdit(repositories, runId, version, "pause");
-      if (pause?.request.origin !== "shutdown") return undefined;
+      if (!pause) return undefined;
       continue;
     }
     if (!ownsClaim(command, runId, claim)) return undefined;
