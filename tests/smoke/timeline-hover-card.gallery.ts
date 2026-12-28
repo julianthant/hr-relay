@@ -96,10 +96,21 @@ for (const { width, story, name, wait } of [
     const heading = await title.boundingBox();
     expect(heading!.y + heading!.height).toBeLessThanOrEqual(bounds!.y);
     expect((await elapsed.boundingBox())!.y).toBeGreaterThanOrEqual(bounds!.y + bounds!.height);
-    await expect(step.locator(":scope > time")).toHaveText("09:31:00");
-    await expect(step.locator("[data-log-block] time")).toHaveText("09:31:00");
+    const approvalRow = step.locator("[data-log-block] > div > div", { has: approval });
+    for (const row of [step, approvalRow]) {
+      const timestamp = row.locator(":scope > time");
+      await expect(timestamp).toBeVisible();
+      await expect(timestamp).toHaveText("09:31:00");
+      const lines = await timestamp.evaluate(node => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return new Set(Array.from(range.getClientRects(), line => line.top)).size;
+      });
+      expect(lines).toBe(1);
+    }
     await expect(logs.locator("time")).toHaveCount(2);
     await expect(logs).not.toContainText("Duo ·");
+    await expect(logs).not.toContainText(wait);
     const timer = await elapsed.boundingBox();
     expect(timer!.x).toBeLessThan(bounds!.x + bounds!.width);
     expect(timer!.x + timer!.width).toBeGreaterThan(bounds!.x);
