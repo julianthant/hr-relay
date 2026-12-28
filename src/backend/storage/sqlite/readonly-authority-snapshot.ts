@@ -45,7 +45,7 @@ export interface AuthorityImageOwner {
 }
 type SnapshotMarkers = Readonly<{ files: string; authority: string; copiedBytes: bigint }>;
 type ReadonlySnapshot = Readonly<{ path: string; assertUnchanged: () => void; dispose: () => void; pointInTime?: true; markers?: SnapshotMarkers; startupProof?: StartupInspectionProof; startupRows?: ReadinessRows }>;
-type ReadonlyAuthorityImage = Readonly<{ path: string; marker: string; copy: SnapshotMarkers }>;
+type ReadonlyAuthorityImage = Readonly<{ path: string; marker: string; currentFiles: () => string; copy: SnapshotMarkers }>;
 const readerImages = new WeakMap<DatabaseSync, ReadonlyAuthorityImage>();
 export function readonlyAuthorityImage(database: DatabaseSync): ReadonlyAuthorityImage | undefined {
   return readerImages.get(database);
@@ -355,19 +355,20 @@ export function withAuthorityDatabaseReadOnly<Result>(admission:RuntimeAdmission
 }
 
 export function withReadonlyAuthoritySnapshot<Result>(pathInput: string, read: (database: DatabaseSync) => Result,
-  busyTimeoutMs = 250, lifetime: "operation" | "reader" = "operation"): Result {
+  busyTimeoutMs = 250, lifetime: "operation" | "reader" | { beforeOpen(path: string): void } = "operation"): Result {
  const path = resolve(pathInput);
  requireDatabaseSourcePath(path);
  if(!existsSync(path)||statSync(path).size===0)throw new Error("authority-backup-source-missing");
- const snapshot = lifetime === "reader" ? copyReadonlyAuthoritySnapshot(path) : createReadonlyAuthoritySnapshot(path);
+ const snapshot = lifetime === "operation" ? createReadonlyAuthoritySnapshot(path) : copyReadonlyAuthoritySnapshot(path);
  let database: DatabaseSync | undefined;
  let result: { value: Result } | undefined;
  const failures: unknown[] = [];
  let transactionOpen = false;
  try {
+   if (typeof lifetime === "object") lifetime.beforeOpen(snapshot.path);
    database = openReadOnlyDatabase(snapshot.path, busyTimeoutMs);
    database.exec("PRAGMA query_only=ON; BEGIN"); transactionOpen = true;
-   if (snapshot.markers !== undefined) readerImages.set(database, Object.freeze({ path, marker: snapshot.markers.authority, copy: snapshot.markers }));
+   if (snapshot.markers !== undefined) readerImages.set(database, Object.freeze({ path, marker: snapshot.markers.authority, currentFiles: () => snapshotMarker(path), copy: snapshot.markers }));
    try { result = { value: read(database) }; }
    finally { readerImages.delete(database); }
    database.exec("COMMIT"); transactionOpen = false;
@@ -392,7 +393,6 @@ export function withReadonlyAuthoritySnapshot<Result>(pathInput: string, read: (
  if (result === undefined) throw new Error("authority-read-only-result-missing");
  return result.value;
 }
-
 const RestoreFenceIndexRow = z.strictObject({
   row_key: z.union([z.string(), z.number()]),
   canonical: z.custom<Uint8Array>(isUint8Array),

@@ -13,6 +13,8 @@ import { privatePathRejects } from "../private-path.js";
 import { AuthorityDatabase } from "./authority-database.js";
 import { SingletonImageSchema } from "./authority-change-log.js";
 import { historyArchivePath, readPreviewArchive } from "./isolated-history-store.js";
+import { seededAuthorityFiles } from "./live-authority-read.js";
+import { AuthoritySourceChangedError } from "./readonly-authority-snapshot.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { openDashboardLogReader, openTimelineLogReader } from "./profile-local-databases.js";
 
@@ -73,7 +75,7 @@ type Retain = (resource: Readonly<{ close(): void }>) => void;
 
 function copyStoppedDatabases(stateRoot: string, retain: Retain): string {
   const archive = relative(stateRoot, historyArchivePath(stateRoot));
-  const copy = realpathSync(mkdtempSync(join(tmpdir(), "relay-preview-state-")));
+  const copy = mkdtempSync(join(realpathSync(tmpdir()), "relay-preview-state-"));
   retain({ close: () => { rmSync(copy, { recursive: true, force: true }); } });
   for (const file of ["state.db", "timeline.db", "dashboard.db", archive]) {
     for (const suffix of ["", "-wal", "-shm", "-journal"]) {
@@ -105,6 +107,12 @@ function preparePreviewReadLane(admission: RuntimeAdmission, retain: Retain) {
   const stateRoot = copyStoppedDatabases(owner.stateRoot, retain);
   const path = join(stateRoot, "state.db");
   const identity = readLaneSourceIdentity(path);
+  let generation: number;
+  try { generation = owner.profiles.assertSeededPreview(seededAuthorityFiles(path)); }
+  catch (error) {
+    owner.retainSourceClosure(error);
+    throw error;
+  }
   const archivePath = historyArchivePath(stateRoot);
   const file = fileStatus(archivePath, true);
   const archiveIdentity = file === undefined ? undefined : { device: String(file.dev), inode: String(file.ino) };
@@ -129,7 +137,7 @@ function preparePreviewReadLane(admission: RuntimeAdmission, retain: Retain) {
       assertSource();
       return result;
     } };
-  return { lane, archiveEvents: archive?.events ?? [] };
+  return { lane, generation, archiveEvents: archive?.events ?? [] };
 }
 
 export function admitReadLane(input: unknown): Readonly<{ start: ReadLaneStart; admission: RuntimeAdmission; assertSource: () => void;
@@ -265,9 +273,11 @@ function mergePreviewTimeline(native: Timeline, events: readonly TimelineEventRe
 }
 
 export function openPreviewReadLane(admission: RuntimeAdmission, retain: Retain) {
-  const { lane, archiveEvents } = preparePreviewReadLane(admission, retain);
+  const { lane, generation, archiveEvents } = preparePreviewReadLane(admission, retain);
+  retain({ close: () => lane.admission.release() });
   const { native, history } = openReadLane(lane, 500);
   retain(native);
+  if (native.getMeta().authorityGeneration !== generation) throw new AuthoritySourceChangedError();
   const logSources = readLaneLogSources(lane.start, 500, retain);
   const timelineLog = mergePreviewTimeline(logSources.timeline(), archiveEvents);
   const logs = { ...logSources, timeline: () => timelineLog };

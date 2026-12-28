@@ -594,8 +594,17 @@ store with another marker or with unmarked content is refused.
 
 The seeded backend is its own composition root, `src/backend/app/bootstrap/seeded-dashboard.ts`.
 It holds the lifetime lock and serves on loopback. An empty store serves the signed-out profile
-state. For an admitted stopped seed, the backend copies the databases and their WAL files into a
-private temporary directory. It opens the copies read-only and removes them on orderly shutdown.
+state. Before serving a stopped seed, the backend checks the profile binding and generation on
+one private copy of the database and its WAL while holding the original store witness lock.
+It verifies the source files and companions before and after the read. SQLite opens only the copy.
+For an admitted stopped seed, the backend copies the databases and their WAL files into a
+private temporary directory. The profile checks the original database, WAL, shared memory and
+journal against the locked snapshot’s file identities, sizes, modes and change times before and
+after copying and on subsequent read-lane checks. A missing, added or changed file stops the read.
+Before SQLite opens the preview, the backend compares the main file and WAL digests with those
+of the private copy captured under the witness lock. An absent WAL must stay absent in the preview.
+The opened database must report the witnessed generation before the backend serves any reads.
+The backend opens the copies read-only and removes them on orderly shutdown.
 Queue, Run Detail, Notifications, Search, Calendar, Records and Activity include the bound history archive when present.
 The backend folds archived spans and retained timeline rows, and serves log search in its own
 process. It also serves profile state, shell bootstrap, the event stream, Preflight, Settings,
