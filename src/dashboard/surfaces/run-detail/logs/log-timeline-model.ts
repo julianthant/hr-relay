@@ -1,7 +1,14 @@
+import { createContext } from "react";
 import type { StepInterruptWire } from "../../../../models/dashboard/projection.js";
 import { stepInterruptLabel } from "../../shared/status/status-model.js";
 
+export const LiveLogContext = createContext(false);
+
 export type LogTimelineState = "completed" | "active" | "waiting" | "parked" | "interrupted" | "cancelling" | "failed" | "pending" | "skipped" | "cancelled";
+
+export function inProgress(state: LogTimelineState) {
+  return state === "active" || state === "cancelling";
+}
 
 export type LogTimelineSubstep = Readonly<{
   id: string;

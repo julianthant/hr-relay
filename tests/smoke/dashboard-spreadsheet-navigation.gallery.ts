@@ -3,6 +3,7 @@ import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 import { storyOf } from "../support/helpers/dashboard/smoke/story-catalogue.js";
 import { CATALOGUE } from "../support/helpers/dashboard/smoke/stories/catalogue.js";
+import { expectCardEdge, expectHireOptions } from "./card-control-checks.js";
 
 async function mount(page: Page, story: string): Promise<void> {
   await page.goto("/");
@@ -257,12 +258,6 @@ for (const viewport of VIEWPORTS) {
   });
 }
 
-async function expectCardEdge(control: Locator) {
-  await expect(control).toHaveCSS("border-color", "rgb(42, 42, 47)");
-  await expect(control).toHaveCSS("border-width", "1px");
-  await expect(control).toHaveCSS("box-shadow", "none");
-}
-
 test("keeps the card edge around search and pickers through hover and opening", async ({ page }) => {
   await mount(page, "spreadsheets/catalog/loaded");
   const search = page.getByRole("searchbox", { name: "Search spreadsheets" });
@@ -292,4 +287,10 @@ test("keeps the card edge around search and pickers through hover and opening", 
   await workflow.click();
   await expect(page.getByRole("listbox")).toBeVisible();
   await expectCardEdge(workflow);
+});
+
+test("Hire keeps full step names on one line across four Run options columns", async ({ page }) => {
+  await mount(page, "explorer/load/ready");
+  const options = page.getByRole("region", { name: "Run options" });
+  await expectHireOptions(options);
 });

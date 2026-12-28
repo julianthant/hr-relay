@@ -671,6 +671,8 @@ Review records opens in a dialog over the dashboard. The queue card, notificatio
 
 #### Status signals
 
+Running notes and active or cancelling substeps in live Logs use the Queue spinner. When a step restarts, earlier Running notes keep their rings still. Retained logs stay still while a refresh is pending or refused. Paused, waiting, stopped and historical runs keep their marks still, as do reduced motion and Animations off.
+
 Each state has a Queue status icon and a timeline bar. The run header shows a status badge except while waiting for Duo. Waiting uses the warning colour of the queue's Needs you band for the hatched bar and wait label. Waiting and parked runs sit under Needs you, failed runs under Failed.
 
 | State | Header and queue | Step details |
@@ -690,7 +692,8 @@ Built in `surfaces/explorer/`.
 
 Explorer is a generated review spec of what a workflow does. It never shows simulated runs or action buttons.
 
-- Run options sit above the step list as a "Run options" section: a label above each select, in one row.
+- Run options sit above the step list in four equal columns. Each label takes one line above its select.
+  If the label ends in an ellipsis, show the full name on label hover or keyboard focus on the picker. Only the accessible name of a step choice starts with “Step:”.
 - The workflow picker, Run options and step decisions use the panel fill at rest, the shared card
   hairline on all sides and a chevron. Hover changes the fill. Keyboard focus adds the blue outline.
 - A same-authority refresh keeps the mounted definition, choices and focus. A passive recovery moves focus to the definition when it removes the focused Retry.

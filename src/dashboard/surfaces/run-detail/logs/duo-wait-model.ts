@@ -9,7 +9,7 @@ export function useDuoElapsed(wait: NonNullable<LogTimelineStage["duoWait"]>) {
   return useServedView(wait.nowIso, now => Math.max(0, elapsedSecondsBetween(wait.since, now)));
 }
 
-const isRunningNote = (entry: LogEntry): boolean => entry.kind === "note" && entry.state === "active";
+const isRunningNote = (entry: LogEntry): boolean => entry.kind === "note" && entry.state === "active" && !entry.historical;
 
 export function claimedLogView(view: ClaimedLogView, claim: Readonly<{
   time: string;

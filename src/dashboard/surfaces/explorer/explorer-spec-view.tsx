@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Info, Monitor, Workflow } from "lucide-react";
 import type { ExplorerReviewSpec } from "../../../models/dashboard/explorer-review-spec.js";
 import { IconButton, PageHeading, Select, Tooltip } from "../../ds/ui.js";
+import { isCutOff } from "../../ds/primitives/overlay-model.js";
 import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
 import { FieldRow, FieldRows } from "../shared/steps/field-row.js";
 import { ClickLine } from "../shared/steps/click-line.js";
@@ -10,7 +11,8 @@ import { PageCard, QuestionCard } from "../shared/steps/page-card.js";
 import { PickTableView } from "../shared/steps/pick-table-view.js";
 import { ExplorerSource } from "./explorer-source.js";
 import { explorerPicker, type ExplorerPickerEntry } from "./explorer-picker-model.js";
-import { fieldSource, resolveExplorer, rowValue, systemName, visible, type SpecBlock, type SpecCard, type SpecDecision, type SpecRow, type SpecValues } from "./explorer-spec.js";
+import { fieldSource, resolveExplorer, rowValue, systemName, visible,
+  type SpecBlock, type SpecCard, type SpecDecision, type SpecOption, type SpecRow, type SpecValues } from "./explorer-spec.js";
 
 type ExplorerWorkflowOption = Pick<ExplorerPickerEntry, "id" | "title"> & Partial<Pick<ExplorerPickerEntry, "depth">>;
 
@@ -35,6 +37,26 @@ function ExplorerStep({ number, title, system, titleId, notes = [], children }: 
 
 const isStepToggle = (id: string) => id.startsWith("skip-");
 const TOGGLE_WORDS: Readonly<Record<string, string>> = { run: "Included", skip: "Typed by hand" };
+
+function RunOption({ option, value, choose }: { option: SpecOption; value: string; choose: (id: string, value: string) => void }) {
+  const label = useRef<HTMLSpanElement>(null);
+  const [reveal, setReveal] = useState(false);
+  const dismiss = () => setReveal(false);
+  const step = isStepToggle(option.id);
+  return <div className="flex min-w-0 flex-col justify-end gap-1.5">
+    <Tooltip content={option.label} whenCut variant="wrap" open={reveal || undefined} side={reveal ? "right" : "bottom"}>
+      <span ref={label} id={`option-${option.id}`} className="truncate text-body font-medium text-ui-secondary">{option.label}</span>
+    </Tooltip>
+    <Select className={explorerPicker} aria-labelledby={`${step ? "run-option-step " : ""}option-${option.id}`}
+      onFocus={event => setReveal(event.currentTarget.matches(":focus-visible:not([data-opened-focus])") && isCutOff(label.current))}
+      onBlur={dismiss} onPointerDown={dismiss} onKeyDown={dismiss}
+      value={value} onChange={event => choose(option.id, event.target.value)}>
+      {option.choices.map(choice => <option key={choice.value} value={choice.value}>
+        {step ? TOGGLE_WORDS[choice.value] ?? choice.label : choice.label}
+      </option>)}
+    </Select>
+  </div>;
+}
 
 type Source = Readonly<{ row: SpecRow; stepId: string; card: string }>;
 
@@ -113,12 +135,9 @@ export function ExplorerSpecView({ spec, onWorkflow, blocked = false }: { spec: 
   return <>
     {options.length > 0 && <section aria-labelledby="run-options">
       <h2 id="run-options" className="m-0 mb-4 text-section">Run options</h2>
-      <div className="grid grid-cols-4 gap-4">{options.map(option => <div key={option.id} className="flex min-w-0 flex-col justify-end gap-1.5">
-        <span id={`option-${option.id}`} className="text-body font-medium text-ui-secondary">{isStepToggle(option.id) ? `Step: ${option.label}` : option.label}</span>
-        <Select className={explorerPicker} aria-labelledby={`option-${option.id}`} value={values[option.id]} onChange={event => choose(option.id, event.target.value)}>
-          {option.choices.map(choice => <option key={choice.value} value={choice.value}>{isStepToggle(option.id) ? TOGGLE_WORDS[choice.value] ?? choice.label : choice.label}</option>)}
-        </Select>
-      </div>)}</div>
+      <span hidden id="run-option-step">Step:</span>
+      <div className="grid grid-cols-4 gap-4">{options.map(option =>
+        <RunOption key={option.id} option={option} value={values[option.id]} choose={choose} />)}</div>
     </section>}
     <ol aria-label="Workflow steps" className="relative m-0 list-none pl-10 before:absolute before:bottom-5 before:left-3.5 before:top-3 before:w-px before:bg-ui-stroke">
       {offset === 1 && <ExplorerStep number={1} title="Open browser sessions" titleId={stepId(1)}>

@@ -91,7 +91,9 @@ export function LogSample({ selection, initialStepId, confirm, reviewOpen, revie
   }),
     [unconfirmed, refreshFailed, content, searchNotes, shownStepId, state, lastStepId, preview]);
   const title = selection.row.logTitle ?? snapshot?.detail.header.title ?? queueRowTitle(selection.row);
-  return <><LogPanel title={title} steps={commands.steps} timeline={shown.timeline}
+  const { status, pauseControl, operatorWait } = selection.row;
+  const live = state === "loaded" && (status === "running" || status === "cancelling") && pauseControl?.state !== "paused" && operatorWait.state !== "present";
+  return <><LogPanel live={live} title={title} steps={commands.steps} timeline={shown.timeline}
     onDecision={resource.onDecision === undefined && !commands.navigationDecision ? undefined : commands.decide} onCancelRun={commands.cancelRun} header={header} body={body} />
     {reviewSectionAvailable(snapshot) && <ReviewDialog open={Boolean(reviewOpen)} onOpenChange={open => { if (!open) onLogs?.(); }}
       subject={selection.workflowLabel}>

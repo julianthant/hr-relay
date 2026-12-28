@@ -82,10 +82,26 @@ it("shows browser sessions as Step 1 only when the chosen run signs in", async (
 it("tells a step toggle from a run option of the same label and words its values for staff", async () => {
   const host = await mount();
   const toggle = resolveExplorer(spec, {}, {}).options.find(option => option.id.startsWith("skip-"))!;
+  const options = resolveExplorer(spec, {}, {}).options;
   const labels = [...host.querySelectorAll('[id^="option-"]')].map(node => node.textContent);
-  assert.ok(labels.includes(`Step: ${toggle.label}`));
-  assert.equal(new Set(labels).size, labels.length, "no two options share a label");
-  assert.match(host.querySelector(`[aria-labelledby="option-${toggle.id}"]`)?.textContent ?? "", /^Included/u);
+  assert.deepEqual(labels, options.map(option => option.label));
+  const names = options.map(option => {
+    const ids = host.querySelector(`[aria-labelledby~="option-${option.id}"]`)?.getAttribute("aria-labelledby");
+    assert.ok(ids);
+    return ids.split(" ").map(id => document.getElementById(id)?.textContent).join(" ");
+  });
+  assert.ok(names.includes(`Step: ${toggle.label}`));
+  assert.ok(names.includes("Read CRM dates"));
+  assert.ok(names.includes("Step: Read CRM dates"));
+  assert.equal(new Set(names).size, labels.length, "no two options share an accessible name");
+  const selector = `[aria-labelledby~="option-${toggle.id}"]`;
+  assert.match(host.querySelector(selector)?.textContent ?? "", /^Included/u);
+  await choose(host, selector, "skip");
+  assert.equal(host.querySelector(selector)?.getAttribute("data-value"), "skip");
+  assert.match(host.querySelector(selector)?.textContent ?? "", /^Typed by hand/u);
+  await choose(host, selector, "run");
+  assert.equal(host.querySelector(selector)?.getAttribute("data-value"), "run");
+  assert.match(host.querySelector(selector)?.textContent ?? "", /^Included/u);
   assert.equal(host.querySelector("svg.lucide-lock-keyhole") === null, true);
 });
 

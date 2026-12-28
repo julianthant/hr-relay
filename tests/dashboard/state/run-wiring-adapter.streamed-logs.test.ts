@@ -4,11 +4,12 @@ import { act, createElement, StrictMode } from "react";
 import { describe, it } from "vitest";
 import { useRunWiring } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import type { DashboardCommandBinding } from "../../../src/dashboard/app/dashboard-app-model.js";
+import { QueueSurfaceWireSchema } from "../../../src/models/dashboard/projection.js";
 import { RowRevisionSchema } from "../../../src/models/dashboard/primitives.js";
 import { DashboardCommandBindingProvider } from "../../../src/dashboard/state/client-context.js";
 import { LogSample } from "../../../src/dashboard/surfaces/run-detail/logs/log-sample.js";
 import type { LogSelection } from "../../../src/dashboard/surfaces/run-detail/logs/log-selection-model.js";
-import { OTHER, RUN, clientFor, detail, page, selection } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
+import { AT, OTHER, RUN, clientFor, detail, page, restartedDetail, runningDetail, selection } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
 import { TipClient, bound, commandBindingFixture, openStore, refused, serveRows, unreadable } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
 import { mountRunWiring } from "../../support/helpers/dashboard/run-wiring-harness.js";
 import { spokenText } from "../../support/helpers/dashboard/spoken-text.js";
@@ -19,6 +20,81 @@ const alerts = () => [...document.querySelectorAll('[role="alert"]')].map(alert 
 const shows = (text: string) => spokenText(document.body).includes(text);
 
 describe("served Logs wiring", () => {
+  it("spins only current served work through a row change, refusals, recovery and waits", async () => {
+    const { binding } = commandBindingFixture();
+    const { rows } = binding.authority.dayState;
+    const { client, reads } = unreadable();
+    const running = (rowRevision: number, changes: Record<string, unknown> = {}): LogSelection => ({ ...selection(),
+      row: QueueSurfaceWireSchema.parse({ ...selection().row, status: "running", rowRevision, endedAt: { state: "absent", reason: "running" }, ...changes }) });
+    const panel = (selected: LogSelection, next: boolean) => clientFor(path => path.endsWith("/logs")
+      ? { section: "logs", payload: page() } : runningDetail(selected, next));
+    const check = (message: string, moving: boolean) => {
+      const feed = document.querySelector('[aria-label="Run logs"]');
+      const note = [...feed?.querySelectorAll("p") ?? []].find(line => line.textContent === message);
+      assert.ok(note, message);
+      if (message.endsWith("Running")) assert.equal(note.previousElementSibling?.classList.contains("animate-spin"), moving);
+      assert.equal(feed?.querySelectorAll(".animate-spin").length, Number(moving), message);
+    };
+    const first = running(3), second = running(4);
+    await serveRows(rows, panel(first, false), RUN);
+    const root = await mount(bound(client, binding, first));
+    const show = (selected: LogSelection) => act(async () => root.render(bound(client, binding, selected)));
+    check("Read request · Running", true);
+    await show(second);
+    assert.ok(shows("Refreshing"));
+    check("Read request · Running", false);
+    const refuse = () => act(() => serveRows(rows, client, RUN, refused("DASHBOARD_READ_FAILED", true)));
+    await refuse();
+    check("Read request · Running", false);
+    await refuse();
+    assert.deepEqual(alerts(), ["Could not load logs"]);
+    check("Read request · Running", false);
+    await act(() => serveRows(rows, panel(second, true), RUN));
+    assert.ok(shows("Read request · Done"));
+    check("Check dates · Running", true);
+    await refuse();
+    check("Check dates · Running", false);
+    await act(() => serveRows(rows, panel(second, true), RUN));
+    check("Check dates · Running", true);
+    await show(running(4, { pauseControl: { state: "paused", expectedVersion: 4, command: "resume" } }));
+    check("Check dates · Running", false);
+    await show(running(4, { status: "awaiting-approval" }));
+    check("Check dates · Running", false);
+    await show(running(4, { operatorWait: { state: "present", kind: "duo", system: "ucpath", since: AT } }));
+    check("Approve the Duo push on your phone to sign in to UCPath.", false);
+    await show(second);
+    check("Check dates · Running", true);
+    assert.deepEqual(reads, []);
+  });
+  it("keeps interrupted starts visible and spins only the latest execution of each running node through cancellation", async () => {
+    const { binding } = commandBindingFixture();
+    const { client, reads } = unreadable();
+    const selected = (status: "running" | "cancelling", rowRevision: number): LogSelection => ({ ...selection(),
+      row: QueueSurfaceWireSchema.parse({ ...selection().row, attempt: 2, status, rowRevision, endedAt: { state: "absent", reason: "running" } }) });
+    const serve = (row: LogSelection, finished: boolean) => serveRows(binding.authority.dayState.rows, clientFor(path => path.endsWith("/logs")
+      ? { section: "logs", payload: page() } : restartedDetail(row, finished)), RUN);
+    const rings = () => [...document.querySelectorAll('[aria-label="Run logs"] svg.lucide-loader-circle')].map(icon =>
+      [icon.nextElementSibling?.textContent, icon.classList.contains("animate-spin")]);
+    const running = selected("running", 7);
+    await serve(running, false);
+    const root = await mount(bound(client, binding, running));
+    const previous = ["Read file · Running", false];
+    const interrupted = ["Read request · Running", false];
+    const concurrent = ["Check dates · Running", true];
+    assert.deepEqual(rings(), [previous, concurrent, interrupted, ["Read request · Running", true]]);
+    const duo = { state: "present", kind: "duo", system: "ucpath", since: AT };
+    const waiting = { ...running, row: QueueSurfaceWireSchema.parse({ ...running.row, operatorWait: duo }) };
+    await act(async () => root.render(bound(client, binding, waiting)));
+    assert.ok(shows("Approve the Duo push on your phone to sign in to UCPath."));
+    assert.deepEqual(rings(), [previous, ["Check dates · Running", false], interrupted]);
+    const cancelling = selected("cancelling", 8);
+    await act(() => serve(cancelling, true));
+    await act(async () => root.render(bound(client, binding, cancelling)));
+    assert.ok(shows("Read request · Done"));
+    assert.ok(document.querySelector('[aria-current="step"][aria-label^="Check dates · Cancelling"]'));
+    assert.deepEqual(rings(), [previous, concurrent, interrupted]);
+    assert.deepEqual(reads, []);
+  });
   it("takes the panel from the store under StrictMode without any client read", async () => {
     const h = commandBindingFixture();
     const served = clientFor(path => path.endsWith("/logs") ? { section: "logs", payload: page() } : detail());

@@ -49,6 +49,7 @@ export type LogEntry = Readonly<{
   captureFailure?: "pre-submit-failed" | "post-submit-unknown" | "post-submit-proved";
   tone?: "info" | "danger" | "positive";
   state?: "done" | "active" | "failed";
+  historical?: true;
   announce?: boolean;
 }> | Readonly<{
   kind: "decision";
@@ -137,7 +138,7 @@ export function withoutRepeatedFacts(steps: readonly LogStep[]): readonly LogSte
     const entries = step.entries.flatMap<LogEntry>(entry => {
       if (entry.kind === "note") {
         const key = `${entry.message}\u0000${entry.state ?? ""}`;
-        if (key === lastNote) return [];
+        if (entry.state !== "active" && key === lastNote) return [];
         lastNote = key;
         return [entry];
       }

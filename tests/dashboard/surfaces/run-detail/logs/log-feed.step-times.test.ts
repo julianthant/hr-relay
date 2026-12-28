@@ -43,6 +43,30 @@ it("draws each recorded step's state as its own icon", async () => {
   for (const icon of ["circle-check", "loader-circle", "circle-x"]) assert.equal(document.querySelectorAll(`svg.lucide-${icon}`).length, 1, icon);
 });
 
+it("spins only the running note during live work and stops on wait, completion or historical display", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  const time = "1:24:05 PM";
+  const notes: readonly LogStep[] = [{ id: "request", title: "Read request", time, entries: [
+    { kind: "note", id: "done", time, message: "Read request · Done", state: "done" },
+    { kind: "note", id: "active", time, message: "Department Option · Running", state: "active" },
+    { kind: "note", id: "failed", time, message: "Read results · Failed", state: "failed" },
+  ] }];
+  for (const state of ["active", "cancelling", "waiting", "completed", "cancelled", "interrupted", "parked", "failed", "history"] as const) {
+    const props = { title: "Hire", steps: notes, live: state !== "history",
+      timeline: [{ id: "request", label: "Read request", state: state === "history" ? "active" as const : state, substeps: [] }] };
+    await act(async () => root?.render(createElement(TooltipProvider, null, createElement(LogPanel, props))));
+    const feed = host.querySelector('[aria-label="Run logs"]');
+    assert.ok(feed?.textContent?.includes("Department Option · Running"));
+    const icon = feed?.querySelector("svg.lucide-loader-circle");
+    assert.equal(icon?.getAttribute("aria-hidden"), "true");
+    const moving = state === "active" || state === "cancelling";
+    assert.equal(icon?.classList.contains("animate-spin"), moving, state);
+    assert.equal(icon?.classList.contains("motion-reduce:animate-none"), moving, state);
+    assert.equal(feed?.querySelectorAll(".animate-spin").length, Number(moving));
+  }
+});
+
 it("shows the planned steps before logs and keeps Duo under the current stripe with approval in its step", async () => {
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
