@@ -1,6 +1,6 @@
 import { UNAVAILABLE_WORKFLOW_ID } from "../../../models/dashboard/projection.js";
 import { privateRunTitle } from "../projections/served-run-projection.js";
-import { readStoredRunTitle } from "./stored-run-read.js";
+import { readStoredGateRecords, readStoredRunTitle } from "./stored-run-read.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { RunDecisionWire } from "../../../models/dashboard/run-decision.js";
 import { projectDecision, rowActionOption } from "../decisions/project-decision.js";
@@ -12,9 +12,9 @@ import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
 import { readDelegationCancellation } from "../../storage/sqlite/delegation-authority.js";
 import { buildTimelineSteps } from "./run-detail-steps.js";
-import { replayPresentation } from "../projections/run-state-presentation.js";
+import { recordedSteps, replayPresentation, sinceRetry } from "../projections/run-state-presentation.js";
 import type { projectDetailEvents } from "./run-detail-events.js";
-import { runPositionOf } from "../../../rules/runs/run-status.js";
+import { latestStep, runPositionOf } from "../../../rules/runs/run-status.js";
 import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety-primitives.js";
 import type { DetailFacts } from "./run-detail.js";
 
@@ -97,9 +97,29 @@ export function detailHeader(facts: DetailFacts, admission: ReturnType<RunDetail
   };
 }
 
+function recordedPosition({ row, authority, delegationWait }: DetailFacts, stages: NonNullable<DetailFacts["timeline"]>, answers: ReturnType<typeof readStoredGateRecords>) {
+  const { attempt } = authority.envelope;
+  const spans = row?.taskSpans ?? [];
+  const recent = sinceRetry(spans, attempt);
+  const open = (row?.openGates ?? []).filter(({ gate, openedAt }) => recent(openedAt)
+    && !answers.some(({ gateId, resolvedAt }) => gateId === gate && resolvedAt >= openedAt));
+  const recorded = recordedSteps(spans, attempt, [
+    ...answers.map(({ gateId, resolvedAt }) => ({ nodeId: gateId, at: resolvedAt })),
+    ...(row?.resolvedGates ?? []).map(({ gate, resolvedAt }) => ({ nodeId: gate, at: resolvedAt })),
+    ...open.map(({ gate, openedAt }) => ({ nodeId: gate, at: openedAt })),
+  ]);
+  return {
+    position: runPositionOf(authority.lifecycle, delegationWait, stages, recorded),
+    lastRecorded: latestStep(recorded),
+    openReviews: new Set(open.map(({ gate }) => gate)),
+    answered: new Set<string>(answers.map(({ gateId }) => gateId)),
+  };
+}
+
 export function detailTimeline(facts: DetailFacts, events: ReturnType<typeof projectDetailEvents>) {
-  const { row, authority, readCheckpoints, delegationWait, deps: { canonical, authority: evidence } } = facts;
+  const { row, authority, readCheckpoints, deps: { canonical, authority: evidence } } = facts;
   const { timelineWire, referenceReviews } = events;
+  const answers = readStoredGateRecords(facts.deps, authority, facts.storedWorkflow);
   const readReplayEvent = (id: string, runId: string) => events.nativeById.get(id) ?? evidence.readReplayEvent?.(id, runId);
   return {
     events: timelineWire,
@@ -107,7 +127,7 @@ export function detailTimeline(facts: DetailFacts, events: ReturnType<typeof pro
       steps: buildTimelineSteps({
         timeline: facts.timeline, row,
         attempt: authority.envelope.attempt,
-        position: runPositionOf(authority.lifecycle, delegationWait, facts.timeline),
+        ...recordedPosition(facts, facts.timeline, answers),
         runCancelled: authority.lifecycle.state === "terminal" && authority.lifecycle.outcome === "cancelled",
         replaySource: replayPresentation(authority, { readReplayEvent,
           readRunResult: runId => evidence.readRunResult?.(runId) }, readCheckpoints),

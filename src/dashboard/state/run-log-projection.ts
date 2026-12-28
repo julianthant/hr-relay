@@ -94,7 +94,7 @@ function eventSteps({ detail, sections }: RunLogSnapshot, lost: ReadonlySet<stri
     const entry = eventEntry(event, detail, time, title);
     if (entry === undefined) return [];
     const current = nodeId !== undefined && running.get(nodeId) === order;
-    const note = currentNote(entry, title, { current, lost: attempt === detail.header.attempt && nodeId !== undefined && lost.has(nodeId) });
+    const note = currentNote(entry, title, { current, lost: detail.outcome.state === "terminal" || attempt === detail.header.attempt && nodeId !== undefined && lost.has(nodeId) });
     return [{ step: { id: event.noteId, time, title, entries: [note] }, order, nodeId, groupable: true }];
   });
 }

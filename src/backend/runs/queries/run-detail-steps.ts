@@ -1,8 +1,9 @@
 import type { TypedStepView } from "./run-detail/typed-values.js";
 import { TimelineStepWireSchema, type TimelineDuration, type TimelineStepWire } from "../../../models/dashboard/run-detail.js";
 import type { RunFoldRecord } from "../projections/run-queue-projection.js";
+import { executionInstant } from "../projections/run-state-presentation.js";
 import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
-import { foldCategoryState, stageStateAt, stepStateAt, taskStateOf, type RunPosition, type TaskSpanOutcome } from "../../../rules/runs/run-status.js";
+import { foldCategoryState, reviewStateAt, stageStateAt, stepStateAt, taskStateOf, type RunPosition, type TaskSpanOutcome } from "../../../rules/runs/run-status.js";
 import { ProjectionDegradedError } from "../commands/refusals.js";
 import { referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
 import { referenceStageSource, type projectRunTimeline } from "../../../workflow-kit/workflow-definition.js";
@@ -51,6 +52,9 @@ type StepInput = {
   row: RunFoldRecord;
   attempt: number;
   position: RunPosition;
+  lastRecorded: string | undefined;
+  openReviews: ReadonlySet<string>;
+  answered: ReadonlySet<string>;
   runCancelled: boolean;
   replaySource: (nodeId: string) => { attempt: number; claimGeneration?: number } | undefined;
   typed: ReadonlyMap<string, TypedStepView>;
@@ -81,15 +85,13 @@ type Member = {
   notRunReason?: TimelineNotRunReason;
 };
 
-function memberReader({ row, attempt, replaySource }: StepInput) {
+function memberReader({ row, attempt, position, openReviews, answered, replaySource }: StepInput) {
   const spansByNode = groupSpans(row, attempt);
   return (node: Readonly<{ id: string; label: string }>): Member => {
     const executions = spansByNode.get(node.id) ?? [];
     if (executions.length === 0) {
-
-      if (row.openGates.some((gate) => gate.gate === node.id)) {
-        return { nodeId: node.id, label: node.label, state: "blocked", executions: 0 };
-      }
+      const review = reviewStateAt(node.id, openReviews.has(node.id), position);
+      if (review !== undefined) return { nodeId: node.id, label: node.label, state: review, executions: 0 };
       if (row.resolvedGates.some((gate) => gate.gate === node.id)) {
         return { nodeId: node.id, label: node.label, state: "done", executions: 0 };
       }
@@ -98,7 +100,7 @@ function memberReader({ row, attempt, replaySource }: StepInput) {
       if (replayedFrom !== undefined) {
         return { nodeId: node.id, label: node.label, state: "replayed", executions: 0, replayedFrom };
       }
-      return { nodeId: node.id, label: node.label, state: "pending", executions: 0 };
+      return { nodeId: node.id, label: node.label, state: answered.has(node.id) ? "done" : "pending", executions: 0 };
     }
     return executedMember(node, executions);
   };
@@ -106,7 +108,7 @@ function memberReader({ row, attempt, replaySource }: StepInput) {
 
 function executedMember(node: Readonly<{ id: string; label: string }>, executions: RunFoldRecord["taskSpans"]): Member {
   const ordered = [...executions].sort((a, b) =>
-    (a.startedAt ?? a.endedAt ?? "").localeCompare(b.startedAt ?? b.endedAt ?? ""));
+    executionInstant(a).localeCompare(executionInstant(b)));
   const latest = ordered[ordered.length - 1];
   const state: TimelineStepState = taskStateOf(latest?.outcome);
 
@@ -169,8 +171,16 @@ function stepMembers(category: StepInput["timeline"][number], members: Member[])
   });
 }
 
+function markCancelled(steps: TimelineStepWire[], lastRecorded: string | undefined): void {
+  if (steps.some(step => step.state === "cancelled")) return;
+  const last = steps.findIndex(step => step.members.some(({ nodeId, additionalNodeIds }) =>
+    nodeId !== undefined && nodeId === lastRecorded || additionalNodeIds?.some(id => id === lastRecorded)));
+  const unfinished = steps.slice(Math.max(last, 0)).find(step => ["pending", "active", "blocked"].includes(step.state));
+  if (unfinished !== undefined) unfinished.state = "cancelled";
+}
+
 export function buildTimelineSteps(input: StepInput): TimelineStepWire[] {
-  const { position, runCancelled, typed, referenceReviews } = input;
+  const { position, lastRecorded, runCancelled, typed, referenceReviews } = input;
   const memberOf = memberReader(input);
   const steps = input.timeline.flatMap((category) => {
     const members = category.nodes.map(memberOf).map(member => ({ ...member, state: stepStateAt(member.state, member.nodeId, position) })).filter(member =>
@@ -191,9 +201,6 @@ export function buildTimelineSteps(input: StepInput): TimelineStepWire[] {
       ...(category.key === undefined || members.every(member => member.notRunReason === "required-evidence-unavailable") ? {} : typed.get(category.key)),
     })];
   });
-  if (runCancelled) {
-    const unfinished = steps.find(step => ["pending", "active", "blocked", "cancelled"].includes(step.state));
-    if (unfinished !== undefined) unfinished.state = "cancelled";
-  }
+  if (runCancelled) markCancelled(steps, lastRecorded);
   return steps;
 }

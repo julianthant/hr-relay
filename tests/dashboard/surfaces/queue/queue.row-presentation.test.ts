@@ -84,6 +84,8 @@ it('counts the current step of a working run and names it until a message says m
   const working = surfaceWith({ status: 'running', pipeline });
   assert.equal(rowPresentation(working).line, live.value);
   assert.deepEqual(rowPresentation(working).steps, { count: '2 of 7', share: 1.5 / 7, current: 'Step active' });
+  const passedOver = ['done', 'pending', 'active', 'pending'].map((state, index) => ({ id: `step-${index}`, label: `Step ${index}`, state }));
+  assert.deepEqual(rowPresentation(surfaceWith({ status: 'running', pipeline: passedOver })).steps, { count: '3 of 4', share: 2.5 / 4, current: 'Step 2' });
   assert.equal(draw(surfaceWith({ status: 'running', pipeline, liveMessage: absent })).querySelector('[data-queue-line]')?.textContent, 'Person Lookup · Step active');
   assert.equal(rowPresentation(surfaceWith({ status: 'done', pipeline })).steps, undefined);
   assert.equal(rowPresentation(surfaceWith({ status: 'running', pauseControl: paused, pipeline })).line, `Paused · ${live.value}`);

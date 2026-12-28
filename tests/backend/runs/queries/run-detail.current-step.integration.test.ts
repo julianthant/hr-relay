@@ -8,14 +8,17 @@ afterEach(cleanup);
 type Case = Readonly<{ name: string; run: CurrentStepRun; stages: Readonly<Record<string, string>>; active: readonly string[] }>;
 
 const APPROVED = ["approval", "done"] as const;
+const COMPARED = ["comparison", "done"] as const;
+const ANSWER_EVENT_LOST = ["identity-approval", "review-answer-event-lost"] as const;
+const REVIEW_OPEN = ["identity-approval", "review-open"] as const;
 const FILING = { visits: [APPROVED, ["file-termination"]], currentNodeId: "file-termination" } as const;
 
 const CASES: readonly Case[] = [
-  { name: "a replayed review beside the filing step", run: FILING,
+  { name: "a finished review beside the filing step", run: FILING,
     stages: { "ucpath-transaction": "active" }, active: ["file-termination"] },
   { name: "the same run while it is stopping", run: { ...FILING, cancelRequested: true },
     stages: { "ucpath-transaction": "active" }, active: ["file-termination"] },
-  { name: "a dry run whose receipt never started", run: { visits: [["file-termination", "done"], ["finalize-kuali"]], currentNodeId: "finalize-kuali" },
+  { name: "an earlier stage with only part of its record", run: { visits: [["file-termination", "done"], ["finalize-kuali"]], currentNodeId: "finalize-kuali" },
     stages: { "kuali-finalization": "active" }, active: ["finalize-kuali"] },
   { name: "a next step that has not logged its start", run: { visits: [APPROVED], currentNodeId: "file-termination" },
     stages: { "ucpath-transaction": "active" }, active: [] },
@@ -25,12 +28,27 @@ const CASES: readonly Case[] = [
     stages: { "pending-termination": "active" }, active: ["clear-pending"] },
   { name: "a lost end while an earlier stage waits for its child", run: { visits: [["pending-set"]], wait: { nodeId: "comparison", state: "running" } },
     stages: { "identity-review": "active" }, active: [] },
-  { name: "a repeated visit that moves the run back", run: { visits: [APPROVED, ["pending-set", "done"], ["comparison"]], currentNodeId: "comparison" },
+  { name: "a step that moves the run back to an earlier stage", run: { visits: [APPROVED, ["pending-set", "done"], ["comparison"]], currentNodeId: "comparison" },
     stages: { "identity-review": "active" }, active: ["comparison"] },
   { name: "finished stages before the current one", run: { visits: [["pending-set", "done"], ["clear-pending", "done"], ["file-termination"]], currentNodeId: "file-termination" },
     stages: { "pending-termination": "done", "ucpath-transaction": "active" }, active: ["file-termination"] },
   { name: "a run without a recorded position", run: { visits: FILING.visits },
-    stages: { "identity-review": "active", "ucpath-transaction": "active" }, active: ["file-termination"] },
+    stages: { "ucpath-transaction": "active" }, active: ["file-termination"] },
+  { name: "a lost end in a run without a recorded position", run: { visits: [["approval"], ["file-termination"]] },
+    stages: { "ucpath-transaction": "active" }, active: ["file-termination"] },
+  { name: "a lost answer event before the current step", run: { visits: [ANSWER_EVENT_LOST, ["file-termination"]], currentNodeId: "file-termination" },
+    stages: { "ucpath-transaction": "active" }, active: ["file-termination"] },
+  { name: "a lost answer event on the latest record of a run without a recorded position", run: { visits: [COMPARED, ANSWER_EVENT_LOST] },
+    stages: { "identity-review": "active" }, active: [] },
+  { name: "a lost answer event in a finished run", run: { visits: [COMPARED, ANSWER_EVENT_LOST, APPROVED], ended: "done" },
+    stages: { "identity-review": "done" }, active: [] },
+  { name: "a review the run is parked at", run: { visits: [COMPARED, REVIEW_OPEN], parkedAt: "identity-approval" },
+    stages: { "identity-review": "blocked" }, active: [] },
+  { name: "a review the run is parked at again after an earlier answer", run: { visits: [COMPARED, ANSWER_EVENT_LOST, REVIEW_OPEN], parkedAt: "identity-approval" },
+    stages: { "identity-review": "blocked" }, active: [] },
+  { name: "the stored step of a second attempt after a first attempt with an open review and a later failure",
+    run: { firstAttempt: [REVIEW_OPEN, ["pending-set", "failed"]], visits: [["file-termination"]], currentNodeId: "file-termination" },
+    stages: { "ucpath-transaction": "active" }, active: ["file-termination"] },
 ];
 
 describe("the current step in Queue and Run Detail", () => {
@@ -41,6 +59,25 @@ describe("the current step in Queue and Run Detail", () => {
     assert.deepEqual(started(steps.map(step => [String(step.key), step.state])), stages);
     assert.deepEqual(started((row?.pipeline ?? []).map(step => [step.id, step.state])), stages);
     assert.deepEqual(steps.flatMap(step => step.members.filter(member => member.state === "active").map(member => member.nodeId)), active);
+  });
+
+  it("keeps the stored answer of a review whose answer event was lost", async () => {
+    const { detail } = await serve({ visits: [ANSWER_EVENT_LOST, ["file-termination"]], currentNodeId: "file-termination" });
+    const review = detail.timeline.steps?.find(step => step.key === "identity-review");
+    assert.equal(review?.members.find(member => member.nodeId === "identity-approval")?.state, "done");
+  });
+
+  it("keeps a review waiting in Run Detail when it opened again after its stored answer", async () => {
+    const { detail } = await serve({ visits: [COMPARED, ANSWER_EVENT_LOST, REVIEW_OPEN] });
+    const review = detail.timeline.steps?.find(step => step.key === "identity-review");
+    assert.equal(review?.state, "blocked");
+    assert.deepEqual(review?.members.map(member => [member.nodeId, member.state]),
+      [["comparison", "done"], ["identity-approval", "blocked"], ["approval", "pending"]]);
+  });
+
+  it("marks the last recorded step of a cancelled run, not an earlier lost end", async () => {
+    const { detail } = await serve({ visits: [["approval"], ["file-termination"]], currentNodeId: "file-termination", ended: "cancelled" });
+    assert.deepEqual(detail.timeline.steps?.filter(step => step.state === "cancelled").map(step => step.key), ["ucpath-transaction"]);
   });
 
   it("keeps the finished part of a stage the run has left", async () => {

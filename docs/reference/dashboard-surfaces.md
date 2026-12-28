@@ -196,18 +196,23 @@ When a run has ended, a step with a recorded start and no recorded end is never 
 current step. A crash leaves its step this way, and a finished step can lose its end. The step says Not
 recorded, or Partly recorded when an earlier pass has a time, unless a readable dry-run result says what
 it did. It never says Not run, because it started. Its stage follows from its substeps unless the stage
-itself failed or was cancelled.
+itself failed or was cancelled. Its line in Logs says Not recorded. A cancelled run without a recorded
+cancellation shows Cancelled at the last recorded step or the next unfinished one, never at an earlier one.
 
 A run works on one step at a time. Queue and Run Detail read the current step from the run's stored
 position: the step it is running, the review it is parked at, or the step whose child runs it waits for.
 Only that step and its stage are In progress. An earlier start without a recorded end says Not recorded
 or Partly recorded in the timeline and its card. Its line in Logs says Not recorded and does not spin. A stage
 the run has left with only part of its record says Partly recorded or Not recorded. A step without a
-record says Not recorded when a later step has run, and stays Upcoming when none has. A stage with no
-record at all also stays Upcoming.
+record says Not recorded in a stage the run has left once a later step has run, and stays Upcoming when
+none has. A stage with no record at all says Not recorded once a later stage has run or is in progress.
+The review the run is parked at waits. Any other opened review stops waiting once the run is at another
+step, or once an answer stored at or after that opening exists, even when its answer event is missing. An
+opening after the stored answer still waits in Run Detail. The Queue count shows the place of the current step.
 
-A run that was just claimed, or whose write is parked, has no stored position. Then a step without a
-recorded end uses the same labels once any of these shows that it is over:
+A run that was just claimed, or whose write is parked, has no stored position. Its latest recorded step
+in this attempt, other than a skipped one, is the current step. Logs and the timeline also close a step
+without a recorded end once any of these shows that it is over:
 
 - A later step has started or its review is open, in the same stage or a later one.
 - A step before it that already had a record has run again. A run repeats some steps when it continues
@@ -222,8 +227,8 @@ is open, because it may be waiting on a child run.
 
 A failed or cancelled run says Not reached only when its last recorded step is the stop: a recorded
 failure or cancellation, or a review that is still open. A last step without a recorded end proves
-nothing, because child runs may have started after it. A run repeats some steps when it continues after
-its child runs, so a stop on a repeated step, including a review that was approved and opened again, does
+nothing, because child runs may have started after it. Neither does a review
+with a stored answer. A run repeats some steps when it continues after its child runs, so a stop on a repeated step, including a review that was approved and opened again, does
 not prove that the later steps were not reached. If that step finished, was skipped or has no recorded end in an earlier
 pass or attempt, the unfinished steps after it say Not recorded or Partly recorded. Automatic retries
 that all failed keep Not reached. A save that stopped while it was submitting or checking the result
