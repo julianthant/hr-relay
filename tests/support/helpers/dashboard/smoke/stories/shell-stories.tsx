@@ -51,13 +51,12 @@ const STARTUP = {
   slow: { title: "Relay starting, taking longer than usual", render: () => <StoryFrame><DashboardClientProvider client={CLIENT}><StartupLoading /></DashboardClientProvider></StoryFrame>,
     ready: 'text="Taking longer than usual"', clock: true, play: page => page.clock.runFor(SLOW_STARTUP_MS) },
 } satisfies Record<StartupState, Story>;
-
-function LoadedOutage() {
+function LoadedOutage({ animated = false }: { animated?: boolean }) {
   const [step, setStep] = useState(0);
   const [result, setResult] = useState(false);
-  return <StoryFrame>
+  return <StoryFrame animated={animated} holdToasts={!animated}>
     <ConnectionNotices streamDown={step < 3} frozenIso={new Date(step * 3000).toISOString()} dayFailed={false} lifecycleFailed={false} />
-    {step >= 2 && ["First", "Second", "Third"].map(title => <Notice key={title} sticky tone="info" title={title} />)}
+    {step >= 2 && ["First", "Second", "Third"].map(title => <Notice key={title} sticky={!animated || title !== "First"} tone="info" title={title} />)}
     <div className="self-end">
       <Button onClick={() => setStep(step + 1)}>Advance</Button>
       <Dialog><DialogTrigger asChild><Button>Details</Button></DialogTrigger><DialogContent title="Details">
@@ -69,13 +68,14 @@ function LoadedOutage() {
   </StoryFrame>;
 }
 
-type BannerState = "loaded-outage" | "check" | "checks-unavailable" | "unknown" | "reconnected" | "lifecycle" | "unreachable" | "quitting" | "no-worker" | "combined";
+type BannerState = "animated-outage" | "loaded-outage" | "check" | "checks-unavailable" | "unknown" | "reconnected" | "lifecycle" | "unreachable" | "quitting" | "no-worker" | "combined";
 const problemRow = (title: string, dismiss = false): Story => ({ title, render: () => <StoryFrame>
   <div className="workspace-notices"><FailureNotice form="row" sentence={title} {...(dismiss ? { onDismiss: noop } : {})} /></div>
 </StoryFrame> });
 const noWorkerTitle = "Person Lookup has no worker, open Sessions";
 const noWorkerRow = <Banner form="row" tone="warning" title={noWorkerTitle} />;
 const BANNER = {
+  "animated-outage": { title: "Connection and expiring notifications", render: () => <LoadedOutage animated /> },
   "loaded-outage": { title: "Connection and pending notifications", render: () => <LoadedOutage /> },
   check: problemRow("Check failed · Network ports", true),
   "checks-unavailable": problemRow("Could not load checks", true),

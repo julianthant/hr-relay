@@ -9,7 +9,72 @@ async function expectReadable(card: Locator) {
   await expect(card).toBeInViewport({ ratio: 1 });
 }
 
+function watchExit(card: Locator) {
+  return card.evaluateHandle(node => {
+    const top = node.getBoundingClientRect().top;
+    const frames: { limited: boolean; opacity: number; dy: number }[] = [];
+    const observer = new MutationObserver(() => {
+      if (!node.hasAttribute("data-ending-style")) return;
+      observer.disconnect();
+      const animations = node.getAnimations();
+      for (const fraction of [0, 0.1, 0.5, 0.99]) {
+        for (const animation of animations) animation.currentTime = fraction * Number(animation.effect?.getComputedTiming().duration);
+        frames.push({
+          limited: node.hasAttribute("data-limited"),
+          opacity: Number(getComputedStyle(node).opacity),
+          dy: node.getBoundingClientRect().top - top,
+        });
+      }
+      for (const animation of animations) animation.currentTime = 0;
+    });
+    observer.observe(node, { attributes: true, attributeFilter: ["data-ending-style"] });
+    return frames;
+  });
+}
+
 for (const width of [1024, 1440]) {
+  for (const action of ["dismiss warning", "expire First"] as const) {
+    test(`a full stack preserves the displayed slot during exit with motion on at ${width} for ${action}`, async ({ page }) => {
+      const dismiss = action === "dismiss warning";
+      if (!dismiss) await page.clock.install();
+      await mount(page, "shell/banner/animated-outage", width);
+      await expect(page.locator("html")).toHaveAttribute("data-motion", "on");
+      const advance = page.getByRole("button", { name: "Advance" });
+      await advance.click();
+      await advance.click();
+      const cards = page.locator('[data-slot="toast"]');
+      const warning = cards.filter({ hasText: "Could not reach Relay" });
+      const first = cards.filter({ hasText: "First" });
+      await expect(cards).toHaveText(["Third", "Second", "First", "Could not reach Relay, reconnecting"]);
+      if (dismiss) {
+        await page.keyboard.press("F6");
+        for (let index = 0; index < 3; index++) await page.keyboard.press("Tab");
+        await expect(warning).toBeFocused();
+        await expectReadable(warning);
+      }
+      await expect(first).toHaveCSS("opacity", "0");
+      await expect.poll(() => cards.evaluateAll(nodes => nodes.every(node => !node.hasAttribute("data-starting-style") && !node.getAnimations().length))).toBe(true);
+      const exiting = dismiss ? warning : first;
+      const exit = await watchExit(exiting);
+      if (dismiss) await page.keyboard.press("Enter");
+      else await page.clock.fastForward(6000);
+      await expect(exiting).toHaveCount(0);
+      const frames = await exit.jsonValue();
+      expect(frames).toHaveLength(4);
+      expect(frames.every(frame => frame.limited === !dismiss && frame.opacity === Number(dismiss))).toBe(true);
+      expect(Math.abs(frames[0].dy)).toBeLessThan(1);
+      if (dismiss) {
+        expect(frames[1].dy).toBeLessThan(0);
+        expect(frames[2].dy).toBeLessThan(-20);
+        expect(frames.every(frame => frame.dy <= 1)).toBe(true);
+        await expectReadable(first);
+      } else {
+        expect(frames.every(frame => Math.abs(frame.dy) < 1)).toBe(true);
+        await expect(warning).toHaveCSS("opacity", "1");
+      }
+    });
+  }
+
   test(`the outage stays reachable in a full stack and respects a dialog at ${width}`, async ({ page }) => {
     await mount(page, "shell/banner/loaded-outage", width);
     const advance = page.getByRole("button", { name: "Advance" });
