@@ -170,28 +170,31 @@ async function checkStartup(mode: "throw" | "exits" | "ready" | "setup" | typeof
       settlement.resolve();
     }
   };
-  try {
-    capacity.restore([workflow], configSnapshotId, clock.now());
-    if (mode === "setup") {
-      await vi.waitFor(() => assert.equal(children.length, 1));
-      children[0]?.emit({ kind: "worker-setup-refused", code: "DUO_READY_CREDENTIAL_REQUIRED" });
-      children[0]?.exit(1, null);
-    } else if (mode !== "throw") {
-      await replace();
+  const exerciseStartup = async () => {
+    try {
+      capacity.restore([workflow], configSnapshotId, clock.now());
+      if (mode === "setup") {
+        await vi.waitFor(() => assert.equal(children.length, 1));
+        children[0]?.emit({ kind: "worker-setup-refused", code: "DUO_READY_CREDENTIAL_REQUIRED" });
+        children[0]?.exit(1, null);
+      } else if (mode !== "throw") {
+        await replace();
+      }
+      await vi.waitFor(() => assert.equal(capacity.startupPending(workflow), false));
+      if (!lateExit) {
+        checkEarlyOutcome();
+      }
+      const parkedReport = !lateExit && mode !== "ready" || restoredLate;
+      assert.equal(lines.filter(line => line.includes("remains parked")).length, parkedReport ? 1 : 0);
+      assert.equal(debug.filter(event => JSON.stringify(event).includes("remains parked")).length, parkedReport ? 1 : 0);
+      assert.doesNotMatch(JSON.stringify([lines, debug]), /Fixture spawn failed/u);
+      assert.deepEqual(runs.get(sibling.envelope.runId), sibling);
+    } finally {
+      settlement.resolve();
+      requireStoppedPool(await workers.pool.stopAll("shutdown"));
     }
-    await vi.waitFor(() => assert.equal(capacity.startupPending(workflow), false));
-    if (!lateExit) {
-      checkEarlyOutcome();
-    }
-    const parkedReport = !lateExit && mode !== "ready" || restoredLate;
-    assert.equal(lines.filter(line => line.includes("remains parked")).length, parkedReport ? 1 : 0);
-    assert.equal(debug.filter(event => JSON.stringify(event).includes("remains parked")).length, parkedReport ? 1 : 0);
-    assert.doesNotMatch(JSON.stringify([lines, debug]), /Fixture spawn failed/u);
-    assert.deepEqual(runs.get(sibling.envelope.runId), sibling);
-  } finally {
-    settlement.resolve();
-    requireStoppedPool(await workers.pool.stopAll("shutdown"));
-  }
+  };
+  await exerciseStartup();
   const restored = runs.get(runId), journal = lifecycleJournal.findAuditByCommand(restoreId);
   assert.ok(restored);
   const retained = mode === "ready" || lateExit && !restoredLate;

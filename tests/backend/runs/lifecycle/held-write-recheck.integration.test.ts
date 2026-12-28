@@ -55,7 +55,7 @@ async function shutdown(harness: Awaited<ReturnType<typeof roundTrip>>, database
 }
 
 type Boundary = "validating" | "running";
-async function reopenPausedCheck(origin: typeof origins[number], twice: boolean, boundary?: Boundary, live = false) {
+async function queueCheck(origin: typeof origins[number]) {
   const descriptor = origin === "read-back" ? writeFixtureSaveDescriptor : writeFixtureDescriptor;
   const harness = await roundTrip(descriptor, undefined, descriptor);
   const { database, clock, world, kernel, profile } = harness;
@@ -98,6 +98,12 @@ async function reopenPausedCheck(origin: typeof origins[number], twice: boolean,
   assert.equal(kernel.execute(prior).state, "applied");
   const queued = database.authority.runs.get(runId);
   assert.ok(queued);
+  return { harness, descriptor, check, prior, latest, intent, lostClaimId, queued };
+}
+
+async function reopenPausedCheck(origin: typeof origins[number], twice: boolean, boundary?: Boundary, live = false) {
+  const { harness, descriptor, check, prior, latest, intent, lostClaimId, queued } = await queueCheck(origin);
+  const { database, clock, world, profile } = harness;
   const before = parkedIntent(database), attempts = database.authority.writeAttempts.listByIntent(intent.writeIntentId);
   const firstOpen = await shutdown(harness, database, boundary);
   const pause = firstOpen.authority.runs.get(runId);
@@ -120,7 +126,7 @@ async function reopenPausedCheck(origin: typeof origins[number], twice: boolean,
   assert.equal(row?.pauseControl?.command, "resume");
   assert.equal(row?.actions.some(action => ["pause", "rename", "bump"].includes(action.key)), false);
   const proof = assertPauseProof(reopened, lifecycle, { queued, pause, boundary });
-  if (twice && !proof.size) rejectCompetingPauses(reopened, pause.version);
+  if (twice && boundary === undefined) rejectCompetingPauses(reopened, pause.version);
   const ids = { uuid: randomUUID };
   const operator = createCommandKernel({ authority: reopened, clock, ids, lifecycle, descriptors, appVersion: "0.1.0",
     configIdentity: { configSnapshotId, configFingerprint }, workerRuntime: { pool: unusedWorkerPool() },
@@ -243,7 +249,8 @@ it("allows manual Resume of a claimed shutdown Check without a launch hold", asy
 });
 
 async function exerciseCheck(origin: typeof origins[number], twice: boolean, boundary?: Boundary) {
-  const { reopened, operator, clock, world, check, prior, latest, intent, claim, cold, sibling, workers, lostClaimId, proof } = await reopenPausedCheck(origin, twice, boundary);
+  const fixture = await reopenPausedCheck(origin, twice, boundary);
+  const { reopened, operator, clock, check, prior, latest, intent, claim, cold, lostClaimId, proof } = fixture;
   const { runs, writeAttempts, commandAudits, timelineEvents } = reopened.authority;
   const paused = runs.get(runId);
   assert.ok(paused?.pause?.origin === "shutdown");
@@ -279,7 +286,7 @@ async function exerciseCheck(origin: typeof origins[number], twice: boolean, bou
   const timeline = timelineEvents.page({ runId });
   assert.ok(audit);
   const parks = timeline.filter(event => event.payload.kind === "write-parked");
-  assert.equal(parks.length, origin === "original" || origin === "read-back" ? 1 : 2);
+  assert.equal(parks.length, ["original", "read-back"].includes(origin) ? 1 : 2);
   const owner = parks.at(-1);
   assert.ok(owner);
   const restoreId = lifecycleCommandId("held-write-recheck", { runId, version: queued.version });
@@ -292,10 +299,11 @@ async function exerciseCheck(origin: typeof origins[number], twice: boolean, bou
     ["transition", lifecycleCommandId("write-recheck", prior.commandId)],
     ["restore", lifecycleCommandId("held-write-recheck", { runId, version: resumed.version })],
   ]);
-  if (origin === "lost claim" || origin === "crash") hiddenAudits.set("owner", lostClaimId);
+  if (["lost claim", "crash"].includes(origin)) hiddenAudits.set("owner", lostClaimId);
   else hiddenAudits.set("owner", lifecycleCommandId("sequencer-transition", { runId, generation: latest.claimGeneration, version: latest.version - 1 }));
   const resumeAudit = commandAudits.findByCommand(resume.commandId);
   assert.ok(resumeAudit?.result.state === "applied");
+  const { workers, sibling, world } = fixture;
   for (const fault of ["missing", "stale", "shared", "cancelled", "hidden park", ...hiddenAudits.keys()]) {
     const hidden = hiddenAudits.get(fault);
     const intercept = vi.spyOn(reopened, "withAuthorityTransaction").mockImplementation(
