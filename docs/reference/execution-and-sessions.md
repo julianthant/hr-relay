@@ -1013,7 +1013,10 @@ completed preparation in the same claim. Only claim loss can leave that start op
 A commit can also finish as failed or cancelled before the fence. The claim can then end
 through Pause, Stop, worker loss or the executor’s notice that the save never started.
 A cancelled finish needs a proved Pause or audited Stop from the same claim, recorded no
-later than that finish. A commit finished as done or any later step leaves the Check held.
+later than that finish. When the worker is told to exit, loses its browser or heartbeat,
+or loses its log channel during a Check, the open commit or read finishes as failed
+unless that claim already has a Pause or Stop. Relay never records a Stop for it. A lost log channel
+leaves the claim for worker recovery instead of parking the Check itself. A commit finished as done or any later step leaves the Check held.
 The interrupted step must be last, without a result, checkpoint or later write attempt.
 The original parked attempt remains unchanged. An ordinary worker park or Pause still
 requires paired steps.
@@ -1034,7 +1037,8 @@ and an observation within the attempt, no later than the checkpoint. A live fact
 that same original observation time. Local and upstream aliases must match the source
 origin, typed address and value. An upstream alias also needs exactly one provenance
 fact for every output leaf of the selected dependency.
-Pause during a read ends with a cancelled attempt.
+Pause during a read ends with a cancelled attempt. A failed last attempt without a park
+from the executor needs the matching worker recovery and no later step.
 Pause during retry backoff ends with the failed attempt. Neither permits later work,
 a checkpoint or a replay for the interrupted read, even after withdrawal of Pause.
 Missing or conflicting evidence leaves the Check held and preserves the original attempt.
@@ -1048,6 +1052,10 @@ matching target version and applied audit. A profile drain records shutdown or s
 directly in the lifecycle request without an application command. Resume before the worker
 stops withdraws the request. The journal records this as another advancing Pause with the
 same continuation and the Resume command ID. A later Pause starts a new request.
+A queue can still show Pause as requested when the save was answered before answers
+settled a pending Pause. Queue offers Resume only when that exact request and its audit
+belong to the claim that parked the save. Resume withdraws it. Relay does not release it
+at startup.
 A settled Resume captures the paused version, checkpoints and gates. Both forms need the
 applied command audit and the exact run version change. Worker Resume releases only that
 worker’s pauses. A root Resume must match its pause, the descendant’s pause and the
