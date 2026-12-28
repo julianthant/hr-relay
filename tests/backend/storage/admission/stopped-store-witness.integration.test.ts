@@ -1,4 +1,8 @@
 import { readFenceTree } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
+import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
+import { readBootSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";
+import { PREFERENCES_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { AuthorityDatabase } from "../../../support/helpers/synthetic-database-admission.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { startupStandingForProfile } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
@@ -557,6 +561,20 @@ it.each(["held", "direct", "manual", "locked", "republished", "healthy", "rollba
   const backup = vi.spyOn(AuthorityBackupService.prototype, "request");
   const closed = vi.spyOn(profileBrowserClosure, "probeClosed").mockResolvedValue(undefined);
   try {
+    if (scenario === "manual") {
+      using database = AuthorityDatabase.open({ path: fixture.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock: systemClock });
+      database.withAuthorityTransaction(repositories => {
+        const initial = readBootSettings(repositories);
+        assert.equal(repositories.runtimeConfig.get(), undefined);
+        const resolved = resolveConfigWithProvenance(initial.settings, { primaryDisplay: null }, systemClock,
+          { stateRoot: fixture.stateRoot, artifactRoot: fixture.admission.artifactRoot });
+        const active = repositories.runtimeConfig.initialize({ ...PREFERENCES_SNAPSHOT, configSnapshotId: randomUUID(), revision: initial.revision,
+          fingerprint: resolved.fingerprint, capturedAt: systemClock.now().toISOString(), capturedBy: LOCAL_OPERATOR_ACTOR_ID,
+          config: resolved.config, provenance: resolved.provenance });
+        assert.deepEqual(repositories.runtimeConfig.get(), active);
+        assert.equal(active.settingsFingerprint, initial.settingsFingerprint);
+      });
+    }
     const cutover = prepareCutover(fixture, scenario === "held" || scenario === "direct" || scenario === "manual");
     if (scenario === "locked" || scenario === "republished") {
       await refuseBeforeCutover(scenario, fixture, cutover.store, cutover.paths);
