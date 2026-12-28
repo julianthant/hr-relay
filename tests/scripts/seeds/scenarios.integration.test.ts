@@ -89,8 +89,12 @@ it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through 
     expect(search.length).toBeGreaterThan(0);
     expect(search.every(row => row.workflowId === "person-lookup" && row.dryRun === false && row.subject.includes("Morgan"))).toBe(true);
     expect(JSON.stringify(notices)).not.toContain("Synthetic example");
-    const runNotices = NotificationWireSchema.array().parse(notices).filter(notice => notice.kind === "notification" && notice.link?.kind === "run");
+    const runNotices = NotificationWireSchema.array().parse(notices)
+      .filter(notice => notice.kind === "notification" && (notice.link?.kind === "run" || notice.link?.kind === "failure"));
     expect(runNotices).toHaveLength(3);
+    expect(runNotices.map(notice => notice.sourceEvent)).toEqual(expect.arrayContaining(
+      ["gate-opened", "run-failed", "write-parked"].map(kind => ({ state: "available", kind })),
+    ));
     expect(runNotices.every(notice => Date.parse(notice.occurredAt) < Date.parse("2026-11-24T20:00:00.000Z"))).toBe(true);
     expect(needsYouSentences(notices)).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: "run", tone: "warning", detail: "A write is parked." }),
