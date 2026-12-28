@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement } from "react";
+import { act, createElement, Profiler } from "react";
 import { createRoot } from "react-dom/client";
 import { it, vi } from "vitest";
 import { ActivityView } from "../../../../src/dashboard/surfaces/activity/activity-view.js";
@@ -87,19 +87,29 @@ it("inspects a Runs bucket in place and restores the right scope after pointer a
   const period = { range, today: range.to, onRange: vi.fn() };
   const onSelection = vi.fn();
   const data = activitySample(range, "normal");
-  const show = (report: typeof data) => act(async () => root.render(createElement(ActivityView, {
-    data: report, period, browsing: { selection: null, onSelection },
-  })));
+  const heading = () => host.querySelector('[aria-label="Runs history"] [data-analytics-period]')?.textContent;
+  const figures = () => [...host.querySelectorAll(".analytics-legend dd")].map(item => [...item.children].map(child => child.textContent).join(" "));
+  const selected = () => host.querySelector('section[aria-label="Runs"] [aria-selected="true"]')?.getAttribute("aria-description");
+  const commits: unknown[] = [];
+  const record = () => {
+    commits.push([heading(), selected(), figures()]);
+  };
+  const show = (report: typeof data) => act(async () => root.render(createElement(Profiler, { id: "Runs", onRender: record },
+    createElement(ActivityView, { data: report, period, browsing: { selection: null, onSelection } }))));
   try {
     await show(data);
     const cells = host.querySelectorAll<HTMLElement>('section[aria-label="Runs"] [role="gridcell"]');
-    const heading = () => host.querySelector('[aria-label="Runs history"] [data-analytics-period]')?.textContent;
-    const figures = () => [...host.querySelectorAll(".analytics-legend dd")].map(item => [...item.children].map(child => child.textContent).join(" "));
     const totals = figures();
+    assert.deepEqual(commits[0], ["Sep 20 – 26, 2026", undefined, totals]);
     const table = host.querySelector('table[aria-label="Workflows"]')?.textContent;
     const pointer = (i: number, type: string) => act(async () => cells[i].dispatchEvent(new MouseEvent(type, { bubbles: true })));
     const key = (value: string) => act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true })));
+    commits.length = 0;
     await pointer(4, "pointerover");
+    assert.deepEqual(commits[0], [
+      "Sep 24, 2026", "Sep 24, 2026 · Runs 6 · Done 67% · Failed 33% · Needs attention 0% · Typical time 2m 14s",
+      ["6", "4 67%", "2 33%", "0 0%", "2m 14s"],
+    ]);
     assert.equal(heading(), "Sep 24, 2026");
     assert.deepEqual(figures(), ["6", "4 67%", "2 33%", "0 0%", "2m 14s"]);
     assert.ok(!host.querySelector(".analytics-legend button"));
@@ -141,7 +151,9 @@ it("inspects a Runs bucket in place and restores the right scope after pointer a
     assert.deepEqual(figures(), totals);
     await pointer(0, "pointerover");
     assert.equal(heading(), "Sep 20, 2026");
+    commits.length = 0;
     await show(activitySample(range, "incomplete"));
+    assert.deepEqual(commits[0], ["Sep 20 – 26, 2026", undefined, figures()]);
     assert.equal(heading(), "Sep 20 – 26, 2026");
     assert.equal(figures().at(-1), "—");
     assert.equal(onSelection.mock.calls.length, 0);
