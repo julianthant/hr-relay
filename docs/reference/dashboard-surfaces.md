@@ -1008,7 +1008,7 @@ Records is a read-only page of its own in Settings, under Spreadsheets. `app/das
 keeps the server's order, newest first over all workflows, and names the person on every row.
 The table follows the toolbar directly unless Custom date adds Start and End fields. A live region
 announces record and person counts. While earlier rows remain on screen, the Result header shows
-“Updating results…” for a search or “Previous result” for a page change or refresh.
+a spinner named “Searching records” for a search or “Previous result” for a page change or refresh.
 When records are not fully identified, the info button beside
 Person names the affected count for screen readers and opens the breakdown by reason. After an export,
 Refresh for changed records or Open Logs for an unreadable run replaces the live counts. Other export

@@ -1,5 +1,5 @@
 import { toastSentence } from "../../../ds/primitives/toast-model.js";
-import { Fragment, memo, useRef, useState, type ComponentProps } from "react";
+import { Fragment, memo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { ArrowUpRight, ChevronDown, ClipboardList, Info } from "lucide-react";
 import {
   Button, ChoicePicker, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState,
@@ -146,13 +146,13 @@ function RecordsPager({ model, value }: { model: DailyRecordsViewModel; value: R
   </nav>;
 }
 function RecordsTableFrame({ selection: { from, to, workflow }, totals, progress, label, children, ...frame }:
-  Omit<ComponentProps<typeof TableScroll>, "on"> & { selection: RecordsSelection; totals?: RecordsValue["totals"]; progress?: string; label: string }) {
+  Omit<ComponentProps<typeof TableScroll>, "on"> & { selection: RecordsSelection; totals?: RecordsValue["totals"]; progress?: ReactNode; label: string }) {
   const columns = cn("records-frame", workflow === undefined && "records-workflows", from !== to && "records-days", frame.className);
   return <TableScroll {...frame} className={columns}><Table label={label} on="page" layout="fixed" opens>
     <THead><TR><TH className="ds-table-mark ds-table-held"><span className="sr-only">Evidence</span></TH>
       <TH className="ds-table-held"><span className="flex h-[1lh] items-center gap-1">Person{totals && <IdentityDetails totals={totals} />}</span></TH>
       {workflow === undefined && <TH className="records-workflow">Workflow</TH>}
-      <TH className="records-result">Result{progress && <span role="status" className="ml-2 text-ui-warning">{progress}</span>}</TH>
+      <TH className="records-result">Result{progress}</TH>
       <TH align="right" className="records-time">Time</TH></TR></THead>
     <TBody>{children}</TBody>
   </Table></TableScroll>;
@@ -166,7 +166,8 @@ const RecordsRows = memo(function RecordsRows({ value, stale, onOpenRun }: { val
 });
 function RecordsTable({ model, value, onOpenRun }: { model: DailyRecordsViewModel; value: RecordsValue; onOpenRun?: OpenRun }) {
   const { scrolls, frame } = useSidewaysScroll();
-  const progress = model.searching ? "Updating results…" : model.snapshot.loading ? "Previous result" : undefined;
+  const progress = model.searching ? <Spinner label="Searching records" className="ml-2 align-middle" />
+    : model.snapshot.loading && <span role="status" className="ml-2 text-ui-warning">Previous result</span>;
   if (value.rows.length === 0) return <div role="status"><EmptyState className="min-h-[60vh]"
     icon={<ClipboardList aria-hidden className="size-6 text-ui-muted" />} title={emptyRecordsTitle(value, model.today, model.shownSearch)} /></div>;
   return <>
