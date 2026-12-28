@@ -243,3 +243,32 @@ it("refuses a future Workflows drill origin before any read and corrects only it
     await screen.dispose();
   }
 }, 180_000);
+
+it("explains a failed shared month in Assistant and takes focus to the single Workflows retry", async () => {
+  try {
+    const month = "2026-02-08..2026-03-09";
+    const { relay, reads } = await routedAnalytics({ activityPeriods: { workflows: month, assistant: month } }, true);
+    await relay.waitFor(() => section("Workflows").querySelector('[role="alert"]'), "month refusal");
+    await relay.waitFor(() => section("Runs history").textContent?.includes("No runs in this period") || undefined, "independent week");
+    const assistant = section("Assistant");
+    assert.match(assistant.textContent ?? "", /shared with Workflows/);
+    const jump = buttonsIn(assistant).find(button => button.textContent === "Go to Retry");
+    const retries = buttonsIn(document).filter(button => button.textContent === "Retry");
+    assert.equal(retries.length, 1);
+    const retry = retries[0];
+    assert.ok(jump && retry && section("Workflows").contains(retry));
+    await act(async () => {
+      jump.focus();
+      jump.click();
+    });
+    assert.ok(document.activeElement === retry);
+    await act(async () => retry.click());
+    await relay.waitFor(() => assistant.textContent?.includes("No assistant use") || undefined, "recovered usage");
+    assert.ok(document.activeElement === section("Workflows results"));
+    assert.match(section("Workflows").textContent ?? "", /No finished runs/);
+    assert.deepEqual(reads.sort(), [monthRead, monthRead, weekRead]);
+    assert.equal(relay.stored.writeIntents(), 0);
+  } finally {
+    await screen.dispose();
+  }
+}, 180_000);
