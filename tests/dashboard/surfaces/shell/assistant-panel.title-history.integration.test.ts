@@ -276,7 +276,7 @@ async function revealAfterRefresh(switching: boolean, manual: string | undefined
         queue.release();
         return server.client.assistantHistory();
       };
-      assert.ok(history.chats.select);
+      assert.ok(typeof history.chats.select === 'function');
       await history.chats.select(id);
       client.assistantHistory = server.client.assistantHistory;
     } else {
@@ -354,7 +354,7 @@ it.each(['select', 'rename other'])('keeps a cleared answer out of History selec
       queue.release();
       return server.client.assistantHistory();
     };
-    assert.ok(history.chats.select);
+    assert.ok(typeof history.chats.select === 'function');
     const result = selecting ? history.chats.select(id) : history.chats.rename(other, 'Other row');
     const [outcome] = await Promise.allSettled([result]);
     client.assistantHistory = server.client.assistantHistory;

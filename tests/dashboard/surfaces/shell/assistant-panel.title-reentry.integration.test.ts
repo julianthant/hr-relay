@@ -24,7 +24,7 @@ afterEach(world.cleanup, 60_000);
 async function reentryClient() {
   const relay = await world.open(), { client } = relay;
   await client.readProfileSession();
-  const { assistantHistoryWrite: write, assistantHistory: list, assistantConversation: read } = client;
+  const write = client.assistantHistoryWrite?.bind(client), list = client.assistantHistory?.bind(client), read = client.assistantConversation?.bind(client);
   assert.ok(write && list && read);
   const conversationId = crypto.randomUUID(), peer = crypto.randomUUID();
   for (const id of [peer, conversationId]) {
@@ -172,7 +172,7 @@ it.each(['select', 'rename', 'clear', 'local', 'draft'])('keeps a delayed list b
       },
     }, sessionStorage, server.profileId, new AbortController().signal);
     const conversationId = history.chats.selectedId?.();
-    assert.ok(conversationId && history.chats.select);
+    assert.ok(conversationId && typeof history.chats.select === 'function');
     const before = writes.length, target = { conversationId, expectedRevision: 1 };
     delayed = true;
     const poll = history.poll();
@@ -249,7 +249,7 @@ it.each(['wrong row', 'wrong revision', 'wrong result'])('does not advance Histo
       },
     }, sessionStorage, server.profileId, new AbortController().signal);
     const conversationId = history.chats.selectedId?.();
-    assert.ok(conversationId && history.chats.select);
+    assert.ok(conversationId && typeof history.chats.select === 'function');
     const before = attempts.length;
     await assert.rejects(history.chats.select(conversationId), /HUB_CHAT_UNAVAILABLE/u);
     await assert.rejects(history.chats.rename(conversationId, 'Unverified', 2), /This chat changed elsewhere/u);
@@ -280,7 +280,7 @@ it('refuses a queued selection when its displayed row changes behind another sel
       },
     }, sessionStorage, server.profileId, new AbortController().signal);
     const id = history.chats.selectedId?.(), other = await history.chats.create();
-    assert.ok(id && history.chats.select);
+    assert.ok(id && typeof history.chats.select === 'function');
     const before = writes.length;
     const first = history.chats.select(other.id);
     await saved.promise;
