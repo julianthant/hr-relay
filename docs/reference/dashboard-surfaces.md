@@ -338,7 +338,7 @@ when a later producer introduces paging.
 
 ## Logs and timeline
 
-In live Logs, the running note and the timeline card’s active or cancelling substeps spin while work is in progress. Waiting, paused and past runs keep still icons. Reduced motion and Animations off stop both spinners.
+In live Logs, the running note and the timeline card’s active or cancelling substeps spin while work is in progress. Logs kept during a refresh or after a refusal stay still until current detail arrives. Waiting, paused and past runs keep still icons. Reduced motion and Animations off stop both spinners.
 
 When a live timeline is supplied and the workflow version or contract fingerprint differs from the retained run, Run Detail uses the current step names where recorded nodes have a current category. Removed nodes appear under Historical steps. A recorded reference check stays with its current source step when that source still exists. When the source was removed, the check appears under Historical steps in Run Detail and contributes to a Historical steps entry in Queue. Contiguous generated reference checks fold into one Check reference spreadsheets substep when every check has no not-run reason. A single check, a check that sits apart from the others, or a check in a group with a not-run reason keeps that name plus its source step label, or the owning step label when the check has no source. Ambiguous recorded node IDs and missing live category keys refuse as `LOGS_IDENTITY_REFUSED`.
 
