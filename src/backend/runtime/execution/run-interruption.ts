@@ -6,9 +6,9 @@ import { confirmedOwnerLoss, type ExecutionBase } from "./run-claim-control.js";
 
 function controlSettlement(base: ExecutionBase) {
   const { deps, finishTaskStep } = base;
-  const settleControl = async <Result>(settle: () => Result): Promise<Result> => {
+  const settleControl = async <Result>(settle: () => Result, outcome: "cancelled" | "failed" = "cancelled"): Promise<Result> => {
     const result = deps.authority.withAuthorityTransaction === undefined ? settle() : deps.authority.withAuthorityTransaction(() => {
-      finishTaskStep("cancelled");
+      finishTaskStep(outcome);
       return settle();
     });
     await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
@@ -72,7 +72,9 @@ async function cancelOrAbandon(base: ExecutionBase, failure: unknown, error: unk
   if (isOwnerLost(failure)) return abandoned(failure.message);
   if (failure instanceof RunAbandonedError) {
     if (failure === error && input.signal.aborted && taskStepPending()
-      && !(failure instanceof RunPauseRequestedError || failure instanceof RunCancellationRequestedError)) await control.settle(() => undefined);
+      && !(failure instanceof RunPauseRequestedError || failure instanceof RunCancellationRequestedError)) {
+      await control.settle(() => undefined, control.holdWrite ? "failed" : "cancelled");
+    }
     return abandoned(failure.message);
   }
   return { state: "unhandled", failure };

@@ -15,7 +15,7 @@ import type { WriteSequencer, WriteSequencerContext } from "../execution/run-exe
 import { beginBoundedTask, RunnableTaskSchema, taskCtx } from "./bounded-task.js";
 import type { TransactionDriverOperation, WriteSequencerDependencies } from "./write-sequencer/write-sequencer-ports.js";
 import { observeStagedSubject, stageWritePage } from "./write-sequencer/write-staging.js";
-import { FenceLostRaceError, fenceWrite, prepareWriteFence, refuseRequestedCancellation, saveNotStarted } from "./write-sequencer/write-fence.js";
+import { abortedWithoutControl, FenceLostRaceError, fenceWrite, prepareWriteFence, refuseRequestedCancellation, saveNotStarted } from "./write-sequencer/write-fence.js";
 import { verifySavedEffect } from "./write-sequencer/saved-effect-verification.js";
 import { admitTransaction, validateReviewWrite } from "./write-sequencer/transaction-admission.js";
 import { executeTransactionPreview } from "./write-sequencer/transaction-preview.js";
@@ -174,7 +174,7 @@ async function invokeFencedCommit(execution: CommitExecution, fence: PreparedFen
   } catch (error) {
     rethrowIfOwnerLost(error);
     throw preserveTaskFailure(context, "commit", error, outcome => {
-      const end = recordCommitFinish(outcome);
+      const end = recordCommitFinish(absence !== undefined && abortedWithoutControl(deps, context) ? "failed" : outcome);
       try { deps.emitter.emit(end); } catch { reportDiagnosticFailure(context); }
     });
   }

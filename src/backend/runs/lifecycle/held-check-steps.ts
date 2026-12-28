@@ -286,7 +286,7 @@ function finalAttempt(answer: CheckClaim, pair: NonNullable<ReturnType<typeof at
   if (!record) {
     if (answer.release === "failed-read") return pair.outcome === "failed";
     if (pair.outcome === "cancelled") return answer.release === "pause" || answer.release === "stopped";
-    return pair.outcome === "failed" && retry && answer.release !== "claimed";
+    return pair.outcome === "failed" && (retry ? answer.release !== "claimed" : answer.release === "interrupted");
   }
   return pair.outcome === "done" && Date.parse(record.writtenAt) >= pair.from && Date.parse(record.writtenAt) <= pair.through;
 }
