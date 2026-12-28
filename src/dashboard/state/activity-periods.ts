@@ -95,7 +95,7 @@ function useUsageRead(client: ActivityClient | undefined, range: PeriodRequest, 
     const unsubscribe = resource.subscribe(notify);
     if (!active) return unsubscribe;
     const controller = new AbortController();
-    const stop = subscribeRunData(active, { from, to, version: 0 }, resource.invalidate);
+    const stop = subscribeRunData(active, { from, to, version: 0 }, () => resource.invalidate());
     const refresh = () => {
       if (controller.signal.aborted || resource.stale() !== reset) return;
       if (document.visibilityState === "hidden") {
