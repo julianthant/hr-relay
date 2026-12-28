@@ -35,7 +35,7 @@ function focusedMappingPicker(detail: HTMLElement): MappingFocus | null {
 export function LibraryLink({ name, onClick, disabled }: {
   name: string; onClick: (event: MouseEvent<HTMLButtonElement>) => void; disabled?: boolean;
 }) {
-  return <Breadcrumb className="mb-3 min-w-0" onKeyDown={event => {
+  return <Breadcrumb className="settings-pane-path mb-3 min-w-0" onKeyDown={event => {
     if (event.key === 'Enter' && event.repeat) event.preventDefault();
   }}>
     <BreadcrumbList className="flex-nowrap font-normal">
