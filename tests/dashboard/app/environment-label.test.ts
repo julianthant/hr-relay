@@ -86,7 +86,7 @@ it("bounds a stalled environment read and ignores its late sample response after
   const root = createRoot(host);
   try {
     stamp({ branch: "main", commit: "3bd36f7" });
-    await act(async () => root.render(createElement(DashboardClientProvider, { client, children: createElement(EnvironmentLabel, {}, children) })));
+    await act(async () => root.render(createElement(DashboardClientProvider, { client, children: createElement(EnvironmentLabel) })));
     await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_READ_DEADLINE_MS); });
     const retry = host.querySelector<HTMLButtonElement>('[role="alert"] button');
     assert.ok(retry);
