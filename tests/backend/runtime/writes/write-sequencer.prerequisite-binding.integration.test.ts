@@ -463,3 +463,43 @@ it.each([
   recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
   assert.deepEqual(h.world.events, stop === "backoff" ? [] : ["read:absent"]);
 });
+
+it.each([["ordinary", "cold"], ["ordinary", "held"], ["renewed", "cold"], ["renewed", "held"]] as const)(
+  "restores Not saved with reads after an %s Pause through %s", async (history, recovery) => {
+    const binding = interruptedBinding();
+    const { h, request, descriptor } = await prerequisiteWorld("always-rerun", binding);
+    const runId = WRITE_FIXTURE_RUN_ID;
+    const { runs } = h.database.authority;
+    if (history === "ordinary") {
+      await pauseAtPrerequisite(h.kernel, h.clock, [], () => h.park());
+      const paused = runs.get(runId);
+      assert.ok(paused?.pause?.state === "paused");
+      assert.deepEqual(resumeCheck(h.database, h.clock, paused, descriptor).envelope.continuation?.checkpoints, []);
+      assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+    } else assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
+    const parked = runs.get(runId);
+    assert.ok(parked?.lifecycle.state === "parked-write");
+    if (history === "renewed") {
+      request("resolve-write-absent");
+      await pauseAtPrerequisite(h.kernel, h.clock, ["eligible", "eligible"], () => h.resume());
+      recoverInterruptedCheck(h, parked, descriptor, "cold");
+      assert.deepEqual(h.world.events, ["read:absent"]);
+    }
+    request("resolve-write-absent");
+    binding.arm();
+    await pauseAtPrerequisite(h.kernel, h.clock, ["submit-write"], () => h.resume());
+    const { database } = h.restart();
+    const { runCheckpoints, timelineEvents } = database.authority;
+    const paused = database.authority.runs.get(runId);
+    assert.ok(paused?.pause?.state === "paused");
+    const replay = timelineEvents.page({ runId, limit: 1000 }).find(({ payload }) => payload.kind === "checkpoint-replayed"
+      && payload.claimGeneration === Number(paused.claimGeneration) && payload.checkpoint.nodeId === "eligible")?.payload;
+    assert.ok(replay?.kind === "checkpoint-replayed");
+    assert.equal(replay.checkpoint.claimGeneration, Number(paused.claimGeneration) - 1);
+    for (const generation of new Set([Number(parked.claimGeneration), replay.checkpoint.claimGeneration])) {
+      rejectCheckDamage({ database, clock: h.clock }, descriptor, runId, { runCheckpoints: { ...runCheckpoints,
+        get: key => key.nodeId === "eligible" && key.claimGeneration === generation ? undefined : runCheckpoints.get(key) } });
+    }
+    recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
+    assert.deepEqual(h.world.events, []);
+  });
