@@ -1,4 +1,4 @@
-import { layoutWitness } from "./admission/derived-admissions.js";
+import { readIssuedLayoutAccess } from "./issued-layout-access.js";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
@@ -234,7 +234,7 @@ export function prepareStoreUpgrade(input: Omit<Writer, "database">, source: Upg
 export function beginStoreWitness(input: Writer, cursor: number, dataVersion: number) {
   if (!enrolledWriter(input)) return undefined;
   const { admission, database, path } = input;
-  const layout = layoutWitness(admission);
+  const layout = readIssuedLayoutAccess(admission);
   if (layout) {
     admission.stopped.assertFixedLayoutDatabase(path);
     const store = storeOwner(admission, admission.profileBinding.profileId);

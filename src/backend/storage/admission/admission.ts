@@ -12,7 +12,8 @@ import { createLogout, type AdmissionLogout } from "./admission/pending-logout.j
 import { createProfiles, type AdmissionProfiles } from "./admission/profile-issuance.js";
 import { createRestore, type AdmissionRestore } from "./admission/profile-restore.js";
 import { createUpgrade, type AdmissionUpgrade } from "./admission/ready-upgrade.js";
-import { createStopped, type AdmissionStopped } from "./admission/derived-admissions.js";
+import { createStopped, layoutWitness, type AdmissionStopped } from "./admission/derived-admissions.js";
+import { bindIssuedLayoutAccess } from "./issued-layout-access.js";
 import { createCopies, verifiedCopy, type AdmissionCopies } from "./admission/verified-copy.js";
 import { acquireRecoveryRestore, createIssuers, type AdmissionIssuers } from "./admission/acquisition.js";
 import { acquireInstallation, assertInstallationLease, type AuthorityRestoreInput, type ExistingAuthorityEvidence, type InstallationLease, type ProfilePublicationRead, type RuntimeLocator, type RuntimePair } from "./installation.js";
@@ -104,6 +105,7 @@ export class RuntimeAdmission {
     if (scope === "read-lane") restrictAdmission(this, READ_LANE_MEMBERS, member => { throw new ReadLaneWriteRefusedError(member); });
     if (scope === "stopped-control-inspection") restrictAdmission(this, inspectionMembers, refuseInspection);
     registerRuntimeAdmission(this);
+    bindIssuedLayoutAccess(this, () => layoutWitness(this));
     Object.freeze(this);
   }
 

@@ -1,4 +1,4 @@
-import { layoutWitness } from "../../admission/admission/derived-admissions.js";
+import { readIssuedLayoutAccess } from "../../admission/issued-layout-access.js";
 import { stoppedProfileOwnsCredentialCommand } from "../../configuration/protected-settings-upgrade.js";
 import { dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -68,7 +68,7 @@ export function publishFixedLayoutActivation(admission: RuntimeAdmission, openTa
   const intent = admission.stopped.fixedLayoutActivation(), path = join(admission.stateRoot, "state.db");
   const clock = capturedInstantClock(intent.snapshot.capturedAt);
   admission.stopped.assertFixedLayoutDatabase(path);
-  const layout = layoutWitness(admission);
+  const layout = readIssuedLayoutAccess(admission);
   if (!layout) throw new Error("fixed-layout-admission-required");
   layout.files.check();
   const observed = inspectLayoutActivation(admission);

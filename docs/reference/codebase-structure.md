@@ -212,7 +212,7 @@ exclusive lease. It requires matching predecessor registry continuity and accept
 logout operations before journaling a new restore. `storage/admission/profile-restore-custody.ts`
 checks the finite predecessor backup admission and records browser closure against the restore claim.
 `storage/maintenance/startup-store-restore.ts` binds that admission to the same-person backup restore engine.
-`storage/admission/stopped-store-witness.ts` checks protected rows and coordinates the witness lock. Its layout writer and the SQLite activation owner read the issued layout claim through the private admission owner, without adding admission facet members.
+`storage/admission/stopped-store-witness.ts` checks protected rows and coordinates the witness lock. Its layout writer and the SQLite activation owner use `storage/admission/issued-layout-access.ts` to read only activation and files through the reader bound during admission issuance. Every read checks issued identity and liveness before the private admission owner checks profile scope and the current parent claim, without adding admission facet members or a runtime import back to layout maintenance.
 `storage/admission/store-witness-files.ts` authenticates signed records, resolves private witness paths and keys, and checks enrollment markers.
 The startup-repair integration test owns the native SQLite factory and forced close used by `tests/support/fixtures/storage/projection-witness.ts`.
 `storage/maintenance/fixed-layout-claims.ts` issues stopped layout claims. `fixed-layout-witness.ts` binds each original publication to its recorded files.
