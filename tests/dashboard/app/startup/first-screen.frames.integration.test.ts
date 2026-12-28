@@ -176,6 +176,62 @@ it("shares one cold population after the opening day while independent Assistant
   }
 }, 30_000);
 
+it.each(["queue", "inbox"])("refreshes cold Analytics during a stalled %s reset and rejects the superseded population", async source => {
+  const backend = await harness();
+  const opening = Promise.withResolvers<void>();
+  const snapshot = Promise.withResolvers<() => void>();
+  const server = dashboardServer(snapshot.resolve);
+  const reconnect = Promise.withResolvers<void>();
+  const original = Promise.withResolvers<Response>();
+  const replacement = Promise.withResolvers<void>();
+  const signals: AbortSignal[] = [];
+  let streams = 0;
+  const composition: typeof servedAnalytics = workflows => source === "queue" ? servedAnalytics(workflows)
+    : { ...servedAnalytics(workflows), servedDay: false, harness: undefined };
+  const app = await start({ "/api/v1/profile/state": () => Response.json(active) }, async (url, init) => {
+    const { pathname, search } = new URL(url);
+    if (pathname === "/events/v1") {
+      streams += 1;
+      await (streams === 1 ? opening.promise : reconnect.promise);
+    }
+    if (pathname === "/api/v1/reports/activity/population") {
+      assert.equal(search, `?from=${DAY}&to=${DAY}`);
+      assert.ok(init?.signal);
+      signals.push(init.signal);
+      if (signals.length === 1) return original.promise;
+      await replacement.promise;
+      return backend.app.request(url, init);
+    }
+    return server(url, init);
+  }, `/?activity=${DAY}..${DAY}`, composition);
+  try {
+    await vi.waitFor(() => assert.ok(app.host.querySelector('[aria-label="Analytics results"]')), { timeout: 10_000, interval: 50 });
+    assert.equal(signals.length, 0);
+    await act(async () => opening.resolve());
+    await vi.waitFor(() => assert.equal(signals.length, 1), { timeout: 10_000, interval: 50 });
+    const reset = await snapshot.promise;
+    await act(async () => reset());
+    await vi.waitFor(() => assert.equal(streams, 2), { timeout: 5_000, interval: 50 });
+    assert.equal(signals[0].aborted, true);
+    await act(async () => original.resolve(new Response("stale", { status: 503 })));
+    assert.deepEqual(app.frames, ["loading"]);
+    await vi.waitFor(() => assert.equal(signals.length, 2), { timeout: 5_000, interval: 50 });
+    await act(async () => replacement.resolve());
+    await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 5_000, interval: 50 });
+    assert.deepEqual(app.frames, ["loading", "dashboard"]);
+    assert.match(app.firstDashboard(), /No runs in this period/u);
+    assert.doesNotMatch(app.firstDashboard(), /Could not load Analytics/u);
+    await act(async () => reconnect.resolve());
+    await vi.waitFor(() => assert.equal(signals.length, 3), { timeout: 5_000, interval: 50 });
+  } finally {
+    opening.resolve();
+    original.resolve(new Response("closed", { status: 503 }));
+    replacement.resolve();
+    reconnect.resolve();
+    await app.stop();
+  }
+}, 30_000);
+
 async function delayedStart(at: string) {
   const backend = await harness();
   backend.database.authority.runs.enqueue(runRecordOf({ seed: 12, enqueuedAt: `${DAY}T12:00:00.000Z`, displayName: "Startup person" }));

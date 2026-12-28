@@ -124,21 +124,26 @@ it("isolates A -> B -> A days and actor epochs while retaining disconnected rows
   const actorA = {}, actorB = {};
   await render(DAY, actorA);
   const firstRequest = seen.at(-1)?.request;
+  assert.equal(seen.at(-1)?.openingDay, DAY);
   await act(async () => subscriptions[0].onDay(EMPTY_DAY));
   assert.equal(seen.at(-1)?.request, firstRequest);
   await act(async () => subscriptions[0].onState({ state: "reconnecting" }));
   assert.equal(seen.at(-1)?.day.state, "loaded");
   assert.equal(seen.at(-1)?.request, firstRequest);
+  assert.equal(seen.at(-1)?.openingDay, undefined);
   const start = seen.length;
   await render("2026-08-04", actorA);
   assert.ok(seen.slice(start).every(value => value.day.state === "loading"));
+  assert.ok(seen.slice(start).every(value => value.openingDay === "2026-08-04"));
   await render(DAY, actorA);
   assert.notEqual(seen.at(-1)?.request, firstRequest);
   await act(async () => subscriptions[0].onDay(EMPTY_DAY));
   assert.equal(seen.at(-1)?.day.state, "loading");
+  assert.equal(seen.at(-1)?.openingDay, DAY);
   await act(async () => subscriptions[2].onDay(EMPTY_DAY));
   assert.equal(seen.at(-1)?.day.state, "loaded");
   await render(DAY, actorB);
+  assert.equal(seen.at(-1)?.openingDay, DAY);
   await act(async () => subscriptions[2].onDay(EMPTY_DAY));
   assert.equal(seen.at(-1)?.day.state, "loading");
   await act(async () => subscriptions[3].onDay(EMPTY_DAY));
@@ -158,6 +163,7 @@ it("uses a stable token for settlements and ticks, replacing it on explicit same
   await h.onState({ state: "reconnecting" }); assert.equal(h.latest().request, first);
   await act(async () => h.latest().refresh());
   assert.notEqual(h.latest().request, first);
+  assert.equal(h.latest().openingDay, DAY);
   assert.equal(h.latest().day.state, "loading");
 });
 

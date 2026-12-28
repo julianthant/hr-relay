@@ -12,7 +12,7 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 if (typeof Element.prototype.scrollIntoView !== "function") Element.prototype.scrollIntoView = () => {};
 
-export function dashboardServer() {
+export function dashboardServer(onSnapshot?: (reset: () => void) => void) {
   const { app } = createFixtureBff();
   return (url: string, init?: RequestInit): Response | Promise<Response> => {
     if (!url.includes("/events/v1?")) return app.request(url, init);
@@ -21,6 +21,7 @@ export function dashboardServer() {
       const send = (message: unknown) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(message)}\n\n`));
       send({ type: "hello", wireVersion: 1, descriptorHash: day.descriptorHash, projectionGeneration: day.projectionGeneration, cursor: day.snapshotCursor });
       send({ type: "snapshot", topic: "dashboard-day", rows: [], position: 0, cursor: day.snapshotCursor, payload: day });
+      onSnapshot?.(() => send({ type: "reset-required", reason: "cursor-expired", cursor: day.snapshotCursor }));
       init?.signal?.addEventListener("abort", () => { try { controller.close(); } catch { return; } }, { once: true });
     } });
     return new Response(body, { headers: { "content-type": "text/event-stream" } });
