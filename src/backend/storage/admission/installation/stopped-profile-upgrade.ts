@@ -17,7 +17,7 @@ import type { InstallationMode, InstallationMutation } from "./installation-type
 import type { InstallationLocator } from "./locator-records.js";
 import { ProfileContinuitySchema, StoppedOperationV5Schema } from "./profile-control-formats.js";
 import { matchesProfileRegistryContinuity, readProfilePublicationSource, ProfilePublicationSchema, profileOperationInventory, readProfileOperations } from "./profile-registry-evidence.js";
-import { profileObservation } from "./registry-file-witness.js";
+import { assertNativeLogoutSource, profileObservation } from "./registry-file-witness.js";
 import { prepareProfileRegistryPublication } from "./registry-publication.js";
 
 type UpgradeLease = Parameters<typeof AuthorityDatabase.stopped.consumeStartupLogoutConversion>[1];
@@ -108,8 +108,12 @@ type LayoutRegistryRead = (control: string, locator: InstallationLocator, recove
 function readLaterRegistry(readRegistry: LayoutRegistryRead, control: string, locator: InstallationLocator) {
   const path = join(control, "profile-publication.json");
   const intent = lstatMaybe(path) && readProfileEvidence(path, ProfilePublicationSchema);
-  if (intent?.kind !== "profile") return readRegistry(control, locator, false);
+  if (intent && intent.kind !== "profile") return readRegistry(control, locator, false);
   const source = readProfilePublicationSource(control, locator);
+  if (!intent) {
+    if (!matchesProfileRegistryContinuity(locator, source)) fail("fixed-layout-registry-changed");
+    return source.document;
+  }
   prepareProfileRegistryPublication({ control, resolvedLocator: locator, ...source, intent });
   return source.document;
 }
@@ -122,9 +126,12 @@ export function movingProfileIds(stateRoot: string, control: string, installatio
   const registry = readProfilePublicationSource(control, locator);
   if (lstatMaybe(join(control, "profile-publication.json")) || !matchesProfileRegistryContinuity(locator, registry)) fail("fixed-layout-registry-changed");
   const operations = readProfileOperations(stateRoot, ProfileOperationSchema);
+  const logouts = operations.filter(row => row.kind === "logout" && row.phase !== "complete");
+  if (logouts.length !== plans.filter(plan => plan.logout).length) fail("fixed-layout-logout-changed");
   for (const plan of plans) {
-    const pending = operations.filter(row => row.kind === "logout" && row.profileId === plan.profileId && row.phase !== "complete");
+    const pending = logouts.filter(row => row.profileId === plan.profileId);
     if (canonicalJsonStringify(pending) !== canonicalJsonStringify(plan.logout ? [plan.logout] : [])) fail("fixed-layout-logout-changed");
+    if (plan.logout) assertNativeLogoutSource(locator, plan.logout);
   }
   return startupIds(stateRoot, registry.document, operations);
 }

@@ -2,12 +2,15 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { fsyncPath } from "../private-path.js";
+import { layoutProfileIds } from "../admission/installation.js";
+import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
 import { assertMaintenanceCustodyAvailable } from "./custody-availability.js";
 import { file, hash } from "./existing-data-backup-files.js";
 import { issueFixedLayoutProfile, readFixedLayoutIntent } from "./fixed-layout-claims.js";
-import { assertFixedLayoutConfiguring, publishFixedLayoutIntent, type FixedLayoutActivation, type FixedLayoutIntent } from "./fixed-layout.js";
+import { assertFixedLayoutConfiguring, assertFixedLayoutEntries, fixedLayoutEntries, publishFixedLayoutIntent,
+  type FixedLayoutActivation, type FixedLayoutIntent } from "./fixed-layout.js";
 import { assertLayoutBackupBytes } from "./fixed-layout-witness.js";
 import { completedLayoutWitness, needsLayoutConversion } from "./layout-conversion.js";
 import { proveProfileRootsUnused } from "./process-closure.js";
@@ -18,6 +21,31 @@ function checkActivationBackup(backup: Awaited<ReturnType<typeof import("../sqli
     || backup.manifest.authorityContentFingerprint !== plan.preAuthorityContentFingerprint) throw new Error("fixed-layout-backup-changed");
 }
 
+export async function preflightLayoutTarget(intent: FixedLayoutIntent) {
+  const { AuthorityDatabase } = await import("../sqlite/authority-database.js");
+  const root = join(intent.targetWorkspace, ".tracker"), data = join(root, "data"), source = join(intent.sourceWorkspace, ".tracker", "data");
+  assertMaintenanceCustodyAvailable("layout-migration");
+  const targetEntries = fixedLayoutEntries(root), fence = fixedLayoutEntries(source);
+  const recheck = () => {
+    assertFixedLayoutEntries(fence, fixedLayoutEntries(source));
+    assertFixedLayoutEntries(targetEntries, fixedLayoutEntries(root));
+  };
+  layoutProfileIds(intent, "original");
+  assertFixedLayoutConfiguring(intent, "preflight");
+  proveProfileRootsUnused([source, data]);
+  for (const plan of intent.profiles) {
+    assertLayoutBackupBytes(data, intent.installationId, plan);
+    const backup = join(data, "profiles", plan.profileId, "backups", "authority", plan.backupFileName);
+    const state = withReadonlyAuthoritySnapshot(plan.authorityPath, database =>
+      withReadonlyAuthoritySnapshot(backup, baseline =>
+        AuthorityDatabase.stopped.inspectLayoutPrefix(database, baseline, plan, intent.installationId), 250, "reader"), 250, "reader");
+    if (intent.phase === "complete" && state !== "committed") throw new Error("fixed-layout-activation-unproved");
+    assertLayoutStage(intent, state);
+  }
+  recheck();
+  return recheck;
+}
+
 export async function activateFixedLayoutProfiles(machine: RuntimeAdmission): Promise<void> {
   machine.checks.assertExclusive();
   assertMaintenanceCustodyAvailable("layout-migration");
@@ -26,6 +54,7 @@ export async function activateFixedLayoutProfiles(machine: RuntimeAdmission): Pr
   const intent = readFixedLayoutIntent(context.workspace), profiles = machine.machine.readStartupProfileIds();
   if (intent?.phase !== "configuring" || intent.installationId !== machine.locator.installationId
     || intent.profiles.length !== profiles.length || profiles.some(profileId => !intent.profiles.some(plan => plan.profileId === profileId))) throw new Error("fixed-layout-profile-membership-mismatch");
+  layoutProfileIds(intent, "original");
   const files = retainLayoutFiles(machine, intent);
   await visitProfiles(machine, intent, true, files);
   await visitProfiles(machine, intent, false, files);
@@ -97,6 +126,7 @@ export async function convertLayoutProfiles(machine: RuntimeAdmission, intent: F
   if (intent.phase !== "complete" || machine.locator.installationId !== intent.installationId
     || machine.readInstallationContext()?.workspace !== intent.targetWorkspace) throw new Error("fixed-layout-claim-changed");
   proveProfileRootsUnused([machine.stateRoot]);
+  layoutProfileIds(intent, "original");
   const members = [...machine.machine.readStartupProfileIds()];
   const files = retained ?? retainLayoutFiles(machine, intent, members);
   files.check();
@@ -104,10 +134,7 @@ export async function convertLayoutProfiles(machine: RuntimeAdmission, intent: F
     if (canonicalJsonStringify(readFixedLayoutIntent(intent.targetWorkspace)) !== canonicalJsonStringify(intent)) throw new Error("fixed-layout-claim-changed");
     fsyncPath(join(intent.targetWorkspace, ".tracker"));
     files.check();
-    if (!needsLayoutConversion(intent, members)) {
-      files.check();
-      return;
-    }
+    if (!needsLayoutConversion(intent)) throw new Error("fixed-layout-claim-changed");
   }
   if (members.length !== intent.profiles.length || intent.profiles.some(plan => !members.includes(plan.profileId))) throw new Error("fixed-layout-profile-membership-mismatch");
   assertFixedLayoutConfiguring(intent);

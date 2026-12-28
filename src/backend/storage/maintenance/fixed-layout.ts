@@ -183,7 +183,7 @@ export function assertFixedLayoutMove(intent: FixedLayoutIntent, completed = fal
   assertFixedLayoutEntries(trees.control, fixedLayoutEntries(control));
 }
 
-export function assertFixedLayoutConfiguring(intent: FixedLayoutIntent): void {
+export function assertFixedLayoutConfiguring(intent: FixedLayoutIntent, mode: "preflight" | "held" = "held"): void {
   assertFixedLayoutSourceFence(intent);
   if (lstatSync(join(intent.sourceWorkspace, ".tracker", "control"), { throwIfNoEntry: false }) !== undefined) throw new Error("fixed-layout-control-duplicated");
   const mutable = new Set(intent.profiles.flatMap(profile => {
@@ -194,7 +194,7 @@ export function assertFixedLayoutConfiguring(intent: FixedLayoutIntent): void {
     const path = `profiles/${profile.profileId}/state.db`, before = intent.data.find(row => row.path === path), after = data.find(row => row.path === path);
     if (before?.kind !== "file" || after?.kind !== "file" || after.device !== before.device || after.inode !== before.inode || after.mode !== before.mode) throw new Error("fixed-layout-person-file-changed");
   }
-  const bindings = [...fixedLayoutBindingEntries(intent).filter(row => row.before !== row.after), ...intent.profiles.flatMap(plan => layoutWitnessRewrites(intent, plan))];
+  const bindings = [...fixedLayoutBindingEntries(intent).filter(row => row.before !== row.after), ...intent.profiles.flatMap(plan => layoutWitnessRewrites(intent, plan, mode))];
   assertFixedLayoutEntries(intent.data.filter(row => !mutable.has(row.path)), data.filter(row => !mutable.has(row.path)), bindings.filter(row => row.tree === "data"), true);
   assertFixedLayoutEntries(intent.control, fixedLayoutEntries(join(target, "control")), bindings.filter(row => row.tree === "control"), true);
   if (canonicalJsonStringify(readFixedLayoutIntent(intent.targetWorkspace)) !== canonicalJsonStringify(intent)) throw new Error("fixed-layout-journal-changed");

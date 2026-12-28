@@ -31,18 +31,27 @@ function witnessFile(intent: FixedLayoutIntent, tree: WitnessRewrite["tree"], pa
   return { tree, path, before: prior.digest, after };
 }
 
-export function layoutWitnessRewrites(intent: FixedLayoutIntent, plan: FixedLayoutActivation): WitnessRewrite[] {
+function configuringImage(store: Parameters<typeof assertReadableStore>[0], path: string, mode: "preflight" | "held") {
+  if (mode === "preflight") return withReadonlyAuthoritySnapshot(path, database => {
+    const pin = assertReadableStore(store, { database });
+    if (!pin?.current || pin.upgrade) throw new Error("fixed-layout-entry-changed");
+    return pin.current;
+  }, 250, "reader");
+  return requireStoreWitness(store, path, source => withReadonlyAuthoritySnapshot(source, database => {
+    assertReadableStore(store, { database });
+    return readMetaRow(database);
+  }));
+}
+
+export function layoutWitnessRewrites(intent: FixedLayoutIntent, plan: FixedLayoutActivation, mode: "preflight" | "held"): WitnessRewrite[] {
   const target = join(intent.targetWorkspace, ".tracker"), name = `stopped-store-${plan.profileId}`;
   const binding = { installationId: intent.installationId, profileId: plan.profileId };
   try {
     const witness = witnessFile(intent, "data", `machine/${name}.json`), pin = witnessFile(intent, "control", name + ".pin");
     const store = { control: join(target, "control"), stateRoot: join(target, "data"), binding };
     if (fileStatus(join(store.control, name + ".lock"), true)) throw new Error("fixed-layout-entry-changed");
-    const completed = intent.phase === "complete" ? completedLayoutWitness(intent, plan) : undefined;
-    const image = completed?.image ?? requireStoreWitness(store, plan.authorityPath, path => withReadonlyAuthoritySnapshot(path, database => {
-      assertReadableStore(store, { database });
-      return readMetaRow(database);
-    }));
+    const completed = intent.phase === "complete" ? completedLayoutWitness(intent, plan, mode) : undefined;
+    const image = completed?.image ?? configuringImage(store, plan.authorityPath, mode);
     if (image.generation === plan.preAuthorityGeneration) return [];
     if (image.generation !== plan.preAuthorityGeneration + 1 || witness.before === witness.after || pin.before === pin.after) throw new Error("fixed-layout-entry-changed");
     const marker = witnessFile(intent, "control", name + ".enrolled");

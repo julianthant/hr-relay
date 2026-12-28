@@ -142,7 +142,7 @@ export async function prepareFixedLayoutPublication({ movingProfileIds, lease, r
     || intent.installationId !== readLocator().installationId || sources.length !== profiles.length
     || intent.profiles.length !== profiles.length
     || canonicalJsonStringify(intent.bindings) !== canonicalJsonStringify(fixedLayoutBindings({ lease, readLocator }, intent.targetWorkspace))) fail("fixed-layout-source-unbound");
-  assertMovingMembers(movingProfileIds, intent, true);
+  assertLayoutMembers(movingProfileIds, intent, true);
   for (const profileId of profiles) {
     assertLayoutProfileBackup({ profileId, machine, operation, sources, intent, assertStoppedBackupClosure });
   }
@@ -186,8 +186,8 @@ export function recoverFixedLayoutPublication(movingProfileIds: MovingIds, targe
     assertNoOldBuildRuntimeArtifacts(intent.sourceWorkspace);
     if (intent.phase === "moving") checkMovingLayout(movingProfileIds, operation, intent);
     else {
-      assertOwnerBindings(intent);
-      assertFixedLayoutConfiguring(intent);
+      assertLayoutMembers(movingProfileIds, intent);
+      assertFixedLayoutConfiguring(intent, "preflight");
     }
     proveProfileRootsUnused([fixedLayoutDataRoot(intent.sourceWorkspace), fixedLayoutDataRoot(targetWorkspace)]);
     return issueFixedLayoutPublication(movingProfileIds, lifetime, intent);
@@ -202,22 +202,23 @@ export function recoverFixedLayoutPublication(movingProfileIds: MovingIds, targe
 }
 
 function assertNoSourceOperation(control: string) {
-  for (const name of ["journal.json", "profile-publication.json", "flat-start-clean.json", "profile-control-upgrade.json"]) {
+  for (const name of ["journal.json", "profile-publication.json", "flat-start-clean.json", "profile-control-upgrade.json", ".installation-mutation.lock"]) {
     if (lstatMaybe(join(control, name))) fail("fixed-layout-source-operation-pending");
   }
 }
 
-function assertMovingMembers(movingProfileIds: MovingIds, intent: FixedLayoutIntent, fresh = false) {
+export function assertLayoutMembers(movingProfileIds: MovingIds, intent: FixedLayoutIntent, fresh = false) {
   const control = fresh ? join(intent.sourceWorkspace, CONTROL) : treePath(intent, "control");
   const data = fresh ? fixedLayoutDataRoot(intent.sourceWorkspace) : treePath(intent, "data");
+  if (!fresh) assertOwnerBindings(intent);
   assertNoSourceOperation(control);
   const ids = movingProfileIds(data, control, intent.installationId, intent.profiles);
   if (ids.length !== intent.profiles.length || intent.profiles.some(plan => !ids.includes(plan.profileId))) fail("fixed-layout-profile-membership-mismatch");
+  return ids;
 }
 
 function checkMovingLayout(movingProfileIds: MovingIds, operation: OfflineMaintenanceOperation, intent: FixedLayoutIntent, completed = false) {
-  assertOwnerBindings(intent);
-  assertMovingMembers(movingProfileIds, intent);
+  assertLayoutMembers(movingProfileIds, intent);
   assertFixedLayoutMove(intent, completed, AuthorityDatabase.stopped.inspectMovingLayout.bind(undefined, operation));
 }
 
@@ -280,8 +281,8 @@ function publishLayout(movingProfileIds: MovingIds, intent: FixedLayoutIntent, l
     else if (intent.phase !== "configuring") fail("fixed-layout-publication-phase-invalid");
     const current = readFixedLayoutIntent(intent.targetWorkspace);
     if (current === undefined || current.phase !== "configuring") fail("fixed-layout-publication-missing");
-    assertOwnerBindings(current);
-    assertFixedLayoutConfiguring(current);
+    assertLayoutMembers(movingProfileIds, current);
+    assertFixedLayoutConfiguring(current, "preflight");
     if (intent.phase === "configuring") publishFixedLayoutIntent(operation, current);
     proveProfileRootsUnused([fixedLayoutDataRoot(intent.sourceWorkspace), fixedLayoutDataRoot(intent.targetWorkspace)]);
     consume();

@@ -77,21 +77,21 @@ function assertLaterSuccessor({ store, pin, current }: ReturnType<typeof layoutS
     || restore.restore.sourceDatabaseIdentity !== next.sourceDatabaseIdentity) throw new StoreWitnessRefused("foreign");
 }
 
-export function needsLayoutConversion(intent: FixedLayoutIntent, members?: readonly string[], restore?: LaterRestore) {
-  let pending = false;
-  for (const plan of intent.profiles) {
+export function needsLayoutConversion(intent: FixedLayoutIntent, laterMembers?: () => readonly string[], restore?: LaterRestore) {
+  const sources = intent.profiles.map(plan => {
     const source = layoutStore(intent, plan.profileId);
     if (fileStatus(join(source.store.control, source.paths.lock), true)) throw new StoreWitnessRefused("unproved");
-    if (source.current.version === 1) {
-      if (originalVersion(intent, plan.profileId) !== 1) throw new StoreWitnessRefused("replay");
-      conversionMarker(source, signedPublication(source, plan));
-      pending = true;
-    } else assertLaterPublication(source, plan, members, restore);
+    if (source.current.version === 1 && originalVersion(intent, plan.profileId) !== 1) throw new StoreWitnessRefused("replay");
+    return { plan, source };
+  });
+  if (sources.some(({ source }) => source.current.version === 1)) {
+    if (restore) throw new Error("fixed-layout-restore-pending");
+    for (const { plan, source } of sources) conversionMarker(source, signedPublication(source, plan));
+    return true;
   }
-  if (pending && !restore) {
-    for (const plan of intent.profiles) provePublication(layoutStore(intent, plan.profileId), plan);
-  }
-  return pending;
+  const members = laterMembers?.();
+  for (const { plan, source } of sources) assertLaterPublication(source, plan, members, restore);
+  return false;
 }
 
 function signedPublication(source: ReturnType<typeof layoutStore>, plan: FixedLayoutActivation) {
@@ -144,18 +144,22 @@ function conversionMarker(source: ReturnType<typeof layoutStore>, published: Ret
   return changed;
 }
 
-export function completedLayoutWitness(intent: FixedLayoutIntent, plan: FixedLayoutActivation, conversion?: Conversion) {
+export function completedLayoutWitness(intent: FixedLayoutIntent, plan: FixedLayoutActivation, conversion: Conversion | "preflight" | "held") {
   if (intent.phase !== "complete") throw new StoreWitnessRefused("transition");
   const source = layoutStore(intent, plan.profileId);
   const { store, paths } = source;
   if (fileStatus(join(store.control, paths.lock), true)) throw new StoreWitnessRefused("unproved");
+  if (conversion === "preflight") {
+    const proof = provePublication(source, plan);
+    return { image: source.current, changed: conversionMarker(source, proof.published) };
+  }
   return withPrivateFileLock(store.control, paths.lock, held => {
     const locked = layoutStore(intent, plan.profileId);
     if (!same(locked.pin, source.pin) || !locked.paths.key.equals(paths.key)) throw new StoreWitnessRefused("replay");
-    const proof = provePublication(locked, plan, conversion?.fingerprint);
+    const proof = provePublication(locked, plan, conversion === "held" ? undefined : conversion.fingerprint);
     const changed = conversionMarker(locked, proof.published);
     held.assertHeld();
-    if (conversion && locked.current.version === 1) convert(locked, proof, changed, conversion.files.guard(plan.profileId, held));
+    if (conversion !== "held" && locked.current.version === 1) convert(locked, proof, changed, conversion.files.guard(plan.profileId, held));
     held.assertHeld();
     return { image: locked.current, changed };
   }, "witness");

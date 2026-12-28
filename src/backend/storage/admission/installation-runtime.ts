@@ -12,10 +12,11 @@ import { assertNoOldBuildRuntimeArtifacts, assertNoSymlinkComponents } from "./p
 import { inspectFlatOfflineRunMaintenance as inspectFlatCustody } from "./flat-worker-custody.js";
 import { fixedLayoutAdmits, readFixedLayoutIntent, type FixedLayoutIntent } from "../maintenance/fixed-layout.js";
 import { createAuthorityRestore } from "./installation/authority-restore-lease.js";
-import { recoverFixedLayoutPublication as recoverLayout, fixedLayoutBindings as readFixedLayoutBindings, prepareFixedLayoutPublication as prepareLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
+import { assertLayoutMembers, recoverFixedLayoutPublication as recoverLayout,
+  fixedLayoutBindings as readFixedLayoutBindings, prepareFixedLayoutPublication as prepareLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
 import type { ExclusiveInstallationLease, InstallationLease, InstallationLeaseIdentity, InstallationMode, StoppedControlInspection } from "./installation/installation-types.js";
 import { adoptInstallation, prepareInstallationControl, type AuthorityVerifier, type FreshInitializer } from "./installation/installation-adoption.js";
-import { createStoppedProfileUpgrade, movingProfileIds as readLayoutIds } from "./installation/stopped-profile-upgrade.js";
+import { createStoppedProfileUpgrade, movingProfileIds } from "./installation/stopped-profile-upgrade.js";
 import { createFlatStartClean } from "./installation/flat-start-clean.js";
 import { initializeInstallationWorkspace, settleLoginControl } from "./installation/startup-control-recovery.js";
 import { openStoppedProfileControlUpgrade, type StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
@@ -30,16 +31,15 @@ export type { StoppedProfileControlUpgradeAdmission } from "./installation/stopp
 export type { PredecessorRestoreClaim } from "./installation/predecessor-restore.js";
 export type { ExistingAuthorityEvidence, FreshInitializationWitness } from "./installation/installation-adoption.js";
 export const recoverFixedLayoutPublication = (workspace: string, lifetime: RuntimeLifetimeLock) => recoverLayout(movingProfileIds, workspace, lifetime);
-export const movingProfileIds = (data: string, control: string, id: string, plans?: FixedLayoutIntent["profiles"]) =>
-  readLayoutIds(data, control, id, plans ?? readMachineRegistry);
+export const layoutProfileIds = (intent: FixedLayoutIntent, mode: "original" | "later") => mode === "original" ? assertLayoutMembers(movingProfileIds, intent)
+  : movingProfileIds(join(intent.targetWorkspace, ".tracker", "data"), join(intent.targetWorkspace, CONTROL), intent.installationId, readMachineRegistry);
 export type { FixedLayoutPublication };
 export function fixedLayoutBindings(lease: InstallationLease, targetWorkspace: string): FixedLayoutIntent["bindings"] {
   return readFixedLayoutBindings({ lease, readLocator: () => lease.locator }, targetWorkspace);
 }
 export function prepareFixedLayoutPublication(options: Readonly<{
   lease: InstallationLease; machine: RuntimeAdmission;
-  operation: OfflineMaintenanceOperation;
-  input: FixedLayoutIntent;
+  operation: OfflineMaintenanceOperation; input: FixedLayoutIntent;
   sources: readonly Readonly<{ admission: RuntimeAdmission; closure: StoppedBackupClosure }>[];
 }>): Promise<FixedLayoutPublication> {
   const { lease } = options;

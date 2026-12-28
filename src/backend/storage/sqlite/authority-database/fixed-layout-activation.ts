@@ -164,7 +164,9 @@ type CommittedLayout = ReturnType<typeof verifyBaselineSettings> & Readonly<{
   after: ReturnType<typeof readMetaRow>;
 }>;
 
-function assertSettingsJournal(connection: ActivationConnection, update: ReturnType<typeof fixedLayoutSettingsUpdate>): void {
+type LayoutReader = Pick<ActivationConnection, "database" | "readCommand" | "readCommandAudit">;
+
+function assertSettingsJournal(connection: LayoutReader, update: ReturnType<typeof fixedLayoutSettingsUpdate>): void {
   if (canonicalJsonStringify(connection.readCommand(update.request.commandId)) !== canonicalJsonStringify(update.request)
     || canonicalJsonStringify(connection.readCommandAudit(update.audit.auditId)) !== canonicalJsonStringify(update.audit)) throw new Error("fixed-layout-settings-journal-changed");
 }
@@ -182,7 +184,7 @@ function expectedActivation(intent: FixedLayoutActivation, update: ReturnType<ty
     configFingerprint: intent.snapshot.fingerprint, activatedAt: intent.snapshot.capturedAt };
 }
 
-function assertCommittedFixedLayout(connection: ActivationConnection, layout: CommittedLayout): void {
+function assertCommittedFixedLayout(connection: LayoutReader, layout: CommittedLayout): void {
   const { database } = connection;
   const { before, after, intent, baselineApp, baselineSettings } = layout;
   const app = fixedLayoutAppSettings(database);
@@ -211,22 +213,40 @@ function classifyBackup(connection: ActivationConnection, intent: FixedLayoutAct
     withAuthorityDatabaseReadOnly(owner, verifiedBackupPath, baseline => {
       inspectOpenDatabase(baseline, false);
       return readSnapshot(() => {
-        const before = readMetaRow(baseline), after = readMetaRow(database);
-        if (before.schema_version !== CURRENT_AUTHORITY_SCHEMA_VERSION || after.schema_version !== CURRENT_AUTHORITY_SCHEMA_VERSION
-          || before.authority_generation !== intent.preAuthorityGeneration
-          || authorityContentFingerprint(baseline) !== intent.preAuthorityContentFingerprint) throw new Error("fixed-layout-activation-baseline-changed");
         if (!startup) assertReadableStore(storeOwner(admission, intent.profileId), { database });
-        const settings = verifyBaselineSettings(baseline, intent);
-        if (authorityContentFingerprint(database) === authorityContentFingerprint(baseline)) return "prestate";
-        assertFixedLayoutPublications(baseline, database, before.authority_generation, intent.snapshot.capturedAt);
-        if (fixedLayoutUnchangedAuthorityFingerprint(database, intent) !== fixedLayoutUnchangedAuthorityFingerprint(baseline, intent)) {
-          throw new Error(`fixed-layout-unrelated-authority-changed: ${fixedLayoutChangedAuthorityTables(baseline, database).join(",")}`);
-        }
-        assertFixedLayoutSnapshots(database, baseline, intent);
-        assertCommittedFixedLayout(connection, { ...settings, intent, before, after });
-        return "committed";
+        return compareLayoutImages(connection, baseline, intent);
       });
     }));
+}
+
+function compareLayoutImages(connection: LayoutReader, baseline: DatabaseSync, intent: FixedLayoutActivation): ActivationResult {
+  const { database } = connection;
+  const before = readMetaRow(baseline), after = readMetaRow(database);
+  if (before.schema_version !== CURRENT_AUTHORITY_SCHEMA_VERSION || after.schema_version !== CURRENT_AUTHORITY_SCHEMA_VERSION
+    || before.authority_generation !== intent.preAuthorityGeneration
+    || authorityContentFingerprint(baseline) !== intent.preAuthorityContentFingerprint) throw new Error("fixed-layout-activation-baseline-changed");
+  const settings = verifyBaselineSettings(baseline, intent);
+  if (authorityContentFingerprint(database) === authorityContentFingerprint(baseline)) return "prestate";
+  assertFixedLayoutPublications(baseline, database, before.authority_generation, intent.snapshot.capturedAt);
+  if (fixedLayoutUnchangedAuthorityFingerprint(database, intent) !== fixedLayoutUnchangedAuthorityFingerprint(baseline, intent)) {
+    throw new Error(`fixed-layout-unrelated-authority-changed: ${fixedLayoutChangedAuthorityTables(baseline, database).join(",")}`);
+  }
+  assertFixedLayoutSnapshots(database, baseline, intent);
+  assertCommittedFixedLayout(connection, { ...settings, intent, before, after });
+  return "committed";
+}
+
+export function inspectLayoutPrefix(database: DatabaseSync, baseline: DatabaseSync, plan: FixedLayoutActivation, installationId: string) {
+  for (const image of [baseline, database]) {
+    const owner = inspectOpenDatabase(image, false);
+    if (owner.installationId !== installationId || owner.profileId !== plan.profileId) throw new Error("fixed-layout-installation-required");
+  }
+  return compareLayoutImages(layoutReader(database), baseline, plan);
+}
+
+function layoutReader(database: DatabaseSync): LayoutReader {
+  const read = stoppedLayoutRecordReader(database);
+  return { database, readCommand: id => read("commands", id, CommandRequestSchema), readCommandAudit: id => read("command_audits", id, CommandAuditRecordSchema) };
 }
 
 export function inspectCommittedLayout(machine: RuntimeAdmission, plan: FixedLayoutActivation) {
@@ -260,12 +280,8 @@ function inspectLayoutSnapshot(admission: RuntimeAdmission, plan: FixedLayoutAct
   return withReadonlyAuthoritySnapshot(path, database => {
     const inspection = inspectOpenDatabase(database, false);
     if (inspection.installationId !== admission.locator.installationId || inspection.profileId !== plan.profileId) throw new Error("fixed-layout-installation-required");
-    const readRecord = stoppedLayoutRecordReader(database);
-    const state = classifyBackup({
-      admission, path, database, readSnapshot: work => work(),
-      readCommand: id => readRecord("commands", id, CommandRequestSchema),
-      readCommandAudit: id => readRecord("command_audits", id, CommandAuditRecordSchema),
-    }, plan, join(dirname(path), "backups", "authority", plan.backupFileName), committed);
+    const backup = join(dirname(path), "backups", "authority", plan.backupFileName);
+    const state = classifyBackup({ admission, path, ...layoutReader(database), readSnapshot: work => work() }, plan, backup, committed);
     return { state, fingerprint: inspection.authorityContentFingerprint };
   }, 250, "reader");
 }
