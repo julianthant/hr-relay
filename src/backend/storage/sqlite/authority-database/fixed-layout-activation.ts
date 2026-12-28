@@ -23,7 +23,6 @@ import { withVerifiedBackupCopy } from "../verified-backup-copy.js";
 import { withReadonlyAuthoritySnapshot, withAuthorityDatabaseReadOnly } from "../readonly-authority-snapshot.js";
 import { withReadSnapshot } from "./read-snapshots.js";
 import { stoppedLayoutRecordReader, type AuthoritySession } from "./session.js";
-
 type ActivationResult = "prestate" | "committed";
 type SettingsRepositories = Readonly<{
   commands: Pick<AuthorityRepositories["commands"], "insert">;
@@ -134,6 +133,9 @@ export function inspectMovingLayout(operation: OfflineMaintenanceOperation, stor
 }
 
 function verifyBaselineSettings(baseline: DatabaseSync, intent: FixedLayoutActivation) {
+  const { logout, preAuthorityContentFingerprint: fingerprint } = intent, settlement = logout?.settlement;
+  if (settlement && (settlement.phase === "done" || settlement.before !== fingerprint)
+    && settlement.after !== fingerprint) throw new Error("profile-logout-settlement-source-changed");
   assertFreshLayoutIds(baseline, intent);
   const baselineApp = fixedLayoutAppSettings(baseline), baselineSettings = baselineApp?.saved ?? initialSettingsFileRecord();
   if (baselineSettings.revision !== intent.settingsRevision || baselineSettings.settingsFingerprint !== intent.settingsFingerprint
@@ -163,7 +165,6 @@ type CommittedLayout = ReturnType<typeof verifyBaselineSettings> & Readonly<{
   before: ReturnType<typeof readMetaRow>;
   after: ReturnType<typeof readMetaRow>;
 }>;
-
 type LayoutReader = Pick<ActivationConnection, "database" | "readCommand" | "readCommandAudit">;
 
 function assertSettingsJournal(connection: LayoutReader, update: ReturnType<typeof fixedLayoutSettingsUpdate>): void {
