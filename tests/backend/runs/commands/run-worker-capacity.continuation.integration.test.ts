@@ -2,39 +2,30 @@ import { supervisorFaultMessage } from "../../../../src/backend/app/composition/
 import { PARKED_START_FAILURE } from "../../../../src/backend/app/composition/dashboard/worker-process-start.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
 import { afterEach, describe, it, vi } from "vitest";
 import { createDashboardPoolTestWorld } from "../../../support/helpers/backend/dashboard-pool-world.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
 import { createOnboardingRunWorld } from "../../../support/helpers/backend/onboarding-run-world.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
-import { scriptedWorkerSpawner, type ScriptedWorkerChild } from "../../../support/helpers/backend/fake-worker-port.js";
-import { ManualScheduler } from "../../../support/helpers/phase1f-executor-harness.js";
 import { childWaitModules } from "../../../support/fixtures/child-execution-workflows.js";
 import { admitFixtureSlot, testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { writeFixtureDescriptor, writeFixtureSaveDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
-import type { BoundProfileStorageFixture } from "../../../support/helpers/admission-fixture.js";
 import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
 import { PreflightAdmissionRefusal, PreflightAdmissionScopeSchema } from "../../../../src/rules/preflight/preflight-admission.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { PreflightCheckIdSchema } from "../../../../src/models/preflight/preflight-contract.js";
 import { PreflightRunnerTimeoutError, preflightRunnerTimeout } from "../../../../src/models/preflight/preflight.js";
 import { lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { composeWorkerPool } from "../../../../src/backend/app/composition/dashboard/worker-process.js";
-import { createDashboardCommandService } from "../../../../src/backend/runs/commands/command-service.js";
-import type { CommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
-import { createRunWorkerCapacity } from "../../../../src/backend/runs/commands/run-worker-capacity.js";
-import { reconcileExitedWorker } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
-import { requireStoppedPool, WORKER_IDLE_TIMEOUT_MS } from "../../../../src/backend/runtime/workers/worker-pool.js";
-import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { WORKER_IDLE_TIMEOUT_MS } from "../../../../src/backend/runtime/workers/worker-pool.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
-import { workerPoolMember, type WorkerSlotRecord } from "../../../../src/models/run/worker-slot.js";
+import { workerPoolMember } from "../../../../src/models/run/worker-slot.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { RerunSourceSchema } from "../../../../src/models/run/rerun.js";
 import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 import type { ControlHarness } from "../../../support/helpers/backend/dashboard-pool-world.js";
+import { coldPool, recoverOwnedSyntheticClaim } from "../../../support/helpers/backend/cold-worker-pool.js";
 const { WORKFLOW, WORKER_1, openControlHarness, dashboardLaunch, launchCommands, planWorkers, nextCommandId, envelope, memberTarget, view, waitForWorkerExit, cleanup } = createDashboardPoolTestWorld();
 afterEach(cleanup);
 const blockedJoin = childWaitModules("blocked");
@@ -44,55 +35,6 @@ const writes = createParkedWriteRoundTripTestWorld();
 afterEach(writes.cleanup);
 const onboarding = createOnboardingRunWorld();
 afterEach(onboarding.cleanup);
-function coldPool({ database, clock, profile }: Pick<ControlHarness, "database" | "clock"> & { profile: BoundProfileStorageFixture },
-  lifecycle: ReturnType<typeof testRunService>, maxWorkers = 1,
-  options: Partial<Pick<Parameters<typeof composeWorkerPool>[0], "preflight" | "spawn">> = {}) {
-  const lock = profile.admission.lifetime; assert.ok(lock instanceof RuntimeLifetimeLock);
-  const scheduler = new ManualScheduler(clock), children: ScriptedWorkerChild[] = [], failures: Error[] = [];
-  const workers = composeWorkerPool({
-    admission: profile.admission, sessionGeneration: profile.machine.readProfileRegistry().sessionGeneration,
-    profileRoot: join(profile.stateRoot, "browsers"), database, clock, scheduler, maxWorkers, ids: { uuid: randomUUID }, lifecycle,
-    launch: { command: process.execPath, cwd: profile.workspace, prefixArgs: [], environment: {} },
-    spawn: scriptedWorkerSpawner(children), ...options, onFault: error => { failures.push(error); },
-    settleExit: member => reconcileExitedWorker({ machine: profile.machine, admission: profile.admission, database,
-      lifecycle, clock, lock, workerId: member.workerId }),
-  });
-  const capacity = (kernel: CommandKernel) => createRunWorkerCapacity({ kernel, authority: database.authority, clock,
-      nextRosterSize: workers.nextRosterSize, ensureRunning: workers.ensureRunning,
-      own: workers.own, reportDetachedFailure: error => { failures.push(error); }, startupPendingChanged: () => {} });
-  const service = (kernel: CommandKernel) => {
-    return createDashboardCommandService({ kernel, startWorkerCapacity: capacity(kernel),
-      projection: { ingestAuthority() {}, refreshRun() {} } });
-  };
-  const envelope = () => ({ commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard" });
-  const expire = async (slots: readonly WorkerSlotRecord[]) => {
-    clock.advanceMonotonic(WORKER_IDLE_TIMEOUT_MS);
-    const deadlines = scheduler.pending().filter(entry => entry.deadlineMonotonicMs === clock.monotonicMs());
-    assert.equal(deadlines.length, slots.length);
-    for (const deadline of deadlines) deadline.fire();
-    await vi.waitFor(() => {
-      for (const slot of slots) {
-        const exit = workers.pool.snapshot().find(member => member.member.workerId === slot.workerId)?.exit;
-        assert.ok(exit?.outcome === "stopped" && exit.reason === "idle" && exit.settlement === "settled");
-      }
-    });
-    assert.equal(children.length, slots.length);
-  };
-  const claim = (slot: WorkerSlotRecord, runId: string) => {
-    assert.deepEqual(failures, []);
-    const outcome = lifecycle.claimNext({ commandId: randomUUID(), workflow: slot.workflow, workerId: slot.workerId,
-      runtimeConfig: selectRunRuntime(database.authority) });
-    assert.ok(outcome.state === "applied" && outcome.run.envelope.runId === runId, JSON.stringify(outcome));
-    assert.equal(database.authority.runs.get(runId)?.lifecycle.state, "claimed");
-  };
-  const settle = (slot: WorkerSlotRecord) => {
-    assert.deepEqual(failures, []);
-    assert.deepEqual(lifecycle.claimNext({ commandId: randomUUID(), workflow: slot.workflow, workerId: slot.workerId,
-      runtimeConfig: selectRunRuntime(database.authority) }), { state: "refused", refusal: { reason: "none-eligible", cancellationSettled: true } });
-  };
-  const close = async () => { requireStoppedPool(await workers.pool.stopAll("shutdown")); };
-  return { workers, capacity, service, envelope, expire, claim, settle, close, children, failures };
-}
 async function delegatedFixture(workflows: ReturnType<typeof childWaitModules>, mode: "ok" | "fail", maxWorkers = 1) {
   const owner: { cold?: ReturnType<typeof coldPool> } = {};
   const f = await delegationWorld.fixture(undefined, mode, workflows, { workerRuntime: (authority, lifecycle) => {
@@ -232,13 +174,11 @@ async function resolveParkedWrite(type: "recheck-write" | "resolve-write-absent"
   } finally { await cold.close(); }
 }
 
-async function ordinaryContinuation(type: "start-run" | "start-run (Rerun)" | "resume" | "retry" | "resume-worker"): Promise<void> {
-  const h = await openControlHarness({}, undefined, { maxWorkers: 1 });
-  await planWorkers(h, 1);
-  await vi.waitFor(() => assert.equal(view(h).state, "running"));
-  const runCommand = (type: "pause" | "cancel" | "resume" | "retry", runId: string) => ({
-    ...envelope(h), family: "run", type, target: { runId, expectedVersion: h.database.authority.runs.get(runId)?.version },
-  });
+type OrdinaryCommand = "start-run" | "start-run (Rerun)" | "resume" | "retry" | "resume-worker";
+function ordinaryRunCommand(h: ControlHarness, type: "pause" | "cancel" | "resume" | "retry", runId: string) {
+  return { ...envelope(h), family: "run", type, target: { runId, expectedVersion: h.database.authority.runs.get(runId)?.version } };
+}
+async function prepareOrdinarySource(h: ControlHarness, type: OrdinaryCommand) {
   let source: string | undefined;
   if (type !== "start-run") {
     const result = await h.kernel.executeStart(dashboardLaunch(h).request);
@@ -247,7 +187,8 @@ async function ordinaryContinuation(type: "start-run" | "start-run (Rerun)" | "r
     assert.ok(target?.family === "run");
     source = target.runId;
     if (type === "resume-worker") {
-      const worker = h.children[0]; assert.ok(worker);
+      const worker = h.children[0];
+      assert.ok(worker);
       const claim = h.lifecycle.claimNext({ commandId: randomUUID(), workflow: WORKFLOW, workerId: WORKER_1,
         runtimeConfig: selectRunRuntime(h.database.authority) });
       assert.ok(claim.state === "applied");
@@ -257,27 +198,37 @@ async function ordinaryContinuation(type: "start-run" | "start-run (Rerun)" | "r
         claim: { workerId: WORKER_1, claimGeneration: claim.run.claimGeneration } }).state, "applied");
       worker.emit({ kind: "worker-activity", activity: { state: "paused" } });
     } else {
-      assert.equal(h.kernel.execute(runCommand(type === "resume" ? "pause" : "cancel", source)).state, "applied");
+      assert.equal(h.kernel.execute(ordinaryRunCommand(h, type === "resume" ? "pause" : "cancel", source)).state, "applied");
     }
   }
+  return source;
+}
+async function submitOrdinaryCommand(h: ControlHarness, type: OrdinaryCommand, source: string | undefined) {
+  const commands = launchCommands(h);
+  if (type === "start-run") return commands.submit(dashboardLaunch(h).request);
+  if (type === "resume-worker") return commands.submit({ ...envelope(h), type, target: memberTarget(h) });
+  assert.ok(source);
+  if (type === "resume" || type === "retry") return commands.submit(ordinaryRunCommand(h, type, source));
+  const prior = h.database.authority.runs.get(source);
+  assert.ok(prior);
+  const target = { runId: source, expectedVersion: prior.version };
+  const legacy = { ...envelope(h), family: "run", type: "recover-run", target };
+  await assert.rejects(commands.submit(legacy), /Open Rerun/u);
+  assert.equal(h.database.authority.commands.get(legacy.commandId), undefined);
+  assert.equal(h.children.length, 1);
+  const descriptor = DESCRIPTORS.find(candidate => candidate.id === WORKFLOW);
+  assert.ok(descriptor);
+  const rerunSource = RerunSourceSchema.parse({ ...target, intent: "rerun", selectedStepKeys: descriptor.timeline.map(step => step.key) });
+  return commands.submit(dashboardLaunch(h, undefined, { rerunSource }).request);
+}
+async function ordinaryContinuation(type: "start-run" | "start-run (Rerun)" | "resume" | "retry" | "resume-worker"): Promise<void> {
+  const h = await openControlHarness({}, undefined, { maxWorkers: 1 });
+  await planWorkers(h, 1);
+  await vi.waitFor(() => assert.equal(view(h).state, "running"));
+  const source = await prepareOrdinarySource(h, type);
   await expireWorker(h);
 
-  const commands = launchCommands(h);
-  const result = await (async () => {
-    if (type === "start-run") return commands.submit(dashboardLaunch(h).request);
-    if (type === "resume-worker") return commands.submit({ ...envelope(h), type, target: memberTarget(h) });
-    assert.ok(source);
-    if (type === "resume" || type === "retry") return commands.submit(runCommand(type, source));
-    const prior = h.database.authority.runs.get(source); assert.ok(prior);
-    const target = { runId: source, expectedVersion: prior.version };
-    const legacy = { ...envelope(h), family: "run", type: "recover-run", target };
-    await assert.rejects(commands.submit(legacy), /Open Rerun/u);
-    assert.equal(h.database.authority.commands.get(legacy.commandId), undefined);
-    assert.equal(h.children.length, 1);
-    const descriptor = DESCRIPTORS.find(candidate => candidate.id === WORKFLOW); assert.ok(descriptor);
-    const rerunSource = RerunSourceSchema.parse({ ...target, intent: "rerun", selectedStepKeys: descriptor.timeline.map(step => step.key) });
-    return commands.submit(dashboardLaunch(h, undefined, { rerunSource }).request);
-  })();
+  const result = await submitOrdinaryCommand(h, type, source);
   assert.ok(result.state === "applied", JSON.stringify(result));
   const run = result.affectedTargets.find(target => target.family === "run");
   assert.ok(run?.family === "run");
@@ -400,7 +351,7 @@ it.each([["recheck-write", "blocked"], ["resolve-write-absent", "blocked"], ["re
     assert.equal(released.writeIntentId, intent.writeIntentId);
     assert.equal(released.bindingProofDigest, intent.bindingProofDigest);
     assert.equal(released.idempotencyKeyDigest, intent.idempotencyKeyDigest);
-    assert.deepEqual(restored.envelope, parked.envelope);
+    assert.deepEqual(restored.envelope, { ...parked.envelope, startAt: "submit-write" });
     assert.deepEqual(released.authorityReason, intent.authorityReason);
     assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
     assert.ok(audit && continuation);
@@ -594,5 +545,6 @@ it.each(["paused slot", "pause during Preflight", "stopped during Preflight", "s
     assert.deepEqual(commandAudits.findByCommand(request.commandId), audit);
     assert.deepEqual(lifecycleJournal.findAuditByCommand(continuationId), continuation);
     assert.deepEqual(world.events, events);
+    recoverOwnedSyntheticClaim(f, lifecycle, slot, mode);
   } finally { await cold.close(); }
 }, 15_000);
