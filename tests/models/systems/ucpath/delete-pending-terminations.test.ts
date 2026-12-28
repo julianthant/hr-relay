@@ -3,8 +3,9 @@ import { createUcpathPendingRowFixtures } from "../../../support/helpers/ucpath-
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
 import {
-ucpathPendingSweepIdempotencyKey,
-ucpathPersonSweepIdempotencyKey
+  UcpathDeletePendingTerminations,
+  ucpathPendingSweepIdempotencyKey,
+  ucpathPersonSweepIdempotencyKey,
 } from "../../../../src/models/systems/ucpath/delete-pending-terminations.js";
 
 import { EidSchema,IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
@@ -27,8 +28,13 @@ const EMPTY_SET = {
 const SWEEP_TARGET = { emplId: EID, expectedName: NAME, observedSet: EMPTY_SET };
 
 describe("ucpath termination verdicts", () => {
-  it("preserves the retired person-only sweep key format", () => {
+  it("keeps the person-only sweep key retired on the live exact-set contract", () => {
     const key = `ucpath:pending-terminations-clear|${EID}`;
+    const { launch, writeSafety } = UcpathDeletePendingTerminations;
+    assert.deepEqual(launch, { state: "live" });
+    assert.equal(writeSafety.idempotency.key(SWEEP_TARGET), ucpathPendingSweepIdempotencyKey(SWEEP_TARGET));
+    assert.notEqual(writeSafety.idempotency.key(SWEEP_TARGET), key);
+    assert.deepEqual(writeSafety.idempotency.retiredKeys?.map(rule => rule.key(SWEEP_TARGET)), [key]);
     assert.equal(ucpathPersonSweepIdempotencyKey(SWEEP_TARGET), key);
     assert.equal(ucpathPersonSweepIdempotencyKey({
       ...SWEEP_TARGET,

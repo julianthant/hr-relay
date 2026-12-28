@@ -56,11 +56,15 @@ describe("canonical run-record service", () => {
     assert.equal(database.authority.lifecycleJournal.getCommand(request.commandId), undefined);
   });
 
-  it.each([false, true])("preserves optional creation metadata when supplied: %s", async supplied => {
+  it.each([false, true])("refuses an unsupported preview before recording optional creation metadata and retains it on live admission: %s", async supplied => {
     const { service, request, database } = await fixture();
     database.authority.runSessions.insert(RUN_SESSION);
     const metadata = supplied ? { sessionId: RUN_SESSION_ID, appVersion: "0.1.0" } : {};
-    const run = created(service, { ...request, ...metadata });
+    const candidate = { ...request, ...metadata };
+    assert.deepEqual(service.create({ ...candidate, dryRun: true }), { state: "refused", refusal: { reason: "policy-refused" } });
+    assert.equal(database.authority.lifecycleJournal.getCommand(request.commandId), undefined);
+    assert.deepEqual(database.authority.runs.listByWorkflow(request.workflow), []);
+    const run = created(service, candidate);
     assert.equal(run.sessionId, supplied ? RUN_SESSION_ID : undefined);
     assert.equal(run.appVersion, supplied ? "0.1.0" : undefined);
     assert.deepEqual(database.authority.runs.get(run.envelope.runId), run);
