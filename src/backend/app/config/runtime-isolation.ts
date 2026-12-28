@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync, type BigIntStats } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { readDisposableProfileWorkspace, readRuntimeProfile } from "../../../models/config/secrets.js";
 import { defineRuntimeIsolation, RuntimeProfileSchema, type RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
@@ -37,15 +37,27 @@ export function applicationDataWorkspace(host?: ApplicationDataHostFacts, profil
   return installedApplicationDataWorkspace(host ?? currentApplicationDataHostFacts(), profile);
 }
 
-function assertSeparateWorkspace(workspace: string, installedRoots: readonly string[], overlapsWorkspace: (path: string) => boolean) {
+function assertOutsideDirectory(path: string, directory: BigIntStats): void {
+  for (;;) {
+    const { dev, ino } = statSync(path, { bigint: true });
+    if (dev === directory.dev && ino === directory.ino) throw new Error("disposable-profile-aliases-installed-profile");
+    const parent = dirname(path);
+    if (parent === path) return;
+    path = parent;
+  }
+}
+
+function assertSeparateWorkspace(workspace: string, installedRoots: readonly string[], allowDescendants = false): void {
+  const directory = statSync(workspace, { bigint: true });
   for (const installed of installedRoots) {
     const live = statSync(installed, { bigint: true, throwIfNoEntry: false });
     if (live === undefined) continue;
-    if (overlapsWorkspace(realpathSync(installed))) throw new Error("disposable-profile-overlaps-installed-profile");
-    for (let path = workspace; path !== dirname(path); path = dirname(path)) {
-      const { dev, ino } = statSync(path, { bigint: true });
-      if (dev === live.dev && ino === live.ino) throw new Error("disposable-profile-aliases-installed-profile");
+    const resolved = realpathSync(installed);
+    if (within(resolved, workspace) || (!allowDescendants && within(workspace, resolved))) {
+      throw new Error("disposable-profile-overlaps-installed-profile");
     }
+    assertOutsideDirectory(workspace, live);
+    if (!allowDescendants) assertOutsideDirectory(resolved, directory);
   }
 }
 
@@ -60,9 +72,9 @@ function assertCopyDirectory(workspace: string, host: ApplicationDataHostFacts, 
   if (role !== "source" && (realpathSync(workspace) !== workspace || !lstatSync(workspace).isDirectory())) {
     throw new Error("disposable-profile-directory-refused");
   }
-  assertSeparateWorkspace(workspace, roots, overlaps);
+  assertSeparateWorkspace(workspace, roots);
   const registered = readRegistry(branches).map(row => join(branches, row.binding.folder));
-  assertSeparateWorkspace(workspace, registered, role === "temporary" ? path => within(path, workspace) : overlaps);
+  assertSeparateWorkspace(workspace, registered, role === "temporary");
 }
 
 export function developmentCopySource(host: ApplicationDataHostFacts): string {
