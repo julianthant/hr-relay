@@ -16,7 +16,7 @@ export type PdfRunPicks = Readonly<Record<string, string | boolean>>;
 class WrongPdfType extends Error { constructor() { super("Choose valid PDF files."); } }
 const refused = () => new Error(formatErrorCatalogFailure(createErrorCatalogFailure("OCR_SOURCE_REFUSED", {})).text);
 
-export function pdfRunLaunchFields(surface: UploadRunSurface) {
+function pdfRunLaunchFields(surface: UploadRunSurface) {
   return surface.fields.map(field => {
     if (field.kind !== "select" && field.kind !== "boolean") throw new Error(`The Run dialog cannot offer the ${field.kind} launch field ${field.field}`);
     return field;
@@ -36,7 +36,7 @@ const readManually = (file: Pdf) => ManualReadingSchema.safeParse(file.original)
 export function pdfRunOfferedFields(surface: UploadRunSurface, draft: PdfRunDraft | null) {
   return pdfRunLaunchFields(surface).filter(({ field }) => field !== OCR_FIELD || draft === null || !draft.files.some(readManually));
 }
-export function pdfRunReadingMode(surface: UploadRunSurface, draft: PdfRunDraft | null, picks: PdfRunPicks): "manual" | "off" | "subscription" {
+function pdfRunReadingMode(surface: UploadRunSurface, draft: PdfRunDraft | null, picks: PdfRunPicks): "manual" | "off" | "subscription" {
   if (draft !== null && draft.files.length > 0 && draft.files.every(readManually)) return "manual";
   const field = pdfRunLaunchFields(surface).find(candidate => candidate.kind === "boolean" && candidate.field === OCR_FIELD);
   return field?.kind === "boolean" && !pdfRunSwitchValue(field, picks) ? "off" : "subscription";
