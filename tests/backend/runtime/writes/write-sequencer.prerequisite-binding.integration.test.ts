@@ -1,3 +1,4 @@
+import { RunCheckpointRecordSchema, type RunCheckpointRecord } from "../../../../src/models/workflow/checkpoint.js";
 import { interruptedBinding, rejectCheckDamage } from "../../../support/helpers/backend/held-check-replays.js";
 import { timelineCheckpointReference } from "../../../../src/models/events/timeline.js";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
@@ -315,6 +316,9 @@ it.each([
   assert.equal(control(facts), "resume");
   assert.equal(control(facts.filter(row => row !== end)), "held");
   assert.equal(control([...facts, { ...end, cursor: PositiveIntSchema.parse(end.cursor + 1), fact: { ...end.fact, execution: `${traceId}/later#${paused.claimGeneration}.1` } }]), "held");
+  const failed = { ...end, fact: { ...end.fact, outcome: "failed" as const, notRunReason: null } };
+  rejectCheckDamage({ database, clock: h.clock }, descriptor, runId, { runStateFacts: { ...runStateFacts,
+    list: () => facts.map(row => row === end ? failed : row) } });
   const generation = PositiveIntSchema.parse(paused.claimGeneration);
   const stray = { ...original, claimGeneration: generation };
   const { timelineEvents } = database.authority;
@@ -503,3 +507,41 @@ it.each([["ordinary", "cold"], ["ordinary", "held"], ["renewed", "cold"], ["rene
     recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
     assert.deepEqual(h.world.events, []);
   });
+
+it("refuses damaged fresh observations before Resume can capture a new digest", async () => {
+  const { h, request, descriptor } = await prerequisiteWorld("always-rerun");
+  assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
+  const runId = WRITE_FIXTURE_RUN_ID;
+  request("resolve-write-absent");
+  await pauseAtPrerequisite(h.kernel, h.clock, ["eligible", "eligible"], () => h.resume());
+  const { database } = h.restart();
+  const { runs, runCheckpoints } = database.authority;
+  const paused = runs.get(runId);
+  assert.ok(paused?.pause?.state === "paused");
+  const { workflow, itemId, attempt } = paused.envelope;
+  const current = runCheckpoints.listByAttempt(workflow, itemId, "eligible", attempt).at(-1);
+  assert.ok(current && current.claimGeneration === Number(paused.claimGeneration));
+  const fact = current.provenance[0], leaf = current.observationOrigins?.[0];
+  assert.ok(fact && leaf);
+  assert.equal(queuedCheckControl(database.authority, paused, descriptor), "resume");
+  const earlier = "2000-01-01T00:00:00.000Z";
+  for (const change of [
+    { provenance: [] }, { provenance: [{ ...fact, source: "operator" }] },
+    { provenance: [{ ...fact, observedAt: earlier, originalObservedAt: earlier }] },
+    { provenance: [{ ...fact, originalObservedAt: earlier }] },
+    { observationOrigins: [{ ...leaf, origin: { ...leaf.origin, field: "missing" } }] },
+    { observationOrigins: [{ ...leaf, origin: { ...leaf.origin, path: [0] } }] },
+  ]) {
+    const changed = RunCheckpointRecordSchema.parse({ ...current, ...change });
+    const replace = (row: RunCheckpointRecord) => row.nodeId === current.nodeId && row.claimGeneration === current.claimGeneration ? changed : row;
+    rejectCheckDamage({ database, clock: h.clock }, descriptor, runId, { runCheckpoints: { ...runCheckpoints,
+      get: key => {
+        const row = runCheckpoints.get(key);
+        return row && replace(row);
+      },
+      listByAttempt: (...args) => runCheckpoints.listByAttempt(...args).map(replace),
+      listByRunAttempt: (...args) => runCheckpoints.listByRunAttempt(...args).map(replace),
+    } });
+  }
+  assert.deepEqual(h.world.events, ["read:absent"]);
+});
