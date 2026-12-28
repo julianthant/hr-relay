@@ -70,9 +70,8 @@ type ImmutableRepository<RecordValue> = Readonly<{
   get(recordKey: string): RecordValue | undefined;
 }>;
 
-type ReadRepository<RecordValue> = Readonly<{
-  get(recordKey: string): RecordValue | undefined;
-}>;
+type ReadRepository<RecordValue> = Readonly<{ get(recordKey: string): RecordValue | undefined }>;
+
 type CommandNoticeRead = Readonly<{
   request: z.infer<typeof CommandRequestSchema>;
   state: CommandRowState;
@@ -93,7 +92,7 @@ type CommandRepository = Readonly<{
   listStarts(state: "admitted" | "refused"): readonly Extract<z.infer<typeof CommandRequestSchema>, { family: "start" }>[];
   listRunRenames(runId: string, expectedVersion: number): readonly z.infer<typeof CommandRequestSchema>[];
   listRunResumes(runId: string, expectedVersion: number): readonly z.infer<typeof CommandRequestSchema>[];
-  listRunBumpCommands(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listRunPauses(runId: string): readonly z.infer<typeof CommandRequestSchema>[];
+  listRunBumpCommands(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listRunPauses(runId: string, expectedVersion?: number): readonly z.infer<typeof CommandRequestSchema>[];
   listRunWriteAnswers(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listUnsettledParkedChecks(runId: string): readonly z.infer<typeof CommandRequestSchema>[];
 }>;
 type CommandAuditRepository = Readonly<{

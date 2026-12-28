@@ -1,10 +1,13 @@
-import { authenticatedRunEdit } from "../commands/command-replay.js";
+import type { CommandRequest } from "../../../rules/commands/commands.js";
 import type { RunRecord } from "../../../models/run/record.js";
+import { stopPauseCommandId } from "../../../rules/commands/lifecycle-command-id.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
 import { CanonicalClaimNextRequestSchema, CanonicalPauseRequestSchema, CanonicalWorkerTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
+import { authenticatedRunEdit } from "../commands/command-replay.js";
 
 export type ParkCommand = NonNullable<ReturnType<AuthorityRepositories["lifecycleJournal"]["findRunRevision"]>>;
 
@@ -94,7 +97,7 @@ function claimOwner(repositories: AuthorityRepositories, run: RunRecord, owner: 
 
 type Phase = "claimed" | "validating" | "running" | "node";
 
-type Progress = { phase: Phase; workerVersion: number; pause: ReturnType<typeof interruptEdit>; interrupted: boolean };
+type Progress = { claim: Claim; phase: Phase; workerVersion: number; pause: ReturnType<typeof interruptEdit>; interrupted: boolean };
 
 function matchesTransition(commandId: string, runId: string, generation: number, range: { workerVersion: number; version: number }) {
   for (let version = range.workerVersion; version < range.version; version++) {
@@ -127,7 +130,39 @@ function ownsClaim(command: ParkCommand, runId: string, owner: Claim) {
   return canonicalJsonStringify(command.request) === canonicalJsonStringify({ commandId, runId, claim });
 }
 
-function claimedInterrupt(repositories: AuthorityRepositories, runId: string, version: number, progress: Progress) {
+function operatorPause(repositories: AuthorityRepositories, run: RunRecord, claim: Claim, edit: NonNullable<ReturnType<typeof interruptEdit>>) {
+  const { runId, expectedVersion, commandId } = edit.request;
+  const sources = repositories.commands.listRunPauses(runId, expectedVersion);
+  const source = sources.length === 1 ? sources[0] : undefined;
+  if (!source || source.requestedBy !== LOCAL_OPERATOR_ACTOR_ID) return false;
+  if (source.family === "run") return source.type === "pause" && authenticatedRunEdit(repositories, source, runId, expectedVersion + 1)
+    && commandId === lifecycleCommandId("operator-pause", source.commandId);
+  const audit = repositories.commandAudits.findByCommand(source.commandId);
+  if (audit?.result.state !== "applied" || audit.result.commandId !== source.commandId
+    || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(source)) return false;
+  const changes = audit.versionChanges.filter(({ target }) => target.family === "run" && target.runId === runId);
+  const target = { family: "run", runId };
+  if (canonicalJsonStringify(changes) !== canonicalJsonStringify([{ target, before: expectedVersion, after: expectedVersion + 1 }])) return false;
+  return matchesPauseSource(repositories, run, claim, { source, request: edit.request, affected: canonicalJsonStringify(audit.result.affectedTargets) });
+}
+
+function matchesPauseSource(repositories: AuthorityRepositories, run: RunRecord, claim: Claim,
+  { source, request, affected }: { source: CommandRequest; request: NonNullable<ReturnType<typeof interruptEdit>>["request"]; affected: string }) {
+  const { runId, expectedVersion, commandId } = request;
+  if (source.family === "application" && source.type === "pause-all") {
+    const targets = source.payload.targets.filter(target => target.runId === runId);
+    return source.source === "dashboard" && targets.length === 1 && targets[0]?.expectedVersion === expectedVersion
+      && commandId === stopPauseCommandId(root => lifecycleCommandId("application-pause", { commandId: source.commandId, runId: root }), run, id => repositories.runs.get(id))
+      && affected === canonicalJsonStringify([{ family: "application", runtimeGeneration: source.target.runtimeGeneration }]);
+  }
+  return source.family === "worker-browser" && source.type === "pause-worker" && source.target.workerId === claim.workerId
+    && authenticateDescendantHome(repositories, run, source.target.workflowId)
+    && commandId === lifecycleCommandId("worker-pause", { workerId: claim.workerId, runId, claimGeneration: claim.claimGeneration })
+    && affected === canonicalJsonStringify([{ family: "worker-browser", workerId: claim.workerId }, { family: "run", runId }]);
+}
+
+function claimedInterrupt(repositories: AuthorityRepositories, run: RunRecord, version: number, progress: Progress) {
+  const { runId } = run.envelope;
   const edit = interruptEdit(repositories, runId, version, "pause");
   if (!edit) return false;
   if (progress.pause) {
@@ -138,6 +173,7 @@ function claimedInterrupt(repositories: AuthorityRepositories, runId: string, ve
     if (!source || lifecycleCommandId("operator-resume", source.commandId) !== edit.request.commandId) return false;
     progress.pause = undefined;
   } else {
+    if ((edit.request.origin ?? "operator") === "operator" && !operatorPause(repositories, run, progress.claim, edit)) return false;
     progress.interrupted = true;
     progress.pause = edit;
   }
@@ -152,12 +188,12 @@ export function claimedPause(repositories: AuthorityRepositories, run: RunRecord
   const claim = claimOwner(repositories, run, owner, range);
   if (!claim) return undefined;
   const { runId } = run.envelope, generation = claim.claimGeneration;
-  const progress: Progress = { phase: "claimed", workerVersion: range.version, pause: undefined, interrupted: false };
+  const progress: Progress = { claim, phase: "claimed", workerVersion: range.version, pause: undefined, interrupted: false };
   for (let version = range.version + 1; version <= range.through; version++) {
     const command = repositories.lifecycleJournal.findRunRevision(runId, version, progress.pause !== undefined);
     if (!command || !revision(repositories, runId, command, { ...range, version })) return undefined;
     if (command.operation === "pause") {
-      if (!claimedInterrupt(repositories, runId, version, progress)) return undefined;
+      if (!claimedInterrupt(repositories, run, version, progress)) return undefined;
       continue;
     }
     if (!ownsClaim(command, runId, claim)) return undefined;

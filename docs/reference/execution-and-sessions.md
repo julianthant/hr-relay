@@ -195,8 +195,8 @@ intents and evidence. A resumed dry run keeps its dry-run setting.
 An already resumed run stays queued if Relay starts again before a worker claims it.
 A pending save check stays paused across startup. Queue offers Resume only when the original
 attempt, answer and every later run revision are proved. A rename or priority change needs
-both the operator audit and its lifecycle transition. Pause and Resume must alternate with
-matching version fences and continuation evidence. Closing again while paused records
+both the operator audit and its lifecycle transition. On a queued run, Pause and Resume
+alternate with matching version fences and continuation evidence. Closing again while paused records
 a Pause acknowledgment at the same version. Queue and Resume require its command and
 audit to match the unchanged result and a unique advancing command. A gap leaves the check on hold. Relay
 refuses new operator pauses, renames and priority changes while the check waits.
@@ -958,11 +958,19 @@ and verifies each earlier restoration against its own Check request, attempt and
 including every intervening Pause, Resume, Rename or Run next. Relay matches the worker
 that parked the save to its claim generation. Each generation needs one audited claim
 and a matching worker, attempt and time in the stored claim facts.
-When the operator, shutdown or sign-out pauses a claimed Check before the probe, the
-executor acknowledges Pause and releases its claim. Startup leaves it paused. Queue
-offers manual Resume only when the worker revisions, Pause origin and acknowledgment
-agree. A Pause request with no origin records an operator Pause. Each released claim
-accounts for one generation since the original park. Missing or conflicting
+A claimed Check can enter validation, start running and enter its transaction node.
+A heartbeat or pending Pause can overlap these steps. The executor reads the run version
+and applies each step in one authority transaction. An earlier version in a recorded step ID
+is valid only across proved Pause edits since the last claim, heartbeat or step.
+
+An operator Pause needs the matching run, worker or application command and audit.
+Shutdown and sign-out record their origin in the lifecycle request. Resume before the worker
+stops withdraws the request. The journal records this as another advancing Pause with the
+same continuation and the operator Resume ID. A later Pause starts a new request.
+The executor releases the claim against the request still pending at settlement. After
+withdrawal it can release without a Pause ID. Startup leaves a settled Pause for manual
+Resume in Queue. Each released claim accounts for one generation since the original park.
+Missing or conflicting
 evidence leaves the check queued. Run next and Rename on a queued check return an audited
 policy refusal. Replaying either command returns the same refusal.
 The original attempt and uncertainty remain in place. Recovery neither checks the external
