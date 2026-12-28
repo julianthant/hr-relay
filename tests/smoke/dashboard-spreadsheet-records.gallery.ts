@@ -38,6 +38,22 @@ function brokenWords(cell: Element, name: string) {
 test("keeps the column names in view and names the person on every one of 96 records", async ({ page }) => {
   await openRecords(page, "loaded");
   await expect(page.locator(".records-person").filter({ hasText: "Synthetic person" })).toHaveCount(96);
+  const info = page.locator("thead th").filter({ hasText: "Person" }).getByRole("button", { name: "4 not fully identified", exact: true });
+  const exported = page.getByRole("button", { name: "Export", exact: true });
+  await exported.focus();
+  await expect(exported).toBeFocused();
+  await page.keyboard.press("Tab");
+  const region = page.getByRole("region", { name: "Record rows" });
+  if (await region.count()) {
+    await expect(region).toBeFocused();
+    await page.keyboard.press("Tab");
+  }
+  await expect(info).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toContainText("Identity restricted");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(info).toBeFocused();
   await page.locator("main").evaluate(main => { main.scrollTop = 1_800; });
   const head = await place(page, ".records-frame thead th");
   expect(head.top).toBe(0);
@@ -73,14 +89,26 @@ test("keeps every column in place from loading to the rows and to a search", asy
     const { x, width } = cell.getBoundingClientRect();
     return { x, width };
   }));
+  await page.clock.install({ time: "2026-12-21T20:00:00Z" });
   await mountStory(page, "spreadsheets/records/loading");
   await expect(page.getByLabel("Loading records", { exact: true })).toBeVisible();
   const loading = await columns();
   expect(loading).toHaveLength(5);
   await openRecords(page, "people");
   expect(await columns()).toEqual(loading);
+  const progress = page.locator("thead .records-result").getByRole("status");
+  await expect(progress).toHaveCount(0);
+  await page.clock.pauseAt("2026-12-21T20:01:00Z");
   await page.getByRole("searchbox", { name: "Search records" }).fill("avery");
-  await expect(page.getByText("3 records · 2 people")).toBeVisible();
+  await expect(progress).toHaveText("Updating results…");
+  await expect(progress).toBeInViewport({ ratio: 1 });
+  await expect(progress).toHaveCSS("clip-path", "none");
+  await expect(page.locator(".records-person")).toHaveCount(8);
+  await page.clock.resume();
+  const counts = page.getByRole("status").filter({ hasText: "3 records · 2 people" });
+  await expect(counts).toHaveText("3 records · 2 people");
+  await expect(progress).toHaveCount(0);
+  await expect(counts).toHaveCSS("clip-path", "inset(50%)");
   expect(await columns()).toEqual(loading);
 });
 
@@ -123,23 +151,32 @@ test("breaks a long name between words and lets the keyboard reach a wide table"
   await expect.poll(() => frame.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
 });
 
-test("keeps the filters, Export and the table in place when Custom date opens", async ({ page }) => {
+test("keeps filters and Export in place and adds only the custom date row above the table", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openRecords(page, "loaded");
   const exported = page.getByRole("button", { name: "Export", exact: true });
   const frame = page.locator(".records-frame");
-  const before = [await exported.boundingBox(), await frame.boundingBox()];
+  const button = await exported.boundingBox();
+  const before = await frame.boundingBox();
+  if (!button || !before) throw new Error("the Records page is missing Export or its table");
+  expect(before.y - button.y - button.height).toBe(8);
   await page.getByRole("button", { name: / Dates$/u }).click();
   await page.getByRole("menuitemradio", { name: "Custom date", exact: true }).click();
   const start = page.getByRole("group", { name: "Custom dates" }).getByText("Start", { exact: true });
   await expect(start).toBeVisible();
-  expect([await exported.boundingBox(), await frame.boundingBox()]).toEqual(before);
-  const [button, table] = before;
+  expect(await exported.boundingBox()).toEqual(button);
+  const table = await frame.boundingBox();
+  expect(table).toEqual({ ...before, y: before.y + 40 });
   const label = await start.boundingBox();
-  if (!button || !table || !label) throw new Error("the Records page is missing a control");
+  if (!table || !label) throw new Error("the Records page is missing a control");
   expect(Math.round(button.x + button.width)).toBe(Math.round(table.x + table.width));
   expect(label.y).toBeGreaterThanOrEqual(button.y + button.height);
   expect(label.y + label.height).toBeLessThanOrEqual(table.y);
+  await page.getByRole("button", { name: "Custom date Dates" }).click();
+  await page.getByRole("menuitemradio", { name: "Today", exact: true }).click();
+  await expect(start).toHaveCount(0);
+  await expect(page.getByRole("table", { name: "Daily record worksheet" })).toBeVisible();
+  expect(await frame.boundingBox()).toEqual(before);
 });
 
 test("keeps the custom dates on their own line between the filters and the table on a narrow window and keeps a typed date that cannot be used", async ({ page }) => {
@@ -203,7 +240,12 @@ test("draws the line under a person's last record without a gap", async ({ page 
 
 test("keeps the failed download toast clear of the Records heading at minimum width", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 720 });
+  const viewport = page.locator('[data-slot="toast-viewport"]');
+  await mountStory(page, "spreadsheets/records/loading");
+  await expect(page.getByLabel("Loading records", { exact: true })).toBeVisible();
+  await expect(viewport).toHaveCSS("width", "224px");
   await openRecords(page, "export-failed");
+  await expect(viewport).toHaveCSS("width", "224px");
   await page.getByRole("button", { name: "All workflows Workflow" }).press("Enter");
   await page.getByRole("menuitemradio", { name: "Person Lookup" }).press("Enter");
   await page.getByRole("button", { name: "Export", exact: true }).click();

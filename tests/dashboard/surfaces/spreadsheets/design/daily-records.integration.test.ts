@@ -98,7 +98,6 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     await click(host.querySelector('button[aria-label$=" Dates"]'));
     await click(document.querySelector(`[role="menuitemradio"][aria-label="${label}"]`));
   }
-
   async function verifyWorkbookExports() {
     await click((await exportItems(host))[2]);
     assert.equal(downloads.mock.calls.length, 1);
@@ -109,12 +108,12 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.deepEqual(exportDailyRecords.mock.calls.map(([request]) => request.scope), ['workbook', 'day', 'day']);
     assert.deepEqual(exportDailyRecords.mock.calls.map(([request]) => request.format), ['xlsx', 'xlsx', 'csv']);
   }
-
   async function verifyRangeExportAfterStalePage() {
     const oldPage = dailyRecords.mock.calls.find(([query]) => query.offset === 100)?.[0];
     assert.ok(oldPage);
     await act(async () => later.resolve(dailyRecordsFixture(oldPage)));
     assert.match(host.textContent ?? '', /1 record · 1 person/u);
+    assert.ok(!host.querySelector('thead button[aria-label$="not fully identified"]'));
     assert.equal(dailyRecords.mock.calls.at(-1)?.[0].offset, undefined);
     await choosePreset('Last 7 days');
     await vi.waitFor(() => assert.equal(dailyRecords.mock.calls.at(-1)?.[0].from, '2026-12-15'));
@@ -123,7 +122,6 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.equal(exportDailyRecords.mock.calls.at(-1)?.[0].selection.to, '2026-12-21');
     assert.equal(exportDailyRecords.mock.calls.at(-1)?.[0].selection.from, '2026-12-15');
   }
-
   async function verifyWorksheetFailureAndRetry() {
     dailyRecords.mockRejectedValueOnce(new Error('Synthetic worksheet failure'));
     await choosePreset('Yesterday');
@@ -138,12 +136,13 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.ok(document.activeElement === host.querySelector('[aria-label="Daily records"]'));
     await vi.waitFor(() => assert.ok(host.querySelector('tbody button[aria-expanded]')));
   }
-
   async function verifyEvidence() {
-    await click(button('4 not fully identified'));
+    const info = host.querySelector('thead th:nth-child(2) button[aria-label="4 not fully identified"]');
+    assert.equal(info?.textContent, '');
+    await click(info);
     const exceptions = document.querySelector('[role="dialog"]')?.textContent ?? '';
     for (const label of ['Unidentified', 'Identity restricted', 'Not identified, older evidence', 'Identity not verified']) assert.ok(exceptions.includes(label));
-    await click(button('4 not fully identified'));
+    await click(info);
     assert.equal([...host.querySelectorAll('tbody th')].filter(cell => cell.textContent === 'Synthetic person').length, 96);
     assert.deepEqual([...host.querySelectorAll('tbody th')].slice(0, 3).map(cell => cell.textContent), ['Synthetic person', 'Identified, name unavailable', 'Synthetic person']);
     assert.deepEqual([...host.querySelectorAll('thead th')].map(cell => cell.textContent), ['Evidence', 'Person', 'Workflow', 'Result', 'Time']);
@@ -167,7 +166,6 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     await click([...host.querySelectorAll('button')].filter(element => element.textContent === 'Open Logs')[1]);
     assert.deepEqual(onOpenRun.mock.calls[1], [RECORD_RUN, '2026-12-20']);
   }
-
   async function verifySelectedWorkflow() {
     await click(host.querySelector('[aria-label="All workflows Workflow"]'));
     await click(document.querySelector('[role="menuitemradio"][aria-label="Person Lookup"]'));
@@ -208,11 +206,13 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     await click(button('Export'));
     assert.equal(button('Open Logs')?.getAttribute('aria-disabled'), 'true');
     assert.match(host.textContent ?? '', /Previous result/u);
+    assert.equal(host.querySelector('thead .records-result [role="status"]:not(.sr-only)')?.textContent, 'Previous result');
     await click(button('Open Logs'));
     assert.equal(onOpenRun.mock.calls.length, 2);
     await click(host.querySelector('[aria-label="All results Result"]'));
     await click(document.querySelector('[role="menuitemradio"][aria-label="Failed"]'));
     await vi.waitFor(() => assert.match(host.textContent ?? '', /1 record · 1 person/u));
+    assert.doesNotMatch(host.textContent ?? '', /Previous result|Updating results/u);
     await verifyRangeExportAfterStalePage();
     const pendingDownload = Promise.withResolvers<Awaited<ReturnType<typeof exportDailyRecords>>>();
     exportDailyRecords.mockImplementationOnce(() => pendingDownload.promise);
@@ -299,7 +299,6 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
       assert.equal(host.querySelectorAll('tbody button[aria-expanded]').length, 100);
     }
   }
-
   async function verifyStaleState() {
     if (state.startsWith("stale")) {
       assert.deepEqual(scrolled.mock.calls.map(([label]) => label), state === "stale-page" ? ['Daily records'] : []);
@@ -313,7 +312,6 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
       assert.equal(query?.selectionDigest, undefined);
     }
   }
-
   async function verifyUnreadableState() {
     if (state.startsWith("unreadable")) {
       const reads = dailyRecords.mock.calls.length;
@@ -333,7 +331,6 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
       assert.equal(host.querySelectorAll('tbody button[aria-expanded]').length, 100);
     }
   }
-
   async function verifyEmptyState() {
     if (state === "empty" || state === "no-match") {
       assert.ok(host.querySelector('table') === null);
@@ -362,8 +359,10 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
       else await act(async () => (await exportItems(host))[0]?.click());
     }
     await vi.waitFor(() => assert.match(host.textContent ?? '', message));
+    assert.ok(!host.querySelector('[data-records-line]'));
+    assert.ok(!host.querySelector('thead [role="status"]'));
     const counted = ["paged", "export-error"].includes(state);
-    assert.equal(/101 records · 2 people/u.test(host.querySelector('[data-records-line]')?.textContent ?? ''), counted);
+    assert.equal(/101 records · 2 people/u.test(host.querySelector('[role="status"].sr-only')?.textContent ?? ''), counted);
     assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? '', /Synthetic person|001234/u);
     assert.equal(downloads.mock.calls.length, 0);
     assert.equal(host.querySelector('[aria-label="Loading records"]') === null, state !== "loading");

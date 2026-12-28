@@ -110,7 +110,7 @@
   background: transparent;
 }
 .settings-editor{ display: flex; min-width: 0; flex-direction: column; gap: var(--ds-space-page-heading-content); }
-body:has([data-records-line]) [data-ds-toast-viewport] {
+body:has(section[data-daily-records]) [data-ds-toast-viewport] {
   width: clamp(224px, 100vw - 800px, 400px);
 }
 .settings-group-heading {
