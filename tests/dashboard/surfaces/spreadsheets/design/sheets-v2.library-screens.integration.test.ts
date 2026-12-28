@@ -68,7 +68,12 @@ type Stage = (name: string) => void;
 
 async function checkpoint(stage: string, action: (at: Stage) => Promise<void>) {
   try { await action(name => { stage = name; }); }
-  catch (error) { throw new SheetsFailure(describeFailure(stage, error)); }
+  catch (error) {
+    if (stage === 'picker startup' && error instanceof Error && error.message.startsWith('the dashboard did not start\n') && error.cause instanceof AggregateError) {
+      throw new SheetsFailure(describeFailure(stage, error.cause));
+    }
+    throw new SheetsFailure(describeFailure(stage, error));
+  }
 }
 
 function observe(origin: string, responses?: Promise<Response>[]) {
