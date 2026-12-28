@@ -368,7 +368,7 @@ it("withdraws a delegated Check pause under its root and resumes the replacement
   resume();
   const commandId = pause();
   assert.notEqual(commandId, first);
-  assert.equal(f.execution.lifecycle.acknowledgePause({ runId: f.runId, claim,
+  assert.equal(f.execution.lifecycle.acknowledgePause({ runId: f.runId, claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration },
     commandId: lifecycleCommandId("executor-pause", { runId: f.runId, generation: claim.claimGeneration, commandId }) }).state, "applied");
   assert.equal(queuedCheckControl(f.database.authority, f.current(f.runId)), "resume");
   resume();

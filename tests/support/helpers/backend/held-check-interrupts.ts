@@ -65,7 +65,7 @@ export function historicalRelease(harness: Harness, boundary: "raced" | "release
   return released;
 }
 
-export async function withdrawWorkerPause(harness: Harness) {
+export async function withdrawWorkerPause(harness: Harness, withdraw = true) {
   const { database, clock } = harness;
   const { workerId } = testWorkerLifetime(database, writeFixtureDescriptor.id, 1);
   const run = database.authority.runs.get(runId);
@@ -86,7 +86,13 @@ export async function withdrawWorkerPause(harness: Harness) {
     commandId: randomUUID(), requestedBy: "local-operator", source: "dashboard", requestedAt: clock.now().toISOString() });
   assert.equal((await control("pause-worker")).state, "applied");
   assert.equal(database.authority.runs.get(runId)?.pause?.state, "requested");
-  operatorEdit(harness, "resume");
-  assert.equal((await control("resume-worker")).state, "applied");
-  assert.deepEqual(directives, ["pause", "run"]);
+  const resume = async () => {
+    assert.equal((await control("resume-worker")).state, "applied");
+    assert.deepEqual(directives, ["pause", "run"]);
+  };
+  if (withdraw) {
+    operatorEdit(harness, "resume");
+    await resume();
+  }
+  return resume;
 }

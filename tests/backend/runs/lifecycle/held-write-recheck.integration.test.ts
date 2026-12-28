@@ -25,12 +25,9 @@ import { unverifiedWriteDescriptor, writeFixtureDescriptor, writeFixtureQueuedRu
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { historicalRelease, operatorEdit, withdrawWorkerPause } from "../../../support/helpers/backend/held-check-interrupts.js";
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
-
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
 afterEach(cleanup);
-
 const origins = ["original", "read-back", "probe", "lost claim", "crash"] as const;
-
 type PauseOrigin = "shutdown" | "operator" | "sign-out";
 async function shutdown(harness: Awaited<ReturnType<typeof roundTrip>>, database: AuthorityDatabase, boundary?: Boundary, origin: PauseOrigin = "shutdown") {
   const { profile, clock } = harness;
@@ -88,7 +85,6 @@ async function shutdown(harness: Awaited<ReturnType<typeof roundTrip>>, database
   resumeSystemPausedRuns(reopened, testRunService(reopened, clock));
   return reopened;
 }
-
 type Boundary = "worker" | "running withdrawal" | "all" | "validating" | "running" | "withdraw" | "released" | "raced" | "overlap";
 async function queueCheck(origin: typeof origins[number]) {
   const descriptor = origin === "read-back" ? writeFixtureSaveDescriptor : writeFixtureDescriptor;
@@ -135,7 +131,6 @@ async function queueCheck(origin: typeof origins[number]) {
   assert.ok(queued);
   return { harness, descriptor, check, prior, latest, intent, lostClaimId, queued };
 }
-
 async function reopenPausedCheck(origin: typeof origins[number], twice: boolean, boundary?: Boundary, { live = false, source = "shutdown" }: { live?: boolean; source?: PauseOrigin } = {}) {
   const { harness, descriptor, check, prior, latest, intent, lostClaimId, queued } = await queueCheck(origin);
   const { database, clock, world, profile } = harness;
@@ -186,11 +181,8 @@ async function reopenPausedCheck(origin: typeof origins[number], twice: boolean,
     && (restored ? error.cause instanceof Error && error.cause.cause === refusal : error.cause === refusal));
   return { reopened, operator, clock, world, check, prior, latest, intent, claim, cold, sibling, workers, lostClaimId, proof };
 }
-
 type Fact = ReturnType<AuthorityRepositories["runStateFacts"]["list"]>[number];
-
 const claimFaults = ["missing fact", "wrong worker", "stale claim", "duplicate fact"];
-
 function corruptClaim(facts: Fact[], fault: string, generation?: number): Fact[] {
   const latest = facts.filter(row => row.fact.kind === "claimed").at(generation === undefined ? -1 : generation - 1);
   assert.ok(latest?.fact.kind === "claimed");
@@ -206,7 +198,6 @@ function corruptClaim(facts: Fact[], fault: string, generation?: number): Fact[]
   }
   return facts;
 }
-
 function assertPauseProof(reopened: AuthorityDatabase, lifecycle: ReturnType<typeof testRunService>,
   { queued, pause, boundary }: { queued: RunRecord; pause: RunRecord; boundary: Boundary | undefined }) {
   assert.ok(pause.pause);
@@ -292,7 +283,6 @@ function assertPauseProof(reopened: AuthorityDatabase, lifecycle: ReturnType<typ
   }
   return proof;
 }
-
 function rejectCompetingPauses(database: AuthorityDatabase, version: number) {
   const owner = database.authority.lifecycleJournal.findRunPause(runId, version);
   assert.ok(owner?.result.kind === "run");
@@ -312,17 +302,14 @@ function rejectCompetingPauses(database: AuthorityDatabase, version: number) {
     }), error => error === rollback);
   }
 }
-
 it.each(["withdraw", "released", "raced", "overlap", "all", "worker", "running withdrawal"] as const)("recovers an interrupted Check across %s revisions with an exact executor release", async boundary => {
   const source = boundary === "all" || boundary === "raced" || boundary === "overlap" ? "operator" : "shutdown";
   await exerciseCheck("original", true, boundary, source);
 });
-
 it.each(["withdraw", "released", "raced", "overlap", "all", "worker", "running withdrawal"] as const)("allows manual Resume and cold restoration without a hold after %s", async boundary => {
   const source = boundary === "all" || boundary === "raced" || boundary === "overlap" ? "operator" : "shutdown";
   await resumeWithoutHold(source, boundary);
 });
-
 it.each(["preclaim", "stale release", "contradictory Pause", "missing Pause command", "complete"] as const)("restores an unpaused Check only with exact evidence after %s", async fault => {
   const { harness, latest, intent, prior } = await queueCheck("original");
   const { database, clock, world } = harness;
@@ -363,7 +350,6 @@ it.each(["preclaim", "stale release", "contradictory Pause", "missing Pause comm
   assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
   assert.deepEqual(world.events, []);
 });
-
 it("binds executor acknowledgment to the Pause remaining when the claim is released", async () => {
   const { harness, intent } = await queueCheck("original");
   const { database, world } = harness;
@@ -393,7 +379,6 @@ it("binds executor acknowledgment to the Pause remaining when the claim is relea
     assert.deepEqual(world.events, []);
   } finally { transaction.mockRestore(); }
 });
-
 it("reads the Check version and applies validation and running under the same authority transaction", async () => {
   const { harness } = await queueCheck("original");
   const transition = RunRecordService.prototype.workerTransition;
@@ -594,3 +579,23 @@ async function exerciseCheck(origin: typeof origins[number], twice: boolean, bou
   assert.deepEqual(world.events, origin === "probe" ? ["probe"] : []);
   assert.deepEqual(reopened.authority.writeIntents.listByRun(runId), [parkedIntent(reopened)]);
 }
+
+it("restores a worker Resume only after its own Check pause settles", async () => {
+  const { harness, intent, latest } = await queueCheck("original");
+  const { database, clock, world } = harness;
+  let resume: (() => Promise<void>) | undefined;
+  const attempts = database.authority.writeAttempts.listByIntent(intent.writeIntentId);
+  const report = await harness.resume(undefined, async () => {
+    const run = database.authority.runs.get(runId);
+    if (run?.lifecycle.state === "running" && !run.pause) resume = await withdrawWorkerPause(harness, false);
+  });
+  assert.equal(report.outcomes[0]?.state, "abandoned");
+  assert.ok(resume);
+  await resume();
+  const queued = database.authority.runs.get(runId);
+  assert.ok(queued && !queued.pause);
+  assert.equal(coldPreflightRecheckPort(testRunService(database, clock)).restoreColdPreflightRechecks([queued], queued.envelope.workflow), true);
+  assert.deepEqual(database.authority.runs.get(runId)?.lifecycle, latest.lifecycle);
+  assert.deepEqual(database.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
+  assert.deepEqual(world.events, []);
+});
