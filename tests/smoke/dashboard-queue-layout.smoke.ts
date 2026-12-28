@@ -93,11 +93,12 @@ async function checkDate(page: Page, menu: Locator, shot: Shot) {
 async function checkMenuText(menu: Locator) {
   const rows = menu.locator('[role^="menuitem"], .queue-options-value, .queue-options-count');
   await expect(rows.first()).toBeVisible();
-  for (const row of await rows.all()) {
-    await expect(row).toHaveCSS("font-size", "14px");
-    await expect(row).toHaveCSS("line-height", "20px");
-    expect(await row.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-  }
+  const mismatches = await rows.evaluateAll(nodes => nodes.flatMap(node => {
+    const { fontSize, lineHeight } = getComputedStyle(node);
+    const clipped = node.scrollWidth > node.clientWidth;
+    return fontSize === "14px" && lineHeight === "20px" && !clipped ? [] : [{ text: node.textContent, fontSize, lineHeight, clipped }];
+  }));
+  expect(mismatches).toEqual([]);
 }
 
 async function checkOptions(page: Page, shot: Shot) {

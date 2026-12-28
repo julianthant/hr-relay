@@ -260,6 +260,8 @@ Pause/Resume, Rerun and Delete use their existing dialogs and command paths when
 served. An ended run with a parked save keeps Rerun where available. A submission still in progress hides Rerun. Retry and Delete stay hidden in both cases.
 Delete on a run that links to another run's unresolved save is refused.
 In Queue options, Filters holds Date and Status. Arrangement holds Group by, Sort by and Attention first.
+Date opens the HeroUI calendar with month arrows and a year picker. Future dates are disabled.
+The Today shortcut returns to the served day when the clock can confirm it. Escape returns focus to Date.
 Group by lists None, Status, Run type and Started by, followed by each groupable fact in alphabetical order.
 Status, Group by and Sort by fit their choices. Long fact names wrap within the available space.
 In Group by, End moves focus to the last choice and Enter selects it.
