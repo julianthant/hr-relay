@@ -1,6 +1,7 @@
 import { CrmReadHireData } from "../../src/models/systems/crm/read-hire-data.js";
 import { CrmReadOathWitness } from "../../src/models/systems/crm/read-oath-witness.js";
 import { OnbaseLookupDocuments } from "../../src/models/systems/onbase/read-documents.js";
+import { UcpathReadExactTransaction } from "../../src/models/systems/ucpath/read-exact-transaction.js";
 import { UcpathReadOathProfile } from "../../src/models/systems/ucpath/read-oath-profile.js";
 import { UcpathReadPayPathPosition } from "../../src/models/systems/ucpath/read-paypath-position.js";
 import { UcpathSearchTransactions } from "../../src/models/systems/ucpath/search-transactions.js";
@@ -32,15 +33,24 @@ function onboardingRecords(_bound: unknown, { name, emplId, dayBefore }: SampleF
 
 const resolvedIdentity = (bound: unknown) => resolvePersonLookupIdentity(ReadResolvedIdentity.input.parse(bound));
 
-function matchedTransaction(bound: unknown, { observedAt, dayBefore }: SampleFacts) {
-  const search = UcpathSearchTransactions.input.parse(bound);
+function requestedTime({ dayBefore }: SampleFacts): string {
   const [year, month, day] = dayBefore(3).split("-");
+  return `${String(month)}/${String(day)}/${String(year).slice(2)} 9:12:34.123456AM`;
+}
+
+function matchedTransaction(bound: unknown, facts: SampleFacts) {
+  const search = UcpathSearchTransactions.input.parse(bound), { observedAt, dayBefore } = facts;
   const recent = dayBefore(1), start = search.through ?? (search.from !== undefined && search.from > recent ? search.from : recent);
   const filters = ["transactionNumber", "status", "action", "from", "through"] as const;
   return { state: "matched", source: search.source, emplId: search.emplId, observedAt, scannedRowCount: 1,
     appliedFilters: filters.filter(filter => search[filter] !== undefined), excludedByFilter: [],
     rows: [{ transactionId: search.transactionNumber ?? "T1234567", approvalStatus: search.status ?? "Pending", action: search.action ?? "TER",
-      startDate: usDay(start), submittedAt: `${String(month)}/${String(day)}/${String(year).slice(2)} 9:12:34.123456AM` }] };
+      startDate: usDay(start), submittedAt: requestedTime(facts) }] };
+}
+
+function savedTransaction(bound: unknown, facts: SampleFacts) {
+  UcpathReadExactTransaction.input.parse(bound);
+  return { state: "saved", status: "Pending", savedDate: requestedTime(facts) };
 }
 
 function paypathPosition(bound: unknown, { name, observedAt, dayBefore }: SampleFacts) {
@@ -91,4 +101,5 @@ export const oathSignatureOutputs: SampleOutputs = {
   "employment-plan": bound => ReadOathEmployment.input.parse(bound).target, "signature-profile": oathProfile,
 };
 export const onbaseLookupOutputs: SampleOutputs = { lookup: documentsPresent };
-export const ucpathCheckOutputs: SampleOutputs = { "search-person": employmentSearch, "job-row": foundJobRow };
+export const ucpathCheckOutputs: SampleOutputs = { "search-person": employmentSearch, "job-row": foundJobRow,
+  "read-transaction": savedTransaction };
