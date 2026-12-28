@@ -190,6 +190,11 @@ sample waiting for Duo asks for the system its current action opens. A sample wa
 review keeps each comparison before it. The spreadsheet row stays with the first comparison that has the
 Employee ID or email address, as in a live run.
 
+Each everyday sample requests its own document, date or person, so no two open samples hold the same item.
+A repeated Person Lookup or Onboarding request counts as another attempt at that item. Onboarding samples
+cite their row in the sample tracker, and the Person Lookup workbook lists only the person its run found.
+The separate `Sample reference roster` differs on purpose to show a spreadsheet review.
+
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
 identity disclosure, and available actions. During a Duo wait, the card reads “Waiting for your Duo
 approval”. The status icon’s tooltip and screen-reader text say “Needs Duo”. The accessible names
