@@ -137,11 +137,6 @@ function publishLaunchTimeout(input: DemandInput, error: unknown, workflowId: st
   return [];
 }
 
-function coldRestoreFailures(input: DemandInput, error: unknown, candidates: readonly RunRecord[], workflowId: string): readonly unknown[] {
-  const restorable = error instanceof WorkerLaunchTimeoutRefusal || error instanceof WorkerControlRefusal && error.cause instanceof PreflightAdmissionRefusal;
-  return restorable ? restoreRechecks(input, candidates, workflowId, error).errors : [];
-}
-
 function rethrowLaunch(error: unknown, failures: readonly unknown[]): never {
   if (failures.length > 0) throw new AggregateError([error, ...failures], error instanceof Error ? error.message : String(error), { cause: error });
   throw error;
@@ -150,7 +145,11 @@ function rethrowLaunch(error: unknown, failures: readonly unknown[]): never {
 async function prepareColdCapacity(input: DemandInput, workflowId: string, runnable: readonly RunRecord[]): Promise<void> {
   try { await input.preflight(); }
   catch (error) {
-    rethrowLaunch(error, [...publishLaunchTimeout(input, error, workflowId), ...coldRestoreFailures(input, error, runnable, workflowId)]);
+    const failures = publishLaunchTimeout(input, error, workflowId);
+    if (!(error instanceof WorkerLaunchTimeoutRefusal || error instanceof WorkerControlRefusal && error.cause instanceof PreflightAdmissionRefusal)) throw error;
+    const { restored, errors } = restoreRechecks(input, runnable, workflowId, error);
+    if (restored) throw parkedStartupError(failures.length ? new AggregateError([error, ...failures], error.message, { cause: error }) : error);
+    rethrowLaunch(error, [...failures, ...errors]);
   }
 }
 
