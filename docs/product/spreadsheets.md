@@ -34,7 +34,8 @@ name is unavailable. Screen readers announce the number of records and distinct 
 Search finds records by any words of the person's name, in any order, without regard to accents or
 capitals. A whole employee ID finds the records Relay has proven for that ID. Search covers every record of the
 chosen dates, not only the page on screen; the counts, the pages and Export follow it. Select x or press Escape to
-clear it. Relay keeps the text in memory only, so it is there again when you come back from Logs and
+clear it. While **Result** says “Updating results…” or “Previous result”, the rows still belong to
+the last completed read. Relay keeps the text in memory only, so it is there again when you come back from Logs and
 gone after a reload.
 
 Records of all workflows stand in one list, newest first, and every row names its person. Time is

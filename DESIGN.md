@@ -758,7 +758,8 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
 - Spreadsheets and Records are separate Settings pages. Neither has a description.
 - Records has one toolbar row, 32px high: the dates at the left, the search over the free width, then workflow, result and Export,
   always last, at the right edge of the table. The search shrinks first, to 160px; when the row is still too narrow, the right group
-  moves below the dates and the search as a whole. The old rows stay while a search is pending. Export and paging stay disabled
+  moves below the dates and the search as a whole. The old rows stay while a search is pending. The Result header shows
+  “Updating results…” during a search and “Previous result” while a new page loads. Export and paging stay disabled
   until the answer arrives. An edit to the search cancels any pending download. Export also stays disabled when custom dates differ
   from the loaded dates. An empty search result says "No records found" in the middle. An empty page shows one icon and one line in
   the middle: "No records today", "No records in this period", "No records match these filters" or "No records yet"; with no records

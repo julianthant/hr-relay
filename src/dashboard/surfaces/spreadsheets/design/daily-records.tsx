@@ -145,35 +145,36 @@ function RecordsPager({ model, value }: { model: DailyRecordsViewModel; value: R
     <Button size="sm" className="aria-disabled:opacity-45" aria-disabled={locked || nextOffset === null} onClick={turn(nextOffset)}>Next</Button>
   </nav>;
 }
-
-function RecordsTableFrame({ selection: { from, to, workflow }, totals, label, children, ...frame }:
-  Omit<ComponentProps<typeof TableScroll>, "on"> & { selection: RecordsSelection; totals?: RecordsValue["totals"]; label: string }) {
+function RecordsTableFrame({ selection: { from, to, workflow }, totals, progress, label, children, ...frame }:
+  Omit<ComponentProps<typeof TableScroll>, "on"> & { selection: RecordsSelection; totals?: RecordsValue["totals"]; progress?: string; label: string }) {
   const columns = cn("records-frame", workflow === undefined && "records-workflows", from !== to && "records-days", frame.className);
   return <TableScroll {...frame} className={columns}><Table label={label} on="page" layout="fixed" opens>
     <THead><TR><TH className="ds-table-mark ds-table-held"><span className="sr-only">Evidence</span></TH>
       <TH className="ds-table-held"><span className="flex h-[1lh] items-center gap-1">Person{totals && <IdentityDetails totals={totals} />}</span></TH>
-      {workflow === undefined && <TH className="records-workflow">Workflow</TH>}<TH className="records-result">Result</TH><TH align="right" className="records-time">Time</TH></TR></THead>
+      {workflow === undefined && <TH className="records-workflow">Workflow</TH>}
+      <TH className="records-result">Result{progress && <span role="status" className="ml-2 text-ui-warning">{progress}</span>}</TH>
+      <TH align="right" className="records-time">Time</TH></TR></THead>
     <TBody>{children}</TBody>
   </Table></TableScroll>;
 }
-
-const RecordsFrame = memo(function RecordsFrame({ value, stale, onOpenRun }: { value: RecordsValue; stale: boolean; onOpenRun?: OpenRun }) {
-  const { scrolls, frame } = useSidewaysScroll();
+const RecordsRows = memo(function RecordsRows({ value, stale, onOpenRun }: { value: RecordsValue; stale: boolean; onOpenRun?: OpenRun }) {
   const { selection, workflows, rows } = value;
   const names = evidenceNames(rows);
   const evidence = { stale, onOpenRun };
-  return <RecordsTableFrame ref={frame} selection={selection} totals={value.totals} label="Daily record worksheet" region={scrolls ? "Record rows" : undefined}
-    className={scrolls ? `max-h-[min(70vh,640px)] overflow-y-auto ${dsFocus}` : "overflow-visible"}>
-    {rows.map(row => <RecordRow key={row.id} row={row} name={names.get(row.id)} time={recordTime(row, selection)} evidence={evidence}
-      workflow={selection.workflow ? undefined : workflows.find(workflow => workflow.workflowId === row.workflowId)?.label ?? UNAVAILABLE_WORKFLOW_LABEL} />)}
-  </RecordsTableFrame>;
+  return rows.map(row => <RecordRow key={row.id} row={row} name={names.get(row.id)} time={recordTime(row, selection)} evidence={evidence}
+    workflow={selection.workflow ? undefined : workflows.find(workflow => workflow.workflowId === row.workflowId)?.label ?? UNAVAILABLE_WORKFLOW_LABEL} />);
 });
-
 function RecordsTable({ model, value, onOpenRun }: { model: DailyRecordsViewModel; value: RecordsValue; onOpenRun?: OpenRun }) {
+  const { scrolls, frame } = useSidewaysScroll();
+  const progress = model.searching ? "Updating results…" : model.snapshot.loading ? "Previous result" : undefined;
   if (value.rows.length === 0) return <div role="status"><EmptyState className="min-h-[60vh]"
     icon={<ClipboardList aria-hidden className="size-6 text-ui-muted" />} title={emptyRecordsTitle(value, model.today, model.shownSearch)} /></div>;
   return <>
-    <RecordsFrame key={value.offset} value={value} stale={isStale(model.snapshot)} onOpenRun={onOpenRun} />
+    <RecordsTableFrame key={value.offset} ref={frame} selection={value.selection} totals={value.totals} progress={progress}
+      label="Daily record worksheet" region={scrolls ? "Record rows" : undefined}
+      className={scrolls ? `max-h-[min(70vh,640px)] overflow-y-auto ${dsFocus}` : "overflow-visible"}>
+      <RecordsRows value={value} stale={isStale(model.snapshot)} onOpenRun={onOpenRun} />
+    </RecordsTableFrame>
     <RecordsPager model={model} value={value} />
   </>;
 }
@@ -203,7 +204,7 @@ function RecordsFailure({ failure, ...props }: FailureProps & { failure: Records
   return <FailureNotice empty={!exporting} className={exporting ? undefined : FAILURE_HEIGHT} sentence={sentence} action={action === undefined ? undefined : { label: action, onClick: retry }} />;
 }
 function RecordsStatus({ model, failureProps }: { model: DailyRecordsViewModel; failureProps: FailureProps }) {
-  const { snapshot, query, valid, searching } = model;
+  const { snapshot, query, valid } = model;
   const { value, exportFailure, failure } = snapshot;
   if (!valid) return <FailureNotice sentence={query.from && query.to ? "Select up to 31 consecutive days in order" : "Choose both dates"} />;
   const exportProblem = exportFailure && <RecordsFailure failure={exportFailure} {...failureProps} exporting />;
@@ -211,11 +212,9 @@ function RecordsStatus({ model, failureProps }: { model: DailyRecordsViewModel; 
   if (failure || !value) return null;
   const { totals } = value;
   return <>{value.rows.length > 0 && <span role="status" className="sr-only">
-    {isStale(snapshot) && !searching && "Previous result · "}
     {totals.records} {totals.records === 1 ? "record" : "records"} · {totals.distinctPeople} {totals.distinctPeople === 1 ? "person" : "people"}
   </span>}{exportProblem}</>;
 }
-
 export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
   const section = useRef<HTMLElement>(null);
   const model = useDailyRecords(section);
@@ -226,7 +225,7 @@ export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
     model.retry();
   };
   const failureProps = { metadata, retry, onOpenRun };
-  return <div className="hub-sheets-library settings-compact-page min-w-0"><PageTop><PageHeading title="Records" /></PageTop><section ref={section} tabIndex={-1}
+  return <div className="hub-sheets-library settings-compact-page min-w-0"><PageTop><PageHeading title="Records" /></PageTop><section data-daily-records ref={section} tabIndex={-1}
     aria-label="Daily records" className="settings-compact-page ds-table-list !gap-2 min-w-0 scroll-mt-4">
     <RecordsToolbar model={model} dates={dates} />
     {dates.draft && <div data-records-line className="flex h-8 items-center gap-3 [--ds-row-control-h:32px]" onClickCapture={({ target, detail }) => {
