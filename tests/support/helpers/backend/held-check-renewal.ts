@@ -3,7 +3,7 @@ import { vi } from "vitest";
 import { lifecycleCommandId, RunLifecycleRefusedError, type RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import type { AuthorityDatabase } from "../synthetic-storage-admission.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
-import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
+import { IsoInstantSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import type { WriteIntentRecord } from "../../../../src/rules/write-safety/write-safety.js";
 import type { refuseDamagedHistory } from "./held-check-replays.js";
@@ -103,6 +103,8 @@ export function checkCommit(facts: readonly Fact[], outcome?: "failed" | "cancel
 
 export function commitDamage(): Damage[] {
   return [
+    changeTail((rows, row) => [...rows, row].map(step => step.fact.kind === "step-started" && step.fact.execution.endsWith("/commit#2")
+      ? { ...step, fact: { ...step.fact, at: IsoInstantSchema.parse("2000-01-01T00:00:00.000Z") } } : step)),
     changeTail((rows, row) => [...rows, row].map(step => step.fact.kind === "step-finished" && step.fact.execution.endsWith("/prepare#2")
       ? { ...step, fact: { ...step.fact, outcome: "failed" as const } } : step)),
     changeTail((rows, row) => [...rows, row].map(step => step.fact.kind === "step-started" && step.fact.execution.endsWith("/commit#2")
