@@ -1,3 +1,5 @@
+import { recoverInterruptedCheck } from "../../support/helpers/backend/held-check-interrupts.js";
+import { RunRecordService } from "../../../src/backend/runs/lifecycle/run-record-service.js";
 import { randomUUID } from "node:crypto";
 import { testWorkerLifetime } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { requestOathResolution, staleOathResolutionDescriptor } from "../../support/helpers/backend/oath-signature-recovery.js";
@@ -420,4 +422,30 @@ it("ends the run when Mark as failed is the first answer after a Relay update", 
     updatedBuild.mockRestore();
   }
   expect(f.events.slice(before)).toEqual([]);
+});
+
+it.each(["cold", "held"] as const)("restores the signer-route Check prefix after reopen with %s recovery", async recovery => {
+  const f = await world.run({ failSave: "after" });
+  const parked = f.database.authority.runs.get(f.runId);
+  if (parked?.lifecycle.state !== "parked-write") throw new Error("Expected a parked signer");
+  const events = [...f.events];
+  const transition = RunRecordService.prototype.workerTransition;
+  const nodes: string[] = [];
+  const spy = vi.spyOn(RunRecordService.prototype, "workerTransition").mockImplementation(function (this: RunRecordService, input) {
+    const result = transition.call(this, input);
+    if (result.state !== "applied" || result.run.lifecycle.state !== "running" || !result.run.lifecycle.currentNodeId) return result;
+    nodes.push(result.run.lifecycle.currentNodeId);
+    if (result.run.lifecycle.currentNodeId === "signer-route") {
+      expect(f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "pause", source: "dashboard", requestedBy: "local-operator",
+        requestedAt: f.clock.now().toISOString(), target: { runId: f.runId, expectedVersion: result.run.version } }).state).toBe("applied");
+    }
+    return result;
+  });
+  try {
+    expect((await f.recheck()).outcomes[0]).toMatchObject({ state: "abandoned", reason: "paused" });
+  } finally { spy.mockRestore(); }
+  expect(nodes).toEqual(["signer-route"]);
+  recoverInterruptedCheck(f, parked, oathCompiled.descriptor, recovery);
+  expect(f.events).toEqual(events);
+  expect(f.events.filter(event => event === "save")).toHaveLength(1);
 });

@@ -1,3 +1,10 @@
+import { vi } from "vitest";
+import { createOperatorQueueProjection } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
+import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
+import { coldPreflightRecheckPort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import * as launch from "../../../../src/backend/runs/start/launch-modes.js";
+import { AuthorityDatabase } from "../synthetic-storage-admission.js";
+import type { Clock } from "../../../../src/rules/time/clock.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import assert from "node:assert/strict";
@@ -99,7 +106,7 @@ export async function withdrawWorkerPause(harness: Harness, withdraw = true) {
   return resume;
 }
 
-export function resumeCheck(database: Harness["database"], clock: Harness["clock"], run: RunRecord,
+export function resumeCheck(database: Harness["database"], clock: Clock, run: RunRecord,
   descriptor: AnyWorkflowDescriptor = writeFixtureDescriptor) {
   const { configSnapshotId, configFingerprint, runId } = run.envelope;
   const unused = (): never => assert.fail("unexpected write resolution");
@@ -114,4 +121,45 @@ export function resumeCheck(database: Harness["database"], clock: Harness["clock
   assert.ok(resumed && !resumed.pause);
   assert.equal(resumed.version, run.version + 1);
   return resumed;
+}
+
+export function recoverInterruptedCheck(input: { database: Harness["database"]; clock: Clock; profile: { stateRoot: string; path: string } },
+  parked: RunRecord, descriptor: AnyWorkflowDescriptor, recovery: "cold" | "held") {
+  assert.ok(parked.lifecycle.state === "parked-write");
+  const { runId, workflow, contractFingerprint } = parked.envelope;
+  const { writeIntentId } = parked.lifecycle;
+  const { clock, profile } = input;
+  const attempts = input.database.authority.writeAttempts.listByIntent(writeIntentId);
+  assert.equal(attempts.length, 1);
+  const pending = input.database.authority.writeIntents.get(writeIntentId);
+  assert.ok(pending?.status === "parked" && pending.recheck && pending.currentAttemptId === attempts[0]?.writeAttemptId);
+  const children = input.database.authority.runs.listChildren(runId);
+  const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "interrupted-check" }, { clock });
+  try {
+    const service = testRunService(database, clock, descriptor);
+    const paused = database.authority.runs.get(runId);
+    assert.ok(paused?.pause?.state === "paused");
+    const projection = createOperatorQueueProjection({ database, clock, reader: service, stateRoot: profile.stateRoot, appVersion: "0.1.0",
+      descriptorSetHash: contractFingerprint, ledger: createTransactionHistory(database.authority),
+      descriptors: { resolve: id => id === workflow ? descriptor : undefined } });
+    const row = database.withAuthorityReadSnapshot(() => projection.queueSurface(runId));
+    assert.equal(row?.pauseControl?.command, "resume");
+    const queued = resumeCheck(database, clock, paused, descriptor);
+    if (recovery === "cold") assert.equal(coldPreflightRecheckPort(service).restoreColdPreflightRechecks([queued], workflow), true);
+    else {
+      const hold = vi.spyOn(launch, "launchRefusal").mockReturnValue("Synthetic launch hold");
+      try {
+        const { workerId } = testWorkerLifetime(database, workflow, 1);
+        const claim = { commandId: randomUUID(), workerId, workflow, runtimeConfig: selectRunRuntime(database.authority) };
+        assert.deepEqual(service.claimNext(claim, () => assert.fail("held Check executed")), { state: "refused", refusal: { reason: "none-eligible" } });
+      } finally { hold.mockRestore(); }
+    }
+    const restored = database.authority.runs.get(runId);
+    assert.deepEqual(restored?.lifecycle, parked.lifecycle);
+    assert.equal(restored?.claimGeneration, queued.claimGeneration);
+    assert.deepEqual(database.authority.runs.listChildren(runId), children);
+    assert.deepEqual(database.authority.writeAttempts.listByIntent(writeIntentId), attempts);
+    const after = database.authority.writeIntents.get(writeIntentId);
+    assert.ok(after?.status === "parked" && !after.recheck && after.currentAttemptId === pending.currentAttemptId);
+  } finally { database.close(); }
 }
