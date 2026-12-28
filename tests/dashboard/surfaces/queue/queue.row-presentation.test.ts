@@ -105,6 +105,10 @@ it('renders the projected tag and line on the row', () => {
   const tags = host.querySelectorAll('[data-queue-labels]');
   assert.equal(tags.length, 1);
   assert.equal(tags[0]?.textContent, 'Dry run');
+  assert.equal(tags[0]?.classList.contains('uppercase'), true);
+  const testTag = draw(surfaceWith({ ...headerSurface, dryRun: false })).querySelector('[data-queue-labels]');
+  assert.equal(testTag?.textContent, 'Test');
+  assert.equal(testTag?.classList.contains('uppercase'), false);
   assert.equal(tags[0]?.getAttribute('data-hover-label'), rowPresentation(headerSurface).tag?.title);
   assert.ok(tags[0]?.querySelector('svg') === null);
   assert.equal(host.querySelector('[data-queue-line]')?.textContent, 'Person Lookup · 2 warnings: Check the record');
