@@ -23,7 +23,7 @@ import { testRunContinuation, testRunService, testWorkerLifetime } from "../../.
 import { WRITE_FIXTURE_RUN_ID as runId } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { unverifiedWriteDescriptor, writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
-import { historicalRelease, operatorEdit, withdrawWorkerPause } from "../../../support/helpers/backend/held-check-interrupts.js";
+import { checkResumeSources, historicalRelease, operatorEdit, withdrawWorkerPause } from "../../../support/helpers/backend/held-check-interrupts.js";
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
 afterEach(cleanup);
@@ -394,17 +394,13 @@ it("reads the Check version and applies validation and running under the same au
 });
 it.each(origins)("requires the latest %s park and every earlier held Check on claim and cold startup", origin => exerciseCheck(origin, false));
 it("keeps the advancing Pause through two shutdowns and reopens before Resume, held claim and cold restore", () => exerciseCheck("original", true));
-
 it.each(["validating", "running"] as const)("authenticates a Check paused while %s through held claim and cold restoration", boundary =>
   exerciseCheck("original", true, boundary));
-
 it.each(["operator", "sign-out"] as const)("keeps a claimed %s Pause through reopen and prior Check recovery", async source => {
   await exerciseCheck("original", true, "running", source);
   await exerciseCheck("original", false, "validating", source);
 });
-
 it("authenticates the park behind a Check paused by profile sign-out", () => exerciseCheck("original", false, undefined, "sign-out"));
-
 it.each(["shutdown", "operator", "sign-out"] as const)("allows manual Resume of a claimed %s Check without a launch hold", source => resumeWithoutHold(source, "validating"));
 
 async function resumeWithoutHold(source: PauseOrigin, boundary: Boundary) {
@@ -592,8 +588,12 @@ it("restores a worker Resume only after its own Check pause settles", async () =
   await resume();
   const queued = database.authority.runs.get(runId);
   assert.ok(queued && !queued.pause);
-  assert.equal(coldPreflightRecheckPort(testRunService(database, clock)).restoreColdPreflightRechecks([queued], queued.envelope.workflow), true);
-  assert.deepEqual(database.authority.runs.get(runId)?.lifecycle, latest.lifecycle);
-  assert.deepEqual(database.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
+  const sources = database.authority.commands.listRunResumes(runId, queued.version - 1, true);
+  assert.equal(sources.length, 1);
+  checkResumeSources({ clock, path: harness.profile.path, resolve: () => writeFixtureDescriptor }, queued, queued.envelope.workflow, sources.map(s => s.commandId));
+  const reopened = harness.restart().database;
+  assert.equal(coldPreflightRecheckPort(testRunService(reopened, clock)).restoreColdPreflightRechecks([queued], queued.envelope.workflow), true);
+  assert.deepEqual(reopened.authority.runs.get(runId)?.lifecycle, latest.lifecycle);
+  assert.deepEqual(reopened.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
   assert.deepEqual(world.events, []);
 });

@@ -1,5 +1,5 @@
 import { coldPreflightRecheckPort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { queuedCheckControl } from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
+import { checkResumeSources } from "../../../support/helpers/backend/held-check-interrupts.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -131,7 +131,7 @@ async function parkedSave({ descriptor }: Pick<typeof childSaveAndFileBatch, "de
     }
     assertCancelled();
   };
-  return { driver, database, clock, path, profile, descriptor, execution, runId, intent: original, current, stop, step, answer, markFailed, assertCancelled,
+  return { driver, database, clock, path, profile, descriptor, resolve, execution, runId, intent: original, current, stop, step, answer, markFailed, assertCancelled,
     notSavedChoice, clicks, assertNothingFiledAgain, assertWaitingAfterStop, claimRoot, settleRoot };
 }
 
@@ -363,15 +363,17 @@ it("withdraws a delegated Check pause under its root and resumes the replacement
     assert.equal(child.pause, undefined);
     assert.equal(f.database.authority.lifecycleJournal.findRunRevision(f.runId, child.version)?.commandId,
       lifecycleCommandId("delegated-resume", { commandId, runId: f.runId }));
+    return commandId;
   };
   const first = pause();
-  resume();
+  const withdrawal = resume();
   const commandId = pause();
   assert.notEqual(commandId, first);
   assert.equal(f.execution.lifecycle.acknowledgePause({ runId: f.runId, claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration },
     commandId: lifecycleCommandId("executor-pause", { runId: f.runId, generation: claim.claimGeneration, commandId }) }).state, "applied");
-  assert.equal(queuedCheckControl(f.database.authority, f.current(f.runId)), "resume");
-  resume();
+  checkResumeSources(f, f.current(f.runId), f.descriptor.id, [withdrawal]);
+  const settled = resume();
+  checkResumeSources(f, f.current(f.runId), f.descriptor.id, [withdrawal, settled]);
   const root = f.current();
   assert.equal(coldPreflightRecheckPort(f.execution.lifecycle).restoreColdPreflightRechecks([f.current(f.runId)], f.descriptor.id), true);
   assert.deepEqual(f.current(), root);

@@ -1,7 +1,9 @@
+import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
+import { queuedCheckControl } from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
 import { vi } from "vitest";
 import { createOperatorQueueProjection } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
-import { coldPreflightRecheckPort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { coldPreflightRecheckPort, RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import * as launch from "../../../../src/backend/runs/start/launch-modes.js";
 import { AuthorityDatabase } from "../synthetic-storage-admission.js";
 import type { Clock } from "../../../../src/rules/time/clock.js";
@@ -162,4 +164,46 @@ export function recoverInterruptedCheck(input: { database: Harness["database"]; 
     const after = database.authority.writeIntents.get(writeIntentId);
     assert.ok(after?.status === "parked" && !after.recheck && after.currentAttemptId === pending.currentAttemptId);
   } finally { database.close(); }
+}
+
+export function checkResumeSources(input: Pick<Harness, "clock"> & { path: string; resolve: (id: string) => AnyWorkflowDescriptor | undefined },
+  run: RunRecord, home: string, commands: readonly string[]) {
+  const { clock, path, resolve } = input;
+  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "resume-source" }, { clock });
+  const { runId, workflow } = run.envelope;
+  const service = new RunRecordService({ database, clock, ids: { uuid: randomUUID }, resolveDescriptor: resolve,
+    publishQueued: () => assert.fail("unexpected queue publication") });
+  const transact = database.withAuthorityTransaction.bind(database);
+  const hold = vi.spyOn(launch, "launchRefusal").mockReturnValue("Synthetic launch hold");
+  try {
+    const { workerId } = testWorkerLifetime(database, home, 1);
+    const current = database.authority.runs.get(runId);
+    assert.deepEqual(current, run);
+    const intents = database.authority.writeIntents.listByRun(runId);
+    const siblings = database.authority.runs.listChildren(run.envelope.parent?.runId ?? runId);
+    if (run.pause) assert.equal(queuedCheckControl(database.authority, run, resolve(workflow)), "resume");
+    for (const command of commands) {
+      const intercept = vi.spyOn(database, "withAuthorityTransaction").mockImplementation(
+        <Result>(work: (repositories: AuthorityRepositories) => Result) => transact(repositories => work({
+          ...repositories, commandAudits: { ...repositories.commandAudits, findByCommand: id =>
+            id === command ? undefined : repositories.commandAudits.findByCommand(id) },
+        })));
+      try {
+        if (run.pause) {
+          assert.equal(database.withAuthorityTransaction(repos => queuedCheckControl(repos, run, resolve(workflow))), "held");
+          assert.equal(service.resumePaused({ commandId: randomUUID(), runId, expectedVersion: run.version }).state, "refused");
+        } else {
+          const request = { commandId: randomUUID(), workerId, workflow: home, runtimeConfig: selectRunRuntime(database.authority) };
+          assert.deepEqual(service.claimNext(request, () => assert.fail("unproved Check executed")), { state: "refused", refusal: { reason: "none-eligible" } });
+          assert.equal(coldPreflightRecheckPort(service).restoreColdPreflightRechecks([run], home), false);
+        }
+        assert.deepEqual(database.authority.runs.get(runId), run);
+        assert.deepEqual(database.authority.writeIntents.listByRun(runId), intents);
+        assert.deepEqual(database.authority.runs.listChildren(run.envelope.parent?.runId ?? runId), siblings);
+      } finally { intercept.mockRestore(); }
+    }
+  } finally {
+    hold.mockRestore();
+    database.close();
+  }
 }
