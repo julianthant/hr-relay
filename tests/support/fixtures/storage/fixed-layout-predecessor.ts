@@ -7,6 +7,7 @@ import type { RuntimeLifetimeLock } from "../../../../src/backend/storage/admiss
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import type { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
+import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { assertRuntimeLifetimeHeld } from "../../helpers/backend/runtime-lifetime.js";
 import { z } from "zod";
@@ -20,7 +21,6 @@ import { createHmac, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { fixedLayoutEntries, readFixedLayoutIntent } from "../../../../src/backend/storage/maintenance/fixed-layout.js";
-
 export function legacyLayoutFiles(workspace: string, profileId: string, open: typeof DatabaseSync) {
   const tracker = join(workspace, ".tracker"), control = join(tracker, "control"), stateRoot = join(tracker, "data");
   const machine = join(stateRoot, "machine"), name = "stopped-store-" + profileId;
@@ -288,7 +288,7 @@ export function damageMovingPlan(point: string, target: string, before: Paramete
   else if (point === "moving logout") last.logout = { schemaVersion: 3, kind: "logout", operationId: randomUUID(), profileId: last.profileId,
     sessionGeneration: 0, source: { database: { device: 1, inode: 1 } }, at: last.snapshot.capturedAt, phase: "admitted" };
   else if (point === "moving provenance") last.snapshot.provenance = {};
-  else if (point === "moving fingerprint") last.snapshot.fingerprint = "0".repeat(64);
+  else if (point === "moving fingerprint") last.snapshot.fingerprint = FingerprintSchema.parse("0".repeat(64));
   else if (point === "moving invalid") locator.content = "{";
   else if (point === "moving foreign") locator.content = JSON.stringify({ schemaVersion: 3, installationId: randomUUID(), generation: 0 }) + "\n";
   else {
