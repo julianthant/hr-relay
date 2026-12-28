@@ -350,6 +350,11 @@ it.each(['select', 'rename other'])('keeps a cleared answer out of History selec
     assert.equal(history.chats.selectedId?.(), other);
     assert.deepEqual(history.chats.read().map(chat => chat.id), members);
     assert.equal(history.title(id), undefined);
+    const cached = history.chats.read().find(chat => chat.id === id);
+    assert.ok(cached?.revision);
+    await assert.rejects(history.chats.select(id), /HUB_CHAT_UNAVAILABLE/u);
+    await assert.rejects(history.chats.rename(id, 'Manual name', cached.revision), /This chat changed elsewhere/u);
+    await assert.rejects(history.chats.remove(id, cached.revision), /This chat changed elsewhere/u);
     if (selecting) assert.ok(history.title(other));
     const retained = await server.client.assistantConversation(other);
     assert.deepEqual([retained.title, retained.revision], selecting ? ['New chat', 1] : ['Other row', 2]);
