@@ -10,6 +10,7 @@ import { QueueSurfaceWireSchema } from "../../../src/models/dashboard/projection
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
 
 const RUN = "00000000-0000-4000-8000-000000000031";
+const EVENT = "10000000-0000-4000-8000-000000000001";
 const AT = "2026-08-03T10:58:45.000Z";
 const row = QueueSurfaceWireSchema.parse({
   ...mockQueueSurface({ id: RUN, workflowId: "onboarding", title: "Served subject", subject: "Served subject", draft: initialMockDraft("onboarding"), approved: true, seeded: true }, "2026-08-03T10:57:54.000Z"),
@@ -68,7 +69,9 @@ it("labels only unreached members after the last observed member of a failed cat
   const original = detail();
   const served = RunDetailWireSchema.parse({ ...original, header: { ...original.header, status: "failed" },
     outcome: { state: "terminal", result: "failed", completedAt: AT },
-    timeline: { events: [], steps: [{ key: "crm-source", label: "Read hire data", state: "failed", system: "crm", members: [
+    timeline: { events: [{ native: { eventId: EVENT, order: 1, runId: RUN, traceId: row.traceId, attempt: row.attempt, spanPath: `${row.traceId}/crm-source#1.1`, nodeId: "crm-source" },
+      categoryKey: "crm-source", noteId: EVENT, sequence: 1, at: AT, label: "crm-source", state: "failed", notRun: { state: "absent", reason: "this step ran" } }],
+    steps: [{ key: "crm-source", label: "Read hire data", state: "failed", system: "crm", members: [
       { nodeId: "earlier", categoryKey: "crm-source", label: "Earlier", state: "pending" },
       { nodeId: "crm-source", categoryKey: "crm-source", label: "Read hire data", state: "failed" },
       { nodeId: "later", categoryKey: "crm-source", label: "Later", state: "pending" },

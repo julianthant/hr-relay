@@ -172,9 +172,57 @@ checklist. Run Detail refuses the run.
 Logs read the timeline independently. A step with passed and skipped substeps completes, and a
 step with only recorded skips is skipped. Logs retain each durable skip and any recorded reason.
 A node without execution evidence remains pending unless a review, authenticated replay, or retained
-terminal dependency record for the displayed run accounts for it. After a recorded step failure,
-Logs marks later categories and later members of the failed category with no recorded activity
-as Not reached. A parked write carries its separate confirmation state.
+terminal dependency record for the displayed run accounts for it. The timeline shows a pending step
+as Upcoming only while the run can still reach it, which includes an interrupted run. When the run
+has ended, the bar, its accessible name, its card and the card's substeps say what the record proves:
+
+| Label | Meaning |
+| --- | --- |
+| Not reached | The run failed or was cancelled at an earlier step, and the record shows that the run never got past that step |
+| Not run | The result of a finished dry run says this step did not run. It shows no time |
+| Partly run | A finished dry run did some of the step |
+| Previewed | The dry-run result says the step was previewed |
+| Already present | The dry-run result says an earlier save already completed this step |
+| Not recorded | No record or readable result says what happened, so the step may have run |
+| Partly recorded | Only some of the step has a record |
+
+A finished live run uses Not recorded, never Not run, because a missing record does not prove that a
+save did not happen. A dry run uses Not recorded for every step its result does not list, including
+when the result is missing or cannot be read. A cancelled parent has no record of the child runs it is
+waiting for. When no step in the cancelled stage records the stop, that stage's unfinished substeps and
+the later steps say Not recorded, because child runs may already have started.
+
+When a run has ended, a step with a recorded start and no recorded end is never In progress or the
+current step. A crash leaves its step this way, and a finished step can lose its end. The step says Not
+recorded, or Partly recorded when an earlier pass has a time, unless a readable dry-run result says what
+it did. It never says Not run, because it started. Its stage follows from its substeps unless the stage
+itself failed or was cancelled.
+
+A run works on one step at a time. While it is running, a step without a recorded end uses the same
+labels once any of these shows that it is over:
+
+- A later step has started or its review is open, in the same stage or a later one.
+- A step before it that already had a record has run again. A run repeats some steps when it continues
+  after its child runs.
+- The run waits on the child runs of a later stage, or on a child run of the same stage that needs an answer.
+
+A skipped step does not count. A step that runs again is In progress, and so is an open step with nothing
+after it. A stage that is waiting or has failed keeps its own status while its earlier steps use these
+labels. A stage in progress is no longer current once the run has moved to another stage. After an earlier
+stage repeats, a stage with a step still to come stays In progress while no step is open, because it may be
+waiting on a child run. When a child run of the same stage is running and needs no answer, Logs has no
+record of which step the run waits on, so an earlier step without a recorded end stays In progress.
+
+A failed or cancelled run says Not reached only when its last recorded step is the stop: a recorded
+failure or cancellation, or a review that is still open. A last step without a recorded end proves
+nothing, because child runs may have started after it. A run repeats some steps when it continues after
+its child runs, so a stop on a repeated step, including a review that was approved and opened again, does
+not prove that the later steps were not reached. If that step finished, was skipped or has no recorded end in an earlier
+pass or attempt, the unfinished steps after it say Not recorded or Partly recorded. Automatic retries
+that all failed keep Not reached. A save that stopped while it was submitting or checking the result
+also uses Not recorded, because the save can be confirmed later without a new record.
+
+A parked write carries its separate confirmation state.
 
 In the [seeded dashboard](../../scripts/profiles/README.md#seeded-dashboards-for-documentation),
 sample admission titles use the matching static workflow descriptor label after checking its workflow ID,
@@ -185,10 +233,12 @@ at the boundary between actions. In Separations, open Confirm the save and focus
 Approval shows a skip while UCPath still needs confirmation. The separate spreadsheet review waits
 at Extract. In Onboarding, the running example shows step 5 of 7 and keeps later actions pending.
 The Onboarding examples follow an existing person, so the completed one previews the concurrent hire,
-leaves the actions that need its receipt pending and marks the new-hire actions as
+leaves the actions that need its receipt without a record and marks the new-hire actions as
 Skipped · Another path was selected. Oath Signature examples follow a
 signed oath and skip the unsigned path the same way. Oath Upload and Emergency Contact dry runs only
-preview the runs they start for each person, so the actions that need those results stay pending. A
+preview the runs they start for each person, so the actions that need those results have no record.
+Finished samples store no readable dry-run result, so these actions and the previewed ones say Not
+recorded, and a step that also has finished work says Partly recorded. A
 sample waiting for Duo asks for the system its current action opens. A sample waiting at a spreadsheet
 review keeps each comparison before it. The spreadsheet row stays with the first comparison that has the
 Employee ID or email address, as in a live run.
@@ -415,7 +465,7 @@ system context; read/fill rows retain their labels and complete values. Search, 
 and jump targets retain full identities and text even when paint is clipped. Local log decisions
 append a result note and may continue a preview timeline; those transitions are not external receipts.
 
-`LogTimelineStage` has stable ID, label, state, optional time/duration/step target, and substeps.
+`LogTimelineStage` has stable ID, label, state, optional time/duration/step target/status label, and substeps.
 States are `completed`, `active`, `waiting`, `failed`, `pending`, `skipped`, and `cancelled`.
 The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A claimed run shows it with the first step's heading before any step logs. During a Duo wait, the step name stays above the hatched bar. One amber line below it shows “Duo · 11m 39s” with the live elapsed time. The Run Detail header omits the Needs Duo badge and its dot beside the name, leaving no gap. The DRY RUN badge stays visible for a dry run. The log entry under the step title reads “Approve the Duo push on your phone to sign in to &lt;system&gt;.” The log time column shows only the timestamp. A paused run marks the step it stopped in, or the last finished step, "Paused".
 
