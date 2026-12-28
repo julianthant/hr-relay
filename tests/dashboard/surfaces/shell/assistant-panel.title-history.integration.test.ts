@@ -167,7 +167,11 @@ it.each(['reverse', 'edit', 'unreceived', 'rejected', 'ambiguous', 'refused'])('
   }
 });
 
+it('names a visible queued answer before list catch-up after a same-session snapshot refresh', async () => checkCapturedAnswer());
 it.each(['New chat', 'Manual title'])('rejects a captured answer after the list reports a manual save of %s', async manual => {
+  await checkCapturedAnswer(manual);
+});
+async function checkCapturedAnswer(manual?: string) {
   const queue = queuedChat('held'), { server, client } = queue;
   const session = {}, { signal } = new AbortController();
   try {
@@ -183,6 +187,30 @@ it.each(['New chat', 'Manual title'])('rejects a captured answer after the list 
     const held = refresh();
     const answerView = await queue.captured;
     assert.equal(answerView.revision, 3);
+    const writes: Promise<void>[] = [];
+    const { showTitle } = controller;
+    assert.ok(showTitle);
+    const reveal = () => showTitle(session, (name, revision) => writes.push(history.chats.rename(id, name, revision)));
+    if (manual === undefined) {
+      assert.equal(history.revision(id), 1);
+      controller.bind({ authority: 2, session });
+      const hide = reveal();
+      queue.release();
+      assert.equal((await held)?.revision, 3);
+      await Promise.all(writes);
+      const rename = { operation: 'rename', conversationId: id, expectedRevision: 3, title };
+      assert.deepEqual(server.writes.slice(1), [rename]);
+      assert.equal((await refresh())?.revision, 4);
+      hide();
+      controller.retire();
+      const reopened = await createAssistantHistory(client, sessionStorage, server.profileId, new AbortController().signal);
+      assert.deepEqual(reopened.chats.read().map(row => [row.id, row.title, row.revision]), [[id, title, 4]]);
+      assert.equal(reopened.chats.selectedId?.(), id);
+      assert.deepEqual(reopened.read(id)?.messages.map(row => row.text), [prompt, answer]);
+      assert.deepEqual(queue.sent, [answerView.messages[0].id]);
+      assert.deepEqual(server.writes.slice(1), [rename]);
+      return;
+    }
     const stale = await client.assistantHistory();
     const saved = server.repository.apply({ operation: 'rename', conversationId: id, expectedRevision: 3, title: manual }, server.now());
     assert.deepEqual(saved, { state: 'saved', conversationId: id, revision: 4 });
@@ -191,10 +219,6 @@ it.each(['New chat', 'Manual title'])('rejects a captured answer after the list 
     assert.equal(history.chats.read()[0].title, manual);
     queue.release();
     assert.equal(await held, undefined);
-    const writes: Promise<void>[] = [];
-    const { showTitle } = controller;
-    assert.ok(showTitle);
-    const reveal = () => showTitle(session, (name, revision) => writes.push(history.chats.rename(id, name, revision)));
     const hide = reveal();
     hide();
     await Promise.all(writes);
@@ -216,7 +240,7 @@ it.each(['New chat', 'Manual title'])('rejects a captured answer after the list 
     queue.release();
     server.close();
   }
-});
+}
 
 async function revealAfterRefresh(switching: boolean, manual: string | undefined) {
   const queue = queuedChat('held'), { server, client } = queue;
