@@ -9,7 +9,7 @@ import { IsoInstantSchema, PositiveIntSchema } from "../../../../src/rules/ident
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { WRITE_FIXTURE_RUN_ID as runId } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { writeFixtureDescriptor as descriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
-import { recoverInterruptedCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
+import { operatorEdit, recoverInterruptedCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
 import { refuseDamagedHistory } from "../../../support/helpers/backend/held-check-replays.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { reachedHooks } from "../../../support/helpers/backend/reached-hooks.js";
@@ -42,7 +42,7 @@ const damage = [
   } }, { ...row, cursor: PositiveIntSchema.parse(row.cursor + 2), fact: { ...fact, execution: fact.execution.replace("/probe#", "/commit#") } }]),
 ];
 
-async function reopen(h: World) {
+async function reopen(h: World, origin: "shutdown" | "operator") {
   const { profile, database, clock } = h;
   const activity = composeProfileActivity({ admission: profile.admission, database, clock, lifecycle: testRunService(database, clock),
     supervisor: { snapshot: () => [], stopAll: async () => [] } });
@@ -54,11 +54,21 @@ async function reopen(h: World) {
   const { settingsRevision, settingsFingerprint, configSnapshotId, configFingerprint } = active;
   reopened.authority.runtimeConfig.activate({ settingsRevision, settingsFingerprint, configSnapshotId, configFingerprint, activatedAt: clock.now().toISOString() });
   resumeSystemPausedRuns(reopened, testRunService(reopened, clock));
-  assert.equal(reopened.authority.runs.get(runId)?.pause?.origin, "shutdown");
+  assert.equal(reopened.authority.runs.get(runId)?.pause?.origin, origin);
   return reopened;
 }
 
-it.each(["exit", "startup", "lost claim"] as const)("restores the next Check after %s interrupts a persisted probe", async loss => {
+const losses = ["exit", "startup", "lost claim"] as const;
+
+it.each(losses)("restores the next Check after %s interrupts a persisted probe", async loss => {
+  await interruptedProbe(loss, false);
+});
+
+it.each(losses)("holds a pending operator Pause across %s and another Check until manual Resume", async loss => {
+  await interruptedProbe(loss, true);
+});
+
+async function interruptedProbe(loss: typeof losses[number], pause: boolean) {
   const h = await roundTrip();
   const { database, clock, world } = h;
   const { runs, runStateFacts, writeAttempts } = database.authority;
@@ -78,6 +88,7 @@ it.each(["exit", "startup", "lost claim"] as const)("restores the next Check aft
   world.events.length = 0;
   clock.advanceWall(1000);
   const { hook, assertReached } = reachedHooks();
+  let pauseId: string | undefined;
   world.onProbe = hook("interrupt the pending Check read", () => {
     const run = runs.get(runId);
     assert.ok(run?.lifecycle.state === "running");
@@ -88,11 +99,17 @@ it.each(["exit", "startup", "lost claim"] as const)("restores the next Check aft
     assert.ok(start?.fact.kind === "step-started");
     assert.equal(start.fact.name, "probe");
     assert.equal(start.fact.execution, `${run.envelope.traceId}/${currentNodeId}/probe#2`);
+    if (pause) {
+      const pending = operatorEdit(h, "pause");
+      assert.equal(pending.pause?.state, "requested");
+      pauseId = pending.pause?.commandId;
+      assert.ok(pauseId);
+    }
     if (loss === "exit") reconcileExitedWorker({ ...crashInput(h), workerId });
     else if (loss === "startup") startAfterCrash(h);
     else {
       const claim = { workerId, claimGeneration: run.claimGeneration };
-      const result = testRunService(database, clock, descriptor).requeue({ commandId: randomUUID(), runId, expectedVersion: run.version, claim, cause: "recovery" });
+      const result = testRunService(database, clock, descriptor).requeue({ commandId: randomUUID(), runId, expectedVersion: runs.get(runId)?.version, claim, cause: "recovery" });
       assert.ok(result.state === "recovery-required" && result.parked);
     }
     assert.deepEqual(runStateFacts.list(runId).at(-1), start);
@@ -102,11 +119,24 @@ it.each(["exit", "startup", "lost claim"] as const)("restores the next Check aft
   const interrupted = parkedIntent(database);
   assert.ok(interrupted.status === "parked" && !interrupted.recheck);
   assert.equal(interrupted.currentAttemptId, original.currentAttemptId);
+  const released = runs.get(runId);
+  if (pause) {
+    assert.equal(released?.pause?.state, "paused");
+    assert.equal(released?.pause?.commandId, pauseId);
+    assert.equal(released?.pause?.origin, "operator");
+  }
   const parked = check();
-  const reopened = await reopen(h);
+  assert.deepEqual(runs.get(runId)?.pause, released?.pause);
+  const reopened = await reopen(h, pause ? "operator" : "shutdown");
   const input = { ...h, database: reopened };
-  const beforeRestore = refuseDamagedHistory(input, descriptor, runId, damage);
+  const changes: Parameters<typeof refuseDamagedHistory>[3] = [...damage];
+  if (pause) {
+    assert.deepEqual(reopened.authority.runs.get(runId)?.pause, released?.pause);
+    changes.push(({ lifecycleJournal }) => ({ lifecycleJournal: { ...lifecycleJournal, findRunPause: () => undefined } }));
+    changes.push(({ commands }) => ({ commands: { ...commands, listRunPauses: () => [] } }));
+  }
+  const beforeRestore = refuseDamagedHistory(input, descriptor, runId, changes);
   recoverInterruptedCheck({ ...input, beforeRestore }, parked, descriptor, loss === "startup" ? "cold" : "held");
   assert.deepEqual(reopened.authority.writeAttempts.listByIntent(original.writeIntentId), attempts);
   assert.deepEqual(world.events, ["probe"]);
-});
+}
