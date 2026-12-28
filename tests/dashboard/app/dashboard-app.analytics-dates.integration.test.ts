@@ -193,8 +193,14 @@ it("restores Analytics totals on the first Escape and leaves Settings on the sec
 
 it("keeps the focused period drill when the pointer crosses a Runs bar after Tab", () => withAnalytics(async page => {
   const cells = page.host.querySelectorAll<HTMLElement>('section[aria-label="Runs"] [role="gridcell"]');
+  const drills = () => [...page.host.querySelectorAll<HTMLButtonElement>(".analytics-legend button")];
+  const before = drills();
+  expect(before.map(button => button.getAttribute("aria-label"))).toEqual(["Open failed runs", "Open needs attention runs"]);
   await act(async () => cells[0].focus());
+  expect(before.every(button => button.isConnected && button.disabled)).toBe(true);
   expect(await pressChartKey("Tab")).toBe(false);
+  expect(drills().length).toBe(2);
+  expect(before.every((button, index) => button === drills()[index] && !button.disabled)).toBe(true);
   const drill = page.host.querySelector<HTMLButtonElement>(".analytics-legend button");
   if (!drill) throw new Error("Missing period drill after Tab");
   expect(drill.getAttribute("aria-label")).toBe("Open failed runs");
@@ -211,7 +217,8 @@ it("keeps the focused period drill when the pointer crosses a Runs bar after Tab
   await act(async () => drill.blur());
   await pointer("pointerover");
   expect(page.shown().period).toBe("Sep 21, 2026");
-  expect(page.host.querySelectorAll(".analytics-legend button").length).toBe(0);
+  expect(page.host.querySelectorAll(".analytics-legend button:enabled").length).toBe(0);
+  expect(before.every(button => button.isConnected && button.disabled)).toBe(true);
 }, ACTIVITY_SAMPLE_RANGE));
 
 it("restores each period through history and rolls only the implicit week over midnight", () => withAnalytics(async page => {
