@@ -43,7 +43,16 @@ it.each(["normal", "refused", "uncertain"] as const)("shows add progress in the 
   await act(async () => render());
   const panel = host.querySelector('section[aria-label="Session Panel"]'); assert(panel);
   const trigger = host.querySelector('button[aria-label="Add workers"]'); assert(trigger instanceof HTMLButtonElement);
-  const progress = panel.querySelector('p[role="status"]'); assert(progress);
+  const progress = panel.querySelector(':scope > p[aria-live="polite"]');
+  assert.ok(progress);
+  const checkProgress = (pending: boolean) => {
+    assert.ok(panel.isConnected && panel.querySelector(':scope > p[aria-live="polite"]') === progress);
+    const statuses = panel.querySelectorAll('[role="status"]');
+    assert.equal(statuses.length, pending ? 1 : 0);
+    assert.equal(progress.getAttribute("role"), pending ? "status" : null);
+    if (pending) assert.ok(statuses[0] === progress);
+  };
+  checkProgress(false);
   assert.equal(progress.textContent, "", "the status line is in the page before there is anything to announce");
   await act(async () => { trigger.focus(); trigger.click(); });
   const confirm = [...document.querySelectorAll('[role="dialog"] button')].find(button => /^Add \d+ workers?$/.test(button.textContent ?? ""));
@@ -55,12 +64,14 @@ it.each(["normal", "refused", "uncertain"] as const)("shows add progress in the 
   assert.equal(panel.querySelectorAll('ul[aria-label="Workers being added"] li[aria-busy]').length, 1, "the panel shows one pending card");
   assert.equal(panel.querySelector("[data-session-strip]")?.firstElementChild?.getAttribute("aria-label"), "Workers being added", "the pending card is first in the strip");
   assert.doesNotMatch(panel.textContent ?? "", /No workers yet/);
+  checkProgress(true);
   assert.match(progress.textContent ?? "", /^Starting a worker for .+\.$/u, "the pending add is announced");
   assert.equal(trigger.disabled, true);
   assert.equal(trigger.getAttribute("aria-busy"), "true");
   await act(async () => vi.advanceTimersByTimeAsync(600));
   assert.doesNotMatch(panel.textContent ?? "", /Adding workers|Workers added/);
   if (outcome === "uncertain") await act(async () => vi.advanceTimersByTimeAsync(1500));
+  checkProgress(false);
   assert.equal(progress.textContent, "", "a settled add leaves nothing to announce");
   assert.equal(trigger.hasAttribute("aria-busy"), false);
   assert.doesNotMatch(panel.textContent ?? "", /Check outcome|uncertain|Response unavailable/, "an unknown outcome is read back, never shown");

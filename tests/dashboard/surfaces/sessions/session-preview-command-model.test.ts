@@ -48,22 +48,44 @@ describe("worker controls", () => {
     ["Stop", "active", "Stop requested…"],
     ["Restart", "attention", "Retry requested…"],
   ])("announces the first %s request in the worker's existing polite region", async (control, scenario, message) => {
-    const pending = new Promise<SessionPreviewResult>(() => undefined);
-    const host = await mount(paused({ send: () => pending, check: () => pending }, [], sessionsSample(scenario)));
+    const reply = Promise.withResolvers<void>();
+    const send = async (request: SessionPreviewRequest): Promise<SessionPreviewResult> => {
+      await reply.promise;
+      return { id: request.id, state: "refused", message: "Busy elsewhere" };
+    };
+    const host = await mount(paused({ send, check: send }, [], sessionsSample(scenario)));
+    const panel = host.querySelector('section[aria-label="Session Panel"]');
+    assert.ok(panel);
+    const progress = panel.querySelector(':scope > p[aria-live="polite"]');
+    assert.ok(progress);
     const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${control}"]`);
     assert.ok(button);
     const live = button.closest("article")?.querySelector('[aria-live="polite"]');
     assert.ok(live);
+    const checkRegions = () => {
+      assert.ok(panel.isConnected && panel.querySelector(':scope > p[aria-live="polite"]') === progress);
+      assert.equal(progress.textContent, "");
+      assert.equal(progress.hasAttribute("role"), false);
+      assert.ok(panel.contains(live) && button.closest("article")?.querySelector('[aria-live="polite"]') === live);
+    };
+    checkRegions();
     assert.equal(live.textContent, "");
-    assert.equal(host.querySelectorAll('article [role="status"]').length, 0);
+    assert.equal(panel.querySelectorAll('[role="status"]').length, 0);
     await act(async () => button.click());
-    const statuses = host.querySelectorAll('article [role="status"]');
+    checkRegions();
+    const statuses = panel.querySelectorAll('[role="status"]');
     assert.equal(statuses.length, 1);
     assert.ok(statuses[0] === live);
     assert.equal(live.getAttribute("aria-live"), "polite");
     assert.equal(live.textContent, message);
     assert.equal(button.disabled, true);
     assert.equal(host.querySelectorAll('[role="alert"]').length, 0);
+    await act(async () => reply.resolve());
+    checkRegions();
+    assert.equal(live.textContent, "");
+    assert.equal(panel.querySelectorAll('[role="status"]').length, 0);
+    assert.match(panel.querySelector('[role="alert"]')?.textContent ?? "", /Busy elsewhere/u);
+    assert.equal(button.disabled, false);
   });
 
   it("blocks repeat worker commands until acknowledgment and preserves peer state", async () => {
