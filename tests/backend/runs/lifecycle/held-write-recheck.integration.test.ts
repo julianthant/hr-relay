@@ -133,7 +133,7 @@ function rejectCompetingPauses(database: AuthorityDatabase, version: number) {
   const owner = database.authority.lifecycleJournal.findRunPause(runId, version);
   assert.ok(owner?.result.kind === "run");
   const rollback = new Error("roll back synthetic journal conflict");
-  for (const expectedVersion of [version - 1, version, version - 2]) {
+  for (const [expectedVersion, appliedVersion] of [[version - 1, version], [version, version], [version - 2, version], [version - 1, version - 1]] as const) {
     assert.throws(() => database.withAuthorityTransaction(({ lifecycleJournal }) => {
       const commandId = randomUUID();
       const request = { commandId, runId, expectedVersion, origin: "shutdown" };
@@ -141,9 +141,9 @@ function rejectCompetingPauses(database: AuthorityDatabase, version: number) {
         requestFingerprint: runLifecycleRequestFingerprint("pause", request) };
       lifecycleJournal.insertCommand(command);
       const result = expectedVersion === version
-        ? { ...owner.result, terminal: { outcome: "cancelled", endedAt: owner.completedAt } } : owner.result;
+        ? { ...owner.result, terminal: { outcome: "cancelled", endedAt: owner.completedAt } } : { ...owner.result, appliedVersion };
       lifecycleJournal.insertAudit({ ...owner, request: command, result, auditId: commandId });
-      assert.equal(lifecycleJournal.findRunRevision(runId, version), undefined);
+      assert.equal(lifecycleJournal.findRunRevision(runId, appliedVersion), undefined);
       throw rollback;
     }), error => error === rollback);
   }
