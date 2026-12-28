@@ -6,20 +6,31 @@ import { startupStandingForProfile } from "../../src/backend/storage/maintenance
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../../src/backend/storage/source-closure.js";
 import { hostConfigFacts } from "../../src/models/config/host-display.js";
 import { hostAwareResolutionEnvironment } from "../../src/models/config/secrets.js";
+import { readyPeople } from "../../src/models/profiles/profile.js";
 import { adoptCopiedBrowserRoot } from "../verify/disposable-clone-settings.js";
 import { CopySigninError } from "./copy-signin-credentials.js";
 
 const owner = "copy-signin";
 const refusals = new Set(["admission-held", "external-settings-path-refused", "clone-root-refused"].map(reason => `${owner}-${reason}`));
 
+function soleOwner(machine: RuntimeAdmission): string | undefined {
+  const { activeProfileId, profiles } = machine.readProfileRegistry(), person = readyPeople(profiles).at(0);
+  if (person === undefined || profiles.length !== 1 || person.credentialState !== "saved"
+    || (activeProfileId !== null && activeProfileId !== person.profileId)
+    || startupStandingForProfile(machine.lifetime, person.profileId)?.standing === "held") return undefined;
+  const operations = machine.machine.readProfileOperations();
+  if (operations.some(operation => operation.kind === "logout" && operation.phase !== "complete")) return undefined;
+  if (activeProfileId === null || operations.some(operation => operation.kind === "sign-up")) throw new CopySigninError(`${owner}-owner-unselected`);
+  return person.profileId;
+}
+
 export function adoptDisposableCopy(machine: RuntimeAdmission): void {
   const workspace = assertDisposableReplayWorkspace(machine.readInstallationContext()?.workspace);
-  const { activeProfileId, profiles } = machine.readProfileRegistry();
-  if (activeProfileId === null || startupStandingForProfile(machine.lifetime, activeProfileId)?.standing === "held"
-    || !profiles.some(row => row.profileId === activeProfileId && row.lifecycle === "ready" && row.credentialState === "saved")) return;
+  const profileId = soleOwner(machine);
+  if (profileId === undefined) return;
   const sourceWorkspace = installedApplicationDataWorkspace(currentApplicationDataHostFacts(), "development");
   const host = hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay));
-  const person = machine.profiles.admitProfile(activeProfileId);
+  const person = machine.profiles.admitProfile(profileId);
   let retained = false;
   try { adoptCopiedBrowserRoot({ person, workspace, sourceWorkspace, host, owner }); }
   catch (error) {
