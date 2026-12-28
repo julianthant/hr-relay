@@ -40,8 +40,7 @@ function chatGroups(model: ChatModel, query: string, edit: EditChat | undefined,
   return (["Today", "Yesterday", "Earlier"] as const).map(group => {
     const rows = model.chats.filter(chat => chat.group === group && chat.title.toLowerCase().includes(query.toLowerCase()));
     return rows.length > 0 && <section className="hub-chat-group" key={group}><h3>{group}</h3>{rows.map(chat => chatRow(chat, chat.id === model.currentId, () => {
-      void model.select(chat.id);
-      onLeave();
+      void model.select(chat.id, onLeave);
     }, edit))}</section>;
   });
 }
@@ -65,7 +64,7 @@ export function ChatHistory({ heading, filter: [tab, setTab, query, setQuery], m
     {searchable && <SearchInput aria-label={placeholder} placeholder={placeholder} value={query} onChange={event => setQuery(event.target.value)} />}
     <SegmentedChoice hideLabel label="History" value={tab} options={HISTORY_TABS} onChange={setTab} /></div>
     {tab === "chats" && reads.failed ? <FailureNotice empty className="h-auto flex-1" sentence="Could not load chats" action={{ label: "Retry", onClick: reads.onRetry }} />
-      : tab === "chats" ? <div className="hub-transcript hub-chat-list" onKeyDown={moveChatFocus}>
+      : tab === "chats" ? <div ref={model.listRef} className="hub-transcript hub-chat-list" onKeyDown={moveChatFocus}>
       {model.error && <FailureNotice form="row" className="mb-3" sentence={model.error} />}
       {chatGroups(model, query, reason === undefined ? edit : undefined, onLeave)}
     </div> : <div className="hub-transcript flex flex-col">
@@ -86,30 +85,33 @@ export function EditChatDialog({ editor: [editing, setEditing, title, setTitle, 
   const writable = useDashboardReadOnlyReason() === undefined;
   const rename = editing?.[0] === "rename";
   const close = () => setEditing(undefined);
-  const submit = () => {
+  const submit = (form: HTMLFormElement) => {
     if (!writable || !editing || saving) return;
     const id = editing[1];
     setSaving(true);
-    void (rename ? model.rename(id, title) : model.remove(id)).then(saved => {
+    void (rename ? model.rename(id, title, editing[2]) : model.remove(id, editing[2])).then(saved => {
+      if (!form.isConnected) return;
       setSaving(false);
       close();
       if (saved) onSaved(id, rename);
     });
   };
-  return <Dialog open={writable && editing !== undefined} onOpenChange={open => { if (!open) close(); }}><DialogContent size="sm" title={rename ? "Rename chat" : "Delete chat?"}
+  return <Dialog open={writable && editing !== undefined} onOpenChange={open => { if (!open && !saving) close(); }}>
+    <DialogContent size="sm" title={rename ? "Rename chat" : "Delete chat?"}
     description={rename ? undefined : <span className="[overflow-wrap:anywhere]">“{title}” cannot be restored</span>}
+    onEscapeKeyDown={event => { if (saving) event.preventDefault(); }}
     onCloseAutoFocus={event => {
       event.preventDefault();
       restoreEditFocus(returnFocus.current);
     }}>
     <form className="contents" onSubmit={event => {
       event.preventDefault();
-      submit();
+      submit(event.currentTarget);
     }}>
       {rename && <DialogBody>
-        <Input aria-label="Chat title" autoComplete="off" maxLength={200} value={title} onFocus={event => event.target.select()} onChange={event => setTitle(event.target.value)} />
+        <Input aria-label="Chat title" autoComplete="off" maxLength={200} readOnly={saving} value={title} onFocus={event => event.target.select()} onChange={event => setTitle(event.target.value)} />
       </DialogBody>}
-      <DialogFooter><Button variant="secondary" type="button" onClick={close}>Cancel</Button>
+      <DialogFooter><Button variant="secondary" type="button" disabled={saving} onClick={close}>Cancel</Button>
         <Button variant={editing && !rename ? "danger" : "primary"} type="submit" aria-busy={saving || undefined} disabled={saving || rename && !title.trim()}>
           {rename ? "Save" : "Delete"}</Button></DialogFooter>
     </form></DialogContent></Dialog>;

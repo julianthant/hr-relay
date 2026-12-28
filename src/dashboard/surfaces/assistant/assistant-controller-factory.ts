@@ -25,6 +25,7 @@ export function buildAssistantController(
     });
   }
   return Object.freeze({
+    showTitle: ctx.title?.show,
     snapshot: () => ctx.state,
     recovering: () => ctx.recovery !== undefined && ownsDirectTurn(ctx, ctx.recovery),
     reconcile: () => recoverDirect(ctx),

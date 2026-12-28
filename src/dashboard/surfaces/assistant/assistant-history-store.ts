@@ -5,6 +5,8 @@ import {
 import type { AssistantChanges } from '../../../models/dashboard/subscription.js';
 import type { AssistantQueries } from '../../client/index.js';
 import { readWithDeadline } from '../../client/read-deadline.js';
+import { createChatTitle } from './assistant-chat-title.js';
+import { checkTarget, current, recordReceipt } from './assistant-history-authority.js';
 import { createHistoryWatch } from './assistant-history-watch.js';
 
 export type HistoryClient = Required<Pick<AssistantQueries, 'assistantHistory' | 'assistantConversation' | 'assistantHistoryWrite'>>;
@@ -17,10 +19,14 @@ export interface HistoryStore {
   readonly signal: AbortSignal;
   readonly readOnlyReason?: string;
   readonly conversations: Map<string, AssistantM1ConversationWire>;
+  readonly titles: Map<string, ReturnType<typeof createChatTitle>>;
   readonly drafts: Map<string, DraftEntry>;
   readonly listeners: Set<() => void>;
   readonly watch: ReturnType<typeof createHistoryWatch>;
   readonly fresh: Map<string, FreshRead>;
+  readonly minimum: Map<string, number | 'cleared'>;
+  served: AssistantHistoryView['chats'];
+  current(id: string): AssistantHistoryView['chats'][number] | undefined;
   view: AssistantHistoryView;
   lists: Promise<unknown>;
   needsYou: number;
@@ -31,52 +37,77 @@ export interface HistoryStore {
 export function createHistoryStore(client: HistoryClient, profileId: string, signal: AbortSignal, readOnlyReason?: string): HistoryStore {
   return {
     client, profileId, signal, readOnlyReason, conversations: new Map(), drafts: new Map(), listeners: new Set(), watch: createHistoryWatch(profileId), fresh: new Map(),
-    view: { chats: [], selectedId: null }, lists: Promise.resolve(), needsYou: 0, notice: '', blocked: false,
+    served: [], minimum: new Map(), current,
+    titles: new Map(), view: { chats: [], selectedId: null }, lists: Promise.resolve(), needsYou: 0, notice: '', blocked: false,
   };
 }
 
+function reconcileTitles(store: HistoryStore, view: AssistantHistoryView) {
+  for (const [id, title] of store.titles) {
+    if (!view.chats.some(chat => chat.id === id && chat.title === 'New chat')) title.revoke();
+  }
+}
 export function changed(store: HistoryStore): void {
+  reconcileTitles(store, store.view);
   for (const listener of store.listeners) listener();
 }
-
 export function block(store: HistoryStore, text: string): void {
   store.notice = text;
   store.blocked = true;
 }
-
 export function flagNotice(store: HistoryStore, text: string): void {
   store.notice = text;
   changed(store);
 }
-
 export const flagUnsaved = (store: HistoryStore) => flagNotice(store, ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED);
 export const flagUnavailable = (store: HistoryStore) => flagNotice(store, ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
 
-export function reportServed(store: HistoryStore, { needsYou, watchEvents }: AssistantHistoryWire): void {
+function reportServed(store: HistoryStore, { needsYou, watchEvents }: AssistantHistoryWire): void {
   store.needsYou = needsYou;
   store.watch.announce(watchEvents);
+}
+
+function mergeSummaries(view: AssistantHistoryView, updates: AssistantHistoryView) {
+  const byId = new Map(updates.chats.map(chat => [chat.id, chat]));
+  return view.chats.map(chat => {
+    const update = byId.get(chat.id);
+    return update && update.revision > chat.revision ? update : chat;
+  });
+}
+
+export function publishList(store: HistoryStore, list: AssistantHistoryWire, selectedId: string | null, created?: string): void {
+  const chats = mergeSummaries(list, store.view);
+  store.view = { ...list, chats, selectedId };
+  if (created && chats.some(chat => chat.id === created && chat.revision === 1 && chat.title === 'New chat')) {
+    store.titles.set(created, createChatTitle(created, store));
+  }
+  reportServed(store, list);
 }
 
 export async function write(store: HistoryStore, operation: AssistantHistoryOperation): Promise<Extract<AssistantHistoryResult, { state: 'saved' | 'cleared' }>> {
   if (store.readOnlyReason !== undefined) throw Error(store.readOnlyReason);
   store.signal.throwIfAborted();
+  checkTarget(store, operation);
   const result = await store.client.assistantHistoryWrite(operation, store.signal);
   store.signal.throwIfAborted();
   if (result.state === 'refused') {
     if (result.code === 'ASSISTANT_CONVERSATION_STALE') await reload(store);
     throw Error(ASSISTANT_FAILURES[result.code], { cause: result.code });
   }
+  recordReceipt(store, operation, result);
   return result;
 }
 
 export function observe(store: HistoryStore, conversation: AssistantM1ConversationWire): boolean {
   const { conversations, view } = store;
   const { id, title, revision } = conversation;
+  const listed = view.chats.find(chat => chat.id === id);
+  if (listed && listed.revision > revision) return false;
   const known = conversations.get(id);
   if (known !== undefined && (known.revision > revision || (known.turnQueue?.revision ?? 0) > (conversation.turnQueue?.revision ?? 0))) return false;
   conversations.set(id, known !== undefined && store.drafts.get(id)?.inFlight === true
     ? { ...conversation, draft: known.draft, composer: known.composer } : conversation);
-  if (view.chats.some(chat => chat.id === id && (chat.title !== title || chat.revision !== revision))) {
+  if (listed && (listed.title !== title || listed.revision !== revision)) {
     store.view = { ...view, chats: view.chats.map(chat => chat.id === id ? { ...chat, title, revision } : chat) };
   }
   return true;
@@ -84,58 +115,70 @@ export function observe(store: HistoryStore, conversation: AssistantM1Conversati
 
 export const readBounded = <Value>(signal: AbortSignal, read: (signal: AbortSignal) => Promise<Value>): Promise<Value> =>
   readWithDeadline(current => read(AbortSignal.any([signal, current])), 'DASHBOARD_READ_FAILED', undefined, signal);
+export async function readServedList(store: HistoryStore, signal = store.signal): Promise<AssistantHistoryWire> {
+  const list = await readBounded(signal, current => store.client.assistantHistory(current));
+  signal.throwIfAborted();
+  store.served = list.chats;
+  reconcileTitles(store, list);
+  return list;
+}
 
-export const readServedList = (store: HistoryStore, signal = store.signal): Promise<AssistantHistoryWire> =>
-  readBounded(signal, current => store.client.assistantHistory(current));
-
-export function inTurn(store: HistoryStore, readList: () => Promise<void>): Promise<void> {
+export function inTurn<T>(store: HistoryStore, readList: () => Promise<T>): Promise<T> {
   const next = Promise.allSettled([store.lists]).then(readList);
   store.lists = next;
   return next;
 }
-
-export const reload = (store: HistoryStore, all = false): Promise<void> => inTurn(store, () => readChats(store, all));
-
-async function readChats(store: HistoryStore, all: boolean): Promise<void> {
+export const reload = (store: HistoryStore, all = false, created?: string): Promise<void> => inTurn(store, () => readChats(store, all, created));
+async function readChats(store: HistoryStore, all: boolean, created?: string): Promise<void> {
   const { client, signal, conversations } = store;
   signal.throwIfAborted();
   const list = await readServedList(store);
   signal.throwIfAborted();
   const selected = store.view.selectedId;
-  store.view = store.readOnlyReason !== undefined && selected !== null && list.chats.some(chat => chat.id === selected) ? { ...list, selectedId: selected } : list;
-  reportServed(store, list);
+  const keep = store.readOnlyReason !== undefined && selected !== null && list.chats.some(chat => chat.id === selected);
+  publishList(store, list, keep ? selected : list.selectedId, created);
   const open = store.view.selectedId ?? store.view.chats[0]?.id;
   const { chats } = store.view;
   const wanted = chats.filter(({ id, revision }) => all || (id === open || conversations.has(id)) && conversations.get(id)?.revision !== revision);
   const loaded = await Promise.all(wanted.map(({ id }) => readBounded(signal, current => client.assistantConversation(id, current))));
   signal.throwIfAborted();
   for (const id of conversations.keys()) if (!chats.some(chat => chat.id === id)) conversations.delete(id);
-  for (const conversation of loaded) conversations.set(conversation.id, conversation);
+  for (const conversation of loaded) observe(store, conversation);
   if (!store.blocked && store.notice === ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE) store.notice = '';
   changed(store);
 }
 
-async function readChat(store: HistoryStore, id: string): Promise<void> {
+async function readChat(store: HistoryStore, id: string) {
   const conversation = await store.client.assistantConversation(id, store.signal);
   store.signal.throwIfAborted();
+  if (conversation.id !== id) throw Error('HUB_CHAT_UNAVAILABLE');
   observe(store, conversation);
   changed(store);
+  return conversation;
 }
 
-async function readServed(store: HistoryStore): Promise<void> {
+async function readServed(store: HistoryStore) {
   const list = await readServedList(store);
   store.signal.throwIfAborted();
-  const previous = store.needsYou;
+  const previous = store.needsYou, { view } = store;
+  const chats = mergeSummaries(view, list);
+  if (chats.some((chat, index) => chat !== view.chats[index])) store.view = { ...view, chats };
   reportServed(store, list);
-  if (previous !== store.needsYou) changed(store);
+  if (previous !== store.needsYou || store.view !== view) changed(store);
+  return list;
 }
 
-export async function refresh(store: HistoryStore, id: string, scope: 'chat' | 'all' = 'all'): Promise<void> {
+export async function refresh(store: HistoryStore, id: string, scope: 'chat' | 'all' = 'all') {
   store.signal.throwIfAborted();
-  if (scope === 'chat') return readChat(store, id);
-  await Promise.all([readChat(store, id), inTurn(store, () => readServed(store))]);
+  if (scope === 'chat') {
+    await readChat(store, id);
+    return;
+  }
+  const [chat, list] = await Promise.all([readChat(store, id), inTurn(store, () => readServed(store))]);
+  const row = list.chats.find(item => item.id === id), current = store.current(id);
+  if (!row || !current) return null;
+  if (row.revision === chat.revision && row.title === chat.title && current.revision === row.revision) return row.revision;
 }
-
 export function requireRevision(store: HistoryStore, id: string): number {
   const revision = store.conversations.get(id)?.revision ?? store.view.chats.find(chat => chat.id === id)?.revision;
   if (revision === undefined) throw Error('HUB_CHAT_UNAVAILABLE');

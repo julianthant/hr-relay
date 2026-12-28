@@ -95,10 +95,14 @@ function lateResult(ctx: ControllerContext, request: Outstanding, envelope: Assi
   return readBack(ctx, request, { type: 'uncertain', requestId });
 }
 
-function acceptReceipt(ctx: ControllerContext, request: Outstanding, { receipt }: AssistantM1RespondEnvelope): boolean {
+function acceptReceipt(ctx: ControllerContext, request: Outstanding, envelope: AssistantM1RespondEnvelope): boolean {
+  const { receipt } = envelope;
   if (receipt?.conversationId !== ctx.conversationId || receipt.messageId !== request.messageId) return false;
   ctx.history?.receipt(receipt, live(ctx, request));
   request.onReceived?.();
+  if (envelope.kind === 'result' && envelope.result.state === 'answered' && receipt.delivery === 'answered') {
+    ctx.title?.answered(envelope.result.reply.acceptedTurn, receipt.revision);
+  }
   return true;
 }
 
@@ -112,6 +116,7 @@ async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: Sent
   const { prompt: message, approvalMode = 'ask' } = turn;
   const { client, history, conversationId } = ctx;
   const { requestId, messageId } = request;
+  ctx.title?.submit(messageId, message, request.binding.session);
   const envelope = await client.assistantRespond({
     conversationId, expectedRevision: history?.revision() ?? 1, messageId, approvalMode, message, ...turnContext(turn),
   }, request.abort.signal);
@@ -176,6 +181,7 @@ export function controllerAction(ctx: ControllerContext, action: AssistantAction
   ctx.refusal = undefined;
   if (type === 'new-chat') {
     ctx.recovery = undefined;
+    ctx.title?.revoke();
     ctx.conversationId = crypto.randomUUID();
   }
   if (type === 'new-chat' || type === 'cancel') {

@@ -112,28 +112,29 @@ it('retains sent files once across chat switches without undoing a rename during
   expect(panel.uploaded).toEqual(['a.pdf', 'b.pdf']);
   expect(panel.queued).toHaveBeenCalledTimes(1);
 });
-it('defers a restored transcript title until shown and respects an explicit New chat rename', async () => {
-  const titles: string[] = [];
-  const chat = createHubAssistantSession('chat', adapter, { onTitle: title => titles.push(title) });
+it('defers a live reply title until shown and respects an explicit New chat rename', async () => {
+  const titles: string[] = [], chat = createHubAssistantSession('chat', adapter, { onTitle: title => titles.push(title) });
+  const reply = Promise.withResolvers<ScriptedReply>(), direct = resultClient({ assistantRespond: () => reply.promise });
+  let served!: ReturnType<typeof useAssistantController>;
   function Harness({ shown }: { shown: boolean }) {
-    const served = useAssistantController(client, 'profile', { shellMounted: false });
-    return createElement(AssistantPanel, {
-      conversationPort: chat.conversationPort,
-      controls: { shown, title: 'New chat', onAutomaticTitle: chat.autoTitle },
-      served: { ...served, state: { ...served.state, messages: [
-        { id: 'question', role: 'operator', text: 'Review files' },
-        { id: 'answer', role: 'assistant', text: 'Done' },
-      ] } },
-    });
+    served = useAssistantController(direct, 'profile', { shellMounted: false, panelOpen: shown, onAutomaticTitle: chat.autoTitle });
+    return createElement(AssistantPanel, { conversationPort: chat.conversationPort, controls: { shown, title: 'New chat' }, served });
   }
   root = createRoot(document.body.appendChild(document.createElement('div')));
   const show = (shown: boolean) => act(async () => root?.render(createElement(TooltipProvider, null, createElement(Harness, { shown }))));
+  await show(true);
+  await act(async () => {
+    served.onAction({ type: 'edit', value: 'Review files' });
+    served.onAction({ type: 'send' });
+  });
   await show(false);
+  await act(async () => reply.resolve({ state: 'answered', text: 'Done' }));
   expect(titles).toEqual([]);
   await show(true);
   expect(titles).toEqual(['Review files']);
   await show(false);
   chat.rename('New chat');
+  chat.autoTitle('Late suggestion');
   await show(true);
   expect(chat.conversationPort.initial().title).toBe('New chat');
   expect(titles).toEqual(['Review files']);
@@ -294,7 +295,6 @@ it('keeps new text and the files when a message surely did not reach Relay', asy
   expect(panel.host.querySelector('textarea')?.value).toBe('Check these today');
   expect(panel.host.querySelectorAll('.hub-file')).toHaveLength(2);
 });
-
 it('says on the tile which file stopped the message', async () => {
   const panel = await mountPanel(async name => name === 'b.pdf' ? { state: 'refused', code: 'ASSISTANT_ATTACHMENT_INVALID' } : staged(name), async () => undefined);
   await panel.press('Send message');

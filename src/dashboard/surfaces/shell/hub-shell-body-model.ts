@@ -79,24 +79,27 @@ export function useHistoryList([listed, keepListed]: readonly [boolean, (listed:
   return [list, setList, listHeading, back, [tab, setTab, query, setQuery] as const] as const;
 }
 
-export function useShellChats(chatsPort: HubChatsPort | undefined, history: AssistantHistory | undefined) {
+export function useShellChats(chatsPort: HubChatsPort | undefined, history: AssistantHistory | undefined, browsing: boolean) {
   const localChats = useMemo(() => history?.chats ?? createLocalHubChatsPort(), [history]);
-  const model = useHubChats(chatsPort ?? localChats);
-  const assistant = useHubAssistant((id, title) => { if (model.chats.some(chat => chat.id === id)) void model.nameAutomatically(id, title); }, history);
+  const model = useHubChats(chatsPort ?? localChats, browsing);
+  const assistant = useHubAssistant((id, title, revision) => {
+    if (revision !== undefined && model.currentId === id) void model.nameAutomatically(id, title, revision);
+  }, history);
   return [model, assistant] as const;
 }
 
 export function useChatEditing(model: ChatModel) {
-  const [editing, setEditing] = useState<readonly [kind: EditKind, id: string]>();
+  const [editing, setEditing] = useState<readonly [kind: EditKind, id: string, confirm: ReturnType<ChatModel["beginEdit"]>]>();
   const [title, setTitle] = useState("");
   const [announcement, setAnnouncement] = useState("");
   const returnFocus = useRef<HTMLElement | null>(null);
   const edit: EditChat = (kind, id) => {
     const chat = model.chats.find(chat => chat.id === id);
     if (!chat) throw new Error("HUB_CHAT_UNAVAILABLE");
+    model.cancelSelection();
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setTitle(chat.title);
-    setEditing([kind, id]);
+    setEditing([kind, id, model.beginEdit(chat)]);
   };
   return [[editing, setEditing, title, setTitle, returnFocus] as const, edit, announcement, setAnnouncement] as const;
 }
@@ -146,15 +149,17 @@ function useComposerFocus(onOpenTarget: HubShellProps["onOpenTarget"], [panel, c
   return onNavigation;
 }
 
-type AssistantReads = Readonly<{ readModels: boolean; panelOpen: boolean }>;
+type AssistantReads = Readonly<{ readModels: boolean; panelOpen: boolean; onAutomaticTitle: ((title: string, revision: number) => void) | undefined }>;
 
-export function useShellAssistant(shell: HubShellProps, history: ShellHistory, { readModels, panelOpen }: AssistantReads,
+export function useShellAssistant(shell: HubShellProps, history: ShellHistory, { readModels, panelOpen, onAutomaticTitle }: AssistantReads,
   focus: readonly [PanelRef, string | undefined, boolean, () => void]) {
   const { toast } = useToasts();
   const onNavigation = useComposerFocus(shell.onOpenTarget, focus);
-  const [, conversationId] = focus;
+  const [, conversationId, list] = focus;
+  const fresh = !list && !shell.chatsPort && conversationId && history.store?.title(conversationId);
   return useAssistantController(useDashboardClient(), shell.authority, {
     subjectRef: shell.subjectRef, view: shell.view, runLabel: shell.runLabel, shellMounted: false, chatId: conversationId, commands: shell.commands,
     history: history.store, preferenceChanged: history.preferenceChanged, readModels, panelOpen, toast, onNavigation,
+    onAutomaticTitle: fresh ? onAutomaticTitle : undefined,
   });
 }
