@@ -91,11 +91,12 @@ function stepsPresentation(surface: QueueSurfaceWire, status: ProposedStatus, ba
   if (batch || status !== "running") return undefined;
   const { pipeline } = need?.person ?? surface;
   if (pipeline.length === 0) return undefined;
-  const done = pipeline.filter(step => step.state === "done").length;
+  const active = pipeline.findIndex(step => step.state === "active");
+  const passed = active < 0 ? pipeline.filter(step => step.state === "done").length : active;
   return {
-    count: `${String(Math.min(pipeline.length, done + 1))} of ${String(pipeline.length)}`,
-    share: Math.min(1, (done + 0.5) / pipeline.length),
-    current: pipeline.find(step => step.state === "active")?.label,
+    count: `${String(Math.min(pipeline.length, passed + 1))} of ${String(pipeline.length)}`,
+    share: Math.min(1, (passed + 0.5) / pipeline.length),
+    current: pipeline[active]?.label,
   };
 }
 

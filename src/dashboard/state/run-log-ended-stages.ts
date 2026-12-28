@@ -126,15 +126,17 @@ function waitsOnChildRuns(stage: LogTimelineStage): boolean {
   return stage.state !== "pending" && stage.substeps.length > 0 && stage.substeps.every(step => step.state === "pending");
 }
 
-function leftStage(stage: LogTimelineStage, visits: readonly Visit[], later: Steps): LogTimelineStage {
+function leftStage(stage: LogTimelineStage, visits: readonly Visit[], laterStages: readonly LogTimelineStage[]): LogTimelineStage {
+  const later = laterStages.flatMap(({ substeps }) => substeps);
   const ran = (step: LogTimelineSubstep) => visits.some(visit => visit.ran && visit.stepId === step.id);
   const lost = (step: LogTimelineSubstep) => visits.findLast(visit => visit.stepId === step.id)?.open === true;
   const left = stage.state === "pending" && stage.statusLabel === undefined;
   const recorded = left && stage.substeps.some(step => step.state !== "pending" || ran(step));
+  const passedOver = left && !recorded && (later.some(ran) || laterStages.some(({ state }) => state === "active" || state === "waiting"));
   const substeps = stage.substeps.map((step, position) => {
     if (step.state !== "pending" || step.statusLabel !== undefined) return step;
     const passed = recorded && [...stage.substeps.slice(position + 1), ...later].some(ran);
-    return passed || lost(step) ? { ...step, statusLabel: recordLabel(step) } : step;
+    return passedOver || passed || lost(step) ? { ...step, statusLabel: recordLabel(step) } : step;
   });
   if (!left || !substeps.some(step => step.statusLabel !== undefined || ran(step))) return { ...stage, substeps };
   const partly = substeps.some(step => step.state === "completed" || step.statusLabel === "Partly recorded");
@@ -145,7 +147,7 @@ function runningTimeline(stages: readonly LogTimelineStage[], detail: EndedRun["
   const passed = passedTimeline(stages, detail);
   if (detail.header.status === "interrupted") return passed;
   const visits = visitsOf(detail).filter(visit => visit.attempt === detail.header.attempt).toSorted((a, b) => a.order - b.order);
-  return passed.map((stage, index) => leftStage(stage, visits, passed.slice(index + 1).flatMap(({ substeps }) => substeps)));
+  return passed.map((stage, index) => leftStage(stage, visits, passed.slice(index + 1)));
 }
 
 export function lostEndNodes(stages: readonly LogTimelineStage[], { outcome, timeline }: EndedRun["detail"]): ReadonlySet<string> {

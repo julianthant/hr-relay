@@ -63,9 +63,12 @@ export function foldCategoryState(states: readonly TimelineCategoryState[], runT
 
 type TimelineStage = Readonly<{ key?: string; nodes: readonly Readonly<{ id: string }>[] }>;
 
+export type RecordedStep = Readonly<{ nodeId: string | undefined; at: string | undefined }>;
+
 export type RunPosition = Readonly<{
   currentNode: string | undefined;
   running: boolean;
+  parked: boolean;
   terminal: boolean;
   wait: DelegationWaitState | null | undefined;
 }>;
@@ -80,11 +83,22 @@ function storedNodeOf(lifecycle: RunRecord["lifecycle"], wait: RunPosition["wait
   return lifecycle.state === "queued" ? wait?.nodeId : undefined;
 }
 
-export function runPositionOf(lifecycle: RunRecord["lifecycle"], wait: RunPosition["wait"], stages: readonly TimelineStage[]): RunPosition {
-  const node = storedNodeOf(lifecycle, wait);
+export function latestStep(recorded: readonly RecordedStep[]): string | undefined {
+  let latest: RecordedStep | undefined;
+  for (const step of recorded) {
+    if (step.nodeId !== undefined && step.at !== undefined && step.at >= (latest?.at ?? "")) latest = step;
+  }
+  return latest?.nodeId;
+}
+
+export function runPositionOf(
+  lifecycle: RunRecord["lifecycle"], wait: RunPosition["wait"], stages: readonly TimelineStage[], recorded: readonly RecordedStep[],
+): RunPosition {
+  const candidates = lifecycle.state === "terminal" ? [] : [storedNodeOf(lifecycle, wait), latestStep(recorded)];
   return {
-    currentNode: node !== undefined && stages.some(stage => holdsNode(stage, node)) ? node : undefined,
+    currentNode: candidates.find(node => node !== undefined && stages.some(stage => holdsNode(stage, node))),
     running: lifecycle.state === "running",
+    parked: lifecycle.state === "parked-gate",
     terminal: lifecycle.state === "terminal",
     wait,
   };
@@ -92,6 +106,11 @@ export function runPositionOf(lifecycle: RunRecord["lifecycle"], wait: RunPositi
 
 export function stepStateAt<State extends string>(state: State, nodeId: string, { currentNode }: RunPosition): State | "pending" {
   return state === "active" && currentNode !== undefined && nodeId !== currentNode ? "pending" : state;
+}
+
+export function reviewStateAt(nodeId: string, opened: boolean, { currentNode, parked }: RunPosition): "blocked" | undefined {
+  if (currentNode === undefined) return opened ? "blocked" : undefined;
+  return currentNode === nodeId && (opened || parked) ? "blocked" : undefined;
 }
 
 export function stageStateAt(stage: TimelineStage, states: readonly PipelineCategoryState[], position: RunPosition): PipelineCategoryState;

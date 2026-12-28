@@ -8,7 +8,7 @@ import { projectRunTimeline } from "../../../../workflow-kit/workflow-definition
 import { nodeIdOfTaskSpanPath } from "../../lifecycle/support.js";
 import { hasRunDescriptorDrift } from "../../queries/run-timeline-compatibility.js";
 import { readStoredGateRecords, storedWorkflowView } from "../../queries/stored-run-read.js";
-import { replayPresentation, type runStatePresentation, type StepPresentation } from "../run-state-presentation.js";
+import { executionInstant, recordedSteps, replayPresentation, type runStatePresentation, type StepPresentation } from "../run-state-presentation.js";
 import type { QueueProjectionReadDeps } from "./projection-types.js";
 
 type Pipeline = QueueSurfaceWire["pipeline"];
@@ -25,7 +25,8 @@ function collectSteps(steps: readonly StepPresentation[]) {
   const executionsByNode = new Map<string, StepPresentation[]>();
   for (const span of steps) {
     const nodeId = nodeIdOfTaskSpanPath(span.spanPath);
-    if (nodeId !== undefined) spanByNode.set(nodeId, span);
+    const known = nodeId === undefined ? undefined : spanByNode.get(nodeId);
+    if (nodeId !== undefined && (known === undefined || executionInstant(span) >= executionInstant(known))) spanByNode.set(nodeId, span);
     const key = nodeId ?? span.name;
     const bucket = executionsByNode.get(key);
     if (bucket === undefined) executionsByNode.set(key, [span]);
@@ -119,7 +120,8 @@ export function projectQueuePipeline(input: Readonly<{
   const { workflow, attempt } = run.envelope;
   const openGates = new Set<string>(run.lifecycle.state === "parked-gate" ? [run.lifecycle.gateId] : []);
   const descriptor = descriptors.resolve(workflow);
-  const resolvedGates = new Set<string>(readStoredGateRecords(input, run, storedWorkflowView(() => descriptor, workflow)).map(result => result.gateId));
+  const answers = readStoredGateRecords(input, run, storedWorkflowView(() => descriptor, workflow));
+  const resolvedGates = new Set<string>(answers.map(result => result.gateId));
   const steps = state.steps.filter(span => span.attempt === attempt);
   const { spanByNode, executionsByNode } = collectSteps(steps);
   const measure = (nodeId: string): Measure => measureExecutions(executionsByNode.get(nodeId) ?? []);
@@ -133,6 +135,7 @@ export function projectQueuePipeline(input: Readonly<{
     input.authority.listCheckpoints(run.envelope.workflow, run.envelope.itemId, run.envelope.runId));
   const replayed = (id: string) => source(id) !== undefined;
   const timeline = projectRunTimeline(descriptor, recorded);
-  const position = runPositionOf(run.lifecycle, wait, timeline);
+  const position = runPositionOf(run.lifecycle, wait, timeline,
+    recordedSteps(state.steps, attempt, answers.map(({ gateId, resolvedAt }) => ({ nodeId: gateId, at: resolvedAt }))));
   return timeline.map(category => projectCategory({ category, openGates, resolvedGates, spanByNode, measure, replayed, position }));
 }

@@ -6,6 +6,7 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import type { SubjectCheckpointSource } from "./run-subject-title.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import type { RunRecord } from "../../../models/run/record.js";
+import type { RecordedStep } from "../../../rules/runs/run-status.js";
 import { assertRunStateFactOwner, type createRunStateFacts, type RunAdmissionFact, type RunStepFact, type StoredQueueFact } from "../../storage/sqlite/run-state-facts.js";
 import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
 import { displayResult } from "../../storage/sqlite/preview-result.js";
@@ -19,6 +20,27 @@ export interface StepPresentation {
   startedAt?: string;
   endedAt?: string;
   outcome?: Extract<RunStepFact, { kind: "step-finished" }>["outcome"];
+}
+
+type StepExecution = Readonly<{ attempt: number; spanPath: string; startedAt?: string | undefined; endedAt?: string | undefined; outcome?: string | undefined }>;
+
+export function executionInstant({ startedAt, endedAt }: Pick<StepExecution, "startedAt" | "endedAt">): string {
+  return startedAt ?? endedAt ?? "";
+}
+
+export function sinceRetry(executions: readonly StepExecution[], attempt: number): (at: string) => boolean {
+  const earlier = executions.filter(execution => execution.attempt < attempt).map(executionInstant);
+  const last = earlier.reduce((latest, at) => at > latest ? at : latest, "");
+  return at => at > last;
+}
+
+export function recordedSteps(
+  executions: readonly StepExecution[], attempt: number, reviews: readonly Readonly<{ nodeId: string; at: string }>[],
+): readonly RecordedStep[] {
+  const recent = sinceRetry(executions, attempt);
+  const ran = executions.filter(execution => execution.attempt === attempt && execution.outcome !== "skipped")
+    .map(execution => ({ nodeId: nodeIdOfTaskSpanPath(execution.spanPath), at: executionInstant(execution) }));
+  return [...reviews.filter(({ at }) => recent(at)), ...ran];
 }
 
 export function runStatePresentation(run: RunRecord, source: Pick<ReturnType<typeof createRunStateFacts>, "list">) {
