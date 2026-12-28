@@ -15,7 +15,7 @@ import { runtimeProfiles } from "../../../src/models/config/define-runtime-isola
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV } from "../../../src/models/config/secrets.js";
 import * as shutdown from "../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 
-const overrides = vi.hoisted(() => ({ kind: "", inodeAlias: "" }));
+const overrides = vi.hoisted(() => ({ kind: "", inodeAlias: "", alternatePath: "" }));
 vi.mock("node:fs", async importOriginal => {
   const actual = await importOriginal<typeof import("node:fs")>();
   return {
@@ -23,7 +23,7 @@ vi.mock("node:fs", async importOriginal => {
     mkdtempSync: vi.fn(actual.mkdtempSync),
     realpathSync: new Proxy(actual.realpathSync, {
       apply(target, receiver, args) {
-        if (overrides.inodeAlias && args[0] === overrides.inodeAlias) return overrides.inodeAlias;
+        if (overrides.inodeAlias && args[0] === overrides.inodeAlias) return overrides.alternatePath || overrides.inodeAlias;
         return Reflect.apply(target, receiver, args);
       },
     }),
@@ -105,6 +105,7 @@ afterEach(() => {
     vi.unstubAllEnvs();
     overrides.kind = "";
     overrides.inodeAlias = "";
+    overrides.alternatePath = "";
     vi.mocked(tmpdir).mockReset();
     vi.restoreAllMocks();
     vi.clearAllMocks();
@@ -245,6 +246,49 @@ function registerAlias(target: string) {
   symlinkSync(target, alias, "junction");
   return alias;
 }
+
+function aliasDescendant(workspace: string, relative: string, protectedRoot: string) {
+  const alternate = join(sandbox, "alternate");
+  symlinkSync(workspace, alternate, "junction");
+  overrides.inodeAlias = protectedRoot;
+  overrides.alternatePath = join(alternate, relative);
+}
+
+it.each(["registered", "production", "temporary branches"] as const)("refuses a differently spelled %s descendant before pending inspection", async kind => {
+  const host = launch.currentApplicationDataHostFacts();
+  const temporary = kind === "temporary branches";
+  const workspace = temporary ? root : source;
+  const relative = temporary ? "nested" : join(".tracker", "data");
+  const child = join(workspace, relative);
+  if (temporary) mkdirSync(child);
+  if (kind === "registered") aliasDescendant(source, relative, registerAlias(child));
+  else {
+    const installed = temporary ? launch.branchProfilesRoot(host) : launch.installedApplicationDataWorkspace(host, "production");
+    symlinkSync(child, installed, "junction");
+    aliasDescendant(workspace, relative, installed);
+  }
+  const inspect = vi.spyOn(shutdown, "readPendingShutdownBackup");
+  const clone = vi.spyOn(rehearsal, "copyDisposableProfile");
+  await refusedBeforeCopy("disposable-profile-aliases-installed-profile");
+  assert.equal(inspect.mock.calls.length, 0);
+  assert.equal(clone.mock.calls.length, 0);
+  assert.deepEqual(readdirSync(root), temporary ? ["nested"] : []);
+  assert.deepEqual(readFileSync(join(source, queue)), bytes);
+});
+
+it("refuses a differently spelled registered descendant when reopening a fresh copy", async () => {
+  assert.equal(await copy(), 0);
+  const [folder] = readdirSync(root);
+  const target = join(root, folder);
+  const relative = join(".tracker", "data");
+  aliasDescendant(target, relative, registerAlias(join(target, relative)));
+  const { assertDisposableDirectory } = await import("../../../src/backend/app/config/runtime-isolation.js");
+  const host = launch.currentApplicationDataHostFacts();
+  assertDisposableDirectory(root, host, "temporary");
+  assert.throws(() => assertDisposableDirectory(target, host), { message: "disposable-profile-aliases-installed-profile" });
+  assert.deepEqual(readFileSync(join(target, queue)), bytes);
+  assert.equal(vi.mocked(runDevDashboard).mock.calls.length, 0);
+});
 
 it.each(["temporary", "ancestor", "inode", "ancestor inode"] as const)("rejects a registered %s alias before reading pending state and on admission", async kind => {
   const temporary = join(root, "temporary");
