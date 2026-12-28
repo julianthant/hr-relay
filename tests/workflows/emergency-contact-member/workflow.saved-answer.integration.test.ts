@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AuthorityRepositories } from "../../../src/backend/storage/sqlite/authority-repositories.js";
-import { lifecycleCommandId, RunLifecycleRefusedError } from "../../../src/backend/runs/lifecycle/run-record-service.js";
+import { loseCheckAtEntry } from "../../support/helpers/backend/held-check-renewal.js";
 import { pauseAtPrerequisite, recoverInterruptedCheck, requireTaskProof } from "../../support/helpers/backend/held-check-interrupts.js";
 import { emergencyContactVerdict } from "../../../src/backend/systems/ucpath/contact-verdict.js";
 import { composeCommandRequest } from "../../../src/dashboard/app/commands/command-dispatch.js";
@@ -420,39 +419,7 @@ it.each(["entry", "replay"] as const)("restores Saved after worker loss at asser
   const { database, execution } = f;
   const { lifecycle } = execution;
   const nodeId = "reference-fields-read-contacts";
-  const transact = database.withAuthorityTransaction.bind(database);
-  let released = false;
-  const release = () => {
-    const run = database.authority.runs.get(runId);
-    assert.ok(run?.lifecycle.state === "running" && run.lifecycle.currentNodeId === nodeId);
-    released = true;
-    const claim = { workerId: run.lifecycle.workerId, claimGeneration: run.claimGeneration };
-    const result = lifecycle.requeue({ commandId: randomUUID(), runId, claim, expectedVersion: run.version, cause: "recovery" });
-    assert.ok(result.state === "recovery-required" && result.parked);
-    throw new RunLifecycleRefusedError({ state: "refused", refusal: { reason: "lost" } });
-  };
-  const intercept = vi.spyOn(database, "withAuthorityTransaction").mockImplementation(<Result>(work: (ports: AuthorityRepositories) => Result) => {
-    if (released || database.hasOpenTransaction()) return transact(work);
-    if (boundary === "replay") {
-      const current = database.authority.runs.get(runId);
-      assert.ok(current);
-      const key = { runId, nodeId, claimGeneration: current.claimGeneration };
-      if (database.authority.timelineEvents.get(lifecycleCommandId("timeline-checkpoint-replayed", key))) release();
-    }
-    const result = transact(work);
-    const current = database.authority.runs.get(runId);
-    if (boundary === "entry" && current?.lifecycle.state === "running" && current.lifecycle.currentNodeId === nodeId) release();
-    return result;
-  });
-  try {
-    await execution.execute(f.run, world.SIGNAL);
-  } finally { intercept.mockRestore(); }
-  assert.equal(released, true);
-  const parked = database.authority.runs.get(runId);
-  assert.ok(parked?.lifecycle.state === "parked-write");
-  const id = lifecycleCommandId("timeline-checkpoint-replayed", { runId, nodeId, claimGeneration: parked.claimGeneration });
-  assert.equal(Boolean(database.authority.timelineEvents.get(id)), boundary === "replay");
-  assert.equal(database.authority.runStateFacts.list(runId).at(-1)?.fact.kind, "claimed");
+  const parked = await loseCheckAtEntry(f, { runId, nodeId, boundary }, () => execution.execute(f.run, world.SIGNAL));
   await queueAnswer(f, runId);
   const queued = database.authority.runs.get(runId);
   assert.ok(queued?.lifecycle.state === "queued");

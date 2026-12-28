@@ -1,3 +1,4 @@
+import { loseCheckAtEntry } from "../../support/helpers/backend/held-check-renewal.js";
 import { requireReplayProof } from "../../support/helpers/backend/held-check-replays.js";
 import { selectRunRuntime } from "../../../src/backend/runs/settings/run-settings.js";
 import { recoverInterruptedCheck } from "../../support/helpers/backend/held-check-interrupts.js";
@@ -493,5 +494,19 @@ it.each([
   expect(runs.get(runId)).toEqual(paused);
   expect(writeIntents.get(intent.writeIntentId)).toEqual(pending);
   expect(writeAttempts.listByIntent(intent.writeIntentId)).toEqual(attempts);
+  expect(f.events.filter(event => event === "save")).toHaveLength(1);
+});
+
+it.each(["cold", "held"] as const)("restores a Check lost at signer-route entry without crediting the branch through %s", async recovery => {
+  const f = await world.run({ failSave: "after" });
+  const events = [...f.events];
+  const { runId } = f;
+  const parked = await loseCheckAtEntry(f, { runId, nodeId: "signer-route", boundary: "entry" }, f.recheck);
+  expect(answerSave(f, "recheck-write").state).toBe("applied");
+  const queued = f.database.authority.runs.get(runId);
+  if (queued?.lifecycle.state !== "queued") throw new Error("Expected the second signer Check");
+  requireLifecycleApplied(f.execution.lifecycle.pause({ commandId: randomUUID(), runId, expectedVersion: queued.version, origin: "shutdown" }));
+  recoverInterruptedCheck(f, parked, oathCompiled.descriptor, recovery);
+  expect(f.events).toEqual(events);
   expect(f.events.filter(event => event === "save")).toHaveLength(1);
 });
