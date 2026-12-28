@@ -103,7 +103,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     expect(await shownFacts(row(RUNNING)), "a fact that does not fit whole is left out").toEqual({ text: "EID 10000002 · HR status: Leave with pay", indent: 0 });
     expect(await shownFacts(row("Gray Novak")), "the next fact takes the place of a first one that is too long").toEqual({ text: "EID 10000003 · HR status: Active", indent: 0 });
     expect(await factsLineHeight(row("Blake Moreno")), "no empty line when no fact fits").toBeLessThan(1);
-    await saveStateFrame(page, STORY, viewport.width);
+    await saveStateFrame(page, `${STORY}/hover`, viewport.width);
 
     await row("Gray Novak").hover();
     expect(await shownButtons(page)).toEqual(["Rerun", "Delete run"]);
