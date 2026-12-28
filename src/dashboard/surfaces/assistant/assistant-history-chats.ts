@@ -58,6 +58,8 @@ async function selectChat(store: HistoryStore, selection: Selection, served: Ser
     const readback = await refresh(store, id);
     store.signal.throwIfAborted();
     const verified = readback === revision ? revision : undefined;
+    if (revision !== undefined && readback === null) throw Error('HUB_CHAT_UNAVAILABLE');
+    if (verified === undefined) title?.revoke();
     if (selection.navigation?.aborted) return verified;
     if (!store.view.chats.some(chat => chat.id === id) || !store.conversations.has(id)) throw Error('HUB_CHAT_UNAVAILABLE');
     if (!loaded) store.fresh.set(id, { changes });

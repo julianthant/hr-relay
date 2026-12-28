@@ -37,10 +37,14 @@ export function createHistoryStore(client: HistoryClient, profileId: string, sig
   };
 }
 
-export function changed(store: HistoryStore): void {
+function reconcileTitles(store: HistoryStore, view: AssistantHistoryView) {
   for (const [id, title] of store.titles) {
-    if (!store.view.chats.some(chat => chat.id === id && chat.title === 'New chat')) title.revoke();
+    if (!view.chats.some(chat => chat.id === id && chat.title === 'New chat')) title.revoke();
   }
+}
+
+export function changed(store: HistoryStore): void {
+  reconcileTitles(store, store.view);
   for (const listener of store.listeners) listener();
 }
 
@@ -114,8 +118,12 @@ export function observe(store: HistoryStore, conversation: AssistantM1Conversati
 export const readBounded = <Value>(signal: AbortSignal, read: (signal: AbortSignal) => Promise<Value>): Promise<Value> =>
   readWithDeadline(current => read(AbortSignal.any([signal, current])), 'DASHBOARD_READ_FAILED', undefined, signal);
 
-export const readServedList = (store: HistoryStore, signal = store.signal): Promise<AssistantHistoryWire> =>
-  readBounded(signal, current => store.client.assistantHistory(current));
+export async function readServedList(store: HistoryStore, signal = store.signal): Promise<AssistantHistoryWire> {
+  const list = await readBounded(signal, current => store.client.assistantHistory(current));
+  signal.throwIfAborted();
+  reconcileTitles(store, list);
+  return list;
+}
 
 export function inTurn<T>(store: HistoryStore, readList: () => Promise<T>): Promise<T> {
   const next = Promise.allSettled([store.lists]).then(readList);
@@ -171,7 +179,8 @@ export async function refresh(store: HistoryStore, id: string, scope: 'chat' | '
   }
   const [chat, list] = await Promise.all([readChat(store, id), inTurn(store, () => readServed(store))]);
   const row = list.chats.find(item => item.id === id);
-  if (chat.id === id && row?.revision === chat.revision && row.title === chat.title) return row.revision;
+  if (!row || chat.id !== id) return null;
+  if (row.revision === chat.revision && row.title === chat.title) return row.revision;
 }
 
 export function requireRevision(store: HistoryStore, id: string): number {
