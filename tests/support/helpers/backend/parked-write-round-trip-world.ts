@@ -195,6 +195,7 @@ function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<
 
   const resolve = (workflowId: string) => workflowId === resolutionDescriptor.id ? resolutionDescriptor : undefined;
   const kernel = createCommandKernel({
+    applicationQuitAvailable: true,
     lifecycle: new RunRecordService({ database, clock, resolveDescriptor: resolve, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
     appVersion: "0.1.0",
     configIdentity: { configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId },

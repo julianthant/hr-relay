@@ -58,12 +58,12 @@ async function shutdown(harness: Awaited<ReturnType<typeof roundTrip>>, database
         operatorEdit(harness, "pause");
         operatorEdit(harness, "resume");
       }
-      if (boundary === "all") {
+      if (boundary === "all" || boundary === "quit") {
         const runtime = database.authority.runtimeConfig.get();
         assert.ok(runtime);
-        const result = harness.kernel.execute({ family: "application", type: "pause-all", commandId: randomUUID(),
+        const result = harness.kernel.execute({ family: "application", type: boundary === "quit" ? "pause-all-and-quit" : "pause-all", commandId: randomUUID(),
           requestedBy: "local-operator", requestedAt: clock.now().toISOString(), source: "dashboard",
-          target: { runtimeGeneration: runtime.generation }, payload: { targets: [{ runId, expectedVersion: run.version }] } });
+          target: { runtimeGeneration: runtime.generation }, payload: { targets: [{ runId, expectedVersion: run.version }], ...(boundary === "quit" ? { confirmed: true } : {}) } });
         assert.equal(result.state, "applied");
         return;
       }
@@ -74,7 +74,7 @@ async function shutdown(harness: Awaited<ReturnType<typeof roundTrip>>, database
     assert.deepEqual(report.outcomes[0], { state: "abandoned", runId, reason: "paused" });
     assert.deepEqual(database.authority.runs.get(runId)?.lifecycle, { state: "queued", requeuedFrom: "recovery" });
   }
-  if (origin !== "shutdown" && boundary !== undefined) request();
+  if (boundary === "quit" || origin !== "shutdown" && boundary !== undefined) request();
   await activity.awaitCancellation();
   assert.equal(database.authority.runs.admission().state, origin === "sign-out" && !boundary ? "open" : "draining");
   const reopened = harness.restart().database;
@@ -85,7 +85,7 @@ async function shutdown(harness: Awaited<ReturnType<typeof roundTrip>>, database
   resumeSystemPausedRuns(reopened, testRunService(reopened, clock));
   return reopened;
 }
-type Boundary = "worker" | "running withdrawal" | "all" | "validating" | "running" | "withdraw" | "released" | "raced" | "overlap";
+type Boundary = "quit" | "worker" | "running withdrawal" | "all" | "validating" | "running" | "withdraw" | "released" | "raced" | "overlap";
 async function queueCheck(origin: typeof origins[number]) {
   const descriptor = origin === "read-back" ? writeFixtureSaveDescriptor : writeFixtureDescriptor;
   const harness = await roundTrip(descriptor, undefined, descriptor);
@@ -232,7 +232,7 @@ function assertPauseProof(reopened: AuthorityDatabase, lifecycle: ReturnType<typ
   const pending = parkedIntent(reopened);
   const withdrawals = boundary === "withdraw" || boundary === "released" || boundary === "worker" || boundary === "running withdrawal";
   const extra = withdrawals ? ["missing Resume", "ambiguous Resume", "missing outcome", "stale outcome", "wrong outcome"] : [];
-  if (withdrawals || pause.pause.origin === "operator") extra.push("missing Pause audit", "stale Pause audit");
+  if (withdrawals || boundary === "quit" || pause.pause.origin === "operator") extra.push("missing Pause audit", "stale Pause audit");
   const wrongId = lifecycleCommandId("operator-pause", pause.pause.commandId);
   const wrongOrigin = pause.pause.origin === "operator" ? "shutdown" : "operator";
   for (const hidden of [...proof.values(), ...extra, ...claimFaults, ...claimFaults.map(key => "park " + key), "first worker", "wrong origin", "duplicate generation"]) {
@@ -247,7 +247,7 @@ function assertPauseProof(reopened: AuthorityDatabase, lifecycle: ReturnType<typ
         } },
         commandAudits: { ...repositories.commandAudits, findByCommand: id => {
           const audit = repositories.commandAudits.findByCommand(id);
-          if (audit?.request.type === "pause" || audit?.request.type === "pause-all" || audit?.request.type === "pause-worker") {
+          if (audit?.request.type === "pause" || audit?.request.type === "pause-all" || audit?.request.type === "pause-all-and-quit" || audit?.request.type === "pause-worker") {
             if (hidden === "missing Pause audit") return undefined;
             if (hidden === "stale Pause audit") return { ...audit, versionChanges: [] };
           }
@@ -302,11 +302,11 @@ function rejectCompetingPauses(database: AuthorityDatabase, version: number) {
     }), error => error === rollback);
   }
 }
-it.each(["withdraw", "released", "raced", "overlap", "all", "worker", "running withdrawal"] as const)("recovers an interrupted Check across %s revisions with an exact executor release", async boundary => {
+it.each(["withdraw", "released", "raced", "overlap", "all", "quit", "worker", "running withdrawal"] as const)("recovers an interrupted Check across %s revisions with an exact executor release", async boundary => {
   const source = boundary === "all" || boundary === "raced" || boundary === "overlap" ? "operator" : "shutdown";
   await exerciseCheck("original", true, boundary, source);
 });
-it.each(["withdraw", "released", "raced", "overlap", "all", "worker", "running withdrawal"] as const)("allows manual Resume and cold restoration without a hold after %s", async boundary => {
+it.each(["withdraw", "released", "raced", "overlap", "all", "quit", "worker", "running withdrawal"] as const)("allows manual Resume and cold restoration without a hold after %s", async boundary => {
   const source = boundary === "all" || boundary === "raced" || boundary === "overlap" ? "operator" : "shutdown";
   await resumeWithoutHold(source, boundary);
 });
