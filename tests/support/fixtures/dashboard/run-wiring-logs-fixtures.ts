@@ -64,3 +64,16 @@ export function openIdentityGate(selected: LogSelection, label: string) {
     availableSections: ["logs", "identity-gate"],
   });
 }
+
+export function runningDetail(selected: LogSelection, next: boolean) {
+  const events = ["Read request", "Check dates"].slice(0, next ? 2 : 1).map((label, index) => {
+    const categoryKey = index === 0 ? "first" : "dates";
+    const native = nativeOf(RUN, index + 2, categoryKey);
+    return { native, categoryKey, noteId: native.eventId, sequence: index, at: AT, label,
+      state: next && index === 0 ? "done" : "active", notRun: { state: "absent", reason: "ran" } };
+  });
+  const steps = events.map(({ categoryKey, label, state }) => ({
+    key: categoryKey, label, state, members: [{ nodeId: categoryKey, categoryKey, label, state }],
+  }));
+  return RunDetailWireSchema.parse({ ...detail(selected), timeline: { steps, events } });
+}
