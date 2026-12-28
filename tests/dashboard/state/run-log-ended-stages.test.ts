@@ -4,7 +4,7 @@ import { NotePageSchema, RunDetailWireSchema } from "../../../src/models/dashboa
 import { projectRunLogs } from "../../../src/dashboard/state/run-log-projection.js";
 import { AT, detail, nativeOf, OTHER, page, RUN } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
 
-type State = "pending" | "done" | "skipped" | "failed" | "cancelled" | "active";
+type State = "pending" | "done" | "skipped" | "failed" | "cancelled" | "active" | "blocked";
 type Member = readonly [nodeId: string, state: State, durationSec?: number, additionalNodeIds?: readonly string[]];
 type Recorded = readonly [span: string, state: State, attempt?: number, unplaced?: true];
 type Stage = readonly [key: string, state: State, members: readonly Member[]];
@@ -175,12 +175,22 @@ describe("a cancelled run whose stopping step was not recorded", () => {
     assert.deepEqual(timeline.map(stage => stage.state === "cancelled"), stages.map(([, state]) => state === "cancelled"));
   });
 
-  it("still says Not reached after a step that was recorded as cancelled or left open", () => {
-    for (const state of ["cancelled", "active"] as const) {
-      const timeline = project(cancelled, [["stop", "cancelled", [["stopped", state, 1], ["children-run", "pending"]]], later]);
-      assert.deepEqual(labels(timeline), [[undefined, [undefined, "Not reached"]], ["Not reached", ["Not reached"]]], state);
-      assert.equal(timeline[0].durationLabel, "1s");
-    }
+  it("still says Not reached after a step that was recorded as cancelled", () => {
+    const timeline = project(cancelled, [["stop", "cancelled", [["stopped", "cancelled", 1], ["children-run", "pending"]]], later]);
+    assert.deepEqual(labels(timeline), [[undefined, [undefined, "Not reached"]], ["Not reached", ["Not reached"]]]);
+    assert.equal(timeline[0].durationLabel, "1s");
+  });
+
+  const lastSteps: readonly Readonly<{ name: string; state: State; history: readonly Recorded[]; label: string }>[] = [
+    { name: "a step without a recorded end", state: "active", history: [["last#1.1", "active"]], label: "Not recorded" },
+    { name: "a review that is still open", state: "blocked", history: [["last", "blocked"]], label: "Not reached" },
+    { name: "a review that was approved and opened again", state: "blocked", history: [["last", "blocked"], ["last", "done"], ["last", "blocked"]], label: "Not recorded" },
+  ];
+  it.each(lastSteps)("says $label for the child runs after $name", ({ state, history, label }) => {
+    const timeline = project(cancelled, [["stop", "cancelled", [["last", state], ["children-run", "pending"]]], later], { history });
+    assert.equal(timeline[0].substeps[1].statusLabel, label);
+    assert.deepEqual(labels(timeline.slice(1)), [[label, [label]]]);
+    assert.equal(timeline[0].state, "cancelled");
   });
 });
 
@@ -209,6 +219,8 @@ describe.each(["failed", "cancelled"] as const)("a %s run that repeated the step
       "skipped in an earlier claim": ["Not recorded", [["stop#1.1", "skipped"], ["stop#2.1", stopped]]],
       "finished in an older attempt": ["Not recorded", [["stop#1.1", "done"], ["stop#2.1", stopped, 2]]],
       "earlier claim without a recorded end": ["Not recorded", [["stop#1.1", "active"], ["stop#2.1", stopped]]],
+      "only pass without a recorded end": ["Not recorded", [["stop#1.1", "active"]]],
+      "paused, then repeated without a recorded end": ["Not recorded", [["stop#1.1", "cancelled"], ["stop#2.1", "active"]]],
       "save checked again after it finished": ["Not recorded",
         [["stop/probe#1", "done"], ["stop/prepare#1", "done"], ["stop/commit#1", "done"], ["stop/verify#1", "done"], ["stop/reuse-probe#2", stopped]]],
       "save that may have been confirmed later": ["Not recorded", [["stop/probe#1", "done"], ["stop/prepare#1", "done"], ["stop/commit#1", stopped]]],
