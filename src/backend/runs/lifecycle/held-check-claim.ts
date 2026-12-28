@@ -205,6 +205,14 @@ function matchesRelease(commandId: string, runId: string, generation: number, { 
   return interrupted && commandId === lifecycleCommandId("executor-pause", { runId, generation, ...(pause ? { commandId: pause.request.commandId } : {}) });
 }
 
+function claimRevision(repositories: AuthorityRepositories, runId: string, progress: Progress, range: Range) {
+  const command = repositories.lifecycleJournal.findRunRevision(runId, range.version, progress.pause !== undefined);
+  if (!command || !revision(repositories, runId, command, range)) return undefined;
+  const parked = range.parked && range.version === range.through;
+  if (!parked && command.operation !== "pause" && !ownsClaim(command, runId, progress.claim)) return undefined;
+  return { command, parked };
+}
+
 function advancesClaim(run: RunRecord, command: ParkCommand, progress: Progress, version: number) {
   if (command.operation !== "renew-claim") {
     const next = workerPhase(run, command, progress, version);
@@ -221,14 +229,13 @@ export function checkClaimRelease(repositories: AuthorityRepositories, run: RunR
   const { runId } = run.envelope, generation = claim.claimGeneration;
   const progress: Progress = { nodes: [], claim, phase: "claimed", workerVersion: range.version, pause: undefined, interrupted: false };
   for (let version = range.version + 1; version <= range.through; version++) {
-    const command = repositories.lifecycleJournal.findRunRevision(runId, version, progress.pause !== undefined);
-    if (!command || !revision(repositories, runId, command, { ...range, version })) return undefined;
-    const parked = range.parked && version === range.through;
-    if (!parked && command.operation === "pause") {
+    const entry = claimRevision(repositories, runId, progress, { ...range, version });
+    if (!entry) return undefined;
+    const { command, parked } = entry;
+    if (command.operation === "pause") {
       if (!claimedInterrupt(repositories, run, version, progress)) return undefined;
       continue;
     }
-    if (!parked && !ownsClaim(command, runId, claim)) return undefined;
     if (parked || command.operation === "acknowledge-pause") {
       const answer = { ...range.answer, continuation: range.continuation, validating: progress.validating, running: progress.running, released: command.recordedAt };
       if (!parked && !matchesRelease(command.commandId, runId, generation, progress)) return undefined;

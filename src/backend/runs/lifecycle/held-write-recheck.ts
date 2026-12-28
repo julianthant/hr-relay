@@ -263,6 +263,13 @@ function verifyOriginal(repositories: AuthorityRepositories, intent: RequestedIn
   return originalPark(repositories, intent, event) && chain.reverse().every(entry => entry.verify(proved));
 }
 
+function parkedEdit(repositories: AuthorityRepositories, runId: string, version: number,
+  { lifecycle, continuation }: { lifecycle: ParkedLifecycle; continuation: Applied["continuation"] }) {
+  const restored = authenticatedPriorRestore(repositories, runId, lifecycle, version);
+  if (restored) return sameContinuation(restored.continuation, continuation) ? "restored" : undefined;
+  return authenticatedRename(repositories, runId, version, continuation) ? "renamed" : undefined;
+}
+
 function authenticatedLatestPark(repositories: AuthorityRepositories, run: RunRecord,
   check: Check, { parks, descriptor }: { parks: TimelineEvent[]; descriptor: AnyWorkflowDescriptor | undefined }): boolean {
   let { intent, queued } = check;
@@ -277,13 +284,12 @@ function authenticatedLatestPark(repositories: AuthorityRepositories, run: RunRe
       return !history.length && verifyOriginal(repositories, intent, event, chain);
     }
     if (!renewed) {
-      const restored = authenticatedPriorRestore(repositories, run.envelope.runId, lifecycle, version);
-      if (!restored) {
-        if (!authenticatedRename(repositories, run.envelope.runId, version, queued.continuation)) return false;
+      const edit = parkedEdit(repositories, run.envelope.runId, version, { lifecycle, continuation: queued.continuation });
+      if (!edit) return false;
+      if (edit === "renamed") {
         version--;
         continue;
       }
-      if (!sameContinuation(restored.continuation, queued.continuation)) return false;
     }
     const prior = priorCheck(intent, history, Boolean(renewed));
     if (!prior) return false;
