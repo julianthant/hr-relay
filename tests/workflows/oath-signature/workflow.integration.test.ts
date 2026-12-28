@@ -1,5 +1,6 @@
+import { selectRunRuntime } from "../../../src/backend/runs/settings/run-settings.js";
 import { recoverInterruptedCheck } from "../../support/helpers/backend/held-check-interrupts.js";
-import { RunRecordService } from "../../../src/backend/runs/lifecycle/run-record-service.js";
+import { lifecycleCommandId, requireLifecycleApplied, RunRecordService } from "../../../src/backend/runs/lifecycle/run-record-service.js";
 import { randomUUID } from "node:crypto";
 import { testWorkerLifetime } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { requestOathResolution, staleOathResolutionDescriptor } from "../../support/helpers/backend/oath-signature-recovery.js";
@@ -447,5 +448,38 @@ it.each(["cold", "held"] as const)("restores the signer-route Check prefix after
   expect(nodes).toEqual(["signer-route"]);
   recoverInterruptedCheck(f, parked, oathCompiled.descriptor, recovery);
   expect(f.events).toEqual(events);
+  expect(f.events.filter(event => event === "save")).toHaveLength(1);
+});
+
+it.each([
+  ["foreign", ["unrelated"]], ["reordered", ["signature-save", "signer-route"]],
+  ["doubled", ["signer-route", "signer-route"]], ["extra", ["signer-route", "signature-save", "signature-profile"]],
+] as const)("refuses a %s signer Check prefix even under its current claim", async (_fault, nodes) => {
+  const f = await world.run({ failSave: "after" });
+  const { lifecycle } = f.execution;
+  const { runs, writeIntents, writeAttempts } = f.database.authority;
+  const intent = parkedSave(f);
+  const attempts = writeAttempts.listByIntent(intent.writeIntentId);
+  expect(answerSave(f, "recheck-write").state).toBe("applied");
+  const pending = writeIntents.get(intent.writeIntentId);
+  const workflow = oathCompiled.descriptor.id;
+  const { workerId } = testWorkerLifetime(f.database, workflow, 1);
+  const claimed = requireLifecycleApplied(lifecycle.claimNext({ commandId: randomUUID(), workerId, workflow, runtimeConfig: selectRunRuntime(f.database.authority) }));
+  if (claimed.lifecycle.state !== "claimed") throw new Error("Expected signer claim");
+  const { claimedAt } = claimed.lifecycle, { runId } = f, generation = claimed.claimGeneration;
+  const claim = { workerId, claimGeneration: generation };
+  let current = claimed;
+  for (const currentNodeId of [undefined, undefined, ...nodes]) {
+    const state = current === claimed ? "validating" : "running";
+    current = requireLifecycleApplied(lifecycle.workerTransition({ commandId: lifecycleCommandId("executor-transition", { runId, generation, version: current.version }),
+      runId, claim, lifecycle: { state, workerId, claimedAt, heartbeatAt: claimedAt, ...(currentNodeId ? { currentNodeId } : {}) } }));
+  }
+  const commandId = randomUUID();
+  requireLifecycleApplied(lifecycle.pause({ commandId, runId, expectedVersion: current.version, origin: "shutdown" }));
+  const paused = requireLifecycleApplied(lifecycle.acknowledgePause({ commandId: lifecycleCommandId("executor-pause", { runId, generation, commandId }), runId, claim }));
+  expect(lifecycle.resumePaused({ runId, expectedVersion: paused.version, commandId: randomUUID() })).toMatchObject({ state: "refused", refusal: { reason: "policy-refused" } });
+  expect(runs.get(runId)).toEqual(paused);
+  expect(writeIntents.get(intent.writeIntentId)).toEqual(pending);
+  expect(writeAttempts.listByIntent(intent.writeIntentId)).toEqual(attempts);
   expect(f.events.filter(event => event === "save")).toHaveLength(1);
 });
