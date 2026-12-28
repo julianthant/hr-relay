@@ -15,6 +15,7 @@ const dryRun: Ending = { status: "done", outcome: ended("partial", true) };
 const liveRun: Ending = { status: "done", outcome: ended("done-with-warnings") };
 const open = (status: string): Ending => ({ status, outcome: { state: "absent", reason: `run is ${status}` } });
 const childPreview = { state: "exercised", detail: "Previewed child changes without saving." } as const;
+const alreadyInUcpath = { state: "exercised", detail: "Already in UCPath; the form was not staged." } as const;
 const needsLiveRun = { state: "unavailable", detail: "Needs a result from a live run" } as const;
 
 const served = (preview: readonly Preview[], coverage: "full" | "partial" = "full") =>
@@ -68,6 +69,9 @@ describe("the timeline of a finished dry run", () => {
     { name: "a previewed child run", preview: childPreview, label: "Previewed" },
     { name: "a prepared publication", preview: { state: "exercised", detail: "Prepared and checked without saving. Historical partial preview; later stages were not recorded." }, label: "Previewed" },
     { name: "a filled form", preview: { state: "exercised", detail: "Filled, verified and captured without submitting", submitNotClicked: true }, label: "Previewed" },
+    { name: "a save UCPath already holds", preview: alreadyInUcpath, label: "Already present" },
+    { name: "a document OnBase already holds", preview: { state: "exercised", detail: "Already filed in OnBase; the import was not staged." }, label: "Already present" },
+    { name: "another save already completed", preview: { state: "exercised", detail: "Existing completion observed; the form was not staged. Historical partial preview; later stages were not recorded." }, label: "Already present" },
     { name: "a step that needs a live result", preview: needsLiveRun, label: "Not run" },
     { name: "a skipped step", preview: { state: "skipped", detail: "Not needed for this run" }, label: "Not run" },
     { name: "a completed step without a record", preview: { state: "exercised", detail: "Completed from recorded workflow evidence." }, label: "Not recorded" },
@@ -75,6 +79,18 @@ describe("the timeline of a finished dry run", () => {
   ] as const)("reads $name as $label", ({ preview, label }) => {
     const timeline = project(dryRun, [["save", "pending", [["save-it", "pending"]]]], { dryRunPreview: served([{ id: "save-it", ...preview }]) });
     assert.deepEqual(labels(timeline), [[label, [label]]]);
+  });
+
+  it.each([
+    { beside: "finished work", members: [["plan", "done", 3], ["save", "pending"]], label: "Already present" },
+    { beside: "a previewed child run", members: [["children-run", "pending"], ["save", "pending"]], label: "Previewed" },
+    { beside: "a step that needs a live result", members: [["save", "pending"], ["receipt", "pending"]], label: "Partly run" },
+    { beside: "a step the result does not list", members: [["save", "pending"], ["unlisted", "pending"]], label: "Partly recorded" },
+  ] as const)("reads an earlier save beside $beside as $label", ({ members, label }) => {
+    const [stage] = project(dryRun, [["write", "pending", members]],
+      { dryRunPreview: served([{ id: "children-run", ...childPreview }, { id: "save", ...alreadyInUcpath }, { id: "receipt", ...needsLiveRun }]) });
+    assert.equal(stage.statusLabel, label);
+    assert.equal(stage.substeps.find(step => step.id === "save")?.statusLabel, "Already present");
   });
 
   it("separates a stage that was only previewed from one that also needed a live result", () => {

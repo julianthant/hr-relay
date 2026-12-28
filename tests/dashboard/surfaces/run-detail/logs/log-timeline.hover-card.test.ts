@@ -4,8 +4,11 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import { TooltipProvider } from "../../../../../src/dashboard/ds/ui.js";
+import { endedTimeline } from "../../../../../src/dashboard/state/run-log-ended-stages.js";
 import { LogTimeline } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline.js";
 import type { LogTimelineStage } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
+import { DryRunPreviewWireSchema, RunDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
+import { AT, detail } from "../../../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
 
 const stages: readonly LogTimelineStage[] = [
   { id: "a", stepId: "a", label: "Read hire data", state: "active", time: "09:10:00", substeps: [
@@ -27,6 +30,15 @@ async function mount(items = stages) {
   root = createRoot(host);
   await act(async () => root?.render(createElement(TooltipProvider, null, createElement(LogTimeline, { stages: items, onJump: () => undefined }))));
 }
+function endedRun(status: "done" | "cancelled", preview?: unknown) {
+  const base = detail();
+  const outcome = { state: "terminal", completedAt: AT, ...(status === "done" ? { result: "partial", rehearsal: true } : { result: status }) };
+  return { detail: RunDetailWireSchema.parse({ ...base, header: { ...base.header, status }, outcome }),
+    preview: preview === undefined ? undefined : DryRunPreviewWireSchema.parse(preview) };
+}
+const strip = () => Array.from(document.querySelectorAll("nav button"), button => [button.ariaLabel, button.querySelector(".log-meta > span")?.textContent]);
+const cardText = () => [document.querySelector(".log-step-card-meta")?.textContent,
+  ...Array.from(document.querySelectorAll(".log-step-card-rows li"), row => row.textContent)];
 const focus = (label: RegExp) => act(async () => { (Array.from(document.querySelectorAll<HTMLElement>("nav button")).find(b => label.test(b.getAttribute("aria-label") ?? "")))?.focus(); });
 
 describe("Logs timeline hover card", () => {
@@ -91,5 +103,19 @@ describe("Logs timeline hover card", () => {
     await focus(/Save contacts/u);
     assert.equal(document.querySelector(".log-step-card-meta")?.textContent, "Partly run · 3s");
     assert.deepEqual(Array.from(document.querySelectorAll(".log-step-card-rows li"), row => row.textContent), ["Plan the save3s", "SaveNot run"]);
+  });
+
+  const save: LogTimelineStage = { id: "save", stepId: "save", label: "Save contacts", state: "pending", time: "09:10:00", durationLabel: "3s", substeps: [
+    { id: "plan", label: "Plan the save", state: "completed", durationLabel: "3s" }, { id: "write", label: "Save", state: "pending" }] };
+
+  it.each([
+    { result: "an earlier save", label: "Already present", bar: "Already present", preview: { state: "available", coverage: "full", stages: [
+      { id: "write", label: "Save", state: "exercised", detail: "Already in UCPath; the form was not staged." }] } },
+    { result: "an unreadable result", label: "Not recorded", bar: "Partly recorded", preview: { state: "unavailable", reason: "preview-result-unreadable" } },
+  ])("shows $result in the bar, name and card of a finished dry run", async ({ label, bar, preview }) => {
+    await mount(endedTimeline([save], endedRun("done", preview)));
+    assert.deepEqual(strip(), [[`Save contacts · ${bar} · 09:10:00 · 3s`, bar]]);
+    await focus(/Save contacts/u);
+    assert.deepEqual(cardText(), [`${bar} · 3s`, "Plan the save3s", `Save${label}`]);
   });
 });
