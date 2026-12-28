@@ -41,10 +41,17 @@ function publishUntilContinuity(point: string, target: string, machine: ReturnTy
   try {
     assert.throws(() => mutatingOperation ? machine.machine.publishProfileOperation(point === "later removal" ? operation.operationId : operation)
       : machine.machine.publishProfileRegistry(before, next), /interrupt continuity/u);
-  } finally {
-    stop.mockRestore();
-  }
+  } finally { stop.mockRestore(); }
   return { intent, operation, mutatingOperation, before, next };
+}
+
+async function restartUnchanged(run: Restart, conflict: boolean) {
+  await run.renew();
+  const evidence = run.evidence();
+  if (conflict) await assert.rejects(run.start());
+  else await run.start();
+  assert.deepEqual(run.evidence(), evidence);
+  await assertRuntimeLifetimeHeld(run.lifetime());
 }
 
 export async function checkPublication(point: string, target: string, run: Restart) {
@@ -53,12 +60,7 @@ export async function checkPublication(point: string, target: string, run: Resta
   const { intent, operation, mutatingOperation, before, next } = interruptPublication(point, target, run);
   assert.ok(existsSync(intent));
   if (point === "later conflict") writeFileSync(join(target, ".tracker", "data", "machine", "profiles.json"), JSON.stringify(before));
-  await run.renew();
-  const evidence = run.evidence();
-  if (point === "later conflict") await assert.rejects(run.start());
-  else await run.start();
-  assert.deepEqual(run.evidence(), evidence);
-  await assertRuntimeLifetimeHeld(run.lifetime());
+  await restartUnchanged(run, point === "later conflict");
   if (point === "later conflict") return;
   const resumed = acquireEntrypointAdmission(target, "exclusive", run.lifetime());
   try {
@@ -87,7 +89,7 @@ export async function refuseUnsyncedJournal(target: string, run: Restart) {
   await run.renew();
 }
 
-const invalidSessions = ["wrong epoch", "wrong selection", "selected done", "selected cancelling", "ready prepared", "ready commit", "wrong epoch with lock"];
+const invalidSessions = ["wrong epoch", "wrong selection", "selected done", "selected cancelling", "ready prepared", "ready commit", "wrong epoch with lock", "wrong selection with lock", "ready commit with lock"];
 export const logoutCases = ["selected", "revoked", "cancelling", "ready done", "done", "prepared", "commit before", "commit after",
   "stale done", "stale prepared", "stale commit", "selected deletion", ...invalidSessions];
 
@@ -95,15 +97,24 @@ const unsettled = ["selected deletion", "selected", "revoked", "cancelling", "se
 function settlementFor(point: string, baseline: string, stale: string, stoppedAt: string) {
   if (unsettled.includes(point)) return {};
   const phase = point.includes("commit") ? "commit-intent" : point.endsWith("prepared") ? "prepared" : "done";
-  const before = point === "commit after" || point === "stale prepared" || point === "stale commit" ? stale : baseline;
+  const before = ["commit after", "stale prepared", "stale commit"].includes(point) ? stale : baseline;
   const after = point === "commit before" || point.startsWith("stale") ? stale : baseline;
   return { settlement: { phase, before, ...(phase === "prepared" ? {} : { after }), stoppedAt, processId: process.pid, requests: [] } };
 }
 
+function publishLogoutSession(registry: ReturnType<typeof createProfileRegistry>, point: string, profileId: string, peerId: string) {
+  if (!point.startsWith("selected")) registry.advanceSession(point.startsWith("wrong selection") ? peerId : null);
+  if (!["selected", "selected deletion", "selected done", "revoked"].includes(point)) registry.update(profileId, { lifecycle: "cancelling" });
+  if (point.startsWith("ready ")) registry.update(profileId, { lifecycle: "ready" });
+  if (point.startsWith("wrong epoch")) registry.advanceSession(null);
+}
+
 export function seedLayoutLogout(target: string, point: string, lifetime: ReturnType<Restart["lifetime"]>) {
   if (![...logoutCases, "configuring logout", "complete logout"].includes(point)) return;
-  const journal = structuredClone(readFixedLayoutIntent(target)), last = journal?.profiles[1], first = journal?.profiles[0];
-  assert.ok(journal && last && first);
+  const journal = structuredClone(readFixedLayoutIntent(target));
+  assert.ok(journal);
+  const [first, last] = journal.profiles;
+  assert.ok(first && last);
   const root = join(journal.sourceWorkspace, ".tracker"), data = join(root, "data"), control = join(root, "control");
   const database = journal.data.find(row => row.path === "profiles/" + last.profileId + "/state.db");
   assert.ok(database);
@@ -119,10 +130,7 @@ export function seedLayoutLogout(target: string, point: string, lifetime: Return
       sessionGeneration: original.sessionGeneration, source: { database: { device: database.device, inode: database.inode } }, at, phase: "admitted",
       ...settlementFor(point, baseline, stale, at) });
     machine.machine.publishProfileOperation(last.logout);
-    if (!point.startsWith("selected")) registry.advanceSession(point === "wrong selection" ? first.profileId : null);
-    if (!["selected", "selected deletion", "selected done", "revoked"].includes(point)) registry.update(last.profileId, { lifecycle: "cancelling" });
-    if (point.startsWith("ready ")) registry.update(last.profileId, { lifecycle: "ready" });
-    if (point.startsWith("wrong epoch")) registry.advanceSession(null);
+    publishLogoutSession(registry, point, last.profileId, first.profileId);
     assert.deepEqual(machine.machine.readProfileOperations(), [last.logout]);
   } finally { machine.release(); }
   if (point.endsWith("with lock")) writeFileSync(join(control, "stopped-store-" + first.profileId + ".lock"), "peer", { mode: 0o600 });
@@ -137,10 +145,7 @@ async function checkLogout(target: string, run: Restart, point: string) {
   const logout = readFixedLayoutIntent(target)?.profiles[1]?.logout;
   assert.ok(logout);
   assert.equal(logout.settlement === undefined, unsettled.includes(point));
-  await run.renew();
-  const before = run.evidence();
-  await run.start();
-  assert.deepEqual(run.evidence(), before);
+  await restartUnchanged(run, false);
   await initializeRegisteredPersonStores(target, run.lifetime(), { primaryDisplay: null });
   const machine = acquireEntrypointAdmission(target, "exclusive", run.lifetime());
   try {
@@ -151,10 +156,7 @@ async function checkLogout(target: string, run: Restart, point: string) {
     assert.deepEqual(machine.machine.readProfileOperations(), []);
     assert.equal(createProfileRegistry(machine).advanceSession(logout.profileId), logout.sessionGeneration + 2);
   } finally { machine.release(); }
-  await run.renew();
-  const later = run.evidence();
-  await run.start();
-  assert.deepEqual(run.evidence(), later);
+  await restartUnchanged(run, false);
 }
 
 export function changeLayoutLogout(target: string) {
@@ -279,12 +281,7 @@ async function checkDeletion(point: string, target: string, run: Restart) {
       writeFileSync(file, JSON.stringify({ ...intent, prior: { ...intent.prior, revision: intent.prior.revision + 1 } }) + "\n");
     }
   }
-  await run.renew();
-  const evidence = run.evidence();
-  if (conflict) await assert.rejects(run.start());
-  else await run.start();
-  assert.deepEqual(run.evidence(), evidence);
-  await assertRuntimeLifetimeHeld(run.lifetime());
+  await restartUnchanged(run, conflict);
   if (conflict) return;
   await initializeRegisteredPersonStores(target, run.lifetime(), { primaryDisplay: null });
   assert.equal(existsSync(journal), false);
