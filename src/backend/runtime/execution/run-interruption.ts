@@ -32,17 +32,23 @@ function controlFailure(base: ExecutionBase, error: unknown) {
 
 async function acknowledgePause(base: ExecutionBase, failure: RunTerminalAdmissionLostError | RunPauseRequestedError, settleControl: ReturnType<typeof controlSettlement>) {
   const { deps, claim, runId, getRun, requireOriginalClaim, checkCancellation } = base;
-  const current = getRun();
-  requireOriginalClaim(current);
-  checkCancellation(current);
-  if (!(failure instanceof RunTerminalAdmissionLostError) || current.version > failure.admissionVersion) {
-    const released = await settleControl(() => requireLifecycleApplied(deps.lifecycle.acknowledgePause({
+  if (failure instanceof RunTerminalAdmissionLostError) {
+    const current = getRun();
+    requireOriginalClaim(current);
+    checkCancellation(current);
+    if (current.version <= failure.admissionVersion) return;
+  }
+  const released = await settleControl(() => {
+    const current = getRun();
+    requireOriginalClaim(current);
+    checkCancellation(current);
+    return requireLifecycleApplied(deps.lifecycle.acknowledgePause({
       commandId: lifecycleCommandId("executor-pause", { runId, generation: claim.claimGeneration, ...(current.pause === undefined ? {} : { commandId: current.pause.commandId }) }),
       runId, claim,
-    })));
-    const unpausedReason = failure instanceof RunPauseRequestedError ? "resumed" : "requeued";
-    return { state: "handled" as const, outcome: RunExecutionOutcomeSchema.parse({ state: "abandoned", runId, reason: released.pause === undefined ? unpausedReason : "paused" }) };
-  }
+    }));
+  });
+  const unpausedReason = failure instanceof RunPauseRequestedError ? "resumed" : "requeued";
+  return { state: "handled" as const, outcome: RunExecutionOutcomeSchema.parse({ state: "abandoned", runId, reason: released.pause === undefined ? unpausedReason : "paused" }) };
 }
 
 async function cancelOrAbandon(base: ExecutionBase, failure: unknown, error: unknown,

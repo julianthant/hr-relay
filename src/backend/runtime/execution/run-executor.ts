@@ -175,7 +175,7 @@ export async function executeClaimedRun(
   const { getRun, instant } = base;
   const hold = prerequisiteHold(base);
   const terminalizeAsFailure: RunExecutionContext["terminalizeAsFailure"] = failure => hold?.(failure) ?? terminalize(base, failure);
-  const context: RunExecutionContext = { ...base, terminalizeAsFailure, boundInputIdentity, labelOf };
+  const context: RunExecutionContext = { ...base, transitionTo: base.transitionFor(hold !== undefined), terminalizeAsFailure, boundInputIdentity, labelOf };
   try {
     return await interpret(context, base);
   } catch (error) {

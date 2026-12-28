@@ -84,7 +84,7 @@ function taskSteps(base: ReturnType<typeof claimControl>, recordSteps: RunExecut
     else deps.authority.afterAuthorityCommit(emitStepEnd);
   };
 
-  const transitionTo: RunExecutionContext["transitionTo"] = async (lifecycle, step) => {
+  const transitionFor = (recheck: boolean): RunExecutionContext["transitionTo"] => async (lifecycle, step) => {
     if (step !== undefined && taskStepPending()) throw new Error("run-task-step-already-started");
     const transition = () => {
       const current = getRun();
@@ -96,12 +96,12 @@ function taskSteps(base: ReturnType<typeof claimControl>, recordSteps: RunExecut
       }
       return next;
     };
-    const next = step === undefined ? transition() : deps.authority.withAuthorityTransaction?.(transition);
+    const next = step === undefined && !recheck ? transition() : deps.authority.withAuthorityTransaction?.(transition);
     if (next === undefined) throw new Error("run-step-transaction-unavailable");
     await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
     return next;
   };
-  return { taskStepPending, retainTaskStep, finishTaskStep, transitionTo };
+  return { taskStepPending, retainTaskStep, finishTaskStep, transitionFor };
 }
 
 function diagnostics(base: ReturnType<typeof claimControl>) {
