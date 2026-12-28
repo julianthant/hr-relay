@@ -18,18 +18,51 @@ import { SheetsV2 } from '../../../../../src/dashboard/surfaces/spreadsheets/des
 import { createDashboardAppMount } from '../../../../support/helpers/dashboard/dashboard-app-mount.js';
 import { loadLazyPages } from '../../../../support/helpers/dashboard/lazy-pages.js';
 import { createRunJourneyWorld } from '../../../../support/helpers/dashboard/run-journey-world.js';
-import { captureNode, startOwnedChild } from '../../../../support/helpers/owned-child.js';
+import { captureNode, ownedChildFailures, startOwnedChild } from '../../../../support/helpers/owned-child.js';
 
 const world = createRunJourneyWorld();
 const screen = createDashboardAppMount();
 const name = 'Journey roster';
 const full = ['catalog', 'compatibility', 'types'];
 
-afterEach(async () => {
-  await screen.dispose();
-  await world.cleanup();
-  vi.restoreAllMocks();
-}, 60_000);
+class SheetsFailure extends Error {}
+
+const childErrors = new Set([
+  'ChildExitError', 'ChildGroupUnconfirmedError', 'ChildStopTimeoutError',
+  'ChildReleaseTimeoutError', 'ChildReadinessTimeoutError', 'ChildCloseTimeoutError',
+]);
+
+function describeFailure(stage: string, error: unknown): string {
+  const nested = ownedChildFailures(error);
+  if (nested.length > 1) return nested.map(item => describeFailure(stage, item)).join(', ');
+  if (error instanceof AggregateError && error.errors.length) {
+    return error.errors.map((item: unknown) => describeFailure(stage, item)).join(', ');
+  }
+  if (error instanceof SheetsFailure) return stage + ' failed (' + error.message + ')';
+  if (error instanceof Error && childErrors.has(error.name)) return stage + ' failed (' + error.name + ')';
+  if (error instanceof Error && 'killed' in error && error.killed === true) return stage + ' failed (child killed)';
+  if (error instanceof assert.AssertionError) return stage + ' failed (assertion)';
+  return stage + ' failed';
+}
+
+async function steps(actions: [string, () => unknown][]) {
+  const failures: string[] = [];
+  for (const [stage, action] of actions) {
+    try { await action(); }
+    catch (error) { failures.push(describeFailure(stage, error)); }
+  }
+  if (failures.length) throw new SheetsFailure(failures.join(', '));
+}
+
+function finishStore(release: () => void, compare: () => void, remove: () => void) {
+  return steps([['release', release], ['compare', compare], ['remove', remove]]);
+}
+
+afterEach(() => steps([
+  ['dispose', screen.dispose],
+  ['world cleanup', world.cleanup],
+  ['restore mocks', () => vi.restoreAllMocks()],
+]), 60_000);
 
 function observe(origin: string) {
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
@@ -114,8 +147,8 @@ it.each(['palette', 'run'])('keeps Assistant idle and waits for visibility in th
 }, 180_000);
 
 it('reports every seeded store difference by change and category without revealing entry names or bytes', async () => {
-  const directory = mkdtempSync(join(realpathSync(tmpdir()), 'relay-seeded-diff-'));
-  try {
+  const directory = temporaryStore('relay-seeded-diff-');
+  async function comparison() {
     const database = join(directory, 'synthetic.db');
     const sidecar = database + '-wal';
     writeFileSync(database, 'first');
@@ -131,11 +164,10 @@ it('reports every seeded store difference by change and category without reveali
     const fail = () => { throw new Error('synthetic private output'); };
     await assert.rejects(steps([
       ['journey', fail],
-      ['stop', () => steps([['release', fail], ['compare', compare], ['remove', fail]])],
+      ['stop', () => finishStore(fail, compare, fail)],
     ]), { message: `journey failed, stop failed (release failed, compare failed (${detail}), remove failed)` });
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
   }
+  await steps([['synthetic comparison', comparison], ['remove', () => rmSync(directory, { recursive: true, force: true })]]);
 });
 
 it('keeps journey and cleanup failures in order without exposing their output', async () => {
@@ -143,7 +175,7 @@ it('keeps journey and cleanup failures in order without exposing their output', 
   await assert.rejects(steps([
     ['journey', () => Promise.reject(new Error('synthetic private response'))],
     ['dispose', fail],
-    ['stop', () => steps([['release', fail], ['compare', fail], ['remove', fail]])],
+    ['stop', () => finishStore(fail, fail, fail)],
     ['world cleanup', fail],
     ['restore mocks', fail],
   ]), {
@@ -161,7 +193,7 @@ it('reports readiness and confirmed release failures together without child outp
       await once(child, 'message', { signal });
       throw failure;
     },
-    release: () => steps([['release', fail], ['compare', fail], ['remove', fail]]),
+    release: () => finishStore(fail, fail, fail),
   })]]), {
     message: 'readiness failed, readiness failed (release failed, compare failed, remove failed)',
   });
@@ -189,7 +221,7 @@ function fingerprint(directory: string) {
       entries.set(entry, { category: 'directory', hash: '' });
       continue;
     }
-    assert.ok(stat.isFile(), 'Unexpected seeded store entry type');
+    if (!stat.isFile()) throw new SheetsFailure('Unexpected seeded store entry type');
     const bytes = readFileSync(path);
     digest.update(bytes);
     entries.set(entry, { category: fileCategory(entry), hash: createHash('sha256').update(bytes).digest('hex') });
@@ -198,8 +230,6 @@ function fingerprint(directory: string) {
 }
 
 type Fingerprint = ReturnType<typeof fingerprint>;
-
-class SheetsFailure extends Error {}
 
 function sidecars(snapshot: Fingerprint) {
   const categories = [...snapshot.entries.values()].map(entry => entry.category);
@@ -224,46 +254,52 @@ function assertUnchanged(before: Fingerprint, after: Fingerprint) {
   }
 }
 
-async function seeded(directory: string) {
+function temporaryStore(prefix: string) {
+  try { return mkdtempSync(join(realpathSync(tmpdir()), prefix)); }
+  catch (error) { throw new SheetsFailure(describeFailure('temporary directory', error)); }
+}
+
+async function seeded() {
   const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: 'development', [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
     ...(process.platform === 'win32' ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) };
   const flags = ['--conditions=development', '--import', 'tsx'];
+  const directory = temporaryStore('relay-seeded-reads-');
   const remove = () => rmSync(directory, { recursive: true, force: true });
   let before: Fingerprint;
   let release: () => void;
+  let stage = 'seed';
   try {
     await captureNode([...flags, 'scripts/seeds/scenarios.ts', 'everyday', directory], { env, timeoutMs: 30_000 });
+    stage = 'baseline';
     before = fingerprint(directory);
+    stage = 'reservation';
     release = reserveSeededFolders({ storeDirectory: directory, backendPort: 0, frontendPort: 0, lockPort: 0 }, randomUUID());
   } catch (error) {
-    remove();
-    throw error;
+    const primary = describeFailure(stage, error);
+    try { remove(); }
+    catch (cleanup) { throw new SheetsFailure(primary + ', ' + describeFailure('remove', cleanup)); }
+    throw new SheetsFailure(primary);
   }
   const entry = 'import { runEphemeralSeeded } from "./src/backend/app/bootstrap/seeded-dashboard.ts"; await runEphemeralSeeded(process.argv[1]);';
   let origin = '';
   const server = await startOwnedChild({
     command: process.execPath, args: [...flags, '--input-type=module', '-e', entry, directory],
     env, stdio: 'ipc', readyMs: 30_000, stopMs: 5_000, skipTerm: true, reportForcedStop: true,
-    release() {
-      release();
-      try { assertUnchanged(before, fingerprint(directory)); }
-      finally { remove(); }
-    },
+    release: () => finishStore(release, () => assertUnchanged(before, fingerprint(directory)), remove),
     async ready(child, signal) {
-      child.stderr.pipe(process.stderr, { end: false });
+      child.stderr.resume();
+      child.stdout.resume();
       const message = z.strictObject({ type: z.literal('hrauto-dashboard-ready'), backendPort: z.number().int().positive(), lockPort: z.number().int().positive() });
       const ports = message.parse((await once(child, 'message', { signal }))[0]);
       origin = 'http://127.0.0.1:' + ports.backendPort;
     },
-  });
+  }).catch((error: unknown) => { throw new SheetsFailure(describeFailure('readiness', error)); });
   return { origin, stop: server.stop };
 }
 
 it('loads only the four visible Sheets reads on the read-only everyday server and leaves its store unchanged', async () => {
-  const directory = mkdtempSync(join(realpathSync(tmpdir()), 'relay-seeded-reads-'));
-  const server = await seeded(directory);
-  const failures: unknown[] = [];
-  try {
+  const server = await seeded();
+  async function journey() {
     const net = observe(server.origin);
     const { client } = net;
     await client.readProfileSession();
@@ -279,11 +315,6 @@ it('loads only the four visible Sheets reads on the read-only everyday server an
     await net.show('hidden');
     await net.show('visible');
     net.check(['list', ...full]);
-  } catch (error) {
-    failures.push(error);
   }
-  try { await server.stop(); }
-  catch (error) { failures.push(error); }
-  if (failures.length === 1) throw failures[0];
-  if (failures.length > 1) throw new AggregateError(failures, 'Sheets journey and seeded shutdown failed', { cause: failures[0] });
+  await steps([['journey', journey], ['dispose', screen.dispose], ['stop', server.stop]]);
 }, 180_000);
