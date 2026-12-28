@@ -81,11 +81,6 @@ function findContinuationIssue(connection: JournalConnection, runId: string, app
   return audit;
 }
 type ParentHold = Readonly<{ runId: string; sourceCommandId: string; appliedVersion: number }>;
-function pauseAuditApplied(audit: ReturnType<typeof findAuditByCommand>, command: LifecycleCommand, hold: ParentHold): boolean {
-  return audit !== undefined && "kind" in audit
-    && audit.kind === "run-lifecycle" && audit.result.kind === "run" && audit.result.runId === hold.runId && audit.result.appliedVersion === hold.appliedVersion
-    && canonicalJsonStringify(audit.request) === canonicalJsonStringify(command);
-}
 function findDelegationParentHold(connection: JournalConnection, hold: ParentHold) {
   const { runId, sourceCommandId, appliedVersion } = hold;
   const projected = connection.projectedLifecycleRows(runId);
@@ -100,8 +95,8 @@ function findDelegationParentHold(connection: JournalConnection, hold: ParentHol
     const command = getCommand(connection, lifecycleCommandId("delegation-manual-pause",retry.commandId));
     if (command === undefined || !("kind" in command) || command.kind !== "run-lifecycle" || command.operation !== "pause") continue;
     const request = CanonicalPauseRequestSchema.parse(command.request);
-    const audit = findAuditByCommand(connection, command.commandId);
-    if (request.runId === runId && request.expectedVersion + 1 === appliedVersion && pauseAuditApplied(audit, command, hold)) return command;
+    const result = auditOfCommand(connection, command)?.result;
+    if (request.runId === runId && request.expectedVersion + 1 === appliedVersion && result?.kind === "run" && result.runId === runId && result.appliedVersion === appliedVersion) return command;
   }
   return undefined;
 }
@@ -133,6 +128,11 @@ function* revisionRows(connection: JournalConnection, runId: string, version: nu
     if (rows.length < 2) return;
   }
 }
+function pausedAtRevision(connection: JournalConnection, runId: string, version: number) {
+  const pause = findInterrupt(connection, "pause", runId, version)?.result;
+  const resume = findInterrupt(connection, "resume", runId, version)?.result;
+  return pause?.kind === "run" && (resume === undefined || resume.kind === "run" && resume.appliedVersion < pause.appliedVersion);
+}
 function findRunRevision(connection: JournalConnection, runId: string, version: number) {
   let owner: LifecycleCommand | undefined, acknowledged: string | undefined;
   for (const row of revisionRows(connection, runId, version)) {
@@ -147,6 +147,7 @@ function findRunRevision(connection: JournalConnection, runId: string, version: 
     acknowledged = result;
   }
   if (owner === undefined || acknowledged === undefined) return owner;
+  if (!pausedAtRevision(connection, runId, version)) return undefined;
   const audit = auditOfCommand(connection, owner);
   return audit && canonicalJsonStringify(audit.result) === acknowledged ? owner : undefined;
 }
