@@ -1,7 +1,7 @@
 import * as installed from "../../../../src/backend/runs/lifecycle/held-check-retry.js";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
-import { interruptedBinding, rejectChangedRead, rejectCheckDamage } from "../../../support/helpers/backend/held-check-replays.js";
+import { interruptedBinding, rejectChangedRead, rejectCheckDamage, requireReplayProof } from "../../../support/helpers/backend/held-check-replays.js";
 import { timelineCheckpointReference } from "../../../../src/models/events/timeline.js";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { WORK_CONTROL_POLL_MS } from "../../../../src/backend/runtime/workers/worker-loop.js";
@@ -477,6 +477,11 @@ async function interruptedRetry({ h, descriptor, parked, runId }: Awaited<Return
   const prefix = `${paused.envelope.traceId}/eligible#${paused.claimGeneration}.`;
   const ends = rows.flatMap(({ fact }) => fact.kind === "step-finished" && fact.execution.startsWith(prefix) ? [[fact.execution, fact.outcome]] : []);
   assert.deepEqual(ends, stop === "backoff" ? [[prefix + "1", "failed"]] : [[prefix + "1", "failed"], [prefix + "2", stop]]);
+  if (stop === "cancelled") {
+    const exhausted = rows.map(row => row.fact.kind === "step-finished" && row.fact.execution === prefix + "2"
+      ? { ...row, fact: { ...row.fact, outcome: "failed" as const, notRunReason: null } } : row);
+    rejectCheckDamage({ database, clock: h.clock }, descriptor, runId, { runStateFacts: { ...runStateFacts, list: () => exhausted } });
+  }
   const damaged = rows.filter(({ fact }) => fact.kind !== "step-finished" || fact.execution !== prefix + "1");
   rejectCheckDamage({ database, clock: h.clock }, descriptor, runId, { runStateFacts: { ...runStateFacts, list: () => damaged } });
   const wrong = rows.map(row => "execution" in row.fact && row.fact.execution === prefix + "1"
@@ -486,8 +491,10 @@ async function interruptedRetry({ h, descriptor, parked, runId }: Awaited<Return
   assert.deepEqual(h.world.events, stop === "backoff" ? [] : ["read:absent"]);
 }
 
-it.each([["ordinary", "cold"], ["ordinary", "held"], ["renewed", "cold"], ["renewed", "held"]] as const)(
-  "restores Not saved with reads after an %s Pause through %s", async (history, recovery) => {
+it.each([
+  ["ordinary", "cold"], ["ordinary", "held"], ["ordinary", "damaged"], ["renewed", "cold"], ["renewed", "held"], ["renewed", "damaged"],
+] as const)(
+  "checks Not saved after the %s Pause with %s recovery evidence", async (history, recovery) => {
     const binding = interruptedBinding();
     const { h, request, descriptor } = await prerequisiteWorld("always-rerun", binding);
     const runId = WRITE_FIXTURE_RUN_ID;
@@ -522,7 +529,11 @@ it.each([["ordinary", "cold"], ["ordinary", "held"], ["renewed", "cold"], ["rene
       rejectCheckDamage({ database, clock: h.clock }, descriptor, runId, { runCheckpoints: { ...runCheckpoints,
         get: key => key.nodeId === "eligible" && key.claimGeneration === generation ? undefined : runCheckpoints.get(key) } });
     }
-    recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
+    const selected = runCheckpoints.get(replay.checkpoint);
+    assert.ok(selected);
+    rejectChangedRead({ database, clock: h.clock }, descriptor, { ...selected, output: { ...selected.output, value: { eid: OTHER_EID } } });
+    if (recovery === "damaged") requireReplayProof({ database, clock: h.clock }, descriptor, runId, "eligible");
+    else recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
     assert.deepEqual(h.world.events, []);
   });
 
