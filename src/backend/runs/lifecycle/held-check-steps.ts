@@ -1,3 +1,6 @@
+import { jsonLeafPaths, sourceFor } from "../provenance/task-provenance.js";
+import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { readObservationPath, observationLeafPaths, type DataObservationOrigin } from "../../../models/events/data-observation-origin.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
@@ -10,7 +13,7 @@ import type { CheckClaim } from "./held-check-replays.js";
 
 type Task = Extract<RuntimeFlowNode, { kind: "task" }>;
 type Steps = { repositories: AuthorityRepositories; run: RunRecord; generation: number; lastStep: number;
-  events: Map<string, TimelineEventRecord>; fresh: Set<string>; answer: CheckClaim };
+  events: Map<string, TimelineEventRecord>; retained: Map<string, TimelineEventRecord>; fresh: Set<string>; answer: CheckClaim };
 
 function stepFacts(walk: Steps, node: RuntimeFlowNode) {
   const { run, generation, repositories } = walk;
@@ -57,6 +60,49 @@ function attemptPair(walk: Steps, facts: Rows, index: number, after: number) {
   return { from, through, outcome: end.fact.outcome, execution: end.fact.execution };
 }
 
+function observedFacts(node: Task, record: RunCheckpointRecord, from: number) {
+  const paths = jsonLeafPaths(record.output.value);
+  const facts = new Map(record.provenance.map(fact => [String(fact.path), fact]));
+  if (facts.size !== paths.length || facts.size !== record.provenance.length) return false;
+  return paths.every(path => {
+    const fact = facts.get(path);
+    if (!fact || fact.source !== sourceFor(path, node.uses.provenance) || fact.correctedAt || fact.supersedes) return false;
+    const observed = Date.parse(fact.observedAt);
+    return observed >= from && observed <= Date.parse(record.writtenAt)
+      && (fact.source === "live" ? fact.originalObservedAt === fact.observedAt : node.dependsOn.length > 0 && Date.parse(fact.originalObservedAt) <= observed);
+  });
+}
+
+function dependencyOrigin(walk: Steps, node: Task, origin: DataObservationOrigin, value: string) {
+  return node.dependsOn.some(id => {
+    const payload = (walk.events.get(id) ?? walk.retained.get(id))?.payload;
+    if (payload?.kind !== "checkpoint-recorded" && payload?.kind !== "checkpoint-replayed") return false;
+    const source = walk.repositories.runCheckpoints.get(payload.checkpoint);
+    return source && !source.assertion && source.observationOrigins?.some(entry =>
+      canonicalJsonStringify(entry.origin) === canonicalJsonStringify(origin)
+      && canonicalJsonStringify(readObservationPath(source.output.value, entry.path)) === value);
+  });
+}
+
+function observedOrigins(walk: Steps, node: Task, record: RunCheckpointRecord, execution: string) {
+  const origins = record.observationOrigins;
+  if (!origins) return false;
+  const leaves = observationLeafPaths(record.output.value);
+  const byPath = new Map(origins.map(entry => [JSON.stringify(entry.path), entry.origin]));
+  if (byPath.size !== leaves.length || origins.length !== leaves.length) return false;
+  return leaves.every(path => {
+    const origin = byPath.get(JSON.stringify(path));
+    if (!origin) return false;
+    const value = canonicalJsonStringify(readObservationPath(record.output.value, path));
+    if (origin.nodeId !== node.id) return dependencyOrigin(walk, node, origin, value);
+    const address = [...origin.field.split("."), ...origin.path];
+    const source = byPath.get(JSON.stringify(address));
+    return origin.runId === record.runId && origin.attempt === record.attempt && origin.taskId === node.uses.id && origin.spanPath === execution
+      && source !== undefined && canonicalJsonStringify(source) === canonicalJsonStringify(origin)
+      && canonicalJsonStringify(readObservationPath(record.output.value, address)) === value;
+  });
+}
+
 function finalAttempt(pair: NonNullable<ReturnType<typeof attemptPair>>, count: number, record?: RunCheckpointRecord) {
   if (!record) return pair.outcome === "cancelled" || pair.outcome === "failed" && permittedAttempts(count + 1);
   return pair.outcome === "done" && Date.parse(record.writtenAt) >= pair.from && Date.parse(record.writtenAt) <= pair.through;
@@ -71,7 +117,11 @@ export function readAttempts(walk: Steps, node: Task, observed: string[], record
   for (let i = 0; i < count; i++) {
     const pair = attemptPair(walk, facts, i, after);
     if (!pair || observed.shift() !== node.id) return undefined;
-    if (i + 1 === count) return finalAttempt(pair, count, record) ? pair.execution : undefined;
+    if (i + 1 === count) {
+      if (!finalAttempt(pair, count, record)) return undefined;
+      if (record && (!observedFacts(node, record, pair.from) || !observedOrigins(walk, node, record, pair.execution))) return undefined;
+      return pair.execution;
+    }
     if (pair.outcome !== "failed") return undefined;
     after = pair.through;
   }

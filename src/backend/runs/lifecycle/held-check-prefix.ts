@@ -158,18 +158,6 @@ function assertedTask(walk: Walk, node: Task) {
     && finishedControl(walk, node, "operator-asserted");
 }
 
-function freshOrigins(walk: Walk, node: Task, record: RunCheckpointRecord, execution: string) {
-  const { runId, attempt } = walk.run.envelope;
-  return record.observationOrigins?.every(({ origin }) => origin.nodeId === node.id
-    ? origin.runId === runId && origin.attempt === attempt && origin.taskId === node.uses.id && origin.spanPath === execution
-    : node.dependsOn.some(id => {
-      const payload = (walk.events.get(id) ?? walk.retained.get(id))?.payload;
-      if (payload?.kind !== "checkpoint-recorded" && payload?.kind !== "checkpoint-replayed") return false;
-      const dependency = walk.repositories.runCheckpoints.get(payload.checkpoint);
-      return dependency?.observationOrigins?.some(entry => canonicalJsonStringify(entry.origin) === canonicalJsonStringify(origin));
-    }));
-}
-
 function freshTask(walk: Walk, node: Task, observed: string[]) {
   const { run, generation, repositories } = walk;
   const { runId, workflow, itemId, attempt } = run.envelope;
@@ -182,11 +170,11 @@ function freshTask(walk: Walk, node: Task, observed: string[]) {
   const execution = readAttempts(walk, node, observed, rows[0]);
   if (!execution) return false;
   if (!rows.length) return !observed.length && !walk.pending && interruptedRead(walk, node, execution);
-  return completedRead(walk, node, rows[0], execution);
+  return completedRead(walk, node, rows[0]);
 }
 
-function completedRead(walk: Walk, node: Task, record: RunCheckpointRecord | undefined, execution: string) {
-  if (!record || record.assertion || !freshOrigins(walk, node, record, execution)
+function completedRead(walk: Walk, node: Task, record: RunCheckpointRecord | undefined) {
+  if (!record || record.assertion
     || Date.parse(record.writtenAt) < Date.parse(walk.answer.requestedAt) || !recordedTask(walk, node, record)) return false;
   walk.outputs.set(node.id, record.output.value);
   walk.fresh.add(node.id);

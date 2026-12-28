@@ -88,7 +88,7 @@ function pointValueAtLeaf(point: ParsedDataPoint, leafPath: string): JsonValue {
   return readPath(point.value, leafPath.slice(point.field.length + 1));
 }
 
-function sourceFor(path: string, policy: ProvenancePolicy): "live" | "derived" {
+export function sourceFor(path: string, policy: ProvenancePolicy): "live" | "derived" {
   const matching = (policy.byField ?? [])
     .filter((entry) => path === entry.path || path.startsWith(`${entry.path}.`))
     .sort((left, right) => right.path.length - left.path.length)[0];
