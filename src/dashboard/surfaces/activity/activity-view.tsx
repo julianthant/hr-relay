@@ -77,17 +77,20 @@ function sectionBusy(state: ReturnType<typeof useSection>, props: SectionProps) 
   return state.waiting || props.result.reading || props.pending || state.held || undefined;
 }
 
+function SharedFailure({ shared, action }: {
+  shared: NonNullable<SectionProps["shared"]>; action: ReturnType<typeof useSection>["focus"]["action"];
+}) {
+  const jump = () => shared.region.current?.querySelector<HTMLButtonElement>('[role="alert"] button')?.focus();
+  return <div className="flex items-center gap-2 text-body text-ui-secondary">
+    <span>The report shared with {shared.name} could not load.</span>
+    {shared.retry && <Button ref={action} variant="link" size="sm" aria-label={`Go to Retry in ${shared.name}`} onClick={jump}>Go to Retry</Button>}
+  </div>;
+}
+
 function sectionBody(props: SectionProps, state: ReturnType<typeof useSection>, workflow: string) {
-  const { name, period, browsing } = props;
+  const { name, period, browsing, shared } = props;
   const { waiting, failed, data, focus, loaded, held, blocked, usage } = state;
-  const { shared } = props;
-  if (shared && failed) {
-    const jump = () => shared.region.current?.querySelector<HTMLButtonElement>('[role="alert"] button')?.focus();
-    return <div className="flex items-center gap-2 text-body text-ui-secondary">
-      <span>The report shared with {shared.name} could not load.</span>
-      {shared.retry && <Button ref={focus.action} variant="link" size="sm" onClick={jump}>Go to Retry</Button>}
-    </div>;
-  }
+  if (shared && failed) return <SharedFailure shared={shared} action={focus.action} />;
   if (shared && waiting) return null;
   if (waiting) return <ActivitySkeleton />;
   if (failed && data?.state === "unavailable" && !period.onRetry) return <FailureNotice form="row" sentence={data.reason} />;
