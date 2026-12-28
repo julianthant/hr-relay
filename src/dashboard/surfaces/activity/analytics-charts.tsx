@@ -48,7 +48,12 @@ function ChartFrame({ label: title, days, scale, height, renderHeader, renderFoo
     return () => publish?.(null);
   }, [date, publish]);
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape" || event.key === "Tab") return reset();
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (event.key === "Tab") return reset();
+    if (event.key === "Escape" && active !== null) {
+      event.preventDefault();
+      return reset();
+    }
     const next = { ArrowRight: current + 1, ArrowLeft: current - 1, Home: 0, End: days.length - 1 }[event.key];
     if (typeof next !== "number") return;
     event.preventDefault();
@@ -70,7 +75,9 @@ function ChartFrame({ label: title, days, scale, height, renderHeader, renderFoo
         {days.map((day, index) => <div key={day.date} tabIndex={index === current ? 0 : -1} role="gridcell" aria-selected={active === index}
           aria-label={`${pointDate(day)}: ${points[index].name}`} aria-description={points[index].description}
           className="relative h-full min-w-0 flex-1 rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[color:var(--ds-accent)]"
-          onPointerEnter={() => setHover(index)}
+          onPointerEnter={event => {
+            if (!event.currentTarget.closest("figure")?.querySelector("button:focus")) setHover(index);
+          }}
           onPointerDown={event => {
             pointer.current = true;
             setKeyboard(null);
