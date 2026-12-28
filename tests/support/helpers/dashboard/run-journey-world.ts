@@ -7,6 +7,7 @@ import { projectRunLogs, readRunLogs } from "../../../../src/dashboard/state/run
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { scaledMs } from "../../time-scale.js";
 import { startDashboardJourneyProcess, takeJourneyTurn } from "../backend/dashboard-journey-process.js";
+import { createJourneyCounter } from "../backend/journey-counts.js";
 import { createDashboardAppMount } from "./dashboard-app-mount.js";
 import { journeyRequests } from "./journey-requests.js";
 import { loadLazyPages } from "./lazy-pages.js";
@@ -87,9 +88,9 @@ function screenActions(waitFor: WaitFor) {
   return { press, choose, type, pick };
 }
 
-function runFilesInTurn() {
+function runFilesInTurn(count: ReturnType<typeof createJourneyCounter>) {
   let endTurn = () => {};
-  beforeAll(async () => { endTurn = await takeJourneyTurn(); }, TURN_WAIT_MS);
+  beforeAll(async () => { endTurn = await takeJourneyTurn(count); }, TURN_WAIT_MS);
   afterAll(() => { endTurn(); });
 }
 
@@ -104,7 +105,8 @@ function clientForWindow(origin: string) {
 export function createRunJourneyWorld() {
   const cleanups: (() => Promise<void> | void)[] = [];
   const screen = createDashboardAppMount();
-  runFilesInTurn();
+  const count = createJourneyCounter(process.env, line => process.stdout.write(line));
+  runFilesInTurn(count);
   Element.prototype.scrollTo = () => undefined;
   Element.prototype.scrollIntoView = () => undefined;
 
@@ -113,7 +115,9 @@ export function createRunJourneyWorld() {
       observe() {}
       disconnect() {}
     });
+    count("session-started");
     const dashboard = await startDashboardJourneyProcess(cleanups, fault, capturedAt);
+    count("session-ready");
     const { origin } = dashboard;
     let shown: Readonly<{ client: DashboardClient; runId: string }> | undefined;
     const diagnostics = () => JSON.stringify({ screen: document.body.textContent, runs: dashboard.stored.runs(), failures: dashboard.stored.failures(), parkedWrites: dashboard.stored.parkedWrites(),
@@ -146,10 +150,12 @@ export function createRunJourneyWorld() {
   }
 
   async function cleanup() {
+    count("cleanup-started");
     await screen.dispose();
     vi.unstubAllGlobals();
     window.sessionStorage.clear();
     for (const step of cleanups.splice(0).reverse()) await step();
+    count("cleanup-finished");
   }
   return { open, cleanup };
 }

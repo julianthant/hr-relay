@@ -137,8 +137,13 @@ function claimed(turn: DatabaseSync): boolean {
   }
 }
 
-export async function takeJourneyTurn(): Promise<() => void> {
+export async function takeJourneyTurn(count: (event: "requested" | "busy" | "acquired") => void): Promise<() => void> {
+  count("requested");
   const turn = new DatabaseSync(join(tmpdir(), "journey-turn.db"), { timeout: 0 });
-  while (!claimed(turn)) await new Promise(resolve => setTimeout(resolve, RETRY_MS));
+  while (!claimed(turn)) {
+    count("busy");
+    await new Promise(resolve => setTimeout(resolve, RETRY_MS));
+  }
+  count("acquired");
   return () => { turn.close(); };
 }
