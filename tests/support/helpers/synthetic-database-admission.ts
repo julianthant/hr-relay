@@ -13,8 +13,12 @@ const boundProfiles = new Map<string, { admission: RuntimeAdmission; machine: Ru
   workers: Set<FixtureWorker> }>();
 const workerDatabases = new WeakSet<RealAuthorityDatabase>();
 
+export function createProfileFixtureCredentials(admission: RuntimeAdmission): CredentialStore {
+  return productionCredentialStore({ admission, stateRoot: admission.stateRoot });
+}
+
 export function registerBoundProfile(admission: RuntimeAdmission, machine: RuntimeAdmission): void {
-  const credentials = productionCredentialStore({ admission, stateRoot: admission.stateRoot });
+  const credentials = createProfileFixtureCredentials(admission);
   const prior = boundProfiles.get(admission.stateRoot);
   if (prior !== undefined && prior.workers.size !== 0) throw new Error("fixture-worker-custody-retained");
   boundProfiles.set(admission.stateRoot, { admission, machine, credentials, workers: new Set() });
@@ -26,7 +30,7 @@ export function transferBoundFixtureWorkers(prior: RealAuthorityDatabase, admiss
   const retained = [...entry.workers];
   if (retained.some(worker => worker.database !== prior)) throw new Error("fixture-worker-custody-retained");
   const path = join(admission.stateRoot, "state.db");
-  const credentials = productionCredentialStore({ admission, stateRoot: admission.stateRoot });
+  const credentials = createProfileFixtureCredentials(admission);
   const successor = RealAuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "fixture-session-change" }, { clock, credentials });
   bindFixtureLogQueue(successor);
   for (const worker of retained) {

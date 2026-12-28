@@ -7,7 +7,6 @@ import { createSettingsApplicationExecutor } from "../../../../src/backend/runs/
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { activeSettingsConfig, readBootSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
-import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { deriveSettingsPatchFingerprint, SettingsPatchSchema } from "../../../../src/models/config/settings.js";
@@ -15,12 +14,13 @@ import { systemIdFactory } from "../../../../src/rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
+import { createProfileFixtureCredentials } from "../synthetic-database-admission.js";
 import { runRecordOf } from "./dashboard-run-seeds.js";
 
 const host = hostConfigFacts({});
 
 function openSettings(person: RuntimeAdmission) {
-  const credentials = createCredentialStore({ admission: person, stateRoot: person.stateRoot });
+  const credentials = createProfileFixtureCredentials(person);
   const authority = AuthorityDatabase.open(person, { path: join(person.stateRoot, "state.db"), busyTimeoutMs: 5000, migrationOwner: "clone-settings-test" },
     { clock: systemClock, credentials });
   const resolve = (settings: unknown) => resolveConfigWithProvenance(settings, host, systemClock,
