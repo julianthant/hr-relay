@@ -78,3 +78,21 @@ it("refuses a seeded production checkout before building", () => {
   const path = checkout("main");
   assert.throws(() => launchOptionsFromArguments(["--seeded"], path), { name: "SeededLaunchRefusedError" });
 });
+
+it.each(["staging", "development", "task/example/branch"])("starts %s as an interactive rehearsal only when asked", branch => {
+  expect(launchOptionsFromArguments(["--seeded", "--interactive"], checkout(branch))).toEqual({
+    branch, scenario: "everyday", profile: branch === "staging" ? "staging" : "development", interactive: true,
+  });
+});
+
+it.each([
+  ["production", "main", ["--seeded", "--interactive"]],
+  ["an unseeded dashboard", "development", ["--interactive"]],
+  ["another commit", "development", ["--seeded", "--interactive", "--ref", "HEAD"]],
+  ["another scenario", "development", ["--seeded", "--interactive", "--scenario", "signed-out"]],
+  ["a desktop window", "development", ["--seeded", "--interactive", "--window"]],
+  ["the backend alone", "development", ["--seeded", "--interactive", "--backend-only"]],
+] as const)("refuses an interactive rehearsal of %s", (_title, branch, args) => {
+  const path = checkout(branch);
+  assert.throws(() => launchOptionsFromArguments(args, path), { name: "SeededLaunchRefusedError" });
+});

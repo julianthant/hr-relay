@@ -97,6 +97,26 @@ describe("dashboard HTTP request ownership", () => {
     await closeServer(recovered);
   });
 
+  it("answers a refused request before the outer or mounted app and passes the body of an admitted one", async () => {
+    const reached: string[] = [];
+    const outer = new Hono<TestDashboardEnv>(), mounted = new Hono<TestDashboardEnv>();
+    outer.post("*", async c => { reached.push(`outer ${await c.req.text()}`); return c.body(null, 204); });
+    mounted.post("*", async c => { reached.push(`mounted ${await c.req.text()}`); return c.body(null, 204); });
+    const server = await startDashboardHttpServer({ app: outer, port: 0,
+      refuse: async request => await request.clone().text() === "refused" ? new Response("nothing ran", { status: 403 }) : undefined });
+    openServers.add(server);
+    server.mount(mounted, request => new URL(request.url).pathname === "/mounted");
+    const send = async (path: string, body: string) => {
+      const reply = await fetch(`http://127.0.0.1:${String(server.port)}${path}`, { method: "POST", body });
+      return [reply.status, await reply.text()];
+    };
+    assert.deepEqual([await send("/outer", "refused"), await send("/mounted", "refused")], [[403, "nothing ran"], [403, "nothing ran"]]);
+    assert.deepEqual(reached, []);
+    assert.deepEqual([await send("/outer", "one"), await send("/mounted", "two")], [[204, ""], [204, ""]]);
+    assert.deepEqual(reached, ["outer one", "mounted two"]);
+    await closeServer(server);
+  });
+
   it("adapts a Node request body to the exact web request bytes", async () => {
     const expected = Buffer.from([0x00, 0x01, 0x7f, 0x80, 0xfe, 0xff, 0x44]);
     const received = Promise.withResolvers<Uint8Array>();
