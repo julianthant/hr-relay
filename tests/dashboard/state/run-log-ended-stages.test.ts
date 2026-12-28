@@ -238,6 +238,46 @@ describe.each(["failed", "cancelled"] as const)("a %s run that repeated the step
   });
 });
 
+describe("an ended run with a step whose end was not recorded", () => {
+  const later: Stage = ["later", "pending", [["later-it", "pending"]]];
+  type Lost = Readonly<{ name: string; status: "failed" | "cancelled" | "done"; stages: readonly Stage[]; expected: ReturnType<typeof labels>; states: readonly string[] }>;
+  const lost: readonly Lost[] = [
+    { name: "a crash in the middle of its first step", status: "failed", stages: [["read", "active", [["read-it", "active"], ["check-it", "pending"]]], later],
+      expected: [["Not recorded", ["Not recorded", "Not recorded"]], ["Not recorded", ["Not recorded"]]], states: ["pending", "pending"] },
+    { name: "a crash after part of a step finished", status: "failed", stages: [["read", "active", [["read-it", "done", 3], ["check-it", "active"]]], later],
+      expected: [["Partly recorded", [undefined, "Not recorded"]], ["Not recorded", ["Not recorded"]]], states: ["pending", "pending"] },
+    { name: "a crash while repeating a step", status: "failed", stages: [["read", "active", [["read-it", "active", 3]]], later],
+      expected: [["Partly recorded", ["Partly recorded"]], ["Not recorded", ["Not recorded"]]], states: ["pending", "pending"] },
+    { name: "a lost end before the step that failed", status: "failed", stages: [["read", "active", [["read-it", "active"]]], ["save", "failed", [["save-it", "failed", 1], ["file-it", "pending"]]], later],
+      expected: [["Not recorded", ["Not recorded"]], [undefined, [undefined, "Not reached"]], ["Not reached", ["Not reached"]]], states: ["pending", "failed", "pending"] },
+    { name: "a lost end inside the stage that failed", status: "failed", stages: [["save", "failed", [["read-it", "active"], ["save-it", "failed", 1], ["file-it", "pending"]]], later],
+      expected: [[undefined, ["Not recorded", undefined, "Not reached"]], ["Not reached", ["Not reached"]]], states: ["failed", "pending"] },
+    { name: "a lost end in the stage that was cancelled", status: "cancelled", stages: [["save", "cancelled", [["save-it", "active"]]], later],
+      expected: [[undefined, ["Not recorded"]], ["Not recorded", ["Not recorded"]]], states: ["cancelled", "pending"] },
+    { name: "a lost end in a run that completed", status: "done", stages: [["read", "active", [["read-it", "active"]]], ["save", "done", [["save-it", "done", 1]]]],
+      expected: [["Not recorded", ["Not recorded"]], [undefined, [undefined]]], states: ["pending", "completed"] },
+  ];
+
+  it.each(lost)("never says In progress after $name", ({ status, stages, expected, states }) => {
+    const timeline = project({ status, outcome: ended(status === "done" ? "done-with-warnings" : status) }, stages);
+    assert.deepEqual(labels(timeline), expected);
+    assert.deepEqual(timeline.map(stage => stage.state), states);
+    assert.deepEqual(timeline.flatMap(stage => stage.substeps).filter(step => step.state === "active"), []);
+    assert.ok(timeline[0].time !== undefined, "the recorded start keeps its time");
+  });
+
+  it.each([
+    { result: "did not run", preview: needsLiveRun, label: "Not recorded" },
+    { result: "was skipped", preview: { state: "skipped", detail: "Not needed for this run" }, label: "Not recorded" },
+    { result: "completed", preview: { state: "exercised", detail: "Completed from recorded workflow evidence." }, label: "Not recorded" },
+    { result: "was previewed", preview: childPreview, label: "Previewed" },
+  ] as const)("reads a started dry-run step whose result says it $result as $label", ({ preview, label }) => {
+    const [stage] = project(dryRun, [["save", "active", [["save-it", "active"]]]], { dryRunPreview: served([{ id: "save-it", ...preview }]) });
+    assert.deepEqual(labels([stage]), [[label, [label]]]);
+    assert.equal(stage.state, "pending");
+  });
+});
+
 it.each(["queued", "running", "cancelling", "awaiting-approval", "blocked", "interrupted"])("labels unfinished steps after a run ends and leaves them upcoming in a %s run", status => {
   const stages: readonly Stage[] = [["read", "done", [["read-it", "done", 2]]], ["save", "pending", [["save-it", "pending"]]]];
   assert.deepEqual(labels(project(open(status), stages)), [[undefined, [undefined]], [undefined, [undefined]]]);

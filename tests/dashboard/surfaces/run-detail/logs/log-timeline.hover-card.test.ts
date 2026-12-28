@@ -30,7 +30,7 @@ async function mount(items = stages) {
   root = createRoot(host);
   await act(async () => root?.render(createElement(TooltipProvider, null, createElement(LogTimeline, { stages: items, onJump: () => undefined }))));
 }
-function endedRun(status: "done" | "cancelled", preview?: unknown) {
+function endedRun(status: "done" | "cancelled" | "failed", preview?: unknown) {
   const base = detail();
   const outcome = { state: "terminal", completedAt: AT, ...(status === "done" ? { result: "partial", rehearsal: true } : { result: status }) };
   return { detail: RunDetailWireSchema.parse({ ...base, header: { ...base.header, status }, outcome }),
@@ -128,5 +128,20 @@ describe("Logs timeline hover card", () => {
     assert.deepEqual(strip(), [["Save each person · Cancelled · 09:10:00 · 2s", "Cancelled"], ["File the request · Not recorded", "Not recorded"]]);
     await focus(/Save each person/u);
     assert.deepEqual(cardText(), ["Cancelled · 2s", "Plan the runs2s", "Start each person's runNot recorded"]);
+  });
+
+  const opened: LogTimelineStage = { ...save, state: "active", substeps: [save.substeps[0], { ...save.substeps[1], state: "active" }] };
+  const failedNext: LogTimelineStage = { id: "file", stepId: "file", label: "File the request", state: "failed", time: "09:11:00", substeps: [] };
+
+  it.each([
+    { run: "a crashed run", status: "failed", items: [opened], current: [] },
+    { run: "a completed run", status: "done", items: [opened], current: [] },
+    { run: "a run that failed at a later step", status: "failed", items: [opened, failedNext], current: ["File the request · Failed · 09:11:00"] },
+  ] as const)("does not mark a step without a recorded end as current in $run", async ({ status, items, current }) => {
+    await mount(endedTimeline(items, endedRun(status)));
+    assert.deepEqual(strip()[0], ["Save contacts · Partly recorded · 09:10:00 · 3s", "Partly recorded"]);
+    assert.deepEqual(Array.from(document.querySelectorAll('nav [aria-current="step"]'), button => button.ariaLabel), current);
+    await focus(/Save contacts/u);
+    assert.deepEqual(cardText(), ["Partly recorded · 3s", "Plan the save3s", "SaveNot recorded"]);
   });
 });
