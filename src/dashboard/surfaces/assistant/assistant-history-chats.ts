@@ -39,16 +39,21 @@ async function saveSelection(store: HistoryStore, id: string) {
   return result.revision;
 }
 
-async function selectChat(store: HistoryStore, id: string, served: ServedChanges | undefined, navigation: () => AbortSignal | undefined) {
+type Selection = { id: string; navigation: AbortSignal | undefined };
+type Readback = Promise<number | undefined>;
+
+async function selectChat(store: HistoryStore, selection: Selection, served: ServedChanges | undefined, previous?: Readback) {
+  const { id } = selection;
   const title = store.titles.get(id);
   title?.holdSelection();
   try {
+    if (previous) await previous;
     const revision = await saveSelection(store, id);
     const loaded = store.conversations.has(id);
     const changes = served?.();
     await refresh(store, id);
     store.signal.throwIfAborted();
-    if (navigation()?.aborted) return revision;
+    if (selection.navigation?.aborted) return revision;
     if (!store.view.chats.some(chat => chat.id === id) || !store.conversations.has(id)) throw Error('HUB_CHAT_UNAVAILABLE');
     if (!loaded) store.fresh.set(id, { changes });
     store.view = { ...store.view, selectedId: id };
@@ -63,34 +68,37 @@ async function selectChat(store: HistoryStore, id: string, served: ServedChanges
 }
 
 function chatSelections(store: HistoryStore, served?: ServedChanges) {
-  const pending = new Map<string, { navigation: AbortSignal | undefined; ready: Promise<number | undefined> }>();
-  let editing: { id: string; ready: Promise<number | undefined> } | undefined;
+  const pending = new Map<string, Readback>();
+  let last: { selection: Selection; ready: Readback } | undefined;
+  let editing: { id: string; ready: Readback } | undefined;
   return {
     async select(id: string, navigation?: AbortSignal) {
-      const current = pending.get(id);
-      if (current) {
-        current.navigation = navigation;
-        await current.ready;
+      if (last?.selection.id === id) {
+        last.selection.navigation = navigation;
+        await last.ready;
         return;
       }
-      const ready = selectChat(store, id, served, () => pending.get(id)?.navigation);
-      pending.set(id, { navigation, ready });
+      const selection = { id, navigation };
+      const ready = selectChat(store, selection, served, last?.ready);
+      last = { selection, ready };
+      pending.set(id, ready);
       try {
         await ready;
       } finally {
-        pending.delete(id);
+        if (pending.get(id) === ready) pending.delete(id);
+        if (last?.ready === ready) last = undefined;
       }
     },
     beginEdit(id: string, rename: boolean) {
       if (rename) store.titles.get(id)?.revoke();
-      const selection = pending.get(id);
-      editing = selection && { id, ready: selection.ready };
+      const ready = pending.get(id);
+      editing = ready && { id, ready };
     },
     async editTarget(id: string) {
-      const selection = editing?.id === id ? editing : pending.get(id);
+      const ready = editing?.id === id ? editing.ready : pending.get(id);
       editing = undefined;
-      if (!selection) return target(store, id);
-      const revision = await selection.ready;
+      if (!ready) return target(store, id);
+      const revision = await ready;
       const listed = store.view.chats.find(chat => chat.id === id);
       if (revision === undefined || listed?.revision !== revision || store.conversations.get(id)?.revision !== revision) {
         throw Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
