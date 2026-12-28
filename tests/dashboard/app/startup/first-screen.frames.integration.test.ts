@@ -282,18 +282,78 @@ async function delayedStart(at: string) {
   }), at, servedAnalytics);
 }
 
+function assertAnalyticsFrame(host: ParentNode) {
+  const report = host.querySelector('section[aria-label="Analytics report"]');
+  assert.ok(report);
+  assert.equal(report.querySelector("h1")?.textContent, "Analytics");
+  assert.equal(report.querySelector('[aria-busy="true"], [data-analytics-reading], [role="alert"]') === null, true);
+  assert.equal(report.querySelectorAll('input[type="radio"]').length, 6);
+  const groups = new Set<string>();
+  for (const name of ["Runs", "Workflows", "Assistant"]) {
+    const section = report.querySelector(`section[aria-label="${name === "Runs" ? "Runs history" : name}"]`);
+    const header = section?.querySelector("header");
+    assert.ok(header);
+    assert.equal(header.closest('[hidden], [aria-hidden="true"]') === null, true);
+    assert.equal(header.querySelector("h2")?.textContent, name === "Runs" ? "Run history" : name);
+    assert.equal(header.querySelector('button[aria-haspopup="menu"] [data-analytics-period]')?.textContent, "Aug 3, 2026");
+    assert.doesNotMatch(header.textContent ?? "", /More|Custom date/u);
+    assert.equal(header.querySelector("fieldset legend")?.textContent, `${name} period`);
+    const radios = [...header.querySelectorAll<HTMLInputElement>('fieldset input[type="radio"]')];
+    assert.deepEqual(radios.map(input => [input.closest("label")?.textContent, input.value, input.checked, input.matches(":disabled")]), [
+      ["7d", "Last 7 days", false, false],
+      ["30d", "Last 30 days", false, false],
+    ]);
+    assert.ok(radios[0].name && radios[0].name === radios[1].name);
+    groups.add(radios[0].name);
+    const menus = [...header.querySelectorAll('button[aria-haspopup="menu"]:enabled')].filter(button => button.textContent === "All workflows");
+    assert.equal(menus.length, name === "Assistant" ? 0 : 1);
+    const results = section?.querySelector(`section[aria-label="${name === "Runs" ? "Analytics" : name} results"]`);
+    assert.ok(results);
+    assert.equal(results.closest('[hidden], [aria-hidden="true"]') === null, true);
+    if (name === "Workflows") assert.equal(results.textContent, "No finished runs in this period");
+    if (name === "Assistant") assert.equal(results.textContent, "No assistant use in this period");
+  }
+  assert.equal(groups.size, 3);
+  const grid = report.querySelector('[aria-label="Analytics results"] [role="grid"][aria-label="Runs per day"]');
+  assert.ok(grid);
+  assert.deepEqual([...grid.querySelectorAll('[role="gridcell"]')].map(cell => cell.getAttribute("aria-label")), ["Mon 3: Done 0 · Failed 0 · Needs attention 0"]);
+  const figures = report.querySelectorAll('[aria-label="Analytics results"] dl dt');
+  assert.deepEqual([...figures].map(term => [term.textContent, term.nextElementSibling?.textContent]), [
+    ["Runs", "0"], ["Done", "0—"], ["Failed", "0—"], ["Needs attention", "0—"], ["Typical time", "—"],
+  ]);
+}
+
 for (const [page, at, loaded] of [["the queue", "/", "Person Lookup queue"], ["a Settings URL", "/?settings=general", "Prevent sleep while running"],
-  ["an Analytics URL", `/?activity=${DAY}..${DAY}`, "Custom date"]] as const) {
+  ["an Analytics URL", `/?activity=${DAY}..${DAY}`, "Run history"]] as const) {
   it(`goes from the loader straight to the complete dashboard on ${page} when every read takes 2.5 s`, async () => {
     const app = await delayedStart(at);
+    let firstFrame: Node | undefined;
+    const capture = new MutationObserver(() => {
+      if (app.frames.at(-1) !== "dashboard") return;
+      firstFrame = app.host.cloneNode(true);
+      capture.disconnect();
+    });
     try {
+      if (page === "an Analytics URL") {
+        assert.deepEqual(app.frames, ["loading"]);
+        capture.observe(app.host, { childList: true, subtree: true, characterData: true, attributes: true });
+      }
       await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 40_000, interval: 50 });
       await act(async () => { await new Promise(resolve => setTimeout(resolve, READ_DELAY_MS * 2)); });
       console.log(`[frames ${at}] ${app.frames.join(" > ")}`);
       assert.deepEqual(app.frames, ["loading", "dashboard"]);
       assert.ok(app.firstDashboard().includes(loaded), `the first revealed frame lacks "${loaded}": ${app.firstDashboard().slice(0, 600)}`);
       assert.doesNotMatch(app.firstDashboard(), /Could(?:n't| not) load/u);
-    } finally { await app.stop(); }
+      if (page === "an Analytics URL") {
+        assert.ok(firstFrame instanceof HTMLElement);
+        assert.equal(firstFrame.textContent, app.firstDashboard());
+        assertAnalyticsFrame(firstFrame);
+        assertAnalyticsFrame(app.host);
+      }
+    } finally {
+      capture.disconnect();
+      await app.stop();
+    }
   }, 60_000);
 }
 
