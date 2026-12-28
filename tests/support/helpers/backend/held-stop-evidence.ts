@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { hasHeldWriteRecheckEvidence } from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
+import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 
@@ -25,5 +26,18 @@ export function heldStopEvidence(f: Member, stopId: string) {
       const versionChanges = change(audit.versionChanges);
       return { ...audit, versionChanges, result: { ...audit.result, affectedTargets: versionChanges.map(({ target }) => target) } };
     }, overrides);
-  return { proved, audited, withChanges };
+  const withSiblingStopAt = (rootRunId: string, sibling: string, offset: number) => {
+    const { lifecycleJournal } = authority;
+    const cancelId = lifecycleCommandId("operator-cancel", { commandId: stopId, runId: rootRunId });
+    const stop = lifecycleJournal.runRevisions(rootRunId).find(entry => entry.commandId === cancelId);
+    assert.ok(stop?.position);
+    const position = stop.position + offset;
+    return proved({ lifecycleJournal: { ...lifecycleJournal, runRevisions: id => lifecycleJournal.runRevisions(id)
+      .map(entry => id === sibling && entry.operation === "transition" ? { ...entry, position } : entry) } });
+  };
+  const inSnapshot = () => f.database.withAuthorityReadSnapshot(() => {
+    f.database.dashboard.summaryWorkflows();
+    return proved();
+  });
+  return { proved, audited, withChanges, withSiblingStopAt, inSnapshot };
 }

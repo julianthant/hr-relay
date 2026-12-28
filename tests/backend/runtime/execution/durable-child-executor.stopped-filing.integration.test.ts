@@ -517,8 +517,12 @@ it.each(["waiting", "ended", "already stopping", "stopping while its worker adva
   const stopId = await stopDuringCheck(f, "onPrepare");
   assert.equal(f.current(sibling).lifecycle.state === "terminal", !claimed);
   assert.equal(f.current(sibling).version, version + Number(waiting));
-  const { proved, audited, withChanges } = heldStopEvidence(f, stopId);
-  assert.equal(proved(), true);
+  const { proved, audited, withChanges, withSiblingStopAt, inSnapshot } = heldStopEvidence(f, stopId);
+  assert.deepEqual([proved(), inSnapshot()], [true, true]);
+  if (claimed) {
+    const stopAt = (offset: number) => withSiblingStopAt(f.current().envelope.runId, sibling, offset);
+    assert.deepEqual([-1, 0, 1].map(stopAt), [true, false, false], "a sibling's earlier Stop must precede the later Stop");
+  }
   if (claimed) assert.equal(requeueLost(f, sibling).state, "applied");
   f.assertCancelled(sibling);
   assert.equal(proved(), true);
