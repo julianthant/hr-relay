@@ -89,10 +89,12 @@ wiring must feed the same renderers and interactions.
 
 Analytics uses the shared Dates picker and an open canvas. The period and section headings are
 16px medium. Opaque bars and slim legend strokes share the Done, Failed and Needs attention marks.
-The five figures below the plot pair `text-control` labels and shares with tabular `dsText.display`
-values. On narrower canvases the three outcomes stay together above Runs and Typical time.
-The opening `Table` uses 52px rows, quiet headers and right-aligned figures. Expanded details wrap
-long labels and keep their values aligned with the right edge. Assistant uses two neutral line charts.
+Each 4px by 40px stroke sits 10px before a `text-control` label and a tabular `dsText.section`
+value. Shares use `text-control`. The three outcomes sit above Runs and Typical time, with 12px
+between rows and neutral marks for the second row. Sections have a single 36px gap.
+The opening `Table` uses its standard 36px header and 40px rows. The open row and details share
+`ui-panel`. Long labels wrap and statistics align at the right of the detail group. Assistant uses
+the same label and value sizes above two neutral line charts.
 
 Queue and Explorer share `ActionBar`/`ActionBarRow`. Explorer uses `text-workflow` for
 its title and `text-section` for major groups. Logs uses `text-heading` for step and panel titles,

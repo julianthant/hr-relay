@@ -1173,9 +1173,10 @@ Logs and Back. Navigation drops the search from incoming links and never writes 
 
 Dates offers the last 7, 30 or 90 days and Custom date. The interval above the chart names the
 displayed report, including both years when the range crosses New Year. The workflow picker filters
-the chart, its five figures and the Workflows table. Below the plot, Failed and Needs attention
-counts open the corresponding runs. Screen readers announce each label once. The strokes are
-decorative. Each workflow opens to show outcome counts and shares, failure steps and Open runs.
+the chart, its five figures and the Workflows table. Below the plot, Failed opens Failed runs. Needs attention
+opens Outstanding runs, which can also include runs still in progress. Screen readers announce
+each label once. The strokes are decorative. Each workflow opens to show outcome counts and
+shares, failure steps and Open runs.
 Open runs selects failures if any exist, otherwise completed runs. Assistant shows messages and
 proposed actions for the period.
 

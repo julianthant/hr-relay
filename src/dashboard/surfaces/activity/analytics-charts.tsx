@@ -12,7 +12,7 @@ interface Tip { title: string; rows: readonly { name: string; value: string; sta
 interface Hover { index: number; x: number; top: number }
 
 export function ChartHeading({ label, value }: { label: string; value: string }) {
-  return <div className="mb-6"><p className="m-0 mb-1 text-control text-ui-secondary">{label}</p><p className={`m-0 ${dsText.display} tabular-nums text-ui-primary`}>{value}</p></div>;
+  return <div className="mb-4"><p className="m-0 text-control text-ui-secondary">{label}</p><p className={`m-0 ${dsText.section} tabular-nums text-ui-primary`}>{value}</p></div>;
 }
 
 function ChartFrame({ label, days, ticks, top, height, header, footer, tip, renderPlot }: {
@@ -26,7 +26,8 @@ function ChartFrame({ label, days, ticks, top, height, header, footer, tip, rend
   const longDates = days.some(day => day.label.includes(","));
   const limit = compact ? (longDates ? 2 : 4) : (longDates ? 5 : 7);
   const inset = longDates ? "mx-12" : compact ? "mx-6" : "ml-12 mr-6";
-  const stride = Math.ceil(days.length / limit);
+  const showLabel = (index: number) => days.length <= limit || index === 0 || index === days.length - 1
+    || (limit > 2 && index === Math.floor(days.length / 2));
   const show = (index: number, cell: HTMLElement) => {
     const outer = card.current?.getBoundingClientRect(), inner = plotArea.current?.getBoundingClientRect(), box = cell.getBoundingClientRect();
     if (outer && inner) setHover({ index, x: box.left + box.width / 2 - outer.left, top: inner.top - outer.top });
@@ -57,7 +58,7 @@ function ChartFrame({ label, days, ticks, top, height, header, footer, tip, rend
           aria-label={`${day.label}: ${tip(index).rows.map(row => `${row.name} ${row.value}`).join(" · ")}`}
           className="relative h-full min-w-0 flex-1 rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[color:var(--ds-accent)]"
           onPointerEnter={event => show(index, event.currentTarget)} onPointerLeave={() => setHover(null)} onFocus={event => { setCurrent(index); show(index, event.currentTarget); }} onBlur={() => setHover(null)}>
-          {index % stride === 0 && <span aria-hidden className={`absolute left-1/2 top-full mt-3 -translate-x-1/2 whitespace-nowrap ${AXIS}`}>{day.label}</span>}
+          {showLabel(index) && <span aria-hidden className={`absolute left-1/2 top-full mt-3 -translate-x-1/2 whitespace-nowrap ${AXIS}`}>{day.label}</span>}
         </div>)}
       </div>
     </div>

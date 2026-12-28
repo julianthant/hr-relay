@@ -88,16 +88,17 @@ function preventRunActivation(event: KeyboardEvent<HTMLButtonElement>) {
 }
 
 function Figure({ label, status, value, note, onOpen, locked = false }: { label: string; status?: DsStatus; value: string; note?: string; onOpen?: () => void; locked?: boolean }) {
-  const number = <span className={`${dsText.display} tabular-nums text-ui-primary`}>{value}</span>;
-  const mark = status && <span aria-hidden className="pointer-events-none flex">
-    <StatusDot status={status} className={`h-4 w-[3px] border-0 ${DS_STATUS[status].dot}`} />
+  const number = <span className={`${dsText.section} tabular-nums text-ui-primary`}>{value}</span>;
+  const mark = <span aria-hidden className="pointer-events-none absolute left-0 top-0 flex h-10 w-1 rounded-full">
+    {status ? <StatusDot status={status} className={`h-full w-full border-0 ${DS_STATUS[status].dot}`} />
+      : <span className="w-full rounded-full bg-ui-muted" />}
   </span>;
   const displayValue = onOpen ? <button type="button" aria-label={`Open ${label.toLowerCase()} runs`} aria-disabled={locked || undefined}
       className={`cursor-pointer rounded-sm border-0 bg-transparent p-0 underline-offset-4 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ds-accent)] ${unavailableActionClass}`}
       onKeyDown={locked ? preventRunActivation : undefined} onClick={locked ? undefined : onOpen}>{number}</button> : number;
-  return <div className="min-w-0">
-    <dt className="flex items-center gap-2 whitespace-nowrap text-control text-ui-secondary">{mark}{label}</dt>
-    <dd className="m-0 mt-1 flex flex-wrap items-baseline gap-x-2">
+  return <div className="relative min-w-0 pl-3.5">
+    <dt className="text-control text-ui-secondary">{mark}{label}</dt>
+    <dd className="m-0 flex flex-wrap items-baseline gap-x-2">
       {displayValue}
       {note && <span className="text-control tabular-nums text-ui-secondary">{note}</span>}
     </dd>
@@ -124,7 +125,7 @@ function WorkflowDetails({ row, onOpenRuns, openRunsState }: Readonly<{ row: Ana
       <dt className="[overflow-wrap:anywhere]">{name}</dt>
       <dd className="m-0 text-right tabular-nums">{figure}</dd>
     </Fragment>);
-    return <div key={detail.label} className="grid grid-cols-[7rem_minmax(0,1fr)] gap-4">
+    return <div key={detail.label} className="grid grid-cols-[minmax(5rem,1fr)_minmax(0,4fr)] gap-4">
       <span className="text-ui-secondary">{detail.label}</span>
       <dl aria-label={detail.label} className="m-0 grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2">{values}</dl>
     </div>;
@@ -135,7 +136,7 @@ function WorkflowDetails({ row, onOpenRuns, openRunsState }: Readonly<{ row: Ana
     onKeyDown={unavailable ? preventRunActivation : undefined}
     onClick={openRunsState === "current" ? () => onOpenRuns(row.failed ? "failed" : "completed", row.id) : undefined}>Open runs</Button>;
   return <TableDetails columns={6}>
-    <div className="grid gap-4 pl-4 text-control">{detailRows}</div>
+    <div className="grid w-2/3 min-w-[min(100%,24rem)] gap-3 pl-4 text-control">{detailRows}</div>
     {openButton}
   </TableDetails>;
 }
@@ -147,7 +148,7 @@ function WorkflowRow({ row, isOpen, onToggle, onOpenRuns, openRunsState }: Reado
   return <>
     <TR interactive open={isOpen} onClick={() => onToggle(row.id)}>
       <TableOpener label={`${isOpen ? "Hide" : "Show"} ${row.label} details`} open={isOpen} onToggle={() => onToggle(row.id)} />
-      <TD className="font-medium [overflow-wrap:anywhere]">{row.label}</TD>
+      <TD className="[overflow-wrap:anywhere]">{row.label}</TD>
       <TD align="right">{runs}</TD>
       <TD align="right">{share(row.done, runs)}</TD>
       <TD align="right" tone={row.failed ? undefined : "quiet"}>{row.failed}</TD>
@@ -212,7 +213,7 @@ export function AnalyticsSections({ data, range, workflow, onOpenRuns, openRunsS
   const opens = (metric: "failed" | "outstanding", id?: string) => onOpenRuns && openRunsState !== "held-period" ? () => onOpenRuns(metric, id) : undefined;
   const locked = openRunsState === "unavailable";
   const scope = workflow === "all" ? undefined : workflow;
-  const legend = <dl className="analytics-legend m-0 mt-8 grid gap-6">
+  const legend = <dl className="analytics-legend m-0 mt-8 grid grid-cols-3 gap-x-4 gap-y-3">
     <Figure label="Runs" value={String(total)} />
     <Figure label="Done" status="verifiedDone" value={String(totals.done)} note={share(totals.done, total)} />
     <Figure label="Failed" status="failed" value={String(totals.failed)} note={share(totals.failed, total)}
@@ -223,15 +224,15 @@ export function AnalyticsSections({ data, range, workflow, onOpenRuns, openRunsS
   </dl>;
   const workflowContent = active.length === 0 ? <p className="m-0 text-body text-ui-secondary">No finished runs in this period</p> :
     <WorkflowTable rows={active} open={open} toggle={toggle} onOpenRuns={onOpenRuns} openRunsState={openRunsState} />;
-  return <div className="analytics-sections grid min-w-0 gap-10">
+  return <div className="analytics-sections grid min-w-0 gap-9">
     <section aria-label="Runs" className="min-w-0">
       <StackedBars label="Runs per day" days={days} series={series} unit={["run", "runs"]}
         footer={legend} />
     </section>
-    <BodySection title="Workflows" className="min-w-0 border-t border-ui-stroke pt-8">
+    <BodySection title="Workflows" className="min-w-0">
       {workflowContent}
     </BodySection>
-    <BodySection title="Assistant" className="min-w-0 border-t border-ui-stroke pt-8">
+    <BodySection title="Assistant" className="min-w-0">
       <AssistantCharts data={data} buckets={buckets} days={days} />
     </BodySection>
   </div>;
