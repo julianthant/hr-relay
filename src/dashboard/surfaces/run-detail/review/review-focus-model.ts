@@ -47,17 +47,17 @@ export function useHeadingFocusOnSwap() {
   }, []);
 }
 
-type FocusedControl = { target: HTMLElement; dialog: Element | null; lostWhileDisabled: boolean };
+type FocusedControl = { id: string; target: HTMLElement; dialog: Element | null; lostWhileDisabled: boolean };
 
 function ownsRecovery(body: HTMLElement | null, dialog: Element | null) {
   return body?.isConnected && !body.closest('[inert], [aria-hidden="true"], [data-state="closed"]')
     && body.closest('[role="dialog"]') === dialog && (document.activeElement === document.body || document.activeElement === dialog);
 }
 
-function recoverControl(body: HTMLElement | null, id: string | undefined, control: RefObject<FocusedControl | undefined>, discarded: boolean) {
+function recoverControl(body: HTMLElement | null, control: RefObject<FocusedControl | undefined>, discarded: boolean) {
   const held = control.current;
   if (!held || held.target === document.activeElement) return;
-  const { target, dialog, lostWhileDisabled } = held;
+  const { id, target, dialog, lostWhileDisabled } = held;
   control.current = undefined;
   if (!ownsRecovery(body, dialog)) return;
   const disabled = target.matches(":disabled");
@@ -72,9 +72,9 @@ function useRecordFocus(first: string | undefined) {
   return {
     focusId, control,
     trackFocus: (id: string, target: HTMLElement) => {
-      focusId.current = id;
+      if (!target.closest('[data-slot="dialog-footer"]')) focusId.current = id;
       control.current = target.closest('[data-review-fields], [data-slot="dialog-footer"]') && target.matches(CONTROL)
-        ? { target, dialog: target.closest('[role="dialog"]'), lostWhileDisabled: false } : undefined;
+        ? { id, target, dialog: target.closest('[role="dialog"]'), lostWhileDisabled: false } : undefined;
     },
     trackBlur: (target: HTMLElement, next: EventTarget | null) => {
       const held = control.current;
@@ -111,7 +111,7 @@ export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[]
     const owner = JSON.stringify([runId, id]);
     if (focused.current !== owner || fullscreenId !== undefined || cards.some(card => card.selectionHeld)) control.current = undefined;
     if (focused.current === owner) {
-      recoverControl(body.current, focusId.current, control, discarded);
+      recoverControl(body.current, control, discarded);
       return;
     }
     const frame = requestAnimationFrame(() => {
@@ -119,7 +119,7 @@ export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[]
       focused.current = owner;
     });
     return () => cancelAnimationFrame(frame);
-  }, [runId, requestedFocus, cards, fullscreenId, discarded, control, focusId]);
+  }, [runId, requestedFocus, cards, fullscreenId, discarded, control]);
   return {
     body, fullscreen,
     setFullscreen: setFullscreenId,
