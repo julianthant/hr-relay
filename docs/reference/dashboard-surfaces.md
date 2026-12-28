@@ -174,6 +174,15 @@ terminal dependency record for the displayed run accounts for it. After a record
 Logs marks later categories and later members of the failed category with no recorded activity
 as Not reached. A parked write carries its separate confirmation state.
 
+In the [seeded dashboard](../../scripts/profiles/README.md#seeded-dashboards-for-documentation),
+[the sample generator](../../scripts/profiles/seed-run.ts) records conditional skips, unselected branches and child joins
+at the boundary between actions. In Separations, open Confirm the save and focus Approve. Identity
+Approval shows a skip while UCPath still needs confirmation. The separate spreadsheet review waits
+at Extract. In Onboarding, the running example shows step 5 of 7 and keeps later actions pending.
+The Onboarding examples follow an existing person, so the completed one files the concurrent hire and
+marks the new-hire actions as Skipped · Another path was selected. Oath Signature examples follow a
+signed oath and skip the unsigned path the same way.
+
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
 identity disclosure, and available actions. During a Duo wait, the card reads “Waiting for your Duo
 approval”. The status icon’s tooltip and screen-reader text say “Needs Duo”. The accessible names

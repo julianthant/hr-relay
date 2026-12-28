@@ -63,23 +63,60 @@ function seedContext(slot: SeedSlot, { profileId, now, todayStart }: SeedOptions
   return { workflow, state, live, id, hash, runId, traceId, enqueuedAt, settledAt, now, timeMs };
 }
 
+const selectedCases: ReadonlyMap<string, string> = new Map([["onboarding", "existing"], ["oath-signature", "ready"]]);
+
+function unselectedNodes(workflow: string, nodes: ReturnType<typeof descriptorRuntimeNodes>) {
+  const unselected = new Set<string>();
+  for (const node of nodes) {
+    if (node.dependsOn.some(id => unselected.has(id))) unselected.add(node.id);
+    if (node.kind !== "branch") continue;
+    const selected = selectedCases.get(workflow);
+    if (selected === undefined || !Object.hasOwn(node.cases, selected)) throw new Error(`seed-copy-branch-case-missing: ${workflow}/${node.id}`);
+    for (const id of Object.entries(node.cases).flatMap(([name, targets]) => name === selected ? [] : targets)) unselected.add(id);
+  }
+  return unselected;
+}
+
+function seedSettlements(workflow: string, nodes: ReturnType<typeof descriptorRuntimeNodes>) {
+  const settlements = new Map<string, "skip" | "unselected" | "empty-join" | "join" | "omit">();
+  const unselected = unselectedNodes(workflow, nodes);
+  for (const node of nodes) {
+    if (unselected.has(node.id)) {
+      settlements.set(node.id, "unselected");
+      continue;
+    }
+    if (node.kind === "gate") {
+      settlements.set(node.id, node.resolvedBy === "operator" && node.when !== undefined ? "skip" : "omit");
+    }
+    if (node.kind === "child-run") {
+      const empty = workflow === "onboarding" && node.id === "i9-lookup-child";
+      settlements.set(node.id, node.join === "none" ? "omit" : empty ? "empty-join" : "join");
+    }
+  }
+  return settlements;
+}
+
 function seedSteps(context: ReturnType<typeof seedContext>) {
   const { workflow, live, state, hash } = context;
   const runtimeNodes = descriptorRuntimeNodes(workflow);
   const gate = runtimeNodes.find(node => node.kind === "gate" && node.resolvedBy === "operator");
+  const settlements = seedSettlements(workflow.id, runtimeNodes);
+  const timelineNodes = projectRunTimeline(workflow).flatMap(category => category.nodes)
+    .filter(node => settlements.get(node.id) !== "omit" && (workflow.id !== "oath-upload" || node.id !== "submit-inquiry"));
   const spanless = new Set<string>(runtimeNodes.filter(node => node.kind === "gate" || node.kind === "child-run").map(node => node.id));
-  const timelineNodes = projectRunTimeline(workflow).flatMap(category => category.nodes);
-  const steps = timelineNodes.filter(node => !spanless.has(node.id) && (workflow.id !== "oath-upload" || node.id !== "submit-inquiry"));
+  const candidates = timelineNodes.filter(node => !spanless.has(node.id));
+  const steps = candidates.filter(node => !settlements.has(node.id));
   const writeNode = live === undefined || state !== "needs-review" ? undefined
     : runtimeNodes.find(node => node.kind === "transaction" && node.commit.uses.id === parkedTaskId);
   const writeStep = steps.findIndex(node => node.id === writeNode?.id);
   if (writeNode !== undefined && writeStep < 0) throw new Error(`seed-copy-write-step-missing: ${workflow.id}`);
-  const current = writeNode !== undefined ? writeStep : state === "needs-duo" ? 0 : Math.max(Math.min(1, steps.length - 1),
-    live?.workerId !== undefined ? Math.floor(steps.length / 2) : Number.parseInt(hash.slice(4, 8), 16) % steps.length);
+  const position = state === "needs-duo" ? 0 : Math.max(Math.min(1, candidates.length - 1),
+    live?.workerId !== undefined ? Math.floor(candidates.length / 2) : Number.parseInt(hash.slice(4, 8), 16) % candidates.length);
+  const selected = candidates.slice(position).find(node => !settlements.has(node.id)) ?? steps.at(-1);
+  const current = writeNode !== undefined ? writeStep : steps.findIndex(node => node.id === selected?.id);
   const step = steps[current];
-  const stepsBeforeGate = timelineNodes.slice(0, Math.max(0, timelineNodes.findIndex(node => node.id === gate?.id))).filter(node => !spanless.has(node.id)).length;
   const title = demoPersonName(state === "needs-review" && writeNode === undefined ? "interrupted" : state);
-  return { ...context, title, gate, steps, writeNode, current, step, stepsBeforeGate };
+  return { ...context, title, gate, steps, writeNode, current, step, timelineNodes, settlements };
 }
 
 type SeedSteps = ReturnType<typeof seedSteps>;
@@ -138,8 +175,14 @@ function seedRecord(status: SeedStatus, { buildId, input }: SeedOptions) {
   return run;
 }
 
-function reachedSteps({ state, steps, gate, stepsBeforeGate, current }: SeedStatus) {
-  return state === "succeeded" ? steps.length : state === "waiting" && gate !== undefined ? stepsBeforeGate : state === "paused" || state === "waiting" ? Math.max(1, current) : current + 1;
+function reachedSteps({ state, steps, gate, current, timelineNodes }: SeedStatus) {
+  if (state === "succeeded") return timelineNodes;
+  if (state === "waiting" && gate !== undefined) {
+    const index = timelineNodes.findIndex(node => node.id === gate.id);
+    return timelineNodes.slice(0, Math.max(0, index));
+  }
+  const last = state === "paused" || state === "waiting" ? Math.max(0, current - 1) : current;
+  return timelineNodes.slice(0, timelineNodes.indexOf(steps[last]) + 1);
 }
 
 function seedEvents(status: SeedStatus, run: RunRecord) {
@@ -151,7 +194,8 @@ function seedEvents(status: SeedStatus, run: RunRecord) {
     const startedMs = Date.parse(claimed?.claimedAt ?? enqueuedAt);
     events.push({ ...common, t: "run.claimed", workerId: claimed?.workerId ?? claim.workerId, claimGeneration: 1, ts: new Date(startedMs).toISOString(), spanPath });
     const reached = reachedSteps(status);
-    const stepMs = (Date.parse(claimed === undefined ? settledAt : now.toISOString()) - startedMs) / reached;
+    const timed = reached.filter(node => !status.settlements.has(node.id)).length;
+    const stepMs = timed === 0 ? 0 : (Date.parse(claimed === undefined ? settledAt : now.toISOString()) - startedMs) / timed;
     const outcome = run.lifecycle.state === "terminal" ? run.lifecycle.outcome : undefined;
     appendTaskEvents(status, { common, spanPath, startedMs, stepMs, outcome, reached }, events);
   }
@@ -166,20 +210,29 @@ function seedEvents(status: SeedStatus, run: RunRecord) {
 }
 
 function appendTaskEvents(status: SeedStatus, timing: {
-  common: Record<string, unknown>; spanPath: string; startedMs: number; stepMs: number; outcome: string | undefined; reached: number;
+  common: Record<string, unknown>; spanPath: string; startedMs: number; stepMs: number; outcome: string | undefined; reached: SeedSteps["timelineNodes"];
 }, events: Record<string, unknown>[]) {
-  const { traceId, steps, claimed, writeNode, failure } = status;
+  const { traceId, settlements, claimed, writeNode, failure, id } = status;
   const { common, spanPath, startedMs, stepMs, outcome, reached } = timing;
-  for (const [position, node] of steps.slice(0, reached).entries()) {
-    let at = startedMs + position * stepMs;
-    const task = { ...common, kind: "task", parentSpanPath: spanPath, spanPath: taskSpanPath(traceId, NodeIdSchema.parse(node.id), 1, 1) };
+  let position = 0;
+  for (const node of reached) {
+    const settlement = settlements.get(node.id);
+    const path = settlement === "join" || settlement === "empty-join"
+      ? `${traceId}/${node.id}#join-${id(`join/${node.id}`)}` : taskSpanPath(traceId, NodeIdSchema.parse(node.id), 1, 1);
+    const task = { ...common, kind: "task", parentSpanPath: spanPath, spanPath: path };
+    const at = startedMs + position * stepMs;
     const ts = new Date(at).toISOString();
     events.push({ ...task, t: "span.started", ts, name: node.label });
-    const open = (claimed !== undefined || writeNode !== undefined) && position === reached - 1;
-    at += stepMs;
-    const last = position === reached - 1 && outcome !== undefined && outcome !== "done";
-    if (!open) events.push({ ...task, ...(last && failure !== undefined ? { failureId: failure.failureId } : {}), t: "span.ended",
-      ts: new Date(at).toISOString(), outcome: last ? outcome : "done" });
+    if (settlement !== undefined) {
+      const end = settlement === "join" ? { outcome: "done" } : { outcome: "skipped", notRunReason: settlement === "unselected" ? "branch-not-selected" : "condition-false" };
+      events.push({ ...task, t: "span.ended", ts, ...end });
+      continue;
+    }
+    position++;
+    const last = node === reached.at(-1);
+    if (last && (claimed !== undefined || writeNode !== undefined)) continue;
+    events.push({ ...task, ...(last && failure !== undefined ? { failureId: failure.failureId } : {}), t: "span.ended",
+      ts: new Date(at + stepMs).toISOString(), outcome: last && outcome !== undefined ? outcome : "done" });
   }
 }
 

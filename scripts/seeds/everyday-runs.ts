@@ -47,6 +47,12 @@ function demoValues({ name, eid, email, first, last }: ReturnType<typeof demoPer
 
 type TaskEnd = Extract<SpanEventWire, { t: "span.ended"; kind: "task" }>;
 
+function onboardingValue(nodeId: string, field: string, value: string | number | boolean | undefined) {
+  if (nodeId === "hire-subject" && field === "state") return "existing-person";
+  if (nodeId === "i9-lookup") return field === "state" ? "not-required" : undefined;
+  return value;
+}
+
 function observedBy(run: RunRecord, workflow: AnyWorkflowDescriptor, ended: TaskEnd, values: ReadonlyMap<string, string>): SpanEventWire[] {
   const node = descriptorRuntimeNodes(workflow).find(candidate =>
     candidate.kind === "task" && taskSpanPath(run.envelope.traceId, candidate.id, 1, 1) === ended.spanPath);
@@ -54,8 +60,10 @@ function observedBy(run: RunRecord, workflow: AnyWorkflowDescriptor, ended: Task
   const points = new Map<string, unknown>();
   for (const field of workflow.timeline.flatMap(group => group.operatorFields ?? [])) {
     const source = field.sources.find(candidate => candidate.kind === "output" && candidate.nodeId === node.id);
-    const value = field.display?.cases[0]?.value ?? values.get(field.label);
-    if (source === undefined || value === undefined || points.has(field.label)) continue;
+    if (source === undefined || points.has(field.label)) continue;
+    const sample = field.display?.cases[0]?.value ?? values.get(field.label);
+    const value = workflow.id === "onboarding" ? onboardingValue(node.id, source.fieldPath, sample) : sample;
+    if (value === undefined) continue;
     points.set(field.label, { direction: "read", field: source.fieldPath, values: [{ key: source.fieldPath, value,
       state: "allowed", classification: "safe-diagnostic", transform: "allow" }] });
   }
