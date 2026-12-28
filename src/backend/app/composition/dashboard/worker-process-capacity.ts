@@ -189,7 +189,7 @@ function hasQueuedCheck(input: DemandInput, runs: readonly RunRecord[]): boolean
 async function ensureRunning(input: DemandInput, workflowId: string): Promise<void> {
   input.pool.wakeForWork(workflowId);
   let capacity = available(input, workflowId);
-  if (capacity.shortfall > 0 && capacity.stopped.length > 0 && capacity.open > 0) {
+  if (Math.min(capacity.shortfall, capacity.stopped.length, capacity.open) > 0) {
     await prepareColdCapacity(input, workflowId, capacity.runnable);
     capacity = available(input, workflowId);
   }
