@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
+import { unusedWorkerPool } from "./unused-worker-pool.js";
 import { lifecycleCommandId, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { testRunService, testWorkerLifetime } from "../../fixtures/run-lifecycle-fixtures.js";
@@ -61,4 +63,30 @@ export function historicalRelease(harness: Harness, boundary: "raced" | "release
   assert.deepEqual(released.lifecycle, { state: "queued", requeuedFrom: "recovery" });
   assert.equal(released.pause?.commandId, current.pause?.commandId);
   return released;
+}
+
+export async function withdrawWorkerPause(harness: Harness) {
+  const { database, clock } = harness;
+  const { workerId } = testWorkerLifetime(database, writeFixtureDescriptor.id, 1);
+  const run = database.authority.runs.get(runId);
+  assert.ok(run?.lifecycle.state === "running");
+  const { configSnapshotId, configFingerprint } = run.envelope;
+  const unused = (): never => assert.fail("unexpected write resolution");
+  const directives: string[] = [];
+  const kernel = createCommandKernel({ authority: database, clock, ids: { uuid: randomUUID }, lifecycle: testRunService(database, clock),
+    appVersion: "0.1.0", configIdentity: { configSnapshotId, configFingerprint }, descriptors: { resolve: () => writeFixtureDescriptor },
+    writeResolution: { recheck: unused, resolveAbsent: unused },
+    workerRuntime: { pool: { ...unusedWorkerPool(), admit: async () => undefined, assertMember: () => "running",
+      direct: async (id, directive) => {
+        assert.equal(id, workerId);
+        directives.push(directive);
+      } } } });
+  const target = { workerId, workflowId: writeFixtureDescriptor.id, lifetimeId: randomUUID(), expectedVersion: 1 };
+  const control = (type: "pause-worker" | "resume-worker") => kernel.executeWorkerPool({ family: "worker-browser", type, target,
+    commandId: randomUUID(), requestedBy: "local-operator", source: "dashboard", requestedAt: clock.now().toISOString() });
+  assert.equal((await control("pause-worker")).state, "applied");
+  assert.equal(database.authority.runs.get(runId)?.pause?.state, "requested");
+  operatorEdit(harness, "resume");
+  assert.equal((await control("resume-worker")).state, "applied");
+  assert.deepEqual(directives, ["pause", "run"]);
 }
