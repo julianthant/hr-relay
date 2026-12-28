@@ -32,7 +32,7 @@ export function TooltipProvider({ children }: { children?: ReactNode }) {
 
 interface TooltipProps {
   content?: ReactNode;
-  variant?: "card" | "wrap";
+  variant?: "card" | "wrap" | "breadcrumb";
   shortcut?: ReactNode;
   side?: "bottom" | "right";
   sideOffset?: number;
@@ -65,13 +65,13 @@ function HoverLabel({ content, side = "bottom", sideOffset = 8, align, collision
         <TooltipPrimitive.Portal>
           <TooltipPrimitive.Content
             ref={closeOnAnyKey}
-            side={side}
+            side={variant === "breadcrumb" ? "top" : side}
             {...(align === undefined ? {} : { align })}
             sideOffset={sideOffset}
             collisionBoundary={collisionBoundary}
             collisionPadding={8}
             hideWhenDetached={open === true}
-            className={cn("ds-tooltip", variant === "card" && "ds-tooltip--card", variant === "wrap" && "ds-tooltip--wrap", dsLayer.tooltip)}
+            className={cn("ds-tooltip", variant && `ds-tooltip--${variant}`, dsLayer.tooltip)}
           >
             {content}{shortcut && <kbd className="ds-tooltip-key">{shortcut}</kbd>}
           </TooltipPrimitive.Content>

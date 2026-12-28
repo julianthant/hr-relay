@@ -338,7 +338,8 @@ Show a dot and a plain word, without a background or frame. A `solid` dot is fil
 - It never takes the pointer or a click: both reach what is under it, and it goes when the pointer leaves its control. In a
   dialog the first Escape closes only an open label.
 - It sits below its control, above when there is no room. The sidebar and rows in a list to pick from use `side="right"`,
-  so the label does not cover the next row.
+  so the label does not cover the next row. Clipped Analytics breadcrumbs prefer the space above the path and
+  can use the viewport width with 8px clear on each side. They flip below when there is too little room above.
 - Three things get a label: an icon without words (`IconButton` does it from `label`), a text that is cut off (`whenCut`, only
   while it is), and a reason that shows nowhere else (`variant="wrap"`). Dismiss, Clear search, previous and next
   arrows and Close get none: pass `title=""`; the accessible name stays. Close in the Assistant header does get a label.

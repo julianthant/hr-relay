@@ -11,7 +11,7 @@ export function PageBreadcrumbs({ items, label = 'Breadcrumb' }: {
       {items.map((item, index) => <Fragment key={`${index}:${item.label}`}>
         {index > 0 && <BreadcrumbSeparator className="shrink-0" />}
         <BreadcrumbItem className={index === 0 ? "shrink-0" : index < items.length - 1 ? "max-w-[60%] shrink-0" : undefined}>
-          <Tooltip content={item.label} whenCut>
+          <Tooltip content={item.label} variant="breadcrumb" whenCut>
             {index === items.length - 1 ? <BreadcrumbPage role="group" aria-label={item.label} className="truncate">{item.label}</BreadcrumbPage>
               : item.onClick ? <BreadcrumbLink asChild className="block truncate">
                 <button type="button" className="bg-transparent p-0 text-left" onClick={item.onClick}>{item.label}</button>
