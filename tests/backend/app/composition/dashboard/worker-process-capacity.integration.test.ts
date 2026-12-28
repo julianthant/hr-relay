@@ -200,6 +200,11 @@ async function checkStartup(mode: "throw" | "exits" | "ready" | "setup" | typeof
     assert.ok(exit?.outcome === "crashed" && exit.settlement === "settled");
     assert.equal(exit.failureCode, "RUN_READ_UNAVAILABLE");
     assert.equal(spawn.mock.calls.length, count);
+    if (!ready) {
+      const startup = faults.at(-1);
+      assert.ok(startup instanceof WorkerPoolError && startup.code === "WORKER_EXITED");
+      assert.ok(startup.cause instanceof WorkerPoolError && startup.cause.code === "RUN_READ_UNAVAILABLE");
+    }
     const error = ready ? faults.at(-1) : failures.at(-1);
     assert.ok(error instanceof RunWorkerStartupError);
     assert.equal(error.failure.code, "RUN_QUEUED_WORKER_UNAVAILABLE");
