@@ -192,23 +192,20 @@ function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<
   const { log, entries: logs } = recordingLogger();
   const recorded = recordingEmitter(), emitter = recorded.emitter;
 
+  const resolve = (workflowId: string) => workflowId === resolutionDescriptor.id ? resolutionDescriptor : undefined;
   const kernel = createCommandKernel({
-    lifecycle: new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
+    lifecycle: new RunRecordService({ database, clock, resolveDescriptor: resolve, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
     appVersion: "0.1.0",
     configIdentity: { configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId },
 
     authority: { withAuthorityTransaction: (work) => database.withAuthorityTransaction(work) },
     clock,
     ids: sequentialIdFactory("d"),
-    descriptors: {
-      resolve: (workflowId) => (workflowId === resolutionDescriptor.id ? resolutionDescriptor : undefined),
-    },
+    descriptors: { resolve },
     writeResolution: createWriteResolutionExecutor({
       hooks: resolutionHooks,
       continuation: testRunContinuation(database, clock),
-      descriptors: {
-        resolve: (workflowId) => (workflowId === resolutionDescriptor.id ? resolutionDescriptor : undefined),
-      },
+      descriptors: { resolve },
       ids
     }),
     workerRuntime: { pool: unusedWorkerPool() },

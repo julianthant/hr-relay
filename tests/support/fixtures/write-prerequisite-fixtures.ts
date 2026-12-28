@@ -74,7 +74,7 @@ export function prerequisiteWriteFixture(replay: "checkpoint" | "always-rerun", 
 
 export function saveAfterReadFixture(readEid: () => string, readBy: "commit" | "prepare" = "commit") {
   const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = WriteFixtureCommit;
-  const commit = defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, example,
+  const commit = defineTaskContract({ id, title, effect, launch: { state: "live" }, input, output, errorCodes, subject, scenarios, example,
     writeSafety: { ...writeSafety, idempotency: { ...writeSafety.idempotency, key: () => `${WRITE_FIXTURE_EID}|fixture-submit` } } });
   const prepare = { uses: WriteFixturePrepare, bind: ({ input: { eid } }: { input: z.output<typeof WriteFixtureInput> }) => ({ eid }) };
   const options = { prepare, dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000 } as const;
