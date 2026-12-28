@@ -4,6 +4,7 @@ import { previewSeedPlan } from "../../../scripts/seeds/everyday-runs.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
 import { taskSpanPath } from "../../../src/backend/logs/span-emitter.js";
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
+import { CompareReferenceFields } from "../../../src/models/processing/workbooks/reference-fields.js";
 import { NodeIdSchema } from "../../../src/rules/identity/ids.js";
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 
@@ -97,10 +98,17 @@ it("waits only at a declared gate whose comparison finished and asked for a revi
     const index = nodes.findIndex(node => node.id === lifecycle.gateId);
     expect(nodes[index]?.kind, label(row)).toBe("gate");
     expect(lifecycle.resumeAt).toBe(nodes[index + 1]?.id ?? lifecycle.gateId);
-    expect(row.checkpoints).toHaveLength(1);
+    const outcomes = nodeOutcomes(row);
+    const compared = nodes.slice(0, index).map(node => node.id).filter(id => id.startsWith("reference-fields-") && outcomes.get(id) === "done");
     const comparison = lifecycle.gateId.replace("reference-field-review-", "reference-fields-");
-    expect(row.checkpoints[0]).toMatchObject({ runId: envelope.runId, nodeId: comparison, output: { value: { review: true } } });
-    expect(nodeOutcomes(row).get(comparison), label(row)).toBe("done");
+    expect(row.checkpoints.map(({ nodeId }) => nodeId), label(row)).toEqual(compared);
+    for (const { nodeId, writtenAt } of row.checkpoints) {
+      const path = taskSpanPath(envelope.traceId, nodeId, 1, 1);
+      expect(writtenAt, `${label(row)} ${nodeId}`).toBe(row.events.find(event => event.t === "span.ended" && event.spanPath === path)?.ts);
+    }
+    expect(row.checkpoints.filter(({ output }) => CompareReferenceFields.output.parse(output.value).review === true)).toHaveLength(1);
+    expect(row.checkpoints.at(-1)).toMatchObject({ runId: envelope.runId, nodeId: comparison, output: { value: { review: true } } });
+    expect(outcomes.get(comparison), label(row)).toBe("done");
   }
 });
 

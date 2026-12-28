@@ -8,6 +8,7 @@ import { createRunSearchIndex } from "../../../../src/backend/storage/sqlite/run
 import { writeCopyHistorySeed, writeHistoryArchive, type CopyHistorySeed } from "../../../../src/backend/storage/sqlite/isolated-history-store.js";
 import { runRecordFromRow } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import type { ProfileDatabaseBinding } from "../../../../src/models/profiles/profile.js";
+import { CompareReferenceFields } from "../../../../src/models/processing/workbooks/reference-fields.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
@@ -153,9 +154,13 @@ it("replaces and removes seed checkpoints while preserving imported checkpoints"
   const retained = checkpoints.filter(checkpoint => checkpoint !== seeded);
   const reviews = retained.filter(checkpoint => checkpoint.runId !== imported.runId);
   const waiting = runs.filter(run => run.lifecycle.state === "parked-gate" && run.envelope.runId !== imported.runId);
-  expect(retained).toHaveLength(waiting.length + 1);
+  expect(retained).toHaveLength(reviews.length + 1);
   expect(retained).toContainEqual(imported);
-  expect(reviews.map(checkpoint => checkpoint.runId).sort()).toEqual(waiting.map(run => run.envelope.runId).sort());
+  const comparisons = reviews.map(({ runId, output }) => ({ runId, ...CompareReferenceFields.output.parse(output.value) }));
+  const waitingIds = waiting.map(run => run.envelope.runId).sort();
+  expect(comparisons.filter(({ review }) => review === true).map(({ runId }) => runId).sort()).toEqual(waitingIds);
+  expect(comparisons.filter(({ captured }) => captured !== null).map(({ runId }) => runId).sort()).toEqual(waitingIds);
+  expect(comparisons.every(({ runId }) => waitingIds.includes(runId))).toBe(true);
   expect(waiting.every(run => run.displayName === "Synthetic Casey")).toBe(true);
   expect(waiting.map(run => run.envelope.workflow)).toContain("person-lookup");
   expect(seeded).toMatchObject({ workflowId: "person-lookup", output: { value: { reviewed: true } } });
