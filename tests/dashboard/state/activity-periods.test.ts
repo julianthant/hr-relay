@@ -51,3 +51,86 @@ it("keeps a pending population for its last reader and discards a departed range
     vi.unstubAllGlobals();
   }
 });
+
+function retainedWeek() {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const week = selection();
+  const other = selection([], "2026-08-02");
+  const client = clientOf(week);
+  const reads = vi.mocked(client.activityPopulation);
+  reads.mockResolvedValueOnce(week).mockResolvedValueOnce(other);
+  const root = createRoot(document.createElement("div"));
+  let state: ReturnType<typeof useActivityWiring>;
+  function Probe({ runs }: { runs: typeof week }) {
+    state = useActivityWiring(client, runs.report, null, {
+      sources, enabled: true, periods: { workflows: week.report, assistant: week.report },
+    });
+    return null;
+  }
+  const show = async (runs: typeof week) => {
+    await act(async () => root.render(createElement(Probe, { runs })));
+    return state;
+  };
+  const dispose = async () => {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  };
+  return { client, week, other, show, reads, dispose };
+}
+
+it("refuses a late Runs export after leaving and returning to a week retained by Workflows", async () => {
+  const { client, week, other, show, reads, dispose } = retainedWeek();
+  const csv = vi.mocked(client.exportActivityPopulationCsv);
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof csv>>>();
+  csv.mockReturnValueOnce(pending.promise);
+  try {
+    const first = await show(week);
+    const download = first.exportCsv();
+    await show(other);
+    const back = await show(week);
+    assert.equal(reads.mock.calls.length, 2);
+    pending.resolve(await back.exportCsv());
+    await assert.rejects(download);
+    assert.equal(csv.mock.calls.length, 2);
+  } finally {
+    await dispose();
+  }
+});
+
+it("holds an expired shared week on reentry until one visible refresh replaces both reports", async () => {
+  const { client, week, other, show, reads, dispose } = retainedWeek();
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const refresh = Promise.withResolvers<typeof week>();
+  reads.mockReturnValueOnce(refresh.promise);
+  try {
+    await show(week);
+    await show(other);
+    clock.mockReturnValue(900_000);
+    visibility.mockReturnValue("hidden");
+    const held = await show(week);
+    assert.ok(held.data.state === "loaded" && held.workflows.data.state === "loaded");
+    assert.equal(held.data.report.total, 3);
+    assert.equal(held.workflows.data.report === held.data.report, true);
+    assert.ok(held.reading && held.workflows.blocked && !held.exportReady);
+    await assert.rejects(held.exportCsv());
+    assert.equal(vi.mocked(client.exportActivityPopulationCsv).mock.calls.length, 0);
+    assert.equal(reads.mock.calls.length, 2);
+    visibility.mockReturnValue("visible");
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    const pending = await show(week);
+    assert.ok(!pending.exportReady && pending.workflows.blocked);
+    assert.equal(reads.mock.calls.length, 3);
+    await act(async () => refresh.resolve(selection([{ status: "done" }])));
+    const current = await show(week);
+    assert.ok(current.data.state === "loaded" && current.workflows.data.state === "loaded");
+    assert.equal(current.data.report.total, 1);
+    assert.equal(current.workflows.data.report === current.data.report, true);
+    assert.ok(current.exportReady && !current.workflows.blocked);
+    assert.equal(reads.mock.calls.length, 3);
+  } finally {
+    visibility.mockRestore();
+    clock.mockRestore();
+    await dispose();
+  }
+});
