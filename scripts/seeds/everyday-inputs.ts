@@ -4,13 +4,13 @@ import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
 import { liveStates, type SeedSlot } from "../profiles/seed-run.js";
 import { rehireEmail, trackerRow } from "./everyday-books.js";
-import { demoPersonName, namedPerson } from "./everyday-runs.js";
+import { demoSlotPersonName, namedPerson } from "./everyday-runs.js";
 
 const dayMs = 86_400_000;
 
 function sampleRequest(slot: SeedSlot) {
   const { workflow, state, day } = slot;
-  const [name, eid, email] = namedPerson(demoPersonName(state === "needs-review" ? "interrupted" : state));
+  const [name, eid, email] = namedPerson(demoSlotPersonName(slot));
   const kind = !("live" in slot) ? "history" : slot.live.sessionId === undefined ? "today" : "batch";
   const sequence = ["history", "today", "batch"].indexOf(kind) * liveStates.length + liveStates.indexOf(state);
   const number = String(Date.parse(day) / dayMs * 3 * liveStates.length + sequence);

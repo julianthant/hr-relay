@@ -10,6 +10,7 @@ import { projectObservedOperatorFields } from "../../../src/backend/runs/queries
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
 import { CANONICAL_FIELDS } from "../../../src/models/fields/registry.js";
 import { UcpathSearchTransactions } from "../../../src/models/systems/ucpath/search-transactions.js";
+import { OnboardingCanonicalValueSchema } from "../../../src/models/workflows/onboarding/input.js";
 import { ProtectedInputBindingSchema, retainedRunProtectedBindings } from "../../../src/models/write-safety/protected-input.js";
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 
@@ -94,7 +95,9 @@ it("shows the transaction a Smart HR search matched and no reason it could not b
   for (const { row, values } of observedRows("ucpath-transaction-lookup", "search-transactions")) {
     const transactionNumber = requested(row, "transactionNumber");
     expect(values).toMatchObject({ state: "matched", emplId: requested(row, "emplId"), rows: [
-      { transactionId: transactionNumber ?? "T1234567", approvalStatus: "Pending", action: "TER", startDate: expect.stringMatching(/^\d{2}\/\d{2}\/2026$/u) }] });
+      { transactionId: transactionNumber ?? "T1234567", approvalStatus: "Pending", action: "TER" }] });
+    const [matched] = z.array(z.object({ startDate: z.string() })).length(1).parse(values["rows"]);
+    expect(matched?.startDate).toMatch(/^\d{2}\/\d{2}\/2026$/u);
     expect(values).not.toHaveProperty("reason");
     expect(values).not.toHaveProperty("checkInUcpath");
   }
@@ -192,7 +195,8 @@ it("keeps a Separations sample's timekeeper as its protected binding, which no n
 
 it("binds an Onboarding sample's hire plan to the roster row its request selected", () => {
   for (const { row, output } of outputRows("onboarding", "hire-plan")) {
-    const roster = z.object({ row: z.object({ binding: z.record(z.string(), z.unknown()) }) }).parse(requested(row, "roster"));
+    const { roster } = OnboardingCanonicalValueSchema.parse(row.run.input.parsed.value);
+    if (roster.state !== "resolved") throw new Error("sample onboarding roster row missing");
     expect(output["roster"]).toEqual(roster.row.binding);
   }
 });
@@ -256,4 +260,29 @@ it("refuses a finished action whose operator field has no sample output", () => 
   expect(() => { refuseMissingOutput(lookup.workflow, "search-transactions"); })
     .toThrow(/^sample-task-output-missing: ucpath-transaction-lookup search-transactions shows /u);
   expect(() => { refuseMissingOutput(separation.workflow, "name-search"); }).not.toThrow();
+});
+
+
+it("carries varied historical failed people into finished task facts and Logs without inventing a failed task output", () => {
+  const failed = plan.runs.filter(row => !("live" in row) && row.state === "failed");
+  const observedPeople = new Set<string>();
+  for (const row of failed) {
+    const person = personIn(row);
+    const identity = new Set(["emplId", "eid", "employeeId", "observedEmployeeId", "expectedEid"]);
+    const failure = row.events.find(event => event.t === "span.ended" && event.kind === "task" && event.outcome === "failed");
+    expect(failure).toBeDefined();
+    for (const read of outputsOf(row)) {
+      const ids = valuesNamed(read.output, identity);
+      expect(ids).toEqual(ids.map(() => person.eid));
+      if (ids.length > 0) observedPeople.add(person.name);
+      expect(read.ended.ts <= (failure?.ts ?? "")).toBe(true);
+      expect(read.ended.spanPath).not.toBe(failure?.spanPath);
+      expect(observedOf(row).find(event => event.spanPath === read.ended.spanPath)).toMatchObject({
+        runId: row.run.envelope.runId, attempt: row.run.envelope.attempt, traceId: row.run.envelope.traceId,
+        nodeId: read.nodeId, taskId: read.taskId,
+      });
+    }
+    expect(observedOf(row).some(event => event.spanPath === failure?.spanPath)).toBe(false);
+  }
+  expect(observedPeople.size).toBeGreaterThanOrEqual(4);
 });

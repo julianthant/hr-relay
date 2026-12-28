@@ -8,7 +8,7 @@ import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backen
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
 import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
 import { SavedWorkbookSchema } from "../../../src/models/dashboard/workbooks.js";
-import { OnboardingCanonicalInput } from "../../../src/models/workflows/onboarding/input.js";
+import { OnboardingCanonicalValueSchema } from "../../../src/models/workflows/onboarding/input.js";
 import { deriveStableUuid } from "../../../src/rules/identity/identifiers.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { openBoundDatabaseFixture } from "../../support/helpers/admission-fixture.js";
@@ -84,7 +84,7 @@ it("links every Onboarding run to its hire's row in the saved tracker", async ()
   const runs = everydayHistory(day, profileId).build([]).runs.filter(({ run }) => run.envelope.workflow === "onboarding");
   expect(runs.length).toBeGreaterThan(1);
   for (const { run } of runs) {
-    const { email, roster: chosen } = OnboardingCanonicalInput.parse(run.input.parsed.value);
+    const { email, roster: chosen } = OnboardingCanonicalValueSchema.parse(run.input.parsed.value);
     if (chosen.state !== "resolved") throw new Error("sample onboarding roster row missing");
     const { binding, references } = chosen.row;
     const tracker = authority.workbooks.read(binding.workbookId);
@@ -108,7 +108,7 @@ it("tells the sample chat in order, titled by its first question, about a docume
   expect(times.at(-1)).toBeLessThanOrEqual(day.getTime());
   expect(JSON.stringify(messages[1])).toContain("10000002");
   const usage = messages.flatMap(({ payload: { recording } }) => recording.kind === "accepted-turn" ? [recording.usage] : []);
-  expect(usage).toEqual([6_538, 6_984].map(totalTokens => expect.objectContaining({ state: "measured", totalTokens, callCount: 2 })));
+  expect(usage).toMatchObject([6_538, 6_984].map(totalTokens => ({ state: "measured", totalTokens, callCount: 2 })));
   const proposal = authority.assistantProposals.read(deriveStableUuid(saved?.id ?? "", "proposal"));
   const [row] = proposal?.snapshot.rows ?? [];
   if (row?.display.kind !== "document") throw new Error("sample proposal document missing");

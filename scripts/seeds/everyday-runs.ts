@@ -5,11 +5,13 @@ import { RunRecordSchema, type RunRecord } from "../../src/models/run/record.js"
 import { CompareReferenceFields, referenceComparisonForGate, type ReadReferenceFieldsRequestSchema, type ReferenceSheet } from "../../src/models/processing/workbooks/reference-fields.js";
 import { deriveSchemaHash } from "../../src/models/validation/schema-bound-value.js";
 import { RunCheckpointRecordSchema } from "../../src/models/workflow/checkpoint.js";
+import { sha256Hex } from "../../src/rules/validation/sha256.js";
 import { JsonValueSchema, type JsonObject, type JsonValue } from "../../src/rules/validation/canonical-json.js";
 import { compareReferenceCapture } from "../../src/workflow-kit/reference-check.js";
 import { taskImplFingerprint } from "../../src/workflow-kit/fingerprints.js";
 import { descriptorRuntimeNodes } from "../../src/workflow-kit/workflow.js";
 import type { planCopySeed } from "../profiles/seed-copy.js";
+import type { SeedSlot } from "../profiles/seed-run.js";
 import { previewsSaves } from "../profiles/seed-walk.js";
 import { observedEvents, sampleTaskOutputs } from "./task-outputs.js";
 
@@ -31,6 +33,12 @@ const personByState = ["succeeded", "waiting", "cancelled", "queued", "running",
 
 export const demoPersonName = (state: string): string => demoPeople[Math.max(0, personByState.indexOf(state))][0];
 
+export function demoSlotPersonName(slot: SeedSlot): string {
+  if ("live" in slot || slot.state !== "failed") return demoPersonName(slot.state === "needs-review" ? "interrupted" : slot.state);
+  const hash = sha256Hex(`${slot.workflow.id}/${slot.day}/${slot.state}`);
+  return demoPeople[Number.parseInt(hash.slice(0, 8), 16) % demoPeople.length][0];
+}
+
 type SeedRun = ReturnType<typeof planCopySeed>["runs"][number];
 
 export function namedPerson(name: string | undefined): (typeof demoPeople)[number] {
@@ -45,7 +53,9 @@ function personFor({ run }: SeedRun) {
 }
 
 export function demoPlan(plan: ReturnType<typeof planCopySeed>): ReturnType<typeof planCopySeed> {
-  const runs = plan.runs.map(row => {
+  const runs = plan.runs.map(original => {
+    const row = "live" in original || original.state !== "failed" ? original
+      : { ...original, run: { ...original.run, displayName: demoSlotPersonName(original) } };
     const observed = new Map(sampleTaskOutputs(row, personFor(row)).map(read => [read.ended.spanPath, observedEvents(row, read)]));
     return { ...row, events: row.events.flatMap((event): SpanEventWire[] =>
       event.t === "span.ended" && event.outcome === "done" ? [...observed.get(event.spanPath) ?? [], event] : [event]) };

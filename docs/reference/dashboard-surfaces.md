@@ -194,6 +194,8 @@ review keeps each comparison before it. The spreadsheet row stays with the first
 Employee ID or email address, as in a live run.
 
 Each everyday sample requests its own document, date or person, so no two open samples hold the same item.
+Historical failed samples choose people from the existing sample pool by workflow, day and state,
+so their requests, titles and finished action logs keep the same person when sample ordering changes.
 A repeated Person Lookup or Onboarding request counts as another attempt at that item. Onboarding samples
 cite their row in the sample tracker, and the Person Lookup workbook lists only the person its run found.
 Logs show the output of each finished action, built from that request, so every action names the same person.
