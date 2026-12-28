@@ -54,7 +54,7 @@ export function assertPauseProof(reopened: AuthorityDatabase, lifecycle: ReturnT
   }
   return proof;
 }
-function claimRevisionProof(reopened: AuthorityDatabase, queued: RunRecord, pause: RunRecord, boundary: Boundary | undefined) {
+function pauseRevisionProof(reopened: AuthorityDatabase, queued: RunRecord, pause: RunRecord, boundary: Boundary | undefined) {
   assert.ok(pause.pause);
   const journal = reopened.authority.lifecycleJournal;
   const proof = new Map<string, string>();
@@ -76,6 +76,12 @@ function claimRevisionProof(reopened: AuthorityDatabase, queued: RunRecord, paus
     }));
     assert.equal(reopened.authority.runStateFacts.list(runId).filter(row => row.fact.kind === "claimed").length, pause.claimGeneration);
   } else assert.equal(journal.findRunRevision(runId, pause.version)?.commandId, pause.pause.commandId);
+  return proof;
+}
+
+function claimRevisionProof(reopened: AuthorityDatabase, queued: RunRecord, pause: RunRecord, boundary: Boundary | undefined) {
+  const proof = pauseRevisionProof(reopened, queued, pause, boundary);
+  const journal = reopened.authority.lifecycleJournal;
   for (let version = 2; version < queued.version; version++) {
     const command = journal.findRunRevision(runId, version);
     if (command?.operation === "claim-next") proof.set(String(version), command.commandId);
@@ -87,11 +93,12 @@ function claimRevisionProof(reopened: AuthorityDatabase, queued: RunRecord, paus
   return proof;
 }
 function corruptPauseAudit(audit: ReturnType<AuthorityRepositories["commandAudits"]["findByCommand"]>, hidden: string, wrongId: string) {
-  if (audit?.request.type === "pause" || audit?.request.type === "pause-all" || audit?.request.type === "pause-all-and-quit" || audit?.request.type === "pause-worker") {
+  if (audit === undefined) return audit;
+  if (isPauseCommand(audit.request.type)) {
     if (hidden === "missing Pause audit") return undefined;
     if (hidden === "stale Pause audit") return { ...audit, versionChanges: [] };
   }
-  if (audit?.request.family !== "run" || audit.request.type !== "resume") return audit;
+  if (audit.request.family !== "run" || audit.request.type !== "resume") return audit;
   if (hidden === "missing outcome") return undefined;
   if (hidden === "stale outcome") return { ...audit, versionChanges: [] };
   if (hidden === "wrong outcome") return { ...audit, result: { ...audit.result, commandId: wrongId } };
@@ -129,4 +136,7 @@ function pauseRepositories(repositories: AuthorityRepositories,
       },
       findAuditByCommand: id => id === hidden ? undefined : repositories.lifecycleJournal.findAuditByCommand(id) },
   };
+}
+function isPauseCommand(type: string) {
+  return type === "pause" || type === "pause-all" || type === "pause-all-and-quit" || type === "pause-worker";
 }

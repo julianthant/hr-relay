@@ -11,7 +11,7 @@ import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-sett
 import { requireStoppedPool, WORKER_IDLE_TIMEOUT_MS } from "../../../../src/backend/runtime/workers/worker-pool.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import type { WorkerSlotRecord } from "../../../../src/models/run/worker-slot.js";
-import { testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
+import type { testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
 import type { BoundProfileStorageFixture } from "../admission-fixture.js";
 import { ManualScheduler } from "../phase1f-executor-harness.js";
 import { scriptedWorkerSpawner, type ScriptedWorkerChild } from "./fake-worker-port.js";
