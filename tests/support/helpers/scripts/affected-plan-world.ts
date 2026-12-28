@@ -23,6 +23,7 @@ export function fixture(durations: Record<string, number> = {}) {
     return git("rev-parse", "HEAD");
   }
   write("scripts/test/ci-durations.json", JSON.stringify(durations));
+  write("scripts/test/landing-weights.json", "[]");
   write("scripts/test/ci-files.ts", policy([]));
   return { root, git, write, commit };
 }
