@@ -201,9 +201,8 @@ async function run(mode: "success" | "lost" | "preview" | "missing" | "wrong" | 
         expect(outcome.state).toBe("failed");
         expect(events).not.toContain("prepare");
         expect(database.authority.runs.listChildren(id).map(child => child.envelope.workflow)).toEqual(["ocr"]);
-        expect(database.authority.failures.listByRun(id)).toEqual(expect.arrayContaining([
-          expect.objectContaining({ code: "RESUME_VALIDATION_FAILED", summary: expect.stringContaining("Oath Upload requires a dry run") }),
-        ]));
+        expect(database.authority.failures.listByRun(id).some(failure =>
+          failure.code === "RESUME_VALIDATION_FAILED" && failure.summary.includes("Oath Upload requires a dry run"))).toBe(true);
       }
     } else {
       await canonical.execute(parentRun, signal);

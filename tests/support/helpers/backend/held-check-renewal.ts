@@ -146,7 +146,7 @@ function assertEntryPrefix(database: AuthorityDatabase, run: RunRecord, prerequi
     return [{ kind: "step-started", ...identity, name }, { kind: "step-finished", ...identity, outcome: "skipped", notRunReason: "step-omitted" }];
   }));
   for (const [index, row] of steps.entries()) {
-    const previous = steps[index - 1] ?? claim;
+    const previous: Fact = steps[index - 1] ?? claim;
     assert.equal(row.runId, runId);
     assert.ok(row.cursor > previous.cursor);
     assert.ok("at" in row.fact && "at" in previous.fact && Date.parse(row.fact.at) >= Date.parse(previous.fact.at));
@@ -191,6 +191,12 @@ export async function loseCheckAtEntry({ database, execution: { lifecycle } }: {
     await execute();
   } finally { intercept.mockRestore(); }
   assert.equal(released, true);
+  return assertLostCheck(database, initial, { nodeId, boundary }, { checkpoint, factsAtLoss });
+}
+
+function assertLostCheck(database: AuthorityDatabase, initial: RunRecord, { nodeId, boundary }: { nodeId: string; boundary: "entry" | "replay" },
+  { checkpoint, factsAtLoss }: { checkpoint: ReturnType<AuthorityRepositories["runCheckpoints"]["latest"]>; factsAtLoss: readonly Fact[] }) {
+  const { runId, workflow, itemId } = initial.envelope;
   const parked = database.authority.runs.get(runId);
   assert.ok(parked?.lifecycle.state === "parked-write");
   const id = lifecycleCommandId("timeline-checkpoint-replayed", { runId, nodeId, claimGeneration: parked.claimGeneration });

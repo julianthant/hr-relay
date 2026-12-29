@@ -374,9 +374,9 @@ it("refuses an unsupported child preview while planning before storing any run o
   }
   const date = f.clock.now().toISOString().slice(0, 10);
   assert.deepEqual(createTransactionHistory(f.database.authority).query({ from: date, to: date }).rows, []);
-  assert.deepEqual(f.driver.events, []);
   assert.equal(f.driver.events.includes("prepare"), false);
   assert.equal(f.driver.events.some(event => event.startsWith("commit-click:")), false);
+  assert.deepEqual(f.driver.events, []);
 });
 
 it("still refuses a delegated child whose transaction explicitly does not support a dry run", async () => {
@@ -394,7 +394,7 @@ it("still refuses a delegated child whose transaction explicitly does not suppor
   const admission = new RunRecordService({ database: f.database, clock: f.clock, ids: { uuid: randomUUID },
     publishQueued: () => { throw new Error("unexpected child publication"); },
     resolveDescriptor: id => id === target.id ? target : f.resolve(id) });
-  const admit = f.execution.lifecycle.admitDelegation;
+  const admit = f.execution.lifecycle.admitDelegation?.bind(f.execution.lifecycle);
   let refused = false;
   f.execution.lifecycle.admitDelegation = (context, plans) => {
     assert.ok(context.descriptor === f.descriptor);
@@ -427,9 +427,9 @@ it("still refuses a delegated child whose transaction explicitly does not suppor
   }
   const date = f.clock.now().toISOString().slice(0, 10);
   assert.deepEqual(createTransactionHistory(f.database.authority).query({ from: date, to: date }).rows, []);
-  assert.deepEqual(f.driver.events, []);
   assert.equal(f.driver.events.includes("prepare"), false);
   assert.equal(f.driver.events.some(event => event.startsWith("commit-click:")), false);
+  assert.deepEqual(f.driver.events, []);
 });
 
 async function approvedChild(dryRun: boolean) {

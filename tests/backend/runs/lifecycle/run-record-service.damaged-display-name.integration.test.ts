@@ -106,6 +106,34 @@ async function assertDamagedDenials(harness: Harness) {
   assert.throws(() => assertLogoutResourcesClosed(custody), /credential-maintenance-custody-unproved/u);
 }
 
+function assertRenameAudit(harness: Harness, previous: ReturnType<typeof currentRun>, request: ReturnType<typeof renameRequest>,
+  result: ReturnType<Harness["kernel"]["execute"]>) {
+  const { displayName } = request.payload;
+  const expectedVersion = previous.version + 1;
+  const { commandAudits, lifecycleJournal } = harness.database.authority;
+  const audit = commandAudits.findByCommand(request.commandId);
+  assert.ok(audit);
+  assert.deepEqual(audit.result, result);
+  assert.deepEqual(audit.versionChanges, [{ target: { family: "run", runId: WRITE_FIXTURE_RUN_ID }, before: previous.version, after: expectedVersion }]);
+  const journalId = lifecycleCommandId("operator-rename", request.commandId);
+  const journal = lifecycleJournal.getCommand(journalId);
+  const journalAudit = lifecycleJournal.findAuditByCommand(journalId);
+  assert.ok(journal && "kind" in journal && journal.kind === "run-lifecycle");
+  assert.deepEqual(journal.request, { commandId: journalId, runId: WRITE_FIXTURE_RUN_ID,
+    expectedVersion: previous.version, displayName: displayName.trim() || null });
+  assert.ok(journalAudit && "kind" in journalAudit && journalAudit.kind === "run-lifecycle" && journalAudit.result.kind === "run");
+  assert.equal(journalAudit.result.appliedVersion, expectedVersion);
+  assert.deepEqual(journalAudit.result.continuation, previous.envelope.continuation);
+  assert.deepEqual(journalAudit.request, journal);
+  assert.deepEqual(harness.kernel.execute(request), { state: "already-applied", commandId: request.commandId,
+    affectedTargets: [{ family: "run", runId: WRITE_FIXTURE_RUN_ID }] });
+  assert.deepEqual(commandAudits.findByCommand(request.commandId), audit);
+  assert.deepEqual(lifecycleJournal.findAuditByCommand(journalId), journalAudit);
+  const stale = { ...request, commandId: randomUUID() };
+  assert.equal(harness.kernel.execute(stale).state, "conflict");
+  assert.deepEqual(commandAudits.findByCommand(stale.commandId)?.versionChanges, []);
+}
+
 it.each(DAMAGE)("renames and clears a damaged ending with %s while retaining persisted evidence", async damage => {
   const { harness, answer } = await queuedAnswer("fail-read-back");
   damageEnding(harness, answer.commandId, damage);
@@ -123,28 +151,7 @@ it.each(DAMAGE)("renames and clears a damaged ending with %s while retaining per
     const expected = { ...kept, version: previous.version + 1, updatedAt: harness.clock.now().toISOString(),
       ...(displayName.trim() === "" ? {} : { displayName }) };
     assert.deepEqual(currentRun(harness), expected);
-    const { commandAudits, lifecycleJournal } = harness.database.authority;
-    const audit = commandAudits.findByCommand(request.commandId);
-    assert.ok(audit);
-    assert.deepEqual(audit.result, result);
-    assert.deepEqual(audit.versionChanges, [{ target: { family: "run", runId: WRITE_FIXTURE_RUN_ID }, before: previous.version, after: expected.version }]);
-    const journalId = lifecycleCommandId("operator-rename", request.commandId);
-    const journal = lifecycleJournal.getCommand(journalId);
-    const journalAudit = lifecycleJournal.findAuditByCommand(journalId);
-    assert.ok(journal && "kind" in journal && journal.kind === "run-lifecycle");
-    assert.deepEqual(journal.request, { commandId: journalId, runId: WRITE_FIXTURE_RUN_ID,
-      expectedVersion: previous.version, displayName: displayName.trim() || null });
-    assert.ok(journalAudit && "kind" in journalAudit && journalAudit.kind === "run-lifecycle" && journalAudit.result.kind === "run");
-    assert.equal(journalAudit.result.appliedVersion, expected.version);
-    assert.deepEqual(journalAudit.result.continuation, previous.envelope.continuation);
-    assert.deepEqual(journalAudit.request, journal);
-    assert.deepEqual(harness.kernel.execute(request), { state: "already-applied", commandId: request.commandId,
-      affectedTargets: [{ family: "run", runId: WRITE_FIXTURE_RUN_ID }] });
-    assert.deepEqual(commandAudits.findByCommand(request.commandId), audit);
-    assert.deepEqual(lifecycleJournal.findAuditByCommand(journalId), journalAudit);
-    const stale = { ...request, commandId: randomUUID() };
-    assert.equal(harness.kernel.execute(stale).state, "conflict");
-    assert.deepEqual(commandAudits.findByCommand(stale.commandId)?.versionChanges, []);
+    assertRenameAudit(harness, previous, request, result);
     const row = queueFor(harness).buildDashboardDayWire(harness.clock.todayLocal()).queueSurfaces[0];
     assert.deepEqual(row?.displayName, displayName.trim() === ""
       ? { state: "absent", reason: "the operator has not renamed this run" } : { state: "present", value: displayName });
