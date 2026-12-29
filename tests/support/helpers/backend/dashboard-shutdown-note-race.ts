@@ -208,6 +208,10 @@ function traceAdmission(lifetime: RuntimeLifetimeLock, barrier: string,
   };
 }
 
+function stageAbsent(path: string) {
+  return !existsSync(path + ".stage");
+}
+
 function observeShutdownNote(machine: RuntimeAdmission, barrier: string,
   context: { control: string; profileId: string; locator: Parameters<typeof profileObservation>[1] }, trace: ReturnType<typeof traceAdmission>) {
   const { control } = context;
@@ -228,7 +232,7 @@ function observeShutdownNote(machine: RuntimeAdmission, barrier: string,
         readRootMembershipChanged: read.rootMembershipChanged, readRootMetadataChanged: read.rootMetadataChanged,
         historicalRootNoteAbsent: absent[0] && !existsSync(historical[0]),
         historicalProfileNoteAbsent: absent[1] && !existsSync(historical[1]),
-        pendingStageAbsent: [note, ...historical].every(path => !existsSync(path + ".stage")),
+        pendingStageAbsent: [note, ...historical].every(stageAbsent),
         registryUnchanged: profileObservation(control, context.locator) === before,
         publicationAbsent: !existsSync(join(control, "profile-publication.json")),
         shutdownNotePublished: noteAbsent && file?.isFile() === true && (process.platform === "win32" || (file.mode & 0o777) === 0o600)

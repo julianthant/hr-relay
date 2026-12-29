@@ -19,7 +19,8 @@ type State = { record(event: ShutdownMutationEvent): void; restores: (() => void
 
 function observeAuthorization<Result>(state: State, database: DatabaseSync, run: () => Result, mutations: Mutation[]): Result {
   const previous = state.authorizers.get(database) ?? null;
-  state.authorize.call(database, (action, table, column, source, trigger) => {
+  state.authorize.call(database, (...args: Parameters<NonNullable<Authorizer>>) => {
+    const [action, table, column, source] = args;
     const read = [constants.SQLITE_READ, constants.SQLITE_SELECT, constants.SQLITE_FUNCTION,
       constants.SQLITE_RECURSIVE, constants.SQLITE_TRANSACTION, constants.SQLITE_SAVEPOINT].includes(action);
     if (!read && action !== constants.SQLITE_PRAGMA) mutations.push({ action, table, column, database: source });
@@ -27,7 +28,7 @@ function observeAuthorization<Result>(state: State, database: DatabaseSync, run:
       && ["application_id", "user_version", "schema_version", "journal_mode", "auto_vacuum", "writable_schema"].includes(table ?? "")) {
       mutations.push({ action, table, column, database: source });
     }
-    return previous === null ? constants.SQLITE_OK : previous(action, table, column, source, trigger);
+    return previous === null ? constants.SQLITE_OK : previous(...args);
   });
   try { return run(); }
   finally { state.authorize.call(database, previous); }
