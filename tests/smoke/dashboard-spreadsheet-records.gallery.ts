@@ -179,6 +179,31 @@ test("opens the custom dates over the table without moving the toolbar or the ro
   if (!label) throw new Error("the custom dates have no Start label");
   expect(Math.round(button.x + button.width)).toBe(Math.round(before.x + before.width));
   expect(label.y).toBeGreaterThanOrEqual(button.y + button.height);
+  const pairs = () => page.locator(".date-range-line .ds-date-picker").evaluateAll(pickers => pickers.map(picker => {
+    const name = picker.querySelector(".ds-date-label");
+    const field = picker.querySelector(".date-input-group");
+    const panel = picker.closest('[role="dialog"]');
+    if (!name || !field || !panel) throw new Error("a custom date is missing its label, field or popover");
+    const text = document.createRange();
+    text.selectNodeContents(name);
+    const label = name.getBoundingClientRect();
+    const input = field.getBoundingClientRect();
+    const box = panel.getBoundingClientRect();
+    return { lines: text.getClientRects().length, gap: input.left - label.right, width: input.width, left: input.left, top: input.top, spare: box.right - input.right };
+  }));
+  const wide = await pairs();
+  expect(wide.map(({ lines, width }) => [lines, Math.round(width)])).toEqual([[1, 136], [1, 136]]);
+  for (const { gap, spare } of wide) {
+    expect(gap).toBeGreaterThanOrEqual(4);
+    expect(spare).toBeGreaterThanOrEqual(8);
+  }
+  expect(wide[1]?.top).toBe(wide[0]?.top);
+  await page.setViewportSize({ width: 400, height: 900 });
+  await expect.poll(async () => {
+    const [from, to] = await pairs();
+    return from !== undefined && to !== undefined && to.top > from.top && to.left === from.left && to.lines === 1 && to.spare >= 8;
+  }).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.keyboard.press("Escape");
   await expect(start).toHaveCount(0);
   await expect(page.getByRole("button", { name: / Dates$/u })).toBeFocused();
