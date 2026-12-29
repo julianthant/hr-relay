@@ -89,8 +89,10 @@ async function launchDashboard(f: Awaited<ReturnType<typeof createBoundProfileFi
     if (!confirmed) throw new Error("Dashboard closure unconfirmed");
     rmSync(barrier, { recursive: true, force: true });
   });
+  const observer = new URL("../../../../support/helpers/backend/shutdown-signal-observer.ts", import.meta.url);
+  const preload = fault?.startsWith("shutdown-note-") ? ["--import", observer.href] : [];
   const { child, stop } = await startOwnedChild({
-    command: process.execPath, args: ["--conditions=development", "--import", testProcessImport(), CHILD, f.workspace, barrier,
+    command: process.execPath, args: ["--conditions=development", "--import", testProcessImport(), ...preload, CHILD, f.workspace, barrier,
       fault ?? "normal", ...(capturedAt === undefined ? [] : [capturedAt])],
     env: credentialKeychainTestEnvironment(process.env), readyMs: scaledMs(60_000), stopMs: 5_000, skipTerm: true, expectedExit,
     async ready(processChild) {

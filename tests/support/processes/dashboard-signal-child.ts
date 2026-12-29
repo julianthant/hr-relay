@@ -1,3 +1,4 @@
+import { shutdownPhase, shutdownRace } from "../helpers/backend/shutdown-signal-observer.js";
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
@@ -27,23 +28,13 @@ import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
 import { fixtureWorkerLaunch } from "../helpers/backend/dashboard-child-world.js";
 import { scriptedWorkerSpawner } from "../helpers/backend/fake-worker-port.js";
 import { installFailedUpdateHold } from "../helpers/backend/shutdown-update-hold.js";
-import { installShutdownMutationObserver } from "../helpers/backend/shutdown-mutation-observer.js";
 import { installShutdownNoteRace } from "../helpers/backend/dashboard-shutdown-note-race.js";
 
 const [workspace, barrier, fault, capturedAt] = process.argv.slice(2);
 if (workspace === undefined || barrier === undefined) throw new Error("dashboard-signal-child requires <workspace> <barrier>");
-let observingShutdown = false;
 const observed: { lastAuthority?: AuthorityDatabase } = {};
-const shutdownRace = fault?.startsWith("shutdown-note-") === true;
 using _updateHold = fault === "shutdown-note-held" ? installFailedUpdateHold(barrier, () => observed.lastAuthority) : undefined;
 if (shutdownRace) {
-  using existing = new sqlite.DatabaseSync(":memory:");
-  installShutdownMutationObserver(sqlite, event => {
-    if (observingShutdown || event.kind === "installed" || event.kind === "finalized") {
-      appendFileSync(join(barrier, "parent-native-events"), JSON.stringify(event) + "\n");
-    }
-  });
-  assert.throws(() => existing.exec("SELECT 1"), /shutdown-observer-install-before-connections-required/u);
   assert.ok(DatabaseSync === sqlite.DatabaseSync, "shutdown-observer-named-constructor-required");
   using fresh = new DatabaseSync(":memory:");
   fresh.exec("SELECT 1");
@@ -137,12 +128,12 @@ function observeShutdownParentTransactions<Image>(capture: () => Image) {
     return result;
   });
   return { start() {
-    observingShutdown = true;
+    shutdownPhase.active = true;
     appendFileSync(join(barrier, "parent-native-events"), JSON.stringify({ kind: "interval-open" }) + "\n");
     active = true;
   }, finish() {
     appendFileSync(join(barrier, "parent-native-events"), JSON.stringify({ kind: "interval-closed" }) + "\n");
-    observingShutdown = false;
+    shutdownPhase.active = false;
     active = false;
     return { transactions, workerSpawns };
   } };
