@@ -266,6 +266,7 @@ describe("served failure card facts", () => {
     const h = await trustWorld(profiles.create);
     trustWorlds.push(h);
     const run = h.fail(h.create(451), 452);
+    assert.equal(run.envelope.dryRun, false);
     const section = buildRunSection({ ...h.deps, descriptors: { resolve: () => personLookupDescriptor },
       canonical: { reader: h.reader, database: h.database, descriptors: { resolve: () => personLookupDescriptor } } }, run.envelope.runId, "failure");
     assert.ok(section.section === "failure" && section.payload.state === "available");
@@ -276,5 +277,6 @@ describe("served failure card facts", () => {
     assert.ok(outcome.state === "applied");
     assert.equal(outcome.run.envelope.retryOf, run.envelope.runId);
     assert.equal(outcome.run.lifecycle.state, "queued");
+    assert.equal(outcome.run.envelope.dryRun, false);
   });
 });
