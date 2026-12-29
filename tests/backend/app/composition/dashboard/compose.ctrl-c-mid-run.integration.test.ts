@@ -106,7 +106,13 @@ async function launchDashboard(f: Awaited<ReturnType<typeof createBoundProfileFi
     try { return raw.prepare("SELECT lifecycle_json AS lifecycle FROM runs").all().map(row => String(row.lifecycle)); } finally { raw.close(); }
   };
   const spool = join(f.workspace, ".tracker", "data", "logs", "boot.jsonl");
-  const diagnostics = () => JSON.stringify({ forcedLanes: output.match(/dashboard read lane [^"\n]+/gu), output, spool: existsSync(spool) ? readFileSync(spool, "utf8") : undefined, markers: markers(), exitCode: child.exitCode, lifecycles: history() });
+  const diagnostics = () => JSON.stringify({
+    forcedLanes: output.match(/dashboard read lane [^"\n]+/gu), output,
+    spool: existsSync(spool) ? readFileSync(spool, "utf8") : undefined, markers: markers(),
+    admissionEvents: fault === "shutdown-note-race" && existsSync(join(barrier, "admission-events"))
+      ? readFileSync(join(barrier, "admission-events"), "utf8") : undefined,
+    exitCode: child.exitCode, lifecycles: history(),
+  });
   const port = Number(await until(() => /dashboard BFF listening on 127\.0\.0\.1:(\d+)/u.exec(output)?.[1], "the dashboard listener", diagnostics));
   const lockPort = Number(/LIFETIME LOCK (\d+)/u.exec(output)?.[1]);
   for (const owned of [port, lockPort]) assert.ok(Number.isInteger(owned) && owned > 0 && !RESERVED_PORTS.includes(owned), diagnostics());
@@ -118,6 +124,7 @@ async function launchDashboard(f: Awaited<ReturnType<typeof createBoundProfileFi
   const signedIn = PublicProfileStateSchema.parse(await signIn.json());
   assert.equal(signedIn.state, "active", JSON.stringify(signedIn));
   const credential = signIn.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
+  if (fault === "shutdown-note-race") writeFileSync(join(barrier, "parent-ready"), "");
   return { f, barrier, child, exited, markers, diagnostics, post, origin, credential, port, lockPort, output: () => output };
 }
 
@@ -533,7 +540,7 @@ it("Ctrl+C cancels health admission cleanly when its real shutdown note changes 
     rootMembershipChanged: process.platform !== "win32", onlyShutdownNoteAdded: process.platform !== "win32",
     rootMetadataChanged: process.platform !== "win32", registryUnchanged: true,
     publicationAbsent: true, shutdownNotePublished: process.platform !== "win32", reading: true,
-  });
+  }, diagnostics());
   writeFileSync(join(barrier, "registry-release"), "");
   let exit: Awaited<typeof exited> | undefined;
   void exited.then(result => { exit = result; });
@@ -545,10 +552,13 @@ it("Ctrl+C cancels health admission cleanly when its real shutdown note changes 
     writesUnchanged: true, witnessUnchanged: true, pinAndImageUnchanged: true, witnessLockAbsent: true,
   }, diagnostics());
   assert.deepEqual(readFileSync(join(barrier, "admission-events"), "utf8").trim().split("\n").map(line => JSON.parse(line)), [
-    { kind: "sent", category: "lock" }, { kind: "received", category: "request-admission" },
-    { kind: "sent", category: "grant" }, { kind: "sent", category: "cancel" },
+    { kind: "sent", category: "lock" }, { kind: "sent", category: "grant" },
+    { kind: "received", category: "request-admission" },
+    { kind: "barrier", parentReadyBeforeSample: true, reading: true }, { kind: "sent", category: "cancel" },
     { kind: "received", category: "ready" },
-    { kind: "close", cleanExit: true, noSignal: true, snapshotCompared: true },
+    { kind: "close", cleanExit: true, noSignal: true, snapshotCompared: true,
+      healthUnchanged: true, generationUnchanged: true, notificationsUnchanged: true, writesUnchanged: true,
+      witnessUnchanged: true, pinAndImageUnchanged: true, witnessLockAbsent: true },
   ], diagnostics());
   assert.deepEqual(exit, { code: 0, signal: null }, diagnostics());
   assert.doesNotMatch(output(), /dashboardStopOrigins|unhandled-rejection|uncaught-exception|UnhandledPromiseRejection/iu);

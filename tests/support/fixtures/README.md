@@ -150,6 +150,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/credential-keychain-process-preload.mjs` | resolves keyring imports to the fake before child fixture evaluation |
 | `helpers/caching-compiler-host.ts` | content-checked shared parsed compiler sources and fresh Programs |
 | `helpers/backend/cross-date-search-harness.ts` | cross date search harness |
+| `helpers/backend/dashboard-shutdown-note-race.ts` | Holds the granted witness registry read after parent readiness, records masked admission events outside watched roots, and compares deferred executable-owned authority snapshots. |
 | `helpers/backend/dashboard-harness.ts` | dashboard harness |
 | `helpers/backend/dashboard-authority.ts` | in-memory dashboard authority and worker state |
 | `helpers/backend/dashboard-run-seeds.ts` | run records and timeline events |
