@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { DailyRecordsQuerySchema, type DailyRecord, type DailyRecordsWire } from "../../../../models/dashboard/daily-records.js";
+import { DailyRecordsQuerySchema, type DailyRecord, type DailyRecordsQuery, type DailyRecordsWire } from "../../../../models/dashboard/daily-records.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/queue-fields.js";
 import { sameDailyRecordsSelection } from "../../../client/index.js";
 import { useDashboardClient, useDashboardCommandBinding, useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
@@ -35,6 +35,13 @@ function showFirstRow(section: HTMLElement | null, paged: boolean) {
   if (paged) section?.scrollIntoView({ block: "start", behavior: "instant" });
 }
 
+function shownRecords(snapshot: Snapshot, metadata: DailyRecordsWire | undefined, query: DailyRecordsQuery, reread: boolean): Snapshot {
+  const retained = metadata && metadata.month === query.month && (reread || metadata.selectionDigest === query.selectionDigest)
+    && sameDailyRecordsSelection({ ...metadata.selection, sort: query.sort }, query);
+  const shown = retained && snapshot.loading && !snapshot.retrying && !snapshot.value ? { ...snapshot, value: metadata } : snapshot;
+  return shown.loading && shown.value?.rows.length === 0 ? { loading: true } : shown;
+}
+
 export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   const client = useDashboardClient();
   const authority = useDashboardCommandBinding()?.authority.epoch;
@@ -66,10 +73,7 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
       setPage(offset, snapshot.value.selectionDigest);
     }
   };
-  const retained = metadata && metadata.month === query.month && (searching || resorted || metadata.selectionDigest === query.selectionDigest)
-    && sameDailyRecordsSelection({ ...metadata.selection, sort: query.sort }, query);
-  const shown = valid && retained && snapshot.loading && !snapshot.retrying && !snapshot.value ? { ...snapshot, value: metadata } : snapshot;
-  const presentation: Snapshot = shown.loading && shown.value?.rows.length === 0 ? { loading: true } : shown;
+  const presentation = shownRecords(snapshot, valid ? metadata : undefined, query, searching || resorted);
   const retry = () => {
     section.current?.focus();
     if (query.selectionDigest !== undefined) change({});
