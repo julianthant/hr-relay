@@ -181,10 +181,10 @@ it("keeps a refused password warning until discard and reopens Account without t
     await click("Save");
     const warning = () => app.host.querySelector(".settings-save-problem")?.textContent;
     await vi.waitFor(() => assert.equal(warning(), "Credentials not saved, your draft is kept"));
-    await click("Close settings");
+    await click("Back to app, Close settings");
     await click("Keep editing");
     assert.equal(warning(), "Credentials not saved, your draft is kept");
-    await click("Close settings");
+    await click("Back to app, Close settings");
     await click("Discard changes");
     await vi.waitFor(() => assert.ok(!app.host.querySelector(".settings-takeover")));
     await click("Settings");

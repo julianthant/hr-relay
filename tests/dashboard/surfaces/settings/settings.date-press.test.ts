@@ -30,7 +30,7 @@ it("closes Settings in one press and drops a short job-end year typed before its
   await typeDateKeys(part("year"), ["2", "0"], false);
   await act(async () => host.querySelector<HTMLElement>('button[aria-label="Choose job end date"]')?.click());
   await settleFocus();
-  const close = host.querySelector<HTMLElement>('button[aria-label="Close settings"]');
+  const close = host.querySelector<HTMLElement>('button[aria-label="Back to app, Close settings"]');
   assert.ok(close, "Settings has no close button");
   await pressMouse(close);
   assert.equal(closed, 1);
@@ -51,7 +51,7 @@ it.each(["closed", "open"])("closes Settings in one press and sends nothing whil
   await typeDateKeys(part("day"), ["Backspace", "Backspace"], false);
   assert.equal(shown(), "06/dd/2027");
   if (calendar === "open") await openJobEndCalendar(page);
-  await pressMouse(page.querySelector<HTMLElement>('button[aria-label="Close settings"]') ?? assert.fail("Settings has no close button"));
+  await pressMouse(page.querySelector<HTMLElement>('button[aria-label="Back to app, Close settings"]') ?? assert.fail("Settings has no close button"));
   assert.deepEqual([sent(), closed, shown()], [[], 1, "06/19/2027"]);
   assert.doesNotMatch(document.body.textContent ?? "", /Discard changes\?/u);
 });
@@ -60,7 +60,7 @@ it.each([{ typed: "06/20/2027" }])("sends the job-end date typed as $typed once 
   const { page, part, shown, sent } = await savedJobEndDate("06/19/2027");
   await typeDateKeys(part("day"), ["2", "0"], false);
   assert.equal(shown(), typed);
-  await pressMouse(page.querySelector<HTMLElement>('button[aria-label="Close settings"]') ?? assert.fail("Settings has no close button"));
+  await pressMouse(page.querySelector<HTMLElement>('button[aria-label="Back to app, Close settings"]') ?? assert.fail("Settings has no close button"));
   assert.deepEqual(sent(), [{ [JOB_END_DATE]: { set: typed } }]);
 });
 
@@ -71,7 +71,7 @@ it.each([
   const { page, part, shown, sent } = await savedJobEndDate("06/19/2027");
   for (const [type, typedKeys] of keys) await typeDateKeys(part(type), typedKeys, false);
   assert.equal(shown(), typed);
-  await pressMouse(page.querySelector<HTMLElement>('button[aria-label="Close settings"]') ?? assert.fail("Settings has no close button"));
+  await pressMouse(page.querySelector<HTMLElement>('button[aria-label="Back to app, Close settings"]') ?? assert.fail("Settings has no close button"));
   assert.deepEqual([sent(), shown()], [[], "06/19/2027"]);
 });
 

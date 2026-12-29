@@ -136,7 +136,7 @@ it("keeps both Account pencils locked until one deferred username Save settles",
 it.each(["discard", "epoch", "sample", "unavailable"] as const)("drops the deferred Account Save on %s without exposure or replay", async loss => {
   const h = await deferredSave();
   if (loss === "discard") {
-    await act(async () => button("Close settings").click());
+    await act(async () => button("Back to app, Close settings").click());
     await act(async () => overlayButton("Discard changes").click());
   } else if (loss === "epoch") {
     await h.render(true, "2026-08-28T18:01:00.000Z");

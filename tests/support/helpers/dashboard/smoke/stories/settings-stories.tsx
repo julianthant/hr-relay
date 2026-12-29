@@ -77,7 +77,7 @@ const release = async (page: Page): Promise<void> => { await page.evaluate(() =>
 const REFRESH = {
   held: scene("General over its kept document during a held re-read, a field mid-edit", { server: { read: "hold-later" }, host: { rereadOnceLoaded: true }, play: editDuringReread, story: { ready: JOB_END } }),
   landed: scene("General after the re-read lands, the edit kept", { server: { read: "hold-later" }, host: { rereadOnceLoaded: true }, play: then(editDuringReread, release), story: { ready: JOB_END } }),
-  "kept-document": scene("General over its kept document while a slow re-read runs, the spinner beside the title", { server: { read: "hold-later" }, host: { rereadOnceLoaded: true }, story: { ready: '[data-settings-stale] [role="status"]' } }),
+  "kept-document": scene("General over its kept document while a slow re-read runs, the spinner beside Back to app", { server: { read: "hold-later" }, host: { rereadOnceLoaded: true }, story: { ready: '[data-settings-stale] [role="status"]' } }),
 } satisfies Record<"held" | "landed" | "kept-document", Story>;
 
 const SECTION = {
@@ -190,7 +190,7 @@ const DELETE = {
   uncertain: deleting("Data erasure not confirmed", { state: "uncertain", message: "Relay could not confirm data erasure. Reload Relay to check the workspace." }, 'text="Relay could not confirm data erasure. Reload Relay to check the workspace."'),
 } satisfies Record<DeleteAccountPresentation["state"], Story>;
 
-const find = (query: string): ((page: Page) => Promise<void>) => then(type("Search settings", query), async page => { await page.getByRole("heading", { name: "Settings", exact: true }).click(); });
+const find = (query: string): ((page: Page) => Promise<void>) => then(type("Search settings", query), async page => { await page.getByLabel("Search settings", { exact: true }).blur(); });
 const SEARCH = {
   "no-shortcuts": scene("Keyboard without a matching command", { section: "keyboard",
     play: async page => { await page.getByLabel("Search shortcuts").fill("zzzz"); }, story: { ready: 'text="No shortcuts found"' } }),
@@ -212,7 +212,7 @@ const DIALOG = {
   "edit-credential": onAccount("Editing the UCSD username", click("Edit UCSD username"), '[role="dialog"]'),
   "disconnect-chatgpt": scene("Asked to disconnect ChatGPT", { host: { chatGpt: { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage: "enabled" } }, play: click("Disconnect"), story: { ready: 'text="Disconnect ChatGPT?"' } }),
   "delete-account": onAccount("Erase Relay data", click("Erase"), 'role=dialog[name="Erase Relay data"]', { host: { deleteAccount: { state: "ready", onConfirm: () => undefined } } }),
-  "discard-changes": scene("Asked to discard unsaved changes", { server: { save: "never" }, play: then(chooseWindow, click("Close settings")), story: { ready: 'text="Discard changes?"' } }),
+  "discard-changes": scene("Asked to discard unsaved changes", { server: { save: "never" }, play: then(chooseWindow, click("Back to app, Close settings")), story: { ready: 'text="Discard changes?"' } }),
   "edit-shortcut": scene("Editing a keyboard shortcut", { section: "keyboard", play: click("Edit Search shortcut"), story: { ready: 'role=dialog[name="Edit Search shortcut"]' } }),
   "edit-shortcut-two-keys": scene("Editing a command with two keys, the second one removed", { section: "keyboard", play: then(click("Edit Next run shortcut"), click("Remove Next run shortcut 2")),
     story: { ready: 'role=dialog[name="Edit Next run shortcut"]' } }),

@@ -114,8 +114,8 @@ development checkout, run `npm run web` and open `/kit.html` at the Vite address
   is one colour on every screen.
 - No text is paler than `ui-muted`.
 - A main button that is off is flat grey (`--ds-button-off-bg`), not a faded blue.
-- Do not mix, fade or tint a colour in a surface. The `--ds-*` names in `ds/theme/tokens.css` and the classes
-  `dsSurface`, `dsFg` and `dsBorder` in `ds/theme/tokens.ts` resolve to the palette.
+- Do not mix, fade or tint a colour in a surface, except the glass of the search window (see [Shapes](#shapes)).
+  The `--ds-*` names in `ds/theme/tokens.css` and the classes `dsSurface`, `dsFg` and `dsBorder` in `ds/theme/tokens.ts` resolve to the palette.
 
 ## Themes
 
@@ -194,10 +194,14 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
 - Control heights use `dsSize`: `hXs` 20px chips and count badges, `hSm` 24px toolbar and row icon
   buttons, `hMd` 28px default control, `hLg` 32px dialog actions and search fields, `hRow` 32px,
   `hBar` 36px, `hTopbar` 44px.
-- The workflow rail and the Settings sidebar share one width, `--ds-sidebar-width` (232px)
-  (`surfaces/shell/permanent-shell.css`, `surfaces/settings/hub-settings.css`). Below 1200px window
-  width the rail starts collapsed and its toggle still expands it
+- The workflow rail is `--ds-sidebar-width` (232px) wide (`surfaces/shell/permanent-shell.css`).
+  Below 1200px window width the rail starts collapsed and its toggle still expands it
   (`surfaces/shell/workflow-rail-model.ts`).
+- The Settings sidebar is `--ds-settings-sidebar-width` wide: 280px, and the rail's 232px below 1200px
+  window width. It starts with a 42px row holding Back to app, then a 32px outlined search pill 10px
+  below. The first group heading sits 16px under the search and groups are 16px apart. Rows are 32px
+  high, 8px from the sidebar edge, with 8px padding, a 16px icon and an 8px gap. Headings and rows are
+  regular 14px text, and icons and headings start at 16px (`surfaces/settings/hub-settings.css`).
 - The queue column is `--ds-w-queue-column`: 360px, where a name, its tag and
   its time fit one line, and 336px below 1100px window width. Logs takes the rest
   (`surfaces/shell/permanent-shell.css`).
@@ -250,7 +254,16 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   checks. Labels start 36px inside each row (`surfaces/shell/permanent-shell.css`).
   Status uses one checklist without group headings. Leave at least 16px between the labels and the right-aligned
   count column, with room for at least three digits. Checked rows keep the same right inset as other rows.
-- The search field is a full pill; a body-page row group uses `--ds-row-radius`.
+- The search window (`surfaces/shell/search/search-palette.css`) is the one glass surface: the `ds-menu-surface`
+  edge, 16px corner and shadow over a 20px backdrop blur. The dark theme uses `ui-canvas` at 72% and the light theme
+  `ui-raised` at 84%, over half the usual scrim, so the page stays softly visible. Without `backdrop-filter`, with
+  reduced transparency and in forced colors the same colour is solid. The header is a flush transparent 50px row
+  with 16px text, a 16px inset and no pill or magnifier. Keyboard focus turns the hairline under it `ui-info`. The first
+  heading starts directly under that hairline, and a notice takes its own row between them only while it has text.
+  Headings are 13px and rows 14px, both 36px high, with nine rows in view. The highlighted row, the chosen filter and the
+  shortcut hint use translucent `ui-primary` fills. Quiet text sits between `ui-muted` and `ui-secondary` so it stays
+  readable on the glass.
+- The search field is a full pill, except in the search window; a body-page row group uses `--ds-row-radius`.
 
 ## Components
 
@@ -434,11 +447,11 @@ two and four rows respectively. The code and data waits share the same 300ms del
 - A menu fits its longest option up to the available width. Wrap long names inside the menu and
   shorten the selected value with an ellipsis in the closed field.
 
-- Every search field is `SearchInput`: a 32px full-radius pill with a thin border, a 14px
-  magnifier and 13px text. A caller sets only its width; the look lives in the `ds-search-field`
+- Every search field is `SearchInput`. Outside the search window it is a 32px full-radius pill with a thin
+  border, a 14px magnifier and 13px text. A caller sets only its width; the look lives in the `ds-search-field`
   rules in `ds/theme/tokens.css`.
-- Keyboard focus adds the separate blue outline around the field or its group. Pointer entry keeps
-  the caret and the quiet edge. The Assistant message field uses the same keyboard outline.
+- Keyboard focus adds the separate blue outline around the field or its group, except in the search window.
+  Pointer entry keeps the caret and the quiet edge. The Assistant message field uses the same keyboard outline.
 - A `SegmentedChoice` has no track: the selected option is a soft pill (`--ds-segment-thumb`) and
   nothing slides.
 - Date-only values display as MM/DD/YYYY (`formatCalendarDate`); wire values stay ISO dates. A control that
@@ -571,7 +584,7 @@ Start a data page with `PageHeading`: the title and the page's one main action, 
 Built in `surfaces/settings/` and `surfaces/shell/onboarding.tsx`.
 
 Setup method chips stay on one line, and Cancel setup lives in the Duo step footer with confirmation. The setup screen uses the house Select for method choice, with the same Security key name as its card; Duo setup asks for the security key only.
-Settings navigation uses the workflow rail's row height, spacing, padding, and hover/selected fills. General's App group has the Downloads path, the job end date, a Light/Dark toggle and an Animations switch without row descriptions or person names; preference failures appear at the top of Settings and an unanswered save stays visible in the workspace until a fresh read. A read-only value beside a control is the secondary grey on every Settings page. On Keyboard each command row shows its keys and one pencil; the pencil opens a dialog with one field and one bin for each key. Before the first Duo setup the Account Duo row shows Not set up, then a Set up Duo button; while the UCSD username or password is missing, the row names the missing sign-in requirement. After it, the row shows Set up or Not set up, then its icon action (Set up again, Set up); a failed read shows Duo keys unavailable and Retry; a key rename or removal closes its dialog and shows at once, then toasts success or failure, a failed one reverting. Erasing Relay data is in Account; its bin icon and confirmation button are named `Erase`. The icon is disabled when erasure is unavailable. The dialog is titled `Erase Relay data` and belongs to the active profile/session epoch, checked atomically by the server before deletion effects; pending and uncertain deletion stay disabled with visible feedback. General opens with an Assistant group whose rows look like every other Settings row: 44px, one line, the label left and the state and control right. Connection (Subscription or API key, on copies only) is a `SegmentedChoice`; ChatGPT shows the email or a short state, then its actions; signed out it shows only Connect. While the Assistant uses an API key, the API key row takes its place: dots for a saved key with a pencil and a bin, or a password field with a check, and a cross when a key is already saved. Enter saves and Escape cancels; while Relay checks the key the field is off and the check spins. Full access is a switch. Row actions on General and Account are quiet 24px icons named in their tooltips; only Connect, Reconnect, Sign in and Set up Duo keep a word, without a fill. A row has no explaining line. Only a failure adds a second line, in a neutral outline under the label; every message about the API key uses a neutral line with a thin icon. A limit shows when it matters: choosing Subscription toasts "Until Relay restarts.", and the Disconnect question says when this copy cannot renew an expired session. App, Runs and Notifications follow.
+Settings navigation uses the workflow rail's row height and its hover and selected fills. Back to app replaces a visible title and a close icon; the Settings heading stays for screen readers and the control is named `Back to app, Close settings`. General's App group has the Downloads path, the job end date, a Light/Dark toggle and an Animations switch without row descriptions or person names; preference failures appear at the top of Settings and an unanswered save stays visible in the workspace until a fresh read. A read-only value beside a control is the secondary grey on every Settings page. On Keyboard each command row shows its keys and one pencil; the pencil opens a dialog with one field and one bin for each key. Before the first Duo setup the Account Duo row shows Not set up, then a Set up Duo button; while the UCSD username or password is missing, the row names the missing sign-in requirement. After it, the row shows Set up or Not set up, then its icon action (Set up again, Set up); a failed read shows Duo keys unavailable and Retry; a key rename or removal closes its dialog and shows at once, then toasts success or failure, a failed one reverting. Erasing Relay data is in Account; its bin icon and confirmation button are named `Erase`. The icon is disabled when erasure is unavailable. The dialog is titled `Erase Relay data` and belongs to the active profile/session epoch, checked atomically by the server before deletion effects; pending and uncertain deletion stay disabled with visible feedback. General opens with an Assistant group whose rows look like every other Settings row: 44px, one line, the label left and the state and control right. Connection (Subscription or API key, on copies only) is a `SegmentedChoice`; ChatGPT shows the email or a short state, then its actions; signed out it shows only Connect. While the Assistant uses an API key, the API key row takes its place: dots for a saved key with a pencil and a bin, or a password field with a check, and a cross when a key is already saved. Enter saves and Escape cancels; while Relay checks the key the field is off and the check spins. Full access is a switch. Row actions on General and Account are quiet 24px icons named in their tooltips; only Connect, Reconnect, Sign in and Set up Duo keep a word, without a fill. A row has no explaining line. Only a failure adds a second line, in a neutral outline under the label; every message about the API key uses a neutral line with a thin icon. A limit shows when it matters: choosing Subscription toasts "Until Relay restarts.", and the Disconnect question says when this copy cannot renew an expired session. App, Runs and Notifications follow.
 The Run picker hides parent-only previews; Explorer keeps them available for inspection.
 An interrupted first Duo setup has a separate screen with the heading focused and one action, Cancel setup. Unverified cancellation focuses a recovery notice with instructions to reload and check Account. Verified cancellation follows the [Duo return focus rule](docs/reference/dashboard-surfaces.md#workspace-startup-and-duo).
 

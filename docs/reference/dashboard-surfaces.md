@@ -120,7 +120,9 @@ If another page fails, All and Runs keep the loaded results and offer Retry at t
 
 Search shows run loading and paging only under All and Runs. Each filter shows failures for
 its own sources. All reports both run and spreadsheet failures when both reads fail. A failed
-read does not count as No matches. Enter on a filter selects it and returns focus to the search field.
+read does not count as No matches. While results are listed, a failure or refusal takes its own row above
+them. Without a message that row takes no space.
+Enter on a filter selects it and returns focus to the search field.
 A refused run also returns focus there. Escape clears a query first, then closes Search and restores
 focus to its opener. In the search field, Enter opens the selected result. A spreadsheet result opens that exact sheet after the Settings leave check.
 Keeping edits preserves the draft and Search selection. With no selection, the field has no active descendant.
@@ -923,10 +925,12 @@ The operator writes free text. When a served Queue run is selected, the assistan
 
 ## Settings
 
-Settings is a full-height takeover with its own navigation rail, search, guarded Back to dashboard,
-and body content. The rail remains available while served fields load/fail. Search targets the exact
-field/disclosure, supports keyboard traversal, and announces missing targets. Section scroll positions
-are retained within the mounted page. Unsaved and uncertain settings drafts participate in exit and unload guards.
+Settings is a full-height takeover with its own navigation rail, search, a guarded Back to app
+control and body content. Back to app closes Settings and has the accessible name
+`Back to app, Close settings`. The rail remains available while served fields load/fail. Search
+targets the exact field/disclosure, supports keyboard traversal, and announces missing targets.
+Section scroll positions are retained within the mounted page. Unsaved and uncertain settings drafts
+participate in exit and unload guards.
 
 | Group | Pages |
 | --- | --- |

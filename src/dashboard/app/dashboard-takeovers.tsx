@@ -130,7 +130,7 @@ function GeneralRegion({ focus }: { focus: RefObject<"content" | "preserve" | un
       else if (active !== shell && !entering(active)) focus.current = "preserve";
     };
   }, [focus]);
-  return <div className="settings-takeover ml-[var(--ds-sidebar-width)] flex min-h-0 flex-1">
+  return <div className="settings-takeover ml-[var(--ds-settings-sidebar-width)] flex min-h-0 flex-1">
     <div id="dashboard-settings-content" ref={content} tabIndex={-1}
       className="settings-content min-w-0 flex-1 overflow-y-auto">
       <DsBodyScope className="settings-tab-body">
@@ -152,7 +152,7 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
   const loading = <PageLoading section={section} />;
   const fallback = <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS}>
     {general ? <GeneralRegion focus={generalFocus} />
-      : <div className="ml-[var(--ds-sidebar-width)] flex-1 px-7 pt-8">{loading}</div>}
+      : <div className="ml-[var(--ds-settings-sidebar-width)] flex-1 px-7 pt-8">{loading}</div>}
   </CodeLoading>;
   const dataLoading = <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS}>{loading}</CodeLoading>;
   return <PanelBoundary resetKey={route.settings ?? takeover} sentence="Could not open Settings" className="m-4" failed={passThrough}>

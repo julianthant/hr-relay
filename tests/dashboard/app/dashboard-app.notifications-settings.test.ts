@@ -378,7 +378,7 @@ it.each(["East roster", "Spreadsheets"])("keeps Search and the edited Settings d
   const { draft, bell } = await mountInbox(false, false, "settings");
   assert(draft);
   await act(async () => bell.click());
-  const origin = document.querySelector<HTMLButtonElement>('[aria-label="Close settings"]');
+  const origin = document.querySelector<HTMLButtonElement>('[aria-label="Back to app, Close settings"]');
   assert(origin);
   origin.focus();
   await act(async () => { origin.dispatchEvent(new KeyboardEvent("keydown", { key: "/", code: "Slash", bubbles: true })); });
