@@ -316,6 +316,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `processes/owner-image-heartbeat-peer.ts` | Separate-process worker heartbeat peer that commits during a claim's doctor pass, launched only by `backend/storage/sqlite/storage-doctor.heartbeat-claim.integration.test.ts` |
 | `fixtures/historical-run.ts` | Seeds retained run records for historical command and recovery proofs. |
 | `fixtures/onboarding-module.ts` | Synthetic Onboarding module with the remote I-9 task bound to its live fixture contract. |
+| `fixtures/onbase-filing-parent.ts` | Synthetic parent that files through the unchanged Emergency Contact delegate for OnBase executor tests. |
+| `helpers/backend/onbase-execution-world.ts` | Runs OnBase filings through the synthetic parent with the real executor and write sequencer. |
 | `fixtures/onboarding-remote.ts` | Remote I-9 task contract with live launch availability for synthetic tests. |
 
 ## File fixtures
