@@ -4,6 +4,8 @@ import dns from "node:dns";
 import { registerHooks, syncBuiltinESMExports } from "node:module";
 import { Socket } from "node:net";
 import { isAbsolute } from "node:path";
+import { fileURLToPath } from "node:url";
+import workerThreads, { type WorkerOptions } from "node:worker_threads";
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { INTERACTIVE_PRELOAD, InteractiveRehearsalRefusedError } from "./interactive-launch.js";
 
@@ -13,6 +15,13 @@ const LOOPBACK: ReadonlySet<unknown> = new Set(["localhost", "127.0.0.1", "::1"]
 const INSTALLED_PORTS: ReadonlySet<unknown> = new Set(Object.values(runtimeProfiles)
   .flatMap(profile => Object.values(profile)).filter(value => typeof value === "number"));
 const REFUSED_KEYCHAIN = `data:text/javascript,${encodeURIComponent('export class Entry { constructor() { throw new Error("interactive-rehearsal-keychain-refused"); } }')}`;
+
+class InteractiveWorker extends workerThreads.Worker {
+  constructor(filename: string | URL, options: WorkerOptions = {}) {
+    super(filename, { ...options,
+      execArgv: ["--require", fileURLToPath(INTERACTIVE_PRELOAD), ...(options.execArgv ?? process.execArgv)] });
+  }
+}
 
 let installed = false;
 export const interactiveIsolationInstalled = (): boolean => installed;
@@ -111,6 +120,7 @@ export function installInteractiveIsolation(): void {
     ? { url: REFUSED_KEYCHAIN, shortCircuit: true } : next(specifier, context) });
   guardConnections();
   guardCommands();
+  Reflect.set(workerThreads, "Worker", InteractiveWorker);
   syncBuiltinESMExports();
   installed = true;
 }
