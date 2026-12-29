@@ -8,6 +8,7 @@ import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import { retryingReadPolicies } from "../../../rules/workflow/read-replay.js";
 import { checkpointLookupKey, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { deriveStableUuid, lifecycleCommandId } from "../../../rules/identity/identifiers.js";
+import { runtimeNodeLabel } from "../../../workflow-kit/workflow.js";
 import { taskSpanPath } from "../../logs/span-emitter.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import type { CheckClaim } from "./held-check-replays.js";
@@ -17,7 +18,6 @@ type Steps = { executions: Set<string>; repositories: AuthorityRepositories; run
   events: Map<string, TimelineEventRecord>; retained: Map<string, TimelineEventRecord>; fresh: Set<string>; answer: CheckClaim };
 
 type FactRow = ReturnType<AuthorityRepositories["runStateFacts"]["list"]>[number];
-
 function pairedExecution(start: FactRow, finish: FactRow | undefined, run: RunRecord) {
   const { runId, attempt } = run.envelope;
   if (start.fact.kind !== "step-started" || finish?.fact.kind !== "step-finished" || start.cursor >= finish.cursor
@@ -133,11 +133,11 @@ export function claimExecutions(repositories: AuthorityRepositories, run: RunRec
   if (!validTail(run, steps, generation, last)) return undefined;
   if (last.node?.kind === "transaction" && last.node.id === run.envelope.startAt
     && !missingResult({ repositories, run, generation, events: last.events }, last.node.id)) return undefined;
-  return stepExecutions(run, steps, last.entered === undefined && Boolean(run.envelope.stepOmissions?.length));
+  return stepExecutions(run, steps, last.entered === undefined);
 }
 
 function stepExecutions(run: RunRecord, steps: FactRow[], beforeEntry: boolean) {
-  const seen = new Set<string>(), executions = new Set<string>();
+  const seen = new Set<string>(), executions = new Set<string>(), omissions = run.envelope.stepOmissions?.length;
   for (let index = 0; index < steps.length; index += 2) {
     const start = steps[index];
     if (index === steps.length - 1 && start?.fact.kind === "step-started") {
@@ -148,7 +148,7 @@ function stepExecutions(run: RunRecord, steps: FactRow[], beforeEntry: boolean) 
     const end = start && pairedExecution(start, steps[index + 1], run);
     if (!end || seen.has(end.execution)) return undefined;
     seen.add(end.execution);
-    if (beforeEntry || end.outcome !== "skipped" || end.notRunReason === "step-omitted") executions.add(end.execution);
+    if (end.outcome !== "skipped" || end.notRunReason === "step-omitted" || omissions && (beforeEntry || end.notRunReason === "condition-false")) executions.add(end.execution);
   }
   return executions;
 }
@@ -227,7 +227,7 @@ function controlPair(walk: Steps, node: RuntimeFlowNode, ordered: boolean) {
 }
 
 export function finishedControl(walk: Steps, node: RuntimeFlowNode, reason?: "operator-asserted" | "condition-false" | "step-omitted", original = false) {
-  const ordered = !original && (reason === "step-omitted" || reason === "operator-asserted");
+  const ordered = !original && reason !== undefined && (reason !== "condition-false" || Boolean(walk.run.envelope.stepOmissions?.length));
   const pair = controlPair(walk, node, ordered);
   if (!pair) return false;
   const { start, finish, end } = pair;
@@ -240,7 +240,7 @@ export function finishedControl(walk: Steps, node: RuntimeFlowNode, reason?: "op
 
 function omittedPair(walk: Steps, node: RuntimeFlowNode, start: FactRow, finish: FactRow) {
   if (start.fact.kind !== "step-started" || finish.fact.kind !== "step-finished") return false;
-  const name = node.kind === "task" ? node.label ?? node.uses.title : node.kind === "transaction" ? node.label ?? node.commit.uses.title : node.id;
+  const name = node.kind === "gate" && finish.fact.notRunReason === "step-omitted" ? node.id : runtimeNodeLabel(node);
   const asserted = finish.fact.notRunReason === "operator-asserted";
   if (start.fact.name !== name || !missingResult(walk, node.id, asserted) || !omittedWindow(walk, start, finish)) return false;
   if (asserted) return true;

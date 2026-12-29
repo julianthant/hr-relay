@@ -1,3 +1,4 @@
+import type { CheckClaim } from "./held-check-replays.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { findGateDecision } from "../../../models/trust/gate-decisions.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
@@ -5,7 +6,7 @@ import { deriveGateResultCheckpointFingerprint, type GateResultRecord, type Oper
 import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { matchesGateSettlement, validateRunContinuation } from "../../storage/sqlite/run-continuation.js";
+import { continuationEvidenceDigest, matchesGateSettlement, validateRunContinuation } from "../../storage/sqlite/run-continuation.js";
 import { CanonicalWorkerTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 import { authenticateWorkbookReferenceExecution } from "../workbooks.js";
 
@@ -54,7 +55,19 @@ function sourcePark(repositories: AuthorityRepositories, node: Gate, gate: Sourc
       : binding.kind === "workflow" && binding.sourceId === node.subscribes.workflow.id) && matchesGateBinding(gate, binding);
 }
 
-export function heldGateSettlement(repositories: AuthorityRepositories, run: RunRecord, node: Gate, gate: GateResultRecord) {
+type GateContext = { repositories: AuthorityRepositories; run: RunRecord; answer: CheckClaim };
+
+export function heldGateSettlement({ repositories, run, answer }: GateContext, node: Gate, gate: GateResultRecord) {
+  if (Date.parse(gate.resolvedAt) > Date.parse(answer.fencedAt) || !settledGate(repositories, run, node, gate)
+    || gate.result.schemaHash !== deriveSchemaHash(node.result, "output") || !node.result.safeParse(gate.result.value).success) return false;
+  if (gate.runId !== run.envelope.runId) {
+    const ref = answer.continuation?.gates.find(row => row.nodeId === node.id);
+    if (!ref || ref.runId !== gate.runId || ref.gateId !== gate.gateId || ref.digest !== continuationEvidenceDigest(gate)) return false;
+  }
+  return true;
+}
+
+function settledGate(repositories: AuthorityRepositories, run: RunRecord, node: Gate, gate: GateResultRecord) {
   if (gate.nodeId !== node.id || String(gate.gateId) !== node.id || gate.checkpointFingerprint !== deriveGateResultCheckpointFingerprint(gate.result)) return false;
   const source = gate.runId === run.envelope.runId ? run : validateRunContinuation(repositories, run.envelope).find(row => row.envelope.runId === gate.runId);
   if (!source || canonicalJsonStringify(source.input.parsed) !== canonicalJsonStringify(run.input.parsed) || !matchesGateSettlement(repositories, source, gate)) return false;

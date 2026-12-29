@@ -74,27 +74,19 @@ function prerequisite(walk: Walk, node: RuntimeFlowNode, skipped: Set<string>) {
   return descriptorRuntimeNodes(walk.descriptor).find(candidate => candidate.kind === "parallel" && candidate.branches.some(branch => branch.nodes.includes(node.id)))?.id ?? node.id;
 }
 
-function conditionSkip(walk: Walk, node: RuntimeFlowNode) {
+function conditionSkip(walk: Walk, node: RuntimeFlowNode, planned = true) {
   if (walk.events.has(node.id) || walk.retained.has(node.id)) return false;
+  if (planned && walk.answer.continuation && walk.run.envelope.stepOmissions?.length && !finishedControl(walk, node, "condition-false")) return false;
   walk.conditions.add(node.id);
   return true;
 }
 
 function retainedGate(walk: Walk, node: Extract<RuntimeFlowNode, { kind: "gate" }>) {
   const { repositories, run } = walk, gate = readContinuationGate(repositories, run.envelope, node.id);
-  if (node.resolvedBy === "operator" && node.when && !evaluateNodeCondition(node.when, taskScope(walk, node))) {
-    return !gate && conditionSkip(walk, node);
-  }
-  if (!gate || Date.parse(gate.resolvedAt) > Date.parse(walk.answer.fencedAt) || !heldGateSettlement(repositories, run, node, gate)
-    || gate.result.schemaHash !== deriveSchemaHash(node.result, "output") || !node.result.safeParse(gate.result.value).success) return false;
-  if (gate.runId !== run.envelope.runId && !inheritedGate(walk, node.id, gate)) return false;
+  if (node.resolvedBy === "operator" && node.when && !evaluateNodeCondition(node.when, taskScope(walk, node))) return !gate && conditionSkip(walk, node);
+  if (!gate || !heldGateSettlement(walk, node, gate)) return false;
   walk.outputs.set(node.id, gate.result.value);
   return true;
-}
-
-function inheritedGate(walk: Walk, nodeId: string, gate: NonNullable<ReturnType<typeof readContinuationGate>>) {
-  const ref = walk.answer.continuation?.gates.find(row => row.nodeId === nodeId);
-  return ref !== undefined && ref.runId === gate.runId && ref.gateId === gate.gateId && ref.digest === continuationEvidenceDigest(gate);
 }
 
 function taskScope(walk: Walk, node: RuntimeFlowNode) {
@@ -159,7 +151,7 @@ function freshTask(walk: Walk, node: Task, observed: string[]) {
   const rows = repositories.runCheckpoints.listByAttempt(workflow, itemId, node.id, attempt)
     .filter(record => record.runId === runId && record.claimGeneration === generation);
   if (node.when && !evaluateNodeCondition(node.when, taskScope(walk, node))) {
-    return !rows.length && conditionSkip(walk, node) && finishedControl(walk, node, "condition-false");
+    return !rows.length && conditionSkip(walk, node, false) && finishedControl(walk, node, "condition-false");
   }
   if (rows.length > 1 || !selectedRecord(walk, node)) return false;
   const pair = readAttempts(walk, node, observed, rows[0]);
@@ -254,7 +246,7 @@ function interruptedTask(walk: Walk, node: Task, needed: Needed, asserted: boole
       || retainedValue(walk, node, taskScope(walk, node), walk.omissions.asserted.get(node.id)?.step) !== undefined);
   }
   if (!repeatRead(walk, node, needed, true)) return false;
-  if (node.when && !evaluateNodeCondition(node.when, taskScope(walk, node))) return walk.answer.release === "interrupted" && conditionSkip(walk, node);
+  if (node.when && !evaluateNodeCondition(node.when, taskScope(walk, node))) return walk.answer.release === "interrupted" && conditionSkip(walk, node, false);
   return selectedRecord(walk, node) !== undefined;
 }
 
@@ -299,6 +291,15 @@ function omissionSource(walk: Walk, step: string) {
   });
 }
 
+function trailingPair(walk: Walk, node: RuntimeFlowNode) {
+  const step = walk.omissions.manual.get(node.id) ?? walk.omissions.omitted.get(node.id);
+  if (step) return omissionSource(walk, step) && omittedNode(walk, node);
+  if (!walk.answer.continuation || !walk.run.envelope.stepOmissions?.length || node.kind !== "task" && (node.kind !== "gate" || node.resolvedBy !== "operator")) return false;
+  if (!node.when || evaluateNodeCondition(node.when, taskScope(walk, node))) return false;
+  if (node.kind === "gate" && readContinuationGate(walk.repositories, walk.run.envelope, node.id)) return false;
+  return conditionSkip(walk, node);
+}
+
 function trailingOmissions(walk: Walk, nodes: readonly RuntimeFlowNode[], lastEntry: string | undefined) {
   const settled = lastEntry === undefined || walk.events.has(lastEntry) || descriptorRuntimeNodes(walk.descriptor).some(node => node.id === lastEntry && node.kind === "child-run");
   const boundary = (next?: RuntimeFlowNode) => next && (walk.omissions.manual.has(next.id) || walk.omissions.omitted.has(next.id)
@@ -307,8 +308,7 @@ function trailingOmissions(walk: Walk, nodes: readonly RuntimeFlowNode[], lastEn
   if (!walk.executions.size) return !boundary(nodes[0]) || noLaterStep(walk, walk.lastEvidence);
   if (!omissionRelease(walk) || walk.entered && Date.parse(walk.entered) > walk.lastEvidence) return false;
   for (const node of nodes) {
-    const step = walk.omissions.manual.get(node.id) ?? walk.omissions.omitted.get(node.id);
-    if (!step || !omissionSource(walk, step) || !omittedNode(walk, node)) return false;
+    if (!trailingPair(walk, node)) return false;
     if (!walk.executions.size) return noLaterStep(walk, walk.lastEvidence);
   }
   return false;
