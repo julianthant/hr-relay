@@ -15,6 +15,10 @@ import type { LinkedRunEntry } from "./linked-runs-model.js";
 import type { LinkedRunWire } from "../queue/queue-model.js";
 import { inProgress, LiveLogContext, type LogTimelineStage } from "./logs/log-timeline-model.js";
 import { LogTimeline } from "./logs/log-timeline.js";
+import { RunData } from "./data/run-data.js";
+import { NO_SUMMARY, type RunSummary } from "./data/run-data-model.js";
+import { useRunView } from "./run-view-model.js";
+import { RunViewSwitch } from "./run-view-switch.js";
 
 type LogHeaderProps = Readonly<{
   title: string; status?: ReactNode; subtitle?: ReactNode; notices?: ReactNode;
@@ -86,6 +90,7 @@ export type LogPanelBody = Readonly<{
   searchNotes?: SearchLogNotes;
   afterStep?: (id: string) => ReactNode;
   trailingContent?: ReactNode;
+  summary?: RunSummary;
 }>;
 
 const NO_HEADER: LogPanelHeader = {};
@@ -114,14 +119,35 @@ function PanelHead({ title, header, searching, onSearching, tools }: PanelHeadPr
   </LogHeader>;
 }
 
-function feedNavigation(head: PanelHeadProps, timeline: readonly LogTimelineStage[], { notices, cover }: Pick<LogPanelBody, "notices" | "cover">) {
+function toolsShowingLogs(tools: LogTools, showLogs: () => void): LogTools {
+  return { ...tools,
+    setQuery: query => {
+      if (query.trim()) showLogs();
+      tools.setQuery(query);
+    },
+    step: delta => {
+      showLogs();
+      tools.step(delta);
+    } };
+}
+
+function feedNavigation(head: PanelHeadProps, timeline: readonly LogTimelineStage[], { notices, cover }: Pick<LogPanelBody, "notices" | "cover">, run: ReturnType<typeof useRunView>) {
   const covered = cover !== undefined;
-  return (jump: (stepId: string) => void, tools: LogTools): ReactNode => <>
-    <PanelHead {...head} tools={covered ? { ...tools, canCopy: false, total: 0, searchBlocked: true } : tools} />
-    <LogTimeline stages={timeline} covered={covered} onJump={stepId => jump(stepId)} />
-    {notices}
-    {covered && <div data-log-cover className="col-start-1 row-start-3 row-end-5">{cover}</div>}
-  </>;
+  const { view, show, waitingStepId } = run;
+  const showLogs = () => show("logs");
+  return (jump: (stepId: string) => void, tools: LogTools): ReactNode => {
+    const open = (stepId: string) => {
+      showLogs();
+      jump(stepId);
+    };
+    return <>
+      <PanelHead {...head} tools={covered ? { ...tools, canCopy: false, total: 0, searchBlocked: true } : toolsShowingLogs(tools, showLogs)} />
+      <LogTimeline stages={timeline} covered={covered} onJump={open} />
+      <RunViewSwitch covered={covered} view={view} onView={show} onDecision={waitingStepId === undefined ? undefined : () => open(waitingStepId)} />
+      {notices}
+      {covered && <div data-log-cover className="col-start-1 row-start-3 row-end-6">{cover}</div>}
+    </>;
+  };
 }
 
 export const LogPanel = memo(function LogPanel({ title, steps, timeline, live = false, onDecision, onCancelRun, header = NO_HEADER, body = NO_BODY, regionRef }: {
@@ -136,13 +162,19 @@ export const LogPanel = memo(function LogPanel({ title, steps, timeline, live = 
   regionRef?: Ref<HTMLElement>;
 }) {
   const [searching, setSearching] = useState(false);
-  const { notices, content, initialStepId, openingReady, cover, searchNotes, afterStep, trailingContent } = body;
-  const head: PanelHeadProps = { title, header, searching, onSearching: setSearching };
+  const { notices, content, initialStepId, openingReady, cover, searchNotes, afterStep, trailingContent, summary = NO_SUMMARY } = body;
+  const run = useRunView(steps, initialStepId);
+  const covered = cover !== undefined;
+  const onSearching = (open: boolean) => {
+    if (open && !covered) run.show("logs");
+    setSearching(open);
+  };
+  const head: PanelHeadProps = { title, header, searching, onSearching };
   return <section ref={regionRef} id={DASHBOARD_LOGS_REGION_ID} tabIndex={-1} aria-label="Selected run logs" className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel font-ui text-ui-primary [--ds-control-bg:var(--ui-fill)] [--ds-control-fg:var(--ui-primary)] [--ds-control-bg-hover:var(--ui-hover)] [--ds-border-strong:var(--ui-stroke-control)] [--ds-focus-ring:var(--ui-info)]", regionRef && dsFocus)}>
     <LiveLogContext.Provider value={live && timeline.some(stage => inProgress(stage.state))}>
       {content ? <><PanelHead {...head} />{notices}{content}</> : <LogFeed steps={steps} afterStep={afterStep}
-        area={{ trailingContent, covered: cover !== undefined }} initialStepId={initialStepId} openingReady={openingReady} onDecision={onDecision} onCancelRun={onCancelRun}
-        searchNotes={searchNotes} navigation={feedNavigation(head, timeline, { notices, cover })} />}
+        area={{ trailingContent, covered, arrival: run.arrival, data: run.view === "data" ? <RunData covered={covered} steps={steps} summary={summary} /> : undefined }} initialStepId={initialStepId} openingReady={openingReady} onDecision={onDecision} onCancelRun={onCancelRun}
+        searchNotes={searchNotes} navigation={feedNavigation(head, timeline, { notices, cover }, run)} />}
     </LiveLogContext.Provider>
   </section>;
 });

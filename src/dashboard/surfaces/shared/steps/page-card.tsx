@@ -13,10 +13,10 @@ export function QuestionCard({ title, failed = false, context, children }: { tit
   </Panel>;
 }
 
-export function PageCard({ title, mode, bare = false, className, children }: { title?: string; mode?: string; bare?: boolean; className?: string; children: ReactNode }) {
+export function PageCard({ title, heading: Heading = "h4", mode, bare = false, className, children }: { title?: string; heading?: "h3" | "h4"; mode?: string; bare?: boolean; className?: string; children: ReactNode }) {
   return <Panel variant="card" className={cn("overflow-hidden", bare && "px-3", className)}>
     {title && <div className="flex min-h-11 items-center gap-2.5 border-b border-ui-stroke px-3 py-2.5">
-      <h4 className="m-0 flex items-baseline gap-2.5 text-control font-medium"><PanelsTopLeft aria-hidden className="size-4 shrink-0 self-center text-ui-muted" />{title}</h4>
+      <Heading className="m-0 flex items-baseline gap-2.5 text-control font-medium"><PanelsTopLeft aria-hidden className="size-4 shrink-0 self-center text-ui-muted" />{title}</Heading>
       {mode !== undefined && <span className="ml-auto text-caption text-ui-muted">{mode}</span>}
     </div>}
     {children}

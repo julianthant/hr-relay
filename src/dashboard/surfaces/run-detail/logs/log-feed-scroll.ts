@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import type { VirtuosoHandle } from "react-virtuoso";
-import type { LogStep } from "./log-feed-model.js";
+import type { FeedOpening, LogStep } from "./log-feed-model.js";
 import { BLOCK_ENTRIES } from "./log-feed-text.js";
 import { blockCells, blocksInReach, centreViewport, EVERY_BLOCK, goToEdgeOnKey, holdPlace, keepHeights, NO_BLOCK, placeViewport, tabStart, useLogEnd, type LogEdge, type Near } from "./log-feed-window.js";
 
@@ -64,12 +64,12 @@ function startJump([scroller, list, headings, entryTargets, jumpFrame, place]: S
   land(JUMP_FRAMES);
 }
 
-function useInitialStepScroll([scroller, list, headings, , , place]: ScrollRefs, visual: readonly LogStep[], initialStepId: string | undefined | null, windowed: boolean) {
-  const settled = useRef(false);
+function useInitialStepScroll([scroller, list, headings, , , place]: ScrollRefs, visual: readonly LogStep[], { stepId: initialStepId, arrival }: FeedOpening, windowed: boolean) {
+  const settled = useRef<number>(undefined);
   const listHeight = useRef(0);
-  const skip = () => { settled.current = true; };
+  const skip = () => { settled.current = arrival; };
   const open = () => {
-    if (settled.current || initialStepId === null) return;
+    if (settled.current === arrival || initialStepId === null) return;
     if (initialStepId === undefined) {
       skip();
       return;
@@ -149,7 +149,7 @@ function useScrollerNode(scroller: RefObject<HTMLDivElement | null>, resized: ()
   return { viewport, attachScroller };
 }
 
-export function useLogScroll(visual: readonly LogStep[], reach: LogReach, stops: readonly number[], initialStepId: string | undefined | null) {
+export function useLogScroll(visual: readonly LogStep[], reach: LogReach, stops: readonly number[], opens: FeedOpening) {
   const scroller = useRef<HTMLDivElement | null>(null);
   const { atEnd, measureEnd } = useLogEnd(scroller);
   const list = useRef<VirtuosoHandle>(null);
@@ -163,7 +163,7 @@ export function useLogScroll(visual: readonly LogStep[], reach: LogReach, stops:
   };
   const refs: ScrollRefs = [scroller, list, headings, entryTargets, jumpFrame, place];
   const { viewport, attachScroller } = useScrollerNode(scroller, lookAgain);
-  const opening = useInitialStepScroll(refs, visual, initialStepId, reach === "listed");
+  const opening = useInitialStepScroll(refs, visual, opens, reach === "listed");
   useEffect(() => () => cancelJump(jumpFrame), []);
   const reveal = (find: () => Element | null | undefined) => {
     cancelJump(jumpFrame);

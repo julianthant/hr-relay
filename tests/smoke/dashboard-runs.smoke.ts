@@ -18,7 +18,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
         await expect(page.getByText("Select a run", { exact: true })).toBeVisible();
         await dashboard.openRun(dashboard.runId(key));
         await expect(dashboard.runPanel.getByRole("heading", { level: 2 })).toBeVisible();
-        await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+        await dashboard.showLogs();
         await dashboard.expectNoSidewaysScroll();
       });
     }
@@ -44,10 +44,10 @@ test("an open run survives Reload and closes on Back", async ({ dashboard, page 
   await dashboard.open();
   const runId = dashboard.runId("doneRun");
   await dashboard.openRun(runId);
-  await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+  await dashboard.showLogs();
   await page.reload();
   await dashboard.expectRunOpen(runId);
-  await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+  await dashboard.showLogs();
   await page.goBack();
   await expect(page.getByText("Select a run", { exact: true })).toBeVisible();
   await expect(page.locator(".dashboard-log-column").getByRole("alert")).toHaveCount(0);
@@ -57,7 +57,7 @@ test("switching runs replaces the panel with the newly chosen run", async ({ das
   await dashboard.open();
   await dashboard.openRun(dashboard.runId("doneRun"));
   await expect(dashboard.runPanel.getByText("Done", { exact: true }).first()).toBeVisible();
-  await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+  await dashboard.showLogs();
   await dashboard.openRun(dashboard.runId("cancelledRun"));
   await expect(dashboard.runPanel.getByText("Cancelled", { exact: true }).first()).toBeVisible();
   await expect(dashboard.runPanel.getByText("Done", { exact: true })).toHaveCount(0);
@@ -86,7 +86,7 @@ test("a link with the wrong day opens the exact run on its own day", async ({ da
   await page.goto(link.href);
   await expect(dashboard.sidebar).toBeVisible();
   await dashboard.expectRunOpen(run);
-  await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+  await dashboard.showLogs();
   expect(new URL(page.url()).searchParams.get("day")).toBe(seeded.day);
   expect(searches).toHaveLength(1);
   expect(documents).toEqual([link.href]);
