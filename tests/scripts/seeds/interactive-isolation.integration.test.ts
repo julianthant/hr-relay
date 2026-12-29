@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, it } from "vitest";
 import { workerBootstrapEnvironment } from "../../../src/models/config/secrets.js";
 import { captureNode } from "../../support/helpers/owned-child.js";
@@ -81,6 +81,47 @@ it("refuses the keychain before fork and worker application code", async () => {
     await once(fork(${JSON.stringify(temporaryFile("keychain.cjs", probe))}, [], { execArgv: workerExecArgv(), stdio: "inherit" }), "close");
     await once(new Worker(${JSON.stringify(probe)}, { eval: true, execArgv: workerExecArgv() }), "exit");`);
   assert.equal(result.stdout.trim(), "interactive-rehearsal-keychain-refused\ninteractive-rehearsal-keychain-refused", result.stderr);
+});
+
+it("keeps file TypeScript worker options and refuses the keychain before loading its module", async () => {
+  const worker = temporaryFile("probe.ts", `import { parentPort, workerData } from "node:worker_threads";
+    import { marker } from "./marker.js";
+    let refusal = "allowed";
+    try {
+      const { Entry } = await import("@napi-rs/keyring");
+      new Entry("relay", "probe");
+    } catch (error) { refusal = error.message; }
+    workerData.port.postMessage({ marker, token: workerData.token, conditions: process.execArgv.filter(arg => arg.startsWith("--conditions=")), refusal });
+    workerData.port.close();
+    parentPort.close();`);
+  const directory = dirname(worker);
+  writeFileSync(join(directory, "package.json"), JSON.stringify({ type: "module" }));
+  writeFileSync(join(directory, "marker.ts"), 'export const marker: string = "typescript-sibling";');
+  const keyring = join(directory, "node_modules", "@napi-rs", "keyring");
+  mkdirSync(keyring, { recursive: true });
+  writeFileSync(join(keyring, "package.json"), JSON.stringify({ main: "index.cjs" }));
+  writeFileSync(join(keyring, "index.cjs"), 'throw new Error("synthetic-keychain-module-loaded");');
+  const result = await evaluate(`import { MessageChannel, Worker } from "node:worker_threads";
+    import { once } from "node:events";
+    const { workerExecArgv } = await import(${at("src/backend/app/host/backend-entry.ts")});
+    const { port1, port2 } = new MessageChannel();
+    const message = once(port1, "message");
+    const closed = once(port1, "close");
+    const worker = new Worker(${JSON.stringify(worker)}, {
+      execArgv: workerExecArgv(["--conditions=development", "--conditions=interactive-worker-probe", "--import", ${JSON.stringify(preload)}]),
+      workerData: { token: "transferred-worker-data", port: port2 }, transferList: [port2],
+    });
+    const exited = once(worker, "exit");
+    const [[received], , [code]] = await Promise.all([message, closed, exited]);
+    console.log(JSON.stringify({ received, code }));`);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    received: {
+      marker: "typescript-sibling", token: "transferred-worker-data",
+      conditions: ["--conditions=development", "--conditions=interactive-worker-probe"],
+      refusal: "interactive-rehearsal-keychain-refused",
+    },
+    code: 0,
+  }, result.stderr);
 });
 
 it.each([
