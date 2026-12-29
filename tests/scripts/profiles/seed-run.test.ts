@@ -95,7 +95,8 @@ it("waits only at a declared gate whose comparison finished and asked for a revi
     const { lifecycle, envelope } = row.run;
     if (lifecycle.state !== "parked-gate") throw new Error(`${label(row)} is not waiting at a gate`);
     const nodes = descriptorRuntimeNodes(row.workflow);
-    const index = nodes.findIndex(node => node.id === lifecycle.gateId);
+    const gateNodeId = NodeIdSchema.parse(lifecycle.gateId);
+    const index = nodes.findIndex(node => node.id === gateNodeId);
     expect(nodes[index]?.kind, label(row)).toBe("gate");
     expect(lifecycle.resumeAt).toBe(nodes[index + 1]?.id ?? lifecycle.gateId);
     const outcomes = nodeOutcomes(row);
