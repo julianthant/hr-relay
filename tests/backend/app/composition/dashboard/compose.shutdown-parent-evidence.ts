@@ -189,6 +189,16 @@ export function assertShutdownRefusal(barrier: string, exit: unknown, output: st
     writesUnchanged: true, witnessUnchanged: false, pinAndImageUnchanged: false, witnessLockAbsent: true,
   });
   maskedEqual(exit, { code: 1, signal: null });
+  assertRefusalOutput(output);
+  for (const diagnostic of [
+    { area: "dashboard-shutdown", reason: "stream-close" },
+    { message: "shutdown diagnostic unavailable", step: "read-lane-force-terminated" },
+  ]) {
+    assert.throws(() => assertRefusalOutput(`${output}\n${JSON.stringify(diagnostic)}\n`), /unexpected shutdown step failure/u);
+  }
+}
+
+function assertRefusalOutput(output: string) {
   assert.match(output, /Witness admission refused with admission and lifetime held/u);
   assert.match(output, /dashboardStopOrigins/u);
   const origins = output.split("\n").filter(line => line.startsWith('{"dashboardStopOrigins":'));
