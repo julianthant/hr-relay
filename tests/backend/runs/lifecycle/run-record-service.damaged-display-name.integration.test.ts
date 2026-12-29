@@ -58,11 +58,15 @@ function damageEnding(harness: Harness, commandId: string, damage: typeof DAMAGE
 }
 
 function retainedEvidence(harness: Harness, commandId: string) {
-  const { commands, commandAudits, lifecycleJournal, writeAttempts, failures, timelineEvents } = harness.database.authority;
+  const { commands, lifecycleJournal, writeAttempts, failures, timelineEvents } = harness.database.authority;
   const intent = parkedIntent(harness.database);
   const transitionId = lifecycleCommandId("write-recheck", commandId);
+  let audit: unknown;
+  editOpenStore(DatabaseSync, harness, raw => {
+    audit = raw.prepare("SELECT * FROM command_audits WHERE command_id=? ORDER BY id").all(commandId);
+  });
   return { intent, attempts: writeAttempts.listByIntent(intent.writeIntentId), failures: failures.listByRun(WRITE_FIXTURE_RUN_ID),
-    command: commands.get(commandId), audit: commandAudits.findByCommand(commandId),
+    command: commands.get(commandId), audit,
     transition: lifecycleJournal.getCommand(transitionId), transitionAudit: lifecycleJournal.findAuditByCommand(transitionId),
     timeline: timelineEvents.page({ runId: WRITE_FIXTURE_RUN_ID, after: 0, limit: 1000 }), events: [...harness.world.events] };
 }
