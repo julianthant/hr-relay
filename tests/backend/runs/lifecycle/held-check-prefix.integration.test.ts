@@ -417,8 +417,8 @@ it.each(["split", "before replay", "after replay"] as const)("holds Saved with i
 });
 
 async function parkedHire(asserted = false) {
-  const h = await onboarding.executionFixture(false, { match: "unique", selectedRow: true,
-    hire: { submitFailure: new Error("Synthetic lost hire response") } });
+  const h: Awaited<ReturnType<typeof onboarding.executionFixture>> = await onboarding.executionFixture(false, { match: "unique", selectedRow: true,
+    hire: { beforeStage: async () => h.clock.advanceWall(1), submitFailure: new Error("Synthetic lost hire response") } });
   const { database, descriptor: hire } = h;
   const { fields, department, recruitmentNumber, recordUrl, personalEmail } = CrmReadHireData.example;
   const reference = { step: "reference-check", facts: { referenceResult: "Not checked" } };
