@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { createCurrentStepWorld, type CurrentStepRun } from "../../../support/helpers/backend/current-step-world.js";
+import { traceOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 
 const { serve, cleanup } = createCurrentStepWorld();
 afterEach(cleanup);
@@ -65,6 +66,17 @@ describe("the current step in Queue and Run Detail", () => {
     const { detail } = await serve({ visits: [ANSWER_EVENT_LOST, ["file-termination"]], currentNodeId: "file-termination" });
     const review = detail.timeline.steps?.find(step => step.key === "identity-review");
     assert.equal(review?.members.find(member => member.nodeId === "identity-approval")?.state, "done");
+  });
+
+  it("keeps a retry on a distinct run identity at its own attempt", async () => {
+    const { detail, row } = await serve({ firstAttempt: [REVIEW_OPEN, ["pending-set", "failed"]],
+      visits: [["file-termination"]], currentNodeId: "file-termination" });
+    assert.equal(detail.header.attempt, 2);
+    assert.equal(detail.header.runId, uuidOf(2));
+    assert.equal(detail.header.traceId, traceOf(2));
+    assert.equal(row?.runId, uuidOf(2));
+    assert.deepEqual(detail.timeline.steps?.filter(step => step.state !== "pending").map(step => [step.key, step.state]),
+      [["ucpath-transaction", "active"]]);
   });
 
   it("keeps a review waiting in Run Detail when it opened again after its stored answer", async () => {
