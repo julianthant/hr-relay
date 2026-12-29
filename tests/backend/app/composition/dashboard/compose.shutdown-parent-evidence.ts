@@ -172,13 +172,13 @@ function maskedDifferent(actual: unknown, expected: unknown) {
 export function assertShutdownRefusal(barrier: string, exit: unknown, output: string) {
   const events = readFileSync(join(barrier, "admission-events"), "utf8").trim().split("\n");
   const terminal = z.strictObject({
-    phase: z.enum(["monitor-rejection", "monitor-exception", "rejection-event"]),
+    phase: z.literal("handled-refusal"),
     runtimeFailed: z.boolean(), raceFailed: z.boolean(), lifetimeFailed: z.boolean(),
     sameRuntime: z.boolean(), sameRace: z.boolean(), sameLifetime: z.boolean(),
   }).safeParse(json(events[events.length - 1] ?? ""));
   assert.ok(terminal.success, "foreign refusal terminal evidence required");
   assert.deepEqual(terminal.data, {
-    phase: "monitor-rejection", runtimeFailed: true, raceFailed: false, lifetimeFailed: false,
+    phase: "handled-refusal", runtimeFailed: true, raceFailed: false, lifetimeFailed: false,
     sameRuntime: true, sameRace: false, sameLifetime: false,
   });
   const value: unknown = json(readFileSync(join(barrier, "admission-closed"), "utf8"));
@@ -191,5 +191,9 @@ export function assertShutdownRefusal(barrier: string, exit: unknown, output: st
   maskedEqual(exit, { code: 1, signal: null });
   assert.match(output, /Witness admission refused with admission and lifetime held/u);
   assert.match(output, /dashboardStopOrigins/u);
+  const origins = output.split("\n").filter(line => line.startsWith('{"dashboardStopOrigins":'));
+  assert.equal(origins.length, 1);
+  const stop = z.strictObject({ dashboardStopOrigins: z.array(z.string()) }).parse(json(origins[0] ?? ""));
+  assert.ok(stop.dashboardStopOrigins.includes("witness-registry-observation-changed"));
   assert.doesNotMatch(output, /unhandled-rejection|uncaught-exception|UnhandledPromiseRejection|"phase":"(?:closing store|backing up|done)"/iu);
 }
