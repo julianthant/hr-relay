@@ -9,6 +9,7 @@ afterEach(cleanup);
 type Case = Readonly<{ name: string; run: CurrentStepRun; stages: Readonly<Record<string, string>>; active: readonly string[] }>;
 
 const APPROVED = ["approval", "done"] as const;
+const REFERENCE_COMPARED = ["reference-fields-approval", "done"] as const;
 const COMPARED = ["comparison", "done"] as const;
 const ANSWER_EVENT_LOST = ["identity-approval", "review-answer-event-lost"] as const;
 const REVIEW_OPEN = ["identity-approval", "review-open"] as const;
@@ -41,8 +42,10 @@ const CASES: readonly Case[] = [
     stages: { "ucpath-transaction": "active" }, active: ["file-termination"] },
   { name: "a lost answer event on the latest record of a run without a recorded position", run: { visits: [COMPARED, ANSWER_EVENT_LOST] },
     stages: { "identity-review": "active" }, active: [] },
-  { name: "a lost answer event in a finished run", run: { visits: [COMPARED, ANSWER_EVENT_LOST, APPROVED], ended: "done" },
+  { name: "a lost answer event in a finished run", run: { visits: [COMPARED, ANSWER_EVENT_LOST, APPROVED, REFERENCE_COMPARED], ended: "done" },
     stages: { "identity-review": "done" }, active: [] },
+  { name: "a finished run whose reference comparison was not recorded", run: { visits: [COMPARED, ANSWER_EVENT_LOST, APPROVED], ended: "done" },
+    stages: {}, active: [] },
   { name: "a review the run is parked at", run: { visits: [COMPARED, REVIEW_OPEN], parkedAt: "identity-approval" },
     stages: { "identity-review": "blocked" }, active: [] },
   { name: "a review the run is parked at again after an earlier answer", run: { visits: [COMPARED, ANSWER_EVENT_LOST, REVIEW_OPEN], parkedAt: "identity-approval" },
@@ -72,6 +75,7 @@ describe("the current step in Queue and Run Detail", () => {
     const { detail, row } = await serve({ firstAttempt: [REVIEW_OPEN, ["pending-set", "failed"]],
       visits: [["file-termination"]], currentNodeId: "file-termination" });
     assert.equal(detail.header.attempt, 2);
+    assert.equal(detail.header.retryOf, uuidOf(1));
     assert.equal(detail.header.runId, uuidOf(2));
     assert.equal(detail.header.traceId, traceOf(2));
     assert.equal(row?.runId, uuidOf(2));
@@ -84,7 +88,7 @@ describe("the current step in Queue and Run Detail", () => {
     const review = detail.timeline.steps?.find(step => step.key === "identity-review");
     assert.equal(review?.state, "blocked");
     assert.deepEqual(review?.members.map(member => [member.nodeId, member.state]),
-      [["comparison", "done"], ["identity-approval", "blocked"], ["approval", "pending"]]);
+      [["comparison", "done"], ["identity-approval", "blocked"], ["approval", "pending"], ["reference-fields-approval", "pending"]]);
   });
 
   it("marks the last recorded step of a cancelled run, not an earlier lost end", async () => {
