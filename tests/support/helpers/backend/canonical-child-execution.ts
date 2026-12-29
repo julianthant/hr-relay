@@ -83,6 +83,7 @@ function workerBinding(deps: RunExecutorDependencies, database: AuthorityDatabas
     }
     const descriptor = resolve(root.envelope.workflow);
     assert.ok(descriptor);
+    bindStartGraph(descriptor, resolve);
     if (home === undefined) {
       const admitted = testAdmittedWorker(database, clock, { path, workflow: descriptor.id, poolIndex, browserSystems: deps.stores.stores.flatMap(store => store.kind === "browser" ? [store.namespace] : []) });
       home = { workerId: admitted.workerId, workflow: admitted.member.workflow, ordinal: admitted.member.ordinal,

@@ -36,6 +36,7 @@ import { testRunLifecycle } from "../../fixtures/run-lifecycle-fixtures.js";
 import type { SessionFactoryHarness } from "../phase1f-executor-harness.js";
 import { compileWorkflow, composeWorkflowModule, type WorkflowModule } from "../../../../src/workflow-kit/workflow-definition.js";
 import { emergencyContactWorkflow } from "../../../../src/workflows/emergency-contact/workflow.js";
+import { ocrWorkflow } from "../../../../src/workflows/ocr/workflow.js";
 import { ocrPageStore } from "../../../../src/workflows/ocr-page/task-registry.js";
 import { TaskError } from "../../../../src/workflow-kit/errors.js";
 import { readManualOcrReadingTask } from "../../../../src/workflows/ocr-page/tasks/read-manual-reading.js";
@@ -148,7 +149,9 @@ async function openReview(world: World, options: ReviewOptions) {
   const actorId = options.actorId ?? "local-operator";
   if (options.reviewedPages !== undefined) assert.equal(options.reviewedPages.length, options.pageCount);
   const renderer = rendering();
-  const ocrRoot = options.ocr ?? (options.retainedProducer === true ? retainedOcrModule : ocrModule);
+  const ocrRoot = options.ocr ?? (options.retainedProducer === true ? retainedOcrModule
+    : options.ocrPage === undefined ? ocrModule
+    : composeWorkflowModule(compileWorkflow({ ...ocrWorkflow }), ocrModule.stores));
   const member = options.member ?? (options.coordinator === true ? childWorkflowModuleOf("emergency-contact", "emergency-contact-member") : undefined);
   const coordinator = reviewCoordinator(options, ocrRoot.descriptor, member);
   const root = options.parent ?? coordinator ?? ocrRoot;
