@@ -9,7 +9,7 @@ import { dsFocus, dsIcon, dsText } from '../../ds/theme/tokens.js';
 import { formatDay } from "../../lib/date-format.js";
 import { LogPanel } from '../run-detail/log-panel.js';
 import { activityDuration, type ActivitySummary } from './activity-view-model.js';
-import { activityDrilldown, activityDrilldownTitle, activityOrderValue, setActivityOrder, useActivityRunsRetry,
+import { activityDrilldown, activityDrilldownTitle, activityOrderValue, activityRunEnded, setActivityOrder, useActivityRunsRetry,
   ACTIVITY_RUN_ORDERS, ACTIVITY_RUN_PAGE_SIZE, type ActivityDrilldownData, type ActivityBrowse, type ActivityRefresh, type ActivityRunRecord, type ActivitySelectionHandler } from './activity-drilldown-model.js';
 
 function displayedStatus({ status, readback }: ActivityRunRecord) {
@@ -96,6 +96,8 @@ function DrilldownBody({ result, onRetry, retryAction, logs, locked, ...list }: 
   result: ActivityDrilldownData; onRetry?: MouseEventHandler<HTMLButtonElement>; retryAction: Ref<HTMLButtonElement>; logs: Ref<HTMLElement>
 }>) {
   const header = useMemo(() => ({ exportsBlocked: locked }), [locked]);
+  const ended = result.state === 'loaded' && result.run !== undefined && activityRunEnded(result.run);
+  const body = useMemo(() => ({ summary: { facts: [], ended } }), [ended]);
   const action = onRetry ? { label: 'Retry', onClick: onRetry, ref: retryAction } : undefined;
   if (result.state === 'unavailable') return result.outsideResult
     ? <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="This list is gone" action={{ label: 'Back to Analytics', onClick: () => list.onSelection(null) }} />
@@ -113,6 +115,7 @@ function DrilldownBody({ result, onRetry, retryAction, logs, locked, ...list }: 
         timeline={run.timeline}
         regionRef={logs}
         header={header}
+        body={body}
       />
     </div>;
   }

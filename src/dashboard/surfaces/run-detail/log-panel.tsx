@@ -165,7 +165,7 @@ export const LogPanel = memo(function LogPanel({ title, steps, timeline, live = 
 }) {
   const [searching, setSearching] = useState(false);
   const { notices, content, initialStepId, openingReady, cover, searchNotes, afterStep, trailingContent, summary = NO_SUMMARY } = body;
-  const run = useRunView(steps, initialStepId);
+  const run = useRunView(steps, initialStepId, trailingContent !== undefined && steps.length === 0 && summary.facts.length === 0);
   const covered = cover !== undefined;
   const onSearching = (open: boolean) => {
     if (open && !covered) run.show("logs");

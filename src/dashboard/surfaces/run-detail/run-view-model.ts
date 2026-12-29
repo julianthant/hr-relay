@@ -29,7 +29,7 @@ export function waitingDecisions(steps: readonly LogStep[]): readonly Readonly<{
     ? [{ key: JSON.stringify([step.id, entry.id, entry.decision.writeKey, entry.decision.attempt, entry.decision.served?.type]), stepId: step.id }] : []));
 }
 
-type ViewState = Readonly<{ view: RunView; seen: ReadonlySet<string>; linked?: string; arrival?: DecisionArrival }>;
+type ViewState = Readonly<{ view: RunView; seen: ReadonlySet<string>; previewed?: boolean; linked?: string; arrival?: DecisionArrival }>;
 
 const FIRST_VIEW: ViewState = { view: "data", seen: new Set() };
 
@@ -39,13 +39,14 @@ function nextView(state: ViewState, waiting: ReturnType<typeof waitingDecisions>
   const seen = new Set([...state.seen, ...waiting.map(({ key }) => key)]);
   if (arrived === undefined) return { ...state, seen, linked, view: linked === undefined ? state.view : "logs" };
   const moves = state.view === "data" && linked === state.linked;
-  return { seen, linked, view: "logs", arrival: moves ? { stepId: arrived.stepId, count: (state.arrival?.count ?? 0) + 1 } : state.arrival };
+  return { ...state, seen, linked, view: "logs", arrival: moves ? { stepId: arrived.stepId, count: (state.arrival?.count ?? 0) + 1 } : state.arrival };
 }
 
-export function useRunView(steps: readonly LogStep[], linkedStepId: string | undefined) {
+export function useRunView(steps: readonly LogStep[], linkedStepId: string | undefined, previewOnly: boolean) {
   const [held, setHeld] = useState(FIRST_VIEW);
   const waiting = waitingDecisions(steps);
-  const state = nextView(held, waiting, linkedStepId);
+  const opened: ViewState = previewOnly && !held.previewed ? { ...held, previewed: true, view: "logs" } : held;
+  const state = nextView(opened, waiting, linkedStepId);
   if (state !== held) setHeld(state);
   return {
     view: state.view, arrival: state.arrival, waitingStepId: waiting.at(-1)?.stepId,
