@@ -155,7 +155,6 @@ it.each(["entry", "replay"] as const)("restores Saved only with the planned orde
 type Fixture = Pick<Awaited<ReturnType<typeof world.memberFixture>>, "database" | "execution" | "clock" | "run">;
 type Release = "pause" | "loss";
 type Boundary = number | "approved-record" | "map-contact" | { target: string; entered: string | undefined };
-
 type Choice = "Saved" | "resolve-write-absent" | "recheck-write";
 
 async function releaseAfterPair(f: Fixture, count: Boundary, release: Release, { stepped, choice }: { stepped: boolean; choice: Choice }) {
@@ -300,13 +299,22 @@ async function pausedAfterPair(release: Release, count: Boundary, choice: Choice
   return { f, ...await pauseCheck(f, count, release, { stepped, choice }) };
 }
 
-async function pauseCheck(f: Fixture, count: Boundary, release: Release, { stepped, choice }: { stepped: boolean; choice: Choice }) {
+async function pauseCheck(f: Fixture, count: Boundary, release: Release, { stepped, choice, resume }: { stepped: boolean; choice: Choice; resume?: boolean }) {
   const { database, execution, clock } = f;
   const { runId } = f.run.envelope;
   const answer = () => assert.equal(answerParkedSave({ database, kernel: execution.kernel, clock }, runId, choice).state, "applied");
   let parked = parkedSaveOf(database, runId).run;
   const originalVersion = parked.version;
   answer();
+  if (resume) {
+    for (const type of ["pause", "resume"] as const) {
+      const current = database.authority.runs.get(runId);
+      assert.ok(current?.lifecycle.state === "queued");
+      assert.equal(execution.kernel.execute({ commandId: randomUUID(), family: "run", type, source: "dashboard", requestedBy: "local-operator",
+        requestedAt: clock.now().toISOString(), target: { runId, expectedVersion: current.version } }).state, "applied");
+    }
+    assert.ok(database.authority.runs.get(runId)?.envelope.continuation);
+  }
   const enteredAt = await releaseAfterPair(f, count, release, { stepped, choice });
   if (release === "loss") {
     parked = parkedSaveOf(database, runId).run;
@@ -470,7 +478,6 @@ it.each([["pause", "approved-record"], ["loss", "approved-record"], ["pause", "m
 const hireStages = ["crm-source", "hire-plan", "ucpath-source", "hire-subject", "write-plan"];
 const hireBoundaries = hireStages.flatMap(stage => ["reference-fields", "reference-field-review"].flatMap(kind =>
   (["pause", "loss"] as const).map(release => ({ stage, target: `${kind}-${stage}`, release }))));
-
 const hireWalks = hireBoundaries.flatMap(row => [false, true].map(asserted => ({ ...row, asserted })));
 for (const release of ["pause", "loss"] as const) hireWalks.push({ stage: "crm-source", target: "crm-source", release, asserted: true });
 
@@ -564,6 +571,29 @@ it.each(hireWalks)("restores hire Check on $release after $target with asserted 
   const missing = changePair(runId, `${traceId}/reference-field-review-start#${generation}.1`, (start, finish, facts) =>
     facts.filter(row => row !== start && row !== finish));
   assert.equal(queuedCheckControl({ ...ports, ...missing(ports) }, paused, hire), "held");
+  recoverInterruptedCheck({ database, clock, profile: h.profile }, parked, hire, release === "pause" ? "cold" : "held");
+  assert.deepEqual(h.hire.events.filter(event => event === "commit:hire"), ["commit:hire"]);
+  assert.deepEqual(h.repository.runOperations(runId), []);
+});
+
+const resumedHire = ["roster-choice", "crm-source", "reference-fields-crm-source"].flatMap(target =>
+  (["pause", "loss"] as const).flatMap(release => (target === "reference-fields-crm-source" ? [true, false] : [true]).map(asserted => ({ target, release, asserted }))));
+it.each(resumedHire)("checks the resumed roster skip on $release at $target with asserted CRM $asserted", async ({ target, release, asserted }) => {
+  const f = await parkedHire(asserted);
+  const { database, clock, h, hire } = f;
+  const entered = asserted && target !== "roster-choice" ? "crm-source" : undefined;
+  const { parked, paused } = await pauseCheck(f, { target, entered }, release, { stepped: true, choice: "recheck-write", resume: true });
+  const { runId, traceId } = paused.envelope;
+  const ports = database.authority, execution = `${traceId}/roster-choice#${paused.claimGeneration}.1`;
+  const pair = ports.runStateFacts.list(runId).filter(row => "execution" in row.fact && row.fact.execution === execution);
+  assert.deepEqual(pair.map(({ fact }) => fact.kind === "step-started" ? fact.name : fact.kind === "step-finished" ? fact.notRunReason : null), ["Choose roster row", "condition-false"]);
+  assert.equal(queuedCheckControl(ports, paused, hire), "resume");
+  const damage = [splitFinish(runId, execution), changePair(runId, execution, insertSkip(execution + "2", "condition-false", true)),
+    changePair(runId, execution, (start, end, rows) => rows.map(row => (row === start || row === end) && "execution" in row.fact
+      ? { ...row, fact: { ...row.fact, at: IsoInstantSchema.parse("2100-01-01T00:00:00.000Z") } } : row)),
+    changePair(runId, execution, (start, _finish, rows) => rows.map(row => row === start && row.fact.kind === "step-started" ? { ...row, fact: { ...row.fact, name: "roster-choice" } } : row))];
+  if (target !== "roster-choice") damage.push(changePair(runId, execution, (start, end, rows) => rows.filter(row => row !== start && row !== end)));
+  for (const change of damage) assert.equal(queuedCheckControl({ ...ports, ...change(ports) }, paused, hire), "held");
   recoverInterruptedCheck({ database, clock, profile: h.profile }, parked, hire, release === "pause" ? "cold" : "held");
   assert.deepEqual(h.hire.events.filter(event => event === "commit:hire"), ["commit:hire"]);
   assert.deepEqual(h.repository.runOperations(runId), []);
