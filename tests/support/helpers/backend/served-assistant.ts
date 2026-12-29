@@ -16,7 +16,7 @@ import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../../src/
 import { ASSISTANT_FAILURES, AssistantHistoryResultSchema, AssistantInferenceRequestSchema, AssistantM1RespondEnvelopeSchema, type AssistantHistoryOperation, type AssistantM1Request } from "../../../../src/models/dashboard/assistant.js";
 import { StorageHealthConcernSchema } from "../../../../src/rules/notifications/notification-triggers.js";
 import { healthyRuntimePreflightRunners } from "../../fixtures/preflight-seams.js";
-import { createBoundProfileFixture } from "../admission-fixture.js";
+import { createBoundProfileFixture, registerBoundProfile } from "../admission-fixture.js";
 import { chatGptFixture } from "../chatgpt-account-fixtures.js";
 import type { HoldDependency } from "../interleaving-harness.js";
 import { exactHttpFaultLoopDelay } from "./http-route-harness.js";
@@ -111,6 +111,7 @@ async function serveAssistant(owner: ServedAssistantOwner, options: FixtureOptio
   assert.equal(active.state, "active");
   if (active.state !== "active") throw new Error("selected fixture required");
   const context = runtime.storage.selectedContext(active.token);
+  registerBoundProfile(context.admission, f.machine);
   const authorization = await hold("sign in", () => context.account.signIn({ usePlan: true }))();
   await hold("account callback", transport.callback)(authorization);
   await hold("authorization completion", () => authorization.completion)();
@@ -138,6 +139,7 @@ async function releaseAssistant(owner: ServedAssistantOwner, hold: HoldDependenc
   assert.ok(fetchProbe);
   assert.ok(profile);
   await hold("close dashboard runtime", () => dashboard === undefined ? runtime.logout.close() : dashboard.stop())();
+  registerBoundProfile(profile.admission, profile.machine);
   await hold("close account transport", transport.cleanup)();
   fetchProbe.mockRestore();
   await hold("close profile", () => profile.close())();
