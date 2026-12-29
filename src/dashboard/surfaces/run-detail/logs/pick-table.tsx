@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import type { CandidateTableWire } from "../../../../models/dashboard/run-decision.js";
 import { Button, Input, Table, TableDiffers, TBody, TD, TH, THead, TR } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
@@ -20,6 +20,25 @@ export function PickTable({ table, chosen, onChoose, text, onText, disabled = fa
 }
 
 const SOURCE = "relative @min-[421px]:pl-6";
+
+const plainSource = (_id: string, label: string): ReactNode => <span>{label}</span>;
+
+export function RosterRows({ comparison, source = plainSource, children }: { comparison: RosterComparison; source?: typeof plainSource; children?: ReactNode }) {
+  const { sources } = comparison;
+  return <Table label="Roster rows compared" kind="compare" on="panel" density="tight" className={sources.length > 3 ? "@min-[421px]:min-w-[960px]" : undefined}>
+    <THead className="sr-only"><TR><TH>Field</TH>{sources.map(({ id, label }) => <TH key={id}>{label}</TH>)}</TR></THead>
+    <TBody>
+      <TR><TH scope="row">Row</TH>{sources.map(({ id, label }) => <TD key={id} className={cn(SOURCE, "*:col-span-2")}>{source(id, label)}</TD>)}</TR>
+      {differingFields(comparison).map(field => <TR key={field.id}>
+        <TH scope="row">{field.label}</TH>
+        {sources.map(({ id, cellLabel }, index) => <TD key={id} data-label={cellLabel} tone={field.differs ? "attention" : undefined} className={SOURCE}>
+          {field.differs ? <TableDiffers>{field.values[index]}</TableDiffers> : field.values[index]}
+        </TD>)}
+      </TR>)}
+      {children}
+    </TBody>
+  </Table>;
+}
 
 function CapturedRow({ id, comparison, index }: { id: string; comparison: RosterComparison; index: number }) {
   const { label } = comparison.sources[index];
@@ -45,22 +64,12 @@ export function RosterComparisonTable({ comparison, table, chosen, onChoose, tex
   const radio = (id: string, label: string) => <PickRadio label={label} selected={chosen === id} active={active === id} disabled={disabled} onPick={() => onChoose(id)}>{label}</PickRadio>;
   return <div className="flex min-w-0 flex-col gap-3">
     <div role="radiogroup" aria-label={table.title} className={cn("flex min-w-0 flex-col gap-3", sources.length > 3 && "overflow-x-auto")}>
-      <Table label="Roster rows compared" kind="compare" on="panel" density="tight" className={sources.length > 3 ? "@min-[421px]:min-w-[960px]" : undefined}>
-        <THead className="sr-only"><TR><TH>Field</TH>{sources.map(({ id, label }) => <TH key={id}>{label}</TH>)}</TR></THead>
-        <TBody>
-          <TR><TH scope="row">Row</TH>{sources.map(({ id, label }) => <TD key={id} className={cn(SOURCE, "*:col-span-2")}>{radio(id, label)}</TD>)}</TR>
-          {differingFields(comparison).map(field => <TR key={field.id}>
-            <TH scope="row">{field.label}</TH>
-            {sources.map(({ id, cellLabel }, index) => <TD key={id} data-label={cellLabel} tone={field.differs ? "attention" : undefined} className={SOURCE}>
-              {field.differs ? <TableDiffers>{field.values[index]}</TableDiffers> : field.values[index]}
-            </TD>)}
-          </TR>)}
-          <TR><TH scope="row">Full row</TH>{sources.map(({ id, label, cellLabel }) => <TD key={id} data-label={cellLabel} className={SOURCE}>
-            <Button type="button" variant="ghost" size="sm" className="-ml-1.5 justify-self-start" aria-label={`${opened === id ? "Hide" : "Show"} ${label}`} aria-expanded={opened === id}
-              aria-controls={opened === id ? detailId : undefined} onClick={() => setOpened(opened === id ? undefined : id)}>{opened === id ? "Hide" : "Show"}</Button>
-          </TD>)}</TR>
-        </TBody>
-      </Table>
+      <RosterRows comparison={comparison} source={radio}>
+        <TR><TH scope="row">Full row</TH>{sources.map(({ id, label, cellLabel }) => <TD key={id} data-label={cellLabel} className={SOURCE}>
+          <Button type="button" variant="ghost" size="sm" className="-ml-1.5 justify-self-start" aria-label={`${opened === id ? "Hide" : "Show"} ${label}`} aria-expanded={opened === id}
+            aria-controls={opened === id ? detailId : undefined} onClick={() => setOpened(opened === id ? undefined : id)}>{opened === id ? "Hide" : "Show"}</Button>
+        </TD>)}</TR>
+      </RosterRows>
       {typed && <div className="flex max-w-[640px] items-center justify-between gap-2">
         {radio(TYPED_ROW, typed.label)}
         <Input aria-label={typed.label} value={text} placeholder={typed.placeholder} disabled={disabled} onChange={event => onText(event.target.value)}

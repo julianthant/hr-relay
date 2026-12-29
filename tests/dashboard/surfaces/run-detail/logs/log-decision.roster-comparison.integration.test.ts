@@ -18,7 +18,10 @@ afterEach(world.cleanup, 60_000);
 
 const card = () => document.querySelector<HTMLFormElement>('[data-decision-state="review"] form[aria-label="Which row should Relay use?"]');
 const reviewCard = () => document.querySelector('[data-decision-state="review"] form[aria-label="Review before writing"]');
-const lines = (table: string) => [...card()?.querySelectorAll("table") ?? []].filter(node => node.getAttribute("aria-label") === table).flatMap(node => [...node.querySelectorAll("tbody tr")])
+const runHeader = () => document.querySelector('section[aria-label="Selected run logs"] header');
+const runData = () => document.querySelector('[role="region"][aria-label="Run data"]');
+const lines = (table: string, scope: ParentNode | null = card()) => [...scope?.querySelectorAll("table") ?? []]
+  .filter(node => node.getAttribute("aria-label") === table).flatMap(node => [...node.querySelectorAll("tbody tr")])
   .map(line => [...line.querySelectorAll("th, td")].map(cell => cell.textContent));
 const chosen = () => [...card()?.querySelectorAll('[role="radio"][aria-checked="true"]') ?? []].map(radio => radio.getAttribute("aria-label"));
 const shownRun = () => new URLSearchParams(window.location.search).get("run");
@@ -71,6 +74,17 @@ it("compares one hire's two roster rows, stores the exact row picked and moves t
   await relay.press(card, new RegExp(`^Show ${FIRST}$`, "u"));
   assert.deepEqual(lines(FIRST).slice(0, 2), [["Email", JOURNEY_HIRE_EMAIL], ["Legal name", "Fixture Marie Hire"]]);
   assert.deepEqual(chosen(), [SECOND], "reading the other row keeps the pick");
+
+  await relay.press(runHeader, /^View data$/u);
+  assert.deepEqual(lines("Roster rows compared", runData()), [
+    ["Row", FIRST, SECOND],
+    ["Legal name", "Fixture Marie Hire (differs)", "Fixture Maria Hire (differs)"],
+  ]);
+  assert.equal(runData()?.querySelectorAll("button, input").length, 0, "answers and full rows stay in Logs");
+  await relay.press(runHeader, /^View logs$/u);
+  assert.equal(runData() === null, true);
+  assert.deepEqual(chosen(), [SECOND], "looking at Data keeps the pick");
+  assert.equal(lines(FIRST).length > 0, true, "the opened row stays open");
   assert.deepEqual(relay.stored.gateAnswers(runId), [], "nothing is stored before the operator confirms");
   await relay.press(card, /^Confirm$/u);
 
