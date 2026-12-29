@@ -211,7 +211,7 @@ if (fault === "stream-close" || fault === "stream-close-unproved" || fault === "
 }
 function observeRefusal(directory: string) {
   const failures = new Map<"runtime" | "race" | "lifetime", unknown>();
-  function record(phase: "monitor-rejection" | "monitor-exception" | "rejection-event", reason: unknown) {
+  function record(phase: "handled-refusal" | "monitor-rejection" | "monitor-exception" | "rejection-event", reason: unknown) {
     const same = (key: "runtime" | "race" | "lifetime") => failures.has(key) && failures.get(key) === reason;
     const evidence = JSON.stringify({
       phase, runtimeFailed: failures.has("runtime"), raceFailed: failures.has("race"), lifetimeFailed: failures.has("lifetime"),
@@ -222,26 +222,22 @@ function observeRefusal(directory: string) {
   process.once("uncaughtExceptionMonitor", (error, origin) => {
     record(origin === "unhandledRejection" ? "monitor-rejection" : "monitor-exception", error);
   });
-  const emit = process.emit.bind(process);
-  process.emit = (event: string | symbol, ...args: unknown[]) => {
-    if (event === "unhandledRejection") record("rejection-event", args[0]);
-    return emit(event, ...args);
-  };
-  return failures;
+  return { failures, record };
 }
-
-const refusal = fault === "shutdown-note-foreign" ? observeRefusal(barrier) : undefined;
+const observer = fault === "shutdown-note-foreign" ? observeRefusal(barrier) : undefined;
+const refusal = observer?.failures;
+let handled: RuntimeCustodyUncertainError | undefined;
 function rethrowLifetimeFailure(error: unknown): never {
   refusal?.set("lifetime", error);
   throw error;
 }
-
 const lifetime = await RuntimeLifetimeLock.acquire(0);
 const clock = capturedAt === undefined ? systemClock : capturedInstantClock(capturedAt);
 try {
   await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }, clock);
   const admission = await acquireDashboardEntrypointAdmission(profileBrowserClosure, workspace, "shared", lifetime);
   installProcessCrashHandlers({ stateRoot: admission.stateRoot, processKind: "dashboard" });
+  if (observer) process.prependOnceListener("unhandledRejection", reason => observer.record("rejection-event", reason));
   process.stdout.write(`LIFETIME LOCK ${String(lifetime.port)}\n`);
   const observeStop: NonNullable<NonNullable<Parameters<typeof composeDashboardApplication>[0]["workerProcess"]>["spawn"]> = (request, spawn) => {
     workerSpawns++;
@@ -289,7 +285,16 @@ try {
     if (origins.length > 0) process.stderr.write(`${JSON.stringify({ dashboardStopOrigins: origins })}\n`);
     throw error;
   });
+} catch (error) {
+  if (!(error instanceof RuntimeCustodyUncertainError) || error !== refusal?.get("runtime")
+    || !dashboardStopOrigins(error).includes("witness-registry-observation-changed")) throw error;
+  handled = error;
 } finally {
   try { await lifetime.close(); }
   catch (error) { rethrowLifetimeFailure(error); }
+}
+if (handled !== undefined && observer !== undefined) {
+  await new Promise<void>(resolve => setImmediate(resolve));
+  observer.record("handled-refusal", handled);
+  process.exit(1);
 }
