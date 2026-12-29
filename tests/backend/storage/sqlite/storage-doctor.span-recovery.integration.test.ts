@@ -8,10 +8,10 @@ import { startLogWriter } from "../../../../src/backend/storage/events/log-write
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { readTimelineRecords } from "../../../../src/backend/storage/events/timeline-reader.js";
 import { openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
-import { spanAuthorityFold } from "../../../../src/backend/storage/sqlite/span-stream-validation.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { doctorAuthorityStorage } from "../../../../src/backend/storage/sqlite/index.js";
+import type { TimelineEventRecord } from "../../../../src/models/events/timeline.js";
 import { type RunRecord, RunRecordSchema } from "../../../../src/models/run/record.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import {
@@ -393,20 +393,19 @@ describe("fail-closed degraded boot and read-only doctor", () => {
       assert.deepEqual(readTimelineRecords(database.authority.timelineEvents), authority);
       assert.deepEqual(readLog(), expectedLog);
     }
-    const durable = spanAuthorityFold();
-    const earlier = () => assert.fail("queued roots must not require earlier events");
-    for (const row of authority.records) durable.visit(row, earlier);
-    const timeline = spanAuthorityFold(true, durable.reopens());
-    for (const row of readLog().records) timeline.visit(row, earlier);
-    const roots = durable.roots();
-    assert.deepEqual(roots.map(row => [row.runId, row.initialAttempt, row.streamIssues]), [
-      [first.envelope.runId, 1, []],
-      [second.envelope.runId, 2, []],
-    ]);
-    assert.deepEqual(timeline.roots(), gap ? [roots[1], { ...roots[0], streamIssues: [issue] }] : roots);
-    const report = await doctorAuthorityStorage(admission, {
+    const queuedRoot = ({ payload }: TimelineEventRecord) => {
+      assert.ok(payload.kind === "span" && payload.event.t === "run.queued");
+      return [payload.event.runId, payload.event.attempt];
+    };
+    const roots = [[first.envelope.runId, 1], [second.envelope.runId, 2]];
+    assert.deepEqual(authority.records.map(queuedRoot), roots);
+    assert.deepEqual(readLog().records.map(queuedRoot), gap ? [roots[1], roots[0]] : roots);
+    const options = {
       stateRootTrustAnchor: root, stateRoot: root, authorityPath, backupDirectory: backupDirectory(root), busyTimeoutMs: 100,
-    }, CLOCK);
+    };
+    const readiness = await doctorAuthorityStorage(admission, options, CLOCK, undefined, undefined, true);
+    assert.deepEqual(readiness.spanAuthority, { state: "reconciled", streamRunCount: 2, liveRunCount: 2, deleted: [] });
+    const report = await doctorAuthorityStorage(admission, options, CLOCK);
     assert.deepEqual(report.spanAuthority, gap ? {
       state: "degraded", streamRunCount: 2, liveRunCount: 1, deleted: [],
       problems: [{ state: "malformed", runId: first.envelope.runId, table: "span_stream", summary: issue }],
