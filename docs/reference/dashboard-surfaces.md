@@ -1196,9 +1196,10 @@ or selects cells with the pointer.
 
 Selection follows the worksheet preview that Reload accepts. Keeping a selection does not
 confirm the save, and clearing it does not prevent later edits to the accepted version.
+With write access and no unconfirmed save, Ctrl+C or Command+C copies the selected cells.
 Pointer selection stays in place through failed reads, same-revision refreshes and confirmed
 mapping saves when the selected cells retain their positions in the filtered preview. A reload
-clears selection and Copy when it moves, removes or replaces a selected cell, or when Relay
+clears the selection when it moves, removes or replaces a selected cell, or when Relay
 cannot establish continuity with the new revision. The worksheet viewport stays mounted.
 
 The preview preserves source header text. An unmapped column with a competing field match is

@@ -149,7 +149,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
     event.preventDefault();
     void copyCells();
   }}>
-    <ColumnsLayout search={{ query, onQuery: updateQuery, onCopy: onMap && box ? () => void copyCells() : undefined }} invalid={headerReview?.invalid} worksheets={worksheets}
+    <ColumnsLayout search={{ query, onQuery: updateQuery }} invalid={headerReview?.invalid} worksheets={worksheets}
       panel={{ fields, dataset, field, copy, notice, saving: draft?.saving !== undefined, competing: headerReview?.competing,
         bindings,
         onMap: onMap && ((key, header) => {
