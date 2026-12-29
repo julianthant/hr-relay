@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -23,8 +23,7 @@ function readBarrier(barrier: string, registry: string, lock: string) {
     const root = ${JSON.stringify(dirname(dirname(registry)))};
     const lock = ${JSON.stringify(lock)};
     const marker = ${JSON.stringify(join(barrier, "registry-reading"))};
-    const release = ${JSON.stringify(join(barrier, "registry-release"))};
-    const ready = ${JSON.stringify(join(barrier, "parent-ready"))};
+    const release = ${JSON.stringify(join(barrier, "registry-release"))}, ready = ${JSON.stringify(join(barrier, "parent-ready"))};
     const events = ${JSON.stringify(join(barrier, "admission-events"))};
     const requestReceipt = ${JSON.stringify(JSON.stringify({ kind: "received", category: "request-admission" }) + "\n")};
     let granted = false, acquired = false, held = false, capturedRoot;
@@ -52,8 +51,9 @@ function readBarrier(barrier: string, registry: string, lock: string) {
       if (granted && acquired && !held && path === registry) {
         held = true;
         fs.appendFileSync(events, JSON.stringify({ kind: "barrier", parentReadyBeforeSample: true, reading: true }) + "\\n");
-        fs.writeFileSync(marker, JSON.stringify({ parentReadyBeforeSample: fs.existsSync(ready), rootSampled: capturedRoot !== undefined,
+        fs.writeFileSync(marker + ".pending", JSON.stringify({ parentReadyBeforeSample: fs.existsSync(ready), rootSampled: capturedRoot !== undefined,
           rootUnchangedBeforeHold: capturedRoot === signature(lstat(root, { bigint: true })), machineLockAbsent: !fs.existsSync(lock) }));
+        fs.renameSync(marker + ".pending", marker);
         const deadline = performance.now() + ${scaledMs(10_000)};
         while (!fs.existsSync(release)) {
           if (performance.now() > deadline) throw new Error("registry-barrier-expired");
@@ -217,7 +217,8 @@ export function installShutdownNoteRace(machine: RuntimeAdmission, lifetime: Run
       const members = readdirSync(machine.stateRoot).sort(), metadata = rootMetadata(machine.stateRoot);
       const noteAbsent = !existsSync(join(machine.stateRoot, "shutdown-backup.pending.json"));
       setImmediate(() => trace.record("note", () => {
-        writeFileSync(join(barrier, "note-observed"), JSON.stringify({
+        const marker = join(barrier, "note-observed");
+        writeFileSync(marker + ".pending", JSON.stringify({
           rootMembershipChanged: JSON.stringify(readdirSync(machine.stateRoot).sort()) !== JSON.stringify(members),
           onlyShutdownNoteAdded: noteAbsent && JSON.stringify(readdirSync(machine.stateRoot).sort())
             === JSON.stringify([...members, "shutdown-backup.pending.json"].sort()),
@@ -227,6 +228,7 @@ export function installShutdownNoteRace(machine: RuntimeAdmission, lifetime: Run
           shutdownNotePublished: existsSync(join(machine.stateRoot, "shutdown-backup.pending.json")),
           reading: existsSync(join(barrier, "registry-reading")) && !existsSync(join(barrier, "registry-reading.resumed")),
         }));
+        renameSync(marker + ".pending", marker);
       }));
     });
   });
