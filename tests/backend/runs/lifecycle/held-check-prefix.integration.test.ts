@@ -66,6 +66,25 @@ function omissionDamage(runId: string, traceId: string, generation: number): Dam
   });
 }
 
+function extraSkips(runId: string, traceId: string, generation: number): Damage[] {
+  const reasons = ["condition-false", "operator-asserted", "required-evidence-unavailable", "step-omitted"] as const;
+  const changes: Damage[] = [];
+  for (const [index, { nodeId }] of prerequisites.entries()) {
+    const positions = index === prerequisites.length - 1 ? [0, 1, 2] : [0, 1];
+    for (const offset of positions) changes.push(...reasons.map(notRunReason =>
+      changePair(runId, `${traceId}/${nodeId}#${generation}.1`, (start, finish, rows) => {
+        assert.ok(start.fact.kind === "step-started" && finish.fact.kind === "step-finished");
+        const execution = `${traceId}/unplanned#${generation}.1`;
+        const changed = [...rows];
+        changed.splice(rows.indexOf(start) + offset, 0,
+          { ...start, fact: { ...start.fact, execution } },
+          { ...finish, fact: { ...finish.fact, execution, notRunReason } });
+        return changed.map((row, i) => ({ ...row, cursor: PositiveIntSchema.parse(i + 1) }));
+      })));
+  }
+  return changes;
+}
+
 function conflictingOmissions(runId: string, generation: number): Damage[] {
   return prerequisites.flatMap<Damage>(({ nodeId }) => [
     ({ runCheckpoints }: AuthorityRepositories) => ({ runCheckpoints: { ...runCheckpoints, get: key => {
@@ -116,13 +135,10 @@ it.each(["entry", "replay"] as const)("restores Saved only with the planned orde
     const name = row.fact.kind === "step-started" ? row.fact.name === first.name ? second.name : row.fact.name === second.name ? first.name : row.fact.name : undefined;
     return { ...row, fact: { ...row.fact, execution, ...(name === undefined ? {} : { name }) } };
   })));
-  changes.push(changePair(runId, `${traceId}/${first.nodeId}#${parked.claimGeneration}.1`, (start, finish, rows) => {
-    const extra = [start, finish].map(row => {
-      assert.ok("execution" in row.fact);
-      return { ...row, fact: { ...row.fact, execution: `${traceId}/unplanned#${parked.claimGeneration}.1` } };
-    });
-    return rows.flatMap(row => row === start ? [...extra, row] : [row]).map((row, index) => ({ ...row, cursor: PositiveIntSchema.parse(index + 1) }));
-  }));
+  changes.push(...extraSkips(runId, traceId, parked.claimGeneration));
+  const { runStateFacts } = database.authority;
+  const spaced = { ...runStateFacts, list: (id: string) => runStateFacts.list(id).map(row => ({ ...row, cursor: PositiveIntSchema.parse(row.cursor * 3) })) };
+  assert.equal(queuedCheckControl({ ...database.authority, runStateFacts: spaced }, paused, descriptor), "resume");
   const beforeRestore = refuseDamagedHistory({ database, clock }, descriptor, runId, changes);
   recoverInterruptedCheck({ ...f, profile: f.authority, beforeRestore }, parked, descriptor, boundary === "entry" ? "cold" : "held");
   assert.equal(f.persistence.submissions.length, 1);
