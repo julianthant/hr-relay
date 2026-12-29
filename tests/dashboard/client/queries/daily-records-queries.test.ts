@@ -139,7 +139,8 @@ describe("daily records client", () => {
     const sent: unknown = await new Response(fetchImpl.mock.calls[0]?.[1]?.body).json();
     expect(sent).toEqual({ selection: { ...selection, outcomes: ["completed", "pending"], sort: "workflow-asc" }, scope: "day", format: "csv" });
     const several = { ...selection, workflowIds: [RECORD_WORKFLOW, SEPARATIONS] };
-    await expect(Reflect.apply(client.exportDailyRecords, client, [{ selection: several, scope: "day", format: "csv" }])).rejects.toMatchObject({ name: "ZodError" });
+    const exportRecords: typeof client.exportDailyRecords = request => client.exportDailyRecords(request);
+    await expect(Reflect.apply(exportRecords, undefined, [{ selection: several, scope: "day", format: "csv" }])).rejects.toMatchObject({ name: "ZodError" });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
