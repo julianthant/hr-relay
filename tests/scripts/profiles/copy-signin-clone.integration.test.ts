@@ -15,6 +15,8 @@ import type { RuntimeAdmission } from "../../../src/backend/storage/admission/ad
 import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { createCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
 import { startupStandingForProfile } from "../../../src/backend/storage/maintenance/startup-person-stores.js";
+import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
+import type { AuthorityRepositories } from "../../../src/backend/storage/sqlite/authority-repositories.js";
 import type { ProfileRegistryDocument } from "../../../src/models/profiles/profile.js";
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
@@ -93,12 +95,46 @@ async function start(prepareCopySignin: ((machine: RuntimeAdmission) => void) | 
   });
 }
 
+function countAttempts(repositories: AuthorityRepositories, attempts: { inserts: number; activations: number }): AuthorityRepositories {
+  const { configSnapshots, runtimeConfig } = repositories;
+  return {
+    ...repositories,
+    configSnapshots: {
+      ...configSnapshots,
+      insert(input) {
+        attempts.inserts++;
+        return configSnapshots.insert(input);
+      },
+    },
+    runtimeConfig: {
+      ...runtimeConfig,
+      activate(input) {
+        attempts.activations++;
+        return runtimeConfig.activate(input);
+      },
+    },
+  };
+}
+
+function assertAdoptionAttempts(machine: RuntimeAdmission, expected: 0 | 1): void {
+  const attempts = { inserts: 0, activations: 0 };
+  const open = AuthorityDatabase.open.bind(AuthorityDatabase);
+  using _opening = vi.spyOn(AuthorityDatabase, "open").mockImplementation((...args) => {
+    const database = open(...args);
+    const transaction = database.withAuthorityTransaction.bind(database);
+    database.withAuthorityTransaction = work => transaction(repositories => work(countAttempts(repositories, attempts)));
+    return database;
+  });
+  try { adoptDisposableCopy(machine); }
+  finally { assert.deepEqual(attempts, { inserts: expected, activations: expected }); }
+}
+
 async function refuseLaunch(profileId: string, message: string): Promise<ReturnType<typeof readActive>> {
   let before: ReturnType<typeof readActive> | undefined, after: ReturnType<typeof readActive> | undefined, reached = false;
   await assert.rejects(start(machine => {
     const operations = machine.machine.readProfileOperations(), standing = startupStandingForProfile(machine.lifetime, profileId);
     before = readActive(machine, profileId);
-    try { adoptDisposableCopy(machine); }
+    try { assertAdoptionAttempts(machine, 0); }
     finally {
       after = readActive(machine, profileId);
       assert.deepEqual(machine.machine.readProfileOperations(), operations);
@@ -156,12 +192,12 @@ it("prepares a classified copy before the mount and leaves it alone on reopen", 
 
     await start(machine => {
       assert.notEqual(startupStandingForProfile(machine.lifetime, profileId), undefined);
-      adoptDisposableCopy(machine);
+      assertAdoptionAttempts(machine, 1);
     }, mount);
 
     await start(machine => {
       const settled = readActive(machine, profileId);
-      adoptDisposableCopy(machine);
+      assertAdoptionAttempts(machine, 0);
       assert.deepEqual(readActive(machine, profileId), settled);
     }, mount);
   });
