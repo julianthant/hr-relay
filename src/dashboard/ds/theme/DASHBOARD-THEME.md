@@ -42,8 +42,8 @@ for semantic boundaries, where the palette test requires 3:1 against canvas, pan
 
 A tag or a status mark takes its hue as text and the matching `--ui-tint-*` as fill: 10% of the
 hue in the light theme and 14% in the dark theme, mixed into the panel. A control that rests on `ui-fill`
-hovers to `ui-selected`. In a date field, only the hovered calendar button takes `ui-selected`.
-The surrounding field stays on `ui-fill`.
+hovers to `ui-selected`. A date field keeps `ui-fill` and its one `ui-stroke` border under the pointer,
+and its calendar button takes no fill.
 
 Three older names remain. `ui-table` is `ui-panel` and exists only as a utility, such as `bg-ui-table`.
 `ui-field` and `ui-hover` are `ui-fill`. Do not use them in new code.
