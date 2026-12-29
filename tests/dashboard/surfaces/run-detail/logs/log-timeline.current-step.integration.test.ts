@@ -39,7 +39,7 @@ async function open(run: CurrentStepRun) {
   };
 }
 
-const bars = () => [...document.querySelectorAll("nav button")];
+const bars = () => [...document.querySelectorAll<HTMLElement>('nav button, nav [role="group"]')];
 const currentBars = () => bars().filter(bar => bar.getAttribute("aria-current") === "step").map(bar => bar.getAttribute("aria-label") ?? "");
 const spinning = () => [...document.querySelectorAll('[aria-label="Run logs"] .animate-spin')];
 const FILING = { visits: [["approval", "done"], ["file-termination"]], currentNodeId: "file-termination" } as const;
@@ -62,9 +62,10 @@ describe("the current step on the timeline and in Logs", () => {
     const stage = await open({ visits: [["pending-set"], ["file-termination"]], currentNodeId: "file-termination" });
     assert.deepEqual(stage("pending-termination"), ["pending", "Not recorded", "Not recorded", "Not recorded"]);
     assert.equal(currentBars().length, 1);
-    const bar = document.querySelectorAll<HTMLElement>('nav button[aria-label*="Not recorded"]');
-    assert.equal(bar.length, 5);
-    await act(async () => bar[4]?.focus());
+    const unrecorded = bars().filter(bar => bar.getAttribute("aria-label")?.includes("Not recorded"));
+    assert.equal(unrecorded.length, 5);
+    assert.match(unrecorded[4].getAttribute("aria-label") ?? "", /pending termination/iu);
+    await act(async () => unrecorded[4].focus());
     assert.equal(document.querySelector(".log-step-card")?.textContent?.match(/Not recorded/gu)?.length, 3);
     const lines = document.querySelector('[aria-label="Run logs"]')?.textContent ?? "";
     assert.equal(lines.match(/· Not recorded/gu)?.length, 1);
