@@ -54,7 +54,13 @@ function omittedReceipt(descriptor: AnyWorkflowDescriptor, fixture: Awaited<Retu
 it("onbase/dry-run — runs the registered child through the real executor and stops after preparation", async () => {
   const realFiling = emergencyContactMemberWorkflow.steps.find(([group]) => group.key === "onbase-filing")?.[1][0];
   assert.equal(onbaseFilingParent.definition.steps[0]?.[1][0], realFiling);
+  assert.deepEqual(onbaseFilingParent.descriptor.details, []);
+  assert.deepEqual(onbaseFilingParent.descriptor.surface, { shape: "operation-member" });
+  assert.deepEqual(onbaseFilingParent.descriptor.surfaces, {});
   const fixture = await runOnbase("dry-run");
+  assert.deepEqual(fixture.run.input.parsed.value, { ...fixture.input, referenceName: "Example, Alex" });
+  assert.equal(fixture.home.input.workbookReferences?.length, 1);
+  assert.deepEqual(fixture.run.input.workbookReferences, fixture.home.input.workbookReferences);
   assert.equal(fixture.resolve("onbase"), onbaseModule.descriptor);
   assert.equal(Object.isFrozen(onbaseModule.descriptor), true);
   for (const dryRun of [true, false]) {
