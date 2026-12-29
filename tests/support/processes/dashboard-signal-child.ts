@@ -209,6 +209,28 @@ if (fault === "stream-close" || fault === "stream-close-unproved" || fault === "
     }
   });
 }
+function observeRefusal(directory: string) {
+  const failures = new Map<"runtime" | "race" | "lifetime", unknown>();
+  function record(phase: "monitor-rejection" | "monitor-exception" | "rejection-event", reason: unknown) {
+    const same = (key: "runtime" | "race" | "lifetime") => failures.has(key) && failures.get(key) === reason;
+    const evidence = JSON.stringify({
+      phase, runtimeFailed: failures.has("runtime"), raceFailed: failures.has("race"), lifetimeFailed: failures.has("lifetime"),
+      sameRuntime: same("runtime"), sameRace: same("race"), sameLifetime: same("lifetime"),
+    });
+    process.once("exit", () => appendFileSync(join(directory, "admission-events"), evidence + "\n"));
+  }
+  process.once("uncaughtExceptionMonitor", (error, origin) => {
+    record(origin === "unhandledRejection" ? "monitor-rejection" : "monitor-exception", error);
+  });
+  const emit = process.emit.bind(process);
+  process.emit = (event: string | symbol, ...args: unknown[]) => {
+    if (event === "unhandledRejection") record("rejection-event", args[0]);
+    return emit(event, ...args);
+  };
+  return failures;
+}
+
+const refusal = fault === "shutdown-note-foreign" ? observeRefusal(barrier) : undefined;
 const lifetime = await RuntimeLifetimeLock.acquire(0);
 const clock = capturedAt === undefined ? systemClock : capturedInstantClock(capturedAt);
 try {
@@ -236,7 +258,13 @@ try {
   const race = shutdownRace
     ? installShutdownNoteRace(admission, lifetime, barrier, { snapshot: shutdownAuthoritySnapshot, observeParent: observeShutdownParentTransactions })
     : undefined;
-  await using _race = race === undefined ? undefined : { [Symbol.asyncDispose]: () => race.close() };
+  await using _race = race === undefined ? undefined : { [Symbol.asyncDispose]: () => {
+    if (!refusal) return race.close();
+    return race.close().catch((error: unknown) => {
+      refusal.set("race", error);
+      throw error;
+    });
+  } };
   await startRebuildRuntime({ isolation: rebuildRuntimeIsolation, args: ["dashboard"],
     dashboard: () => composeDashboardApplication({ admission, isolation: rebuildRuntimeIsolation, repoRoot: workspace, lifetimeLock: lifetime,
       backendPortOverride: 0, frontendPortOverride: 0, clock, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners,
@@ -245,6 +273,7 @@ try {
         process.stdout.write("UNCLAIMED FIXTURE WORKER\n");
         return child;
       } : observeStop } }) }).catch((error: unknown) => {
+    refusal?.set("runtime", error);
     if ((fault === "stream-close-unproved" || fault === "shutdown-note-foreign") && error instanceof RuntimeCustodyUncertainError) {
       admission.assertLive();
       lifetime.assertHeld();
@@ -255,4 +284,10 @@ try {
     if (origins.length > 0) process.stderr.write(`${JSON.stringify({ dashboardStopOrigins: origins })}\n`);
     throw error;
   });
-} finally { await lifetime.close(); }
+} finally {
+  try { await lifetime.close(); }
+  catch (error) {
+    refusal?.set("lifetime", error);
+    throw error;
+  }
+}
