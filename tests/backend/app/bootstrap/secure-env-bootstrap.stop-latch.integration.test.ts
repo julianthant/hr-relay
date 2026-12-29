@@ -249,7 +249,7 @@ it.each([
     closed.resolve();
     await cleanup.promise;
   });
-  const signal = (before: readonly ((signal: NodeJS.Signals) => void)[]) => {
+  const signal = (before: readonly ((signal: "SIGTERM") => void)[]) => {
     const stop = process.listeners("SIGTERM").find(listener => !before.includes(listener));
     assert.ok(stop);
     stop("SIGTERM");
