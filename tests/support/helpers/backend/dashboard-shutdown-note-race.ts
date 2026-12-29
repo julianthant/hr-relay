@@ -1,19 +1,21 @@
-import { appendFileSync, existsSync, lstatSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { mock } from "node:test";
+import { z } from "zod";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import type { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { profileObservation } from "../../../../src/backend/storage/admission/installation/registry-file-witness.js";
-import { requireStoreWitness, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
+import { storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import { WitnessFailureStageSchema, WitnessRegistryRefusalSchema } from "../../../../src/backend/storage/sqlite/witness-write-client.js";
+import { storeSnapshot, shutdownPublications, type ShutdownSnapshot as Snapshot } from "./shutdown-store-image.js";
 import { scaledMs } from "../../time-scale.js";
-import { testProcessImport } from "../../compiled-process.js";
+import { installShutdownHelperObserver } from "./shutdown-helper-loader.js";
 import { ownWorkerChild } from "../owned-child.js";
+import { shutdownRootObservation, shutdownRootChanges } from "./dashboard-shutdown-root-observation.js";
 
 type Child = Parameters<RuntimeLifetimeLock["share"]>[0];
-type Snapshot = (path: string) => { health: string; generation: number; notifications: string; writes: string };
+type ParentObserver = <Image>(capture: () => Image) => { start(): void; finish(): { transactions: readonly unknown[]; workerSpawns: number } };
 
 function registryReadBarrier() {
   return `
@@ -21,6 +23,7 @@ function registryReadBarrier() {
       if (granted && acquired && !held && path === registry) {
         held = true;
         fs.appendFileSync(events, JSON.stringify({ kind: "barrier", parentReadyBeforeSample: true, reading: true }) + "\\n");
+        fs.writeFileSync(marker + ".root", JSON.stringify({ members: fs.readdirSync(root).sort(), metadata: capturedRoot }));
         fs.writeFileSync(marker + ".pending", JSON.stringify({ parentReadyBeforeSample: fs.existsSync(ready), rootSampled: capturedRoot !== undefined,
           rootUnchangedBeforeHold: capturedRoot === signature(lstat(root, { bigint: true })), machineLockAbsent: !fs.existsSync(lock) }));
         fs.renameSync(marker + ".pending", marker);
@@ -73,11 +76,6 @@ function readBarrier(barrier: string, registry: string, lock: string) {
   `;
 }
 
-function rootMetadata(root: string) {
-  const stat = lstatSync(root, { bigint: true });
-  return [stat.dev, stat.ino, stat.mode, stat.uid, stat.gid, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
-}
-
 function sentKind(message: unknown, selected: string) {
   if (typeof message !== "object" || message === null || !("kind" in message)) return "payload";
   if (message.kind === "runtime-lifetime-lock") return "lock";
@@ -97,20 +95,12 @@ function receivedKind(message: unknown): unknown {
   return message.kind === "request-admission" || message.kind === "ready" ? message.kind : "unexpected";
 }
 
-function storeSnapshot(store: ReturnType<typeof storeOwner>, snapshot: Snapshot) {
-  const files = [join(store.control, `stopped-store-${store.binding.profileId}.pin`),
-    join(store.stateRoot, "machine", `stopped-store-${store.binding.profileId}.json`)];
-  const path = join(store.stateRoot, "profiles", store.binding.profileId, "state.db");
-  return { authority: snapshot(path), witness: JSON.stringify(requireStoreWitness(store, path)), images: files.map(file => readFileSync(file)) };
-}
-
-function compareStore(before: ReturnType<typeof storeSnapshot>, store: ReturnType<typeof storeOwner>, snapshot: Snapshot) {
-  const after = storeSnapshot(store, snapshot);
+function compareStore(before: ReturnType<typeof storeSnapshot>, after: ReturnType<typeof storeSnapshot>, store: ReturnType<typeof storeOwner>) {
   return { healthUnchanged: after.authority.health === before.authority.health,
     generationUnchanged: after.authority.generation === before.authority.generation,
     notificationsUnchanged: after.authority.notifications === before.authority.notifications,
     writesUnchanged: after.authority.writes === before.authority.writes, witnessUnchanged: after.witness === before.witness,
-    pinAndImageUnchanged: after.images.every((image, index) => image.equals(before.images[index])),
+    pinAndImageUnchanged: after.images.every((image, index) => image === before.images[index]),
     witnessLockAbsent: !existsSync(join(store.control, `stopped-store-${store.binding.profileId}.lock`)) };
 }
 
@@ -153,31 +143,8 @@ function closureFailures(result: PromiseSettledResult<void>): unknown[] {
   return [reason];
 }
 
-function traceAdmission(lifetime: RuntimeLifetimeLock, barrier: string, snapshot: Snapshot, store: ReturnType<typeof storeOwner>) {
-  const children: Child[] = [];
-  const stops: (() => Promise<void>)[] = [];
-  const sent: string[] = [], received: unknown[] = [];
+function traceOwnership(lifetime: RuntimeLifetimeLock, children: Child[]) {
   let owned = 0, closed = 0;
-  let before: ReturnType<typeof storeSnapshot> | undefined;
-  let observation: object | undefined;
-  const { errors, event, record } = raceDiagnostics(barrier);
-  const share = lifetime.share.bind(lifetime);
-  mock.method(lifetime, "share", (child: Child) => {
-    if (child.spawnargs.some(arg => /[/\\]witness-write-worker\.[jt]s$/u.test(arg))) {
-      children.push(child);
-      stops.push(ownWorkerChild(child));
-      traceMessages(child, store.binding.profileId, { sent, received, event });
-      child.once("close", (code, signal) => {
-        let comparison: ReturnType<typeof compareStore> | undefined;
-        record("snapshot", () => {
-          comparison = before === undefined ? undefined : compareStore(before, store, snapshot);
-          observation = { exit: { code, signal }, ...(comparison ?? { snapshotMissing: true }) };
-        });
-        event({ kind: "close", cleanExit: code === 0, noSignal: signal === null, snapshotCompared: comparison !== undefined, ...comparison });
-      });
-    }
-    return share(child);
-  });
   const observe = lifetime.observeOwnedChildClosure.bind(lifetime), assertClosed = lifetime.assertOwnedChildClosed.bind(lifetime);
   mock.method(lifetime, "observeOwnedChildClosure", (child: Child) => {
     if (children.includes(child)) owned++;
@@ -187,14 +154,51 @@ function traceAdmission(lifetime: RuntimeLifetimeLock, barrier: string, snapshot
     if (children.includes(child)) closed++;
     return assertClosed(child);
   });
-  return {
-    record,
-    capture() { record("snapshot", () => { before = storeSnapshot(store, snapshot); }); },
+  return { owned: () => owned, closed: () => closed };
+}
+
+function traceAdmission(lifetime: RuntimeLifetimeLock, barrier: string,
+  input: { snapshot: Snapshot; observeParent: ParentObserver }, store: ReturnType<typeof storeOwner>) {
+  const { snapshot } = input;
+  const children: Child[] = [];
+  const stops: (() => Promise<void>)[] = [];
+  const sent: string[] = [], received: unknown[] = [];
+  const ownership = traceOwnership(lifetime, children);
+  let before: ReturnType<typeof storeSnapshot> | undefined;
+  let observation: object | undefined;
+  const { errors, event, record } = raceDiagnostics(barrier);
+  const parent = input.observeParent(() => storeSnapshot(store, snapshot));
+  const share = lifetime.share.bind(lifetime);
+  mock.method(lifetime, "share", (child: Child) => {
+    if (child.spawnargs.some(arg => /[/\\]witness-write-worker\.[jt]s$/u.test(arg))) {
+      children.push(child);
+      stops.push(ownWorkerChild(child));
+      traceMessages(child, store.binding.profileId, { sent, received, event });
+      child.once("close", (code, signal) => {
+        let comparison: ReturnType<typeof compareStore> | undefined;
+        record("snapshot", () => {
+          const after = storeSnapshot(store, snapshot);
+          writeFileSync(join(barrier, "parent-commit-evidence"), JSON.stringify({ before, after, ...parent.finish(),
+            expectedPublications: before === undefined ? [] : shutdownPublications(store, before.witness, after.witness) }));
+          comparison = before === undefined ? undefined : compareStore(before, after, store);
+          observation = { exit: { code, signal }, ...(comparison ?? { snapshotMissing: true }) };
+        });
+        event({ kind: "close", cleanExit: code === 0, noSignal: signal === null, snapshotCompared: comparison !== undefined, ...comparison });
+      });
+    }
+    return share(child);
+  });
+  return { record,
+    capture() { record("snapshot", () => {
+      before = storeSnapshot(store, snapshot);
+      parent.start();
+    }); },
     async close() {
       try {
         const closures = await Promise.allSettled(stops.map(stop => stop()));
         const failures = [...errors, ...closures.flatMap(closureFailures)];
-        writeFileSync(join(barrier, "admission-closed"), JSON.stringify({ helpers: children.length, owned, closed, sent, received, ...observation }));
+        writeFileSync(join(barrier, "admission-closed"), JSON.stringify({ helpers: children.length, owned: ownership.owned(),
+          closed: ownership.closed(), sent, received, ...observation }));
         if (failures.length > 0) throw new AggregateError(failures, "shutdown-note-race-observation-failed");
       } finally {
         mock.restoreAll();
@@ -205,22 +209,31 @@ function traceAdmission(lifetime: RuntimeLifetimeLock, barrier: string, snapshot
 }
 
 function observeShutdownNote(machine: RuntimeAdmission, barrier: string,
-  context: { control: string; locator: Parameters<typeof profileObservation>[1] }, trace: ReturnType<typeof traceAdmission>) {
+  context: { control: string; profileId: string; locator: Parameters<typeof profileObservation>[1] }, trace: ReturnType<typeof traceAdmission>) {
   const { control } = context;
   trace.record("note", () => {
     const before = profileObservation(control, context.locator);
-    const members = readdirSync(machine.stateRoot).sort(), metadata = rootMetadata(machine.stateRoot);
-    const noteAbsent = !existsSync(join(machine.stateRoot, "shutdown-backup.pending.json"));
+    const root = shutdownRootObservation(machine.stateRoot);
+    const note = join(control, "shutdown-backup.pending.json"), noteAbsent = !existsSync(note);
+    const historical = [machine.stateRoot, join(machine.stateRoot, "profiles", context.profileId)]
+      .map(directory => join(directory, "shutdown-backup.pending.json"));
+    const absent = historical.map(path => !existsSync(path));
     setImmediate(() => trace.record("note", () => {
       const marker = join(barrier, "note-observed");
+      const after = shutdownRootObservation(machine.stateRoot);
+      const read = shutdownRootChanges(JSON.parse(readFileSync(join(barrier, "registry-reading.root"), "utf8")), after);
+      const file = lstatSync(note, { throwIfNoEntry: false });
       writeFileSync(marker + ".pending", JSON.stringify({
-        rootMembershipChanged: JSON.stringify(readdirSync(machine.stateRoot).sort()) !== JSON.stringify(members),
-        onlyShutdownNoteAdded: noteAbsent && JSON.stringify(readdirSync(machine.stateRoot).sort())
-          === JSON.stringify([...members, "shutdown-backup.pending.json"].sort()),
-        rootMetadataChanged: rootMetadata(machine.stateRoot) !== metadata,
+        ...shutdownRootChanges(root, after),
+        readRootMembershipChanged: read.rootMembershipChanged, readRootMetadataChanged: read.rootMetadataChanged,
+        historicalRootNoteAbsent: absent[0] && !existsSync(historical[0]),
+        historicalProfileNoteAbsent: absent[1] && !existsSync(historical[1]),
+        pendingStageAbsent: [note, ...historical].every(path => !existsSync(path + ".stage")),
         registryUnchanged: profileObservation(control, context.locator) === before,
         publicationAbsent: !existsSync(join(control, "profile-publication.json")),
-        shutdownNotePublished: existsSync(join(machine.stateRoot, "shutdown-backup.pending.json")),
+        shutdownNotePublished: noteAbsent && file?.isFile() === true && (process.platform === "win32" || (file.mode & 0o777) === 0o600)
+          && z.strictObject({ people: z.tuple([z.literal(context.profileId)]), stopping: z.literal(true) })
+            .safeParse(JSON.parse(readFileSync(note, "utf8"))).success,
         reading: existsSync(join(barrier, "registry-reading")) && !existsSync(join(barrier, "registry-reading.resumed")),
       }));
       renameSync(marker + ".pending", marker);
@@ -228,30 +241,23 @@ function observeShutdownNote(machine: RuntimeAdmission, barrier: string,
   });
 }
 
-export function installShutdownNoteRace(machine: RuntimeAdmission, lifetime: RuntimeLifetimeLock, barrier: string, snapshot: Snapshot) {
+export function installShutdownNoteRace(machine: RuntimeAdmission, lifetime: RuntimeLifetimeLock, barrier: string,
+  input: { snapshot: Snapshot; observeParent: ParentObserver }) {
   const context = machine.readInstallationContext();
   if (context === undefined) throw new Error("shutdown-note-race-installation-required");
   const control = join(context.workspace, ".tracker", "control");
   const registry = join(machine.stateRoot, "machine", "profiles.json");
   const profileId = machine.readProfileRegistry().activeProfileId;
   if (profileId === null) throw new Error("shutdown-note-race-profile-required");
-  const trace = traceAdmission(lifetime, barrier, snapshot, storeOwner(machine, profileId));
-  const loaderIndex = process.execArgv.indexOf("--import") + 1;
-  if (loaderIndex === 0) throw new Error("shutdown-note-race-loader-required");
-  const inherited = process.execArgv[loaderIndex];
-  const loader = pathToFileURL(join(barrier, "witness-loader.mjs"));
+  const trace = traceAdmission(lifetime, barrier, input, storeOwner(machine, profileId));
   const preload = `data:text/javascript,${encodeURIComponent(readBarrier(barrier, registry, join(control, ".installation-mutation.lock")))}`;
-  writeFileSync(loader, `
-    import ${JSON.stringify(import.meta.resolve(testProcessImport()))};
-    if (/[/\\\\]witness-write-worker\\.[jt]s$/.test(process.argv[1] ?? "")) await import(${JSON.stringify(preload)});
-  `);
-  process.execArgv[loaderIndex] = loader.href;
+  const loader = installShutdownHelperObserver(barrier, `await import(${JSON.stringify(preload)});`);
   process.once("SIGINT", () => {
     trace.capture();
-    observeShutdownNote(machine, barrier, { control, locator: context.locator }, trace);
+    observeShutdownNote(machine, barrier, { control, profileId, locator: context.locator }, trace);
   });
   return { async close() {
     try { await trace.close(); }
-    finally { process.execArgv[loaderIndex] = inherited; }
+    finally { loader[Symbol.dispose](); }
   } };
 }

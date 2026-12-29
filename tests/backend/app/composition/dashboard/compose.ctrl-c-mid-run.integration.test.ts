@@ -28,6 +28,8 @@ import { AuthorityDatabase } from "../../../../support/helpers/synthetic-storage
 import { seedInitialSettingsRuntimeConfig } from "../../../../support/fixtures/operator-command-fixtures.js";
 import { EXECUTOR_EID } from "../../../../support/helpers/phase1f-executor-harness.js";
 import { scaledMs } from "../../../../support/time-scale.js";
+import { assertShutdownParentEvidence, assertShutdownTransitionClosure, assertShutdownRefusal } from "./compose.shutdown-parent-evidence.js";
+import { assertShutdownRootMutation } from "../../../../support/helpers/backend/dashboard-shutdown-root-observation.js";
 
 const CHILD = join(process.cwd(), "tests", "support", "processes", "dashboard-signal-child.ts");
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -51,7 +53,7 @@ function pidAlive(pid: number): boolean {
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ESRCH") return false; throw error; }
 }
 
-type DashboardFixtureMode = "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop" | "unclaimed-worker" | "read-lane-stuck" | "queue-day-get-overtaken" | "shutdown-note-race";
+type DashboardFixtureMode = "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop" | "unclaimed-worker" | "read-lane-stuck" | "queue-day-get-overtaken" | "shutdown-note-race" | "shutdown-note-held" | "shutdown-note-foreign";
 
 async function startDashboard(expectedExit: 0 | 1 | "SIGKILL" = 0, fault?: DashboardFixtureMode, maxWorkers?: number, capturedAt?: string) {
   const f = await createBoundProfileFixture();
@@ -109,7 +111,7 @@ async function launchDashboard(f: Awaited<ReturnType<typeof createBoundProfileFi
   const diagnostics = () => JSON.stringify({
     forcedLanes: output.match(/dashboard read lane [^"\n]+/gu), output,
     spool: existsSync(spool) ? readFileSync(spool, "utf8") : undefined, markers: markers(),
-    admissionEvents: fault === "shutdown-note-race" && existsSync(join(barrier, "admission-events"))
+    admissionEvents: (fault?.startsWith("shutdown-note-") === true) && existsSync(join(barrier, "admission-events"))
       ? readFileSync(join(barrier, "admission-events"), "utf8") : undefined,
     exitCode: child.exitCode, lifecycles: history(),
   });
@@ -124,7 +126,7 @@ async function launchDashboard(f: Awaited<ReturnType<typeof createBoundProfileFi
   const signedIn = PublicProfileStateSchema.parse(await signIn.json());
   assert.equal(signedIn.state, "active", JSON.stringify(signedIn));
   const credential = signIn.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
-  if (fault === "shutdown-note-race") writeFileSync(join(barrier, "parent-ready"), "");
+  if (fault?.startsWith("shutdown-note-") === true) writeFileSync(join(barrier, "parent-ready"), "");
   return { f, barrier, child, exited, markers, diagnostics, post, origin, credential, port, lockPort, output: () => output };
 }
 
@@ -527,8 +529,9 @@ it("Ctrl+C refuses store release and backup when the stream close rejects before
   assert.ok(!existsSync(backups) || !readdirSync(backups).some(name => name.endsWith(".shutdown.sqlite.manifest.json")));
 });
 
-it("Ctrl+C cancels health admission cleanly when its real shutdown note changes root membership during the registry read", async () => {
-  const { barrier, child, exited, output, diagnostics, lockPort } = await startDashboard(0, "shutdown-note-race");
+async function shutdownRaceScenario(held: boolean, foreign = false) {
+  const fault = foreign ? "shutdown-note-foreign" : held ? "shutdown-note-held" : "shutdown-note-race";
+  const { f, barrier, child, exited, output, diagnostics, lockPort } = await startDashboard(foreign ? 1 : 0, fault);
   using _release = { [Symbol.dispose]() { writeFileSync(join(barrier, "registry-release"), ""); } };
   await until(() => existsSync(join(barrier, "registry-reading")) || undefined, "the after-grant registry read", diagnostics, 10_000);
   assert.deepEqual(readFileSync(join(barrier, "admission-events"), "utf8").trim().split("\n").map((line): unknown => JSON.parse(line)), [
@@ -539,11 +542,16 @@ it("Ctrl+C cancels health admission cleanly when its real shutdown note changes 
   assert.deepEqual(JSON.parse(readFileSync(join(barrier, "registry-reading"), "utf8")), {
     parentReadyBeforeSample: true, rootSampled: true, rootUnchangedBeforeHold: true, machineLockAbsent: true,
   }, diagnostics());
+  if (foreign) writeFileSync(join(f.machine.stateRoot, "foreign-root-member"), "synthetic foreign change");
+  if (held) {
+    writeFileSync(join(barrier, "hold-update"), "");
+    await until(() => existsSync(join(barrier, "update-held")) || undefined, "the genuine failed installer hold", diagnostics, 10_000);
+  }
   assert.equal(child.kill("SIGINT"), true);
   await until(() => existsSync(join(barrier, "note-observed")) || undefined, "the real shutdown note publication", diagnostics, 10_000);
   assert.deepEqual(JSON.parse(readFileSync(join(barrier, "note-observed"), "utf8")), {
-    rootMembershipChanged: process.platform !== "win32", onlyShutdownNoteAdded: process.platform !== "win32",
-    rootMetadataChanged: process.platform !== "win32", registryUnchanged: true,
+    rootMembershipChanged: false, rootMetadataChanged: false, readRootMembershipChanged: foreign, readRootMetadataChanged: foreign,
+    historicalRootNoteAbsent: true, historicalProfileNoteAbsent: true, pendingStageAbsent: true, registryUnchanged: true,
     publicationAbsent: true, shutdownNotePublished: process.platform !== "win32", reading: true,
   }, diagnostics());
   writeFileSync(join(barrier, "registry-release"), "");
@@ -551,24 +559,40 @@ it("Ctrl+C cancels health admission cleanly when its real shutdown note changes 
   void exited.then(result => { exit = result; });
   await until(() => exit, "dashboard exit after the registry observation", diagnostics, 90_000);
   assert.ok(existsSync(join(barrier, "admission-closed")), diagnostics());
-  assert.deepEqual(JSON.parse(readFileSync(join(barrier, "admission-closed"), "utf8")), {
-    helpers: 1, owned: 1, closed: 1, sent: ["lock", "grant", "cancel"], received: ["request-admission", "ready"],
-    exit: { code: 0, signal: null }, healthUnchanged: true, generationUnchanged: true, notificationsUnchanged: true,
-    writesUnchanged: true, witnessUnchanged: true, pinAndImageUnchanged: true, witnessLockAbsent: true,
-  }, diagnostics());
-  assert.deepEqual(readFileSync(join(barrier, "admission-events"), "utf8").trim().split("\n").map((line): unknown => JSON.parse(line)), [
-    { kind: "sent", category: "lock" }, { kind: "sent", category: "grant" },
-    { kind: "received", category: "request-admission" },
-    { kind: "barrier", parentReadyBeforeSample: true, reading: true }, { kind: "sent", category: "cancel" },
-    { kind: "received", category: "ready" },
-    { kind: "close", cleanExit: true, noSignal: true, snapshotCompared: true,
-      healthUnchanged: true, generationUnchanged: true, notificationsUnchanged: true, writesUnchanged: true,
-      witnessUnchanged: true, pinAndImageUnchanged: true, witnessLockAbsent: true },
-  ], diagnostics());
+  assertShutdownParentEvidence(barrier, held);
+  if (foreign) {
+    assertShutdownRefusal(barrier, exit, output());
+    return;
+  }
+  if (held) {
+    assert.deepEqual(JSON.parse(readFileSync(join(barrier, "admission-closed"), "utf8")), {
+      helpers: 1, owned: 1, closed: 1, sent: ["lock", "grant", "cancel"], received: ["request-admission", "ready"],
+      exit: { code: 0, signal: null }, healthUnchanged: true, generationUnchanged: true, notificationsUnchanged: true,
+      writesUnchanged: true, witnessUnchanged: true, pinAndImageUnchanged: true, witnessLockAbsent: true,
+    }, diagnostics());
+    assert.deepEqual(readFileSync(join(barrier, "admission-events"), "utf8").trim().split("\n").map((line): unknown => JSON.parse(line)), [
+      { kind: "sent", category: "lock" }, { kind: "sent", category: "grant" },
+      { kind: "received", category: "request-admission" },
+      { kind: "barrier", parentReadyBeforeSample: true, reading: true }, { kind: "sent", category: "cancel" },
+      { kind: "received", category: "ready" },
+      { kind: "close", cleanExit: true, noSignal: true, snapshotCompared: true,
+        healthUnchanged: true, generationUnchanged: true, notificationsUnchanged: true, writesUnchanged: true,
+        witnessUnchanged: true, pinAndImageUnchanged: true, witnessLockAbsent: true },
+    ], diagnostics());
+  } else assertShutdownTransitionClosure(barrier);
   assert.deepEqual(exit, { code: 0, signal: null }, diagnostics());
   assert.doesNotMatch(output(), /dashboardStopOrigins|unhandled-rejection|uncaught-exception|UnhandledPromiseRejection/iu);
   assert.doesNotMatch(output(), CUSTODY_FAULTS);
   assert.match(output(), /"phase":"done"/u);
   const released = await RuntimeLifetimeLock.acquire(lockPort);
   await released.close();
-}, 180_000);
+}
+
+it("Ctrl+C cancels health admission cleanly with a strict control shutdown note and unchanged historical roots during the registry read",
+  () => shutdownRaceScenario(false), 180_000);
+it("Ctrl+C preserves the failed installer admission hold and all original store equality assertions",
+  () => shutdownRaceScenario(true), 180_000);
+it("Ctrl+C propagates a foreign root registry refusal with helper closure and retained custody",
+  () => shutdownRaceScenario(false, true), 180_000);
+
+it.each(["membership", "metadata"] as const)("diagnoses an actual %s change at the historical shutdown root", assertShutdownRootMutation);

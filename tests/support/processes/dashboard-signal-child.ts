@@ -1,9 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { Server } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { readMetaRow } from "../../../src/backend/storage/sqlite/authority-connection.js";
+import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
+import { changeLogHighWater } from "../../../src/backend/storage/sqlite/authority-change-admission.js";
+import type { AuthorityRepositories } from "../../../src/backend/storage/sqlite/authority-repositories.js";
 import { mock } from "node:test";
 import { Worker } from "node:worker_threads";
 import { DashboardStreamHub } from "../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
@@ -22,10 +25,22 @@ import { capturedInstantClock, systemClock } from "../../../src/rules/time/clock
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
 import { fixtureWorkerLaunch } from "../helpers/backend/dashboard-child-world.js";
 import { scriptedWorkerSpawner } from "../helpers/backend/fake-worker-port.js";
+import { installFailedUpdateHold } from "../helpers/backend/shutdown-update-hold.js";
+import { installShutdownMutationObserver } from "../helpers/backend/shutdown-mutation-observer.js";
 import { installShutdownNoteRace } from "../helpers/backend/dashboard-shutdown-note-race.js";
 
 const [workspace, barrier, fault, capturedAt] = process.argv.slice(2);
 if (workspace === undefined || barrier === undefined) throw new Error("dashboard-signal-child requires <workspace> <barrier>");
+let observingShutdown = false;
+let lastAuthority: AuthorityDatabase | undefined;
+const shutdownRace = fault?.startsWith("shutdown-note-") === true;
+using _updateHold = fault === "shutdown-note-held" ? installFailedUpdateHold(barrier, () => lastAuthority) : undefined;
+const mutationObserver = shutdownRace ? installShutdownMutationObserver(event => {
+  if (observingShutdown || event.kind === "installed" || event.kind === "finalized") {
+    appendFileSync(join(barrier, "parent-native-events"), JSON.stringify(event) + "\n");
+  }
+}) : undefined;
+void mutationObserver;
 if (fault === "fail-run-insert") {
   const prepare = Object.getOwnPropertyDescriptors(DatabaseSync.prototype).prepare.value;
   if (prepare === undefined) throw new Error("Missing SQLite prepare");
@@ -73,8 +88,57 @@ if (fault === "journey") {
 function shutdownAuthoritySnapshot(path: string) {
   using database = new DatabaseSync(path, { readOnly: true });
   const rows = (table: string) => JSON.stringify(database.prepare(`SELECT * FROM ${table} ORDER BY id`).all());
-  return { health: rows("notification_states"), generation: readMetaRow(database).authority_generation,
-    notifications: rows("notifications"), writes: [rows("write_intents"), rows("write_attempts")].join("\n") };
+  database.exec("BEGIN");
+  try {
+    const meta = readMetaRow(database);
+    const tables = database.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all().map(row => {
+      if (typeof row.name !== "string") throw new Error("shutdown-snapshot-table-name-required");
+      const quoted = '"' + row.name.replaceAll('"', '""') + '"';
+      return [row.name, database.prepare(`SELECT * FROM ${quoted}`).all().map(value => JSON.stringify(value)).sort()];
+    });
+    const snapshot = { tables: JSON.stringify(tables), health: rows("notification_states"), generation: meta.authority_generation, meta,
+      notifications: rows("notifications"), writes: [rows("write_intents"), rows("write_attempts")].join("\n"),
+      changes: JSON.stringify(database.prepare("SELECT * FROM authority_changes ORDER BY seq").all()), high: changeLogHighWater(database),
+      commands: rows("commands"), audits: rows("command_audits"), runs: rows("runs"), workers: rows("worker_slots") };
+    database.exec("COMMIT");
+    return snapshot;
+  } finally { if (database.isTransaction) database.exec("ROLLBACK"); }
+}
+let workerSpawns = 0;
+function observeShutdownParentTransactions<Image>(capture: () => Image) {
+  let active = false;
+  const transactions: { before: Image; after?: Image; admissionBefore?: ReturnType<AuthorityDatabase["authority"]["runs"]["admission"]>;
+    admissionAfter?: ReturnType<AuthorityDatabase["authority"]["runs"]["admission"]>; runtimeGeneration?: number; profileId?: string }[] = [];
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the authority database receiver.
+  const original = AuthorityDatabase.prototype.withAuthorityTransaction;
+  mock.method(AuthorityDatabase.prototype, "withAuthorityTransaction", function<Result>(this: AuthorityDatabase,
+    work: (repositories: AuthorityRepositories) => Result): Result {
+    lastAuthority = this;
+    const run: AuthorityDatabase["withAuthorityTransaction"] = original.bind(this);
+    if (!active || this.hasOpenTransaction()) return run(work);
+    const transaction: typeof transactions[number] = { before: capture() };
+    transactions.push(transaction);
+    const result = run(repositories => {
+      transaction.admissionBefore = repositories.runs.admission();
+      transaction.runtimeGeneration = repositories.runtimeConfig.get()?.generation;
+      transaction.profileId = this.getMeta().profileId;
+      const outcome = work(repositories);
+      transaction.admissionAfter = repositories.runs.admission();
+      return outcome;
+    });
+    transaction.after = capture();
+    return result;
+  });
+  return { start() {
+    observingShutdown = true;
+    appendFileSync(join(barrier, "parent-native-events"), JSON.stringify({ kind: "interval-open" }) + "\n");
+    active = true;
+  }, finish() {
+    appendFileSync(join(barrier, "parent-native-events"), JSON.stringify({ kind: "interval-closed" }) + "\n");
+    observingShutdown = false;
+    active = false;
+    return { transactions, workerSpawns };
+  } };
 }
 const QUIET_ACTIVE_MS = 5, QUIET_SAMPLES = 5, MAX_QUIET_SAMPLES = 300;
 function announceWhenQuiet(worker: Worker): void {
@@ -152,6 +216,7 @@ try {
   installProcessCrashHandlers({ stateRoot: admission.stateRoot, processKind: "dashboard" });
   process.stdout.write(`LIFETIME LOCK ${String(lifetime.port)}\n`);
   const observeStop: NonNullable<NonNullable<Parameters<typeof composeDashboardApplication>[0]["workerProcess"]>["spawn"]> = (request, spawn) => {
+    workerSpawns++;
     const port = spawn(request);
     const onWorkerMessage: typeof port.onWorkerMessage = listener => {
       port.onWorkerMessage(message => {
@@ -167,8 +232,8 @@ try {
     } };
   };
   const spawnUnclaimed = scriptedWorkerSpawner([]);
-  const race = fault === "shutdown-note-race"
-    ? installShutdownNoteRace(admission, lifetime, barrier, shutdownAuthoritySnapshot)
+  const race = shutdownRace
+    ? installShutdownNoteRace(admission, lifetime, barrier, { snapshot: shutdownAuthoritySnapshot, observeParent: observeShutdownParentTransactions })
     : undefined;
   await using _race = race === undefined ? undefined : { [Symbol.asyncDispose]: () => race.close() };
   await startRebuildRuntime({ isolation: rebuildRuntimeIsolation, args: ["dashboard"],
@@ -179,10 +244,11 @@ try {
         process.stdout.write("UNCLAIMED FIXTURE WORKER\n");
         return child;
       } : observeStop } }) }).catch((error: unknown) => {
-    if (fault === "stream-close-unproved" && error instanceof RuntimeCustodyUncertainError) {
+    if ((fault === "stream-close-unproved" || fault === "shutdown-note-foreign") && error instanceof RuntimeCustodyUncertainError) {
       admission.assertLive();
       lifetime.assertHeld();
-      process.stdout.write("Stream close refused with admission and lifetime held\n");
+      process.stdout.write(fault === "shutdown-note-foreign" ? "Witness admission refused with admission and lifetime held\n"
+        : "Stream close refused with admission and lifetime held\n");
     }
     const origins = dashboardStopOrigins(error);
     if (origins.length > 0) process.stderr.write(`${JSON.stringify({ dashboardStopOrigins: origins })}\n`);

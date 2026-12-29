@@ -1,0 +1,245 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { constants, DatabaseSync } from "node:sqlite";
+import { it, vi } from "vitest";
+import { installShutdownMutationObserver, type ShutdownMutationEvent } from "../../../../support/helpers/backend/shutdown-mutation-observer.js";
+import { installShutdownHelperObserver } from "../../../../support/helpers/backend/shutdown-helper-loader.js";
+import { createBoundProfileFixture, openBoundDatabaseFixture } from "../../../../support/helpers/admission-fixture.js";
+import { systemClock } from "../../../../../src/rules/time/clock.js";
+import { replacePrivateFile, writePrivateStage } from "../../../../../src/backend/storage/private-path.js";
+import { observeView } from "../../../../../src/backend/storage/sqlite/read-model/recorded-reads.js";
+import { configureWritableConnection } from "../../../../../src/backend/storage/sqlite/authority-connection.js";
+import { assertShutdownNativeEvidence } from "./compose.shutdown-native-evidence.js";
+
+it("observes cached native executions, returning writes, rollback and failed writes without counting preparation as execution", () => {
+  const events: ShutdownMutationEvent[] = [];
+  using _observer = installShutdownMutationObserver(event => events.push(event));
+  using database = new DatabaseSync(":memory:");
+  database.exec("CREATE TABLE proof(id INTEGER PRIMARY KEY,value TEXT NOT NULL)");
+  const prepared = events.length;
+  const insert = database.prepare("INSERT INTO proof VALUES(?,?) RETURNING id");
+  const read = database.prepare("SELECT * FROM proof");
+  assert.equal(events.length, prepared);
+  insert.get(1, "before");
+  database.exec("BEGIN");
+  database.prepare("UPDATE proof SET value='transient'").run();
+  database.exec("ROLLBACK");
+  assert.throws(() => insert.get(1, "duplicate"));
+  insert.all(2, "second");
+  assert.equal([...insert.iterate(3, "third")][0]?.id, 3);
+  assert.equal(read.all().length, 3);
+  const executions = events.flatMap(event => event.kind === "sql" && event.phase === "finish" && event.mutations.length > 0 ? [event] : []);
+  assert.equal(executions.length, 6);
+  assert.equal(executions.filter(event => event.status === "threw").length, 1);
+  assert.equal(events.filter(event => event.kind === "sql" && event.sql === "ROLLBACK" && event.phase === "finish").length, 1);
+  assert.equal(executions.filter(event => event.sql === insert.sourceSQL).length, 4);
+  assert.equal(events.filter(event => event.kind === "sql" && event.sql === read.sourceSQL && event.phase === "finish"
+    && event.mutations.length === 0).length, 1);
+});
+
+it("observes direct write-and-restore, extra generation and witness stage and replacement attempts including failure", () => {
+  const directory = mkdtempSync(join(tmpdir(), "relay-shutdown-observer-"));
+  try {
+    const events: ShutdownMutationEvent[] = [];
+    using _observer = installShutdownMutationObserver(event => events.push(event));
+    using database = new DatabaseSync(":memory:");
+    database.exec("CREATE TABLE database_states(authority_generation INTEGER); INSERT INTO database_states VALUES(0)");
+    const start = events.length;
+    database.exec("UPDATE database_states SET authority_generation=1; UPDATE database_states SET authority_generation=0");
+    database.prepare("UPDATE database_states SET authority_generation=authority_generation+1").run();
+    database.prepare("UPDATE database_states SET authority_generation=authority_generation+1").run();
+    const stage = join(directory, ".stopped-store.control.tmp"), image = join(directory, "stopped-store-control.json");
+    writePrivateStage(stage, Buffer.from("changed"));
+    replacePrivateFile(stage, image);
+    writePrivateStage(stage, Buffer.from("original"));
+    replacePrivateFile(stage, image);
+    assert.throws(() => replacePrivateFile(stage, image));
+    assert.equal(readFileSync(image, "utf8"), "original");
+    const interval = events.slice(start);
+    assert.equal(interval.filter(event => event.kind === "sql" && event.phase === "finish" && event.mutations.length > 0).length, 3);
+    assert.equal(interval.filter(event => event.kind === "file" && event.operation === "write" && event.phase === "finish").length, 2);
+    assert.equal(interval.filter(event => event.kind === "file" && event.operation === "replace" && event.phase === "finish").length, 3);
+    assert.equal(interval.filter(event => event.kind === "file" && event.status === "threw").length, 1);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+it("detects real parent and witness helper health commits and helper publications before entry through process exit", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "relay-shutdown-helper-control-"));
+  const events: ShutdownMutationEvent[] = [];
+  using _observer = installShutdownMutationObserver(event => events.push(event));
+  const fixture = await openBoundDatabaseFixture("shutdown-observer", systemClock, {
+    profileFixture: () => createBoundProfileFixture({ sharedMachine: true }),
+  });
+  try {
+    const inherited = [...process.execArgv];
+    const imports = process.execArgv.flatMap((value, index) => value === "--import" ? [index, index + 1] : []);
+    process.execArgv.splice(0, process.execArgv.length, ...inherited.filter((_, index) => !imports.includes(index)));
+    try {
+      using _loader = installShutdownHelperObserver(directory, "");
+      const at = systemClock.now().toISOString();
+      const record = { concern: "disk-space" as const, active: true, occurrence: 1, observedAt: at, createdAt: at, samples: [] };
+      const before = events.length;
+      fixture.database.withAuthorityTransaction(repositories => repositories.notificationHealth.put({ ...record, concern: "backup" }));
+      await fixture.database.dashboard.writeNotificationHealth([record]);
+      const helper: unknown[] = readFileSync(join(directory, "helper-native-events"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+      assert.deepEqual(helper[0], { kind: "installed" });
+      assert.deepEqual(helper.at(-1), { kind: "finalized" });
+      const writes = (items: readonly unknown[]) => items.filter(value => typeof value === "object" && value !== null
+        && "kind" in value && value.kind === "sql" && "phase" in value && value.phase === "finish"
+        && "mutations" in value && Array.isArray(value.mutations) && value.mutations.length > 0);
+      assert.ok(writes(events.slice(before)).length > 0, "real parent native mutation detected");
+      assert.ok(writes(helper).length > 0, "real witness helper native mutation detected");
+      assert.equal(helper.filter(value => typeof value === "object" && value !== null && "kind" in value && value.kind === "file"
+        && "phase" in value && value.phase === "finish" && "operation" in value && value.operation === "write").length, 3,
+      "real helper pending pin, witness and settled pin staging detected");
+      assert.throws(() => assertShutdownNativeEvidence(directory, true, [], ["unused-pin", "unused-witness", fixture.path]),
+        /no helper authority mutation or witness attempt/u);
+    } finally {
+      const restored = [...process.execArgv];
+      process.execArgv.splice(0, process.execArgv.length, ...inherited);
+      assert.deepEqual(restored, inherited.filter((_, index) => !imports.includes(index)), "temporary loader restored absent import");
+    }
+  } finally {
+    await fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("preserves authentic view read dependencies while observing native executions", async () => {
+  using _observer = installShutdownMutationObserver(() => undefined);
+  const fixture = await openBoundDatabaseFixture("shutdown-reader-observer");
+  try {
+    const result = fixture.database.withAuthorityReadSnapshot(() => observeView({ database: fixture.database, history: fixture.database },
+      () => fixture.database.authority.runs.admission()));
+    assert.deepEqual(result.value, { state: "open" });
+    assert.ok(result.reads.tables.has("commands"), "real admission reader retains its native dependency");
+    assert.ok(result.reads.tables.has("settings"), "real admission reader retains its generation dependency");
+  } finally { await fixture.close(); }
+});
+
+it("retains a refusing authorizer result and identity after successful and failed observation", () => {
+  const authorization = vi.spyOn(DatabaseSync.prototype, "setAuthorizer");
+  try {
+    using _observer = installShutdownMutationObserver(() => undefined);
+    using database = new DatabaseSync(":memory:");
+    database.exec("CREATE TABLE proof(id INTEGER)");
+    const calls: number[] = [];
+    const refuse: NonNullable<Parameters<DatabaseSync["setAuthorizer"]>[0]> = function(this: void, action) {
+      assert.equal(this, undefined, "native authorizer receiver remains unchanged");
+      calls.push(action);
+      return action === constants.SQLITE_INSERT ? constants.SQLITE_DENY : constants.SQLITE_OK;
+    };
+    database.setAuthorizer(refuse);
+    database.prepare("SELECT * FROM proof").all();
+    assert.equal(authorization.mock.calls.at(-1)?.[0], refuse, "successful preparation restores the exact native callback");
+    assert.throws(() => database.prepare("INSERT INTO proof VALUES(1)").run(), /not authorized/u);
+    assert.equal(authorization.mock.calls.at(-1)?.[0], refuse, "failed preparation restores the exact native callback");
+    assert.throws(() => database.exec("INSERT INTO proof VALUES(2)"), /not authorized/u);
+    assert.equal(authorization.mock.calls.at(-1)?.[0], refuse, "failed execution restores the exact native callback");
+    assert.equal(calls.filter(action => action === constants.SQLITE_INSERT).length, 2);
+    assert.equal(database.prepare("SELECT count(*) AS count FROM proof").get()?.count, 0);
+    database.setAuthorizer(null);
+    database.exec("INSERT INTO proof VALUES(3)");
+    assert.equal(database.prepare("SELECT count(*) AS count FROM proof").get()?.count, 1);
+    const ignore: NonNullable<Parameters<DatabaseSync["setAuthorizer"]>[0]> = action =>
+      action === constants.SQLITE_READ ? constants.SQLITE_IGNORE : constants.SQLITE_OK;
+    database.setAuthorizer(ignore);
+    assert.equal(database.prepare("SELECT id FROM proof").get()?.id, null, "native SQLITE_IGNORE result is retained");
+    assert.equal(authorization.mock.calls.at(-1)?.[0], ignore, "ignore callback identity is restored");
+  } finally { authorization.mockRestore(); }
+});
+
+it.each(["none", "extra-generation", "write-restore", "publication", "immediate", "exclusive", "owned-mode-change", "foreign-wal", "foreign-unchanged-wal",
+  "parent-extra-generation", "parent-write-restore", "parent-publication"] as const)(
+  "uses the complete shutdown oracle for real native control %s", control => {
+    const directory = mkdtempSync(join(tmpdir(), "relay-shutdown-oracle-"));
+    const owned = join(directory, "owned.db"), foreign = join(directory, "foreign.db");
+    const paths = [join(directory, "stopped-store-control.pin"), join(directory, "stopped-store-control.json"), owned] as const;
+    const side = control.startsWith("parent-") ? "parent" : "helper";
+    try {
+      {
+        using seed = new DatabaseSync(owned);
+        seed.exec("PRAGMA journal_mode = WAL; CREATE TABLE database_states(authority_generation INTEGER); INSERT INTO database_states VALUES(0)");
+        using foreignSeed = new DatabaseSync(foreign);
+        if (control === "foreign-unchanged-wal") foreignSeed.exec("PRAGMA journal_mode = WAL");
+      }
+      writeFileSync(paths[1], "original");
+      for (const writer of ["helper", "parent"] as const) recordOracleWriter({ directory, writer, control, paths });
+      const check = () => assertShutdownNativeEvidence(directory, true, [], paths);
+      if (control === "none") check();
+      else assert.throws(check, side === "helper" ? /helper/u : /exact native parent mutation|exact canonical role-authenticated/u);
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  },
+);
+
+it("observes repeated cached SQL tags through get, all, iterate and run without treating preparation as execution", () => {
+  const events: ShutdownMutationEvent[] = [];
+  using _observer = installShutdownMutationObserver(event => events.push(event));
+  using database = new DatabaseSync(":memory:");
+  database.exec("CREATE TABLE proof(id INTEGER PRIMARY KEY,value TEXT NOT NULL)");
+  const tags = database.createTagStore();
+  const insert = (id: number) => tags.get`INSERT INTO proof VALUES(${id},'cached') RETURNING id`;
+  assert.equal(insert(1)?.id, 1);
+  assert.equal(insert(2)?.id, 2);
+  assert.equal(tags.all`INSERT INTO proof VALUES(3,'all') RETURNING id`[0]?.id, 3);
+  assert.equal([...tags.iterate`INSERT INTO proof VALUES(4,'iterator') RETURNING id`][0]?.id, 4);
+  assert.equal(tags.run`UPDATE proof SET value='run' WHERE id=4`.changes, 1);
+  const beforeRead = events.length;
+  assert.equal(tags.all`SELECT * FROM proof`.length, 4);
+  const writes = events.filter(event => event.kind === "sql" && event.phase === "finish" && event.mutations.length > 0);
+  assert.equal(writes.length, 6);
+  assert.equal(events.slice(beforeRead).filter(event => event.kind === "sql" && event.phase === "finish" && event.mutations.length > 0).length, 0);
+});
+
+function recordOracleWriter({ directory, writer, control, paths }: {
+  directory: string; writer: "helper" | "parent"; control: string; paths: readonly [string, string, string];
+}) {
+  const events: (ShutdownMutationEvent | { kind: "interval-open" | "interval-closed" })[] = [];
+  {
+    using _observer = installShutdownMutationObserver(event => events.push(event));
+    if (writer === "parent") events.push({ kind: "interval-open" });
+    using database = new DatabaseSync(writer === "helper" && control.startsWith("foreign") ? join(directory, "foreign.db") : paths[2]);
+    if (writer === "parent") {
+      database.exec("BEGIN IMMEDIATE");
+      database.exec("COMMIT");
+    }
+    if (writer === (control.startsWith("parent-") ? "parent" : "helper")) exerciseOracleChange(database, control, paths[1], writer);
+    if (writer === "parent") events.push({ kind: "interval-closed" });
+  }
+  writeFileSync(join(directory, writer + "-native-events"), events.map(event => JSON.stringify(event)).join("\n"));
+}
+
+function exerciseOracleChange(database: DatabaseSync, control: string, image: string, writer: "helper" | "parent") {
+  if (writer === "helper") {
+    if (control === "immediate" || control === "exclusive") {
+      database.exec("BEGIN " + control.toUpperCase());
+      database.exec("ROLLBACK");
+    }
+    configureWritableConnection(database, 250);
+  }
+  assert.equal(database.prepare("PRAGMA journal_mode").get()?.journal_mode, "wal", "real WAL configuration completed");
+  const change = control.replace(/^parent-/u, "");
+  if (change === "extra-generation" || change === "write-restore") {
+    database.exec("UPDATE database_states SET authority_generation=authority_generation+1");
+    assert.equal(database.prepare("SELECT authority_generation AS value FROM database_states").get()?.value, 1);
+    if (change === "write-restore") {
+      database.exec("UPDATE database_states SET authority_generation=0");
+      assert.equal(database.prepare("SELECT authority_generation AS value FROM database_states").get()?.value, 0);
+    }
+  }
+  if (change === "publication") {
+    const stage = join(dirname(image), ".stopped-store.control.tmp");
+    writePrivateStage(stage, Buffer.from("unexpected"));
+    replacePrivateFile(stage, image);
+    assert.equal(readFileSync(image, "utf8"), "unexpected");
+    writePrivateStage(stage, Buffer.from("original"));
+    replacePrivateFile(stage, image);
+    assert.equal(readFileSync(image, "utf8"), "original");
+  }
+  if (control === "owned-mode-change") {
+    database.exec("PRAGMA journal_mode = DELETE");
+    assert.equal(database.prepare("PRAGMA journal_mode").get()?.journal_mode, "delete", "real durable mode change completed");
+  }
+}
