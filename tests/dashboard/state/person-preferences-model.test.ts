@@ -57,7 +57,8 @@ function world() {
     const onConflict = vi.fn();
     const close = owner.connect(client, binding(), binding, onConflict);
     const editor = settingsReadResource<EditableSettingsWire>(client, epoch, canonicalJsonStringify([scope.actorId, epoch.bootstrap.descriptorHash]), "editor");
-    return { owner, close, stream, editor, conflicts: () => onConflict.mock.calls.length, unresolved: () => executor.retainedAttempts().some(attempt => attempt.state === "pending" || attempt.outcome?.kind === "uncertain") };
+    return { owner, close, stream, editor, conflicts: () => onConflict.mock.calls.length,
+      unresolved: () => executor.retainedAttempts().some(attempt => attempt.state === "pending" || attempt.outcome?.kind === "uncertain") };
   }
   return { select, people, writes: () => writes, read: (value: typeof readOverride) => { readOverride = value; }, write: (value: typeof writeOverride) => { writeOverride = value; } };
 }
