@@ -197,10 +197,9 @@ function prefixDamage(runId: string, traceId: string, generation: number, count:
   return changes.concat(conflictingOmissions(runId, generation).slice(0, count * 2));
 }
 
-function ordinaryCheck({ commands, commandAudits }: AuthorityRepositories, runId: string) {
+function ordinaryCheck({ commands, commandAudits }: AuthorityRepositories, runId: string, version: number) {
   const answers = commands.listRunWriteAnswers(runId);
-  const first = answers.filter(command => command.family === "run" && command.type === "recheck-write")
-    .sort((a, b) => a.target.expectedVersion - b.target.expectedVersion)[0];
+  const first = answers.find(command => command.family === "run" && command.type === "recheck-write" && command.target.expectedVersion === version);
   assert.ok(first?.family === "run" && first.type === "recheck-write" && first.payload.operatorConfirmedSaved);
   const audit = commandAudits.findByCommand(first.commandId);
   assert.ok(audit);
@@ -225,6 +224,7 @@ it.each([
   const { runId, traceId } = f.run.envelope;
   const answer = () => assert.equal(answerParkedSave({ database, kernel: execution.kernel, clock }, runId, "Saved").state, "applied");
   let parked = parkedSaveOf(database, runId).run;
+  const originalVersion = parked.version;
   answer();
   await releaseAfterPair(f, count, release);
   if (release === "loss") {
@@ -253,7 +253,8 @@ it.each([
   assert.equal(queuedCheckControl(database.authority, paused, descriptor), "resume");
   const spaced = { ...runStateFacts, list: (id: string) => runStateFacts.list(id).map(row => ({ ...row, cursor: PositiveIntSchema.parse(row.cursor * 3) })) };
   assert.equal(queuedCheckControl({ ...database.authority, runStateFacts: spaced }, paused, descriptor), "resume");
-  assert.equal(queuedCheckControl({ ...database.authority, ...ordinaryCheck(database.authority, runId) }, paused, descriptor), "held");
+  assert.equal(queuedCheckControl({ ...database.authority, ...ordinaryCheck(database.authority, runId, originalVersion) }, paused, descriptor), "held");
+  assert.equal(queuedCheckControl(database.authority, { ...paused, envelope: { ...paused.envelope, stepOmissions: [] } }, descriptor), "held");
   if (count === 1) {
     const empty = { ...runStateFacts, list: (id: string) => id === runId ? rows.slice(0, -2) : runStateFacts.list(id) };
     assert.equal(queuedCheckControl({ ...database.authority, runStateFacts: empty }, paused, descriptor), "resume");
