@@ -32,6 +32,11 @@ function commandRefusal(body: unknown): Response | undefined {
   return Response.json(CommandResultSchema.parse({ state: "rejected", commandId: command.data.commandId, code, message }));
 }
 
+function bulkRefusal(body: unknown): Response | undefined {
+  const command = BulkRunCommandRequestSchema.safeParse(body);
+  return command.success ? undefined : refused();
+}
+
 function startPlanRefusal(body: unknown): Response | undefined {
   const plan = StartPlanIngressSchema.safeParse(body);
   if (!plan.success) return refused();
@@ -42,7 +47,7 @@ function startPlanRefusal(body: unknown): Response | undefined {
 const admit = (): undefined => undefined;
 const POSTS: ReadonlyMap<string, (body: unknown) => Response | undefined> = new Map([
   ["/api/v1/commands", commandRefusal],
-  ["/api/v1/commands/bulk", (body: unknown) => BulkRunCommandRequestSchema.safeParse(body).success ? undefined : refused()],
+  ["/api/v1/commands/bulk", bulkRefusal],
   ["/api/v1/start-plans", startPlanRefusal],
   ["/api/v1/rerun-warnings", admit],
   ["/api/v1/preflight/rerun", admit],

@@ -31,6 +31,7 @@ const ReadbackSchema = z.strictObject({
   search: z.array(z.strictObject({ runId: z.string(), workflowId: z.string(), dryRun: z.boolean(), subject: z.string() })),
   loginCleared: z.boolean().nullable(), saves: z.number().int().nullable(), marker: z.string(), environment: DashboardEnvironmentSchema, referenceGate: GateDecisionWireSchema.nullable(),
   rosterEvents: z.array(z.string()), rosterChoices: z.array(z.strictObject({ status: z.string(), reason: z.string(), rows: z.array(z.string()) })),
+  interactiveIsolation: z.boolean(),
   lookupFields: z.array(z.strictObject({ label: z.string(), value: z.string() })),
 });
 
@@ -41,12 +42,13 @@ function needsYouSentences(notices: readonly unknown[]) {
   return projected.state.items.filter(item => item.standing === true || (item.priority === true && item.read === false));
 }
 
-async function seedAndRead(name: string) {
+async function seedAndRead(name: string, interactive = false) {
   const temporary = realpathSync(mkdtempSync(join(tmpdir(), "relay-scenario-")));
   const directory = join(temporary, "store");
   mkdirSync(directory, { mode: 0o700 });
   try {
-    const { stdout } = await run(process.execPath, ["--conditions=development", "--import", testProcessImport(), scenarioProbePath, name, directory], {
+    const { stdout } = await run(process.execPath, ["--conditions=development", "--import", testProcessImport(),
+      scenarioProbePath, name, directory, ...(interactive ? ["interactive"] : [])], {
       env: { ...process.env, TMPDIR: temporary, TMP: temporary, TEMP: temporary, [RUNTIME_PROFILE_ENV]: "development" }, timeout: 25_000,
     });
     const result = stdout.split("\n").find(line => line.startsWith("scenario-result "));
@@ -58,7 +60,9 @@ async function seedAndRead(name: string) {
 
 it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through the dashboard backend", async name => {
   expect(Object.keys(seedScenarios).sort()).toEqual(["empty", "everyday", "needs-you", "signed-out"]);
-  const { rows, workbooks, messageKinds, notices, search, marker, environment, referenceGate, rosterChoices, rosterEvents, lookupFields, loginCleared, saves, compiledAgain } = await seedAndRead(name);
+  const { rows, workbooks, messageKinds, notices, search, marker, environment, referenceGate, rosterChoices, rosterEvents,
+    lookupFields, loginCleared, saves, compiledAgain, interactiveIsolation } = await seedAndRead(name);
+  expect(interactiveIsolation).toBe(false);
   expect(compiledAgain).toBe(0);
   expect(saves).toBe(seedSaves.get(name));
   expect(loginCleared).toBe(name === "signed-out" ? null : true);
@@ -123,4 +127,13 @@ it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through 
       expect.objectContaining({ kind: "run", tone: "warning", detail: "A write is parked." }),
     ]));
   }
+});
+
+it("refuses native roster mutations before effects and preserves operator-created lookup controls in the interactive sample", async () => {
+  const result = await seedAndRead("everyday", true);
+  expect(result.interactiveIsolation).toBe(true);
+  expect(result.compiledAgain).toBe(0);
+  expect(result.rosterEvents).toEqual(["run.queued", "run.claimed", "gate.opened"]);
+  expect(result.rosterChoices).toEqual([{ status: "awaiting-approval", reason: "row-ambiguous", rows: [
+    '"Sample Onboarding Roster A.xlsx" · Hires · Row 12', '"Sample Onboarding Roster B.xlsx" · Hires · Row 8'] }]);
 });

@@ -24,7 +24,7 @@ import type { OcrRouteDeps } from "./ocr.js";
 
 export interface DashboardAppDeps extends
   OcrRouteDeps, ChatGptAccountRouteDeps, WorkbooksRouteDeps, TrustRouteDeps, ShellRouteDeps, SettingsRouteDeps, StorageRouteDeps, ExplorerRouteDeps, RunDetailRouteDeps,
-  Pick<CommandsRouteDeps, "workerCommandResult" | "resumeCommandResult" | "startCommandResult" | "resolveWriteCommand" | "refuseSampleCommand"> {
+  Pick<CommandsRouteDeps, "workerCommandResult" | "resumeCommandResult" | "startCommandResult" | "resolveWriteCommand" | "refuseSampleCommand" | "refuseInteractiveCommand"> {
   readonly debugReportRunReader?: Pick<RunRecordService, "read">;
   readonly notifications?: {
     withSnapshot?(actor: string, respond: PositionedRead<readonly NotificationWire[]>): Response;

@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import { lookupOnlyPeople } from "../../../scripts/seeds/everyday-runs.js";
+import { INTERACTIVE_WORKFLOW, refuseInteractiveRequest } from "../../../scripts/seeds/interactive-requests.js";
 import { seedScenarios } from "../../../scripts/seeds/scenarios.js";
 import { syntheticOnboardingDuo } from "../../support/helpers/fixture-onboarding.js";
 import { isDirectExecution } from "../../../scripts/test/scope-files.js";
@@ -75,10 +78,91 @@ function onboardingEvents({ stateRoot, profileBinding }: Readonly<{ stateRoot: s
   } finally { log.close(); }
 }
 
-const emptyReadback = { loginCleared: null, saves: null, rosterEvents: [], rows: [], workbooks: [], messages: [], notices: [], search: [], referenceGate: null, rosterChoices: [], lookupFields: [],
+function mutationRecords(path: string) {
+  const database = new DatabaseSync(path, { readOnly: true });
+  try {
+    return ["runs", "gate_results", "run_checkpoints", "write_intents", "worker_slots", "worker_pools", "commands", "command_audits"]
+      .map(table => database.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all());
+  } finally { database.close(); }
+}
+
+async function interactiveJourney(origin: string, path: string, spawns: () => number) {
+  const client = createDashboardClient({ baseUrl: origin });
+  await client.readProfileSession();
+  const rows = (await client.dashboardDay(searchPartitionDay(now))).queueSurfaces;
+  const roster = rows.find(row => row.workflowId === "onboarding" && row.status === "awaiting-approval");
+  assert.ok(roster);
+  const detail = await client.runDetail(roster.runId);
+  const target = { runId: roster.runId, expectedVersion: detail.rowRevision };
+  const envelope = () => ({ commandId: randomUUID(), requestedAt: now.toISOString(), requestedBy: "local-operator", source: "dashboard" });
+  const before = mutationRecords(path);
+  for (const type of ["rename", "cancel"] as const) {
+    const result = await client.executeCommand({ ...envelope(), family: "run", type, target,
+      ...(type === "rename" ? { payload: { displayName: "Changed roster" } } : {}) });
+    assert.equal(result.state, "rejected");
+    assert.ok(result.state === "rejected" && result.code === "SAMPLE_RUN_REFUSED");
+    assert.deepEqual(mutationRecords(path), before);
+    assert.deepEqual(await client.runDetail(roster.runId), detail);
+    assert.equal(spawns(), 0);
+  }
+  const missing = await client.executeCommand({ ...envelope(), family: "run", type: "cancel",
+    target: { runId: randomUUID(), expectedVersion: 1 } });
+  assert.ok(missing.state === "rejected" && missing.code === "SAMPLE_RUN_REFUSED");
+  assert.deepEqual(mutationRecords(path), before);
+  assert.equal(spawns(), 0);
+  const plan = await client.submitStartPlan({ workflowId: "person-lookup", submissions: [{ emplId: lookupOnlyPeople.guest[1] }], dryRun: false,
+    browserMode: "headless", captureBrowserScreenshots: false });
+  assert.deepEqual(plan.refused, []);
+  const started = await client.executeCommand({ ...envelope(), family: "start", type: "start-run",
+    target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints });
+  assert.equal(started.state, "applied");
+  assert.ok(started.state === "applied");
+  const control = started.affectedTargets.find(row => row.family === "run");
+  assert.ok(control?.family === "run");
+  for (const type of ["pause", "resume"] as const) {
+    const current = await client.runDetail(control.runId);
+    const result = await client.executeCommand({ ...envelope(), family: "run", type,
+      target: { runId: control.runId, expectedVersion: current.rowRevision } });
+    assert.equal(result.state, "applied");
+  }
+  const controlDetail = await client.runDetail(control.runId);
+  const controlTarget = { runId: control.runId, expectedVersion: controlDetail.rowRevision };
+  for (const type of ["rename", "cancel"] as const) {
+    const staleBefore = mutationRecords(path);
+    const stale = await client.executeCommand({ ...envelope(), family: "run", type,
+      target: { ...controlTarget, expectedVersion: controlTarget.expectedVersion - 1 },
+      ...(type === "rename" ? { payload: { displayName: "Stale lookup" } } : {}) });
+    assert.equal(stale.state, "conflict");
+    assert.deepEqual(mutationRecords(path).slice(0, 6), staleBefore.slice(0, 6));
+    assert.deepEqual(await client.runDetail(control.runId), controlDetail);
+  }
+  const mixedBefore = mutationRecords(path);
+  const spawnCount = spawns();
+  for (const targets of [[controlTarget, target], [target, controlTarget],
+    [controlTarget, { runId: randomUUID(), expectedVersion: 1 }]]) {
+    await assert.rejects(client.executeBulkCommand({ ...envelope(), family: "run", type: "cancel",
+      bulkCommandId: randomUUID(), targets, mode: "best-effort" }), /Sample run: nothing runs/u);
+    assert.deepEqual(mutationRecords(path), mixedBefore);
+    assert.equal(spawns(), spawnCount);
+  }
+  const renamed = await client.executeCommand({ ...envelope(), family: "run", type: "rename", target: controlTarget,
+    payload: { displayName: "Operator lookup" } });
+  assert.equal(renamed.state, "applied");
+  const changed = await client.runDetail(control.runId);
+  assert.ok(changed.rowRevision > controlDetail.rowRevision);
+  const cancelled = await client.executeBulkCommand({ ...envelope(), family: "run", type: "cancel", bulkCommandId: randomUUID(),
+    targets: [{ runId: control.runId, expectedVersion: changed.rowRevision }], mode: "best-effort" });
+  assert.equal(cancelled.state, "vector");
+  assert.ok(cancelled.state === "vector" && cancelled.results.every(result => result.outcome === "applied"));
+  assert.deepEqual(await client.runDetail(roster.runId), detail);
+  return true;
+}
+
+const emptyReadback = { interactiveIsolation: false, loginCleared: null, saves: null, rosterEvents: [], rows: [], workbooks: [], messages: [],
+  notices: [], search: [], referenceGate: null, rosterChoices: [], lookupFields: [],
   environment: { kind: "installed" as const, profile: "development" as const } };
 
-async function readDashboard(directory: string) {
+async function readDashboard(directory: string, interactive: boolean) {
   if (lstatSync(join(directory, ".tracker"), { throwIfNoEntry: false }) === undefined) return emptyReadback;
   const clock = manualClock(now);
   const lifetime = await acquireRuntimeLifetimeLock(0);
@@ -94,6 +178,7 @@ async function readDashboard(directory: string) {
       assert.equal(row.registration.onboardingCompletion, undefined);
       assert.deepEqual(machine.machine.readProfileOperations(), []);
       const profile = machine.profiles.admitProfile(profileId);
+      const statePath = join(profile.stateRoot, "state.db");
       let loginCleared: boolean, saves: number, rosterEvents: string[];
       try {
         saves = storeSaves(join(profile.stateRoot, "state.db"));
@@ -103,30 +188,38 @@ async function readDashboard(directory: string) {
           return entries.ucpathUserId === undefined && entries.ucpathPassword === undefined;
         });
       } finally { profile.release(); }
+      let spawnAttempts = 0;
       const app = await composeDashboardApplication({ admission: machine, lifetimeLock: lifetime, isolation: rebuildRuntimeIsolation,
         backendPortOverride: 0, frontendPortOverride: 0, env: {}, clock, loopDelay: false,
+        ...(interactive ? { interactive: { scenario: "everyday" as const, workflowId: INTERACTIVE_WORKFLOW, refuse: refuseInteractiveRequest } } : {}),
         preflightRunnerFactory: healthyRuntimePreflightRunners, onboardingDuo: syntheticOnboardingDuo(),
         shutdownBackup: async () => {},
-        workerProcess: { spawn() { throw new Error("scenario tried to start a worker"); } } });
+        workerProcess: { spawn() {
+          spawnAttempts += 1;
+          throw new Error("scenario tried to start a worker");
+        } } });
       try {
         const origin = `http://127.0.0.1:${String(app.port)}`;
-        return { ...await readProfile(origin, profileId), loginCleared, saves, rosterEvents };
+        const readback = await readProfile(origin, profileId);
+        const interactiveIsolation = interactive ? await interactiveJourney(origin, statePath, () => spawnAttempts) : false;
+        return { ...readback, loginCleared, saves, rosterEvents, interactiveIsolation };
       } finally { await app.stop(); }
     } finally { machine.release(); }
   } finally { await lifetime.close(); }
 }
 
 if (isDirectExecution(import.meta.url)) {
-  const [name, directory] = process.argv.slice(2);
+  const [name, directory, mode] = process.argv.slice(2);
   const seed = Object.entries(seedScenarios).find(([key]) => key === name)?.[1];
   if (seed === undefined || directory === undefined) throw new Error("scenario probe requires a scenario and directory");
   await seed(name, directory, now);
   const marker = readFileSync(join(directory, SEEDED_FOLDER_MARKERS.store), "utf8");
-  const { rows, workbooks, messages, notices, environment, search, referenceGate, rosterChoices, rosterEvents, lookupFields, loginCleared, saves } = await readDashboard(directory);
+  const { rows, workbooks, messages, notices, environment, search, referenceGate, rosterChoices, rosterEvents,
+    lookupFields, loginCleared, saves, interactiveIsolation } = await readDashboard(directory, mode === "interactive");
   process.stdout.write(`scenario-result ${JSON.stringify({
     rows: rows.map(({ runId, workflowId, status, displayName }) => ({ runId, workflowId, status, displayName })),
     workbooks: workbooks.map(book => book.name),
     messageKinds: messages.map(row => row.kind),
-    notices, marker, environment, search, referenceGate, rosterChoices, rosterEvents, lookupFields, loginCleared, saves,
+    notices, marker, environment, search, referenceGate, rosterChoices, rosterEvents, lookupFields, loginCleared, saves, interactiveIsolation,
   })}\n`);
 }

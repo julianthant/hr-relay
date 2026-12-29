@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it } from "vitest";
-import { createCopySamples, sampleWorkerId, type CopySampleSession } from "../../../../../src/backend/app/composition/dashboard/copy-samples.js";
+import { createCopySamples, createInteractiveCommandRefusal, sampleWorkerId, type CopySampleSession } from "../../../../../src/backend/app/composition/dashboard/copy-samples.js";
+import { RunRecordService } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { BulkRunCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
+import { foundationFixture } from "../../../../support/helpers/database-foundation/fixtures.js";
+import { AuthorityDatabase } from "../../../../support/helpers/synthetic-database-admission.js";
 import type { CommandKernel } from "../../../../../src/backend/runs/commands/command-kernel.js";
 import type { StartPlanService } from "../../../../../src/backend/runs/commands/start-plan-service.js";
 import { WorkerSlotRecordSchema, type WorkerSlotRecord } from "../../../../../src/models/run/worker-slot.js";
@@ -63,7 +67,6 @@ it("serves each sample worker state, holds the Duo wait, and never forwards a sa
 
   const control = (type: string, workerId: string) => ({ ...envelope(), family: "worker-browser", type,
     target: { workerId, workflowId: "person-lookup", lifetimeId: randomUUID(), expectedVersion: 1 } });
-  // Stop and close each remove the card.
   const removed = sampleWorkerId(sessions[2]);
   assert.equal((await guarded.executeWorkerPool(control("stop-worker", busy))).state, "applied");
   assert.equal((await guarded.executeWorkerPool(control("remove-worker", removed))).state, "applied");
@@ -121,4 +124,40 @@ it("refuses a card whose run is not seeded", () => {
   const orphan = session(9010, "busy", { runId: realRun });
   assert.throws(() => createCopySamples({ stored: { runIds: [sampleRun], sessions: [{ workerId: sampleWorkerId(orphan), payload: orphan }] },
     realSlots: () => [], changed: () => undefined }), /copy-sample-session-run-unknown/u);
+});
+
+it("admits interactive targets in one current native snapshot while a peer renews its claim", async () => {
+  const f = await foundationFixture();
+  try {
+    const second = f.createRun(randomUUID());
+    const peer = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "interactive-peer" }, { clock: f.clock });
+    try {
+      const reader = new RunRecordService({ database: f.db, clock: f.clock, ids: { uuid: randomUUID }, publishQueued: () => undefined });
+      const versions: number[] = [];
+      let writes = 0;
+      const refuse = createInteractiveCommandRefusal({ workflowId: "person-lookup",
+        withSnapshot: read => f.db.withAuthorityReadSnapshot(read),
+        reader: { read(runId) {
+          const current = reader.read(runId);
+          if (current.state === "present") versions.push(current.run.version);
+          if (writes === 0) {
+            writes++;
+            assert.ok(second.lifecycle.state === "running");
+            const renewed = peer.authority.runs.renewClaim({ runId: second.envelope.runId,
+              claim: { workerId: second.lifecycle.workerId, claimGeneration: second.claimGeneration }, now: f.clock.now().toISOString() });
+            assert.equal(renewed.state, "renewed");
+          }
+          return current;
+        } },
+      });
+      const command = BulkRunCommandRequestSchema.parse({ ...envelope(), family: "run", type: "cancel", bulkCommandId: randomUUID(),
+        targets: [f.run, second].map(run => ({ runId: run.envelope.runId, expectedVersion: run.version })), mode: "best-effort" });
+      assert.equal(refuse(command), undefined);
+      assert.deepEqual(versions, [f.run.version, second.version]);
+      assert.equal(writes, 1);
+      versions.length = 0;
+      assert.equal(refuse(command), undefined);
+      assert.deepEqual(versions, [f.run.version, second.version + 1]);
+    } finally { peer.close(); }
+  } finally { await f.dispose(); }
 });

@@ -41,6 +41,7 @@ export function registerDashboardFeatures(app: DashboardApp, deps: DashboardAppD
     resolveIdentityGateAnswer: (answer, journaled) => resolveIdentityGateAnswer(deps.runDetail, answer, journaled),
     resolveGateArmAnswer: (answer, journaled) => resolveGateArmAnswer(deps.runDetail, answer, journaled),
     resolveSavedWriteAnswer: (answer, journaled) => resolveSavedWriteAnswer(deps.runDetail, answer, journaled),
-    ...(deps.refuseSampleCommand === undefined ? {} : { refuseSampleCommand: deps.refuseSampleCommand }) });
+    ...(deps.refuseSampleCommand === undefined ? {} : { refuseSampleCommand: deps.refuseSampleCommand }),
+    ...(deps.refuseInteractiveCommand === undefined ? {} : { refuseInteractiveCommand: deps.refuseInteractiveCommand }) });
   registerCommandResultReads(app, deps);
 }

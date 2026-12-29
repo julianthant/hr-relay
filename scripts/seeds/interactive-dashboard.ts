@@ -16,7 +16,7 @@ import { RuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetim
 import { workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { guardedEntry, InteractiveRehearsalRefusedError, rehearsalEnvironment } from "./interactive-launch.js";
-import { refuseInteractiveRequest } from "./interactive-requests.js";
+import { INTERACTIVE_WORKFLOW, refuseInteractiveRequest } from "./interactive-requests.js";
 import { openInteractiveStore, refusedDuoSetup, simulatedPreflight } from "./interactive-seams.js";
 
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
@@ -39,7 +39,7 @@ async function runInteractiveDashboard(): Promise<void> {
     installProcessCrashHandlers({ stateRoot: admission.stateRoot, processKind: "dashboard" });
     await startRebuildRuntime({ isolation: rebuildRuntimeIsolation, args: ["dashboard"], dashboard: () => composeDashboardApplication({
       admission, lifetimeLock, isolation: rebuildRuntimeIsolation, repoRoot, clock: systemClock, frontend: "vite-dev",
-      interactive: { scenario, refuse: refuseInteractiveRequest },
+      interactive: { scenario, workflowId: INTERACTIVE_WORKFLOW, refuse: refuseInteractiveRequest },
       backendPortOverride: launch.backendPort, frontendPortOverride: launch.frontendPort,
       onboardingDuo: refusedDuoSetup, preflightRunnerFactory: simulatedPreflight, shutdownBackup: async () => {},
       workerProcess: { launch: workerLaunch(lifetimeLock.port) },

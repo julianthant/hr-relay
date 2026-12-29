@@ -83,6 +83,7 @@ export function dashboardApp(ctx: Http) {
     resolveWriteCommand: request => resolveWriteCommandTarget(request, database.authority),
     commandJournal: database.authority.commands,
     ...(samples === undefined ? {} : { refuseSampleCommand: samples.refuseRun }),
+    ...(ctx.refuseInteractiveCommand === undefined ? {} : { refuseInteractiveCommand: ctx.refuseInteractiveCommand }),
     protectedCommandAcceptedAt: (commandId) => protectedSettingsAuthority.acceptedAt(commandId),
     bulkCommandAcceptances: {
       withTransaction: (work) => database.withAuthorityTransaction((repositories) => {

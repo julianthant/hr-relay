@@ -3,7 +3,8 @@ import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import type { RerunValuesResponse } from "../../../../models/dashboard/rerun-values.js";
 import { workerPoolMember, WorkerSlotRecordSchema, type WorkerSlotRecord } from "../../../../models/run/worker-slot.js";
 import { WorkerBrowserObservationSchema } from "../../../../models/run/worker-control.js";
-import { CommandResultSchema, type CommandResult } from "../../../../rules/commands/commands.js";
+import { CommandResultSchema, type BulkRunCommandRequest, type DashboardCommandRequest, type CommandResult } from "../../../../rules/commands/commands.js";
+import { WireErrorSchema } from "../../../../models/dashboard/primitives.js";
 import { deriveStableUuid } from "../../../../rules/identity/identifiers.js";
 import { BrowserSystemIdSchema, CommandIdSchema, IsoInstantSchema, PositiveIntSchema, RunIdSchema, WorkerIdSchema, WorkflowIdSchema, type BrowserSystemId, type IsoInstant, type RunId } from "../../../../rules/identity/ids.js";
 import { sha256Hex } from "../../../../rules/validation/sha256.js";
@@ -11,6 +12,7 @@ import type { CommandKernel } from "../../../runs/commands/command-kernel.js";
 import { SampleRunRefusedError } from "../../../runs/commands/refusals.js";
 import type { StartPlanService } from "../../../runs/commands/start-plan-service.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
+import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 
 export const SAMPLE_WORKER_ORDINAL_FLOOR = 9000;
 const namespace = "relay-copy-seed-session";
@@ -126,3 +128,20 @@ export function createCopySamples(input: Readonly<{ stored: StoredSamples; realS
   });
 }
 export type CopySamples = ReturnType<typeof createCopySamples>;
+
+export function createInteractiveCommandRefusal(input: Readonly<{
+  workflowId: string; reader: Pick<RunRecordService, "read">; withSnapshot: <T>(read: () => T) => T;
+}>) {
+  return (command: DashboardCommandRequest | BulkRunCommandRequest): Response | undefined => {
+    if (command.family !== "run") return undefined;
+    const runIds = "targets" in command ? command.targets.map(target => target.runId) : [command.target.runId];
+    const admitted = input.withSnapshot(() => runIds.map(runId => input.reader.read(runId))
+      .every(current => current.state === "present" && current.run.envelope.workflow === input.workflowId));
+    if (admitted) return undefined;
+    const code = "SAMPLE_RUN_REFUSED";
+    const message = ERROR_CATALOG[code].text;
+    return "targets" in command
+      ? Response.json(WireErrorSchema.parse({ state: "error", code, message, retryable: false }), { status: 403 })
+      : Response.json(CommandResultSchema.parse({ state: "rejected", commandId: command.commandId, code, message }));
+  };
+}

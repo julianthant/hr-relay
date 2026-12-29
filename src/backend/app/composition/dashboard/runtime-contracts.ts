@@ -69,7 +69,7 @@ export interface DashboardComposeInput {
   }> }>;
   readonly isolation: RuntimeIsolation;
   readonly env?: NodeJS.ProcessEnv;
-  readonly interactive?: Readonly<{ scenario: SeedScenario; refuse: (request: Request) => Promise<Response | undefined> }>;
+  readonly interactive?: Readonly<{ scenario: SeedScenario; workflowId: string; refuse: (request: Request) => Promise<Response | undefined> }>;
   readonly clock?: Clock;
   readonly loopDelay?: false | Readonly<{ stop(): void }>;
   readonly ids?: IdFactory;

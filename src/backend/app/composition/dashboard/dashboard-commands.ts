@@ -20,6 +20,7 @@ import { DESCRIPTORS, READABLE_WORKFLOW_MODULES } from "../../registries/workflo
 import { composeExplorer } from "./explorer.js";
 import { composeFailureResolution } from "./failure-resolution.js";
 import { createCanaryStartAdmission } from "./canary-start.js";
+import { createInteractiveCommandRefusal } from "./copy-samples.js";
 import type { composeWriteSafety } from "./write-safety.js";
 import type { SupervisedDashboard, prepareArtifacts } from "./dashboard-supervisor.js";
 
@@ -162,6 +163,15 @@ export function dashboardCommands(ctx: Ready, deferred: Deferred) {
     } }),
   });
   const startPlans = startPlanning(ready, deferred);
-  return { ...application, startWorkerCapacity, commands, startPlans };
+  const refuseInteractiveCommand = input.interactive === undefined ? undefined : createInteractiveCommandRefusal({
+    workflowId: input.interactive.workflowId, reader: ctx.lifecycle,
+    withSnapshot: read => database.withAuthorityReadSnapshot(() => {
+      assertCurrent();
+      const result = read();
+      assertCurrent();
+      return result;
+    }),
+  });
+  return { ...application, startWorkerCapacity, commands, startPlans, refuseInteractiveCommand };
 }
 export type CommandDashboard = Ready & ReturnType<typeof dashboardCommands>;
