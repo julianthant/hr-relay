@@ -197,7 +197,9 @@ function startupConnections(helper: Trace, owned: string) {
   const [authority, memory] = opens;
   const valid = opens.length === 2 && authority?.database === owned && !authority.readOnly && !authority.literalMemory && authority.journalMode === "wal"
     && memory?.literalMemory && !memory.readOnly && memory.database === null && memory.journalMode === "memory" && memory.connection !== authority.connection;
-  assert.ok(valid, valid ? undefined : "helper isolated replay requires exactly one owned WAL and one literal memory open " + maskedOpens(opens, owned));
+  if (!valid) {
+    assert.fail("helper isolated replay requires exactly one owned WAL and one literal memory open " + maskedOpens(opens, owned));
+  }
   return { authority, memory };
 }
 
