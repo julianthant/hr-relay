@@ -90,6 +90,21 @@ it("aggregates an off-page record once across two pages and refreshes totals for
   expect(readSelection(source, { ...query, outcome: "preview" }, rows).totals.records).toBe(0);
 });
 
+it.each([
+  { filters: { workflowIds: ["person-lookup", "separations"] }, missing: { workflow: undefined, outcome: undefined, outcomes: undefined, sort: undefined } },
+  { filters: { workflowIds: ["person-lookup", "separations"], outcomes: ["observed-existing", "preview"], sort: "person-asc" },
+    missing: { workflow: undefined, outcome: undefined } },
+  { filters: { workflow: workflowId, outcome: "observed-existing", sort: "time-asc" }, missing: { workflowIds: undefined, outcomes: undefined } },
+])("gives omitted and undefined filters the same digest while retaining $filters", ({ filters, missing }) => {
+  const omitted = DailyRecordsQuerySchema.parse({ ...query, ...filters });
+  const explicit = DailyRecordsQuerySchema.parse({ ...omitted, ...missing, search: undefined, offset: undefined, selectionDigest: undefined });
+  const first = readSelection(source, omitted, [row]);
+  const second = readSelection(source, explicit, [row]);
+  expect(second.selection).toStrictEqual({ from: query.from, to: query.to, ...filters });
+  expect(second.selectionDigest).toBe(first.selectionDigest);
+  expect(second.selectionDigest).not.toBe(readSelection(source, query, [row]).selectionDigest);
+});
+
 it("combines OR filter groups with AND and gives click order one digest", () => {
   const selected = DailyRecordsQuerySchema.parse({ ...query, workflowIds: ["separations", "person-lookup"], outcomes: ["pending", "preview"] });
   const rows: DailyRecord[] = [
