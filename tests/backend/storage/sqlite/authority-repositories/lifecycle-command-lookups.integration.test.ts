@@ -36,7 +36,7 @@ async function cancelledChild() {
 
 it.each([false, true])("keeps three run revisions and authenticates the independent settlement with primed reads %s", async primed => {
   const f = await cancelledChild();
-  const check = (renamed: boolean) => f.database.withAuthorityReadSnapshot(() => {
+  const read = (renamed: boolean) => {
     if (primed) f.database.dashboard.summaryWorkflows();
     const journal = f.database.authority.lifecycleJournal;
     const rows = journal.runRevisions(f.child.envelope.runId);
@@ -52,12 +52,15 @@ it.each([false, true])("keeps three run revisions and authenticates the independ
     assert.deepEqual(audit.request, command);
     assert.equal(journal.findRunRevision(f.child.envelope.runId, 3)?.commandId, f.cancellationId);
     assert.equal(f.database.authority.runResults.getSettlement(f.child.envelope.runId, 3)?.run.version, 3);
-  });
-  check(false);
+  };
+  read(false);
+  f.database.withAuthorityReadSnapshot(() => read(false));
   f.control("rename", 3);
-  check(true);
+  read(true);
+  f.database.withAuthorityReadSnapshot(() => read(true));
   f.control("retry", 4);
-  check(true);
+  read(true);
+  f.database.withAuthorityReadSnapshot(() => read(true));
 });
 
 it.each(["missing audit", "wrong version", "wrong audit identity", "extra settlement", "orphan dependency", "wrong fingerprint", "wrong fence",
@@ -91,6 +94,7 @@ it.each(["missing audit", "wrong version", "wrong audit identity", "extra settle
     if (defect === "missing terminal settlement") raw.prepare("DELETE FROM run_results WHERE run_id=?").run(f.child.envelope.runId);
     if (defect === "wrong dependency version") raw.prepare("UPDATE delegation_dependencies SET payload_json=json_set(payload_json,'$.version',99) WHERE id=?").run(f.dependency.dependencyId);
     if (defect === "wrong child attempt") raw.prepare("UPDATE commands SET request_json=json_set(request_json,'$.request.childAttempt',99) WHERE id=?").run(f.settlementId);
+    assert.throws(() => f.database.authority.lifecycleJournal.runRevisions(f.child.envelope.runId));
     for (const primed of [false, true]) assert.throws(() => f.database.withAuthorityReadSnapshot(() => {
       if (primed) f.database.dashboard.summaryWorkflows();
       f.database.authority.lifecycleJournal.runRevisions(f.child.envelope.runId);
