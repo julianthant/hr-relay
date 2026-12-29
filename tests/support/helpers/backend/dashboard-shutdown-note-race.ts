@@ -26,6 +26,7 @@ function readBarrier(barrier: string, registry: string, lock: string) {
     const release = ${JSON.stringify(join(barrier, "registry-release"))};
     const ready = ${JSON.stringify(join(barrier, "parent-ready"))};
     const events = ${JSON.stringify(join(barrier, "admission-events"))};
+    const requestReceipt = ${JSON.stringify(JSON.stringify({ kind: "received", category: "request-admission" }) + "\n")};
     let granted = false, acquired = false, held = false, capturedRoot;
     process.on("message", message => { if (message.kind === "admit") granted = true; });
     const signature = stat => [stat.dev, stat.ino, stat.mode, stat.uid, stat.gid, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
@@ -34,7 +35,7 @@ function readBarrier(barrier: string, registry: string, lock: string) {
       const result = unlink.call(this, path);
       if (granted && path === lock) {
         const deadline = performance.now() + ${scaledMs(60_000)};
-        while (!fs.existsSync(ready)) {
+        while (!fs.existsSync(ready) || !fs.existsSync(events) || !fs.readFileSync(events, "utf8").includes(requestReceipt)) {
           if (performance.now() > deadline) throw new Error("registry-parent-readiness-expired");
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
         }
@@ -50,9 +51,9 @@ function readBarrier(barrier: string, registry: string, lock: string) {
     fs.openSync = function (path, ...args) {
       if (granted && acquired && !held && path === registry) {
         held = true;
+        fs.appendFileSync(events, JSON.stringify({ kind: "barrier", parentReadyBeforeSample: true, reading: true }) + "\\n");
         fs.writeFileSync(marker, JSON.stringify({ parentReadyBeforeSample: fs.existsSync(ready), rootSampled: capturedRoot !== undefined,
           rootUnchangedBeforeHold: capturedRoot === signature(lstat(root, { bigint: true })), machineLockAbsent: !fs.existsSync(lock) }));
-        fs.appendFileSync(events, JSON.stringify({ kind: "barrier", parentReadyBeforeSample: true, reading: true }) + "\\n");
         const deadline = performance.now() + ${scaledMs(10_000)};
         while (!fs.existsSync(release)) {
           if (performance.now() > deadline) throw new Error("registry-barrier-expired");
