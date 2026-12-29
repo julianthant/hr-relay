@@ -71,12 +71,11 @@ numbers that line up add `tabular-nums` or `dsText.nums`. The named text utiliti
 | `text-body` | 12px / 18px | inherited | Log rows and supporting copy |
 | `text-control` | 13px / 18px | inherited | Buttons and form controls |
 | `text-heading` | 14px / 20px | semibold | Step and panel titles |
-| `text-section` | 16px / 22px | semibold | Settings and content groups |
 | `text-page` | 20px / 28px | semibold | Page titles |
 | `text-workflow` | 27px / 32px | 650 | Explorer title |
 
 `w-log-time` and `w-log-label` use the named spacing tokens; `max-w-log-capture` uses the named
-capture container token. `lib/class-names.ts` extends `cn()`'s Tailwind merge groups with all seven text
+capture container token. `lib/class-names.ts` extends `cn()`'s Tailwind merge groups with all six text
 utilities, so conditional size classes resolve by precedence instead of leaving both classes.
 
 ## Queue options

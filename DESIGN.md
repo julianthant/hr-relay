@@ -149,7 +149,7 @@ Inside a dark dialog or menu the same names move one step up, so a field stays v
   `ds/theme/tokens.ts`: `micro`, `meta`, `body`, `ui`, `title`, `section`, `display`, `pageTitle`.
   Logs, Explorer, Sessions and Activity use the Tailwind utilities in
   `ds/theme/dashboard-theme.css`: `text-caption` 11px, `text-body` 12px, `text-control` 13px,
-  `text-heading` 14px, `text-section` 16px, `text-page` 20px, `text-workflow` 27px.
+  `text-heading` 14px, `text-page` 20px, `text-workflow` 27px.
 - `dsText.groupLabel` is the sentence-case group and column label: 11px, medium, muted, no tracking
   and no uppercase. Queue options uses it for Filters and Arrangement at 11px/16px. `dsText.caps` is its alias.
 - `dsText.pageTitle` is a page title: the 20px display size at regular weight. The Settings pages draw their title
