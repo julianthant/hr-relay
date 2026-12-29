@@ -20,9 +20,15 @@ const card = () => document.querySelector<HTMLFormElement>('[data-decision-state
 const reviewCard = () => document.querySelector('[data-decision-state="review"] form[aria-label="Review before writing"]');
 const runHeader = () => document.querySelector('section[aria-label="Selected run logs"] header');
 const runData = () => document.querySelector('[role="region"][aria-label="Run data"]');
-const lines = (table: string, scope: ParentNode | null = card()) => [...scope?.querySelectorAll("table") ?? []]
+const lines = (table: string, scope: ParentNode | null) => [...scope?.querySelectorAll("table") ?? []]
   .filter(node => node.getAttribute("aria-label") === table).flatMap(node => [...node.querySelectorAll("tbody tr")])
   .map(line => [...line.querySelectorAll("th, td")].map(cell => cell.textContent));
+const comparedValues = (radio: Element) => [...document.getElementById(radio.getAttribute("aria-describedby") ?? "")?.children ?? []]
+  .map(field => [...field.children].map(part => part.textContent?.trim()));
+const offered = () => [...card()?.querySelectorAll('[role="radio"]') ?? []]
+  .map(radio => [radio.getAttribute("aria-label"), ...comparedValues(radio)]);
+const details = (label: string) => [...card()?.querySelectorAll('[role="group"]') ?? []].filter(node => node.getAttribute("aria-label") === label)
+  .flatMap(node => [...node.querySelectorAll("dt")]).map(term => [term.textContent, term.nextElementSibling?.textContent]);
 const chosen = () => [...card()?.querySelectorAll('[role="radio"][aria-checked="true"]') ?? []].map(radio => radio.getAttribute("aria-label"));
 const shownRun = () => new URLSearchParams(window.location.search).get("run");
 const confirmButton = () => buttonsIn(card() ?? document).find(button => button.textContent === "Confirm");
@@ -62,17 +68,15 @@ it("compares one hire's two roster rows, stores the exact row picked and moves t
   await relay.show(runId);
 
   await relay.waitFor(() => card()?.querySelector('[role="radio"]:enabled'), "the row question to accept an answer");
-  assert.deepEqual(lines("Roster rows compared"), [
-    ["Row", FIRST, SECOND],
-    ["Legal name", "Fixture Marie Hire (differs)", "Fixture Maria Hire (differs)"],
-    ["Full row", "Show", "Show"],
+  assert.deepEqual(offered(), [
+    [FIRST, ["Legal name", "Fixture Marie Hire", "(differs)"]], [SECOND, ["Legal name", "Fixture Maria Hire", "(differs)"]], ["Enter row number"],
   ]);
   assert.deepEqual(chosen(), []);
   assert.equal(confirmButton()?.disabled, true);
 
   await relay.pick(card, SECOND);
-  await relay.press(card, new RegExp(`^Show ${FIRST}$`, "u"));
-  assert.deepEqual(lines(FIRST).slice(0, 2), [["Email", JOURNEY_HIRE_EMAIL], ["Legal name", "Fixture Marie Hire"]]);
+  await relay.press(card, new RegExp(`^Details for ${FIRST}$`, "u"));
+  assert.deepEqual(details(FIRST).slice(0, 2), [["Email", JOURNEY_HIRE_EMAIL], ["Legal name", "Fixture Marie Hire"]]);
   assert.deepEqual(chosen(), [SECOND], "reading the other row keeps the pick");
 
   await relay.press(runHeader, /^View data$/u);
@@ -84,7 +88,7 @@ it("compares one hire's two roster rows, stores the exact row picked and moves t
   await relay.press(runHeader, /^View logs$/u);
   assert.equal(runData() === null, true);
   assert.deepEqual(chosen(), [SECOND], "looking at Data keeps the pick");
-  assert.equal(lines(FIRST).length > 0, true, "the opened row stays open");
+  assert.equal(details(FIRST).length > 0, true, "the opened row stays open");
   assert.deepEqual(relay.stored.gateAnswers(runId), [], "nothing is stored before the operator confirms");
   await relay.press(card, /^Confirm$/u);
 
