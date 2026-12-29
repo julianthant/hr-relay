@@ -13,9 +13,10 @@ import { UCPATH_HIRE_PROOF_EXAMPLE } from "../../../src/models/ui/ucpath-hire.js
 import { RunRecordService } from "../../../src/backend/runs/lifecycle/run-record-service.js";
 import { earlierSaveOf } from "../../../src/backend/runs/queries/run-detail/failure-retry.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
+import { OnboardingReadWritePlan } from "../../../src/models/workflows/onboarding/read-write-plan.js";
 import { EidSchema } from "../../../src/rules/identity/ids.js";
 
-const world = createOnboardingWriteWorld();
+const world = createOnboardingWriteWorld({ hireOnly: true });
 afterEach(world.cleanup);
 type Harness = Awaited<ReturnType<typeof world.harness>>;
 const submits = (h: Harness) => h.hire.events.filter(event => event === "commit:hire").length;
@@ -33,7 +34,16 @@ describe("one hire Submit per person", () => {
 
   it("submits a normal first hire exactly once", async () => {
     const h = await world.harness({}, {});
-    await h.run();
+    const run = await h.run();
+    const checkpoints = h.database.authority.runCheckpoints.listByRunNodeAttempt({ workflowId: run.envelope.workflow,
+      itemId: run.envelope.itemId, runId: run.envelope.runId, attempt: run.envelope.attempt, nodeId: "write-plan" });
+    assert.equal(checkpoints.length, 1);
+    const [checkpoint] = checkpoints;
+    assert.ok(checkpoint);
+    const plan = OnboardingReadWritePlan.output.parse(checkpoint.output.value);
+    assert.equal(plan.hire.employee.email, h.example.email);
+    assert.equal(plan.hire.employee.effectiveDate, h.example.startDate);
+    assert.deepEqual(h.driver.events, []);
     assert.equal(submits(h), 1);
     assert.deepEqual(h.database.authority.writeIntents.listBySystem("ucpath", "unresolved"), []);
   });
