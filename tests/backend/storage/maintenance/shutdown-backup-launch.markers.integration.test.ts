@@ -5,14 +5,14 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { it } from "vitest";
+import { it, onTestFinished } from "vitest";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeAlreadyRunningError, RuntimeLifetimeLock, RuntimeLifetimeLockReleasedError } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { addPendingShutdownBackup, hasPendingShutdownBackup, readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { noteWorkspaceStop, reportWorkspaceStop } from "../../../../src/backend/app/bootstrap/workspace-stop.js";
 import { finishBackup, upgradeStoppedShutdownMarkers } from "../../../../src/backend/app/bootstrap/startup-maintenance.js";
 import { completePendingShutdownBackup } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
-import { assertRuntimeLifetimeHeld } from "../../../support/helpers/backend/runtime-lifetime.js";
+import { assertRuntimeLifetimeHeld, runtimeLifetimeLock } from "../../../support/helpers/backend/runtime-lifetime.js";
 import { createAdmissionChildFixtures } from "../../../support/helpers/storage/admission-child-fixtures.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { withStoppedMachineStorage } from "../../../../src/backend/app/composition/storage-compose.js";
@@ -294,6 +294,7 @@ it.each(["backend", "launcher"] as const)("retains predecessor debt until both i
 
 it("settles converted matching-person debt through real backups and recovers only the eligible people", async () => {
   const world = await createProfileSessionWorld("exclusive");
+  onTestFinished(world.close);
   const context = world.machine.readInstallationContext();
   assert.ok(context);
   const { workspace } = context;
@@ -302,157 +303,155 @@ it("settles converted matching-person debt through real backups and recovers onl
   let lifetime = originalLifetime;
   const ids = new Map<string, string>();
   const at = "2026-10-15T20:00:00.000Z";
-  try {
-    for (const role of ["signed-out", "eligible", "held"]) {
-      const session = world.open();
-      const person = await world.signUp(session, {
-        ...BOUND_FIXTURE_SIGN_IN, email: `${role}@ucsd.edu`, firstName: "Fixture", lastName: "Example", createdAt: at,
-      });
-      ids.set(role, person.profileId);
-      if (role === "signed-out") {
-        const result = await world.logOut(session, person.token, at);
-        assert.equal(result.state, "signed-out");
-      }
-      await session.close();
-      createProfileRegistry(world.machine).advanceSession(null);
+  for (const role of ["signed-out", "eligible", "held"]) {
+    const session = world.open();
+    const person = await world.signUp(session, {
+      ...BOUND_FIXTURE_SIGN_IN, email: `${role}@ucsd.edu`, firstName: "Fixture", lastName: "Example", createdAt: at,
+    });
+    ids.set(role, person.profileId);
+    if (role === "signed-out") {
+      const result = await world.logOut(session, person.token, at);
+      assert.equal(result.state, "signed-out");
     }
-    const personId = (role: string) => {
-      const id = ids.get(role);
-      assert.ok(id);
-      return id;
-    };
-    const eligible = personId("eligible");
-    const held = personId("held");
-    const signedOut = personId("signed-out");
-    const unregistered = "00000000-0000-4000-8000-000000000001";
-    assert.deepEqual(world.machine.readProfileRegistry().profiles.map(row => [row.profileId, row.credentialState]), [
-      [signedOut, "wiped"], [eligible, "saved"], [held, "saved"],
-    ]);
-    const root = (id: string) => join(world.machineRoot, "profiles", id);
-    const receipt = (id: string) => join(root(id), ".startup-inspection.json");
-    const backups = (id: string) => {
-      const directory = join(root(id), "backups", "authority");
-      return existsSync(directory) ? readdirSync(directory).filter(name => name.endsWith(".shutdown.sqlite.manifest.json")).sort() : [];
-    };
-    const owner = world.machine.profiles.admitProfile(held);
+    await session.close();
+    if (role !== "held") createProfileRegistry(world.machine).advanceSession(null);
+  }
+  const personId = (role: string) => {
+    const id = ids.get(role);
+    assert.ok(id);
+    return id;
+  };
+  const eligible = personId("eligible");
+  const held = personId("held");
+  const signedOut = personId("signed-out");
+  const unregistered = "00000000-0000-4000-8000-000000000001";
+  assert.deepEqual(world.machine.readProfileRegistry().profiles.map(row => [row.profileId, row.credentialState]), [
+    [signedOut, "wiped"], [eligible, "saved"], [held, "saved"],
+  ]);
+  const root = (id: string) => join(world.machineRoot, "profiles", id);
+  const receipt = (id: string) => join(root(id), ".startup-inspection.json");
+  const backups = (id: string) => {
+    const directory = join(root(id), "backups", "authority");
+    return existsSync(directory) ? readdirSync(directory).filter(name => name.endsWith(".shutdown.sqlite.manifest.json")).sort() : [];
+  };
+  assert.equal(world.machine.readProfileRegistry().activeProfileId, held);
+  const owner = world.machine.profiles.admitProfile(held);
+  try {
     registerBoundProfile(owner, world.machine);
     try {
-      const database = AuthorityDatabase.open(owner, { path: join(root(held), "state.db"), busyTimeoutMs: 250, migrationOwner: "converted-debt" },
+      using database = AuthorityDatabase.open(owner, { path: join(root(held), "state.db"), busyTimeoutMs: 250, migrationOwner: "converted-debt" },
         { credentials: boundProfileCredentials(owner) });
-      try {
-        database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
-        database.authority.runs.enqueue(runRecordOf({ seed: 1, workflow: "person-lookup" }));
-      } finally { database.close(); }
+      database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+      database.authority.runs.enqueue(runRecordOf({ seed: 1, workflow: "person-lookup" }));
     } finally {
       unregisterBoundProfile(owner);
-      owner.release();
     }
-    world.machine.release();
-    const source = join(workspace, ".tracker", "data", "shutdown-backup.pending.json");
-    const target = join(workspace, ".tracker", "control", "shutdown-backup.pending.json");
-    const debt = [eligible, held, signedOut, unregistered];
-    const bytes = JSON.stringify({ people: debt }) + "\n";
-    const finish = (...people: string[]) => finishBackup(workspace, ["storage", "finish-shutdown-backup", workspace, ...people],
-      () => lifetime, completePendingShutdownBackup);
-    writeFileSync(source, bytes, { mode: 0o600 });
-    await assert.rejects(finish(...debt), /stopped-upgrade-required/u);
-    assert.equal(readFileSync(source, "utf8"), bytes);
-    assert.equal(existsSync(target), false);
-    await assertRuntimeLifetimeHeld(lifetime);
-    upgradeStoppedShutdownMarkers(workspace, lifetime, true);
-    await assertRuntimeLifetimeHeld(lifetime);
-    assert.equal(existsSync(source), false);
-    assert.equal(readFileSync(target, "utf8"), bytes);
-    assert.deepEqual(readPendingShutdownBackup(workspace), new Set(debt));
-    if (process.platform === "win32") {
-      for (const id of debt) {
-        assert.deepEqual(backups(id), []);
-        rmSync(receipt(id), { force: true });
-      }
-      await assert.rejects(finish(...debt), StorageMaintenanceCustodyUnavailableError);
-      assert.equal(readFileSync(target, "utf8"), bytes);
-      for (const id of debt) {
-        assert.deepEqual(backups(id), []);
-        assert.equal(existsSync(receipt(id)), false);
-      }
-      await assertRuntimeLifetimeHeld(lifetime);
-      return;
-    }
-    const alterHeldRun = (statement: string) => {
-      const raw = new DatabaseSync(join(root(held), "state.db"));
-      try { raw.exec(statement); } finally { raw.close(); }
-    };
-    const heldEnvelope = () => {
-      const raw = new DatabaseSync(join(root(held), "state.db"), { readOnly: true });
-      try { return raw.prepare("SELECT envelope_json FROM runs").get()?.envelope_json; } finally { raw.close(); }
-    };
-    alterHeldRun("UPDATE runs SET envelope_json=json_set(envelope_json,'$.unrecognizedFixtureField',1)");
-    const damagedEnvelope = heldEnvelope();
-    assert.equal(typeof damagedEnvelope, "string");
-    await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null });
-    assert.equal(isStartupProfileHeld(lifetime, eligible), false);
-    assert.equal(isStartupProfileHeld(lifetime, held), true);
-    assert.deepEqual(readPendingShutdownBackup(workspace), new Set(debt));
-    assert.equal(heldEnvelope(), damagedEnvelope);
+  } finally {
+    owner.release();
+  }
+  createProfileRegistry(world.machine).advanceSession(null);
+  world.machine.release();
+  const source = join(workspace, ".tracker", "data", "shutdown-backup.pending.json");
+  const target = join(workspace, ".tracker", "control", "shutdown-backup.pending.json");
+  const debt = [eligible, held, signedOut, unregistered];
+  const bytes = JSON.stringify({ people: debt }) + "\n";
+  const finish = (...people: string[]) => finishBackup(workspace, ["storage", "finish-shutdown-backup", workspace, ...people],
+    () => lifetime, completePendingShutdownBackup);
+  writeFileSync(source, bytes, { mode: 0o600 });
+  await assert.rejects(finish(...debt), /stopped-upgrade-required/u);
+  assert.equal(readFileSync(source, "utf8"), bytes);
+  assert.equal(existsSync(target), false);
+  await assertRuntimeLifetimeHeld(lifetime);
+  upgradeStoppedShutdownMarkers(workspace, lifetime, true);
+  await assertRuntimeLifetimeHeld(lifetime);
+  assert.equal(existsSync(source), false);
+  assert.equal(readFileSync(target, "utf8"), bytes);
+  assert.deepEqual(readPendingShutdownBackup(workspace), new Set(debt));
+  if (process.platform === "win32") {
     for (const id of debt) {
       assert.deepEqual(backups(id), []);
       rmSync(receipt(id), { force: true });
     }
-    await finish(...debt);
-    assert.deepEqual(readPendingShutdownBackup(workspace), new Set([held, signedOut]));
-    assert.equal(backups(eligible).length, 1);
-    assert.equal(existsSync(receipt(eligible)), true);
-    for (const id of [held, signedOut, unregistered]) {
+    await assert.rejects(finish(...debt), StorageMaintenanceCustodyUnavailableError);
+    assert.equal(readFileSync(target, "utf8"), bytes);
+    for (const id of debt) {
       assert.deepEqual(backups(id), []);
       assert.equal(existsSync(receipt(id)), false);
     }
-    const verifyBackup = (id: string) => withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
-      const admission = machine.profiles.admitStoppedProfileRepair(id, machine.machine.maintenanceOperation());
-      owned.push(admission);
-      const [manifest] = backups(id);
-      assert.ok(manifest);
-      const verified = verifyStoppedBackupManifestAtPath(admission, join(root(id), "backups", "authority", manifest));
-      assert.equal(verified.manifest.profileId, id);
-    });
-    await verifyBackup(eligible);
-    const retained = readFileSync(target, "utf8");
-    await finish(held);
-    assert.equal(readFileSync(target, "utf8"), retained);
-    assert.deepEqual(backups(held), []);
-    assert.equal(heldEnvelope(), damagedEnvelope);
     await assertRuntimeLifetimeHeld(lifetime);
-    addPendingShutdownBackup(workspace, [eligible]);
-    await finish(eligible);
-    assert.deepEqual(readPendingShutdownBackup(workspace), new Set([held, signedOut]));
-    assert.equal(backups(eligible).length, 2);
-    assert.deepEqual(backups(held), []);
-    assert.equal(existsSync(receipt(held)), false);
-    alterHeldRun("UPDATE runs SET envelope_json=json_remove(envelope_json,'$.unrecognizedFixtureField')");
-    await lifetime.close();
-    lifetime = await RuntimeLifetimeLock.acquire(0);
-    await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null });
-    assert.equal(isStartupProfileHeld(lifetime, held), false);
-    rmSync(receipt(held), { force: true });
-    const eligibleBackups = backups(eligible);
-    const eligibleReceipt = readFileSync(receipt(eligible));
-    await finish(held);
-    assert.deepEqual(readPendingShutdownBackup(workspace), new Set([signedOut]));
-    assert.equal(backups(held).length, 1);
-    assert.equal(existsSync(receipt(held)), true);
-    await verifyBackup(held);
-    assert.deepEqual(backups(eligible), eligibleBackups);
-    assert.equal(readFileSync(receipt(eligible)).equals(eligibleReceipt), true);
-    addPendingShutdownBackup(workspace, [eligible]);
-    await finish(unregistered);
-    assert.deepEqual(readPendingShutdownBackup(workspace), new Set([signedOut, eligible]));
-    assert.deepEqual(backups(eligible), eligibleBackups);
-    assert.equal(backups(held).length, 1);
-    assert.deepEqual(backups(signedOut), []);
-    assert.equal(existsSync(receipt(signedOut)), false);
-    assert.equal(existsSync(source), false);
-    await assertRuntimeLifetimeHeld(lifetime);
-  } finally {
-    await lifetime.close();
-    await world.close();
+    return;
   }
+  const alterHeldRun = (statement: string) => {
+    const raw = new DatabaseSync(join(root(held), "state.db"));
+    try { raw.exec(statement); } finally { raw.close(); }
+  };
+  const heldEnvelope = () => {
+    const raw = new DatabaseSync(join(root(held), "state.db"), { readOnly: true });
+    try { return raw.prepare("SELECT envelope_json FROM runs").get()?.envelope_json; } finally { raw.close(); }
+  };
+  alterHeldRun("UPDATE runs SET envelope_json=json_set(envelope_json,'$.unrecognizedFixtureField',1)");
+  const damagedEnvelope = heldEnvelope();
+  assert.equal(typeof damagedEnvelope, "string");
+  await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null });
+  assert.equal(isStartupProfileHeld(lifetime, eligible), false);
+  assert.equal(isStartupProfileHeld(lifetime, held), true);
+  assert.deepEqual(readPendingShutdownBackup(workspace), new Set(debt));
+  assert.equal(heldEnvelope(), damagedEnvelope);
+  for (const id of debt) {
+    assert.deepEqual(backups(id), []);
+    rmSync(receipt(id), { force: true });
+  }
+  await finish(...debt);
+  assert.deepEqual(readPendingShutdownBackup(workspace), new Set([held, signedOut]));
+  assert.equal(backups(eligible).length, 1);
+  assert.equal(existsSync(receipt(eligible)), true);
+  for (const id of [held, signedOut, unregistered]) {
+    assert.deepEqual(backups(id), []);
+    assert.equal(existsSync(receipt(id)), false);
+  }
+  const verifyBackup = (id: string) => withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
+    const admission = machine.profiles.admitStoppedProfileRepair(id, machine.machine.maintenanceOperation());
+    owned.push(admission);
+    const [manifest] = backups(id);
+    assert.ok(manifest);
+    const verified = verifyStoppedBackupManifestAtPath(admission, join(root(id), "backups", "authority", manifest));
+    assert.equal(verified.manifest.profileId, id);
+  });
+  await verifyBackup(eligible);
+  const retained = readFileSync(target, "utf8");
+  await finish(held);
+  assert.equal(readFileSync(target, "utf8"), retained);
+  assert.deepEqual(backups(held), []);
+  assert.equal(heldEnvelope(), damagedEnvelope);
+  await assertRuntimeLifetimeHeld(lifetime);
+  addPendingShutdownBackup(workspace, [eligible]);
+  await finish(eligible);
+  assert.deepEqual(readPendingShutdownBackup(workspace), new Set([held, signedOut]));
+  assert.equal(backups(eligible).length, 2);
+  assert.deepEqual(backups(held), []);
+  assert.equal(existsSync(receipt(held)), false);
+  alterHeldRun("UPDATE runs SET envelope_json=json_remove(envelope_json,'$.unrecognizedFixtureField')");
+  await lifetime.close();
+  lifetime = await runtimeLifetimeLock();
+  await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null });
+  assert.equal(isStartupProfileHeld(lifetime, held), false);
+  rmSync(receipt(held), { force: true });
+  const eligibleBackups = backups(eligible);
+  const eligibleReceipt = readFileSync(receipt(eligible));
+  await finish(held);
+  assert.deepEqual(readPendingShutdownBackup(workspace), new Set([signedOut]));
+  assert.equal(backups(held).length, 1);
+  assert.equal(existsSync(receipt(held)), true);
+  await verifyBackup(held);
+  assert.deepEqual(backups(eligible), eligibleBackups);
+  assert.equal(readFileSync(receipt(eligible)).equals(eligibleReceipt), true);
+  addPendingShutdownBackup(workspace, [eligible]);
+  await finish(unregistered);
+  assert.deepEqual(readPendingShutdownBackup(workspace), new Set([signedOut, eligible]));
+  assert.deepEqual(backups(eligible), eligibleBackups);
+  assert.equal(backups(held).length, 1);
+  assert.deepEqual(backups(signedOut), []);
+  assert.equal(existsSync(receipt(signedOut)), false);
+  assert.equal(existsSync(source), false);
+  await assertRuntimeLifetimeHeld(lifetime);
 });
