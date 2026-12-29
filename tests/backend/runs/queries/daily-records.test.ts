@@ -14,7 +14,7 @@ const row: DailyRecord = {
   action: null, job: { kind: "employment-record-number", number: "0" }, document: "Emergency Contact · page 1", outcome: "observed-existing",
   queuedAt: IsoInstantSchema.parse("2026-08-04T06:59:00Z"), finishedAt: null, link: { section: "logs", runId },
 };
-const source = {
+const source: Parameters<typeof readDailyRecordsSelection>[0] = {
   today: query.from, coverage: { firstDay: query.from, lastDay: query.from },
   workbooks: [workflowId],
   sourceIdentity: "synthetic-profile", generation: 0, personKey: "f".repeat(64), label: () => "Separations",
