@@ -11,6 +11,20 @@ async function showRun(page: Page, story: string) {
   }, story);
 }
 
+test("an unclear answer leaves the first Data row in place", async ({ page }) => {
+  const first = page.getByRole("region", { name: "Run data", exact: true }).locator("dt").first();
+  const rowIn = async (story: string) => {
+    await showRun(page, story);
+    await page.getByRole("radio", { name: "Data", exact: true }).press("Space");
+    await expect(first).toBeVisible();
+    return first.boundingBox();
+  };
+  const before = await rowIn("member/loaded");
+  const after = await rowIn("member/unconfirmed");
+  await expect(page.locator("[data-log-notices]")).toBeVisible();
+  expect(after).toEqual(before);
+});
+
 for (const viewport of DESKTOP_VIEWPORTS) {
   test(`Tab wraps from the transaction answer to the original Jump to latest at ${viewport.width}`, async ({ page }) => {
     await page.setViewportSize(viewport);
