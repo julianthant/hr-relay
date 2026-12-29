@@ -269,8 +269,8 @@ function omittedNode(walk: Walk, node: RuntimeFlowNode) {
 
 function advanceEvent(walk: Walk, node: RuntimeFlowNode) {
   const event = walk.events.get(node.id);
+  if (node.kind !== "task" && node.kind !== "transaction") return !event;
   if (!event) return true;
-  if (node.kind !== "task" && node.kind !== "transaction") return false;
   walk.pending--;
   if (event.payload.kind !== "checkpoint-replayed" || !walk.run.envelope.stepOmissions?.length) return true;
   const prior = walk.lastEvidence;
@@ -299,9 +299,10 @@ function omissionSource(walk: Walk, step: string) {
 }
 
 function trailingOmissions(walk: Walk, nodes: readonly RuntimeFlowNode[], lastEntry: string | undefined) {
-  const afterRead = lastEntry !== undefined && walk.fresh.has(lastEntry);
+  const settled = lastEntry === undefined || walk.events.has(lastEntry) || descriptorRuntimeNodes(walk.descriptor).some(node => node.id === lastEntry && node.kind === "child-run");
   const boundary = (next?: RuntimeFlowNode) => next && (walk.omissions.manual.has(next.id) || walk.omissions.omitted.has(next.id)
-    || afterRead && walk.run.envelope.stepOmissions?.length && next.kind === "task" && !next.when && next.replay === "always-rerun");
+    || lastEntry !== undefined && walk.fresh.has(lastEntry) && walk.run.envelope.stepOmissions?.length && next.kind === "task" && !next.when && next.replay === "always-rerun");
+  if (!settled) return !walk.executions.size;
   if (!walk.executions.size) return !boundary(nodes[0]) || noLaterStep(walk, walk.lastEvidence);
   if (!omissionRelease(walk) || walk.entered && Date.parse(walk.entered) > walk.lastEvidence) return false;
   for (const node of nodes) {
@@ -315,9 +316,8 @@ function trailingOmissions(walk: Walk, nodes: readonly RuntimeFlowNode[], lastEn
 function checkPrefix(walk: Walk, observed: readonly string[]) {
   const nodes = descriptorRuntimeNodes(walk.descriptor), target = nodes.findIndex(node => node.id === walk.run.envelope.startAt && node.kind === "transaction");
   if (target < 0) return false;
-  const skipped = new Set<string>(), ancestors = nodes.slice(0, target);
+  const skipped = new Set<string>(), ancestors = nodes.slice(0, target), needed = requiredReads(walk, nodes, target), remaining = [...observed];
   if (!orderedEvents(walk, ancestors)) return false;
-  const needed = requiredReads(walk, nodes, target), remaining = [...observed];
   for (const [index, node] of ancestors.entries()) {
     if (!remaining.length && !walk.pending) {
       return trailingOmissions(walk, ancestors.slice(index), observed.at(-1)) && matchesTarget(walk, nodes[target], skipped, remaining);
