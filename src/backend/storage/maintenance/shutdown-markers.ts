@@ -172,7 +172,7 @@ function upgradeRecords(context: Context) {
     { kind: "pending", source: context.oldPending, target: context.pending },
     { kind: "stop", source: context.oldStop, target: context.stop },
   ].map(({ kind, source, target }) => {
-    const format = kind === "pending" ? "pending" : "stop";
+    const format: "pending" | "stop" = kind === "pending" ? "pending" : "stop";
     const before = read(context, source, format);
     const current = read(context, target, format);
     if (before !== undefined && current !== undefined) throw new Error("shutdown-marker-upgrade-conflict");
