@@ -26,7 +26,7 @@ export type { CheckAnswer };
 type Task = Extract<RuntimeFlowNode, { kind: "task" }>;
 type Walk = { executions: Set<string>; answer: CheckClaim; events: Map<string, TimelineEventRecord>;
   retained: Map<string, TimelineEventRecord>; outputs: Map<string, JsonValue>; conditions: Set<string>;
-  entered: string | undefined; pending: number; omissions: StepOmissionPlan; fresh: Set<string>; lastStep: number;
+  entered: string | undefined; pending: number; omissions: StepOmissionPlan; fresh: Set<string>; lastStep: number; lastEvidence: number;
   repositories: AuthorityRepositories; run: RunRecord; generation: number; descriptor: AnyWorkflowDescriptor };
 type Branch = Extract<RuntimeFlowNode, { kind: "branch" }>;
 
@@ -274,18 +274,26 @@ function omittedNode(walk: Walk, node: RuntimeFlowNode) {
   return finishedControl(walk, node, "step-omitted");
 }
 
+function advanceEvent(walk: Walk, id: string) {
+  const event = walk.events.get(id);
+  if (!event) return true;
+  walk.pending--;
+  if (event.payload.kind !== "checkpoint-replayed" || !walk.run.envelope.stepOmissions?.length) return true;
+  const prior = walk.lastEvidence;
+  walk.lastEvidence = Date.parse(event.occurredAt);
+  return event.occurredAt === event.recordedAt && walk.lastEvidence >= prior;
+}
+
 function advancePrefixNode(walk: Walk, node: RuntimeFlowNode, remaining: string[], plan: { needed: Needed; skipped: Set<string> }) {
   const { needed, skipped } = plan;
   if (!applies(walk, node, skipped)) {
     if (walk.events.has(node.id)) return "invalid";
-    if (!skipped.has(node.id) && (walk.omissions.manual.has(node.id) || walk.omissions.omitted.has(node.id))
-      && !omittedNode(walk, node)) return "invalid";
+    if (!skipped.has(node.id) && (walk.omissions.manual.has(node.id) || walk.omissions.omitted.has(node.id)) && !omittedNode(walk, node)) return "invalid";
     return "skipped";
   }
-  if (walk.events.has(node.id)) walk.pending--;
+  if (!advanceEvent(walk, node.id)) return "invalid";
   if (!walk.pending && remaining.length === 1 && remaining[0] === node.id && interruptedEntry(walk, node, needed)) return "interrupted";
-  if (!matchesNode(walk, node, remaining, { needed, skipped })) return "invalid";
-  return "matched";
+  return matchesNode(walk, node, remaining, plan) ? "matched" : "invalid";
 }
 
 function trailingOmissions(walk: Walk, nodes: readonly RuntimeFlowNode[]) {
@@ -303,11 +311,9 @@ function checkPrefix(walk: Walk, observed: readonly string[]) {
   const nodes = descriptorRuntimeNodes(walk.descriptor);
   const target = nodes.findIndex(node => node.id === walk.run.envelope.startAt && node.kind === "transaction");
   if (target < 0) return false;
-  const skipped = new Set<string>();
-  const ancestors = nodes.slice(0, target);
+  const skipped = new Set<string>(), ancestors = nodes.slice(0, target);
   if (!orderedEvents(walk, ancestors)) return false;
-  const needed = requiredReads(walk, nodes, target);
-  const remaining = [...observed];
+  const needed = requiredReads(walk, nodes, target), remaining = [...observed];
   for (const [index, node] of ancestors.entries()) {
     if (!remaining.length && !walk.pending) {
       if (walk.executions.size && !trailingOmissions(walk, ancestors.slice(index))) return false;
@@ -358,8 +364,8 @@ function listedRecords(repositories: AuthorityRepositories, run: RunRecord, gene
   });
 }
 
-function planningWindow({ validating, running, released }: CheckClaim) {
-  return validating && running && Date.parse(validating) <= Date.parse(running) && Date.parse(running) <= Date.parse(released);
+function planningWindow(answer: CheckClaim): answer is CheckClaim & { running: string } {
+  return !!answer.validating && !!answer.running && Date.parse(answer.validating) <= Date.parse(answer.running) && Date.parse(answer.running) <= Date.parse(answer.released);
 }
 
 function onlyParkedTransaction(run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined, nodes: readonly string[], executions: Set<string>) {
@@ -377,17 +383,11 @@ function matchesDescriptor(run: RunRecord, descriptor: AnyWorkflowDescriptor | u
 
 type Prefix = { parked: boolean; answer: CheckClaim; generation: number; nodes: readonly string[]; entered: string | undefined };
 
-function finalNode(run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined, prefix: Prefix) {
-  if (!matchesDescriptor(run, descriptor)) return undefined;
-  return descriptorRuntimeNodes(descriptor).find(node => node.id === prefix.nodes.at(-1));
-}
-
 export function provedCheckPrefix(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined, prefix: Prefix) {
   const { generation, nodes, answer, parked } = prefix;
   const history = checkHistory({ repositories, run, generation, answer });
-  if (!history) return false;
-  if (!listedRecords(repositories, run, generation, history.events)) return false;
-  const node = finalNode(run, descriptor, prefix);
+  if (!history || !listedRecords(repositories, run, generation, history.events)) return false;
+  const node = matchesDescriptor(run, descriptor) ? descriptorRuntimeNodes(descriptor).find(candidate => candidate.id === nodes.at(-1)) : undefined;
   const executions = claimExecutions(repositories, run, generation, { node, answer, entered: prefix.entered, events: history.events });
   if (!executions) return false;
   if (!nodes.length && !history.events.size && !executions.size) return true;
@@ -396,5 +396,5 @@ export function provedCheckPrefix(repositories: AuthorityRepositories, run: RunR
   const omissions = planStepOmissions(stepOmissionGraphView(descriptor), run.envelope.stepOmissions ?? []);
   if (omissions.refusals.length) return false;
   return checkPrefix({ repositories, run, descriptor, generation, omissions, executions, answer, entered: prefix.entered, ...history, pending: history.events.size,
-    outputs: new Map(), conditions: new Set(), fresh: new Set(), lastStep: 0 }, nodes) && !executions.size;
+    outputs: new Map(), conditions: new Set(), fresh: new Set(), lastStep: 0, lastEvidence: Date.parse(answer.running) }, nodes) && !executions.size;
 }

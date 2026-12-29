@@ -14,7 +14,7 @@ import type { AuthorityRepositories } from "../../storage/sqlite/authority-repos
 import type { CheckClaim } from "./held-check-replays.js";
 
 type Task = Extract<RuntimeFlowNode, { kind: "task" }>;
-type Steps = { executions: Set<string>; repositories: AuthorityRepositories; run: RunRecord; generation: number; lastStep: number;
+type Steps = { executions: Set<string>; repositories: AuthorityRepositories; run: RunRecord; generation: number; lastStep: number; lastEvidence: number;
   events: Map<string, TimelineEventRecord>; retained: Map<string, TimelineEventRecord>; fresh: Set<string>; answer: CheckClaim };
 
 type FactRow = ReturnType<AuthorityRepositories["runStateFacts"]["list"]>[number];
@@ -257,9 +257,10 @@ function omittedWindow(walk: Steps, start: FactRow, finish: FactRow) {
   if (!prior || !("at" in prior.fact) || !walk.answer.running) return false;
   const index = rows.indexOf(prior) + 1;
   if (rows[index]?.cursor !== start.cursor || rows[index + 1]?.cursor !== finish.cursor) return false;
-  const from = Date.parse(start.fact.at), through = Date.parse(finish.fact.at);
-  return from >= Date.parse(prior.fact.at) && from >= Date.parse(walk.answer.running)
-    && from >= Date.parse(walk.answer.requestedAt) && through >= from && through <= Date.parse(walk.answer.released);
+  const at = Date.parse(start.fact.at);
+  const earliest = Math.max(walk.lastEvidence, Date.parse(prior.fact.at), Date.parse(walk.answer.running), Date.parse(walk.answer.requestedAt));
+  walk.lastEvidence = at;
+  return start.fact.at === finish.fact.at && at >= earliest && at <= Date.parse(walk.answer.released);
 }
 
 type Rows = NonNullable<ReturnType<typeof stepFacts>>;
