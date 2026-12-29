@@ -53,7 +53,7 @@ function claimOwner(repositories: AuthorityRepositories, run: RunRecord, owner: 
 
 type Phase = "claimed" | "validating" | "running" | "node";
 
-type Progress = { entered?: string; validating?: string; running?: string; nodes: string[]; claim: Claim; phase: Phase;
+type Progress = { entries: { id: string; at: string }[]; validating?: string; running?: string; claim: Claim; phase: Phase;
   stopped?: boolean; workerVersion: number; pause: ReturnType<typeof interruptEdit>; interruptedAt?: string };
 
 function matchesTransition(commandId: string, runId: string, generation: number, range: { workerVersion: number; version: number }) {
@@ -80,8 +80,7 @@ function workerPhase(run: RunRecord, owner: ParkCommand, current: Progress, vers
     return current.phase === "validating" ? "running" : undefined;
   }
   if (current.phase !== "running" && current.phase !== "node") return undefined;
-  current.entered = lifecycle.heartbeatAt;
-  current.nodes.push(lifecycle.currentNodeId);
+  current.entries.push({ id: lifecycle.currentNodeId, at: lifecycle.heartbeatAt });
   return "node";
 }
 
@@ -198,14 +197,14 @@ function provedRelease(repositories: AuthorityRepositories, run: RunRecord, prog
   const answer: CheckClaim = { ...range.answer, release, continuation: range.continuation,
     validating: progress.validating, running: progress.running, released: command.recordedAt, interruptedAt: progress.interruptedAt };
   if (!parked && !matchesRelease(command.commandId, runId, generation, progress)) return false;
-  return provedCheckPrefix(repositories, run, range.descriptor, { generation, nodes: progress.nodes, answer, parked, entered: progress.entered });
+  return provedCheckPrefix(repositories, run, range.descriptor, { generation, entries: progress.entries, answer, parked });
 }
 
 export function checkClaimRelease(repositories: AuthorityRepositories, run: RunRecord, owner: ParkCommand, range: Range) {
   const claim = claimOwner(repositories, run, owner, range);
   if (!claim) return undefined;
   const generation = claim.claimGeneration;
-  const progress: Progress = { nodes: [], claim, phase: "claimed", workerVersion: range.version, pause: undefined };
+  const progress: Progress = { entries: [], claim, phase: "claimed", workerVersion: range.version, pause: undefined };
   for (let version = range.version + 1; version <= range.through; version++) {
     const entry = claimRevision(repositories, run, progress, { ...range, version });
     if (!entry) return undefined;

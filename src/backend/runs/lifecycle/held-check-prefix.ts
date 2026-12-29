@@ -24,12 +24,12 @@ import { checkHistory, retainedValue, selectedRecord, type CheckAnswer, type Che
 
 export type { CheckAnswer };
 type Task = Extract<RuntimeFlowNode, { kind: "task" }>;
-type Walk = { executions: Set<string>; answer: CheckClaim; events: Map<string, TimelineEventRecord>;
+type Walk = { entries: Prefix["entries"]; executions: Set<string>; answer: CheckClaim; events: Map<string, TimelineEventRecord>;
   retained: Map<string, TimelineEventRecord>; outputs: Map<string, JsonValue>; conditions: Set<string>;
   entered: string | undefined; pending: number; omissions: StepOmissionPlan; fresh: Set<string>; lastStep: number; lastEvidence: number;
   repositories: AuthorityRepositories; run: RunRecord; generation: number; descriptor: AnyWorkflowDescriptor };
 type Needed = ReturnType<typeof requiredReads>;
-type Prefix = { parked: boolean; answer: CheckClaim; generation: number; nodes: readonly string[]; entered: string | undefined };
+type Prefix = { parked: boolean; answer: CheckClaim; generation: number; entries: readonly { id: string; at: string }[] };
 type Branch = Extract<RuntimeFlowNode, { kind: "branch" }>;
 
 function replay(walk: Walk, node: Extract<RuntimeFlowNode, { kind: "task" | "transaction" }>) {
@@ -71,8 +71,7 @@ function prerequisite(walk: Walk, node: RuntimeFlowNode, skipped: Set<string>) {
   if (node.kind === "branch") return branchPath(walk, node, skipped) ? node.id : undefined;
   if (node.kind === "parallel") return finishedControl(walk, node) ? node.id : undefined;
   if (node.kind !== "child-run" || !retainedChild(walk, node)) return undefined;
-  const nodes = descriptorRuntimeNodes(walk.descriptor);
-  return nodes.find(candidate => candidate.kind === "parallel" && candidate.branches.some(branch => branch.nodes.includes(node.id)))?.id ?? node.id;
+  return descriptorRuntimeNodes(walk.descriptor).find(candidate => candidate.kind === "parallel" && candidate.branches.some(branch => branch.nodes.includes(node.id)))?.id ?? node.id;
 }
 
 function conditionSkip(walk: Walk, node: RuntimeFlowNode) {
@@ -141,17 +140,15 @@ function assertionRecord(walk: Walk, node: Task, step: string) {
   const original = rows[0];
   if (rows.length !== 1 || !original || original.claimGeneration >= generation || !recordedTask(walk, node, original)
     || Date.parse(original.writtenAt) > Date.parse(answer.fencedAt) || !selectedRecord(walk, node, step)) return undefined;
-  return finishedControl({ ...walk, generation: original.claimGeneration, lastStep: 0 }, node, "operator-asserted") ? original : undefined;
+  return finishedControl({ ...walk, generation: original.claimGeneration, lastStep: 0 }, node, "operator-asserted", true) ? original : undefined;
 }
 
 function provedAssertion(walk: Walk, node: Task) {
-  const assertion = walk.omissions.asserted.get(node.id);
-  const original = assertion && assertionRecord(walk, node, assertion.step);
+  const assertion = walk.omissions.asserted.get(node.id), original = assertion && assertionRecord(walk, node, assertion.step);
   if (!assertion || !original?.assertion || original.assertion.step !== assertion.step) return false;
   const { assertedAt } = original.assertion;
   if (Date.parse(assertedAt) > Date.parse(original.writtenAt)) return false;
-  const expected = assertion.produce({ facts: assertion.facts, assertedAt, scope: taskScope(walk, node) });
-  const parsed = node.uses.output.safeParse(expected);
+  const parsed = node.uses.output.safeParse(assertion.produce({ facts: assertion.facts, assertedAt, scope: taskScope(walk, node) }));
   const provenance = jsonLeafPaths(original.output.value).map(path => ({ path, source: "operator", observedAt: assertedAt, originalObservedAt: assertedAt }));
   return parsed.success && canonicalJsonStringify(parsed.data) === canonicalJsonStringify(original.output.value)
     && canonicalJsonStringify(provenance) === canonicalJsonStringify(original.provenance);
@@ -267,15 +264,19 @@ function omittedNode(walk: Walk, node: RuntimeFlowNode) {
   return finishedControl(walk, node, "step-omitted");
 }
 
-function advanceEvent(walk: Walk, node: RuntimeFlowNode) {
-  const event = walk.events.get(node.id);
-  if (node.kind !== "task" && node.kind !== "transaction") return !event;
+function advanceTime(walk: Walk, at: number) {
+  if (!(at >= walk.lastEvidence && at <= Date.parse(walk.answer.released))) return false;
+  walk.lastEvidence = at;
+  return true;
+}
+
+function advanceEvent(walk: Walk, node: RuntimeFlowNode, remaining: number) {
+  const entry = walk.entries[walk.entries.length - remaining], event = walk.events.get(node.id), ordered = walk.run.envelope.stepOmissions?.length;
+  if (ordered && entry?.id === node.id && (node.kind === "child-run" || walk.omissions.asserted.has(node.id)) && !advanceTime(walk, Date.parse(entry.at))) return false;
   if (!event) return true;
+  if (node.kind !== "task" && node.kind !== "transaction") return false;
   walk.pending--;
-  if (event.payload.kind !== "checkpoint-replayed" || !walk.run.envelope.stepOmissions?.length) return true;
-  const prior = walk.lastEvidence;
-  walk.lastEvidence = Date.parse(event.occurredAt);
-  return event.occurredAt === event.recordedAt && walk.lastEvidence >= prior;
+  return !ordered || event.payload.kind !== "checkpoint-replayed" || event.occurredAt === event.recordedAt && advanceTime(walk, Date.parse(event.occurredAt));
 }
 
 function advancePrefixNode(walk: Walk, node: RuntimeFlowNode, remaining: string[], plan: { needed: Needed; skipped: Set<string> }) {
@@ -285,7 +286,7 @@ function advancePrefixNode(walk: Walk, node: RuntimeFlowNode, remaining: string[
     if (!skipped.has(node.id) && (walk.omissions.manual.has(node.id) || walk.omissions.omitted.has(node.id)) && !omittedNode(walk, node)) return "invalid";
     return "skipped";
   }
-  if (!advanceEvent(walk, node)) return "invalid";
+  if (!advanceEvent(walk, node, remaining.length)) return "invalid";
   if (!walk.pending && remaining.length === 1 && remaining[0] === node.id && interruptedEntry(walk, node, needed)) return "interrupted";
   return matchesNode(walk, node, remaining, plan) ? "matched" : "invalid";
 }
@@ -319,9 +320,7 @@ function checkPrefix(walk: Walk, observed: readonly string[]) {
   const skipped = new Set<string>(), ancestors = nodes.slice(0, target), needed = requiredReads(walk, nodes, target), remaining = [...observed];
   if (!orderedEvents(walk, ancestors)) return false;
   for (const [index, node] of ancestors.entries()) {
-    if (!remaining.length && !walk.pending) {
-      return trailingOmissions(walk, ancestors.slice(index), observed.at(-1)) && matchesTarget(walk, nodes[target], skipped, remaining);
-    }
+    if (!remaining.length && !walk.pending) return trailingOmissions(walk, ancestors.slice(index), observed.at(-1)) && matchesTarget(walk, nodes[target], skipped, remaining);
     const advance = advancePrefixNode(walk, node, remaining, { needed, skipped });
     if (advance === "invalid") return false;
     if (advance === "interrupted") return true;
@@ -385,16 +384,17 @@ function matchesDescriptor(run: RunRecord, descriptor: AnyWorkflowDescriptor | u
 }
 
 export function provedCheckPrefix(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined, prefix: Prefix) {
-  const { generation, nodes, answer, parked } = prefix, history = checkHistory({ repositories, run, generation, answer });
+  const { generation, entries, answer, parked } = prefix, history = checkHistory({ repositories, run, generation, answer });
+  const nodes = entries.map(entry => entry.id), entered = entries.at(-1)?.at;
   if (!history || !listedRecords(repositories, run, generation, history.events)) return false;
   const node = matchesDescriptor(run, descriptor) ? descriptorRuntimeNodes(descriptor).find(candidate => candidate.id === nodes.at(-1)) : undefined;
-  const executions = claimExecutions(repositories, run, generation, { node, answer, entered: prefix.entered, events: history.events });
+  const executions = claimExecutions(repositories, run, generation, { node, answer, entered, events: history.events });
   if (!executions) return false;
   if (!nodes.length && !history.events.size && !executions.size) return true;
   if (!planningWindow(answer)) return false;
   if (!matchesDescriptor(run, descriptor)) return parked && !history.events.size && onlyParkedTransaction(run, descriptor, nodes, executions);
   const omissions = planStepOmissions(stepOmissionGraphView(descriptor), run.envelope.stepOmissions ?? []);
   if (omissions.refusals.length) return false;
-  return checkPrefix({ repositories, run, descriptor, generation, omissions, executions, answer, entered: prefix.entered, ...history, pending: history.events.size,
+  return checkPrefix({ repositories, run, descriptor, generation, omissions, executions, answer, entries, entered, ...history, pending: history.events.size,
     outputs: new Map(), conditions: new Set(), fresh: new Set(), lastStep: 0, lastEvidence: Date.parse(answer.running) }, nodes) && !executions.size;
 }

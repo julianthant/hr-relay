@@ -124,8 +124,7 @@ function unfinishedRead(run: RunRecord, steps: FactRow[], generation: number, { 
 }
 
 export function claimExecutions(repositories: AuthorityRepositories, run: RunRecord, generation: number, last: LastNode) {
-  const rows = repositories.runStateFacts.list(run.envelope.runId);
-  const claims = rows.filter(row => row.fact.kind === "claimed");
+  const rows = repositories.runStateFacts.list(run.envelope.runId), claims = rows.filter(row => row.fact.kind === "claimed");
   const first = claims[generation - 1], next = claims[generation];
   if (!first) return undefined;
   const steps = rows.slice(rows.indexOf(first) + 1, next ? rows.indexOf(next) : undefined);
@@ -177,12 +176,9 @@ export function transactionSteps(executions: Set<string>, run: RunRecord, nodeId
 }
 
 function stepFacts(walk: Steps, node: RuntimeFlowNode, adjacent = false) {
-  const { run, generation, repositories } = walk;
-  const { runId, traceId, attempt } = run.envelope;
-  const execution = taskSpanPath(traceId, node.id, 1, generation);
-  const rows = repositories.runStateFacts.list(runId);
-  const claims = rows.filter(row => row.fact.kind === "claimed");
-  const start = claims[generation - 1], next = claims[generation];
+  const { run, generation, repositories } = walk, { runId, traceId, attempt } = run.envelope;
+  const execution = taskSpanPath(traceId, node.id, 1, generation), rows = repositories.runStateFacts.list(runId);
+  const claims = rows.filter(row => row.fact.kind === "claimed"), start = claims[generation - 1], next = claims[generation];
   if (!start) return undefined;
   const prefix = execution.slice(0, execution.lastIndexOf(".") + 1);
   const facts = rows.filter(row => "execution" in row.fact && row.fact.execution.startsWith(prefix));
@@ -213,8 +209,7 @@ function entryEvents(events: Steps["events"], nodeId: string, asserted: boolean,
 }
 
 export function noLaterStep({ repositories, run, generation, lastStep }: Steps, at: number) {
-  const rows = repositories.runStateFacts.list(run.envelope.runId);
-  const claims = rows.filter(row => row.fact.kind === "claimed");
+  const rows = repositories.runStateFacts.list(run.envelope.runId), claims = rows.filter(row => row.fact.kind === "claimed");
   const first = claims[generation - 1], next = claims[generation];
   if (!first) return false;
   for (const row of rows) {
@@ -224,14 +219,20 @@ export function noLaterStep({ repositories, run, generation, lastStep }: Steps, 
   return true;
 }
 
-export function finishedControl(walk: Steps, node: RuntimeFlowNode, reason?: "operator-asserted" | "condition-false" | "step-omitted") {
-  const facts = stepFacts(walk, node);
-  if (!facts) return false;
-  const [start, finish] = facts;
-  if (facts.length !== 2 || !start || !finish || start.cursor <= walk.lastStep) return false;
+function controlPair(walk: Steps, node: RuntimeFlowNode, ordered: boolean) {
+  const facts = stepFacts(walk, node, ordered), [start, finish] = facts ?? [];
+  if (facts?.length !== 2 || !start || !finish || start.cursor <= walk.lastStep) return undefined;
   const end = pairedExecution(start, finish, walk.run);
-  if (!end || end.outcome !== (reason ? "skipped" : "done") || end.notRunReason !== (reason ?? null)) return false;
-  if (reason === "step-omitted" && !omittedPair(walk, node, start, finish)) return false;
+  return end && { start, finish, end };
+}
+
+export function finishedControl(walk: Steps, node: RuntimeFlowNode, reason?: "operator-asserted" | "condition-false" | "step-omitted", original = false) {
+  const ordered = !original && (reason === "step-omitted" || reason === "operator-asserted");
+  const pair = controlPair(walk, node, ordered);
+  if (!pair) return false;
+  const { start, finish, end } = pair;
+  if (end.outcome !== (reason ? "skipped" : "done") || end.notRunReason !== (reason ?? null)) return false;
+  if (ordered && !omittedPair(walk, node, start, finish)) return false;
   if (!reason && !walk.executions.delete(end.execution)) return false;
   walk.lastStep = finish.cursor;
   return true;
@@ -240,10 +241,12 @@ export function finishedControl(walk: Steps, node: RuntimeFlowNode, reason?: "op
 function omittedPair(walk: Steps, node: RuntimeFlowNode, start: FactRow, finish: FactRow) {
   if (start.fact.kind !== "step-started" || finish.fact.kind !== "step-finished") return false;
   const name = node.kind === "task" ? node.label ?? node.uses.title : node.kind === "transaction" ? node.label ?? node.commit.uses.title : node.id;
-  if (start.fact.name !== name || !missingResult(walk, node.id)) return false;
+  const asserted = finish.fact.notRunReason === "operator-asserted";
+  if (start.fact.name !== name || !missingResult(walk, node.id, asserted) || !omittedWindow(walk, start, finish)) return false;
+  if (asserted) return true;
   const { runId, workflow, itemId, attempt } = walk.run.envelope;
   if (walk.repositories.runCheckpoints.listByAttempt(workflow, itemId, node.id, attempt).some(row => row.runId === runId)) return false;
-  return omittedWindow(walk, start, finish) && walk.executions.delete(finish.fact.execution);
+  return walk.executions.delete(finish.fact.execution);
 }
 
 function omittedWindow(walk: Steps, start: FactRow, finish: FactRow) {
@@ -251,10 +254,7 @@ function omittedWindow(walk: Steps, start: FactRow, finish: FactRow) {
   const rows = walk.repositories.runStateFacts.list(walk.run.envelope.runId);
   const prior = walk.lastStep ? rows.find(row => row.cursor === walk.lastStep) : rows.filter(row => row.fact.kind === "claimed")[walk.generation - 1];
   if (!prior || !("at" in prior.fact) || !walk.answer.running) return false;
-  const index = rows.indexOf(prior) + 1;
-  if (rows[index]?.cursor !== start.cursor || rows[index + 1]?.cursor !== finish.cursor) return false;
-  const at = Date.parse(start.fact.at);
-  const earliest = Math.max(walk.lastEvidence, Date.parse(prior.fact.at), Date.parse(walk.answer.running), Date.parse(walk.answer.requestedAt));
+  const at = Date.parse(start.fact.at), earliest = Math.max(walk.lastEvidence, Date.parse(prior.fact.at), Date.parse(walk.answer.running), Date.parse(walk.answer.requestedAt));
   walk.lastEvidence = at;
   return start.fact.at === finish.fact.at && at >= earliest && at <= Date.parse(walk.answer.released);
 }
