@@ -30,7 +30,9 @@ it("reports the parked Check through a detached setup refusal", () => checkStart
 const reported = ["before ready", "after ready", "replacement before ready", "replacement after ready"] as const;
 it.each(reported)("reports the validated claim failure and park together %s without another launch", checkStartup);
 
-async function checkStartup(mode: "throw" | "exits" | "ready" | "setup" | typeof late[number] | typeof reported[number]) {
+type StartupMode = "throw" | "exits" | "ready" | "setup" | typeof late[number] | typeof reported[number];
+
+async function prepareStartup(mode: StartupMode) {
   const fixture = await writes.roundTrip(writeFixtureDescriptor, undefined, writeFixtureDescriptor);
   const { database, clock, profile, kernel, scheduler, world } = fixture;
   await fixture.park(true);
@@ -71,6 +73,17 @@ async function checkStartup(mode: "throw" | "exits" | "ready" | "setup" | typeof
     return "inserted";
   } });
   const report = supervisorReporter(writer, line => lines.push(line));
+  return { fixture, database, clock, profile, kernel, scheduler, world, runs, lifecycleJournal, parked, workflow, configSnapshotId,
+    queued, sibling, intent, attempts, events, timeline, audit, checkId, continuation, restoreId, failure, faults, failures, children,
+    spawn, settlement, settleExit, requested, lines, debug, report, check };
+}
+
+type Startup = Awaited<ReturnType<typeof prepareStartup>>;
+
+async function checkStartup(mode: StartupMode) {
+  const context = await prepareStartup(mode);
+  const { database, clock, profile, kernel, scheduler, runs, lifecycleJournal, parked, workflow, configSnapshotId,
+    queued, sibling, restoreId, failure, faults, failures, children, spawn, settlement, settleExit, requested, lines, debug, report } = context;
   const coded = reported.some(value => value === mode);
   const lateExit = late.some(value => value === mode);
   const restoredLate = mode === "unclaimed";
@@ -200,25 +213,7 @@ async function checkStartup(mode: "throw" | "exits" | "ready" | "setup" | typeof
     assert.ok(exit?.outcome === "crashed" && exit.settlement === "settled");
     assert.equal(exit.failureCode, "RUN_READ_UNAVAILABLE");
     assert.equal(spawn.mock.calls.length, count);
-    if (!ready) {
-      const startup = faults.at(-1);
-      assert.ok(startup instanceof WorkerPoolError && startup.code === "WORKER_EXITED");
-      assert.ok(startup.cause instanceof WorkerPoolError && startup.cause.code === "RUN_READ_UNAVAILABLE");
-    }
-    const error = ready ? faults.at(-1) : failures.at(-1);
-    assert.ok(error instanceof RunWorkerStartupError);
-    assert.equal(error.failure.code, "RUN_QUEUED_WORKER_UNAVAILABLE");
-    assert.equal(error.failure.detail, "Worker unavailable");
-    assert.match(error.failure.message, /remains parked/u);
-    assert.doesNotMatch(JSON.stringify(error.failure), /RUN_READ_UNAVAILABLE|WORKER_EXITED/u);
-    const line = lines.find(value => value.includes("remains parked"));
-    assert.ok(line?.includes("RUN_READ_UNAVAILABLE"));
-    const events = debug.filter(event => JSON.stringify(event).includes("remains parked"));
-    assert.equal(events.length, 1);
-    const parkedEvent = events[0];
-    assert.ok(parkedEvent && typeof parkedEvent === "object" && "correlationId" in parkedEvent);
-    assert.ok(debug.some(event => event && typeof event === "object" && "correlationId" in event && event.correlationId === parkedEvent.correlationId
-      && "code" in event && event.code === "RUN_READ_UNAVAILABLE"));
+    requireReportedFailure(context, ready);
     assert.deepEqual(runs.get(runId)?.lifecycle, parked.lifecycle);
   };
   const exerciseStartup = async () => {
@@ -247,9 +242,14 @@ async function checkStartup(mode: "throw" | "exits" | "ready" | "setup" | typeof
     }
   };
   await exerciseStartup();
+  requirePersistedStartup(context, expected, mode === "ready" || lateExit && !restoredLate);
+}
+
+function requirePersistedStartup(context: Startup, expected: Startup["queued"], retained: boolean) {
+  const { runs, lifecycleJournal, restoreId, queued, fixture, sibling, requested, intent, clock, check, audit,
+    checkId, continuation, attempts, timeline, world, events } = context;
   const restored = runs.get(runId), journal = lifecycleJournal.findAuditByCommand(restoreId);
   assert.ok(restored);
-  const retained = mode === "ready" || lateExit && !restoredLate;
   if (retained) {
     assert.equal(journal, undefined);
     assert.deepEqual(restored, expected);
@@ -271,4 +271,26 @@ async function checkStartup(mode: "throw" | "exits" | "ready" | "setup" | typeof
     assert.ok(owner?.kind === "claimed" && owner.workerId === expected.lifecycle.workerId);
   }
   assert.deepEqual(world.events, events);
+}
+
+function requireReportedFailure({ faults, failures, lines, debug }: Startup, ready: boolean) {
+  if (!ready) {
+    const startup = faults.at(-1);
+    assert.ok(startup instanceof WorkerPoolError && startup.code === "WORKER_EXITED");
+    assert.ok(startup.cause instanceof WorkerPoolError && startup.cause.code === "RUN_READ_UNAVAILABLE");
+  }
+  const error = ready ? faults.at(-1) : failures.at(-1);
+  assert.ok(error instanceof RunWorkerStartupError);
+  assert.equal(error.failure.code, "RUN_QUEUED_WORKER_UNAVAILABLE");
+  assert.equal(error.failure.detail, "Worker unavailable");
+  assert.match(error.failure.message, /remains parked/u);
+  assert.doesNotMatch(JSON.stringify(error.failure), /RUN_READ_UNAVAILABLE|WORKER_EXITED/u);
+  const line = lines.find(value => value.includes("remains parked"));
+  assert.ok(line?.includes("RUN_READ_UNAVAILABLE"));
+  const events = debug.filter(event => JSON.stringify(event).includes("remains parked"));
+  assert.equal(events.length, 1);
+  const parkedEvent = events[0];
+  assert.ok(parkedEvent && typeof parkedEvent === "object" && "correlationId" in parkedEvent);
+  assert.ok(debug.some(event => event && typeof event === "object" && "correlationId" in event && event.correlationId === parkedEvent.correlationId
+    && "code" in event && event.code === "RUN_READ_UNAVAILABLE"));
 }
