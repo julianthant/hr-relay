@@ -1,11 +1,14 @@
-import type { Locator } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, saveStateFrame, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
 const STORY = "run-panel/pick/long-values";
 const ROSTERS = "run-panel/pick/roster-conflict";
 const SHARED_NUMBER = "run-panel/pick/roster-shared-number";
+const DATA_ROSTERS = "run-panel/data/roster-conflict";
+const DATA_SHARED_NUMBER = "run-panel/data/roster-shared-number";
 const LONG_NAME = '"Onboarding_hires_academic_personnel_2026" · Hires · Row 12';
+const OTHER_NAME = '"Roster B" · Hires · Row 8';
 
 function readValues(group: Locator) {
   return group.evaluate(element => {
@@ -66,11 +69,24 @@ const choiceBoxes = (group: Locator) => group.getByRole("radio").evaluateAll((ra
   return { left, right, top, bottom, width: radio.offsetWidth, height: radio.offsetHeight };
 }));
 
-const firstLineTop = (cell: Locator) => cell.evaluate(element => {
+const textBox = (element: Locator) => element.evaluate(node => {
   const text = document.createRange();
-  text.selectNodeContents(element);
-  return text.getClientRects()[0].top;
+  text.selectNodeContents(node);
+  const { left, right, top, bottom } = text.getBoundingClientRect();
+  return { left, right, top, bottom };
 });
+
+const boxOf = async (element: Locator) => {
+  const box = await element.boundingBox();
+  if (box === null) throw new Error("the gallery element has no box");
+  return { left: box.x, right: box.x + box.width, top: box.y, bottom: box.y + box.height };
+};
+
+async function narrowComparison(page: Page) {
+  const data = page.getByRole("region", { name: "Run data" });
+  await data.evaluate(element => { element.style.width = "400px"; });
+  return data.getByRole("table", { name: "Roster rows compared" });
+}
 
 for (const viewport of DESKTOP_VIEWPORTS) {
   test(`every value of ${STORY} can be read beside the name at ${viewport.width}`, async ({ mount, page }) => {
@@ -102,52 +118,100 @@ test(`the choices of ${ROSTERS} keep their full names with Confirm in view in a 
   await page.setViewportSize({ width: 1024, height: 720 });
   await mount(ROSTERS);
   const group = page.getByRole("radiogroup", { name: "Hires" });
-  for (const name of [LONG_NAME, '"Roster B" · Hires · Row 8']) {
-    await expect(group.getByRole("radio", { name, exact: true })).toBeInViewport({ ratio: 1 });
-    await expect(group.getByRole("button", { name: `Show ${name}`, exact: true })).toBeInViewport({ ratio: 1 });
+  for (const name of [LONG_NAME, OTHER_NAME]) {
+    const choice = group.getByRole("radio", { name, exact: true });
+    await expect(choice).toBeInViewport({ ratio: 1 });
+    const source = await textBox(choice.getByText(name, { exact: true }));
+    const { left, right } = await boxOf(choice);
+    expect(source.left, "the source starts inside its choice").toBeGreaterThanOrEqual(left);
+    expect(source.right, "the source ends inside its choice").toBeLessThanOrEqual(right);
+    const toggle = group.getByRole("button", { name: `Details for ${name}`, exact: true });
+    await expect(toggle).toBeInViewport({ ratio: 1 });
+    expect((await boxOf(toggle)).bottom, "Details stands clear of the source").toBeLessThanOrEqual(source.top + 1);
   }
   await expect(page.getByRole("button", { name: "Confirm", exact: true })).toBeInViewport({ ratio: 1 });
-  expect(await narrowLabels(group)).toEqual(["Row 12", "Row 8", "Row 12", "Row 8"]);
-  const labels = await drawnLabels(group);
-  expect(labels.map(({ lines }) => lines), "lines of each row number").toEqual([1, 1]);
-  for (const { gap } of labels) expect(gap, "space between the row number and the sign").toBeGreaterThanOrEqual(0);
-  const second = group.getByRole("radio", { name: '"Roster B" · Hires · Row 8', exact: true });
-  await second.click();
-  await expect(second).toBeChecked();
-  await group.getByRole("button", { name: `Show ${LONG_NAME}`, exact: true }).click();
-  const caption = page.getByRole("paragraph").filter({ hasText: LONG_NAME });
-  await expect(caption).toHaveText(LONG_NAME);
-  expect(await caption.evaluate(element => element.scrollWidth - element.clientWidth), "pixels the opened row's name runs past its card").toBe(0);
-  await expect(second).toBeChecked();
-  await expect(group.getByRole("radio", { name: LONG_NAME, exact: true })).not.toBeChecked();
+  expect(await group.evaluate(element => element.scrollWidth - element.clientWidth), "pixels the choices run past their card").toBe(0);
 });
 
-test(`a long workbook name of ${SHARED_NUMBER} wraps before the differs sign in a narrow log`, async ({ mount, page }) => {
+test(`a captured row of ${ROSTERS} opens between its own choice and the next one`, async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await mount(ROSTERS);
+  const group = page.getByRole("radiogroup", { name: "Hires" });
+  const [first, second] = [LONG_NAME, OTHER_NAME].map(name => group.getByRole("radio", { name, exact: true }));
+  await second.click();
+  await expect(second).toBeChecked();
+  await group.getByRole("button", { name: `Details for ${LONG_NAME}`, exact: true }).click();
+  const details = group.getByRole("group", { name: LONG_NAME, exact: true });
+  await expect(details.getByRole("definition")).toHaveCount(5);
+  const box = await boxOf(details);
+  expect(box.top, "the details start under their choice").toBeGreaterThanOrEqual((await boxOf(first)).bottom - 1);
+  expect(box.bottom, "the details end above the next choice").toBeLessThanOrEqual((await boxOf(second)).top + 1);
+  expect(await details.evaluate(element => element.scrollWidth - element.clientWidth), "pixels the details run past their choice").toBe(0);
+  await expect(second).toBeChecked();
+  await expect(first).not.toBeChecked();
+  await saveStateFrame(page, `${ROSTERS}/details`, 1024);
+});
+
+test(`a long workbook name of ${SHARED_NUMBER} stays whole on its own choice in a narrow log`, async ({ mount, page }) => {
   await page.setViewportSize({ width: 1024, height: 720 });
   await mount(SHARED_NUMBER);
   const group = page.getByRole("radiogroup", { name: "Hires" });
-  const names = [LONG_NAME, '"Roster B" · Hires · Row 12'];
-  await expect(group.getByRole("radio", { name: LONG_NAME, exact: true })).toBeVisible();
-  expect(await narrowLabels(group)).toEqual([...names, ...names]);
-  const gaps = await labelGaps(group);
+  await expect(group.getByRole("radio")).toHaveCount(2);
+  for (const name of [LONG_NAME, '"Roster B" · Hires · Row 12']) {
+    await expect(group.getByRole("radio", { name, exact: true }).getByText(name, { exact: true })).toBeInViewport({ ratio: 1 });
+  }
+  expect(await group.evaluate(element => element.scrollWidth - element.clientWidth), "pixels the choices run past their card").toBe(0);
+  await saveStateFrame(page, `${SHARED_NUMBER}/geometry`, 1024);
+});
+
+test(`the choices of ${ROSTERS} line up with their title and the row number field stands beside its label`, async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await mount(ROSTERS);
+  const group = page.getByRole("radiogroup", { name: "Hires" });
+  const title = await textBox(page.getByRole("heading", { name: "Hires", exact: true }));
+  for (const radio of await group.getByRole("radio").all()) {
+    expect(Math.abs((await boxOf(radio.locator("svg"))).left - title.left), "the mark starts under the title").toBeLessThanOrEqual(1.5);
+  }
+  const label = await textBox(group.getByRole("radio", { name: "Enter row number", exact: true }).getByText("Enter row number", { exact: true }));
+  const field = await boxOf(group.getByRole("textbox", { name: "Enter row number", exact: true }));
+  expect(field.left - label.right, "space between the label and its field").toBeGreaterThanOrEqual(0);
+  expect(field.left - label.right, "space between the label and its field").toBeLessThanOrEqual(16);
+});
+
+test(`the narrow table of ${DATA_ROSTERS} labels each value with its row number on one line`, async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await mount(DATA_ROSTERS);
+  const table = await narrowComparison(page);
+  expect(await narrowLabels(table)).toEqual(["Row 12", "Row 8"]);
+  const labels = await drawnLabels(table);
+  expect(labels.map(({ lines }) => lines), "lines of each row number").toEqual([1, 1]);
+  for (const { gap } of labels) expect(gap, "space between the row number and the sign").toBeGreaterThanOrEqual(0);
+});
+
+test(`a long workbook name of ${DATA_SHARED_NUMBER} wraps before the differs sign in a narrow table`, async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await mount(DATA_SHARED_NUMBER);
+  const table = await narrowComparison(page);
+  expect(await narrowLabels(table)).toEqual([LONG_NAME, '"Roster B" · Hires · Row 12']);
+  const gaps = await labelGaps(table);
   expect(gaps).toHaveLength(2);
   for (const gap of gaps) expect(gap, "space between the workbook name and the sign").toBeGreaterThanOrEqual(0);
-  const labels = await drawnLabels(group);
+  const labels = await drawnLabels(table);
   expect(labels).toHaveLength(2);
   for (const { lines, gap } of labels) {
     expect(lines, "lines of the workbook name").toBeGreaterThan(1);
     expect(gap, "space between the drawn workbook name and the sign").toBeGreaterThanOrEqual(0);
   }
-  await saveStateFrame(page, `${SHARED_NUMBER}/geometry`, 1024);
+  await saveStateFrame(page, `${DATA_SHARED_NUMBER}/geometry`, 1024);
 });
 
-test(`the saved rows of ${ROSTERS} line up with their heading in a wide log`, async ({ mount, page }) => {
+test(`the saved rows of ${DATA_ROSTERS} line up with their heading in a wide table`, async ({ mount, page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await mount(ROSTERS);
+  await mount(DATA_ROSTERS);
   const row = page.getByRole("table", { name: "Roster rows compared" }).locator("tbody tr").first();
-  const heading = await firstLineTop(row.locator("th"));
+  const heading = await textBox(row.locator("th"));
   for (const index of [0, 1]) {
-    const name = await firstLineTop(row.getByRole("radio").nth(index).locator("span"));
-    expect(Math.abs(name - heading), "the name starts on the heading's line").toBeLessThanOrEqual(1);
+    const name = await textBox(row.locator("td").nth(index).locator("span").first());
+    expect(Math.abs(name.top - heading.top), "the name starts on the heading's line").toBeLessThanOrEqual(1);
   }
 });
