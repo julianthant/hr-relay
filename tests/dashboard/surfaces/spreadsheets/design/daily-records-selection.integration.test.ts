@@ -98,7 +98,7 @@ it.each(groups)("moves the $filter filter between one, several and all in single
     expect(lastRead(world).method).toBe("GET");
   }));
 
-it("starts every changed sort or filter on page 1 without the rows of the old one", () =>
+it("starts every changed sort or filter on page 1 and keeps the old rows until a sort is answered", () =>
   withRecordsModel(async (world, model) => {
     const turnPage = async () => {
       await act(async () => model().page(100));
@@ -106,14 +106,19 @@ it("starts every changed sort or filter on page 1 without the rows of the old on
     };
     await vi.waitFor(() => expect(total(model)).toBe(RECORDS_ON_FILE));
     await turnPage();
+    const old = model().snapshot.value;
     const release = world.hold();
     await change(model, { sort: "person-asc" });
     expect(model().snapshot).toMatchObject({ loading: true });
-    expect(model().snapshot.value).toBeUndefined();
+    expect(model().snapshot.value).toBe(old);
+    expect(old?.offset).toBe(100);
+    expect(old?.selection).toEqual({ from: DAY.from, to: DAY.to });
+    expect(labels(model)).toEqual(["Example, Person 2", "Example, Person 1", "O'Example, José María"]);
     await sends(world, { ...DAY, sort: "person-asc" });
     expect(lastRead(world).method).toBe("GET");
     await release();
     await vi.waitFor(() => expect(labels(model)?.slice(0, 2)).toEqual(["Example, Person 1", "Example, Person 10"]));
+    expect(model().snapshot).toMatchObject({ loading: false, value: { offset: 0, selection: { sort: "person-asc" } } });
     await turnPage();
     expect(labels(model)?.at(-1)).toBe("O'Example, José María");
     await change(model, { workflowIds: [TRANSFER, FILING] });
@@ -129,11 +134,11 @@ it("starts every changed sort or filter on page 1 without the rows of the old on
     await vi.waitFor(() => expect(model().snapshot.value?.offset).toBe(0));
   }));
 
-it.each<{ name: string; patch: Patch }>([
-  { name: "sort", patch: { sort: "person-asc" } },
-  { name: "workflow group", patch: { workflowIds: [FILING, TRANSFER] } },
-  { name: "result group", patch: { outcomes: ["cancelled", "pending"] } },
-])("drops the retained rows when the $name changes while a search is read", ({ patch }) =>
+it.each<{ effect: "keeps" | "drops"; name: string; patch: Patch }>([
+  { effect: "keeps", name: "sort", patch: { sort: "person-asc" } },
+  { effect: "drops", name: "workflow group", patch: { workflowIds: [FILING, TRANSFER] } },
+  { effect: "drops", name: "result group", patch: { outcomes: ["cancelled", "pending"] } },
+])("$effect the retained rows when the $name changes while a search is read", ({ effect, patch }) =>
   withRecordsModel(async (world, model) => {
     await vi.waitFor(() => expect(total(model)).toBe(RECORDS_ON_FILE));
     const release = world.hold();
@@ -141,8 +146,11 @@ it.each<{ name: string; patch: Patch }>([
     await act(async () => model().searchField.type("person"));
     await vi.waitFor(() => expect(world.exchanges).toHaveLength(reads + 1));
     expect(total(model)).toBe(RECORDS_ON_FILE);
+    const old = model().snapshot.value;
+    expect(old?.selection).toEqual({ from: DAY.from, to: DAY.to });
     await change(model, patch);
-    expect(model().snapshot.value).toBeUndefined();
+    expect(model().snapshot).toMatchObject({ loading: true });
+    expect(model().snapshot.value).toBe(effect === "keeps" ? old : undefined);
     await release();
     await vi.waitFor(() => expect(total(model)).toBe(RECORDS_ON_FILE - 1));
     expect(model().snapshot.value?.selection).toEqual({ from: DAY.from, to: DAY.to, ...patch });
