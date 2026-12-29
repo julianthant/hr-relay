@@ -102,7 +102,7 @@ it("pins the whole receipt for a terminal failure", async () => {
   try {
     const run = world.fail(world.create(1), 2);
     assert.equal(run.envelope.runId, uuidOf(900));
-    assert.equal(run.envelope.traceId, "pl-100000-0384");
+    assert.equal(run.envelope.traceId, "pl-100000-0900");
     assert.equal(run.envelope.dryRun, true);
     assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
     const { failureId } = run.lifecycle;
