@@ -66,21 +66,24 @@ function reopen(fixture: Harness) {
   return database;
 }
 
-async function countReads(work: () => unknown) {
+async function countReads(work: () => unknown, observe?: (sql: string, key: unknown) => void) {
   const executed: string[] = [];
   // eslint-disable-next-line @typescript-eslint/unbound-method -- called with the original statement.
   const { all, get, iterate } = StatementSync.prototype;
   const reads = [
     vi.spyOn(StatementSync.prototype, "all").mockImplementation(function (this: StatementSync, ...parameters) {
       executed.push(this.sourceSQL);
+      observe?.(this.sourceSQL, parameters[0]);
       return Reflect.apply(all, this, parameters);
     }),
     vi.spyOn(StatementSync.prototype, "get").mockImplementation(function (this: StatementSync, ...parameters) {
       executed.push(this.sourceSQL);
+      observe?.(this.sourceSQL, parameters[0]);
       return Reflect.apply(get, this, parameters);
     }),
     vi.spyOn(StatementSync.prototype, "iterate").mockImplementation(function (this: StatementSync, ...parameters) {
       executed.push(this.sourceSQL);
+      observe?.(this.sourceSQL, parameters[0]);
       return Reflect.apply(iterate, this, parameters);
     }),
   ];
@@ -234,6 +237,51 @@ it("rebuilds the witness at a change-log gap and starts the next save cold", asy
     assertFullProof(store, path);
   } finally {
     begin.mockRestore();
+    await fixture.dispose();
+  }
+});
+
+function settleCommands(database: Harness["database"], first: number, count: number) {
+  database.withAuthorityTransaction(({ commands, commandAudits }) => {
+    for (let seed = first; seed < first + count; seed++) {
+      const commandId = uuidOf(seed), request = { ...CHILD, commandId };
+      assert.equal(commands.insert(request).state, "inserted");
+      assert.equal(commandAudits.insert({
+        auditId: uuidOf(seed + 1000), request, completedAt: request.requestedAt,
+        result: { state: "applied", commandId, affectedTargets: [{ family: "run", runId: REQUEST.targets[0].runId }] },
+        versionChanges: [], affectedDependencyIds: [],
+      }).state, "inserted");
+    }
+  });
+}
+
+it("reads each changed command and audit once without scanning short or long settled histories", async () => {
+  const fixture = await openStore();
+  const { database, path, profile } = fixture;
+  const store = storeOwner(profile.admission, profile.admission.profileBinding.profileId);
+  try {
+    seedRuns(fixture);
+    let next = 100;
+    for (const added of [1, 256]) {
+      settleCommands(database, next, added);
+      const first = next + added;
+      next = first + 2;
+      const before = assertFullProof(store, path);
+      const reads: string[] = [];
+      const counts = await countReads(() => settleCommands(database, first, 2), (sql, key) => {
+        const table = /\bFROM\s+(commands|command_audits)\b/iu.exec(sql)?.[1];
+        if (!table || / WHERE id\s*=\s*\?$/u.test(sql) || sql.endsWith(" WHERE family = 'bulk-parent'")) return;
+        assert.equal(sql, `SELECT * FROM ${table} WHERE "id"=?`);
+        assert.equal(typeof key, "string");
+        reads.push(`${table}:${String(key)}`);
+      });
+      assert.equal(counts.bulkParents, 1);
+      assert.deepEqual(reads.sort(), [first, first + 1].flatMap(seed => [
+        `commands:${uuidOf(seed)}`, `command_audits:${uuidOf(seed + 1000)}`,
+      ]).sort());
+      assert.notEqual(assertFullProof(store, path), before);
+    }
+  } finally {
     await fixture.dispose();
   }
 });
