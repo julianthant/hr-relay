@@ -124,7 +124,6 @@ it("recovers through Continue after an initial read failure without restarting a
 
 for (const [code, status, action] of [
   ["CHATGPT_ACCOUNT_EXPIRED", "Session expired", "Reconnect"],
-  ["CHATGPT_RENEWAL_REFUSED", "Session expired", "Disconnect"],
   ["CHATGPT_AUTH_UNAVAILABLE", "ChatGPT unavailable", "Retry"],
 ] as const)
   it(`shows one status and only ${action} for ${code} on an expired account`, async () => {
