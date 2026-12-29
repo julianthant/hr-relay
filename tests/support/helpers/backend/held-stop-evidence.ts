@@ -40,6 +40,31 @@ type Evidence = ReturnType<typeof evidence>;
 type Sibling = { root: string; sibling: string; state: string };
 type Revision = ReturnType<AuthorityRepositories["lifecycleJournal"]["runRevisions"]>[number];
 
+function checkWaitingOmission({ authority, stopId, withChanges }: Evidence, sibling: string) {
+  const journal = authority.lifecycleJournal;
+  const cancelId = lifecycleCommandId("operator-cancel", { commandId: stopId, runId: sibling });
+  const cancelled = journal.runRevisions(sibling).find(row => row.commandId === cancelId);
+  assert.ok(cancelled?.position && cancelled.state === "terminal");
+  const settlement = authority.runResults.getSettlement(sibling, cancelled.version);
+  assert.ok(settlement);
+  const terminal = terminalEvidenceResult(settlement.result);
+  assert.ok(terminal?.kind === "lifecycle-evidence" && terminal.commandId === cancelId);
+  const audit = authority.commandAudits.findByCommand(stopId);
+  assert.ok(audit?.result.state === "applied");
+  const remaining = audit.versionChanges.filter(({ target }) => target.family !== "run" || target.runId !== sibling);
+  const positions = remaining.filter(change => change.before !== change.after).map(({ target }) => {
+    assert.ok(target.family === "run");
+    const id = lifecycleCommandId("operator-cancel", { commandId: stopId, runId: target.runId });
+    const row = journal.runRevisions(target.runId).find(entry => entry.commandId === id);
+    assert.ok(row?.position);
+    return row.position;
+  });
+  assert.ok(positions.length > 0);
+  assert.equal(cancelled.position < Math.min(...positions), true, "omission moves the inferred Stop start past its own terminal settlement");
+  const obscured = { lifecycleJournal: { ...journal, getCommand: (id: string) => id === cancelId ? undefined : journal.getCommand(id) } };
+  for (const overrides of [{}, obscured]) assert.equal(withChanges(() => remaining, overrides), false);
+}
+
 function checkEndedSettlement(authority: AuthorityRepositories, sibling: string, commandId: string) {
   const settlement = authority.runResults.getSettlement(sibling, 3);
   assert.ok(settlement !== undefined, "ended sibling settlement present at revision 3");
@@ -149,6 +174,7 @@ function checkSibling(evidence: Evidence, { root, sibling, state }: Sibling) {
     return;
   }
   if (state === "waiting") {
+    checkWaitingOmission(evidence, sibling);
     assert.equal(withChanges(omit, without(cancelId)), false);
     const parent = lifecycleCommandId("operator-cancel", { commandId: stopId, runId: root });
     const position = journal.runRevisions(root).find(row => row.commandId === parent)?.position;
