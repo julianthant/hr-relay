@@ -173,10 +173,9 @@ it("searches both sections of a parked stage without dimming the question", asyn
   let tools: LogTools | undefined;
   const navigation = (_jump: unknown, next: LogTools) => {
     tools = next;
-    return createElement(LogSearch, { tools: next, onOpenChange: () => undefined });
+    return createElement(LogSearch, { tools: next, onClose: () => undefined });
   };
   await mount(createElement(TooltipProvider, null, createElement(LogFeed, { steps, navigation })));
-  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Search logs"]')?.click());
   const field = document.querySelector<HTMLInputElement>('input[aria-label="Search logs"]');
   assert.ok(field);
   const enter = (shiftKey: boolean) => act(async () => {

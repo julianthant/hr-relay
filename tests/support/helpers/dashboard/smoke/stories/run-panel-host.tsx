@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { LinkedRunEntry } from "../../../../../../src/dashboard/surfaces/run-detail/linked-runs-model.js";
 import { claimedLogView } from "../../../../../../src/dashboard/surfaces/run-detail/logs/duo-wait-model.js";
+import { RunActionControls } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-sample-parts.js";
 import type { RunSummary } from "../../../../../../src/dashboard/surfaces/run-detail/data/run-data-model.js";
 import { RunStateChips } from "../../../../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
 import { queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
@@ -10,12 +11,23 @@ import type { LogTimelineStage } from "../../../../../../src/dashboard/surfaces/
 import { OperatorLabelContext } from "../../../../../../src/dashboard/state/operator-label.js";
 import { ROSTER_CONFLICT_RUN, ROSTER_SHARED_NUMBER_RUN } from "../../../../fixtures/dashboard/roster-conflict-run.js";
 import { withInlineCaptures } from "../../../../fixtures/dashboard/run-panel-story-fixtures.js";
+import { queueParentFixture } from "../../queue-parent-fixture.js";
 import type { Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
 
 export const noop = () => undefined;
 export const READY = "section[aria-label='Selected run logs']";
 export const DECISION_READY = "[data-decision-state]";
+
+export function childRunActions(name: string): ReactNode {
+  const running = queueStoryRow("running", 41);
+  const pause = { key: "pause", kind: "command", command: "pause", expectedVersion: running.rowRevision,
+    label: "Pause", intent: "neutral", icon: "pause", placement: ["footer"] };
+  const row = queueStoryRow("running", 41, { logTitle: name, parent: queueParentFixture("00000000-0000-4000-8000-000000000001"),
+    actions: [pause, ...running.actions] });
+  return <RunActionControls selection={{ row, workflowLabel: "Emergency Contact" }} onAction={noop}
+    retry={{ enabled: false, run: noop, onChild: undefined, onBatchMember: undefined }} />;
+}
 
 interface PanelProps {
   steps: readonly LogStep[];

@@ -505,6 +505,10 @@ append a result note and may continue a preview timeline; those transitions are 
 States are `completed`, `active`, `waiting`, `failed`, `pending`, `skipped`, and `cancelled`.
 The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A claimed run shows it with the first step's heading before any step logs. During a Duo wait, the step name stays above the hatched bar. One amber line below it shows “Duo · 11m 39s” with the live elapsed time. The Run Detail header omits the Needs Duo badge and its dot beside the name, leaving no gap. The DRY RUN badge stays visible for a dry run. The log entry under the step title reads “Approve the Duo push on your phone to sign in to &lt;system&gt;.” The log time column shows only the timestamp. A paused run marks the step it stopped in, or the last finished step, "Paused".
 
+Search logs opens on click as a field that floats over the timeline inside the Logs panel. The rest of the panel stays usable. The field takes focus,
+Enter and Shift+Enter move between matches, and Tab reaches it after the More actions button. Escape, Close search or a second click on Search logs clears the text, closes the field
+and returns focus to the Search logs button. While the logs are covered, the button and the open field are disabled. Another run starts with search closed.
+
 Each screenshot button is named by its capture time. When several captures in the view share a
 second, their names add the system and label or kind, then a number if those match too, as in
 "Browser 1 of 2". Data, Logs and the viewer use the same names. A viewer thumbnail puts the

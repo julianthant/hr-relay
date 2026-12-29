@@ -93,16 +93,11 @@
 .log-actions-menu.ds-menu-surface { width: 220px; padding: 6px; }
 .log-actions-menu .ds-menu-item { min-height: 36px; gap: 10px; padding-inline: 10px; }
 
-@container (max-width: 600px) {
-  .log-search-row { gap: 0; margin-inline: -10px; }
-  .log-search-row > span { gap: 0; }
-  .log-search-row .log-status { position: absolute; clip-path: inset(50%); }
-  .log-search-row button { min-width: 24px; width: 24px; padding-inline: 0; }
-}
-@container (max-width: 680px) {
-  .log-search-row [role="search"] button { min-width: 20px; width: 20px; }
-  .log-search-row [data-slot="search-field-group"] { gap: 0; padding-inline: 6px 2px; }
-  .log-search-row [data-slot="search-field-search-icon"] { display: none; }
+@container (max-width: 480px) {
+  .log-header-crowded { gap: 4px; margin-inline: -10px; }
+  .log-header-crowded > span, .log-header-crowded > .log-status > span { gap: 4px; }
+  .log-header-crowded > span:last-child { gap: 0; }
+  .log-header-crowded > span > button, .log-header-crowded > span > [role="group"] > button { width: 24px; }
 }
 .log-status .ds-table-dot > [role="img"] { width: 6px; height: 6px; }
 nav:has(> .log-strip):has(+ [data-log-notices]) { padding-bottom: 0; }
