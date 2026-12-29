@@ -86,30 +86,9 @@ function mutationRecords(path: string) {
   } finally { database.close(); }
 }
 
-async function interactiveJourney(origin: string, path: string, spawns: () => number) {
-  const client = createDashboardClient({ baseUrl: origin });
-  await client.readProfileSession();
-  const rows = (await client.dashboardDay(searchPartitionDay(now))).queueSurfaces;
-  const roster = rows.find(row => row.workflowId === "onboarding" && row.status === "awaiting-approval");
-  assert.ok(roster);
-  const detail = await client.runDetail(roster.runId);
-  const target = { runId: roster.runId, expectedVersion: detail.rowRevision };
-  const envelope = () => ({ commandId: randomUUID(), requestedAt: now.toISOString(), requestedBy: "local-operator", source: "dashboard" });
-  const before = mutationRecords(path);
-  for (const type of ["rename", "cancel"] as const) {
-    const result = await client.executeCommand({ ...envelope(), family: "run", type, target,
-      ...(type === "rename" ? { payload: { displayName: "Changed roster" } } : {}) });
-    assert.equal(result.state, "rejected");
-    assert.ok(result.state === "rejected" && result.code === "SAMPLE_RUN_REFUSED");
-    assert.deepEqual(mutationRecords(path), before);
-    assert.deepEqual(await client.runDetail(roster.runId), detail);
-    assert.equal(spawns(), 0);
-  }
-  const missing = await client.executeCommand({ ...envelope(), family: "run", type: "cancel",
-    target: { runId: randomUUID(), expectedVersion: 1 } });
-  assert.ok(missing.state === "rejected" && missing.code === "SAMPLE_RUN_REFUSED");
-  assert.deepEqual(mutationRecords(path), before);
-  assert.equal(spawns(), 0);
+const envelope = () => ({ commandId: randomUUID(), requestedAt: now.toISOString(), requestedBy: "local-operator", source: "dashboard" });
+
+async function exerciseLookupControls(client: ReturnType<typeof createDashboardClient>, path: string) {
   const plan = await client.submitStartPlan({ workflowId: "person-lookup", submissions: [{ emplId: lookupOnlyPeople.guest[1] }], dryRun: false,
     browserMode: "headless", captureBrowserScreenshots: false });
   assert.deepEqual(plan.refused, []);
@@ -136,6 +115,33 @@ async function interactiveJourney(origin: string, path: string, spawns: () => nu
     assert.deepEqual(mutationRecords(path).slice(0, 6), staleBefore.slice(0, 6));
     assert.deepEqual(await client.runDetail(control.runId), controlDetail);
   }
+  return { control, controlDetail, controlTarget };
+}
+
+async function interactiveJourney(origin: string, path: string, spawns: () => number) {
+  const client = createDashboardClient({ baseUrl: origin });
+  await client.readProfileSession();
+  const rows = (await client.dashboardDay(searchPartitionDay(now))).queueSurfaces;
+  const roster = rows.find(row => row.workflowId === "onboarding" && row.status === "awaiting-approval");
+  assert.ok(roster);
+  const detail = await client.runDetail(roster.runId);
+  const target = { runId: roster.runId, expectedVersion: detail.rowRevision };
+  const before = mutationRecords(path);
+  for (const type of ["rename", "cancel"] as const) {
+    const result = await client.executeCommand({ ...envelope(), family: "run", type, target,
+      ...(type === "rename" ? { payload: { displayName: "Changed roster" } } : {}) });
+    assert.equal(result.state, "rejected");
+    assert.ok(result.state === "rejected" && result.code === "SAMPLE_RUN_REFUSED");
+    assert.deepEqual(mutationRecords(path), before);
+    assert.deepEqual(await client.runDetail(roster.runId), detail);
+    assert.equal(spawns(), 0);
+  }
+  const missing = await client.executeCommand({ ...envelope(), family: "run", type: "cancel",
+    target: { runId: randomUUID(), expectedVersion: 1 } });
+  assert.ok(missing.state === "rejected" && missing.code === "SAMPLE_RUN_REFUSED");
+  assert.deepEqual(mutationRecords(path), before);
+  assert.equal(spawns(), 0);
+  const { control, controlDetail, controlTarget } = await exerciseLookupControls(client, path);
   const mixedBefore = mutationRecords(path);
   const spawnCount = spawns();
   for (const targets of [[controlTarget, target], [target, controlTarget],

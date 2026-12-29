@@ -179,7 +179,8 @@ it("counts the reviews of hires started together once, on the first card that wa
 it("keeps a hire with an I-9 lookup in the count of its start", async () => {
   const { opened, draw, press } = queue();
   const [hire, lookup] = group(10, "Ann", WAITS, [["Ann lookup", "done"]]);
-  await draw([QueueSurfaceWireSchema.parse({ ...hire, ...startSession(90) }), lookup, run(1, "Ben", WAITS, startSession(90))]);
+  await draw([run(20, "Ben", WAITS, startSession(90)), QueueSurfaceWireSchema.parse({ ...hire, ...startSession(90) }), lookup]);
+  assert.deepEqual(reviewCards(), [uuid(10)]);
   assert.deepEqual(reviewTexts(), ["2 need review"]);
   await press();
   await press();
