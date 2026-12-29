@@ -1,3 +1,4 @@
+import { requireResumeSource } from "./held-check-resume-source.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { queuedCheckControl } from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
 import { vi } from "vitest";
@@ -176,7 +177,6 @@ export function checkResumeSources(input: { clock: Clock; path: string; recovery
   const { runId, workflow } = run.envelope;
   const service = new RunRecordService({ database, clock, ids: { uuid: randomUUID }, resolveDescriptor: resolve,
     publishQueued: () => assert.fail("unexpected queue publication") });
-  const transact = database.withAuthorityTransaction.bind(database);
   const hold = vi.spyOn(launch, "launchRefusal").mockReturnValue("Synthetic launch hold");
   try {
     const { workerId } = testWorkerLifetime(database, home, 1);
@@ -189,23 +189,7 @@ export function checkResumeSources(input: { clock: Clock; path: string; recovery
     const siblings = database.authority.runs.listChildren(run.envelope.parent?.runId ?? runId);
     if (run.pause) assert.equal(queuedCheckControl(database.authority, run, resolve(workflow)), "resume");
     for (const command of commands) {
-      const intercept = vi.spyOn(database, "withAuthorityTransaction").mockImplementation(
-        <Result>(work: (repositories: AuthorityRepositories) => Result) => transact(repositories => work({
-          ...repositories, commandAudits: { ...repositories.commandAudits, findByCommand: id =>
-            id === command ? undefined : repositories.commandAudits.findByCommand(id) },
-        })));
-      try {
-        if (run.pause) {
-          assert.equal(database.withAuthorityTransaction(repos => queuedCheckControl(repos, run, resolve(workflow))), "held");
-          assert.equal(service.resumePaused({ commandId: randomUUID(), runId, expectedVersion: run.version }).state, "refused");
-        } else {
-          claim();
-          assert.equal(coldPreflightRecheckPort(service).restoreColdPreflightRechecks([run], home), false);
-        }
-        assert.deepEqual(database.authority.runs.get(runId), run);
-        assert.deepEqual(database.authority.writeIntents.listByRun(runId), intents);
-        assert.deepEqual(database.authority.runs.listChildren(run.envelope.parent?.runId ?? runId), siblings);
-      } finally { intercept.mockRestore(); }
+      requireResumeSource({ database, service, run, resolve, home, claim, intents, siblings }, command);
     }
     if (input.recovery === "held") claim();
     if (input.recovery === "cold") assert.equal(coldPreflightRecheckPort(service).restoreColdPreflightRechecks([run], home), true);

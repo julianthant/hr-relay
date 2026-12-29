@@ -1,3 +1,4 @@
+import { requireRetryHistory } from "../../../support/helpers/backend/held-check-retry-history.js";
 import * as passive from "../../../../src/rules/workflow/read-replay.js";
 import * as installed from "../../../../src/backend/runs/lifecycle/held-check-retry.js";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
@@ -481,23 +482,7 @@ async function interruptedRetry({ h, descriptor, parked, runId }: Awaited<Return
     assert.deepEqual((await h.resume()).outcomes, [{ state: "abandoned", runId, reason: "paused" }]);
   } finally { spy.mockRestore(); }
   const { database } = h.restart();
-  const { runs, runStateFacts } = database.authority;
-  const paused = runs.get(runId);
-  assert.ok(paused?.pause?.state === "paused");
-  const rows = runStateFacts.list(runId);
-  const prefix = `${paused.envelope.traceId}/eligible#${paused.claimGeneration}.`;
-  const ends = rows.flatMap(({ fact }) => fact.kind === "step-finished" && fact.execution.startsWith(prefix) ? [[fact.execution, fact.outcome]] : []);
-  assert.deepEqual(ends, stop === "backoff" ? [[prefix + "1", "failed"]] : [[prefix + "1", "failed"], [prefix + "2", stop]]);
-  if (stop === "cancelled") {
-    const exhausted = rows.map(row => row.fact.kind === "step-finished" && row.fact.execution === prefix + "2"
-      ? { ...row, fact: { ...row.fact, outcome: "failed" as const, notRunReason: null } } : row);
-    rejectCheckDamage({ database, clock: h.clock }, descriptor, runId, { runStateFacts: { ...runStateFacts, list: () => exhausted } });
-  }
-  const damaged = rows.filter(({ fact }) => fact.kind !== "step-finished" || fact.execution !== prefix + "1");
-  rejectCheckDamage({ database, clock: h.clock }, descriptor, runId, { runStateFacts: { ...runStateFacts, list: () => damaged } });
-  const wrong = rows.map(row => "execution" in row.fact && row.fact.execution === prefix + "1"
-    ? { ...row, fact: { ...row.fact, execution: prefix + "3" } } : row);
-  rejectCheckDamage({ database, clock: h.clock }, descriptor, runId, { runStateFacts: { ...runStateFacts, list: () => wrong } });
+  requireRetryHistory({ database, clock: h.clock }, descriptor, runId, stop);
   recoverInterruptedCheck({ ...h, database }, parked, descriptor, recovery);
   assert.deepEqual(h.world.events, stop === "backoff" ? [] : ["read:absent"]);
 }

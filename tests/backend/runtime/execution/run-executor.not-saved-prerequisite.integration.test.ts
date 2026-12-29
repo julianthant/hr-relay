@@ -469,6 +469,27 @@ it.each(["cold", "held"] as const)("restores a continued settled draft without a
   assert.equal(clicks(), 2);
 });
 
+function interruptHistory(history: typeof histories[number], world: Awaited<ReturnType<typeof parkedSecondSave>>["h"]["world"],
+  { crash, abort, stopCheck }: { crash: () => void; abort: () => void; stopCheck: () => void }) {
+  if (history === "lost read") world.onRead = hook(history, crash, "worker exited");
+  if (history === "aborted read") world.onRead = hook(history, abort);
+  if (history === "lost prepare") world.onPrepare = hook(history, crash, "worker exited");
+  if (history === "failed read") failSourceBoundReadCalls(world, [2]);
+  if (history.endsWith("stopped lookup")) world.onProbe = hook(history, stopCheck);
+  return async () => {
+    if (history === "lost commit") crash();
+    if (history === "stopped commit") stopCheck();
+    if (history === "failed commit") throw new Error("Synthetic refusal before fence");
+    if (history === "aborted commit") abort();
+  };
+}
+
+function interruptionMessage(history: typeof histories[number]) {
+  if (history === "failed read") return UNREAD;
+  if (history === "failed commit") return NOT_STARTED;
+  return history.startsWith("stopped") ? STOPPED : INTERRUPTED;
+}
+
 it.each(histories.flatMap(history => (["cold", "held"] as const).map(recovery => ({ history, recovery }))))(
   "restores a fresh Not saved through $recovery after $history", async ({ history, recovery }) => {
     const read = history.endsWith(" read");
@@ -485,10 +506,6 @@ it.each(histories.flatMap(history => (["cold", "held"] as const).map(recovery =>
     if (read) clock.advanceWall(READ_AGE_LIMIT_MS + 1);
     else world.probeResults.push(submitAbsence());
     answerNotSaved();
-    if (history === "lost read") world.onRead = hook(history, starts.crash, "worker exited");
-    if (history === "aborted read") world.onRead = hook(history, abort);
-    if (history === "lost prepare") world.onPrepare = hook(history, starts.crash, "worker exited");
-    if (history === "failed read") failSourceBoundReadCalls(world, [2]);
     const stopCheck = () => {
       const current = database.authority.runs.get(runId);
       assert.ok(current?.lifecycle.state === "running");
@@ -498,19 +515,13 @@ it.each(histories.flatMap(history => (["cold", "held"] as const).map(recovery =>
       assert.equal(database.authority.runs.get(runId)?.version, current.version + 1);
       if (history === "lost stopped lookup") starts.crash();
     };
-    if (history.endsWith("stopped lookup")) world.onProbe = hook(history, stopCheck);
-    const beforeFence = async () => {
-      if (history === "lost commit") starts.crash();
-      if (history === "stopped commit") stopCheck();
-      if (history === "failed commit") throw new Error("Synthetic refusal before fence");
-      if (history === "aborted commit") abort();
-    };
+    const beforeFence = interruptHistory(history, world, { crash: starts.crash, abort, stopCheck });
     await h.resume(undefined, undefined, history.endsWith("commit") ? beforeFence : undefined, worker.signal);
     if (history.startsWith("aborted")) starts.crash();
     assert.deepEqual(starts.refusals, []);
     assert.equal(starts.count(), history.startsWith("lost") || history.startsWith("aborted") ? 1 : 0);
     const { run, intent } = parked();
-    assert.equal(intent.message, history === "failed read" ? UNREAD : history === "failed commit" ? NOT_STARTED : history.startsWith("stopped") ? STOPPED : INTERRUPTED);
+    assert.equal(intent.message, interruptionMessage(history));
     assert.equal(intent.currentAttemptId, currentAttemptId);
     assert.equal(intent.recheck, undefined);
     const damage = damagedRenewal(database.authority, { run, intent }, history, stop);
