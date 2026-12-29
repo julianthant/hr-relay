@@ -26,18 +26,19 @@ function moveChoice(event: KeyboardEvent<HTMLButtonElement>) {
   next.click();
 }
 
-export function PickRadio({ label, selected, active, disabled, onPick, children }: {
-  label: string; selected: boolean; active: boolean; disabled: boolean; onPick: () => void; children?: ReactNode;
+export function PickRadio({ label, describedBy, selected, active, disabled, onPick, className, children }: {
+  label: string; describedBy?: string; selected: boolean; active: boolean; disabled: boolean; onPick: () => void; className?: string; children?: ReactNode;
 }) {
   return <button type="button" role="radio" tabIndex={active ? 0 : -1} onKeyDown={moveChoice}
-    aria-checked={selected} aria-label={label} disabled={disabled} onClick={event => {
+    aria-checked={selected} aria-label={label} aria-describedby={describedBy} disabled={disabled} onClick={event => {
       event.stopPropagation();
       onPick();
     }}
     className={cn("block outline-none focus-visible:ring-2 focus-visible:ring-ui-info", selected ? "text-ui-info" : "text-ui-muted",
-      children === undefined ? "rounded-full" : "flex min-w-0 items-start gap-2 rounded-md py-[3px] text-left @min-[421px]:-my-[3px] [&>svg]:mt-0.5 [&>svg]:shrink-0")}>
+      children === undefined ? "rounded-full" : "flex min-w-0 items-start gap-2.5 rounded-md p-2 text-left [&>svg]:mt-0.5 [&>svg]:shrink-0",
+      children !== undefined && !selected && "enabled:hover:bg-ui-fill", className)}>
     {selected ? <CircleCheck aria-hidden className="size-3.5" /> : <Circle aria-hidden className="size-3.5" />}
-    {children !== undefined && <span className="min-w-0 font-medium text-ui-primary">{children}</span>}
+    {children !== undefined && <span className="flex min-w-0 flex-col gap-0.5 text-ui-primary [overflow-wrap:anywhere]">{children}</span>}
   </button>;
 }
 
