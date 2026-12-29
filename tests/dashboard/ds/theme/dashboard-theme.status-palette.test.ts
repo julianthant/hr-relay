@@ -79,7 +79,6 @@ const STANDS = [
   { mode: "dark dialog or menu", colors: { ...ui(theme, DARK), ...ui(theme, RAISED) }, tint: tint(DARK) },
 ];
 
-const CALENDAR_HOVER = /\.date-picker__trigger:hover \{ background: var\(--([a-z0-9-]+)\)/u;
 const HOVERS = [
   {
     control: "the Assistant launcher",
@@ -92,12 +91,6 @@ const HOVERS = [
     file: "surfaces/sessions/add-workers.tsx",
     rest: /border-ui-stroke bg-(ui-[a-z-]+)/u,
     hover: /const STEP_BUTTON = "[^"]* hover:bg-(ui-[a-z-]+)/u,
-  },
-  {
-    control: "the calendar button in a date field",
-    file: "ds/theme/tokens.css",
-    rest: /\.ds-date-picker \{[^}]*--field: var\(--([a-z0-9-]+)\)/u,
-    hover: CALENDAR_HOVER,
   },
 ];
 
@@ -163,13 +156,14 @@ describe("dashboard status palette", () => {
     }
   });
 
-  it.each(STANDS)("distinguishes the calendar button while keeping the hovered date field edge quiet on a $mode", ({ colors }) => {
+  it.each(STANDS)("leaves the calendar button unfilled and the hovered date field quiet on a $mode", ({ colors }) => {
     const file = "ds/theme/tokens.css";
     const group = fill(file, /\.ds-date-picker \{[^}]*--field-hover: var\(--([a-z0-9-]+)\)/u);
     const edge = fill(file, /\.ds-date-picker \{[^}]*--field-border-hover: var\(--([a-z0-9-]+)\)/u);
-    const trigger = fill(file, CALENDAR_HOVER);
+    const rest = fill(file, /\.ds-date-picker \{[^}]*--field: var\(--([a-z0-9-]+)\)/u);
     assert.match(tokens, /\.ds-date-picker \.date-input-group:hover[^{]*\{\s*background: var\(--field-hover\)/u);
-    assert.notEqual(paint(colors, trigger), paint(colors, group));
+    assert.doesNotMatch(tokens, /\.date-picker__trigger[^{]*:hover/u);
+    assert.equal(paint(colors, group), paint(colors, rest));
     assert.equal(paint(colors, edge), named(colors, "stroke"));
   });
 
