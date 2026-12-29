@@ -46,7 +46,6 @@ import { createOperatorProjection, createOperatorRunDetail } from "../../../src/
 import { boundProfileAdmission } from "../../support/helpers/admission-fixture.js";
 import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
-
 const standardReferenceStages = ["start", "crm-source", "hire-plan", "ucpath-source", "hire-subject", "write-plan"];
 const referenceStages = [
   ...expectedReferenceStages([...standardReferenceStages, "hire-receipt"]),
@@ -55,7 +54,6 @@ const referenceStages = [
 const descriptor = compileWorkflow(onboardingWorkflow).descriptor;
 const nodes = descriptorRuntimeNodes(descriptor);
 const plan = OnboardingReadHirePlan.output.parse(OnboardingReadHirePlan.example);
-
 describe("onboarding workflow", () => {
   it("onboarding/crm-extraction — binds the real CRM task output to the snapshot-backed hire plan", async () => {
     const result = await readCrmHirePlan(nodes);
@@ -231,7 +229,9 @@ describe("onboarding workflow", () => {
 });
 
 const { harness, cleanup } = createOnboardingWriteWorld();
+const hireWorld = createOnboardingWriteWorld({ hireOnly: true });
 afterEach(cleanup);
+afterEach(hireWorld.cleanup);
 
 it("onboarding/write-transactions — saves the profile and remote record through separate fenced, verified writes", async () => {
   const h = await harness(), run = await h.run();
@@ -421,7 +421,7 @@ it("previews the entire three-write sequence with a labelled Tracker Profile ID 
 
 for (const fault of [{ submitFailure: new Error("synthetic lost hire response") }, { approvalStatus: "Denied" as const }]) {
   it(`parks an unproved hire submission (${fault.approvalStatus ?? "lost response"}) without a second submit`, async () => {
-    const h = await harness({}, fault), run = await h.run();
+    const h = await hireWorld.harness({}, fault), run = await h.run();
     assert.equal(run.lifecycle.state, "parked-write");
     assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 1);
     const retry = await h.run(); assert.ok(retry.lifecycle.state === "terminal" && retry.lifecycle.outcome === "failed");
