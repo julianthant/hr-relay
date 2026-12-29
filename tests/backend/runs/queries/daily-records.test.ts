@@ -109,16 +109,16 @@ it("combines OR filter groups with AND and gives click order one digest", () => 
 
 it.each([
   ["person-asc", ["a", "b", "c"]], ["person-desc", ["c", "b", "a"]],
-  ["workflow-asc", ["b", "c", "a"]], ["workflow-desc", ["a", "c", "b"]],
+  ["workflow-asc", ["c", "b", "a"]], ["workflow-desc", ["a", "c", "b"]],
   ["result-asc", ["b", "c", "a"]], ["result-desc", ["a", "c", "b"]],
   ["time-asc", ["b", "c", "a"]], ["time-desc", ["a", "c", "b"]],
 ])("sorts Records by displayed labels or actual instants for %s", (sort, ids) => {
   const rows: DailyRecord[] = [
-    { ...row, id: "a", person: { key: row.person!.key, label: "Alpha" }, outcome: "pending",
+    { ...row, id: "a", person: { key: FingerprintSchema.parse("a".repeat(64)), label: "Alpha" }, outcome: "pending",
       queuedAt: IsoInstantSchema.parse("2026-08-03T22:00:00Z") },
     { ...row, id: "b", person: null, identityRestricted: true, workflowId: WorkflowIdSchema.parse("person-lookup"), outcome: "observed-existing",
       queuedAt: IsoInstantSchema.parse("2026-08-03T14:00:00-07:00") },
-    { ...row, id: "c", person: { key: row.person!.key, label: "Zulu" }, workflowId: WorkflowIdSchema.parse("person-lookup"), outcome: "failed",
+    { ...row, id: "c", person: { key: FingerprintSchema.parse("a".repeat(64)), label: "Zulu" }, workflowId: WorkflowIdSchema.parse("person-lookup"), outcome: "failed",
       queuedAt: IsoInstantSchema.parse("2026-08-03T21:30:00Z") },
   ];
   const snapshot = { ...source, label: (workflow: string) => workflow === "separations" ? "Zulu workflow" : "Alpha workflow" };

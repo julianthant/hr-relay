@@ -200,3 +200,76 @@ it.each(["schema", "parent-trace"] as const)("names a run with stored %s damage 
     } finally { await lanes.close(); }
   } finally { await f.dispose(); }
 });
+
+it.each(["direct", "lane"] as const)("pages and exports grouped results in one workflow through the %s Records reader", async mode => {
+  const f = await foundationFixture();
+  const lanes = mode === "lane" ? createComposedDashboardReadHost({
+    admission: f.profile.admission, database: f.db, clock: f.clock, lanes: ["navigation", "search"],
+  }) : undefined;
+  try {
+    const runIds = Array.from({ length: 105 }, (_, index) => enqueue(f, 6000 + index,
+      new Date(Date.parse("2026-08-03T18:00:00Z") + index * 1000).toISOString()));
+    const cancelled = runIds.at(-1);
+    if (cancelled === undefined) throw new Error("missing cancellation fixture");
+    expect(testRunService(f.db, f.clock).transition({ commandId: id(6200), runId: cancelled, expectedVersion: 1,
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: f.clock.now().toISOString() } }).state).toBe("applied");
+    enqueue(f, 6201, "2026-08-02T18:00:00Z");
+    insertMeasuredSearchRun(f.db, { authorityPath: f.path, seed: 6202, enqueuedAt: "2026-08-03T18:00:00Z" });
+    const app: DashboardApp = new Hono();
+    const reader = lanes === undefined ? createDailyRecordsReader({
+      database: f.db, records: WORKFLOW_RECORDS, sourceIdentity: "synthetic-profile", clock: f.clock, personKey: "f".repeat(64), labels: {},
+    }) : composeShellLaneReads(lanes, new Uint8Array(32).fill(5)).dailyRecords;
+    registerDailyRecordsRoute(app, reader);
+    app.onError((error, c) => {
+      const failure = failureStatus(error);
+      return c.json(failure.body, failure.status);
+    });
+    const { outcome: _outcome, ...base } = query;
+    const selected = { ...base, outcomes: ["pending", "cancelled"], sort: "time-asc" };
+    const read = async (selection: unknown) => {
+      const response = await app.request("/api/v1/records/daily/search", {
+        method: "POST", headers: OPERATOR_JSON_HEADERS, body: JSON.stringify(selection),
+      });
+      expect(response.status, await response.clone().text()).toBe(200);
+      return DailyRecordsWireSchema.parse(await response.json());
+    };
+    const before = f.db.getMeta();
+    const first = await read(selected);
+    expect(first.selection).toEqual({ from: base.from, to: base.to, workflow: base.workflow,
+      outcomes: ["cancelled", "pending"], sort: "time-asc" });
+    expect(first.rows.map(row => row.runId)).toEqual(runIds.slice(0, 100));
+    const second = await read({ ...selected, outcomes: ["cancelled", "pending"], offset: 100, selectionDigest: first.selectionDigest });
+    expect(second.rows.map(row => row.runId)).toEqual(runIds.slice(100));
+    expect(second.totals.records).toBe(105);
+    const multi = await read({ ...selected, workflow: undefined, workflowIds: ["separations", "person-lookup"] });
+    expect(multi.totals.records).toBe(106);
+    expect(new Set(multi.rows.map(row => row.workflowId))).toEqual(new Set(["person-lookup", "separations"]));
+    for (const scope of ["day", "range", "workbook"] as const) {
+      const scopeQuery = scope === "range" ? { ...selected, from: "2026-08-02" } : selected;
+      const visible = await read(scopeQuery);
+      const selection = { ...scopeQuery, selectionDigest: visible.selectionDigest };
+      for (const format of ["csv", "xlsx"] as const) {
+        const result = await postExport(app, { selection, scope, format });
+        expect(result.status, await result.clone().text()).toBe(200);
+        const rows = format === "csv" ? (await result.text()).trimEnd().split("\r\n").slice(1).map(line => line.split(","))
+          : (await readXlsxFile(Buffer.from(await result.arrayBuffer()))).flatMap(sheet => sheet.data.slice(1));
+        expect(rows).toHaveLength(scope === "day" ? 105 : scope === "range" ? 106 : 107);
+        expect(rows.every(row => row[1] === "Person Lookup" && ["Pending", "Cancelled"].includes(String(row[2])))).toBe(true);
+        const selectedDay = rows.filter(row => row[0] === "2026-08-03");
+        expect(selectedDay[0]?.[12]).toBe("2026-08-03T18:00:00.000Z");
+        expect(selectedDay.at(-1)?.[2]).toBe("Cancelled");
+        expect(JSON.stringify(rows)).not.toContain(cancelled);
+        const stale = await postExport(app, { selection: { ...selection, sort: "time-desc" }, scope, format });
+        expect(stale.status).toBe(503);
+        expect(stale.headers.has("content-disposition")).toBe(false);
+        expect((await postExport(app, { selection: { ...selection, outcomes: ["pending", "failed"] }, scope, format })).status).toBe(503);
+        expect((await postExport(app, { selection: { ...selection, workflow: undefined,
+          workflowIds: ["person-lookup", "separations"] }, scope, format })).status).toBe(400);
+      }
+    }
+    expect(f.db.getMeta()).toEqual(before);
+  } finally {
+    await lanes?.close();
+    await f.dispose();
+  }
+});
