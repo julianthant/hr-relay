@@ -21,6 +21,7 @@ import {
 } from "../../../support/helpers/backend/person-lookup-receipt-database.js";
 import { createStepOmissionTestWorld } from "../../../support/helpers/backend/step-omission-world.js";
 import { trustWorld } from "../../../support/helpers/backend/trust-authority-fixture.js";
+import { uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import {
   personLookupDescriptor,
   separationsIdentityCheckDescriptor,
@@ -28,14 +29,12 @@ import {
 } from "../../../support/helpers/registered-workflows.js";
 
 function assertWholeReceipt(receipt: RunEvidenceReceipt, expectedSha256: string): void {
-  // Hash the canonical receipt so every field and the order of every lane are pinned.
   const digest = createHash("sha256").update(canonicalJsonStringify(receipt)).digest("hex");
   assert.equal(digest, expectedSha256, "canonical receipt bytes changed");
 }
 
 function withFixedConfig(run: RunRecord, result: RunResultRecord | undefined) {
   assert.ok(result, "the settled fixture must have a result");
-  // The SQLite fixture hashes host paths into its config fingerprint.
   return {
     run: { ...run, envelope: { ...run.envelope, configFingerprint: CONFIG_FINGERPRINT } },
     result: { ...result, configFingerprint: CONFIG_FINGERPRINT },
@@ -102,6 +101,9 @@ it("pins the whole receipt for a terminal failure", async () => {
   const world = await trustWorld();
   try {
     const run = world.fail(world.create(1), 2);
+    assert.equal(run.envelope.runId, uuidOf(900));
+    assert.equal(run.envelope.traceId, "pl-100000-0384");
+    assert.equal(run.envelope.dryRun, true);
     assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
     const { failureId } = run.lifecycle;
     assert.ok(failureId);
@@ -114,6 +116,7 @@ it("pins the whole receipt for a terminal failure", async () => {
 
     assert.deepEqual(receipt.failure, { state: "present", value: failureId });
     assertWholeReceipt(receipt, "9758660a9d858870be0480b0c241b18395fe55d2bca58086055a9af6382f0d88");
+    assert.equal(world.create(3).envelope.runId, uuidOf(901));
   } finally {
     await world.dispose();
   }
