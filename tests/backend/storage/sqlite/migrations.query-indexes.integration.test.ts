@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "vitest";
 import { z } from "zod";
 import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/sqlite/authority-upgrades.js";
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
+import { verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import { insertNativeCommand } from "../../../../src/backend/storage/sqlite/command-record-row.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, QUERY_INDEXES, QUERY_INDEX_MIGRATION, QUERY_INDEX_SCHEMA_VERSION, SCHEMA_37_QUERY_INDEXES, SQLITE_MIGRATIONS, auditMigrationTableCoverage, migrationTableNames } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { restoreSchema36QueryIndexes } from "../../../support/fixtures/storage/historical-run-schema.js";
-import { storageRecoveryFixture } from "../../../support/helpers/integration/storage-recovery-fixture.js";
+import { commandFixture } from "../../../support/helpers/backend/command-kernel-plans.js";
+import { storageRecoveryFixture, storageTree } from "../../../support/helpers/integration/storage-recovery-fixture.js";
 
 const AT = "2026-11-17T00:00:00.000Z";
 const REPLAY = "SELECT * FROM run_checkpoints WHERE workflow = ? AND item_id = ? ORDER BY attempt, claim_generation, node_id";
@@ -123,4 +128,59 @@ it("upgrades schema 65 to the fresh save decision index without changing command
   assert.ok(indexNames(prior).includes(index));
   assert.deepEqual(schemaObjects(prior), schemaObjects(fresh));
   assert.deepEqual(evidence(), before);
+});
+
+it("backs up schema 65 and preserves save decision evidence across two offline upgrades", async () => {
+  const f = await storageRecoveryFixture(7);
+  try {
+    const index = "commands_target_write_attempt_idx";
+    const evidence = (database: DatabaseSync) => database.prepare("SELECT rowid,* FROM commands ORDER BY rowid").all();
+    using fresh = new DatabaseSync(":memory:");
+    const seed = () => {
+      using database = new DatabaseSync(f.path);
+      database.exec("PRAGMA foreign_keys=ON");
+      for (const migration of SQLITE_MIGRATIONS) {
+        for (const sql of migration.statements) {
+          fresh.exec(sql);
+          if (migration.version > 7 && migration.version <= 65) database.exec(sql);
+        }
+      }
+      database.exec("UPDATE database_states SET schema_version=65");
+      database.exec("PRAGMA user_version=65");
+      assert.equal(insertNativeCommand(database, commandFixture("run", "resolve-write-absent")), 1);
+      assert.equal(inspectNativeAuthority(database, 65).schemaVersion, 65);
+      assert.equal(indexNames(database).includes(index), false);
+      return { schema: schemaObjects(database), commands: evidence(database) };
+    };
+    const before = seed();
+    assert.equal(before.commands.length, 1);
+    const upgrade = await f.run();
+    assert.equal(upgrade.state, "upgraded");
+    assert.equal(upgrade.fromSchemaVersion, 65);
+    assert.equal(upgrade.toSchemaVersion, 66);
+    const directory = join(f.root, "backups", "authority");
+    const manifests = readdirSync(directory).filter(name => name.endsWith(".manifest.json"));
+    assert.equal(manifests.length, 1);
+    const backup = await verifyBackupManifestAtPath(f.admission, join(directory, manifests[0]));
+    assert.equal(backup.manifest.schemaVersion, 65);
+    {
+      using prior = new DatabaseSync(backup.backupPath, { readOnly: true });
+      assert.deepEqual(schemaObjects(prior), before.schema);
+      assert.deepEqual(evidence(prior), before.commands);
+    }
+    const checkReopen = () => {
+      using reopened = new DatabaseSync(f.path, { readOnly: true });
+      assert.equal(inspectNativeAuthority(reopened).schemaVersion, 66);
+      assert.deepEqual(schemaObjects(reopened), schemaObjects(fresh));
+      assert.deepEqual(indexNames(reopened).filter(name => name === index), [index]);
+      assert.deepEqual(evidence(reopened), before.commands);
+    };
+    checkReopen();
+    const upgraded = readFileSync(f.path);
+    const backups = storageTree(directory);
+    assert.equal((await f.run()).state, "already-upgraded");
+    assert.deepEqual(readFileSync(f.path), upgraded);
+    assert.deepEqual(storageTree(directory), backups);
+    checkReopen();
+  } finally { await f.dispose(); }
 });
