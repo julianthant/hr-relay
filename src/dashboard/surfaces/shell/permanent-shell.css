@@ -111,6 +111,7 @@
 }
 :is(.queue-row-lines, .queue-member):has(.queue-row-buttons button) .queue-row-end { visibility: var(--queue-end, visible); }
 [data-queue-member-word] > svg { visibility: var(--queue-mark, inherit); }
+[data-queue-member-word][data-done] > svg,
 [data-queue-batch-id] [data-queue-members]:not([data-queue-members="folded"]) [data-queue-member-word][data-cancelled] > svg { visibility: inherit; }
 .queue-options-menu.ds-menu-surface { width: var(--ds-w-popover-md); }
 :is(.queue-options-menu, .queue-options-sub).ds-menu-surface { padding-block: var(--ds-space-snug); }
