@@ -241,6 +241,11 @@ it.each(["direct", "lane"] as const)("pages and exports grouped results in one w
     const second = await read({ ...selected, outcomes: ["cancelled", "pending"], offset: 100, selectionDigest: first.selectionDigest });
     expect(second.rows.map(row => row.runId)).toEqual(runIds.slice(100));
     expect(second.totals.records).toBe(105);
+    const stalePage = await app.request("/api/v1/records/daily/search", {
+      method: "POST", headers: OPERATOR_JSON_HEADERS,
+      body: JSON.stringify({ ...selected, sort: "time-desc", offset: 100, selectionDigest: first.selectionDigest }),
+    });
+    expect(stalePage.status).toBe(503);
     const multi = await read({ ...selected, workflow: undefined, workflowIds: ["separations", "person-lookup"] });
     expect(multi.totals.records).toBe(106);
     expect(new Set(multi.rows.map(row => row.workflowId))).toEqual(new Set(["person-lookup", "separations"]));
