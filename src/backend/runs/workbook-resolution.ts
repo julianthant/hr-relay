@@ -17,7 +17,7 @@ import { rejectCommandRequest } from "./commands/command-refusal.js";
 import { batchReferenceRows, isBatchReferenceWorkflow, type BatchCandidate, type BatchRows } from "./workbook-references.js";
 import { onboardingReference } from "./workbook-events.js";
 import { batchReferenceSelections, completeBatchChoice } from "./workbook-audit.js";
-import { referenceOfOperation, appendReceipt, capturedOperations, resolvingEntry, liveCandidates, liveOperationCandidates, expectedSourceChange } from "./workbook-operations.js";
+import { referenceOfOperation, appendReceipt, capturedOperations, resolvingEntry, liveRosterSources, liveOperationCandidates, expectedSourceChange } from "./workbook-operations.js";
 import type { RunWorkbookServiceDeps } from "./workbook-reads.js";
 
 type ReferenceCommand = Extract<CommandRequest, { type: "resolve-workbook-reference-row" }>;
@@ -114,11 +114,16 @@ export function resolveReference(repositories: AuthorityRepositories, command: R
 
 function resolveRoster(repositories: AuthorityRepositories, run: RunRecord, command: ReferenceCommand, capturedAt: string) {
   const { chosen, binding, group } = rosterSource(run, command);
-  let live: ReturnType<typeof liveCandidates>;
-  try { live = liveCandidates(repositories, chosen, binding.rowKey.email); }
+  let sources: ReturnType<typeof liveRosterSources>;
+  try { sources = liveRosterSources(repositories, group, binding.rowKey.email); }
   catch (cause) {
     if (!expectedSourceChange(cause)) throw cause;
     rejectCommandRequest(command, "invalid-state", cause.message);
+  }
+  const anchor = sources.find(source => source.member.digest === command.target.referenceDigest);
+  const live = sources.find(source => source.member.digest === chosen.digest)?.live;
+  if (anchor?.live.version !== command.target.workbookVersion || live === undefined) {
+    rejectCommandRequest(command, "invalid-state", "The captured roster reference changed.");
   }
   const selected = live.candidates.find(candidate => candidate.sheetId === command.payload.sheetId && candidate.rowId === command.payload.rowId);
   const expectedVersion = command.payload.workbookVersion ?? command.target.workbookVersion;

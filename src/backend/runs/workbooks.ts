@@ -17,7 +17,7 @@ import { ONBOARDING_ROSTER_GATE_ID } from "../../models/workflows/onboarding/ros
 import { batchReferenceRows, isBatchReferenceWorkflow } from "./workbook-references.js";
 import { onboardingReference, pendingReferenceNative, queuedReferenceNative } from "./workbook-events.js";
 import { authenticateOnboardingRosterExecution, authenticateBatchReferenceExecution, batchReferenceSelections } from "./workbook-audit.js";
-import { referenceOfOperation, rowAnswer, operationEventId, capturedOperations, resolvingEntry, liveCandidates, liveOperationCandidates, expectedSourceChange } from "./workbook-operations.js";
+import { referenceOfOperation, rowAnswer, operationEventId, capturedOperations, resolvingEntry, liveRosterSources, liveOperationCandidates, expectedSourceChange } from "./workbook-operations.js";
 import { resolveReference, resolve, liveBatchCandidates, batchCandidateWire } from "./workbook-resolution.js";
 import { write, writeCopies } from "./workbook-writes.js";
 import { read, readReferenceFields, type RunWorkbookServiceDeps } from "./workbook-reads.js";
@@ -99,11 +99,10 @@ function rosterPicks(repositories: AuthorityRepositories, { group, binding, refe
   let picks: PickCandidate[];
   let anchorVersion: number | undefined;
   try {
-    picks = group.flatMap(member => {
-      const live = liveCandidates(repositories, member, binding.rowKey.email);
+    picks = liveRosterSources(repositories, group, binding.rowKey.email).flatMap(({ member, live }) => {
       if (member.digest === reference.digest) anchorVersion = live.version;
       return live.candidates.map(match => ({ sheetId: match.sheetId, rowId: match.rowId,
-          label: group.length > 1 ? `${member.value.snapshot.type.name} · ${match.label}` : match.label,
+          label: match.label,
           rowNumber: match.rowNumber,
           ...(group.length > 1 ? { referenceDigest: member.digest, workbookVersion: live.version } : {}),
           values: member.value.request.fields.map(fieldId => ({ fieldId, value: match.values[fieldId] })) }));

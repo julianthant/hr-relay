@@ -103,12 +103,24 @@ function worksheetCandidates(reference: Reference, key: string, record: SavedWor
     }));
     return { sheetId: sheet.id, rowId: match.rowId, values, label: `${sheet.name} · Row ${rowNumber}`, rowNumber };
   });
-  return { version: record.version, candidates };
+  return { version: record.version, workbookName: workbook.name, candidates };
 }
 
-export function liveCandidates(repositories: AuthorityRepositories, reference: Readonly<{ bound: SchemaBoundCanonicalValue }>, key: string) {
+function liveCandidates(repositories: AuthorityRepositories, reference: Readonly<{ bound: SchemaBoundCanonicalValue }>, key: string) {
   const { reference: live, current } = liveRunWorkbookReference(repositories.workbooks, reference.bound);
   return worksheetCandidates(live, key, current);
+}
+
+export function liveRosterSources(repositories: AuthorityRepositories, group: ReturnType<typeof references>, key: string) {
+  const sources = group.map(member => {
+    const live = liveCandidates(repositories, member, key);
+    return { member, live: { ...live, candidates: live.candidates.map(candidate => ({ ...candidate,
+      label: group.length > 1 ? `${JSON.stringify(live.workbookName)} · ${candidate.label}` : candidate.label,
+    })) } };
+  });
+  const labels = sources.flatMap(({ live }) => live.candidates.map(candidate => candidate.label));
+  if (new Set(labels).size !== labels.length) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+  return sources;
 }
 
 export function liveOperationCandidates(repositories: AuthorityRepositories, reference: Readonly<{ bound: SchemaBoundCanonicalValue }>, entry: WorkbookOperationRecord, key: string) {
