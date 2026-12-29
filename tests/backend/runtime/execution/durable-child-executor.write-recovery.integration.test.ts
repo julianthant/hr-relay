@@ -1,4 +1,6 @@
 import { createStartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
+import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { writeFixtureDescriptor, writeFixtureDescriptorWithoutDryRunArm } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { recoverInterruptedCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { readDelegationEvidence, readDelegationInvocationEvidence, readDelegationScopeEvidence } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
@@ -13,7 +15,10 @@ import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 import { taskImplFingerprint } from "../../../../src/workflow-kit/fingerprints.js";
 import { reconcileExitedWorker } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
-import { descriptorRuntimeNodes, authorizeWorkflowDelegationRefresh, assertWorkflowDelegationRefreshAuthorization, workflowDryRunSupport, workflowProjections } from "../../../../src/workflow-kit/workflow.js";
+import {
+  descriptorRuntimeNodes, authorizeWorkflowDelegationRefresh, assertWorkflowDelegationRefreshAuthorization,
+  workflowDryRunSupport, workflowProjections, workflowDelegatedDescriptor, workflowTerminalResultExecution,
+} from "../../../../src/workflow-kit/workflow.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
@@ -375,17 +380,54 @@ it("refuses an unsupported child preview while planning before storing any run o
 });
 
 it("still refuses a delegated child whose transaction explicitly does not support a dry run", async () => {
-  const f = await fixture("unsupported-preview", true);
+  const f = await fixture("single", true);
+  const target = writeFixtureDescriptorWithoutDryRunArm;
+  assert.equal(f.run.envelope.dryRun, true);
+  assert.deepEqual(workflowDryRunSupport(f.descriptor), { state: "supported", firstDelegationNodeId: "write" });
+  assert.deepEqual(workflowDryRunSupport(writeFixtureDescriptor), { state: "supported", firstTransactionNodeId: "submit-write" });
   assert.deepEqual(workflowDryRunSupport(childUnsupportedPreviewTarget.descriptor), { state: "unsupported", reason: "node-declares-unsupported", nodeId: "write" });
-  const admit = f.execution.lifecycle.admitDelegation.bind(f.execution.lifecycle);
+  assert.deepEqual(workflowDryRunSupport(target), { state: "unsupported", reason: "node-declares-unsupported", nodeId: "submit-write" });
+  assert.equal(target.id, writeFixtureDescriptor.id);
+  assert.equal(deriveSchemaHash(target.input, "input"), deriveSchemaHash(writeFixtureDescriptor.input, "input"));
+  assert.equal(workflowTerminalResultExecution(target).schemaHash, workflowTerminalResultExecution(writeFixtureDescriptor).schemaHash);
+  assert.ok(workflowDelegatedDescriptor(f.descriptor, target.id) === writeFixtureDescriptor);
+  const admission = new RunRecordService({ database: f.database, clock: f.clock, ids: { uuid: randomUUID },
+    publishQueued: () => { throw new Error("unexpected child publication"); },
+    resolveDescriptor: id => id === target.id ? target : f.resolve(id) });
+  const admit = f.execution.lifecycle.admitDelegation;
   let refused = false;
   f.execution.lifecycle.admitDelegation = (context, plans) => {
-    try { return admit(context, plans); }
-    catch (error) { assert.ok(error instanceof Error); assert.equal(error.message, "delegation-target-dry-run-unsupported"); refused = true; throw error; }
+    assert.ok(context.descriptor === f.descriptor);
+    assert.equal(context.run.envelope.dryRun, true);
+    assert.ok(workflowDelegatedDescriptor(context.descriptor, target.id) === writeFixtureDescriptor);
+    try {
+      return admission.admitDelegation(context, plans);
+    } catch (error) {
+      assert.ok(error instanceof Error);
+      assert.equal(error.message, "delegation-target-dry-run-unsupported");
+      refused = true;
+      throw error;
+    }
   };
-  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "failed");
+  try {
+    assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "failed");
+  } finally {
+    f.execution.lifecycle.admitDelegation = admit;
+  }
   assert.equal(refused, true);
+  assert.ok(workflowDelegatedDescriptor(f.descriptor, target.id) === writeFixtureDescriptor);
   assert.deepEqual(f.database.authority.runs.listChildren(f.run.envelope.runId), []);
+  assert.deepEqual(f.database.authority.delegationManifests.listByParentRun(f.run.envelope.runId), []);
+  assert.deepEqual(f.database.authority.lifecycleJournal.listDelegationInvocations(f.run.envelope.runId), []);
+  assert.deepEqual(f.database.authority.dependencies.listByParentRun(f.run.envelope.runId), []);
+  assert.deepEqual(f.database.authority.writeIntents.countDryRunEvidenceByRun(f.run.envelope.runId),
+    { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
+  for (const settlement of ["settled", "unresolved", "recorded"] as const) {
+    assert.deepEqual(f.database.authority.writeIntents.listBySystem("ucpath", settlement), []);
+  }
+  const date = f.clock.now().toISOString().slice(0, 10);
+  assert.deepEqual(createTransactionHistory(f.database.authority).query({ from: date, to: date }).rows, []);
+  assert.deepEqual(f.driver.events, []);
   assert.equal(f.driver.events.includes("prepare"), false);
   assert.equal(f.driver.events.some(event => event.startsWith("commit-click:")), false);
 });
