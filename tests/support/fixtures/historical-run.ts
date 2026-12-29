@@ -1,16 +1,15 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { CreateRunRequestSchema, type CreateRunRequest } from "../../../src/backend/runs/lifecycle/run-record-service.js";
 import type { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
-import { deriveItemId, deriveTraceId } from "../../../src/rules/identity/identifiers.js";
+import { deriveItemId, deriveTraceId, systemIdFactory, type IdFactory } from "../../../src/rules/identity/identifiers.js";
 import type { Clock } from "../../../src/rules/time/clock.js";
 import { QUEUED_RUN } from "./phase1f-run-fixtures.js";
 
-export function seedHistoricalRun(database: AuthorityDatabase, clock: Clock, request: CreateRunRequest) {
+export function seedHistoricalRun(database: AuthorityDatabase, clock: Clock, request: CreateRunRequest, ids: IdFactory = systemIdFactory) {
   const { code, matchKey, commandId, runtimeConfig, input, ...fields } = CreateRunRequestSchema.parse(request);
   void commandId;
   void runtimeConfig;
-  const runId = randomUUID();
+  const runId = ids.uuid();
   const now = clock.now().toISOString();
   const itemId = deriveItemId(fields.workflow, matchKey);
   const { runs } = database.authority;

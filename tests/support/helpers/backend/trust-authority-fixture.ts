@@ -3,7 +3,7 @@ import type { BoundProfileStorageFixture } from "../admission-fixture.js";
 import { releaseSeededWriteOwners } from "../timeline-write-fixture.js";
 import { testWorkerPorts } from "../../fixtures/run-lifecycle-fixtures.js";
 import assert from "node:assert/strict";
-import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { RunRecordService, requireLifecycleApplied, type CreateRunRequest } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { RuntimeConfigClaimTokenSchema } from "../../../../src/models/config/runtime-generation.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
@@ -34,8 +34,9 @@ async function openTrustWorld(profileFixture: () => Promise<BoundProfileStorageF
   const runtimeConfig = RuntimeConfigClaimTokenSchema.parse({ generation: active.generation, settingsRevision: active.settingsRevision,
     settingsFingerprint: active.settingsFingerprint, configFingerprint: active.configFingerprint });
   let next = 900;
+  const ids = { uuid: () => uuidOf(next++) };
   const service = new RunRecordService({ database, clock: world.clock,
-    ids: { uuid: () => uuidOf(next++) }, publishQueued: () => {} });
+    ids, publishQueued: () => {} });
   const reader = createTrustRunReader(database, world.clock);
   const receipts = createReceiptService({ database, runReader: reader, descriptors: [personLookupDescriptor] });
   const deps: RunDetailQueryDeps = { timeline: database.authority.timelineEvents, stateRoot: profile.stateRoot, projection: world.projection, runReader: reader,
@@ -45,19 +46,21 @@ async function openTrustWorld(profileFixture: () => Promise<BoundProfileStorageF
       getWriteIntent: id => database.authority.writeIntents.get(id),
       listGateResults: id => database.authority.gateResults.listByRun(id) },
     descriptors: { resolve: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined }, trust: receipts };
-  return { world, profile, database, workerId, service, reader, receipts, deps, runtimeConfig };
+  return { world, profile, database, workerId, service, reader, receipts, deps, runtimeConfig, ids };
 }
 
-function trustCommands({ world, database, workerId, service, reader, runtimeConfig }: Awaited<ReturnType<typeof openTrustWorld>>) {
-  const create = (seed: number) => {
+function trustCommands({ world, database, workerId, service, reader, runtimeConfig, ids }: Awaited<ReturnType<typeof openTrustWorld>>) {
+  const request = (seed: number, dryRun: boolean): CreateRunRequest => {
     const template = RunRecordSchema.parse(personLookupQueuedRun({ runId: uuidOf(seed) }));
-    return seedHistoricalRun(database, world.clock, { commandId: uuidOf(seed), code: personLookupDescriptor.code,
+    return { commandId: uuidOf(seed), code: personLookupDescriptor.code,
       matchKey: `trust-item-${String(seed)}`, workflow: personLookupDescriptor.id,
       descriptorVersion: personLookupDescriptor.version, contractFingerprint: personLookupDescriptor.contractFingerprint,
       configFingerprint: CONFIG_SNAPSHOT.fingerprint, configSnapshotId: CONFIG_SNAPSHOT.configSnapshotId,
-      resolvedInstance: template.envelope.resolvedInstance, priority: "bulk", shape: "single", dryRun: true,
-      input: template.input, runtimeConfig });
+      resolvedInstance: template.envelope.resolvedInstance, priority: "bulk", shape: "single", dryRun,
+      input: template.input, runtimeConfig };
   };
+  const create = (seed: number) => seedHistoricalRun(database, world.clock, request(seed, true), ids);
+  const createRead = (seed: number) => requireLifecycleApplied(service.create(request(seed, false)));
   const cancel = (run: RunRecord, seed: number) => {
     const outcome = service.transition({ commandId: uuidOf(seed), runId: run.envelope.runId, expectedVersion: run.version,
       lifecycle: { state: "terminal", outcome: "cancelled", endedAt: world.clock.now().toISOString() } });
@@ -91,7 +94,7 @@ function trustCommands({ world, database, workerId, service, reader, runtimeConf
     assert.equal(result.state, "present"); if (result.state !== "present") throw new Error("failed fixture run missing");
     return result.run;
   };
-  return { create, cancel, fail };
+  return { create, createRead, cancel, fail };
 }
 
 export async function trustWorld(profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture) {
