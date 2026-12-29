@@ -268,10 +268,18 @@ function interruptedTask(walk: Walk, node: Task, needed: Needed, asserted: boole
   return selectedRecord(walk, node) !== undefined;
 }
 
+function omittedNode(walk: Walk, node: RuntimeFlowNode) {
+  if (walk.omissions.stopped.has(node.id) || walk.retained.has(node.id)) return false;
+  if (node.kind === "gate" && readContinuationGate(walk.repositories, walk.run.envelope, node.id)) return false;
+  return finishedControl(walk, node, "step-omitted");
+}
+
 function advancePrefixNode(walk: Walk, node: RuntimeFlowNode, remaining: string[], plan: { needed: Needed; skipped: Set<string> }) {
   const { needed, skipped } = plan;
   if (!applies(walk, node, skipped)) {
     if (walk.events.has(node.id)) return "invalid";
+    if (!skipped.has(node.id) && (walk.omissions.manual.has(node.id) || walk.omissions.omitted.has(node.id))
+      && !omittedNode(walk, node)) return "invalid";
     return "skipped";
   }
   if (walk.events.has(node.id)) walk.pending--;

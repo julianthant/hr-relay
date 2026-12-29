@@ -148,7 +148,7 @@ function stepExecutions(run: RunRecord, steps: FactRow[]) {
     const end = start && pairedExecution(start, steps[index + 1], run);
     if (!end || seen.has(end.execution)) return undefined;
     seen.add(end.execution);
-    if (end.outcome !== "skipped") executions.add(end.execution);
+    if (end.outcome !== "skipped" || end.notRunReason === "step-omitted") executions.add(end.execution);
   }
   return executions;
 }
@@ -208,16 +208,36 @@ function noLaterStep({ repositories, run, generation, lastStep }: Steps, at: num
   return true;
 }
 
-export function finishedControl(walk: Steps, node: RuntimeFlowNode, reason?: "operator-asserted" | "condition-false") {
+export function finishedControl(walk: Steps, node: RuntimeFlowNode, reason?: "operator-asserted" | "condition-false" | "step-omitted") {
   const facts = stepFacts(walk, node);
   if (!facts) return false;
   const [start, finish] = facts;
-  if (facts.length !== 2 || !start || !finish || start.cursor <= walk.lastStep || finish.cursor <= start.cursor || start.fact.kind !== "step-started") return false;
-  const end = finish.fact;
-  if (end.kind !== "step-finished" || end.outcome !== (reason ? "skipped" : "done") || end.notRunReason !== (reason ?? null)) return false;
+  if (facts.length !== 2 || !start || !finish || start.cursor <= walk.lastStep) return false;
+  const end = pairedExecution(start, finish, walk.run);
+  if (!end || end.outcome !== (reason ? "skipped" : "done") || end.notRunReason !== (reason ?? null)) return false;
+  if (reason === "step-omitted" && !omittedPair(walk, node, start, finish)) return false;
   if (!reason && !walk.executions.delete(end.execution)) return false;
   walk.lastStep = finish.cursor;
   return true;
+}
+
+function omittedPair(walk: Steps, node: RuntimeFlowNode, start: FactRow, finish: FactRow) {
+  if (start.fact.kind !== "step-started" || finish.fact.kind !== "step-finished") return false;
+  const name = node.kind === "task" ? node.label ?? node.uses.title : node.kind === "transaction" ? node.label ?? node.commit.uses.title : node.id;
+  if (start.fact.name !== name || !missingResult(walk, node.id)) return false;
+  const { runId, workflow, itemId, attempt } = walk.run.envelope;
+  if (walk.repositories.runCheckpoints.listByAttempt(workflow, itemId, node.id, attempt).some(row => row.runId === runId)) return false;
+  return omittedWindow(walk, start, finish) && walk.executions.delete(finish.fact.execution);
+}
+
+function omittedWindow(walk: Steps, start: FactRow, finish: FactRow) {
+  if (start.fact.kind !== "step-started" || finish.fact.kind !== "step-finished") return false;
+  const rows = walk.repositories.runStateFacts.list(walk.run.envelope.runId);
+  const prior = walk.lastStep ? rows.find(row => row.cursor === walk.lastStep) : rows.filter(row => row.fact.kind === "claimed")[walk.generation - 1];
+  if (!prior || !("at" in prior.fact) || !walk.answer.running) return false;
+  const from = Date.parse(start.fact.at), through = Date.parse(finish.fact.at);
+  return from >= Date.parse(prior.fact.at) && from >= Date.parse(walk.answer.running)
+    && from >= Date.parse(walk.answer.requestedAt) && through >= from && through <= Date.parse(walk.answer.released);
 }
 
 type Rows = NonNullable<ReturnType<typeof stepFacts>>;
