@@ -109,7 +109,7 @@ The opening `Table` uses its standard 36px header and 40px rows. The open row an
 the same label and value sizes above two neutral line charts.
 
 Queue and Explorer share `ActionBar`/`ActionBarRow`. Explorer uses `text-workflow` for
-its title and `text-section` for major groups. Logs uses `text-heading` for step and panel titles,
+its title. Logs uses `text-heading` for step and panel titles,
 `text-body` for rows and supporting copy, and `text-caption` for timestamps, timeline labels and
 metadata. Its restored compact timeline uses equal-width 10px bars above the logs. Sessions uses
 `text-control` for workflow titles and `text-caption` for state, subject, browser chips, elapsed time

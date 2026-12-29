@@ -178,7 +178,6 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
 
 | Role | Level |
 | --- | --- |
-| Section title ("Run options" in Explorer) | `text-section` |
 | Step title, decision question | `text-heading` |
 | Field label and value | `text-body`, the label medium |
 | Step time, field mark, option hint | `text-caption` muted |
@@ -719,7 +718,8 @@ Built in `surfaces/explorer/`.
 
 Explorer is a generated review spec of what a workflow does. It never shows simulated runs or action buttons.
 
-- Run options sit above the step list in four equal columns. Each label takes one line above its select.
+- Run options sit above the step list in four equal columns, with no visible title. The group and its
+  heading are named "Run options" for screen readers. Each label takes one line above its select.
   If the label ends in an ellipsis, show the full name on label hover or keyboard focus on the picker. Only the accessible name of a step choice starts with “Step:”.
 - The workflow picker, Run options and step decisions use the panel fill at rest, the shared card
   hairline on all sides and a chevron. Hover changes the fill. Keyboard focus adds the blue outline.

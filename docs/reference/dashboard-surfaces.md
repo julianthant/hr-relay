@@ -1392,7 +1392,7 @@ Retrying the export clears the previous refusal.
 
 ## Explorer
 
-Run options show the workflow’s labels on one line. A clipped label reveals its full name when the pointer hovers over it or the picker gets keyboard focus. Escape dismisses the name and keeps focus on the picker.
+Run options have no visible title; a visually hidden heading names the group for screen readers. They show the workflow’s labels on one line. A clipped label reveals its full name when the pointer hovers over it or the picker gets keyboard focus. Escape dismisses the name and keeps focus on the picker.
 Step choices read Included or Typed by hand. Their accessible names begin with “Step:” so a step and an
 option with the same visible name remain distinct.
 
