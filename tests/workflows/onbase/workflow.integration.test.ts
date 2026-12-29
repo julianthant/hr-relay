@@ -18,6 +18,7 @@ import { startRowsOf } from "../../../src/dashboard/surfaces/run-start/run-steps
 import { ONBASE_EXAMPLE_INPUT, ONBASE_EXAMPLE_PROOF, OnbaseInputSchema, OnbaseTargetSchema } from "../../../src/models/systems/onbase/import-document.js";
 import { OnbaseCommitImport } from "../../../src/models/systems/onbase/upload-import.js";
 import { RunDryRunPreviewResultSchema } from "../../../src/models/run/result.js";
+import { deriveEvidenceEntryId } from "../../../src/models/trust/evidence-identity.js";
 import { RepeatOccurrenceSchema, repeatEvidenceDigest, repeatOccurrenceKey } from "../../../src/models/run/rerun.js";
 import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import { deriveIdempotencyKeyDigest, deriveWriteBindingProofDigest, type WriteIntentRecord } from "../../../src/rules/write-safety/write-safety.js";
@@ -260,7 +261,20 @@ it("derives a receipt for the skipped source page and import without exposing th
   const receipt = omittedReceipt(descriptor, fixture);
   const warning = receipt.warnings.find(({ code }) => code === "OPERATOR_OMITTED_STEP");
   assert.match(warning?.summary ?? "", /import-document, source-page/u);
-  assert.deepEqual(receipt.actions, []);
+  const { itemId, runId, attempt } = fixture.run.envelope;
+  const references = fixture.database.authority.runCheckpoints.listByRunNodeAttempt({
+    workflowId: descriptor.id, itemId, runId, attempt, nodeId: "reference-fields-start",
+  });
+  assert.equal(references.length, 1);
+  const [reference] = references;
+  assert.ok(reference);
+  assert.deepEqual(receipt.actions, [{
+    id: deriveEvidenceEntryId(receipt.receiptId, "action", "reference-fields-start.read"),
+    taskId: "workbooks/read-reference-fields",
+    kind: "external-read",
+    writeState: "not-attempted",
+    occurredAt: reference.writtenAt,
+  }]);
   assert.equal(JSON.stringify(receipt).includes(`"value":${manualPage}`), false);
 });
 
