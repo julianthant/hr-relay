@@ -114,8 +114,8 @@ development checkout, run `npm run web` and open `/kit.html` at the Vite address
   is one colour on every screen.
 - No text is paler than `ui-muted`.
 - A main button that is off is flat grey (`--ds-button-off-bg`), not a faded blue.
-- Do not mix, fade or tint a colour in a surface. The `--ds-*` names in `ds/theme/tokens.css` and the classes
-  `dsSurface`, `dsFg` and `dsBorder` in `ds/theme/tokens.ts` resolve to the palette.
+- Do not mix, fade or tint a colour in a surface, except the glass of the search window (see [Shapes](#shapes)).
+  The `--ds-*` names in `ds/theme/tokens.css` and the classes `dsSurface`, `dsFg` and `dsBorder` in `ds/theme/tokens.ts` resolve to the palette.
 
 ## Themes
 
@@ -254,7 +254,16 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   checks. Labels start 36px inside each row (`surfaces/shell/permanent-shell.css`).
   Status uses one checklist without group headings. Leave at least 16px between the labels and the right-aligned
   count column, with room for at least three digits. Checked rows keep the same right inset as other rows.
-- The search field is a full pill; a body-page row group uses `--ds-row-radius`.
+- The search window (`surfaces/shell/search/search-palette.css`) is the one glass surface: the `ds-menu-surface`
+  edge, 16px corner and shadow over a 20px backdrop blur. The dark theme uses `ui-canvas` at 72% and the light theme
+  `ui-raised` at 84%, over half the usual scrim, so the page stays softly visible. Without `backdrop-filter`, with
+  reduced transparency and in forced colors the same colour is solid. The header is a flush transparent 50px row
+  with 16px text, a 16px inset and no pill or magnifier. Keyboard focus turns the hairline under it `ui-info`. The first
+  heading starts directly under that hairline, and a notice takes its own row between them only while it has text.
+  Headings are 13px and rows 14px, both 36px high, with nine rows in view. The highlighted row, the chosen filter and the
+  shortcut hint use translucent `ui-primary` fills. Quiet text sits between `ui-muted` and `ui-secondary` so it stays
+  readable on the glass.
+- The search field is a full pill, except in the search window; a body-page row group uses `--ds-row-radius`.
 
 ## Components
 
@@ -438,11 +447,11 @@ two and four rows respectively. The code and data waits share the same 300ms del
 - A menu fits its longest option up to the available width. Wrap long names inside the menu and
   shorten the selected value with an ellipsis in the closed field.
 
-- Every search field is `SearchInput`: a 32px full-radius pill with a thin border, a 14px
-  magnifier and 13px text. A caller sets only its width; the look lives in the `ds-search-field`
+- Every search field is `SearchInput`. Outside the search window it is a 32px full-radius pill with a thin
+  border, a 14px magnifier and 13px text. A caller sets only its width; the look lives in the `ds-search-field`
   rules in `ds/theme/tokens.css`.
-- Keyboard focus adds the separate blue outline around the field or its group. Pointer entry keeps
-  the caret and the quiet edge. The Assistant message field uses the same keyboard outline.
+- Keyboard focus adds the separate blue outline around the field or its group, except in the search window.
+  Pointer entry keeps the caret and the quiet edge. The Assistant message field uses the same keyboard outline.
 - A `SegmentedChoice` has no track: the selected option is a soft pill (`--ds-segment-thumb`) and
   nothing slides.
 - Date-only values display as MM/DD/YYYY (`formatCalendarDate`); wire values stay ISO dates. A control that

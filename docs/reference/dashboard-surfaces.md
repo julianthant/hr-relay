@@ -120,7 +120,9 @@ If another page fails, All and Runs keep the loaded results and offer Retry at t
 
 Search shows run loading and paging only under All and Runs. Each filter shows failures for
 its own sources. All reports both run and spreadsheet failures when both reads fail. A failed
-read does not count as No matches. Enter on a filter selects it and returns focus to the search field.
+read does not count as No matches. While results are listed, a failure or refusal takes its own row above
+them. Without a message that row takes no space.
+Enter on a filter selects it and returns focus to the search field.
 A refused run also returns focus there. Escape clears a query first, then closes Search and restores
 focus to its opener. In the search field, Enter opens the selected result. A spreadsheet result opens that exact sheet after the Settings leave check.
 Keeping edits preserves the draft and Search selection. With no selection, the field has no active descendant.
