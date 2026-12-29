@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { Server } from "node:http";
@@ -35,12 +36,18 @@ let observingShutdown = false;
 const observed: { lastAuthority?: AuthorityDatabase } = {};
 const shutdownRace = fault?.startsWith("shutdown-note-") === true;
 using _updateHold = fault === "shutdown-note-held" ? installFailedUpdateHold(barrier, () => observed.lastAuthority) : undefined;
-const mutationObserver = shutdownRace ? installShutdownMutationObserver(sqlite, event => {
-  if (observingShutdown || event.kind === "installed" || event.kind === "finalized") {
-    appendFileSync(join(barrier, "parent-native-events"), JSON.stringify(event) + "\n");
-  }
-}) : undefined;
-void mutationObserver;
+if (shutdownRace) {
+  using existing = new sqlite.DatabaseSync(":memory:");
+  installShutdownMutationObserver(sqlite, event => {
+    if (observingShutdown || event.kind === "installed" || event.kind === "finalized") {
+      appendFileSync(join(barrier, "parent-native-events"), JSON.stringify(event) + "\n");
+    }
+  });
+  assert.throws(() => existing.exec("SELECT 1"), /shutdown-observer-install-before-connections-required/u);
+  assert.ok(DatabaseSync === sqlite.DatabaseSync, "shutdown-observer-named-constructor-required");
+  using fresh = new DatabaseSync(":memory:");
+  fresh.exec("SELECT 1");
+}
 if (fault === "fail-run-insert") {
   const prepare = Object.getOwnPropertyDescriptors(DatabaseSync.prototype).prepare.value;
   if (prepare === undefined) throw new Error("Missing SQLite prepare");
