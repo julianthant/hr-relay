@@ -134,7 +134,7 @@ export function ExplorerSpecView({ spec, onWorkflow, blocked = false }: { spec: 
 
   return <>
     {options.length > 0 && <section aria-labelledby="run-options">
-      <h2 id="run-options" className="m-0 mb-4 text-section">Run options</h2>
+      <h2 id="run-options" className="sr-only">Run options</h2>
       <span hidden id="run-option-step">Step:</span>
       <div className="grid grid-cols-4 gap-4">{options.map(option =>
         <RunOption key={option.id} option={option} value={values[option.id]} choose={choose} />)}</div>

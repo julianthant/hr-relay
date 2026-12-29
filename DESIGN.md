@@ -178,7 +178,6 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
 
 | Role | Level |
 | --- | --- |
-| Section title ("Run options" in Explorer) | `text-section` |
 | Step title, decision question | `text-heading` |
 | Field label and value | `text-body`, the label medium |
 | Step time, field mark, option hint | `text-caption` muted |
@@ -198,12 +197,15 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   Below 1200px window width the rail starts collapsed and its toggle still expands it
   (`surfaces/shell/workflow-rail-model.ts`).
 - The Settings sidebar is `--ds-settings-sidebar-width` wide: 280px, and the rail's 232px below 1200px
-  window width. It starts with a 44px row holding Back to app, then a 32px outlined search pill 8px
-  below. The first group heading sits 16px under the search, groups are 16px apart and the first row
-  is 4px under its heading. Rows are 30px high with 1px between them, 8px from the sidebar edge, with
-  8px padding, a 16px icon and an 8px gap. Headings and rows are regular 14px text. Row icons and
-  headings start at 16px, the Back to app arrow is centered at 20px, and every label and the search
-  text start at 40px (`surfaces/settings/hub-settings.css`).
+  window width. It starts with a 52px row holding the 32px Back to app, 10px from the sidebar top and
+  from the 32px outlined search pill under it. The pill has no fill and does not change under the
+  pointer. The first group heading sits 16px under the search, groups are 21px apart and the first row
+  is 9px under its heading: 34px from a heading's center to its first row's, 31px between rows and
+  46px from the last row to the next heading. The sidebar scrolls when the window is short. Rows are
+  30px high with 1px between them, 8px from the sidebar edge, with 8px padding, a 16px icon and an 8px
+  gap. Headings and rows are regular 14px text. Row icons and headings start at 16px, the Back to app
+  arrow is centered at 20px, and every label and the search text start at 40px
+  (`surfaces/settings/hub-settings.css`).
 - The queue column is `--ds-w-queue-column`: 360px, where a name, its tag and
   its time fit one line, and 336px below 1100px window width. Logs takes the rest
   (`surfaces/shell/permanent-shell.css`).
@@ -246,7 +248,7 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   at the left 8px and starts its text at 30px; a group label is 11px medium muted at the same inset;
   separators are the inset 1px hairline. A row is one line with no description. Queue options uses the 300px popover
   with full-width hairlines between Filters, Arrangement and the quiet reset action. Use 14px/20px
-  for actions, current values, submenu choices, tabular counts and the Today shortcut. Keep values
+  for actions, current values, submenu choices and tabular counts. Keep values
   secondary and counts muted so their colour shows their role. Names start at the
   left inset. Values sit beside slim chevrons at the right. Attention first ends in one compact switch.
   Draw the focus ring inside each submenu trigger so it stays visible whichever side the submenu opens on.
@@ -451,7 +453,7 @@ two and four rows respectively. The code and data waits share the same 300ms del
 
 - Every search field is `SearchInput`. Outside the search window it is a 32px full-radius pill with a thin
   border, a 14px magnifier and 13px text. A caller sets only its width; the look lives in the `ds-search-field`
-  rules in `ds/theme/tokens.css`.
+  rules in `ds/theme/tokens.css`. The Settings sidebar's search has no fill at rest or under the pointer.
 - Keyboard focus adds the separate blue outline around the field or its group, except in the search window.
   Pointer entry keeps the caret and the quiet edge. The Assistant message field uses the same keyboard outline.
 - A `SegmentedChoice` has no track: the selected option is a soft pill (`--ds-segment-thumb`) and
@@ -461,7 +463,7 @@ two and four rows respectively. The code and data waits share the same 300ms del
 - Queue options uses the original HeroUI calendar with Relay colours. At the default root size the
   252px grid has seven 36px columns, circular day cells, 12px short weekday names and 14px days and
   month heading. Keep the year picker, month arrows and filled Today state. The surface fits the grid
-  with 8px padding and a 1px border on each side (270px overall). The Today shortcut sits below a hairline.
+  with 8px padding and a 1px border on each side (270px overall), with nothing below the days.
 - Compact date and range inputs (`ds-calendar-compact`) keep a 224px calendar: seven 32px columns, two-letter weekdays at 11px muted, 13px day numbers with tabular figures and a 13px medium heading. A range month centres the heading between two 24px arrows; its range is one `--ds-accent-quiet` band 28px high with 8px caps at its start, its end and every row and month edge, and a solid accent start and end. Today is the accent colour, semibold, with a 3px dot under the number. Days of other months are not drawn. A day that cannot be chosen is muted at 45% opacity; nothing else uses that look. Hover is `ui-selected`. Transitions use `--ds-dur-1`, so reduced motion removes them.
 
 In forced colors, Queue and compact calendars show selected days and range endpoints in
@@ -716,7 +718,8 @@ Built in `surfaces/explorer/`.
 
 Explorer is a generated review spec of what a workflow does. It never shows simulated runs or action buttons.
 
-- Run options sit above the step list in four equal columns. Each label takes one line above its select.
+- Run options sit above the step list in four equal columns, with no visible title. The group and its
+  heading are named "Run options" for screen readers. Each label takes one line above its select.
   If the label ends in an ellipsis, show the full name on label hover or keyboard focus on the picker. Only the accessible name of a step choice starts with “Step:”.
 - The workflow picker, Run options and step decisions use the panel fill at rest, the shared card
   hairline on all sides and a chevron. Hover changes the fill. Keyboard focus adds the blue outline.

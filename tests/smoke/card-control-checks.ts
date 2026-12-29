@@ -14,7 +14,18 @@ async function tabTo(picker: Locator) {
   await expect(picker).toBeFocused();
 }
 
+async function expectUntitledOptions(options: Locator) {
+  await expect(options).toHaveAccessibleName("Run options");
+  const title = options.getByRole("heading", { name: "Run options", level: 2, exact: true });
+  expect(await title.evaluate(node => [node.clientWidth, node.clientHeight])).toEqual([1, 1]);
+  expect(await options.evaluate(node => {
+    const tops = [...node.querySelectorAll('[id^="option-"]')].map(label => label.getBoundingClientRect().top);
+    return Math.min(...tops) - node.getBoundingClientRect().top;
+  })).toBe(0);
+}
+
 export async function expectHireOptions(options: Locator) {
+  await expectUntitledOptions(options);
   await options.evaluate(node => {
     node.style.width = "828px";
   });
@@ -59,7 +70,7 @@ async function expectClippedOption(options: Locator) {
   await text.hover();
   await expect(popup).toBeVisible();
   await expect(tip).toBeVisible();
-  await options.getByRole("heading", { name: "Run options" }).hover();
+  await options.page().mouse.move(1, 1);
   await expect(tip).toHaveCount(0);
   await tabTo(picker);
   await expect(tip).toBeVisible();

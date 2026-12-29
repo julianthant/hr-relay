@@ -76,15 +76,27 @@ async function checkDate(page: Page, menu: Locator, shot: Shot) {
   await expect(calendar.locator("th")).toHaveText(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]);
   await expect(calendar.locator('[role="gridcell"] :focus, [role="gridcell"]:focus')).toHaveCSS("width", "36px");
   await shot("options-date");
+  await expect(calendar.getByRole("button", { name: "Today", exact: true })).toHaveCount(0);
+  await expect.poll(() => calendar.evaluate(menu => Math.round(
+    menu.getBoundingClientRect().bottom - menu.querySelector(".ds-calendar")!.getBoundingClientRect().bottom,
+  ))).toBe(9);
+  const today = calendar.getByRole("button", { name: /Last available date$/ });
+  const chosenDay = page.locator(".queue-header-day");
+  await expect(today).toHaveCSS("font-size", "14px");
+  await expect(today).toHaveAccessibleName(/ selected, Last available date$/);
+  await expect(calendar.getByRole("button", { name: "Next month", exact: true })).toBeDisabled();
+  await page.keyboard.press("ArrowRight");
+  await expect(today).toBeFocused();
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("Enter");
   await expect(date).not.toContainText("Today");
-  const today = calendar.getByRole("button", { name: "Today", exact: true });
-  for (let press = 0; press < 4 && !await today.evaluate(node => node === document.activeElement); press += 1) await page.keyboard.press("Tab");
-  await expect(today).toHaveCSS("font-size", "14px");
+  await expect(chosenDay).toHaveCount(1);
+  await page.keyboard.press("ArrowRight");
   await expect(today).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(date).toContainText("Today");
+  await expect(chosenDay).toHaveCount(0);
+  await expect(today).toHaveAccessibleName(/ selected, Last available date$/);
   await page.keyboard.press("Escape");
   await expect(calendar).toHaveCount(0);
   await expect(date).toBeFocused();
