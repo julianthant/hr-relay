@@ -25,7 +25,7 @@ import { healthyRuntimePreflightRunners } from "../../support/fixtures/preflight
 export const scenarioProbePath = fileURLToPath(import.meta.url);
 
 const phases = [
-  "profile-readback", "roster-refusals", "resume", "control-readback",
+  "seed-return", "profile-readback", "roster-refusals", "resume", "control-readback",
   "stale-rename", "stale-rename-readback", "stale-cancel", "stale-cancel-readback",
   "mixed-control-first", "mixed-roster-first", "mixed-missing", "rename", "rename-readback",
   "cancellation", "final-readback", "shutdown", "emission",
@@ -35,12 +35,13 @@ function completed(phase: typeof phases[number]) {
   process.stdout.write(`scenario-phase ${phase}\n`);
 }
 
-export function interactiveFailure(child: { exitCode: number | null; killed: boolean; signalCode: NodeJS.Signals | null }, error: unknown) {
+export function probeFailure(interactive: boolean, child: { exitCode: number | null; killed: boolean; signalCode: NodeJS.Signals | null }, error: unknown) {
   const stdout = typeof error === "object" && error !== null && "stdout" in error && typeof error.stdout === "string" ? error.stdout : "";
   const lines = stdout.split("\n").slice(0, -1);
   const last = lines.reverse().find(line => phases.some(phase => line === `scenario-phase ${phase}`));
   const phase = last?.slice("scenario-phase ".length) ?? "none";
-  return new Error(`Interactive probe failed: exitCode=${String(child.exitCode)} killed=${String(child.killed)} signal=${String(child.signalCode)} lastCompleted=${phase}`);
+  const mode = interactive ? "Interactive" : "Ordinary";
+  return new Error(`${mode} probe failed: exitCode=${String(child.exitCode)} killed=${String(child.killed)} signal=${String(child.signalCode)} lastCompleted=${phase}`);
 }
 
 const now = new Date("2026-11-24T20:00:00.000Z");
@@ -168,7 +169,6 @@ async function checkRosterRefusals(origin: string, path: string, spawns: () => n
 }
 
 async function interactiveJourney(origin: string, path: string, spawns: () => number) {
-  completed("profile-readback");
   const { client, roster, detail, target } = await checkRosterRefusals(origin, path, spawns);
   completed("roster-refusals");
   const { control, controlDetail, controlTarget } = await exerciseLookupControls(client, path);
@@ -245,6 +245,7 @@ async function readDashboard(directory: string, interactive: boolean) {
       try {
         const origin = `http://127.0.0.1:${String(app.port)}`;
         const readback = await readProfile(origin, profileId);
+        completed("profile-readback");
         const interactiveIsolation = interactive ? await interactiveJourney(origin, statePath, () => spawnAttempts) : false;
         return { ...readback, loginCleared, saves, rosterEvents, interactiveIsolation };
       } finally { await app.stop(); }
@@ -257,15 +258,16 @@ if (isDirectExecution(import.meta.url)) {
   const seed = Object.entries(seedScenarios).find(([key]) => key === name)?.[1];
   if (seed === undefined || directory === undefined) throw new Error("scenario probe requires a scenario and directory");
   await seed(name, directory, now);
+  completed("seed-return");
   const marker = readFileSync(join(directory, SEEDED_FOLDER_MARKERS.store), "utf8");
   const { rows, workbooks, messages, notices, environment, search, referenceGate, rosterChoices, rosterEvents,
     lookupFields, loginCleared, saves, interactiveIsolation } = await readDashboard(directory, mode === "interactive");
-  if (mode === "interactive") completed("shutdown");
+  completed("shutdown");
   process.stdout.write(`scenario-result ${JSON.stringify({
     rows: rows.map(({ runId, workflowId, status, displayName }) => ({ runId, workflowId, status, displayName })),
     workbooks: workbooks.map(book => book.name),
     messageKinds: messages.map(row => row.kind),
     notices, marker, environment, search, referenceGate, rosterChoices, rosterEvents, lookupFields, loginCleared, saves, interactiveIsolation,
   })}\n`);
-  if (mode === "interactive") completed("emission");
+  completed("emission");
 }
