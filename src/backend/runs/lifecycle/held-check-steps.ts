@@ -1,4 +1,3 @@
-import { confirmsSavedWrite } from "../../../rules/write-safety/parked-resolution.js";
 import { CanonicalWriteResolutionTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 import { checkpointFacts, jsonLeafPaths, sourceFor } from "../provenance/task-provenance.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -139,8 +138,7 @@ export function claimExecutions(repositories: AuthorityRepositories, run: RunRec
 }
 
 function stepExecutions(run: RunRecord, steps: FactRow[], beforeEntry: boolean) {
-  const seen = new Set<string>();
-  const executions = new Set<string>();
+  const seen = new Set<string>(), executions = new Set<string>();
   for (let index = 0; index < steps.length; index += 2) {
     const start = steps[index];
     if (index === steps.length - 1 && start?.fact.kind === "step-started") {
@@ -158,19 +156,17 @@ function stepExecutions(run: RunRecord, steps: FactRow[], beforeEntry: boolean) 
 
 export function omissionRelease({ repositories, run, generation, answer }: Steps) {
   if (answer.release !== "pause" && answer.release !== "interrupted") return false;
-  const { runId } = run.envelope;
-  const version = repositories.lifecycleJournal.claimVersions(runId)[generation - 1];
+  const runId = run.envelope.runId, version = repositories.lifecycleJournal.claimVersions(runId)[generation - 1];
   if (!version) return false;
   const queued = repositories.lifecycleJournal.runRevisions(runId).findLast(row => row.version < version && row.operation === "transition" && row.state === "queued");
   if (!queued) return false;
-  const owner = repositories.lifecycleJournal.findRunRevision(runId, queued.version);
-  const parsed = CanonicalWriteResolutionTransitionRequestSchema.safeParse(owner?.request);
+  const parsed = CanonicalWriteResolutionTransitionRequestSchema.safeParse(repositories.lifecycleJournal.findRunRevision(runId, queued.version)?.request);
   if (!parsed.success || parsed.data.commandId !== queued.commandId) return false;
   const resolution = parsed.data.writeResolution;
   if (resolution.kind !== "recheck" || resolution.writeIntentId !== answer.writeIntentId || resolution.generation !== answer.intentGeneration) return false;
   const command = repositories.commands.get(resolution.commandId);
   if (!command || command.commandId !== resolution.commandId || command.family !== "run") return false;
-  return answer.absent ? command.type === "resolve-write-absent" : confirmsSavedWrite(command);
+  return answer.absent ? command.type === "resolve-write-absent" : command.type === "recheck-write";
 }
 
 export function transactionSteps(executions: Set<string>, run: RunRecord, nodeId: string) {
@@ -216,7 +212,7 @@ function entryEvents(events: Steps["events"], nodeId: string, asserted: boolean,
   return true;
 }
 
-function noLaterStep({ repositories, run, generation, lastStep }: Steps, at: number) {
+export function noLaterStep({ repositories, run, generation, lastStep }: Steps, at: number) {
   const rows = repositories.runStateFacts.list(run.envelope.runId);
   const claims = rows.filter(row => row.fact.kind === "claimed");
   const first = claims[generation - 1], next = claims[generation];
@@ -276,7 +272,12 @@ function attemptPair(walk: Steps, facts: Rows, index: number, after: number) {
   return { from, through, outcome: end.fact.outcome, execution: end.fact.execution };
 }
 
-export function observedRead(walk: Steps, node: Task, record: RunCheckpointRecord, pair: Pick<NonNullable<ReturnType<typeof attemptPair>>, "execution" | "from">) {
+export function observedRead(walk: Steps, node: Task, record: RunCheckpointRecord, pair: NonNullable<ReturnType<typeof readAttempts>>) {
+  if (walk.run.envelope.stepOmissions?.length) {
+    const event = walk.events.get(node.id);
+    if (!event || !("through" in pair) || Date.parse(event.recordedAt) < Date.parse(record.writtenAt) || Date.parse(event.recordedAt) > pair.through) return false;
+    walk.lastEvidence = pair.through;
+  }
   return observedFacts(node, record, pair.from) && observedOrigins(walk, node, record, pair.execution);
 }
 
@@ -351,10 +352,9 @@ function readLimit(node: Task) {
 export function readAttempts(walk: Steps, node: Task, observed: string[], record: RunCheckpointRecord | undefined) {
   const facts = stepFacts(walk, node);
   if (!facts?.length || !walk.answer.running) return undefined;
-  const count = Math.ceil(facts.length / 2);
-  const attempts = readLimit(node);
+  const count = Math.ceil(facts.length / 2), attempts = readLimit(node);
   if (count > attempts) return undefined;
-  let after = Date.parse(walk.answer.running);
+  let after = walk.lastEvidence;
   for (let i = 0; i < count; i++) {
     const start = readStart(facts[i * 2], node);
     if (!start || observed.shift() !== node.id) return undefined;

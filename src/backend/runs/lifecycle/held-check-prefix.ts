@@ -16,7 +16,7 @@ import { jsonLeafPaths } from "../provenance/task-provenance.js";
 import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify, type JsonValue } from "../../../rules/validation/canonical-json.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { omissionRelease, claimExecutions, transactionSteps, uncreditedEntry, finishedControl, interruptedRead, observedRead, readAttempts } from "./held-check-steps.js";
+import { noLaterStep, omissionRelease, claimExecutions, transactionSteps, uncreditedEntry, finishedControl, interruptedRead, observedRead, readAttempts } from "./held-check-steps.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { continuationEvidenceDigest, readContinuationGate } from "../../storage/sqlite/run-continuation.js";
 import { AuthenticatedRunContinuation } from "../../storage/sqlite/run-continuation-delegation.js";
@@ -81,8 +81,7 @@ function conditionSkip(walk: Walk, node: RuntimeFlowNode) {
 }
 
 function retainedGate(walk: Walk, node: Extract<RuntimeFlowNode, { kind: "gate" }>) {
-  const { repositories, run } = walk;
-  const gate = readContinuationGate(repositories, run.envelope, node.id);
+  const { repositories, run } = walk, gate = readContinuationGate(repositories, run.envelope, node.id);
   if (node.resolvedBy === "operator" && node.when && !evaluateNodeCondition(node.when, taskScope(walk, node))) {
     return !gate && conditionSkip(walk, node);
   }
@@ -99,8 +98,7 @@ function inheritedGate(walk: Walk, nodeId: string, gate: NonNullable<ReturnType<
 }
 
 function taskScope(walk: Walk, node: RuntimeFlowNode) {
-  const { run } = walk;
-  const outputs: Record<string, JsonValue> = {};
+  const { run } = walk, outputs: Record<string, JsonValue> = {};
   for (const id of node.dependsOn) {
     const value = walk.outputs.get(id);
     if (value !== undefined) outputs[id] = value;
@@ -296,13 +294,16 @@ function advancePrefixNode(walk: Walk, node: RuntimeFlowNode, remaining: string[
   return matchesNode(walk, node, remaining, plan) ? "matched" : "invalid";
 }
 
-function trailingOmissions(walk: Walk, nodes: readonly RuntimeFlowNode[]) {
-  if (walk.entered || !omissionRelease(walk)) return false;
+function trailingOmissions(walk: Walk, nodes: readonly RuntimeFlowNode[], lastEntry: string | undefined) {
   const { manual, omitted, asserted } = walk.omissions;
+  const stepFor = (node?: RuntimeFlowNode) => node && (manual.get(node.id) ?? omitted.get(node.id));
+  const afterRead = lastEntry !== undefined && walk.fresh.has(lastEntry);
+  if (!walk.executions.size) return !afterRead || !stepFor(nodes[0]) || noLaterStep(walk, walk.lastEvidence);
+  if (lastEntry !== undefined && !afterRead || !omissionRelease(walk)) return false;
   for (const node of nodes) {
-    const step = manual.get(node.id) ?? omitted.get(node.id);
+    const step = stepFor(node);
     if (!step || !nodes.some(next => asserted.get(next.id)?.step === step) || !omittedNode(walk, node)) return false;
-    if (!walk.executions.size) return true;
+    if (!walk.executions.size) return noLaterStep(walk, walk.lastEvidence);
   }
   return false;
 }
@@ -316,8 +317,7 @@ function checkPrefix(walk: Walk, observed: readonly string[]) {
   const needed = requiredReads(walk, nodes, target), remaining = [...observed];
   for (const [index, node] of ancestors.entries()) {
     if (!remaining.length && !walk.pending) {
-      if (walk.executions.size && !trailingOmissions(walk, ancestors.slice(index))) return false;
-      break;
+      return trailingOmissions(walk, ancestors.slice(index), observed.at(-1)) && matchesTarget(walk, nodes[target], skipped, remaining);
     }
     const advance = advancePrefixNode(walk, node, remaining, { needed, skipped });
     if (advance === "invalid") return false;
