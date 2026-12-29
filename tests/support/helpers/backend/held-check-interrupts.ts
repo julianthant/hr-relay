@@ -160,14 +160,18 @@ export function recoverInterruptedCheck(input: { beforeRestore?: (database: Auth
         assert.deepEqual(service.claimNext(claim, () => assert.fail("held Check executed")), { state: "refused", refusal: { reason: "none-eligible" } });
       } finally { hold.mockRestore(); }
     }
-    const restored = database.authority.runs.get(runId);
-    assert.deepEqual(restored?.lifecycle, parked.lifecycle);
-    assert.equal(restored?.claimGeneration, queued.claimGeneration);
+    assertRestoredCheck(database, parked, queued);
     assert.deepEqual(database.authority.runs.listChildren(runId), children);
     assert.deepEqual(database.authority.writeAttempts.listByIntent(writeIntentId), attempts);
     const after = database.authority.writeIntents.get(writeIntentId);
     assert.ok(after?.status === "parked" && !after.recheck && after.currentAttemptId === pending.currentAttemptId);
   } finally { database.close(); }
+}
+
+function assertRestoredCheck(database: AuthorityDatabase, parked: RunRecord, queued: RunRecord) {
+  const restored = database.authority.runs.get(parked.envelope.runId);
+  assert.deepEqual(restored?.lifecycle, parked.lifecycle);
+  assert.equal(restored?.claimGeneration, queued.claimGeneration);
 }
 
 export function checkResumeSources(input: { clock: Clock; path: string; recovery?: "cold" | "held"; resolve: (id: string) => AnyWorkflowDescriptor | undefined },

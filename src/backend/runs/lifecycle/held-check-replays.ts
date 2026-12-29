@@ -171,7 +171,7 @@ function compatible(run: RunRecord, node: CheckpointNode, record: RunCheckpointR
 }
 
 function continuedRecord({ repositories, run, answer, generation }: Evidence, node: CheckpointNode) {
-  const { workflow, itemId, runId } = run.envelope;
+  const { runId } = run.envelope;
   const reference = answer.continuation?.checkpoints.find(row => row.nodeId === node.id);
   const own = ownRunCheckpoint(repositories, run.envelope, node.id, generation - 1);
   if (own) {
@@ -181,9 +181,15 @@ function continuedRecord({ repositories, run, answer, generation }: Evidence, no
     return stored && canonicalJsonStringify(stored) === canonicalJsonStringify(own) ? own : undefined;
   }
   if (!reference || reference.runId === runId) return undefined;
-  const record = repositories.runCheckpoints.get({ workflowId: workflow, itemId, nodeId: node.id,
+  return inheritedRecord(repositories, run, node.id, reference);
+}
+
+function inheritedRecord(repositories: AuthorityRepositories, run: RunRecord, nodeId: string,
+  reference: NonNullable<RunRecord["envelope"]["continuation"]>["checkpoints"][number]) {
+  const { workflow, itemId } = run.envelope;
+  const record = repositories.runCheckpoints.get({ workflowId: workflow, itemId, nodeId,
     runId: reference.runId, attempt: reference.attempt, claimGeneration: reference.claimGeneration });
-  if (!record || record.runId !== reference.runId || record.attempt !== reference.attempt || record.nodeId !== node.id
+  if (!record || record.runId !== reference.runId || record.attempt !== reference.attempt || record.nodeId !== nodeId
     || record.claimGeneration !== reference.claimGeneration || continuationEvidenceDigest(record) !== reference.digest) return undefined;
   return record;
 }
