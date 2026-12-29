@@ -432,7 +432,7 @@ when a later producer introduces paging.
 
 ## Logs and timeline
 
-The run header has a View logs button to the left of Search while Data shows, and a View data button while Logs shows. More starts with the same action. Both are disabled while a failed refresh covers the run. A run opens on Data, which lists the Queue key facts and then the fields each step recorded, from the same redacted steps the feed renders. Notes, clicks and computed values stay in Logs. A run with nothing recorded says so. Logs opens instead when a dry-run preview is all the run has, and for a linked step, a timeline step, a log search or an unresolved decision, including one that arrives while Data is showing. An operator's own pause does not count. The chosen view then stays through updates and answered decisions until another run is selected. While Data shows, the feed stays mounted and hidden, so drafts, scroll and streaming continue, and Open decision in the header returns to a waiting decision. A failed refresh covers both views.
+The run header has a View logs button to the left of Search while Data shows, and a View data button while Logs shows. More starts with the same action. Both are disabled while a failed refresh covers the run. A run opens on Data, which lists the Queue key facts and then the fields each step recorded, from the same redacted steps the feed renders. The screenshots a step captured sit under its fields in the same card and open the same viewer as Logs. Each screenshot shows once, at the first step that holds it, and loads when its card comes near the visible area. A step with neither fields nor screenshots has no card. Notes, clicks, computed values and the reason a screenshot is unavailable stay in Logs. A run with nothing recorded says so. Logs opens instead when a dry-run preview is all the run has, and for a linked step, a timeline step, a log search or an unresolved decision, including one that arrives while Data is showing. An operator's own pause does not count. The chosen view then stays through updates and answered decisions until another run is selected. While Data shows, the feed stays mounted and hidden, so drafts, scroll and streaming continue, and Open decision in the header returns to a waiting decision. A failed refresh covers both views.
 
 In live Logs, the latest Running note for each active node in the current attempt and the timeline card’s active or cancelling substeps spin. Earlier starts keep their text and still rings, even when the same node restarts in one attempt. Logs kept during a refresh or after a refusal stay still until current detail arrives. Waiting, paused and past runs keep still icons. Reduced motion and Animations off stop both spinners.
 
@@ -490,7 +490,8 @@ The timeline strip sits under the Logs header: one equal-width bar per planned s
 The screenshot workspace follows the selected source when captures move. If that source disappears,
 the viewer shows the first remaining capture. Comparison needs two captures. Closing the viewer
 returns focus to its opener. If the opener disappeared, focus goes to the selected screenshot in
-that group or to Run logs if the group emptied. Focus already moved elsewhere stays there.
+that group, to the Run logs or Run data region it was in if the group emptied, or to the run
+panel if that view was replaced. Focus already moved elsewhere stays there.
 Changing the dashboard
 client or retrying a protected image clears the previous image and error while the new read is pending.
 Loading, unavailable bytes, and a verified image are different states. Controls stay clear of

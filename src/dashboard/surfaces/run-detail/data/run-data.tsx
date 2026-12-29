@@ -5,8 +5,20 @@ import { cn } from "../../../lib/class-names.js";
 import { FieldRow, FieldRows } from "../../shared/steps/field-row.js";
 import { PageCard } from "../../shared/steps/page-card.js";
 import type { LogStep } from "../logs/log-feed-model.js";
+import { LogScreenshots } from "../logs/log-screenshots.js";
+import { submitPresentation } from "../logs/log-screenshots-model.js";
 import { keepPanelFocus } from "../run-view-model.js";
-import { runDataGroups, type RunSummary } from "./run-data-model.js";
+import { runDataGroups, type RunDataGroup, type RunSummary } from "./run-data-model.js";
+
+function stepCard({ id, title, system, fields, screenshots }: RunDataGroup) {
+  const presentation = screenshots.every(shot => submitPresentation([shot])) ? "submit" : undefined;
+  return <PageCard heading="h3" key={id} title={title} mode={system}>
+    {fields.length > 0 && <FieldRows padded>{fields.map(({ id: field, ...row }) => <FieldRow key={field} {...row} />)}</FieldRows>}
+    {screenshots.length > 0 && <div className={cn("p-3", fields.length > 0 && "border-t border-ui-stroke")}>
+      <LogScreenshots deferred screenshots={screenshots} presentation={presentation} />
+    </div>}
+  </PageCard>;
+}
 
 export function RunData({ steps, covered, summary: { facts, ended } }: { steps: readonly LogStep[]; covered: boolean; summary: RunSummary }) {
   const groups = useMemo(() => runDataGroups(steps), [steps]);
@@ -18,9 +30,7 @@ export function RunData({ steps, covered, summary: { facts, ended } }: { steps: 
         {facts.length > 0 && <PageCard heading="h3" title="Key facts"><FieldRows padded>
           {facts.map(({ label, value }) => <FieldRow key={label} kind="read" label={label} value={value} />)}
         </FieldRows></PageCard>}
-        {groups.map(group => <PageCard heading="h3" key={group.id} title={group.title} mode={group.system}><FieldRows padded>
-          {group.fields.map(({ id, ...field }) => <FieldRow key={id} {...field} />)}
-        </FieldRows></PageCard>)}
+        {groups.map(stepCard)}
       </div>}
   </div>;
 }

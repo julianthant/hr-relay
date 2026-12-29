@@ -9,17 +9,17 @@ function isProtected(url: URL): boolean {
   return PROTECTED.test(url.pathname) && url.protocol !== "data:" && url.protocol !== "blob:";
 }
 
-export function useAuthenticatedImage(source: string, attempt = 0): AuthenticatedImage {
+export function useAuthenticatedImage(source: string | undefined, attempt = 0): AuthenticatedImage {
   const client = useOptionalDashboardClient();
   const request = useMemo(() => {
-    const parsed = URL.parse(source, "http://dashboard.invalid");
+    const parsed = source === undefined ? undefined : URL.parse(source, "http://dashboard.invalid");
     const owner = parsed && isProtected(parsed) ? client : undefined;
     const initial = { src: parsed && !owner ? source : undefined, failed: parsed === null };
     return { owner, source, attempt, initial };
   }, [client, source, attempt]);
   const [settled, setSettled] = useState<{ request: typeof request; image: AuthenticatedImage }>();
   useEffect(() => {
-    if (!request.owner) return;
+    if (!request.owner || request.source === undefined) return;
     const controller = new AbortController();
     let held: { release(): void } | undefined;
     request.owner.fetchAuthenticatedResource(request.source, controller.signal).then(resource => {
