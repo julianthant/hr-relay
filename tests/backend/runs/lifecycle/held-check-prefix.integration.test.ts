@@ -153,12 +153,15 @@ it.each(["entry", "replay"] as const)("restores Saved only with the planned orde
 
 type Fixture = Pick<Awaited<ReturnType<typeof world.memberFixture>>, "database" | "execution" | "clock" | "run">;
 type Release = "pause" | "loss";
+type Boundary = number | "approved-record" | "map-contact";
 
 type Choice = "Saved" | "resolve-write-absent" | "recheck-write";
 
-async function releaseAfterPair(f: Fixture, count: number, release: Release, { stepped, choice }: { stepped: boolean; choice: Choice }) {
+async function releaseAfterPair(f: Fixture, count: Boundary, release: Release, { stepped, choice }: { stepped: boolean; choice: Choice }) {
   const { database, execution, clock } = f;
   const { runId, traceId } = f.run.envelope;
+  const target = typeof count === "number" ? prerequisites[count - 1]?.nodeId : count;
+  const entered = typeof count === "number" ? choice === "resolve-write-absent" && count > 2 ? "map-contact" : undefined : count;
   const transact = database.withAuthorityTransaction.bind(database);
   let reached = false;
   const spy = vi.spyOn(database, "withAuthorityTransaction").mockImplementation(<Result>(work: (ports: AuthorityRepositories) => Result) => {
@@ -168,10 +171,10 @@ async function releaseAfterPair(f: Fixture, count: number, release: Release, { s
     if (run?.lifecycle.state !== "running") return result;
     const last = database.authority.runStateFacts.list(runId).at(-1)?.fact;
     if (stepped && last?.kind === "step-finished") clock.advanceWall(2);
-    if (last?.kind !== "step-finished" || last.execution !== `${traceId}/${prerequisites[count - 1]?.nodeId}#${run.claimGeneration}.1`) return result;
+    if (last?.kind !== "step-finished" || last.execution !== `${traceId}/${target}#${run.claimGeneration}.1`) return result;
     reached = true;
     if (!stepped) clock.advanceWall(2);
-    assert.equal(run.lifecycle.currentNodeId, choice === "resolve-write-absent" && count > 2 ? "map-contact" : undefined);
+    assert.equal(run.lifecycle.currentNodeId, entered);
     if (release === "pause") {
       const pause = execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "pause", source: "dashboard", requestedBy: "local-operator",
         requestedAt: clock.now().toISOString(), target: { runId, expectedVersion: run.version } });
@@ -212,13 +215,14 @@ function prefixDamage(runId: string, traceId: string, generation: number, count:
   return changes;
 }
 
-function insertSkip(execution: string, notRunReason: "condition-false" | "operator-asserted") {
+function insertSkip(execution: string, notRunReason: "condition-false" | "operator-asserted", after = false) {
   return (start: Row, finish: Row, rows: Row[]) => {
     assert.ok(start.fact.kind === "step-started" && finish.fact.kind === "step-finished");
     const changed = [...rows];
-    changed.splice(rows.indexOf(start), 0,
-      { ...start, fact: { ...start.fact, execution } },
-      { ...finish, fact: { ...finish.fact, execution, at: start.fact.at, outcome: "skipped", notRunReason } });
+    const at = after ? finish.fact.at : start.fact.at;
+    changed.splice(after ? rows.indexOf(finish) + 1 : rows.indexOf(start), 0,
+      { ...start, fact: { ...start.fact, execution, at } },
+      { ...finish, fact: { ...finish.fact, execution, at, outcome: "skipped", notRunReason } });
     return changed.map((row, index) => ({ ...row, cursor: PositiveIntSchema.parse(3 * (index + 1)) }));
   };
 }
@@ -275,7 +279,7 @@ function conflictingCommand({ commands, commandAudits }: AuthorityRepositories, 
   return changed;
 }
 
-async function pausedAfterPair(release: Release, count: number, choice: Choice, stepped = false) {
+async function pausedAfterPair(release: Release, count: Boundary, choice: Choice, stepped = false) {
   const options: NonNullable<Parameters<typeof world.memberFixture>[0]> = { failure: choice === "Saved" ? "save-after" : "save-before", useRunClock: true,
     stepOmissions: [{ step: "reference-check", facts: { referenceResult: "Confirmed" } }] };
   const f = await world.memberFixture(options);
@@ -283,7 +287,7 @@ async function pausedAfterPair(release: Release, count: number, choice: Choice, 
   return { f, ...await pauseCheck(f, count, release, { stepped, choice }) };
 }
 
-async function pauseCheck(f: Fixture, count: number, release: Release, { stepped, choice }: { stepped: boolean; choice: Choice }) {
+async function pauseCheck(f: Fixture, count: Boundary, release: Release, { stepped, choice }: { stepped: boolean; choice: Choice }) {
   const { database, execution, clock } = f;
   const { runId } = f.run.envelope;
   const answer = () => assert.equal(answerParkedSave({ database, kernel: execution.kernel, clock }, runId, choice).state, "applied");
@@ -417,5 +421,25 @@ it.each([["pause", 1], ["pause", 2], ["loss", 1], ["loss", 2]] as const)(
     recoverInterruptedCheck({ database, clock, profile: h.profile }, parked, hire, release === "pause" ? "cold" : "held");
     assert.deepEqual(h.hire.events.filter(event => event === "commit:hire"), ["commit:hire"]);
     assert.deepEqual(h.repository.runOperations(runId), []);
+  },
+);
+
+it.each([["pause", "approved-record"], ["loss", "approved-record"], ["pause", "map-contact"], ["loss", "map-contact"]] as const)(
+  "requires the last fresh read to end the Not saved claim on %s after %s", async (release, node) => {
+    const { f, paused } = await pausedAfterPair(release, node, "resolve-write-absent", true);
+    const { runId, traceId } = paused.envelope;
+    const ports = f.database.authority;
+    const execution = `${traceId}/${node}#${paused.claimGeneration}.1`;
+    const last = ports.runStateFacts.list(runId).at(-1)?.fact;
+    assert.ok(last?.kind === "step-finished" && last.execution === execution && last.outcome === "done");
+    assert.equal(queuedCheckControl(ports, paused, descriptor), "resume");
+    for (const reason of ["condition-false", "operator-asserted"] as const) {
+      for (const after of [true, false]) {
+        const damage = changePair(runId, execution, insertSkip(`${traceId}/unplanned#${paused.claimGeneration}.1`, reason, after));
+        assert.equal(queuedCheckControl({ ...ports, ...damage(ports) }, paused, descriptor), "held");
+      }
+    }
+    assert.equal(f.persistence.submissions.length, 0);
+    assert.equal(f.filing.imports(), 0);
   },
 );
