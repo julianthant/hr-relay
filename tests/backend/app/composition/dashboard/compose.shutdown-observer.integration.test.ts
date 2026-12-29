@@ -101,7 +101,7 @@ it("detects real parent and witness helper health commits and helper publication
       const before = events.length;
       fixture.database.withAuthorityTransaction(repositories => repositories.notificationHealth.put({ ...record, concern: "backup" }));
       await fixture.database.dashboard.writeNotificationHealth([record]);
-      const helper: unknown[] = readFileSync(join(directory, "helper-native-events"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+      const helper = readFileSync(join(directory, "helper-native-events"), "utf8").trim().split("\n").map((line): unknown => JSON.parse(line));
       assert.deepEqual(helper[0], { kind: "installed" });
       assert.deepEqual(helper.at(-1), { kind: "finalized" });
       const writes = (items: readonly unknown[]) => items.filter(value => typeof value === "object" && value !== null

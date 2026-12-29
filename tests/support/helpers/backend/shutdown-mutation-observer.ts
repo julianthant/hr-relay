@@ -235,7 +235,7 @@ export function installShutdownMutationObserver(sqlite: SQLite, record: (event: 
   const state: State = { sqlite, record, restores: [], sequence: 0, statements: new WeakMap(), descriptors: new Map(),
     authorizers: new WeakMap(), connections: new WeakMap(), authorize: setAuthorizer, readMode(database) {
       const statement: StatementSync = Reflect.apply(prepare, database, ["PRAGMA journal_mode"]);
-      const row: ReturnType<StatementSync["get"]> = Reflect.apply(get, statement, []);
+      const row = Reflect.apply<StatementSync, [], ReturnType<typeof get>>(get, statement, []);
       if (typeof row?.journal_mode !== "string") throw new Error("shutdown-observer-journal-mode-required");
       return row.journal_mode;
     } };
@@ -255,7 +255,7 @@ export function installShutdownMutationObserver(sqlite: SQLite, record: (event: 
   installFilePublications(state);
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the process receiver.
   const emit = process.emit;
-  patch(state, process, "emit", function(this: NodeJS.Process, ...args: unknown[]) {
+  patch(state, process, "emit", function(this: NodeJS.Process, ...args: [string | symbol, ...unknown[]]) {
     try { return Reflect.apply(emit, this, args); }
     finally { if (args[0] === "exit") dispose(); }
   });
