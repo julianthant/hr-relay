@@ -1,4 +1,4 @@
-import { interruptedIntent } from "../../../support/helpers/backend/startup-crash.js";
+import { interruptedAttempt, interruptedIntent } from "../../../support/helpers/backend/startup-crash.js";
 import { RuntimeLifetimeLockReleasedError } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
@@ -40,15 +40,30 @@ it("refuses a stale claim or version before any recovery effect", async () => {
   assert.deepEqual(f.database.authority.failures.listByRun(f.run.envelope.runId), []);
 });
 
+function readWrite(f: Awaited<ReturnType<typeof world.interruptedFixture>>, intent: Awaited<ReturnType<typeof attemptingOwnedWrite>>) {
+  const { runs, writeIntents, writeAttempts, runResults } = f.database.authority;
+  const runId = f.run.envelope.runId;
+  const attempt = writeAttempts.get(intent.currentAttemptId);
+  assert.ok(attempt);
+  assert.equal(writeIntents.listByRun(runId).length, 1);
+  assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), [attempt]);
+  assert.equal(runResults.get(runId), undefined);
+  return { run: runs.get(runId), intent: writeIntents.get(intent.writeIntentId), attempt };
+}
+
 it("parks an unfinished attempt as unknown without a terminal result or a retry", async () => {
   const f = await world.interruptedFixture();
   const intent = await attemptingOwnedWrite({ database: f.database, fence: async input => f.database.authority.writeIntents.fenceAttempt(input) }, f.run);
+  const before = readWrite(f, intent);
   const result = f.service.recoverCrash(f.recoveryRequest, f.lock);
   assert.equal(result.state, "applied"); if (result.state !== "applied") throw new Error("recovery-refused");
   assert.equal(result.run.lifecycle.state, "parked-write");
-  assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), interruptedIntent(intent, f.recoveryRequest.now));
-  assert.equal(f.database.authority.runResults.get(f.run.envelope.runId), undefined);
+  const parked = readWrite(f, intent);
+  assert.deepEqual(parked.run, result.run);
+  assert.deepEqual(parked.intent, interruptedIntent(intent, f.recoveryRequest.now));
+  assert.deepEqual(parked.attempt, interruptedAttempt(before.attempt, f.recoveryRequest.now));
   assert.equal(f.service.recoverCrash(f.recoveryRequest, f.lock).state, "applied-already");
+  assert.deepEqual(readWrite(f, intent), parked);
 });
 
 async function fencedCommit() {
@@ -69,8 +84,7 @@ async function fencedCommit() {
 
 it("refuses a late receipt after the interrupted attempt parks and rolls back an incomplete recovery", async () => {
   const f = await fencedCommit();
-  const read = () => ({ run: f.database.authority.runs.get(f.run.envelope.runId),
-    intent: f.database.authority.writeIntents.get(f.intent.writeIntentId), attempt: f.database.authority.writeAttempts.get(f.intent.currentAttemptId) });
+  const read = () => readWrite(f, f.intent);
   const before = read();
   assert.throws(() => f.database.withAuthorityTransaction(() => {
     requireLifecycleApplied(f.service.recoverCrash(f.recoveryRequest, f.lock));
@@ -78,8 +92,13 @@ it("refuses a late receipt after the interrupted attempt parks and rolls back an
     throw new Error("interrupt recovery");
   }), /interrupt recovery/u);
   assert.deepEqual(read(), before);
-  requireLifecycleApplied(f.service.recoverCrash(f.recoveryRequest, f.lock));
+  const recovered = requireLifecycleApplied(f.service.recoverCrash(f.recoveryRequest, f.lock));
   const parked = read();
+  assert.deepEqual(parked.run, recovered);
+  assert.deepEqual(parked.intent, interruptedIntent(f.intent, f.recoveryRequest.now));
+  assert.deepEqual(parked.attempt, interruptedAttempt(before.attempt, f.recoveryRequest.now));
+  assert.equal(f.service.recoverCrash(f.recoveryRequest, f.lock).state, "applied-already");
+  assert.deepEqual(read(), parked);
   assert.throws(f.submitReceipt, /operator-resolution-required/u);
   assert.deepEqual(read(), parked);
 });
