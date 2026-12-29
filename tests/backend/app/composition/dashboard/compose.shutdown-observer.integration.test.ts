@@ -13,6 +13,19 @@ import { observeView } from "../../../../../src/backend/storage/sqlite/read-mode
 import { configureWritableConnection } from "../../../../../src/backend/storage/sqlite/authority-connection.js";
 import { assertShutdownNativeEvidence } from "./compose.shutdown-native-evidence.js";
 
+it("records construction before first access and refuses connections opened before installation", () => {
+  using existing = new DatabaseSync(":memory:");
+  const events: ShutdownMutationEvent[] = [];
+  using _observer = installShutdownMutationObserver(event => events.push(event));
+  assert.throws(() => existing.prepare("SELECT 1"), /shutdown-observer-install-before-connections-required/u);
+  assert.throws(() => existing.exec("CREATE TABLE missed(id INTEGER)"), /shutdown-observer-install-before-connections-required/u);
+  assert.throws(() => existing.setAuthorizer(null), /shutdown-observer-install-before-connections-required/u);
+  using fresh = new DatabaseSync(":memory:");
+  assert.deepEqual(events, [{ kind: "installed" }, { kind: "connection", connection: 1, database: null, journalMode: "memory" }]);
+  fresh.exec("CREATE TABLE observed(id INTEGER)");
+  assert.ok(events[2]?.kind === "sql" && events[2].phase === "start" && events[2].connection === 1);
+});
+
 it("observes cached native executions, returning writes, rollback and failed writes without counting preparation as execution", () => {
   const events: ShutdownMutationEvent[] = [];
   using _observer = installShutdownMutationObserver(event => events.push(event));
