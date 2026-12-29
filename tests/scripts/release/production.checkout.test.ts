@@ -45,7 +45,7 @@ vi.mock("node:child_process", async importOriginal => {
     fork: children.fork,
   };
 });
-vi.mock("../../../src/backend/storage/maintenance/shutdown-backup-launch.js", () => ({ hasPendingShutdownBackup: () => false }));
+vi.mock("../../../src/backend/storage/maintenance/shutdown-markers.js", () => ({ shutdownBackupPendingBeforeLock: () => false }));
 vi.mock("../../../src/backend/storage/admission/release-control.js", () => ({ assertStoppedReleaseControl: vi.fn() }));
 vi.mock("../../../src/backend/app/config/runtime-isolation.js", async original => ({
   ...await original<typeof import("../../../src/backend/app/config/runtime-isolation.js")>(), applicationDataWorkspace: vi.fn(),

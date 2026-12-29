@@ -17,7 +17,7 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 function useWorkspace(workspace: string) {
   vi.spyOn(isolation, "applicationDataWorkspace").mockReturnValue(workspace);
-  return join(workspace, isolation.rebuildRuntimeIsolation.stateRoot, "stop-incomplete");
+  return join(workspace, ".tracker", "control", "stop-incomplete");
 }
 
 it("ends only inherited live children on a hung stop and leaves the backup pending", async () => {
@@ -150,7 +150,7 @@ it.each(["empty", "moving", "unreported"])("handles an app stop with an %s works
   const argv = [...process.argv];
   const before = process.listeners("message");
   try {
-    if (kind === "unreported") writeFileSync(marker, "previous");
+    if (kind === "unreported") writeFileSync(marker, "", { mode: 0o600 });
     if (kind === "moving") {
       writeFileSync(join(workspace, ".tracker", "fixed-layout.json"), JSON.stringify({
         schemaVersion: 1, operationId: "10000000-0000-4000-8000-000000000001", installationId: "10000000-0000-4000-8000-000000000002",

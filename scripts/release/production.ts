@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { productionOrigin as origin, quitIdleDashboard } from "./production-session.js";
 import { assertNoOutstandingShutdownQuit, ProductionQuitHoldError, verifyStoppedShutdown } from "./production-backup.js";
 import { SHUTDOWN_BACKUP_WAIT_MS } from "../../src/backend/app/bootstrap/secure-env-bootstrap.js";
-import { hasPendingShutdownBackup } from "../../src/backend/storage/maintenance/shutdown-backup-launch.js";
+import { shutdownBackupPendingBeforeLock } from "../../src/backend/storage/maintenance/shutdown-markers.js";
 import { applicationDataWorkspace, rebuildRuntimeIsolation, runtimeProfile } from "../../src/backend/app/config/runtime-isolation.js";
 import type { TestDataCommandOutcome } from "../../src/backend/app/test-data/compose.js";
 import { acquireRuntimeLifetimeLock, RuntimeAlreadyRunningError, type RuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
@@ -122,13 +122,13 @@ async function prepareCheckout({ lock, checkout, launcherLock }: Control, target
 
 async function hold(control: Control, claimLauncher?: (deadline: number) => Promise<boolean>) {
   const workspace = applicationDataWorkspace();
-  if (control.lock !== undefined && hasPendingShutdownBackup(workspace)) await close(control);
+  if (control.lock !== undefined && shutdownBackupPendingBeforeLock(workspace)) await close(control);
   let deadline = systemClock.monotonicMs() + startupTimeoutMs;
   let backupDeadline: number | undefined;
   while (control.lock === undefined) {
     const now = systemClock.monotonicMs();
     if (backupDeadline !== undefined && now >= backupDeadline) throw new Error("Shutdown backup is unfinished. Keep production stopped for recovery.");
-    if (hasPendingShutdownBackup(workspace)) {
+    if (shutdownBackupPendingBeforeLock(workspace)) {
       backupDeadline ??= now + SHUTDOWN_BACKUP_WAIT_MS;
       await sleep(pollMs);
       deadline += systemClock.monotonicMs() - now;
@@ -141,12 +141,12 @@ async function hold(control: Control, claimLauncher?: (deadline: number) => Prom
     try { control.lock = await acquireRuntimeLifetimeLock(lockPort); }
     catch (error) {
       if (!(error instanceof RuntimeAlreadyRunningError)) throw error;
-      if (hasPendingShutdownBackup(workspace)) continue;
+      if (shutdownBackupPendingBeforeLock(workspace)) continue;
       if (systemClock.monotonicMs() >= deadline) throw error;
       await sleep(pollMs);
       continue;
     }
-    if (hasPendingShutdownBackup(workspace)) await close(control);
+    if (shutdownBackupPendingBeforeLock(workspace)) await close(control);
   }
   return control.lock;
 }
@@ -279,7 +279,7 @@ async function stopIdleDashboard(control: Control) {
     lock.assertHeld();
     if (control.launcherLock?.isHeld() !== true
       || quit?.processes.exited() === false || productionListener(checkout) !== undefined
-      || hasPendingShutdownBackup(applicationDataWorkspace())) {
+      || shutdownBackupPendingBeforeLock(applicationDataWorkspace())) {
       throw new ProductionQuitHoldError("Stopped dashboard and backup custody could not be confirmed.");
     }
   }, quit?.complete);

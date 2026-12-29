@@ -23,6 +23,7 @@ function assertStopped(workspace: string) {
   const tracker = join(workspace, ".tracker");
   assert.equal(existsSync(join(tracker, "control", ".installation-mutation.lock")), false);
   assert.equal(existsSync(join(tracker, "data", "shutdown-backup.pending.json")), false);
+  assert.equal(existsSync(join(tracker, "control", "shutdown-backup.pending.json")), false);
 }
 
 function assertRetainedProfile(root: string) {

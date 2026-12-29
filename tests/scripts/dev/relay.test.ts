@@ -13,7 +13,8 @@ vi.mock("node:child_process", async original => ({ ...await original<object>(), 
 it.each(["never ready", "ready"])("bounds a queued stop when the backend is %s", async readiness => {
   const { LAUNCHER_STOP_MS } = await import("../../../src/backend/app/bootstrap/stop-limit.js");
   const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-queued-")));
-  mkdirSync(join(root, ".tracker", "control"), { recursive: true, mode: 0o700 });
+  mkdirSync(join(root, ".tracker"), { mode: 0o700 });
+  mkdirSync(join(root, ".tracker", "control"), { mode: 0o700 });
   mkdirSync(join(root, ".tracker", "data"), { mode: 0o700 });
   writeFileSync(join(root, ".tracker", "control", "installation.json"), "{}");
   const directory = join(root, "launcher");
@@ -40,7 +41,8 @@ it.each(["never ready", "ready"])("bounds a queued stop when the backend is %s",
       vi.advanceTimersByTime(1);
       assert.equal(await running, 1);
       assert.deepEqual(child.kill.mock.calls, [["SIGKILL"]]);
-      assert.deepEqual(readdirSync(join(root, ".tracker", "data")), ["stop-incomplete"]);
+      assert.deepEqual(readdirSync(join(root, ".tracker", "data")), []);
+      assert.deepEqual(readdirSync(join(root, ".tracker", "control")), ["installation.json", "stop-incomplete"]);
       return;
     }
     child.stderr.write("private error\nThe last stop did not finish.\nRelay could not check the last stop.\n");

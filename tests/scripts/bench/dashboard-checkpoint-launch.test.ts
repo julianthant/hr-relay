@@ -15,7 +15,7 @@ const builds = vi.hoisted(() => [] as { pins?: readonly number[]; lockPort?: num
 const failedWalk = vi.hoisted(() => vi.fn<(input: { probeSocket: string }) => Promise<never>>());
 
 vi.mock("../../../scripts/bench/clone-browser.js", () => ({ withBenchBrowser: failedWalk }));
-vi.mock("../../../src/backend/storage/maintenance/shutdown-backup-launch.js", () => ({ hasPendingShutdownBackup: () => false }));
+vi.mock("../../../src/backend/storage/maintenance/shutdown-markers.js", () => ({ shutdownBackupPendingBeforeLock: () => false }));
 
 vi.mock("../../../scripts/build/backend.js", () => ({
   buildRelay: (options: { pins?: readonly number[]; lockPort?: number }) => { builds.push(options); return Promise.resolve("generation"); },

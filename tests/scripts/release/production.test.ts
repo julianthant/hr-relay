@@ -17,7 +17,7 @@ import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admissi
 const pause = vi.hoisted(() => vi.fn((ms: number) => ms === 5000 ? Promise.withResolvers<void>().promise : Promise.resolve()));
 vi.mock("node:timers/promises", async original => ({ ...await original<typeof import("node:timers/promises")>(), setTimeout: pause }));
 const pending = vi.hoisted(() => vi.fn(() => false));
-vi.mock("../../../src/backend/storage/maintenance/shutdown-backup-launch.js", () => ({ hasPendingShutdownBackup: pending }));
+vi.mock("../../../src/backend/storage/maintenance/shutdown-markers.js", () => ({ shutdownBackupPendingBeforeLock: pending }));
 vi.mock("../../../src/backend/storage/admission/release-control.js", () => ({ assertStoppedReleaseControl: vi.fn() }));
 vi.mock("playwright", () => ({ chromium: { launch: vi.fn() } }));
 vi.mock("node:child_process", async importOriginal => ({
@@ -386,9 +386,9 @@ it.each(["publication", "recovery", "held recovery"])("refuses invalid pending e
   const root = join(workspace, rebuildRuntimeIsolation.stateRoot);
   mkdirSync(dirname(root), { recursive: true });
   writeFileSync(root, "invalid parent");
-  const actual = await vi.importActual<typeof import("../../../src/backend/storage/maintenance/shutdown-backup-launch.js")>("../../../src/backend/storage/maintenance/shutdown-backup-launch.js");
+  const actual = await vi.importActual<typeof import("../../../src/backend/storage/maintenance/shutdown-markers.js")>("../../../src/backend/storage/maintenance/shutdown-markers.js");
   pending.mockImplementation(() => {
-    if (phase === "publication" || operations.some(command => command.startsWith("git switch"))) return actual.hasPendingShutdownBackup(workspace);
+    if (phase === "publication" || operations.some(command => command.startsWith("git switch"))) return actual.shutdownBackupPendingBeforeLock(workspace);
     return false;
   });
   await expect(release()).rejects.toThrow(phase === "publication" ? /ENOTDIR/u : /Stopped forward recovery custody could not be confirmed/u);
