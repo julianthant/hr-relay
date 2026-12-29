@@ -20,6 +20,12 @@ type State = { sqlite: SQLite; record(event: ShutdownMutationEvent): void; resto
   authorizers: WeakMap<DatabaseSync, Authorizer>; connections: WeakMap<DatabaseSync, number>;
   authorize: DatabaseSync["setAuthorizer"]; readMode(database: DatabaseSync): string };
 
+function readPragma(name: string | null, value: string | null) {
+  if (name === "quick_check" && value === "1") return true;
+  return value === null && ["application_id", "user_version", "schema_version", "journal_mode", "data_version", "foreign_keys",
+    "foreign_key_check", "synchronous", "busy_timeout", "page_count", "page_size", "freelist_count", "query_only", "wal_autocheckpoint"].includes(name ?? "");
+}
+
 function observeAuthorization<Result>(state: State, database: DatabaseSync, run: () => Result, { mutations, transactions }: Authorization): Result {
   const { constants } = state.sqlite;
   const previous = state.authorizers.get(database) ?? null;
@@ -30,11 +36,7 @@ function observeAuthorization<Result>(state: State, database: DatabaseSync, run:
       const read = [constants.SQLITE_READ, constants.SQLITE_SELECT, constants.SQLITE_FUNCTION,
         constants.SQLITE_RECURSIVE, constants.SQLITE_TRANSACTION, constants.SQLITE_SAVEPOINT].includes(action);
       if (action === constants.SQLITE_TRANSACTION || action === constants.SQLITE_SAVEPOINT) transactions.push({ action, table, column, database: source });
-      if (!read && action !== constants.SQLITE_PRAGMA) mutations.push({ action, table, column, database: source });
-      if (action === constants.SQLITE_PRAGMA && column !== null
-        && ["application_id", "user_version", "schema_version", "journal_mode", "auto_vacuum", "writable_schema"].includes(table ?? "")) {
-        mutations.push({ action, table, column, database: source });
-      }
+      if (!read && (action !== constants.SQLITE_PRAGMA || !readPragma(table, column))) mutations.push({ action, table, column, database: source });
       return target(...args);
     },
   }));
@@ -133,6 +135,10 @@ function installSqlPreparation(state: State) {
     try {
       const statement = observeAuthorization(state, this, () => Reflect.apply(prepare, this, args), proof);
       state.statements.set(statement, { database: this, ...proof });
+      if (proof.mutations.some(item => item.action === state.sqlite.constants.SQLITE_PRAGMA)) {
+        return attempt(state, { kind: "sql", method: "prepare", sql: statement.sourceSQL, database: this.location(),
+          connection: connectionOf(state, this), ...proof }, () => statement);
+      }
       return statement;
     } catch (error) {
       const sql = args[0];

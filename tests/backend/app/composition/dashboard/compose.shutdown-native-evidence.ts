@@ -114,6 +114,10 @@ function signature({ method, phase, sql, mutations, transactions }: SqlEvent) {
 type Trace = ReturnType<typeof readTrace>;
 type Signature = ReturnType<typeof signature>;
 
+function inspectionAction(event: SqlEvent) {
+  return event.mutations.length > 0 || event.sql === "PRAGMA quick_check(1)" || event.sql === "PRAGMA foreign_key_check";
+}
+
 function startupControl() {
   const directory = mkdtempSync(join(tmpdir(), "relay-shutdown-reference-"));
   try {
@@ -149,10 +153,15 @@ function startupControl() {
     assertRunReferences(control);
     control.prepare(RUN_SEARCH_FTS_MISMATCH_SQL).get();
     control.prepare("SELECT count(*) AS count FROM artifacts f,json_each(f.payload_json,'$.updates') u WHERE f.kind='generated' AND json_extract(u.value,'$.record.state')='pending'").get();
+    const inspection = events.splice(0).filter(inspectionAction).map(signature);
     control.exec("COMMIT");
     createRunSearchIndex(control).installTracking();
     assert.ok(isDeepStrictEqual(before, image()), "read-only reference preserves main schema and changes");
-    return { replay: replay.map(signature), startup: events.filter(event => event.mutations.length > 0).map(signature) };
+    const tracking = events.filter(inspectionAction).map(signature);
+    assert.ok(inspection.length > 0 && tracking.length > 0, "reference requires both inspection and tracking");
+    assert.ok([...inspection, ...tracking].every(event => !event.mutations.some(item => item.action === constants.SQLITE_PRAGMA)),
+      "read-only control cannot authorize writable pragmas");
+    return { replay: replay.map(signature), inspection, tracking };
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
@@ -201,7 +210,7 @@ function assertColdOpen(helper: Trace, owned: string) {
   assert.ok(helper[1] === authority, "helper authority opens before execution");
   const expected = startupControl();
   const span = assertReplay(helper, replay, owned, expected.replay);
-  assertOwnedStartup(file, owned, expected.startup, span);
+  assertOwnedStartup(file, owned, expected, span);
 }
 
 type Span = { first: number; last: number };
@@ -218,21 +227,50 @@ function assertReplay(helper: Trace, replay: SqlEvent[], owned: string, expected
   return { first: first.id, last: last.id };
 }
 
-function assertOwnedStartup(file: SqlEvent[], owned: string, expected: Signature[], span: Span) {
+function pragma(sql: string, table: string, column: string) {
+  return { method: "exec", phase: "finish", sql, mutations: [{ action: constants.SQLITE_PRAGMA, table, column, database: null }] };
+}
+
+function assertPragmas(file: SqlEvent[], owned: string) {
+  const actions = file.filter(event => event.mutations.some(item => item.action === constants.SQLITE_PRAGMA));
+  const expected = [
+    pragma("PRAGMA foreign_keys = ON", "foreign_keys", "ON"),
+    pragma("PRAGMA secure_delete = ON", "secure_delete", "ON"),
+    pragma("PRAGMA journal_mode = WAL", "journal_mode", "WAL"),
+    pragma("PRAGMA synchronous = FULL", "synchronous", "FULL"),
+    pragma("PRAGMA journal_size_limit = 8388608", "journal_size_limit", "8388608"),
+    pragma("PRAGMA busy_timeout = 5000", "busy_timeout", "5000"),
+    pragma("PRAGMA wal_autocheckpoint=0", "wal_autocheckpoint", "0"),
+  ];
+  if (file.some(event => event.transactions.length > 0 && event.sql === "PRAGMA busy_timeout=0; BEGIN")) {
+    expected.push(pragma("PRAGMA busy_timeout=0; BEGIN", "busy_timeout", "0"));
+  }
+  const observed = actions.map(({ method, phase, sql, mutations }) => ({ method, phase, sql, mutations }));
+  assert.ok(isDeepStrictEqual(observed, expected), "no helper authority mutation outside exact pragma custody " + counts(actions, owned));
+  return actions;
+}
+
+function assertOwnedStartup(file: SqlEvent[], owned: string, expected: ReturnType<typeof startupControl>, span: Span) {
   const configurations = file.filter(event => event.phase === "finish" && event.sql === "PRAGMA journal_mode = WAL");
   const [wal] = configurations;
   assert.ok(configurations.length === 1 && wal?.method === "exec" && wal.wal?.before === "wal" && wal.wal.after === "wal"
     && wal.mutations.length === 1 && wal.mutations[0]?.action === constants.SQLITE_PRAGMA
     && wal.mutations[0].table === "journal_mode" && wal.mutations[0].column === "WAL", "helper authority-open WAL mode remains unchanged");
-  const residual = file.filter(event => event.mutations.length > 0 && event !== wal);
-  assert.ok(isDeepStrictEqual(residual.map(signature), expected),
+  const pragmas = assertPragmas(file, owned);
+  const residual = file.filter(event => inspectionAction(event) && !pragmas.includes(event));
+  assert.ok(isDeepStrictEqual(residual.map(signature), [...expected.inspection, ...expected.tracking]),
     "no helper authority mutation or witness attempt through exit " + counts(residual, owned));
-  assertTransactions(file, wal, span);
+  const { begin, commit, closing } = assertTransactions(file, wal, span);
+  const inspection = residual.slice(0, expected.inspection.length), tracking = residual.slice(expected.inspection.length);
+  assert.ok(pragmas.every(event => event.id < begin.id || event === closing)
+    && inspection.every(event => span.last < event.id && event.id < commit.id)
+    && tracking.every(event => commit.id < event.id && (closing === undefined || event.id < closing.id)),
+  "helper startup order requires custody, replay, inspection, commit, tracking then optional closing");
 }
 
 function assertTransactions(file: SqlEvent[], wal: SqlEvent, { first, last }: Span) {
   const transactions = file.filter(event => event.transactions.length > 0);
-  const [begin, commit] = transactions;
+  const [begin, commit, closing] = transactions;
   const statements = ["BEGIN", "COMMIT", "PRAGMA busy_timeout=0; BEGIN", "ROLLBACK"];
   assert.ok((transactions.length === 2 || transactions.length === 4) && begin !== undefined && commit !== undefined
     && wal.id < begin.id && begin.id < first && last < commit.id && transactions.every((event, index) => event.method === "exec"
@@ -240,4 +278,5 @@ function assertTransactions(file: SqlEvent[], wal: SqlEvent, { first, last }: Sp
       && event.transactions[0]?.action === constants.SQLITE_TRANSACTION), "no helper outer write transaction attempt");
   assert.equal(file.filter(event => /(?:^|;)\s*BEGIN\s+(?:IMMEDIATE|EXCLUSIVE)\b/iu.test(event.sql)).length,
     0, "no helper outer write transaction attempt");
+  return { begin, commit, closing };
 }
