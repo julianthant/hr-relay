@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { afterAll, afterEach, it } from "vitest";
+import type { RunRecord } from "../../../src/models/run/record.js";
+import { createRunTerminalEvidenceResult } from "../../../src/models/run/result.js";
+import { RunLifecycleCommandAuditRecordSchema } from "../../../src/rules/commands/commands.js";
+import { lifecycleCommandId } from "../../../src/rules/commands/lifecycle-command-id.js";
 import { authenticateOnboardingRosterChoice } from "../../../src/backend/runs/workbooks.js";
 import { parseRunWorkbookReference } from "../../../src/models/dashboard/workbooks.js";
 import { ONBOARDING_ROSTER_GATE_ID } from "../../../src/models/workflows/onboarding/roster.js";
@@ -9,6 +13,48 @@ import { createOnboardingRunWorld } from "../../support/helpers/backend/onboardi
 const world = createOnboardingRunWorld();
 afterAll(world.close);
 afterEach(world.cleanup);
+
+type Fixture = Awaited<ReturnType<typeof world.fixture>>;
+
+function assertFreshCandidates(f: Fixture, fresh: RunRecord) {
+  const available = f.section(fresh).referenceChoices?.[0];
+  assert.ok(available?.resolution.state === "available");
+  assert.deepEqual(available.resolution.candidates.map(candidate => candidate.label),
+    ['"Synthetic.xlsx" · people · Row 2', '"Other roster.xlsx" · people · Row 2']);
+  assert.deepEqual(available.resolution.candidates.map(candidate =>
+    candidate.values?.find(value => value.fieldId === "fullName")?.value), ["Revised First Hire", "Revised Second Hire"]);
+  const opened = f.database.authority.timelineEvents.get(available.native.eventId);
+  assert.ok(opened?.source.kind === "native" && opened.scope.kind === "run" && opened.scope.runId === fresh.envelope.runId);
+  assert.ok(opened.payload.kind === "span" && opened.payload.event.t === "gate.opened");
+  assert.equal(opened.payload.event.gate, ONBOARDING_ROSTER_GATE_ID);
+}
+
+function assertResolvedChoice(f: Fixture, queued: RunRecord, selection: ReturnType<typeof authenticateOnboardingRosterChoice>["native"]) {
+  const resolved = f.section(queued).referenceChoices?.[0];
+  assert.ok(resolved?.resolution.state === "resolved");
+  assert.deepEqual(resolved.native, selection);
+  const native = f.database.authority.timelineEvents.get(selection.eventId);
+  assert.ok(native?.payload.kind === "span" && native.payload.event.t === "gate.resolved");
+  assert.equal(native.payload.event.runId, queued.envelope.runId);
+}
+
+function assertCancellation(f: Fixture, cancelled: RunRecord, operatorCommandId: string) {
+  const { lifecycleJournal, runResults } = f.database.authority;
+  const runId = cancelled.envelope.runId;
+  const commandId = lifecycleCommandId("operator-cancel", { commandId: operatorCommandId, runId });
+  const audit = RunLifecycleCommandAuditRecordSchema.parse(lifecycleJournal.findAuditByCommand(commandId));
+  assert.deepEqual(lifecycleJournal.getCommand(commandId), audit.request);
+  assert.equal(audit.request.commandId, commandId);
+  assert.ok(audit.result.kind === "run");
+  assert.equal(audit.result.runId, runId);
+  assert.equal(audit.result.appliedVersion, cancelled.version);
+  const expected = createRunTerminalEvidenceResult(cancelled, {
+    kind: "lifecycle-evidence", outcome: "cancelled", commandId, auditId: audit.auditId,
+    requestFingerprint: audit.request.requestFingerprint, appliedVersion: cancelled.version,
+  });
+  assert.deepEqual(runResults.get(runId), expected);
+  return expected;
+}
 
 it("recovers a stale pre-write Onboarding choice only through Cancel and a new single-person Start", async () => {
   const f = await world.fixture("unique", { second: "conflicting" });
@@ -60,7 +106,11 @@ it("recovers a stale pre-write Onboarding choice only through Cancel and a new s
     target: { runId: old.envelope.runId, expectedVersion: old.version } };
   assert.equal(f.kernel.execute(cancel).state, "applied");
   const cancelled = authority.runs.get(old.envelope.runId);
-  assert.ok(cancelled?.lifecycle.state === "terminal" && cancelled.lifecycle.outcome === "cancelled");
+  assert.ok(cancelled);
+  assert.equal(cancelled.lifecycle.state, "terminal");
+  assert.equal(cancelled.lifecycle.outcome, "cancelled");
+  assert.equal(cancelled.version, old.version + 1);
+  const cancellation = assertCancellation(f, cancelled, cancel.commandId);
   assert.deepEqual(cancelled.input, oldInput);
   assert.deepEqual(f.kernel.execute(stale), refusal);
   assert.deepEqual(authority.commandAudits.findByCommand(stale.commandId), audit);
@@ -72,24 +122,17 @@ it("recovers a stale pre-write Onboarding choice only through Cancel and a new s
   assert.notEqual(fresh.envelope.runId, old.envelope.runId);
   assert.equal(fresh.envelope.itemId, old.envelope.itemId);
   assert.equal(fresh.envelope.parent, undefined);
-  const references = fresh.input.workbookReferences?.map(parseRunWorkbookReference);
-  assert.deepEqual(references?.map(reference => [reference.snapshot.libraryId, reference.snapshot.version]),
+  assert.ok(fresh.input.workbookReferences);
+  assert.ok(oldInput.workbookReferences);
+  const references = fresh.input.workbookReferences.map(parseRunWorkbookReference);
+  assert.deepEqual(references.map(reference => [reference.snapshot.libraryId, reference.snapshot.version]),
     saved.map(record => [record.libraryId, record.version]));
-  const supporting = references?.find(reference => reference.snapshot.libraryId === support.libraryId);
+  const supporting = references.find(reference => reference.snapshot.libraryId === support.libraryId);
   assert.ok(supporting);
   assert.equal(supporting.request.typeId, support.typeId);
   assert.deepEqual(supporting.snapshot.worksheets.map(sheet => [sheet.sheetId, sheet.name]), [["sheet", "Hires"]]);
-  assert.deepEqual(fresh.input.workbookReferences?.at(-1), oldInput.workbookReferences?.at(-1));
-  const available = f.section(fresh).referenceChoices?.[0];
-  assert.ok(available?.resolution.state === "available");
-  assert.deepEqual(available.resolution.candidates.map(candidate => candidate.label),
-    ['"Synthetic.xlsx" · people · Row 2', '"Other roster.xlsx" · people · Row 2']);
-  assert.deepEqual(available.resolution.candidates.map(candidate =>
-    candidate.values?.find(value => value.fieldId === "fullName")?.value), ["Revised First Hire", "Revised Second Hire"]);
-  const opened = authority.timelineEvents.get(available.native.eventId);
-  assert.ok(opened?.source.kind === "native" && opened.scope.kind === "run" && opened.scope.runId === fresh.envelope.runId);
-  assert.ok(opened.payload.kind === "span" && opened.payload.event.t === "gate.opened");
-  assert.equal(opened.payload.event.gate, ONBOARDING_ROSTER_GATE_ID);
+  assert.deepEqual(fresh.input.workbookReferences.at(-1), oldInput.workbookReferences.at(-1));
+  assertFreshCandidates(f, fresh);
   const command = f.choice(fresh, 1);
   assert.ok(command.type === "resolve-workbook-reference-row");
   assert.notEqual(command.payload.referenceDigest, stale.payload.referenceDigest);
@@ -108,7 +151,8 @@ it("recovers a stale pre-write Onboarding choice only through Cancel and a new s
   assert.deepEqual(f.kernel.execute(stale), refusal);
   assert.equal(f.kernel.execute(command).state, "applied");
   const queued = authority.runs.get(fresh.envelope.runId);
-  assert.ok(queued?.lifecycle.state === "queued");
+  assert.ok(queued);
+  assert.equal(queued.lifecycle.state, "queued");
   assert.equal(queued.version, fresh.version + 1);
   assert.deepEqual(queued.input, fresh.input);
   const gates = authority.gateResults.listByRun(fresh.envelope.runId);
@@ -120,12 +164,7 @@ it("recovers a stale pre-write Onboarding choice only through Cancel and a new s
     rowKey: { email: f.key }, sheetId: "people", rowId: "people-person",
   });
   assert.equal(selected.row.references.legalName, "Revised Second Hire");
-  const resolved = f.section(queued).referenceChoices?.[0];
-  assert.ok(resolved?.resolution.state === "resolved");
-  assert.deepEqual(resolved.native, selected.native);
-  const native = authority.timelineEvents.get(selected.native.eventId);
-  assert.ok(native?.payload.kind === "span" && native.payload.event.t === "gate.resolved");
-  assert.equal(native.payload.event.runId, fresh.envelope.runId);
+  assertResolvedChoice(f, queued, selected.native);
   const settled = events(fresh.envelope.runId);
   assert.equal(settled.filter(event => event.payload.kind === "span" && event.payload.event.t === "gate.resolved").length, 1);
   assert.equal(f.kernel.execute(command).state, "already-applied");
@@ -141,9 +180,12 @@ it("recovers a stale pre-write Onboarding choice only through Cancel and a new s
   assert.deepEqual(events(other.envelope.runId), otherEvents);
   assert.equal(authority.runs.listByWorkflow("onboarding").length, 3);
   assert.deepEqual(request.workbookReferences.map(reference => f.library.read(reference.libraryId)), saved);
+  assert.deepEqual(authority.gateResults.listByRun(cancelled.envelope.runId), []);
+  assert.deepEqual(authority.gateResults.listByRun(other.envelope.runId), []);
+  assert.deepEqual(authority.runResults.get(cancelled.envelope.runId), cancellation);
+  assert.equal(authority.runResults.get(queued.envelope.runId), undefined);
+  assert.equal(authority.runResults.get(other.envelope.runId), undefined);
   for (const run of [cancelled, queued, other]) {
-    if (run !== queued) assert.deepEqual(authority.gateResults.listByRun(run.envelope.runId), []);
-    assert.equal(authority.runResults.get(run.envelope.runId), undefined);
     assert.deepEqual(f.repository.runOperations(run.envelope.runId), []);
     assert.deepEqual(authority.writeIntents.listByRun(run.envelope.runId), []);
   }
