@@ -97,7 +97,7 @@
   .log-header-crowded { gap: 4px; margin-inline: -10px; }
   .log-header-crowded > span, .log-header-crowded > .log-status > span { gap: 4px; }
   .log-header-crowded > span:last-child { gap: 0; }
-  .log-header-crowded > span > button { width: 24px; }
+  .log-header-crowded > span > button, .log-header-crowded > span > [role="group"] > button { width: 24px; }
 }
 .log-status .ds-table-dot > [role="img"] { width: 6px; height: 6px; }
 nav:has(> .log-strip):has(+ [data-log-notices]) { padding-bottom: 0; }
