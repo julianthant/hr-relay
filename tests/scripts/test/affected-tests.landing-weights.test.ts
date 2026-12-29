@@ -159,8 +159,8 @@ it("separates verified serialized sessions before competing large ordinary files
   const result = planner(base, head, 6);
   const sessionGroups = result.shards.map(shard => shard.filter(file => journeys.includes(file)));
   expect(sessionGroups).toEqual([
-    [journeys[0]], [journeys[1]], [journeys[2]],
-    [journeys[8], journeys[3]], [journeys[7], journeys[4]], [journeys[6], journeys[5]],
+    [journeys[0]], [journeys[1]], [journeys[6]],
+    [journeys[8], journeys[4]], [journeys[7], journeys[3]], [journeys[5], journeys[2]],
   ]);
   expect(result.shards.flat().sort()).toEqual(ordinary.shards.flat().sort());
   expect(new Set(result.shards.flat()).size).toBe(files.length);
@@ -169,6 +169,36 @@ it("separates verified serialized sessions before competing large ordinary files
   expect(result.core).toBe(ordinary.core);
   expect(planner(base, head, 6)).toEqual(result);
   expect(planner(base, head, 2)).toEqual(twoJobs);
+});
+
+it("keeps parked-write and identity apart when session counts would pair them in six jobs", () => {
+  const parked = "tests/parked-write.integration.test.ts";
+  const identity = "tests/identity.integration.test.ts";
+  const hints = [
+    ["library", 54, 505], ["title", 42, 438.6], ["direct", 26, 180.6], ["queue", 25, 191.8],
+    ["identity", 20, 157.9], ["catalog", 18, 191.1], ["open", 17, 281.1],
+  ] as const;
+  const { root, write, commit, git } = fixture({ [parked]: 433.4 });
+  const base = commit();
+  const files = hints.map(([name]) => `tests/${name}.integration.test.ts`);
+  for (const file of [...files, parked]) write(file, "");
+  const head = commit();
+  const evidence = (file: string) => ({
+    file, blob: git("rev-parse", `${head}:${file}`),
+    source: "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072126158",
+    commit: "ac39666668f06d10eb7fe471f053a554262d875f",
+  });
+  write("scripts/test/landing-weights.json", JSON.stringify(files.map((file, i) => ({
+    ...evidence(file), weight: hints[i][2],
+  }))));
+  write("scripts/test/landing-sessions.json", JSON.stringify([
+    ...files.map((file, i) => ({ ...evidence(file), sessions: hints[i][1] })),
+    { ...evidence(parked), sessions: 13 },
+  ]));
+  const result = createAffectedTestsPlanner(root)(base, head, 6);
+  expect(result.shards).toEqual([
+    [files[0]], [files[1]], [parked], [files[6]], [identity, files[3]], [files[5], files[2]],
+  ]);
 });
 
 it("accepts the approved 33 duration observations", () => {
