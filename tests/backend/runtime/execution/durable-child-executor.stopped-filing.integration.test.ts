@@ -513,12 +513,13 @@ it.each(["waiting", "ended", "already stopping", "stopping while its worker adva
   const { sibling } = f, waiting = state === "waiting", ended = state === "ended", claimed = !waiting && !ended;
   assert.ok(sibling);
   if (claimed) stopClaimedSibling(f, sibling, state !== "already stopping");
-  if (ended) f.control("cancel", sibling);
+  const endId = ended ? f.control("cancel", sibling) : undefined;
   const { version } = f.current(sibling);
   const stopId = await stopDuringCheck(f, "onPrepare");
   assert.equal(f.current(sibling).lifecycle.state === "terminal", !claimed);
   assert.equal(f.current(sibling).version, version + Number(waiting));
-  const { proved, audited, withChanges, withSiblingStopAt, inSnapshot, verifySibling } = heldStopEvidence(f, stopId);
+  const { proved, audited, withChanges, withSiblingStopAt, inSnapshot, verifySibling, verifyEndedSibling } = heldStopEvidence(f, stopId);
+  if (endId) verifyEndedSibling(sibling, endId);
   assert.deepEqual([proved(), inSnapshot()], [true, true]);
   verifySibling(f.current().envelope.runId, sibling, state);
   if (claimed) {
@@ -546,7 +547,6 @@ it.each(["waiting", "ended", "already stopping", "stopping while its worker adva
     dependencies: { ...dependencies, lifecycleEdgeForChild: (_parentId, id) => dependencies.lifecycleEdgeForChild(rootId, id) } }), false);
   recoverStopped(f, "held", [stopId]);
 });
-
 it("leaves a child created after the Stop at the same clock time out of its cascade", async () => {
   const f = await parkedSave(childSaveAndFileBatch, false);
   const stopId = await stopDuringCheck(f, "onPrepare"), rootId = f.current().envelope.runId;

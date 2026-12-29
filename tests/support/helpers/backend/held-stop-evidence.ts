@@ -6,6 +6,8 @@ import type { AuthorityRepositories } from "../../../../src/backend/storage/sqli
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
+import { terminalEvidenceResult } from "../../../../src/models/run/result.js";
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 
 export type StopAudit = NonNullable<ReturnType<AuthorityRepositories["commandAudits"]["findByCommand"]>>;
 type Member = Readonly<{ database: AuthorityDatabase; runId: string; current(id: string): RunRecord;
@@ -36,6 +38,95 @@ function evidence(f: Member, stopId: string) {
 
 type Evidence = ReturnType<typeof evidence>;
 type Sibling = { root: string; sibling: string; state: string };
+type Revision = ReturnType<AuthorityRepositories["lifecycleJournal"]["runRevisions"]>[number];
+
+function checkEndedSettlement(authority: AuthorityRepositories, sibling: string, commandId: string) {
+  const settlement = authority.runResults.getSettlement(sibling, 3);
+  assert.ok(settlement !== undefined, "ended sibling settlement present at revision 3");
+  assert.equal(settlement.run.version, 3, "ended sibling settlement revision");
+  assert.equal(settlement.run.envelope.runId === sibling, true, "ended sibling settlement target");
+  assert.equal(settlement.run.completion === undefined, true, "ended sibling settlement has no completion");
+  const { lifecycle } = settlement.run;
+  assert.ok(lifecycle.state === "terminal", "ended sibling settlement terminal");
+  assert.equal(lifecycle.outcome === "cancelled", true, "ended sibling settlement cancelled");
+  const terminal = terminalEvidenceResult(settlement.result);
+  assert.ok(terminal?.kind === "lifecycle-evidence", "ended sibling settlement evidence kind");
+  assert.equal(terminal.commandId === commandId, true, "ended sibling settlement command identity");
+  assert.equal(terminal.appliedVersion, 3, "ended sibling evidence revision");
+  assert.equal(terminal.outcome === lifecycle.outcome, true, "ended sibling evidence outcome");
+  const command = authority.lifecycleJournal.getCommand(commandId);
+  assert.ok(command && "kind" in command && command.kind === "run-lifecycle", "ended sibling terminal command present");
+  assert.equal(terminal.requestFingerprint === command.requestFingerprint, true, "ended sibling settlement fingerprint");
+  const audit = authority.lifecycleJournal.findAuditByCommand(commandId);
+  assert.ok(audit && "kind" in audit && audit.kind === "run-lifecycle" && audit.result.kind === "run", "ended sibling terminal audit present");
+  assert.equal(terminal.auditId === audit.auditId, true, "ended sibling settlement audit identity");
+  assert.equal(audit.result.terminal?.outcome === lifecycle.outcome, true, "ended sibling audited terminal outcome");
+  assert.equal(audit.result.terminal?.endedAt === lifecycle.endedAt, true, "ended sibling audited terminal instant");
+}
+
+function checkEndedRevision(authority: AuthorityRepositories, sibling: string, row: Revision, index: number) {
+  const label = `ended sibling revision ${index + 1}`;
+  assert.equal(row.version, index + 1, `${label} version`);
+  assert.equal(row.operation === ["create", "pause", "transition"][index], true, `${label} operation`);
+  assert.equal(row.state === (index === 2 ? "terminal" : null), true, `${label} lifecycle state`);
+  const journal = authority.lifecycleJournal;
+  const command = journal.getCommand(row.commandId);
+  assert.ok(command && "kind" in command && command.kind === "run-lifecycle", `${label} command present`);
+  assert.equal(command.commandId === row.commandId, true, `${label} command identity`);
+  assert.equal(command.operation === row.operation, true, `${label} command operation`);
+  const audit = journal.findAuditByCommand(row.commandId);
+  assert.ok(audit && "kind" in audit && audit.kind === "run-lifecycle" && audit.result.kind === "run", `${label} audit present`);
+  assert.equal(String(audit.auditId) === row.commandId, true, `${label} audit identity`);
+  assert.equal(canonicalJsonStringify(audit.request) === canonicalJsonStringify(command), true, `${label} audited command`);
+  assert.equal(audit.result.runId === sibling, true, `${label} audited target`);
+  assert.equal(audit.result.appliedVersion, index + 1, `${label} audited version`);
+  assert.equal(audit.result.terminal !== undefined, index === 2, `${label} terminal evidence present`);
+  const owner = index === 0 ? journal.findRunOrigin(sibling) : journal.findRunRevision(sibling, row.version);
+  assert.ok(owner !== undefined, `${label} owner present`);
+  assert.equal(owner?.commandId === row.commandId, true, `${label} owner identity`);
+  assert.equal(canonicalJsonStringify(owner) === canonicalJsonStringify(command), true, `${label} owner command`);
+}
+
+function checkEndedSibling({ authority, stopId }: Evidence, sibling: string, endId: string) {
+  const run = authority.runs.get(sibling);
+  assert.ok(run !== undefined, "ended sibling present");
+  assert.equal(run.version, 3, "ended sibling current revision");
+  assert.equal(run.claimGeneration, 0, "ended sibling never claimed");
+  assert.equal(run.completion === undefined, true, "ended sibling has no completion");
+  const endCommand = lifecycleCommandId("operator-cancel", { commandId: endId, runId: sibling });
+  checkEndedSettlement(authority, sibling, endCommand);
+  const rows = authority.lifecycleJournal.runRevisions(sibling);
+  assert.equal(rows.length, 3, "ended sibling revision count");
+  const stop = authority.commandAudits.findByCommand(stopId);
+  assert.ok(stop?.result.state === "applied", "later batch Stop audit present");
+  assert.equal(stop.result.commandId === stopId, true, "later batch Stop audit identity");
+  const source = authority.commands.get(stopId);
+  assert.ok(source !== undefined, "later batch Stop command present");
+  assert.equal(canonicalJsonStringify(stop.request) === canonicalJsonStringify(source), true, "later batch Stop audited command");
+  assert.equal(stop.versionChanges.some(({ target }) => target.family === "run" && target.runId === sibling), false, "ended sibling omitted from later Stop changes");
+  const changed = stop.versionChanges.filter(change => change.after !== change.before);
+  assert.equal(changed.length, 2, "later batch Stop changed revision count");
+  const positions = changed.map(({ target }) => {
+    assert.ok(target.family === "run", "later batch Stop target family");
+    const commandId = lifecycleCommandId("operator-cancel", { commandId: stopId, runId: target.runId });
+    const revisions = authority.lifecycleJournal.runRevisions(target.runId).filter(row => row.commandId === commandId);
+    assert.equal(revisions.length, 1, "later batch Stop command revision count");
+    const position = revisions[0]?.position;
+    assert.ok(position !== undefined && position !== null && position > 0, "later batch Stop position present");
+    return position;
+  });
+  const [first, last] = positions;
+  assert.ok(first !== undefined && last !== undefined, "later batch Stop positions present");
+  assert.equal(first < last, true, "later batch Stop child precedes root");
+  let previous = 0;
+  for (const [index, row] of rows.entries()) {
+    checkEndedRevision(authority, sibling, row, index);
+    assert.ok(row.position !== null && row.position > previous, `ended sibling revision ${index + 1} position increases`);
+    assert.equal(row.position < first, true, `ended sibling revision ${index + 1} precedes later Stop`);
+    previous = row.position;
+  }
+  assert.equal(rows[2]?.commandId === endCommand, true, "ended sibling revision belongs to earlier cancellation");
+}
 
 function checkSibling(evidence: Evidence, { root, sibling, state }: Sibling) {
   const { authority, proved, withChanges, stopId } = evidence;
@@ -100,6 +191,13 @@ function checkClaim({ authority, proved, withChanges }: Evidence, sibling: strin
 export function heldStopEvidence(f: Member, stopId: string) {
   const proof = evidence(f, stopId);
   const { authority, proved } = proof;
+  const verifyEndedSibling = (sibling: string, endId: string) => {
+    checkEndedSibling(proof, sibling, endId);
+    f.database.withAuthorityReadSnapshot(() => {
+      f.database.dashboard.summaryWorkflows();
+      checkEndedSibling(proof, sibling, endId);
+    });
+  };
   const verifySibling = (root: string, sibling: string, state: string) => {
     checkSibling(proof, { root, sibling, state });
     f.database.withAuthorityReadSnapshot(() => {
@@ -125,5 +223,5 @@ export function heldStopEvidence(f: Member, stopId: string) {
         return { ...entry, position: entry.position === null ? null : entry.position * scale };
       }) } });
   };
-  return { ...proof, withSiblingStopAt, verifySibling };
+  return { ...proof, withSiblingStopAt, verifySibling, verifyEndedSibling };
 }
