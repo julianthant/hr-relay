@@ -8,7 +8,6 @@ import { readBootSettings } from "../../src/backend/runtime/settings/settings-ru
 import { createTimelineEmitter } from "../../src/backend/storage/events/timeline-emitter.js";
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import { createWorkbookLibraryService, type WorkbookLibraryService } from "../../src/backend/workbooks/workbook-library-service.js";
-import { hostConfigFacts } from "../../src/models/config/host-display.js";
 import type { RunRecord } from "../../src/models/run/record.js";
 import { ONBOARDING_ROSTER_FIELDS, ONBOARDING_ROSTER_GATE_ID } from "../../src/models/workflows/onboarding/roster.js";
 import { systemIdFactory as ids } from "../../src/rules/identity/identifiers.js";
@@ -55,7 +54,7 @@ function activeConfig({ database, clock }: Context, storage: AdmittedRuntimeStor
   const active = database.authority.runtimeConfig.get();
   if (active !== undefined) return active;
   const { settings, revision } = readBootSettings(database.authority);
-  const { config, fingerprint, preferences, preferencesFingerprint, provenance } = resolveConfigWithProvenance(settings, hostConfigFacts(process.env), clock, storage);
+  const { config, fingerprint, preferences, preferencesFingerprint, provenance } = resolveConfigWithProvenance(settings, { primaryDisplay: null }, clock, storage);
   return database.authority.runtimeConfig.initialize({ configSnapshotId: ids.uuid(), revision, fingerprint, capturedAt: clock.now().toISOString(),
     capturedBy: requestedBy, config, preferences, preferencesFingerprint, provenance });
 }
