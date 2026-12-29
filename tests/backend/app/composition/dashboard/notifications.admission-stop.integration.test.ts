@@ -15,7 +15,7 @@ import { syntheticStateRoot } from "../../../../support/helpers/synthetic-storag
 const { fixture } = createNotificationCompositionTestWorld(() => createBoundProfileFixture({ sharedMachine: true }));
 type Outcome = "cancel" | "reply" | "silent" | "before-stop" | "after-stop";
 
-function holdReady(marker: string, outcome: Outcome, registryFault?: string, registryPath?: string) {
+function holdReady(marker: string, outcome: Outcome, registry?: { fault: string; path: string; lock: string }) {
   const preload = `
     import fs, { existsSync, writeFileSync } from "node:fs";
     import { syncBuiltinESMExports } from "node:module";
@@ -23,26 +23,24 @@ function holdReady(marker: string, outcome: Outcome, registryFault?: string, reg
     const send = process.send;
     const marker = ${JSON.stringify(marker)};
     const outcome = ${JSON.stringify(outcome)};
-    const registryFault = ${JSON.stringify(registryFault)};
-    const registryPath = ${JSON.stringify(registryPath)};
+    const registryFault = ${JSON.stringify(registry?.fault)};
+    const registryPath = ${JSON.stringify(registry?.path)};
+    const machineLock = ${JSON.stringify(registry?.lock)};
     let granted = false;
+    let acquired = false;
     let crossed = false;
-    let readingRegistry = false;
-    if (registryFault !== undefined) {
-      const { RuntimeAdmission } = await import(${JSON.stringify(new URL("../../../../../src/backend/storage/admission/admission.ts", import.meta.url).href)});
-      const read = RuntimeAdmission.prototype.readProfileRegistry;
-      RuntimeAdmission.prototype.readProfileRegistry = function () {
-        readingRegistry = true;
-        try { return read.call(this); }
-        finally { readingRegistry = false; }
-      };
-    }
     process.on("message", message => { if (message.kind === "admit") granted = true; });
+    const unlink = fs.unlinkSync;
     const open = fs.openSync;
     const readFile = fs.readFileSync;
     let registryDescriptor;
+    fs.unlinkSync = function (path) {
+      const result = unlink.call(this, path);
+      if (granted && path === machineLock) acquired = true;
+      return result;
+    };
     fs.openSync = function (path, ...args) {
-      if (registryFault !== undefined && granted && readingRegistry && !crossed && path === registryPath) {
+      if (registryFault !== undefined && granted && acquired && !crossed && path === registryPath) {
         crossed = true;
         writeFileSync(marker, "");
         if (outcome === "after-stop") {
@@ -57,11 +55,11 @@ function holdReady(marker: string, outcome: Outcome, registryFault?: string, reg
         }
       }
       const descriptor = open.call(this, path, ...args);
-      if (readingRegistry && path === registryPath) registryDescriptor = descriptor;
+      if (crossed && path === registryPath) registryDescriptor = descriptor;
       return descriptor;
     };
     fs.readFileSync = function (path, ...args) {
-      if (readingRegistry && path === registryDescriptor && registryFault !== "observation-changed") {
+      if (registryDescriptor !== undefined && path === registryDescriptor && registryFault !== "observation-changed") {
         if (registryFault === "non-error") throw { detail: "Synthetic private data" };
         const error = new Error(registryFault);
         error.stack = "runtime-control: profile-registry-observation-changed";
@@ -142,7 +140,9 @@ async function stopDuringAdmission(phase: string, outcome: Outcome,
   const { observer } = createTestTrustNotifications({ admission, database: f.db, clock: f.clock,
     ids: sequentialIdFactory("health"), reader: f.reader, stateRoot: f.root });
   const marker = join(f.root, "before-ready");
-  using _loader = holdReady(marker, outcome, registry?.fault, join(store.stateRoot, "machine", "profiles.json"));
+  using _loader = holdReady(marker, outcome, registry === undefined ? undefined : {
+    fault: registry.fault, path: join(store.stateRoot, "machine", "profiles.json"), lock: join(store.control, ".installation-mutation.lock"),
+  });
   using owned = vi.spyOn(RuntimeLifetimeLock.prototype, "observeOwnedChildClosure");
   using closed = vi.spyOn(RuntimeLifetimeLock.prototype, "assertOwnedChildClosed");
   using write = vi.spyOn(f.db.dashboard, "writeNotificationHealth");
