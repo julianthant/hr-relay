@@ -153,15 +153,16 @@ it.each(["entry", "replay"] as const)("restores Saved only with the planned orde
 
 type Fixture = Pick<Awaited<ReturnType<typeof world.memberFixture>>, "database" | "execution" | "clock" | "run">;
 type Release = "pause" | "loss";
-type Boundary = number | "approved-record" | "map-contact";
+type Boundary = number | "approved-record" | "map-contact" | { target: string; entered: string | undefined };
 
 type Choice = "Saved" | "resolve-write-absent" | "recheck-write";
 
 async function releaseAfterPair(f: Fixture, count: Boundary, release: Release, { stepped, choice }: { stepped: boolean; choice: Choice }) {
   const { database, execution, clock } = f;
   const { runId, traceId } = f.run.envelope;
-  const target = typeof count === "number" ? prerequisites[count - 1]?.nodeId : count;
-  const entered = typeof count === "number" ? choice === "resolve-write-absent" && count > 2 ? "map-contact" : undefined : count;
+  const target = typeof count === "number" ? prerequisites[count - 1]?.nodeId : typeof count === "string" ? count : count.target;
+  const entered = typeof count === "number" ? choice === "resolve-write-absent" && count > 2 ? "map-contact" : undefined
+    : typeof count === "string" ? count : count.entered;
   const transact = database.withAuthorityTransaction.bind(database);
   let reached = false;
   const spy = vi.spyOn(database, "withAuthorityTransaction").mockImplementation(<Result>(work: (ports: AuthorityRepositories) => Result) => {
@@ -396,19 +397,25 @@ it.each(["split", "before replay", "after replay"] as const)("holds Saved with i
   assert.equal(queuedCheckControl({ ...ports, runStateFacts: { ...runStateFacts, list: id => id === runId ? changed : runStateFacts.list(id) } }, paused, descriptor), "held");
 });
 
+async function parkedHire() {
+  const h = await onboarding.executionFixture(false, { match: "unique", selectedRow: true,
+    hire: { submitFailure: new Error("Synthetic lost hire response") } });
+  const { database, descriptor: hire } = h;
+  const stepOmissions = [{ step: "reference-check", facts: { referenceResult: "Not checked" } }];
+  const run = h.start({ ...h.request, selectedStepKeys: hire.timeline.map(step => step.key).filter(key => key !== "reference-check"), stepOmissions });
+  const { runId } = run.envelope;
+  assert.deepEqual(run.envelope.stepOmissions, [{ ...stepOmissions[0], labels: { referenceResult: "Reference spreadsheet result" } }]);
+  assert.deepEqual(descriptorRuntimeNodes(hire).slice(0, 2).map(node => node.id), prerequisites.slice(0, 2).map(node => node.nodeId));
+  assert.deepEqual(hire.stepOmissions.find(spec => spec.step === "reference-check")?.produces, {});
+  await h.execution.execute(run, world.SIGNAL);
+  assert.equal(parkedSaveOf(database, runId).intent.taskId, "ucpath/create-hire");
+  return { h, run, database, hire, execution: h.rawExecution, clock: h.clock };
+}
+
 it.each([["pause", 1], ["pause", 2], ["loss", 1], ["loss", 2]] as const)(
   "restores the Onboarding hire Check on %s only with exactly %i planned reference pairs", async (release, count) => {
-    const h = await onboarding.executionFixture(false, { match: "unique", selectedRow: true,
-      hire: { submitFailure: new Error("Synthetic lost hire response") } });
-    const { database, clock, rawExecution: execution, descriptor: hire } = h;
-    const stepOmissions = [{ step: "reference-check", facts: { referenceResult: "Not checked" } }];
-    const run = h.start({ ...h.request, selectedStepKeys: hire.timeline.map(step => step.key).filter(key => key !== "reference-check"), stepOmissions });
+    const { h, run, database, hire, execution, clock } = await parkedHire();
     const { runId, traceId } = run.envelope;
-    assert.deepEqual(run.envelope.stepOmissions, [{ ...stepOmissions[0], labels: { referenceResult: "Reference spreadsheet result" } }]);
-    assert.deepEqual(descriptorRuntimeNodes(hire).slice(0, 2).map(node => node.id), prerequisites.slice(0, 2).map(node => node.nodeId));
-    assert.deepEqual(hire.stepOmissions.find(spec => spec.step === "reference-check")?.produces, {});
-    await h.execution.execute(run, world.SIGNAL);
-    assert.equal(parkedSaveOf(database, runId).intent.taskId, "ucpath/create-hire");
     const { parked, paused } = await pauseCheck({ database, execution, clock, run }, count, release, { stepped: true, choice: "recheck-write" });
     const ports = database.authority;
     const rows = ports.runStateFacts.list(runId);
@@ -443,3 +450,58 @@ it.each([["pause", "approved-record"], ["loss", "approved-record"], ["pause", "m
     assert.equal(f.filing.imports(), 0);
   },
 );
+
+const hireStages = ["crm-source", "hire-plan", "ucpath-source", "hire-subject", "write-plan"];
+const hireBoundaries = hireStages.flatMap(stage => ["reference-fields", "reference-field-review"].flatMap(kind =>
+  (["pause", "loss"] as const).map(release => ({ stage, target: `${kind}-${stage}`, release }))));
+
+it.each(hireBoundaries)("restores hire Check on $release after $target only with ordered replays", async ({ stage, target, release }) => {
+  const f = await parkedHire();
+  const { h, run, database, hire, clock } = f;
+  const { runId, traceId } = run.envelope;
+  const entered = stage === "write-plan" ? "i9-lookup-child" : undefined;
+  const { parked, paused } = await pauseCheck(f, { target, entered }, release, { stepped: true, choice: "recheck-write" });
+  const ports = database.authority;
+  const { timelineEvents, runStateFacts } = ports;
+  const generation = paused.claimGeneration;
+  const nodes = descriptorRuntimeNodes(hire);
+  const index = nodes.findIndex(node => node.id === target);
+  assert.ok(index > 0 && index < nodes.findIndex(node => node.id === paused.envelope.startAt));
+  const prefix = nodes.slice(0, index + 1);
+  const skipped = prefix.filter(node => node.id.startsWith("reference-"));
+  const rows = runStateFacts.list(runId);
+  assert.equal(rows.at(-2 * skipped.length - 1)?.fact.kind, "claimed");
+  assert.deepEqual(rows.slice(-2 * skipped.length).map(({ fact }) => {
+    assert.ok(fact.kind === "step-started" || fact.kind === "step-finished");
+    return [fact.execution, fact.kind === "step-started" ? fact.kind : fact.notRunReason];
+  }), skipped.flatMap(({ id }) => {
+    const execution = `${traceId}/${id}#${generation}.1`;
+    return [[execution, "step-started"], [execution, "step-omitted"]];
+  }));
+  const events = timelineEvents.page({ runId, after: 0, limit: 1000 });
+  const replays = events.flatMap(event => event.payload.kind === "checkpoint-replayed" && event.payload.claimGeneration === generation
+    ? [{ event, id: event.payload.checkpoint.nodeId }] : []);
+  assert.deepEqual(replays.map(row => row.id), prefix.filter(node => node.kind === "task" && !skipped.includes(node)).map(node => node.id));
+  assert.equal(replays.at(-1)?.id, stage);
+  assert.equal(queuedCheckControl(ports, paused, hire), "resume");
+  for (const { event, id } of replays) {
+    const page: typeof timelineEvents.page = request => timelineEvents.page(request).filter(row => row.eventId !== event.eventId);
+    assert.equal(queuedCheckControl({ ...ports, timelineEvents: { ...timelineEvents, page } }, paused, hire), "held", id);
+  }
+  const replay = replays.at(-1)?.event;
+  const first = rows.find(({ fact }) => fact.kind === "step-started" && fact.execution === `${traceId}/reference-fields-${stage}#${generation}.1`)?.fact;
+  assert.ok(replay && first?.kind === "step-started" && replay.occurredAt <= first.at);
+  const at = IsoInstantSchema.parse(new Date(Date.parse(first.at) + 1).toISOString());
+  const late = { ...replay, recordedAt: at, occurredAt: at };
+  const changed: typeof timelineEvents = { ...timelineEvents,
+    page: request => timelineEvents.page(request).map(row => row.eventId === late.eventId ? late : row),
+    get: (id, owner) => id === late.eventId ? late : timelineEvents.get(id, owner),
+  };
+  assert.equal(queuedCheckControl({ ...ports, timelineEvents: changed }, paused, hire), "held");
+  const missing = changePair(runId, `${traceId}/reference-field-review-start#${generation}.1`, (start, finish, facts) =>
+    facts.filter(row => row !== start && row !== finish));
+  assert.equal(queuedCheckControl({ ...ports, ...missing(ports) }, paused, hire), "held");
+  recoverInterruptedCheck({ database, clock, profile: h.profile }, parked, hire, release === "pause" ? "cold" : "held");
+  assert.deepEqual(h.hire.events.filter(event => event === "commit:hire"), ["commit:hire"]);
+  assert.deepEqual(h.repository.runOperations(runId), []);
+});
