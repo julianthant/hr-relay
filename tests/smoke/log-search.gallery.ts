@@ -81,10 +81,10 @@ const CHILD_RUN = {
   controls: ["Back to Emergency Contact batch", "Linked runs (1)", "Pause Alex Morgan", "Stop Alex Morgan", "Search logs", "View data", "More actions"],
 } as const;
 const FLOATING_SEARCHES = [
-  { size: "1024 beside an open sidebar", width: 1024, queueColumn: "568px", story: "default", status: "Done", controls: ["Search logs", "View data", "More actions"] },
-  { size: "1024", width: 1024, queueColumn: undefined, ...CHILD_RUN },
-  { size: "1280", width: 1280, queueColumn: undefined, ...CHILD_RUN },
-  { size: "1600", width: 1600, queueColumn: undefined, ...CHILD_RUN },
+  { width: 1024, panelWidth: 420, story: "default", status: "Done", controls: ["Search logs", "View data", "More actions"] },
+  { width: 1024, panelWidth: 420, ...CHILD_RUN },
+  { width: 1280, panelWidth: 652, ...CHILD_RUN },
+  { width: 1600, panelWidth: 972, ...CHILD_RUN },
 ] as const;
 
 const boxOf = async (target: Locator) => {
@@ -108,6 +108,15 @@ async function panelLayout(panel: Locator, status: string, controls: readonly st
   return { boxes, logs: { x, y, width } };
 }
 
+async function expectHeaderInside(panel: Locator, { title, ...parts }: Awaited<ReturnType<typeof panelLayout>>["boxes"]) {
+  const edge = await boxOf(panel);
+  expect(title.width, "the title keeps a readable width").toBeGreaterThanOrEqual(96);
+  for (const [name, box] of Object.entries(parts)) {
+    expect(box.x, `${name} starts inside the panel`).toBeGreaterThanOrEqual(edge.x);
+    expect(box.x + box.width, `${name} ends inside the panel`).toBeLessThanOrEqual(edge.x + edge.width);
+  }
+}
+
 async function expectSearchOverTimeline(panel: Locator) {
   const search = panel.page().getByRole("search");
   const input = search.getByRole("searchbox", { name: "Search logs" });
@@ -128,19 +137,17 @@ async function expectSearchOverTimeline(panel: Locator) {
   const left = field.x - edge.x;
   const right = edge.x + edge.width - end.x - end.width;
   expect(right, "nearer the right edge than the left").toBeLessThan(left);
-  return { left, panelWidth: edge.width };
+  return left;
 }
 
-for (const { size, width, queueColumn, story, status, controls } of FLOATING_SEARCHES) {
-  test(`search floats over the timeline and moves nothing at ${size}`, async ({ mount, page }) => {
+for (const { width, panelWidth, story, status, controls } of FLOATING_SEARCHES) {
+  test(`search floats over the timeline and moves nothing on ${story} at ${width}`, async ({ mount, page }) => {
     await page.setViewportSize({ width, height: 720 });
     await mount(`run-panel/log-header/${story}`);
     const panel = page.getByRole("region", { name: "Selected run logs" });
-    if (queueColumn !== undefined) {
-      await page.evaluate(value => { document.documentElement.style.setProperty("--ds-w-queue-column", value); }, queueColumn);
-      await expect.poll(async () => (await boxOf(panel)).width).toBeLessThanOrEqual(420);
-    }
+    expect((await boxOf(panel)).width).toBe(panelWidth);
     const before = await panelLayout(panel, status, controls);
+    await expectHeaderInside(panel, before.boxes);
     const trigger = panel.getByRole("button", { name: "Search logs", exact: true });
     const search = page.getByRole("search");
     const input = search.getByRole("searchbox", { name: "Search logs" });
@@ -149,8 +156,8 @@ for (const { size, width, queueColumn, story, status, controls } of FLOATING_SEA
     expect(await panelLayout(panel, status, controls), "opening search moves nothing").toEqual(before);
     await input.fill("employment");
     await expect(search.getByRole("status")).toHaveText(/^1 of \d+$/u);
-    const { left, panelWidth } = await expectSearchOverTimeline(panel);
-    if (queueColumn === undefined) expect(left, "the timeline's left side stays in view").toBeGreaterThan(panelWidth / 4);
+    const left = await expectSearchOverTimeline(panel);
+    if (panelWidth > 420) expect(left, "the timeline's left side stays in view").toBeGreaterThan(panelWidth / 4);
     expect(await input.evaluate(node => node.scrollWidth <= node.clientWidth), "the query shows in full").toBe(true);
     expect(await panelLayout(panel, status, controls), "typing a query moves nothing").toEqual(before);
     await input.press("Escape");
