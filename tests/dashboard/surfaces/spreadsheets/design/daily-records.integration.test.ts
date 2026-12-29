@@ -206,7 +206,7 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     await click(button('Export'));
     assert.equal(button('Open Logs')?.getAttribute('aria-disabled'), 'true');
     assert.equal(host.querySelector('thead .records-result')?.textContent, 'Result');
-    assert.deepEqual([...host.querySelectorAll('thead .records-result [role="status"]')].map(node => node.getAttribute('aria-label')), ['Updating records']);
+    assert.deepEqual([...host.querySelectorAll('thead .records-result [role="status"]')].map(node => node.getAttribute('aria-label')), ['Loading records']);
     await click(button('Open Logs'));
     assert.equal(onOpenRun.mock.calls.length, 2);
     await chooseRecordFilter(host, 'Result', 'Failed');

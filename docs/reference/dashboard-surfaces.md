@@ -1136,7 +1136,7 @@ keeps the server's order, newest first unless a column name sorts it, and names 
 Custom date opens Start and End in a popover at the dates menu, which shows the range when closed. A live region
 announces record and person counts. While earlier rows remain on screen, the Result header shows
 a spinner named “Searching records” for a search. For a sort, page change or refresh, a spinner named
-“Updating records” appears after 300 ms.
+“Loading records” appears after 300 ms.
 When records are not fully identified, the info button beside
 Person names the affected count for screen readers and opens the breakdown by reason. After an export,
 Refresh for changed records or Open Logs for an unreadable run replaces the live counts. Other export

@@ -156,7 +156,7 @@ it("keeps the shown rows and their sort through quick clicks and ignores answers
     });
     const unchanged = () => {
       assert.deepEqual([people(host), activeSorts(host)], [normal, []]);
-      assert.equal(busy(host)?.getAttribute("aria-label"), "Updating records");
+      assert.equal(busy(host)?.getAttribute("aria-label"), "Loading records");
       assert.ok(button(host, "Export").hasAttribute("disabled"));
     };
     for (const sort of ["person-desc", "person-asc", undefined]) {
@@ -226,7 +226,7 @@ it("keeps the rows, the open row and the focus while a second page is sorted fro
     assert.ok(document.activeElement === person);
     assert.ok(host.querySelector('tbody button[aria-expanded="true"]'));
     assert.equal(host.querySelector("thead .records-result")?.textContent, "Result");
-    assert.equal(busy(host)?.getAttribute("aria-label"), "Updating records");
+    assert.equal(busy(host)?.getAttribute("aria-label"), "Loading records");
     assert.ok(busy(host)?.closest(".invisible"));
     await vi.waitFor(() => assert.ok(busy(host)?.closest(".invisible") === null));
     assert.equal(button(host, "Previous").getAttribute("aria-disabled"), "true");

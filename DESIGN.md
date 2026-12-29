@@ -794,7 +794,7 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
 - Records has one toolbar row, 32px high: the dates at the left, the search over the free width, then workflow, result and Export,
   always last, at the right edge of the table. The search shrinks first, to 160px; when the row is still too narrow, the right group
   moves below the dates and the search as a whole. The old rows stay while a search is pending. The Result header shows
-  a spinner named “Searching records” during a search. During a sort, paging or refresh a spinner named “Updating records”
+  a spinner named “Searching records” during a search. During a sort, paging or refresh a spinner named “Loading records”
   appears there after 300 ms. Export and paging stay disabled
   until the answer arrives. An edit to the search cancels any pending download. Export also stays disabled when custom dates differ
   from the loaded dates. An empty search result says "No records found" in the middle. An empty page shows one icon and one line in
