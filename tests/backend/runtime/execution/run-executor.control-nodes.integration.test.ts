@@ -25,6 +25,7 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 import type { GateResultRecord } from "../../../../src/models/workflow/gates.js";
 import { GateIdSchema, RunIdSchema, TraceIdSchema } from "../../../../src/rules/identity/ids.js";
 import { flow } from "../../../../src/workflow-kit/flow.js";
+import { createWorkflowDescriptorRegistry } from "../../../../src/workflows/registry.js";
 import { defineWorkflowDescriptor, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { HASH_A, UUID_7 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN, RUN_ID, sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
@@ -530,6 +531,7 @@ describe("parallel and seam arms", () => {
   });
 
   it("fails a child-run node loudly when the delegation seam is not wired, and dispatches when it is", async () => {
+    createWorkflowDescriptorRegistry([childRunDescriptor], [childLeafDescriptor]);
     const unwired = await controlHarness(childRunDescriptor);
     unwired.authority.database.authority.runs.enqueue(controlQueuedRun(childRunDescriptor, "left"));
     const claimed = claim(unwired.authority.database, childRunDescriptor);
