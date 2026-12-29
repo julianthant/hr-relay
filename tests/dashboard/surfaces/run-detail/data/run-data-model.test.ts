@@ -61,3 +61,31 @@ it("shows a screenshot once, at its first step, and adds no group for a step lef
   ];
   expect(runDataGroups(steps).map(({ id, screenshots }) => [id, screenshots.map(({ src }) => src)])).toEqual([["read", ["/same"]]]);
 });
+
+const captured = (logId: string, time: string, extra: Partial<LogScreenshot> = {}): LogScreenshot => ({ ...shot("/same"), logId, time, ...extra });
+const captureEntry = (id: string, ...screenshots: readonly LogScreenshot[]): LogStep["entries"][number] => (
+  { kind: "decision", id, time: TIME, decision: { title: "Screenshot", state: "recorded", screenshots } });
+
+it("shows captures of an unchanged page apart, each at its own step with its label, boundary and time", () => {
+  const steps = [
+    step("fill", [captureEntry("filled", captured("log-1", "09:10:01", { boundary: "step" }))]),
+    step("submit", [
+      captureEntry("before", captured("log-2", "09:10:05", { boundary: "before-submit", label: "Before submit" })),
+      captureEntry("after", captured("log-3", "09:10:09", { boundary: "after-submit", label: "After submit" })),
+    ]),
+    step("confirm", [captureEntry("confirmed", captured("log-4", "09:10:12", { boundary: "step" }))]),
+  ];
+  expect(runDataGroups(steps).map(({ title, screenshots }) => [title, screenshots.map(({ src, label, boundary, time }) => [src, label, boundary, time])])).toEqual([
+    ["Step fill", [["/same", undefined, "step", "09:10:01"]]],
+    ["Step submit", [["/same", "Before submit", "before-submit", "09:10:05"], ["/same", "After submit", "after-submit", "09:10:09"]]],
+    ["Step confirm", [["/same", undefined, "step", "09:10:12"]]],
+  ]);
+});
+
+it("shows one recorded capture once when several entries or steps hold it", () => {
+  const steps = [
+    step("read", [captureEntry("first", captured("log-1", "09:10:01")), captureEntry("again", captured("log-1", "09:10:01"))]),
+    step("failed", [captureEntry("failed", captured("log-1", "09:10:01"))]),
+  ];
+  expect(runDataGroups(steps).map(({ id, screenshots }) => [id, screenshots.map(({ logId }) => logId)])).toEqual([["read", ["log-1"]]]);
+});
