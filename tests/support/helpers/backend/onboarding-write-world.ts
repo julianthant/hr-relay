@@ -8,7 +8,7 @@ import { OnboardingReadHirePlan } from "../../../../src/models/workflows/onboard
 import { UcpathStageHire } from "../../../../src/models/systems/ucpath/stage-hire.js";
 import { UcpathCreateHire } from "../../../../src/models/systems/ucpath/create-hire.js";
 import { SearchPersonMatchOutputSchema } from "../../../../src/models/systems/ucpath/search-person-match.js";
-import { UCPATH_HIRE_SUBJECT, UcpathHireQuerySchema } from "../../../../src/models/ui/ucpath-hire.js";
+import { UCPATH_HIRE_SUBJECT, UcpathHireQuerySchema, ucpathHireSearchDigest } from "../../../../src/models/ui/ucpath-hire.js";
 import { deterministicHireOperations } from "../../../../src/backend/systems/ucpath/driver/hire-fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backend/systems/ucpath/driver/fake.js";
 import assert from "node:assert/strict";
@@ -21,6 +21,9 @@ import { I9CreateRemoteRecord } from "../../../../src/models/systems/i9/create-r
 import { I9StageRemoteRecord } from "../../../../src/models/systems/i9/stage-remote-record.js";
 import { DRY_RUN_I9_PROFILE_ID } from "../../../../src/models/workflow/dry-run.js";
 import { defineCanonicalInput } from "../../../../src/models/workflow/canonical-input.js";
+import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
+import { defineTask } from "../../../../src/workflow-kit/task.js";
+import { defineWorkflowStore } from "../../../../src/workflow-kit/task-registry.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
 import { defineWorkflowDescriptor, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { flow } from "../../../../src/workflow-kit/flow.js";
@@ -28,13 +31,13 @@ import { createDeterministicI9Driver } from "../../../../src/backend/systems/i9/
 import { registryForTaskStores } from "../../../../src/backend/app/registries/task-store-loaders.js";
 import { I9CreateRemoteRecord as syntheticRemote } from "../../fixtures/onboarding-remote.js";
 import { syntheticI9Store } from "../../fixtures/onboarding-module.js";
-import { TASK_STORES, taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
+import { TASK_STORES } from "../../../../src/backend/app/registries/task-registry.js";
 import { runWorkerLoop } from "../../../../src/backend/runtime/workers/worker-loop.js";
 import { createWriteSequencer, type WriteSequencerRepositories } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { HireEmployeeSchema } from "../../../../src/models/people/hire-employee.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
-import { EidSchema, NodeIdSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
+import { EidSchema, NodeIdSchema, WorkerIdSchema, WorkflowIdSchema, taskId } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
@@ -139,14 +142,27 @@ function hirePlanInput(input: typeof example) {
   return OnboardingReadWritePlan.input.parse({ mode, plan: { ...OnboardingReadHirePlan.example, employee,
       roster: { ...OnboardingReadHirePlan.example.roster, rowKey: { email: employee.email } } },
     subject, match, lookup: emplId === null ? OnboardingReadI9Lookup.example : { state: "not-required", subjectState: subject.state },
-    findings: UcpathReadHireFindings.example,
+    findings: { ...UcpathReadHireFindings.example, queryDigest: ucpathHireSearchDigest(employee) },
     approval: { ...emplId === null ? { decision: "new-hire", ruledOut: [] } : { decision: "existing-person", emplId, confirmedBy: "person-org" },
       ...input.reviewedTransactionIds === undefined ? {} : { transactionIds: input.reviewedTransactionIds } },
   });
 }
+const { __sealed: _hirePlanSeal, ...hirePlanDefinition } = OnboardingReadWritePlan;
+const hireInput = defineTaskContract({ ...hirePlanDefinition,
+  id: taskId("workflow:ucpath-hire-proof/read-input"), title: "Read synthetic hire inputs",
+  output: OnboardingReadWritePlan.input, provenance: { default: "live" }, example: hirePlanInput(example),
+});
+const hireInputStore = defineWorkflowStore("ucpath-hire-proof", { readInput: defineTask(hireInput, {
+  sessions: [], async run({ input, ctx }) {
+    ctx.recordData(Object.entries(input).flatMap(([field, value]) => value === undefined ? [] : [{ direction: "read" as const, field, value }]));
+    return input;
+  },
+}) });
 const hireOnlyDescriptor = defineWorkflowDescriptor({ ...descriptorBase, id: "ucpath-hire-proof", code: "uhp",
-  flow: flow(Input).step("write-plan", OnboardingReadWritePlan, {
+  flow: flow(Input).step("hire-input", hireInput, {
     dependsOn: [], replay: "always-rerun", bind: ({ input }) => hirePlanInput(input),
+  }).step("write-plan", OnboardingReadWritePlan, {
+    dependsOn: ["hire-input"], replay: "always-rerun", bind: ({ outputs }) => outputs["hire-input"],
   }).transaction("hire-create", {
     dependsOn: ["write-plan"],
     prepare: { uses: UcpathStageHire, bind: ({ input, outputs }) => ({ ...outputs["write-plan"].hire,
@@ -177,7 +193,8 @@ const syntheticWriteDescriptor = defineWorkflowDescriptor({ ...descriptorBase,
 const syntheticCombinedDescriptor = combinedWriteDescriptor(syntheticRemote);
 const syntheticRemoteDescriptor = remoteWriteDescriptor(syntheticRemote);
 const syntheticStores = registryForTaskStores(TASK_STORES.map(store => store.namespace === "i9" ? syntheticI9Store : store));
-const productionWrites = { stores: taskStoreRegistry, remote: remoteOnlyDescriptor, i9: i9WriteDescriptor, combined: combinedDescriptor };
+const productionWrites = { stores: registryForTaskStores([...TASK_STORES, hireInputStore]),
+  remote: remoteOnlyDescriptor, i9: i9WriteDescriptor, combined: combinedDescriptor };
 const syntheticWrites = { stores: syntheticStores, remote: syntheticRemoteDescriptor, i9: syntheticWriteDescriptor, combined: syntheticCombinedDescriptor };
 
 function queuedRun({ descriptor, runId, itemId, attempt, dryRun, input, now, withUcpath }: Readonly<{
