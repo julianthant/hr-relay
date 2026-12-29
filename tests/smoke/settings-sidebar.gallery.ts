@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 import { mount } from "../support/helpers/dashboard/smoke/gallery-mount.js";
 
@@ -18,14 +18,29 @@ async function sidebarBoxes(page: Page) {
       header: box(nav.querySelector("header")),
       back: box(nav.querySelector("header button")),
       search: box(nav.querySelector('[data-slot="search-field-group"]')),
+      searchIcon: box(nav.querySelector('[data-slot="search-field-search-icon"]')),
+      searchInput: box(nav.querySelector('[data-slot="search-field-input"]')),
+      content: box(document.querySelector(".settings-content")),
       headings: groups.map(group => box(group.querySelector("span"))),
       headingInsets: groups.map(group => Number.parseFloat(getComputedStyle(group.querySelector("span") ?? group).paddingLeft)),
       groups: groups.map(box),
+      groupRows: groups.map(group => [...group.querySelectorAll("a")].map(box)),
       rows: rows.map(box),
-      icons: [nav.querySelector("header button svg"), ...rows.map(row => row.querySelector("svg"))].map(box),
+      arrow: box(nav.querySelector("header button svg")),
+      icons: rows.map(row => box(row.querySelector("svg"))),
       labels: [nav.querySelector("header button .truncate"), ...rows.map(row => row.querySelector(".truncate"))].map(box),
     };
   });
+}
+
+const HOVER_STYLES = ["background-color", "background-image", "color", "outline-style", "border-top-width", "box-shadow",
+  "opacity", "filter", "transform", "text-decoration-line"];
+
+function hoverStyles(control: Locator) {
+  return control.evaluate((element, names) => {
+    const style = getComputedStyle(element);
+    return names.map(name => [name, style.getPropertyValue(name)]);
+  }, HOVER_STYLES);
 }
 
 for (const { width, sidebar } of [{ width: 1024, sidebar: 232 }, { width: 1440, sidebar: 280 }]) {
@@ -34,13 +49,19 @@ for (const { width, sidebar } of [{ width: 1024, sidebar: 232 }, { width: 1440, 
     const boxes = await sidebarBoxes(page);
     const { nav, header, search } = boxes;
     expect(nav.width).toBe(sidebar);
-    expect([header.y - nav.y, header.height]).toEqual([0, 42]);
-    expect([search.x - nav.x, search.height, search.y - header.bottom]).toEqual([8, 32, 10]);
+    expect([header.y - nav.y, header.height]).toEqual([0, 44]);
+    expect([search.x - nav.x, search.height, search.y - nav.y]).toEqual([8, 32, 52]);
     expect(nav.right - search.right).toBe(9);
+    expect(boxes.content.x).toBe(nav.right);
     expect(boxes.headings[0].y - search.bottom).toBe(16);
     expect(boxes.headings.map((heading, index) => heading.x - nav.x + boxes.headingInsets[index])).toEqual(boxes.headings.map(() => 16));
     expect(boxes.groups.slice(1).map((group, index) => group.y - boxes.groups[index].bottom)).toEqual(boxes.groups.slice(1).map(() => 16));
-    for (const row of [boxes.back, ...boxes.rows]) expect([row.x - nav.x, row.height]).toEqual([8, 32]);
+    expect(boxes.groupRows.map((rows, index) => rows[0].y - boxes.headings[index].bottom)).toEqual(boxes.groupRows.map(() => 4));
+    for (const rows of boxes.groupRows) expect(rows.slice(1).map((row, index) => row.y - rows[index].y)).toEqual(rows.slice(1).map(() => 31));
+    expect([boxes.back.x - nav.x, boxes.back.y - nav.y, boxes.back.height]).toEqual([8, 6, 32]);
+    for (const row of boxes.rows) expect([row.x - nav.x, row.height]).toEqual([8, 30]);
+    expect([boxes.arrow.x + boxes.arrow.width / 2 - nav.x, boxes.arrow.y + boxes.arrow.height / 2 - nav.y]).toEqual([20, 22]);
+    expect([boxes.searchIcon.x + boxes.searchIcon.width / 2 - nav.x, boxes.searchInput.x - nav.x]).toEqual([24, 40]);
     for (const icon of boxes.icons) expect([icon.x - nav.x, icon.width, icon.height]).toEqual([16, 16, 16]);
     for (const label of boxes.labels) expect(label.x - nav.x).toBe(40);
   });
@@ -93,4 +114,31 @@ test("Tab enters the Settings sidebar at Back to app, then Search, then the firs
   await expect(page.getByRole("searchbox", { name: "Search settings" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "General", exact: true })).toBeFocused();
+});
+
+test("Back to app looks the same under the pointer while the sections keep their hover fill", { tag: "@settings" }, async ({ page }) => {
+  await mount(page, "settings/load/loading", 1440);
+  const back = page.getByRole("button", { name: CLOSE, exact: true });
+  const account = page.getByRole("link", { name: "Account", exact: true });
+  const [backAtRest, accountAtRest] = [await hoverStyles(back), await hoverStyles(account)];
+  expect(Object.fromEntries(backAtRest)).toMatchObject({ "background-color": "rgba(0, 0, 0, 0)", "outline-style": "none", "box-shadow": "none" });
+  await back.hover();
+  expect(await back.evaluate(button => button.matches(":hover"))).toBe(true);
+  expect(await hoverStyles(back)).toEqual(backAtRest);
+  await expect(back).toHaveCSS("cursor", "pointer");
+  await account.hover();
+  expect(await hoverStyles(account)).not.toEqual(accountAtRest);
+});
+
+test("Back to app shows a focus ring for the keyboard without a fill", { tag: "@settings" }, async ({ page }) => {
+  await mount(page, "settings/load/loading", 1440);
+  const back = page.getByRole("button", { name: CLOSE, exact: true });
+  await expect(page.getByRole("region", { name: "Settings", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(back).toBeFocused();
+  await expect(back).toHaveCSS("outline-style", "solid");
+  await expect(back).toHaveCSS("outline-width", "2px");
+  await back.hover();
+  await expect(back).toHaveCSS("outline-style", "solid");
+  await expect(back).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 });
