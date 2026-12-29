@@ -38,7 +38,7 @@
 .workspace-rail[data-collapsed] .workspace-rail-header { height: 100%; padding: 0; background: transparent; }
 .workspace-rail[data-collapsed] .workspace-rail-footer { padding: 0; }
 .workspace-rail[data-collapsed] .workspace-rail-icons { padding: 0; margin: 0; border: 0; gap: 8px; }
-.workspace-rail[data-collapsed] ~ main > :first-child:not(.dashboard-panel-columns):not(:has(.dashboard-panel-columns)) { margin-top: 56px; }
+.workspace-rail[data-collapsed]:not([data-settings-open="true"]) ~ main > :first-child:not(.dashboard-panel-columns):not(:has(.dashboard-panel-columns)) { margin-top: 56px; }
 .workspace-rail[data-collapsed] ~ main > :first-child .dashboard-queue-column { margin-top: calc(56px - var(--ds-space-cozy)); }
 .workspace-rail-actions { display: flex; flex-shrink: 0; align-items: center; gap: var(--ds-space-base); }
 

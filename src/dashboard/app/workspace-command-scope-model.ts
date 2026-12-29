@@ -65,12 +65,14 @@ export function useWorkspaceScope({ authority: { epoch, catalog, profileTarget, 
   return { epoch, client, executor, scope, currentScope, feedback, binding, inboxBinding };
 }
 
-export function usePreferenceConnection(preferences: PersonPreferencesOwner, { client, epoch, scope, binding }: WorkspaceScope, { state }: WorkspaceDay) {
-  const currentBinding = useRef(binding);
+export function usePreferenceConnection(preferences: PersonPreferencesOwner, { client, epoch, scope, binding }: WorkspaceScope, { state }: WorkspaceDay, toast: ShowToast) {
+  const currentBinding = useRef(binding), currentToast = useRef(toast);
   currentBinding.current = binding;
+  currentToast.current = toast;
   useEffect(() => {
     const connected = currentBinding.current;
-    return preferences.connect(client, { ...connected, scope, authority: { ...connected.authority, epoch } }, () => currentBinding.current);
+    return preferences.connect(client, { ...connected, scope, authority: { ...connected.authority, epoch } }, () => currentBinding.current,
+      () => currentToast.current({ tone: "warning", title: "Preference changed before your edit was saved" }));
   }, [preferences, client, epoch, scope]);
   useEffect(() => { preferences.streamChanged(); }, [preferences, state.rows, state.connection.state]);
   return usePersonPreferences().value;
