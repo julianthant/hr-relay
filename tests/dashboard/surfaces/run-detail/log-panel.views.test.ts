@@ -157,7 +157,7 @@ describe("the Data and Logs views", () => {
     ["the header button", "mouse"], ["the header button", "keyboard"], ["the run menu", "mouse"], ["the run menu", "keyboard"],
   ] as const)("brings the waiting step into view from Data through %s with the %s", async (route, input) => {
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-      const step = [...logs()?.querySelectorAll("section") ?? []].indexOf(this);
+      const step = this instanceof HTMLElement ? [...logs()?.querySelectorAll("section") ?? []].indexOf(this) : -1;
       return new DOMRect(0, step < 0 ? 0 : step * 500 - (logs()?.scrollTop ?? 0), 0, 0);
     });
     await show([LOOKUP, waiting("save"), { ...LOOKUP, id: "later" }]);
