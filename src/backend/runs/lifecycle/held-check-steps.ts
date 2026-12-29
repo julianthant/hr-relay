@@ -176,20 +176,20 @@ export function transactionSteps(executions: Set<string>, run: RunRecord, nodeId
   }
 }
 
-function stepFacts(walk: Steps, node: RuntimeFlowNode) {
+function stepFacts(walk: Steps, node: RuntimeFlowNode, adjacent = false) {
   const { run, generation, repositories } = walk;
   const { runId, traceId, attempt } = run.envelope;
   const execution = taskSpanPath(traceId, node.id, 1, generation);
   const rows = repositories.runStateFacts.list(runId);
   const claims = rows.filter(row => row.fact.kind === "claimed");
-  const start = claims[generation - 1];
+  const start = claims[generation - 1], next = claims[generation];
   if (!start) return undefined;
-  const next = claims[generation];
   const prefix = execution.slice(0, execution.lastIndexOf(".") + 1);
   const facts = rows.filter(row => "execution" in row.fact && row.fact.execution.startsWith(prefix));
   if (facts.some((row, index) => row.runId !== runId || row.cursor <= start.cursor || next && row.cursor >= next.cursor
     || !("execution" in row.fact) || row.fact.attempt !== attempt || row.fact.execution !== taskSpanPath(traceId, node.id, Math.floor(index / 2) + 1, generation))) return undefined;
   const first = facts[0], last = facts.at(-1);
+  if (adjacent && first && rows[rows.indexOf(first) - 1]?.cursor !== (walk.lastStep || start.cursor)) return undefined;
   if (first && last && rows.filter(row => row.cursor >= first.cursor && row.cursor <= last.cursor).length !== facts.length) return undefined;
   return facts;
 }
@@ -350,7 +350,7 @@ function readLimit(node: Task) {
 }
 
 export function readAttempts(walk: Steps, node: Task, observed: string[], record: RunCheckpointRecord | undefined) {
-  const facts = stepFacts(walk, node);
+  const facts = stepFacts(walk, node, Boolean(walk.run.envelope.stepOmissions?.length));
   if (!facts?.length || !walk.answer.running) return undefined;
   const count = Math.ceil(facts.length / 2), attempts = readLimit(node);
   if (count > attempts) return undefined;
