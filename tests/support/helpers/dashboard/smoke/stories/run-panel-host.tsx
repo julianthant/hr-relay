@@ -40,7 +40,7 @@ interface PanelProps {
 }
 
 function openLogs(node: HTMLElement | null) {
-  node?.querySelector<HTMLInputElement>('fieldset input[value="logs"]')?.click();
+  node?.querySelector<HTMLButtonElement>('button[aria-label="View logs"]')?.click();
 }
 
 function PanelStory({

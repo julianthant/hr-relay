@@ -306,7 +306,7 @@ describe("logs kept after a failed refresh", () => {
     assert.ok(approve);
     await act(async () => approve.click());
     assert.deepEqual(said(), ["Answer not confirmed yet", "Send the same answer again", 1, 0]);
-    assert.deepEqual([row()?.matches("nav[aria-label='Run timeline'] + div + [data-log-notices]"), row()?.previousElementSibling?.querySelectorAll("fieldset input[type='radio']").length], [true, 2]);
+    assert.ok(row()?.previousElementSibling?.matches("nav[aria-label='Run timeline']"));
     assert.ok(row()?.nextElementSibling?.querySelector("[aria-label='Run logs']"));
     const answer = row()?.firstElementChild;
     for (const failed of failures()) await act(() => serveRows(binding.authority.dayState.rows, client, RUN, failed));

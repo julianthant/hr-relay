@@ -26,17 +26,28 @@ const show = (steps: readonly LogStep[], body?: LogPanelBody, key = "run") => ac
 ));
 const data = () => host.querySelector<HTMLElement>('[role="region"][aria-label="Run data"]');
 const logs = () => host.querySelector<HTMLElement>('[role="region"][aria-label="Run logs"]');
-const view = () => host.querySelector<HTMLInputElement>('fieldset input[type="radio"]:checked')?.value;
 const button = (name: string) => [...host.querySelectorAll("button")].find(node => (node.getAttribute("aria-label") ?? node.textContent) === name);
 
-async function choose(value: string) {
-  const radio = host.querySelector<HTMLInputElement>(`fieldset input[value="${value}"]`);
-  assert.ok(radio);
-  await act(async () => radio.click());
+const toggle = () => button("View logs") ?? button("View data");
+
+async function choose(value: "data" | "logs") {
+  const control = button(`View ${value}`);
+  assert.ok(control);
+  await act(async () => control.click());
+}
+
+async function openMenu() {
+  const more = button("More actions");
+  assert.ok(more);
+  await act(async () => {
+    more.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].filter(item => item.textContent?.startsWith("View "));
 }
 
 function assertView(expected: "data" | "logs") {
-  assert.equal(view(), expected);
+  assert.equal(toggle()?.getAttribute("aria-label"), expected === "data" ? "View logs" : "View data");
   assert.equal(data() !== null, expected === "data");
   assert.equal(logs()?.closest(".invisible") !== null, expected === "data");
 }
@@ -55,13 +66,13 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-describe("the Data and Logs switch", () => {
+describe("the Data and Logs views", () => {
   it("opens an ordinary run on its recorded values, directly below the timeline", async () => {
     await show([LOOKUP], { summary: { facts: [{ label: "Document", value: "T00000001" }], ended: true } });
     assertView("data");
-    assert.equal(host.querySelector("fieldset legend")?.textContent, "Run view");
-    const below = host.querySelector('nav[aria-label="Run timeline"]')?.nextElementSibling;
-    assert.equal(below?.contains(host.querySelector("fieldset")), true);
+    assert.equal(host.querySelector('nav[aria-label="Run timeline"]')?.nextElementSibling?.contains(data()), true);
+    assert.equal(toggle()?.closest("header") !== null, true);
+    assert.equal(toggle()?.nextElementSibling === button("Search logs"), true);
     const terms = [...data()?.querySelectorAll("dl > div") ?? []].map(row => [row.querySelector("dt")?.textContent, row.querySelector("dd")?.textContent]);
     assert.deepEqual(terms, [["Document", "T00000001"], ["EID", "10000001"]]);
     assert.doesNotMatch(data()?.textContent ?? "", /Opened the search page/u);
@@ -82,6 +93,28 @@ describe("the Data and Logs switch", () => {
     assert.equal(logs() === feed, true);
     await show([LOOKUP], undefined, "next");
     assertView("data");
+  });
+
+  it("keeps the keyboard on the header button while it changes the view", async () => {
+    await show([LOOKUP]);
+    const control = toggle();
+    assert.ok(control);
+    control.focus();
+    await choose("logs");
+    assertView("logs");
+    assert.equal(document.activeElement === control, true);
+    await choose("data");
+    assertView("data");
+    assert.equal(document.activeElement === control, true);
+  });
+
+  it.each([["data", "logs"], ["logs", "data"]] as const)("changes the view from %s to %s in the run menu", async (from, to) => {
+    await show([LOOKUP]);
+    if (from === "logs") await choose("logs");
+    const items = await openMenu();
+    assert.deepEqual(items.map(item => item.textContent), [`View ${to}`]);
+    await act(async () => items[0].click());
+    assertView(to);
   });
 
   it("opens Logs for an unresolved decision and leaves a manual return to Data alone", async () => {
@@ -157,17 +190,20 @@ describe("the Data and Logs switch", () => {
     assertView("logs");
   });
 
-  it("hides the switch and the values under a failed refresh without dropping them", async () => {
+  it("disables the view controls and hides the values under a failed refresh without dropping them", async () => {
     await show([LOOKUP]);
     const shown = data();
     assert.ok(shown);
     assert.equal(shown.classList.contains("visible"), true);
     await show([LOOKUP], { cover: "Logs did not load" });
-    assert.equal(host.querySelector("fieldset")?.closest(".invisible") !== null, true);
+    assert.equal(toggle()?.disabled, true);
+    const [item] = await openMenu();
+    assert.equal(item?.getAttribute("aria-disabled"), "true");
     assert.equal(shown.isConnected && shown.classList.contains("visible"), false);
     assert.equal(shown.isConnected, true);
     await show([LOOKUP]);
     assertView("data");
+    assert.equal(toggle()?.disabled, false);
     assert.equal(shown.isConnected && shown.classList.contains("visible"), true);
   });
 });

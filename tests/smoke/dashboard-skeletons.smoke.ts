@@ -13,7 +13,7 @@ test.use({ scenario: "live-lifecycle" });
 const SHEETS = 'section[aria-label="Spreadsheets"]';
 const RUN_PANEL = '[aria-label="Selected run logs"]', QUEUE = '[aria-label="Queue"]';
 const RUN_LOADING = `${RUN_PANEL} div:has(> [aria-label="Loading logs"])`;
-const RUN_SETTLED = `${RUN_PANEL} [role="region"][aria-label="Run logs"]`;
+const RUN_SETTLED = `${RUN_PANEL} [role="region"][aria-label="Run data"]`;
 const QUEUE_LOADING = `${QUEUE} [aria-label="Loading queue"]`;
 const QUEUE_SETTLED = `${QUEUE} .queue-filter-content`;
 const SETTINGS_FORM = '#dashboard-settings-content .settings-compact-form';

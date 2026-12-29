@@ -104,8 +104,11 @@ export class DashboardPage extends DashboardToasts {
   }
 
   async showLogs(): Promise<void> {
-    await this.runPanel.getByRole("radio", { name: "Logs", exact: true }).press("Space");
-    await expect(this.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+    const logs = this.runPanel.getByRole("region", { name: "Run logs" });
+    const open = this.runPanel.getByRole("button", { name: "View logs", exact: true });
+    await expect(logs.or(open).first()).toBeVisible();
+    if (await open.isVisible()) await open.press("Enter");
+    await expect(logs).toBeVisible();
   }
 
   async expectRunOpen(runId: string): Promise<void> {

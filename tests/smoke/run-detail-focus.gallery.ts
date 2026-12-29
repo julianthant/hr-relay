@@ -15,7 +15,7 @@ test("an unclear answer leaves the first Data row in place", async ({ page }) =>
   const first = page.getByRole("region", { name: "Run data", exact: true }).locator("dt").first();
   const rowIn = async (story: string) => {
     await showRun(page, story);
-    await page.getByRole("radio", { name: "Data", exact: true }).press("Space");
+    await page.getByRole("button", { name: "View data", exact: true }).press("Enter");
     await expect(first).toBeVisible();
     return first.boundingBox();
   };
@@ -46,8 +46,6 @@ for (const viewport of DESKTOP_VIEWPORTS) {
       await page.keyboard.press("Tab");
     }
     await expect(lastStep).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(page.getByRole("radio", { name: "Logs", exact: true })).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(latest).toBeFocused();
     await expect(latest).toBeInViewport({ ratio: 1 });
