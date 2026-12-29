@@ -36,7 +36,8 @@ async function openTrustWorld(profileFixture: () => Promise<BoundProfileStorageF
   let next = 900;
   const ids = { uuid: () => uuidOf(next++) };
   const service = new RunRecordService({ database, clock: world.clock,
-    ids, publishQueued: () => {} });
+    ids, publishQueued: () => {},
+    resolveDescriptor: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined });
   const reader = createTrustRunReader(database, world.clock);
   const receipts = createReceiptService({ database, runReader: reader, descriptors: [personLookupDescriptor] });
   const deps: RunDetailQueryDeps = { timeline: database.authority.timelineEvents, stateRoot: profile.stateRoot, projection: world.projection, runReader: reader,
