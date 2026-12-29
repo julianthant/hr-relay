@@ -82,7 +82,7 @@ utilities, so conditional size classes resolve by precedence instead of leaving 
 ## Queue options
 
 Use the menu row size of 14px/20px for actions, current values, Attention first, Reset to defaults,
-submenu choices, tabular counts and the Today shortcut. Values use `ui-secondary` and counts use
+submenu choices and tabular counts. Values use `ui-secondary` and counts use
 `ui-muted`. Filters and Arrangement use `dsText.groupLabel` at 11px/16px, medium and muted.
 
 Date keeps HeroUI’s original calendar with Relay colours. At a 16px root, the grid is 252px wide

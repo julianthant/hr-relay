@@ -248,7 +248,7 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   at the left 8px and starts its text at 30px; a group label is 11px medium muted at the same inset;
   separators are the inset 1px hairline. A row is one line with no description. Queue options uses the 300px popover
   with full-width hairlines between Filters, Arrangement and the quiet reset action. Use 14px/20px
-  for actions, current values, submenu choices, tabular counts and the Today shortcut. Keep values
+  for actions, current values, submenu choices and tabular counts. Keep values
   secondary and counts muted so their colour shows their role. Names start at the
   left inset. Values sit beside slim chevrons at the right. Attention first ends in one compact switch.
   Draw the focus ring inside each submenu trigger so it stays visible whichever side the submenu opens on.
@@ -463,7 +463,7 @@ two and four rows respectively. The code and data waits share the same 300ms del
 - Queue options uses the original HeroUI calendar with Relay colours. At the default root size the
   252px grid has seven 36px columns, circular day cells, 12px short weekday names and 14px days and
   month heading. Keep the year picker, month arrows and filled Today state. The surface fits the grid
-  with 8px padding and a 1px border on each side (270px overall). The Today shortcut sits below a hairline.
+  with 8px padding and a 1px border on each side (270px overall), with nothing below the days.
 - Compact date and range inputs (`ds-calendar-compact`) keep a 224px calendar: seven 32px columns, two-letter weekdays at 11px muted, 13px day numbers with tabular figures and a 13px medium heading. A range month centres the heading between two 24px arrows; its range is one `--ds-accent-quiet` band 28px high with 8px caps at its start, its end and every row and month edge, and a solid accent start and end. Today is the accent colour, semibold, with a 3px dot under the number. Days of other months are not drawn. A day that cannot be chosen is muted at 45% opacity; nothing else uses that look. Hover is `ui-selected`. Transitions use `--ds-dur-1`, so reduced motion removes them.
 
 In forced colors, Queue and compact calendars show selected days and range endpoints in

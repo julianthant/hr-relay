@@ -149,11 +149,6 @@
 }
 .queue-date-menu.ds-menu-surface { width: max-content; min-width: 0; padding: var(--ds-space-base); }
 .queue-date-menu .ds-calendar { --accent-soft: var(--ui-tint-info); --accent-soft-hover: var(--ui-selected); }
-.queue-date-footer { margin-top: var(--ds-space-base); border-top: 1px solid var(--ui-stroke); padding-top: var(--ds-space-base); }
-.queue-date-today {
-  padding: 0; border: 0; background: transparent; color: var(--ds-fg-link); cursor: pointer;
-  font-size: var(--ds-text-body-value); line-height: var(--ds-lh-body-value);
-}
 
 .workspace-notices {
   flex: none;

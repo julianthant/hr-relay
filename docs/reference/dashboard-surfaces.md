@@ -358,7 +358,7 @@ served. An ended run with a parked save keeps Rerun where available. A submissio
 Delete on a run that links to another run's unresolved save is refused.
 In Queue options, Filters holds Date and Status. Arrangement holds Group by, Sort by and Attention first.
 Date opens the HeroUI calendar with month arrows and a year picker. Future dates are disabled.
-The Today shortcut returns to the served day when the clock can confirm it. Escape returns focus to Date.
+Choosing the served day shows Today when the clock can confirm it. Escape returns focus to Date.
 Group by lists None, Status, Run type and Started by, followed by each groupable fact in alphabetical order.
 Status, Group by and Sort by fit their choices. Long fact names wrap within the available space.
 In Group by, End moves focus to the last choice and Enter selects it.
