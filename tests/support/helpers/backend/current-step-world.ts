@@ -2,6 +2,7 @@ import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.
 import type { DelegationWaitState } from "../../../../src/models/run/summary.js";
 import type { SpanOutcomeWire } from "../../../../src/models/events/span-wire.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
+import { ItemIdSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { IdentityApprovalResultSchema } from "../../../../src/rules/separations/index.js";
 import { HASH_A } from "../../fixtures/phase1c-contract-fixtures.js";
 import { separationsDescriptor } from "../registered-workflows.js";
@@ -80,8 +81,8 @@ async function seedRun({ world, queuedEventOf, runRecordOf, CLAIM }: ProjectionW
   const attempt = seed;
   const base = runRecordOf({ seed, workflow, descriptor: separationsDescriptor, lifecycle, attempt, claimGeneration: 1, version: 2,
     enqueuedAt: firstAttempt === undefined ? queued.ts : seeded.clock.now().toISOString() });
-  const record = { ...base, envelope: { ...base.envelope, itemId: queued.itemId,
-    ...(firstAttempt === undefined ? {} : { retryOf: queued.runId }) } };
+  const record = { ...base, envelope: { ...base.envelope, itemId: ItemIdSchema.parse(queued.itemId),
+    ...(firstAttempt === undefined ? {} : { retryOf: RunIdSchema.parse(queued.runId) }) } };
   seeded.authority.put(cancelRequested === undefined ? record : { ...record, cancelRequested });
   const { runId, traceId } = record.envelope;
   if (firstAttempt !== undefined) {
