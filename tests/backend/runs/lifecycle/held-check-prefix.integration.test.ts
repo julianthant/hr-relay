@@ -4,7 +4,7 @@ import { afterAll, afterEach, it, vi } from "vitest";
 import { lifecycleCommandId, RunLifecycleRefusedError } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { queuedCheckControl } from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
-import { IsoInstantSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
+import { IsoInstantSchema, NodeIdSchema, PositiveIntSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { contactSaveMember, createEmergencyContactSaveWorld } from "../../../support/helpers/backend/emergency-contact-save-world.js";
 import { answerParkedSave, parkedSaveOf } from "../../../support/helpers/backend/parked-save-answer.js";
 import { loseCheckAtEntry } from "../../../support/helpers/backend/held-check-renewal.js";
@@ -56,7 +56,7 @@ function omissionDamage(runId: string, traceId: string, generation: number): Dam
       changePair(runId, execution, (start, finish, rows) => rows.map(row => row === start ? { ...finish, cursor: start.cursor }
         : row === finish ? { ...start, cursor: finish.cursor } : row)),
       changePair(runId, execution, (start, finish, rows) => rows.flatMap(row => row === finish ? [start, finish] : [row])),
-      mutate(row => ({ ...row, runId: randomUUID() })),
+      mutate(row => ({ ...row, runId: RunIdSchema.parse(randomUUID()) })),
       mutate(row => "execution" in row.fact ? { ...row, fact: { ...row.fact, attempt: PositiveIntSchema.parse(row.fact.attempt + 1) } } : row),
       mutate(row => "execution" in row.fact ? { ...row, fact: { ...row.fact, execution: execution.replace(`#${generation}.`, `#${generation - 1}.`) } } : row),
       mutate(row => "execution" in row.fact ? { ...row, fact: { ...row.fact, execution: execution + "2" } } : row),
@@ -98,7 +98,7 @@ function conflictingOmissions(runId: string, generation: number): Damage[] {
       const rows = runCheckpoints.listByRunAttempt(descriptor.id, key.itemId, runId, key.attempt);
       const assertion = rows.find(row => row.assertion);
       assert.ok(assertion);
-      return { ...assertion, nodeId, claimGeneration: generation };
+      return { ...assertion, nodeId: NodeIdSchema.parse(nodeId), claimGeneration: PositiveIntSchema.parse(generation) };
     } } }),
     ({ timelineEvents }: AuthorityRepositories) => ({ timelineEvents: { ...timelineEvents, get: (id, owner) => {
       if (id !== lifecycleCommandId("timeline-checkpoint-replayed", { runId, nodeId, claimGeneration: generation })) return timelineEvents.get(id, owner);
@@ -338,7 +338,7 @@ it.each(boundaries.flatMap(([release, count]) => (["Saved", "recheck-write", "re
   const { f, parked, paused, originalVersion } = await pausedAfterPair(release, count, choice, choice !== "Saved");
   const { database } = f;
   const { runId, traceId } = paused.envelope;
-  const generation = paused.claimGeneration;
+  const generation = Number(paused.claimGeneration);
   const { runStateFacts, timelineEvents, writeAttempts, lifecycleJournal } = database.authority;
   const rows = runStateFacts.list(runId);
   const reads = count > 2 ? ["approved-record", "map-contact"] : [];
@@ -407,7 +407,7 @@ it.each(["split", "before replay", "after replay"] as const)("holds Saved with i
   const second = rows.at(-3)?.fact, third = rows.at(-1)?.fact;
   assert.ok(second?.kind === "step-finished" && third?.kind === "step-finished");
   const replay = timelineEvents.page({ runId, after: 0, limit: 1000 }).find(({ payload }) =>
-    payload.kind === "checkpoint-replayed" && payload.claimGeneration === paused.claimGeneration && payload.checkpoint.nodeId === "map-contact");
+    payload.kind === "checkpoint-replayed" && payload.claimGeneration === Number(paused.claimGeneration) && payload.checkpoint.nodeId === "map-contact");
   assert.ok(replay && Date.parse(second.at) < Date.parse(replay.occurredAt) && Date.parse(replay.occurredAt) <= Date.parse(third.at));
   const at = damage === "before replay" ? second.at : IsoInstantSchema.parse(new Date(Date.parse(third.at) + 1).toISOString());
   const count = damage === "split" ? 1 : damage === "before replay" ? 2 : 4;
@@ -488,7 +488,7 @@ it.each(hireWalks)("restores hire Check on $release after $target with asserted 
   const { parked, paused, enteredAt } = await pauseCheck(f, { target, entered }, release, { stepped: true, choice: "recheck-write" });
   const ports = database.authority;
   const { timelineEvents, runStateFacts } = ports;
-  const generation = paused.claimGeneration;
+  const generation = Number(paused.claimGeneration);
   const nodes = descriptorRuntimeNodes(hire);
   const index = nodes.findIndex(node => node.id === target);
   assert.ok(index > 0 && index < nodes.findIndex(node => node.id === paused.envelope.startAt));
@@ -551,17 +551,18 @@ it.each(hireWalks)("restores hire Check on $release after $target with asserted 
     }
   }
   if (asserted) checkAssertion();
-  if (stage === "write-plan") {
+  function checkLookup(replayedAt: string) {
     const prior = settled("reference-field-review-hire-subject");
     const lookup = replays.find(row => row.id === "i9-lookup")?.event;
     assert.ok(enteredAt && lookup);
-    assert.ok(prior < enteredAt && enteredAt < lookup.occurredAt && lookup.occurredAt < replay.occurredAt);
+    assert.ok(prior < enteredAt && enteredAt < lookup.occurredAt && lookup.occurredAt < replayedAt);
     assert.equal(moveReplay("i9-lookup", prior), "held");
     assert.equal(moveReplay("i9-lookup", IsoInstantSchema.parse(enteredAt)), "resume");
     const late = changePair(runId, `${traceId}/reference-field-review-hire-subject#${generation}.1`, (start, finish, facts) =>
       facts.map(row => (row === start || row === finish) && "execution" in row.fact ? { ...row, fact: { ...row.fact, at: lookup.occurredAt } } : row));
     assert.equal(queuedCheckControl({ ...ports, ...late(ports) }, paused, hire), "held");
   }
+  if (stage === "write-plan") checkLookup(replay.occurredAt);
   const extra = changePair(runId, `${traceId}/${target}#${generation}.1`, insertSkip(`${traceId}/unplanned#${generation}.1`, "condition-false", true));
   assert.equal(queuedCheckControl({ ...ports, ...extra(ports) }, paused, hire), "held");
   const wrong = changePair(runId, `${traceId}/${target}#${generation}.1`, (_start, finish, facts) =>
