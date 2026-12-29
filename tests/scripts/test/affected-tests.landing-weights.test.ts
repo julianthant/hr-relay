@@ -201,6 +201,39 @@ it("keeps parked-write and identity apart when session counts would pair them in
   ]);
 });
 
+it("places session-backups by eligible peak, load and shard order before resuming least load", () => {
+  const parked = "tests/parked-write.integration.test.ts";
+  const backups = "tests/session-backups.integration.test.ts";
+  const next = "tests/next.integration.test.ts";
+  const capped = "tests/capped.integration.test.ts";
+  const weights = [505, 300, 300, 300, 270, 250, 200, 200];
+  const files = weights.map((_, i) => `tests/counted-${i}.integration.test.ts`);
+  const { root, write, commit, git } = fixture({
+    ...Object.fromEntries(files.map((file, i) => [file, weights[i]])),
+    [parked]: 433.4, [next]: 400,
+  });
+  const base = commit();
+  for (const file of [...files, parked, capped, backups, next]) write(file, "");
+  const head = commit();
+  const evidence = (file: string) => ({
+    file, blob: git("rev-parse", `${head}:${file}`),
+    source: "https://github.com/julianthant/hr-relay/actions/runs/52395768054/job/162072126158",
+    commit: head,
+  });
+  write("scripts/test/landing-weights.json", JSON.stringify([
+    { ...evidence(capped), weight: 280 }, { ...evidence(backups), weight: 633.1 },
+  ]));
+  write("scripts/test/landing-sessions.json", JSON.stringify(
+    [...files, parked, capped].map(file => ({ ...evidence(file), sessions: 13 })),
+  ));
+  const result = createAffectedTestsPlanner(root)(base, head, 6);
+  expect(result.shards).toEqual([
+    [files[0]], [next, parked], [files[1], files[5]],
+    [files[2], files[6], backups], [files[3], files[7]], [capped, files[4]],
+  ]);
+  expect(result.pastCap).toEqual([]);
+});
+
 it("accepts the approved 33 duration observations", () => {
   const known = "tests/known.integration.test.ts";
   const { root, write, commit, git } = fixture({ [known]: 300 });
