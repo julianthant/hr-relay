@@ -139,11 +139,17 @@ describe("the Data and Logs switch", () => {
     assertView("logs");
   });
 
-  it("shows neither the switch nor the values over a failed refresh", async () => {
+  it("hides the switch and the values under a failed refresh without dropping them", async () => {
+    await show([LOOKUP]);
+    const shown = data();
+    assert.ok(shown);
+    assert.equal(shown.classList.contains("visible"), true);
     await show([LOOKUP], { cover: "Logs did not load" });
-    assert.equal(host.querySelector("fieldset"), null);
-    assert.equal(data(), null);
+    assert.equal(host.querySelector("fieldset")?.closest(".invisible") !== null, true);
+    assert.equal(shown.isConnected && shown.classList.contains("visible"), false);
+    assert.equal(shown.isConnected, true);
     await show([LOOKUP]);
     assertView("data");
+    assert.equal(shown.isConnected && shown.classList.contains("visible"), true);
   });
 });

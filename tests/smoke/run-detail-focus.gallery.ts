@@ -33,6 +33,8 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     }
     await expect(lastStep).toBeFocused();
     await page.keyboard.press("Tab");
+    await expect(page.getByRole("radio", { name: "Logs", exact: true })).toBeFocused();
+    await page.keyboard.press("Tab");
     await expect(latest).toBeFocused();
     await expect(latest).toBeInViewport({ ratio: 1 });
     expect(await original.evaluate(node => node === document.activeElement)).toBe(true);
