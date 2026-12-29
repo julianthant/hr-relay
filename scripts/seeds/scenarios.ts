@@ -29,34 +29,48 @@ type Content = Readonly<{
   afterHistory?(database: Parameters<Populate>[0], seed: Readonly<{ now: Date; profileId: string; storage: Parameters<typeof seedRosterChoice>[1]["storage"] }>): void;
 }>;
 
-function seedScenario(content: Content) {
-  return (scenario: string, directory: string, now = systemClock.now()) => seedPreview({ scenario, directory, now }, content);
+function seedScenario(content: () => Content) {
+  return (scenario: string, directory: string, now = systemClock.now()) => seedPreview({ scenario, directory, now }, content());
 }
 
 export const seedScenarios = Object.freeze({
-  empty: seedScenario({}),
-  everyday: seedScenario({ history: everydayHistory, populate: seedDemoContent, afterHistory: (database, seed) => {
-    seedRosterChoice(database, seed);
-    seedLiveNotifications(database, seed);
-  } }),
-  "needs-you": seedScenario({ history: needsYouHistory, populate: seedStorageNotice, afterHistory: (database, seed) => seedLiveNotifications(database, seed, ["run-failed", "write-parked"]) }),
-  "signed-out": seedScenario({ signedOut: true }),
+  empty: seedScenario(() => ({})),
+  everyday: seedScenario(() => notificationContent(false)),
+  "needs-you": seedScenario(() => notificationContent(true)),
+  "signed-out": seedScenario(() => ({ signedOut: true })),
 } satisfies Record<SeedScenario, unknown>);
 
-function needsYouHistory(now: Date, profileId: string): ReturnType<typeof everydayHistory> {
-  const everyday = everydayHistory(now, profileId);
-  return { fromDay: everyday.fromDay, build(existing) {
-    const plan = everyday.build(existing);
-    const runs = plan.runs.filter(row => row.failure !== undefined || row.write !== undefined);
-    const sessions = new Set(runs.map(row => row.run.sessionId));
-    if (runs.every(row => row.write === undefined)) throw new Error("preview-needs-you-parked-write-missing");
-    return { runs, notifications: [], batches: plan.batches.filter(batch => sessions.has(batch.sessionId)), sessions: [], readOnlyWorkflows: plan.readOnlyWorkflows };
-  } };
+type HistoryPlan = ReturnType<ReturnType<typeof everydayHistory>["build"]>;
+
+function notificationContent(needsYou: boolean): Content {
+  let emptyRuns: HistoryPlan["runs"] | undefined;
+  return {
+    populate: needsYou ? seedStorageNotice : seedDemoContent,
+    history(now, profileId) {
+      const everyday = everydayHistory(now, profileId);
+      return { fromDay: everyday.fromDay, build(existing) {
+        const plan = everyday.build(existing);
+        emptyRuns = existing.length === 0 ? plan.runs : undefined;
+        return needsYou ? needsYouPlan(plan) : plan;
+      } };
+    },
+    afterHistory(database, seed) {
+      if (!needsYou) seedRosterChoice(database, seed);
+      const runs = emptyRuns ?? everydayHistory(seed.now, seed.profileId).build([]).runs;
+      seedLiveNotifications(database, runs, needsYou ? ["run-failed", "write-parked"] : undefined);
+    },
+  };
 }
 
-function seedLiveNotifications(database: Parameters<Populate>[0], { now, profileId }: Readonly<{ now: Date; profileId: string }>,
+function needsYouPlan(plan: HistoryPlan): HistoryPlan {
+  const runs = plan.runs.filter(row => row.failure !== undefined || row.write !== undefined);
+  const sessions = new Set(runs.map(row => row.run.sessionId));
+  if (runs.every(row => row.write === undefined)) throw new Error("preview-needs-you-parked-write-missing");
+  return { runs, notifications: [], batches: plan.batches.filter(batch => sessions.has(batch.sessionId)), sessions: [], readOnlyWorkflows: plan.readOnlyWorkflows };
+}
+
+function seedLiveNotifications(database: Parameters<Populate>[0], runs: HistoryPlan["runs"],
   kinds: readonly string[] = ["gate-opened", "run-failed", "write-parked"]): void {
-  const { runs } = everydayHistory(now, profileId).build([]);
   const runReader = { read(runId: string): RunExistence {
     const id = RunIdSchema.parse(runId);
     const found = runs.find(row => row.run.envelope.runId === id);
