@@ -15,6 +15,8 @@ import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fix
 import { DEFAULT_DASHBOARD_PROFILE } from "../../support/helpers/dashboard/mock-world/fixture-profile.js";
 import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js";
 import { loadLazyPages } from "../../support/helpers/dashboard/lazy-pages.js";
+import { chooseRecordFilter } from "../../support/helpers/dashboard/records-filters.js";
+import { datesStatus } from "../../support/helpers/dashboard/records-server-day.js";
 import { chooseRecordDates, chooseRecordFieldDay, typeRecordDate } from "../../support/helpers/dashboard/records-dates.js";
 import { MOCK_WORKFLOW_COMPOSITION } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { MeasurementFreeResizeObserver } from "../../support/helpers/settings-storage-doctor-fixtures.js";
@@ -138,12 +140,7 @@ it("returns from Logs to the same Records filters with a fresh first page", asyn
     await clickButton(host, "Next");
     expect(dailyRecords.mock.lastCall?.[0]).toEqual({ ...selection, offset: 100, selectionDigest: RECORD_DIGEST });
     expect(view()?.dailyRecords).toEqual(selection);
-    const picker = host.querySelector<HTMLButtonElement>('[aria-label="All results Result"]');
-    if (!picker) throw new Error("Missing Result picker");
-    await act(async () => picker.click());
-    const outcome = document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="Failed"]');
-    if (!outcome) throw new Error("Missing Failed result");
-    await act(async () => outcome.click());
+    await chooseRecordFilter(host, "Result", "Failed");
     const saved = { ...selection, outcome: "failed" };
     expect(view()).toMatchObject({ dailyRecords: saved });
     expect(params().get("settings")).toBe("records");
@@ -283,12 +280,13 @@ it("keeps a pending download, the second page and a date draft when Settings sea
     expect.soft(host.textContent).toContain("101–101 of 101");
     await act(async () => download.resolve({ filename: "daily-records.xlsx", bytes: new ArrayBuffer(1), mediaType: "application/octet-stream" }));
     expect.soft(click).toHaveBeenCalledTimes(1);
-    const to = host.querySelector<HTMLInputElement>('input[name="to"]');
+    await chooseRecordDates(host, "Custom date");
+    const to = document.querySelector<HTMLInputElement>('input[name="to"]');
     await chooseRecordFieldDay(host, "to", "November 18");
     await editInput(search, "date");
     expect(view()?.settingsQuery).toBe("date");
     expect(to?.value).toBe("2026-11-18");
-    expect(host.textContent).toContain("Select up to 31 consecutive days in order");
+    expect(datesStatus()).toBe("Select up to 31 consecutive days in order");
     expect(host.textContent).not.toContain("Showing ");
     expect(dailyRecords).toHaveBeenCalledTimes(2);
   } finally {
@@ -353,7 +351,8 @@ it.each([
   const root = await mountRecords({ dailyRecords: selection }, { ...transport, dailyRecords }, host);
   try {
     await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalledTimes(1));
-    const input = host.querySelector<HTMLInputElement>(`input[name="${field}"]`);
+    await chooseRecordDates(host, "Custom date");
+    const input = document.querySelector<HTMLInputElement>(`input[name="${field}"]`);
     if (!input) throw new Error("Missing date input");
     await typeRecordDate(host, day, ["2", "0"]);
     expect(input.value).toBe("2026-11-20");

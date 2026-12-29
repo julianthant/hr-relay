@@ -40,7 +40,14 @@ export function peopleRecordsFixture({ month, offset = 0, selectionDigest: _dige
   const words = plain(search ?? "").split(/\s+/u).filter(Boolean);
   const rows = PEOPLE.map((person, index) => personRow(person, index, selection.to))
     .filter(row => words.every(word => plain(row.person?.label ?? "").includes(word)))
-    .filter(row => selection.workflow === undefined || row.workflowId === selection.workflow);
+    .filter(row => selection.workflow === undefined || row.workflowId === selection.workflow)
+    .filter(row => selection.workflowIds === undefined || selection.workflowIds.includes(row.workflowId))
+    .filter(row => selection.outcome === undefined || row.outcome === selection.outcome)
+    .filter(row => selection.outcomes === undefined || selection.outcomes.some(outcome => outcome === row.outcome));
+  if (selection.sort?.startsWith("person-")) {
+    const direction = selection.sort === "person-asc" ? 1 : -1;
+    rows.sort((a, b) => direction * (a.person?.label ?? "Unidentified").localeCompare(b.person?.label ?? "Unidentified"));
+  }
   const identified = rows.filter(row => row.person !== null);
   return DailyRecordsWireSchema.parse({
     schemaVersion: 1, today: "2026-12-21", month, coverage: { firstDay: "2026-12-01", lastDay: "2026-12-21" },
