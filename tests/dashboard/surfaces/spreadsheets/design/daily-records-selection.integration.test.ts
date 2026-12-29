@@ -205,3 +205,23 @@ it("exports one workflow with its result group in the chosen order and never sev
     expect(exchanges).toHaveLength(requests);
     expect(downloads).toHaveLength(1);
   }, cancelRuns([5000, 5001, 5002, 5004])));
+
+it("returns to the first row after a sort without moving sideways and resets both on a page turn", () =>
+  withSearchableRecords(async ({ host, hold }) => {
+    const press = (label: string) => act(async () => [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === label)?.click());
+    await vi.waitFor(() => expect(host.textContent).toContain(`1–100 of ${RECORDS_ON_FILE}`));
+    const frame = host.querySelector('[aria-label="Daily record worksheet"]')?.closest(".records-frame");
+    if (!frame) throw new Error("the Records table has no frame");
+    const position = () => ({ top: frame.scrollTop, left: frame.scrollLeft });
+    Object.assign(frame, { scrollTop: 900, scrollLeft: 240 });
+    const release = hold();
+    await press("Time");
+    expect(position()).toEqual({ top: 900, left: 240 });
+    expect(host.querySelector('th[aria-sort="descending"]')?.textContent).toBe("Time");
+    await release();
+    await vi.waitFor(() => expect(host.querySelector('th[aria-sort="ascending"]')?.textContent).toBe("Time"));
+    expect(position()).toEqual({ top: 0, left: 240 });
+    await press("Next");
+    await vi.waitFor(() => expect(host.textContent).toContain(`101–${RECORDS_ON_FILE} of ${RECORDS_ON_FILE}`));
+    expect(position()).toEqual({ top: 0, left: 0 });
+  }));
