@@ -25,9 +25,7 @@ export const Picker = forwardRef<HTMLButtonElement, Omit<ComponentProps<typeof B
 export interface SheetSearch { query: string; onQuery: (query: string) => void }
 export function SheetToolbar({ query, onQuery, tracks, children }: SheetSearch & { tracks: string; children?: ReactNode }) {
   return <div className="@container mb-3"><div className={`${TOOLBAR_ROW} ${tracks}`}>
-    <div className={`flex items-center ${TOOLBAR_SEARCH}`}>
-      <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" {...searchProps(query, onQuery)} className="flex-1" />
-    </div>
+    <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" {...searchProps(query, onQuery)} className={TOOLBAR_SEARCH} />
     {children}
   </div></div>;
 }
@@ -135,7 +133,7 @@ export function SheetMenu({ sheet, onAction, label }: { sheet: Sheet; onAction: 
   </DropdownMenuContent></DropdownMenu>;
 }
 
-export type MappingNotice = { reason?: string; readOnly?: boolean; repair?: () => void; keepFields?: boolean };
+export type MappingNotice = { reason?: string; remedy?: string; readOnly?: boolean; repair?: () => void; keepFields?: boolean };
 export interface WorksheetControl { items: readonly { name: string; matched: number }[]; current: string; onSelect: (name: string) => void }
 export interface CopyControl { count: number; busy: boolean; onCopy: () => void }
 const FIND_ABOVE = 7;
@@ -182,13 +180,16 @@ export function WorksheetPicker({ items, current, onSelect, total }: WorksheetCo
   </DropdownMenu>;
 }
 
-export function ReadOnlyColumns({ fields, existing, mapping, picker }: { fields: readonly Field[]; existing: readonly Field[]; mapping: Mapping; picker: ReactNode }) {
+export function ReadOnlyColumns({ fields, existing, mapping, picker, notice }: {
+  fields: readonly Field[]; existing: readonly Field[]; mapping: Mapping; picker: ReactNode; notice?: MappingNotice;
+}) {
   const matched = matchedCount(fields, mapping);
   return <aside aria-label="Columns" className="contents">
     {picker}
     <Popover>
       <h3 className="m-0"><PopoverTrigger asChild><Picker>Columns <span className="tabular-nums text-ui-muted">{matched > 0 || fields.length === 0 ? `${matched} of ${fields.length}` : 'Not mapped'}</span></Picker></PopoverTrigger></h3>
       <PopoverContent title="Columns" hideTitle hideClose align="end" sideOffset={4} width="lg" className={MENU}>
+        {notice?.reason && <p className="m-0 px-2 py-1.5">{[notice.reason, notice.remedy].filter(Boolean).join(' ')}</p>}
         {[...fields, ...existing].filter(item => mapping[item.key]).map(item => <div key={item.key} className="ds-menu-item">
           <span className="shrink-0">{item.label}</span><Grey className="ml-auto min-w-0 truncate">{mapping[item.key]}</Grey></div>)}
         <UnmappedFields labels={fields.filter(item => !mapping[item.key]).map(item => item.label)} />
