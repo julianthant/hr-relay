@@ -67,14 +67,14 @@ function omissionDamage(runId: string, traceId: string, generation: number): Dam
 }
 
 function conflictingOmissions(runId: string, generation: number): Damage[] {
-  return prerequisites.flatMap(({ nodeId }) => [
+  return prerequisites.flatMap<Damage>(({ nodeId }) => [
     ({ runCheckpoints }: AuthorityRepositories) => ({ runCheckpoints: { ...runCheckpoints, get: key => {
-        if (key.runId !== runId || key.nodeId !== nodeId) return runCheckpoints.get(key);
-        const rows = runCheckpoints.listByRunAttempt(descriptor.id, key.itemId, runId, key.attempt);
-        const assertion = rows.find(row => row.assertion);
-        assert.ok(assertion);
-        return { ...assertion, nodeId, claimGeneration: generation };
-      } } }),
+      if (key.runId !== runId || key.nodeId !== nodeId) return runCheckpoints.get(key);
+      const rows = runCheckpoints.listByRunAttempt(descriptor.id, key.itemId, runId, key.attempt);
+      const assertion = rows.find(row => row.assertion);
+      assert.ok(assertion);
+      return { ...assertion, nodeId, claimGeneration: generation };
+    } } }),
     ({ timelineEvents }: AuthorityRepositories) => ({ timelineEvents: { ...timelineEvents, get: (id, owner) => {
       if (id !== lifecycleCommandId("timeline-checkpoint-replayed", { runId, nodeId, claimGeneration: generation })) return timelineEvents.get(id, owner);
       const event = timelineEvents.page({ runId, after: 0, limit: 1000 }).find(row => row.payload.kind === "checkpoint-recorded");
