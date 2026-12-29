@@ -4,10 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, it } from "vitest";
 import { assertLogoutResourcesClosed, assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
 import { hasUnreadableEnding } from "../../../../src/backend/storage/sqlite/write-answer-authority.js";
-import { queuedCheckControl } from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import { WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
-import { writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { assertStopRefused, queueFor } from "../../../support/helpers/backend/parked-write-section.js";
@@ -108,13 +106,12 @@ async function assertDamagedDenials(harness: Harness) {
   assert.throws(() => assertLogoutResourcesClosed(custody), /credential-maintenance-custody-unproved/u);
 }
 
-it.each(DAMAGE)("renames and clears a damaged ending with %s without granting execution authority", async damage => {
+it.each(DAMAGE)("renames and clears a damaged ending with %s while retaining persisted evidence", async damage => {
   const { harness, answer } = await queuedAnswer("fail-read-back");
   damageEnding(harness, answer.commandId, damage);
   const before = currentRun(harness);
   const evidence = retainedEvidence(harness, answer.commandId);
   const renames: ReturnType<typeof renameRequest>[] = [];
-  await assertDamagedDenials(harness);
   for (const displayName of ["Synthetic damaged save", "   "]) {
     const previous = currentRun(harness);
     const request = renameRequest(previous, displayName);
@@ -151,7 +148,11 @@ it.each(DAMAGE)("renames and clears a damaged ending with %s without granting ex
     assert.deepEqual(row?.displayName, displayName.trim() === ""
       ? { state: "absent", reason: "the operator has not renamed this run" } : { state: "present", value: displayName });
     assert.equal(row?.actions.find(action => action.key === "rename")?.expectedVersion, expected.version);
-    await assertDamagedDenials(harness);
+    assert.deepEqual(row?.actions.map(action => action.key), ["rename"]);
+    assert.equal(row?.status, "blocked");
+    assert.equal(row?.cardLine, "Mark as failed record is damaged");
+    assert.equal(row?.pauseControl?.state, "unavailable");
+    assert.equal(hasUnreadableEnding(harness.database.authority, currentRun(harness)), true);
     assert.deepEqual(currentRun(harness), expected);
     assert.deepEqual(retainedEvidence(harness, answer.commandId), evidence);
   }
@@ -170,6 +171,21 @@ it.each(DAMAGE)("renames and clears a damaged ending with %s without granting ex
   assert.deepEqual(retainedEvidence(harness, answer.commandId), evidence);
 });
 
+it.each(DAMAGE)("preserves damaged-ending denials after naming and clearing a run with %s", async damage => {
+  const { harness, answer } = await queuedAnswer("fail-read-back");
+  damageEnding(harness, answer.commandId, damage);
+  const evidence = retainedEvidence(harness, answer.commandId);
+  await assertDamagedDenials(harness);
+  for (const displayName of ["Synthetic damaged save", ""]) {
+    const previous = currentRun(harness);
+    assert.equal(harness.kernel.execute(renameRequest(previous, displayName)).state, "applied");
+    const renamed = currentRun(harness);
+    await assertDamagedDenials(harness);
+    assert.deepEqual(currentRun(harness), renamed);
+    assert.deepEqual(retainedEvidence(harness, answer.commandId), evidence);
+  }
+});
+
 it.each([
   ["recheck-write", false], ["resolve-write-absent", false], ["recheck-write", true], ["resolve-write-absent", true],
 ] as const)("keeps Rename and Run next refused for a genuine %s check with shutdown pause %s", async (type, paused) => {
@@ -181,10 +197,10 @@ it.each([
   const before = currentRun(harness);
   const evidence = retainedEvidence(harness, answer.commandId);
   assert.equal(hasUnreadableEnding(harness.database.authority, before), false);
-  assert.equal(queuedCheckControl(harness.database.authority, before, writeFixtureDescriptor), paused ? "resume" : "held");
   const row = queueFor(harness).buildDashboardDayWire(harness.clock.todayLocal()).queueSurfaces[0];
   assert.equal(row?.actions.some(action => action.key === "rename" || action.key === "bump"), false);
   assert.equal(row?.pauseControl?.state, paused ? "paused" : "unavailable");
+  assert.equal(row?.pauseControl?.command, paused ? "resume" : undefined);
   for (const displayName of ["Synthetic check", ""]) {
     const request = renameRequest(before, displayName);
     const result = harness.kernel.execute(request);
