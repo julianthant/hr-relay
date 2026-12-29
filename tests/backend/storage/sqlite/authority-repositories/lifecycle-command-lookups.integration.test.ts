@@ -16,7 +16,7 @@ async function cancelledChild() {
   assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "yielded-delegation");
   const child = f.database.authority.runs.listChildren(f.run.envelope.runId)[0];
   assert.ok(child);
-  const control = (type: "pause" | "cancel" | "rename", expectedVersion: number) => {
+  const control = (type: "pause" | "cancel" | "rename" | "retry", expectedVersion: number) => {
     const commandId = randomUUID();
     assert.equal(f.execution.kernel.execute({ commandId, family: "run", type, source: "dashboard", requestedBy: "local-operator",
       requestedAt: f.clock.now().toISOString(), target: { runId: child.envelope.runId, expectedVersion },
@@ -55,6 +55,8 @@ it.each([false, true])("keeps three run revisions and authenticates the independ
   });
   check(false);
   f.control("rename", 3);
+  check(true);
+  f.control("retry", 4);
   check(true);
 });
 
