@@ -240,7 +240,7 @@ export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
   const { snapshot, metadata } = model;
   const failureProps = { metadata, retry: model.retry, onOpenRun };
   return <div className="hub-sheets-library settings-compact-page min-w-0"><PageTop><PageHeading title="Records" /></PageTop><section data-daily-records ref={section} tabIndex={-1}
-    aria-label="Daily records" className="settings-compact-page ds-table-list min-w-0 scroll-mt-4">
+    aria-label="Daily records" className="settings-compact-page ds-table-list !gap-3 min-w-0 scroll-mt-4">
     <RecordsToolbar model={model} dates={dates} />
     <RecordsStatus model={model} failureProps={failureProps} />
     {snapshot.failure && <RecordsFailure failure={snapshot.failure} {...failureProps} />}
