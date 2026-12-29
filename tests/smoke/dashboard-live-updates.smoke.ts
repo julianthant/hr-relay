@@ -189,7 +189,7 @@ test("opening a run: one stream request and no run reads", async ({ dashboard, p
   seen.length = 0;
 
   await dashboard.openRun(seeded.runIds.runningRun ?? "");
-  await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+  await dashboard.showLogs();
   await quiet(page, seen);
 
   expect(seen).toEqual([STREAM]);
@@ -207,7 +207,7 @@ test("a cold link to a run: one stream request, opened with that run", async ({ 
 
   await page.goto(url.toString());
   await dashboard.expectRunOpen(runId);
-  await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+  await dashboard.showLogs();
   await quiet(page, seen);
 
   expect(streams, "the first connection carries the run topic and nothing reopens it").toEqual([`dashboard-day:${SEEDED_DAY},run:${runId}`]);
@@ -219,7 +219,7 @@ test("a note-only commit reaches the open panel with no request", async ({ dashb
   const seen = watchRequests(page);
   await dashboard.open();
   await dashboard.openRun(runId);
-  await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+  await dashboard.showLogs();
   await quiet(page, seen);
   seen.length = 0;
 

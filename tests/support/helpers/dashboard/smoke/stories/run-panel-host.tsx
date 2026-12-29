@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { LinkedRunEntry } from "../../../../../../src/dashboard/surfaces/run-detail/linked-runs-model.js";
 import { claimedLogView } from "../../../../../../src/dashboard/surfaces/run-detail/logs/duo-wait-model.js";
+import type { RunSummary } from "../../../../../../src/dashboard/surfaces/run-detail/data/run-data-model.js";
 import { RunStateChips } from "../../../../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
 import { queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
 import { LogPanel } from "../../../../../../src/dashboard/surfaces/run-detail/log-panel.js";
@@ -33,18 +34,24 @@ interface PanelProps {
   trailingContent?: ReactNode;
   afterStep?: (id: string) => ReactNode;
   initialStepId?: string;
+  summary?: RunSummary;
+  logs?: boolean;
   rerun?: { label: string; run: () => void };
+}
+
+function openLogs(node: HTMLElement | null) {
+  node?.querySelector<HTMLInputElement>('fieldset input[value="logs"]')?.click();
 }
 
 function PanelStory({
   steps, timeline, name = "Alex Morgan", operator, status, subtitle, toolbar, notices, logNotices, cover,
-  refreshing, headerActions, linkedRuns, rerun, content, trailingContent, afterStep, initialStepId,
+  refreshing, headerActions, linkedRuns, rerun, content, trailingContent, afterStep, initialStepId, summary, logs = false,
 }: PanelProps) {
   const live = timeline.some(stage => stage.state === "active" || stage.state === "cancelling");
   const logPanel = <LogPanel live={live} title={name} steps={withInlineCaptures(steps)} timeline={timeline} onDecision={noop} onCancelRun={saveWaits(steps) ? undefined : noop}
     header={{ status, subtitle, notices, refreshing, toolbar: <>{toolbar}{headerActions}</>, linkedRuns, rerun }}
-    body={{ notices: logNotices, cover, content, trailingContent, afterStep, initialStepId }} />;
-  return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
+    body={{ notices: logNotices, cover, content, trailingContent, afterStep, initialStepId, summary }} />;
+  return <StoryFrame><main ref={logs ? openLogs : undefined} className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column" />
     <div className="dashboard-log-column">
       {operator === undefined ? logPanel : <OperatorLabelContext.Provider value={operator}>{logPanel}</OperatorLabelContext.Provider>}
@@ -52,7 +59,8 @@ function PanelStory({
   </div></main></StoryFrame>;
 }
 
-export const panel = (title: string, props: PanelProps, ready = READY): Story => ({ title, ready, render: () => <PanelStory {...props} /> });
+export const dataPanel = (title: string, props: PanelProps): Story => ({ title, ready: "[aria-label='Run data']", render: () => <PanelStory {...props} /> });
+export const panel = (title: string, props: PanelProps, ready = READY): Story => ({ title, ready, render: () => <PanelStory {...props} logs /> });
 const saveWaits = (steps: readonly LogStep[]) => steps.some(({ entries }) => entries.some(entry => entry.kind === "decision" && entry.decision.state === "parked"));
 
 export function duoPanel(timeline: readonly LogTimelineStage[], nowIso: string): Story {

@@ -137,7 +137,7 @@ test("Work-Study: the Start run dialog starts one run, a second press while pend
   await expect(page.getByText("Select a run", { exact: true })).toBeVisible();
   await row.click();
   await dashboard.expectRunOpen(runId);
-  await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+  await dashboard.showLogs();
 });
 
 test("Person Lookup: Rerun starts one new run, a second press while pending sends nothing", async ({ dashboard, seeded, page, failures }) => {

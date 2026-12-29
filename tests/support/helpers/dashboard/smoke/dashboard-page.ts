@@ -103,6 +103,11 @@ export class DashboardPage extends DashboardToasts {
     await this.expectRunOpen(runId);
   }
 
+  async showLogs(): Promise<void> {
+    await this.runPanel.getByRole("radio", { name: "Logs", exact: true }).press("Space");
+    await expect(this.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
+  }
+
   async expectRunOpen(runId: string): Promise<void> {
     await expect(this.page).toHaveURL(url => url.searchParams.get("run") === runId);
     await expect(this.runPanel).toBeVisible();
