@@ -1,9 +1,11 @@
 import { expect, it } from "vitest";
 import { DailyRecordsExportRequestSchema, DailyRecordsQuerySchema, DailyRecordsSelectionSchema,
-  DailyRecordsViewSchema } from "../../../src/models/dashboard/daily-records.js";
+  DailyRecordsViewSchema, recordIdentityLabel } from "../../../src/models/dashboard/daily-records.js";
+import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
 
 const dates = { from: "2026-08-03", to: "2026-08-03" };
 const query = { month: "2026-08", ...dates };
+const named = { key: FingerprintSchema.parse("a".repeat(64)), label: "Synthetic person" };
 
 it("canonicalizes multiple Records filters and the default sort at every selection boundary", () => {
   const filters = { workflowIds: ["separations", "person-lookup"], outcomes: ["pending", "cancelled"], sort: "time-desc" };
@@ -48,4 +50,15 @@ it.each([
   expect(DailyRecordsExportRequestSchema.safeParse({
     selection: { ...query, ...filters, selectionDigest: "a".repeat(64) }, scope: "workbook", format: "xlsx",
   }).success).toBe(false);
+});
+
+it.each([
+  ["Synthetic person", { person: named }],
+  ["Identified, name unavailable", { person: { ...named, label: null } }],
+  ["Unidentified", { person: null }],
+  ["Not identified, older evidence", { person: named, unavailableReason: "older-evidence-format" as const }],
+  ["Identity not verified", { person: named, unavailableReason: "identity-not-verified" as const }],
+  ["Identity restricted", { person: named, unavailableReason: "identity-not-verified" as const, identityRestricted: true as const }],
+])("labels a Records person %s", (label, record) => {
+  expect(recordIdentityLabel(record)).toBe(label);
 });

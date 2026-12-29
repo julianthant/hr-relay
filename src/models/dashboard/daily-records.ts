@@ -176,3 +176,10 @@ export const DailyRecordsWireSchema = z.strictObject({
 export type DailyRecordsQuery = z.infer<typeof DailyRecordsQuerySchema>;
 export type DailyRecord = z.infer<typeof DailyRecordSchema>;
 export type DailyRecordsWire = z.infer<typeof DailyRecordsWireSchema>;
+
+export function recordIdentityLabel({ person, identityRestricted, unavailableReason }: Pick<DailyRecord, "person" | "identityRestricted" | "unavailableReason">): string {
+  if (identityRestricted) return "Identity restricted";
+  if (unavailableReason === "older-evidence-format") return "Not identified, older evidence";
+  if (unavailableReason === "identity-not-verified") return "Identity not verified";
+  return person === null ? "Unidentified" : person.label ?? "Identified, name unavailable";
+}

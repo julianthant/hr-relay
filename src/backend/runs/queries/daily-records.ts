@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { DAILY_RECORD_RESULT_LABELS, DAILY_RECORDS_EXPORT_EMPTY, DAILY_RECORDS_FUTURE, DAILY_RECORDS_MAX_ROWS, DAILY_RECORDS_PAGE_SIZE,
-  DailyRecordsExportRequestSchema, DailyRecordsQuerySchema, DailyRecordsSelectionSchema, DailyRecordsWireSchema,
+  DailyRecordsExportRequestSchema, DailyRecordsQuerySchema, DailyRecordsSelectionSchema, DailyRecordsWireSchema, recordIdentityLabel,
   type DailyRecord, type DailyRecordsExportRequest, type DailyRecordsExportRow, type DailyRecordsQuery, type DailyRecordsWire } from "../../../models/dashboard/daily-records.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/queue-fields.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
@@ -37,13 +37,6 @@ function worksheets(counts: readonly RunCount[], { workbooks, label }: Pick<Sele
     .sort((a, b) => a.label.localeCompare(b.label) || a.workflowId.localeCompare(b.workflowId));
 }
 
-function personLabel({ identityRestricted, unavailableReason, person }: DailyRecord): string {
-  if (identityRestricted) return "Identity restricted";
-  if (unavailableReason === "older-evidence-format") return "Not identified, older evidence";
-  if (unavailableReason === "identity-not-verified") return "Identity not verified";
-  return person === null ? "Unidentified" : person.label ?? "Identified, name unavailable";
-}
-
 function selectDailyRecordRows(population: readonly DailyRecord[], query: DailyRecordsQuery, label: SelectionSource["label"]) {
   const { workflow, workflowIds, outcome, outcomes, sort = "time-desc" } = query;
   const rows = population.filter(row => (workflow === undefined || row.workflowId === workflow)
@@ -51,7 +44,7 @@ function selectDailyRecordRows(population: readonly DailyRecord[], query: DailyR
     && (outcome === undefined || row.outcome === outcome)
     && (outcomes === undefined || outcomes.includes(row.outcome)));
   const value = (row: DailyRecord) => {
-    if (sort.startsWith("person-")) return personLabel(row);
+    if (sort.startsWith("person-")) return recordIdentityLabel(row);
     if (sort.startsWith("workflow-")) return label(row.workflowId);
     return DAILY_RECORD_RESULT_LABELS[row.outcome];
   };

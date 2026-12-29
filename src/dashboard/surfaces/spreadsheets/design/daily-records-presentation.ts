@@ -1,9 +1,9 @@
 import type { DsStatus } from "../../../ds/ui.js";
-import { DAILY_RECORD_ACTION_LABELS, DailyRecordsSelectionSchema, type DailyRecord, type DailyRecordsQuery, type DailyRecordsWire } from "../../../../models/dashboard/daily-records.js";
+import { DAILY_RECORD_ACTION_LABELS, DailyRecordsSelectionSchema, recordIdentityLabel, type DailyRecord, type DailyRecordsQuery, type DailyRecordsWire } from "../../../../models/dashboard/daily-records.js";
 import { PACIFIC_TIME_ZONE } from "../../../../models/dashboard/search-calendar.js";
 import { SYSTEM_NAME } from "../../../../models/dashboard/status-vocabulary.js";
 import { chosen, resultsOnly } from "./daily-records-filters.js";
-import { recordIdentityLabel, recordJobLabel, type DailyRecordsViewModel } from "./daily-records-model.js";
+import { recordJobLabel, type DailyRecordsViewModel } from "./daily-records-model.js";
 import { formatDay, formatDayTime, formatTime } from "../../../lib/date-format.js";
 import { customDatesProblem, shiftDay, useDateRangeChoice, type DateRange, type FinishedDates } from "../../shared/date-range-choice-model.js";
 
