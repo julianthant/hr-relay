@@ -8,7 +8,11 @@ import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/s
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { insertNativeCommand } from "../../../../src/backend/storage/sqlite/command-record-row.js";
-import { CURRENT_AUTHORITY_SCHEMA_VERSION, QUERY_INDEXES, QUERY_INDEX_MIGRATION, QUERY_INDEX_SCHEMA_VERSION, SCHEMA_37_QUERY_INDEXES, SQLITE_MIGRATIONS, auditMigrationTableCoverage, migrationTableNames } from "../../../../src/backend/storage/sqlite/migrations.js";
+import { adoptPredecessorLogs } from "../../../../src/backend/storage/sqlite/log-database-maintenance.js";
+import {
+  CURRENT_AUTHORITY_SCHEMA_VERSION, LOG_DATABASE_CUTOVER_ID, QUERY_INDEXES, QUERY_INDEX_MIGRATION, QUERY_INDEX_SCHEMA_VERSION,
+  SCHEMA_37_QUERY_INDEXES, SQLITE_MIGRATIONS, auditMigrationTableCoverage, migrationTableNames,
+} from "../../../../src/backend/storage/sqlite/migrations.js";
 import { restoreSchema36QueryIndexes } from "../../../support/fixtures/storage/historical-run-schema.js";
 import { commandFixture } from "../../../support/helpers/backend/command-kernel-plans.js";
 import { storageRecoveryFixture, storageTree } from "../../../support/helpers/integration/storage-recovery-fixture.js";
@@ -142,7 +146,9 @@ it("backs up schema 65 and preserves save decision evidence across two offline u
       for (const migration of SQLITE_MIGRATIONS) {
         for (const sql of migration.statements) {
           fresh.exec(sql);
-          if (migration.version > 7 && migration.version <= 65) database.exec(sql);
+          if (migration.version <= 7 || migration.version > 65) continue;
+          database.exec(sql);
+          if (sql === `SELECT '${LOG_DATABASE_CUTOVER_ID}'`) adoptPredecessorLogs(database, f.root);
         }
       }
       database.exec("UPDATE database_states SET schema_version=65");
