@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { shutdownSignalPreload } from "../../../../support/helpers/backend/shutdown-signal-observer.js";
 import { startOwnedChild } from "../../../../support/helpers/owned-child.js";
 import { createHash, randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -89,8 +90,7 @@ async function launchDashboard(f: Awaited<ReturnType<typeof createBoundProfileFi
     if (!confirmed) throw new Error("Dashboard closure unconfirmed");
     rmSync(barrier, { recursive: true, force: true });
   });
-  const observer = new URL("../../../../support/helpers/backend/shutdown-signal-observer.ts", import.meta.url);
-  const preload = fault?.startsWith("shutdown-note-") ? ["--import", observer.href] : [];
+  const preload = fault?.startsWith("shutdown-note-") ? shutdownSignalPreload(CHILD) : [];
   const { child, stop } = await startOwnedChild({
     command: process.execPath, args: ["--conditions=development", "--import", testProcessImport(), ...preload, CHILD, f.workspace, barrier,
       fault ?? "normal", ...(capturedAt === undefined ? [] : [capturedAt])],
