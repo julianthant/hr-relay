@@ -137,9 +137,7 @@ it("publishes a committed worker note while the timeline read is in flight", asy
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   try {
     const run = f.create(824), { runId, traceId, attempt, workflow } = run.envelope;
-    createTimelineEmitter({ repository: loggingRepository, clock }).emit(runQueuedSpanEvent({
-      run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Queued run",
-    }));
+    createTimelineEmitter({ repository: loggingRepository, clock }).emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Queued run" }));
     await child.flush();
     const runtime = await startFixtureTimeline(f, projection, startupCleanups, { logs });
     await entered.promise;
@@ -221,7 +219,6 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     await runtime.settled();
     expect(publications).toEqual(["snapshot"]);
     publications.length = 0;
-
     const captured = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
     const poll = projection.pollBackground.bind(projection);
     const background = vi.spyOn(projection, "pollBackground");
@@ -252,7 +249,6 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     const afterCommand = await hub.connect({ day, lastEventId: commandCursor, lastProjectionGeneration });
     expect(afterCommand.initial.map(event => event.type)).toEqual(["hello", "health", "change"]);
     expect(detected).not.toHaveBeenCalled();
-
     const now = clock.now().toISOString(), workerId = f.workerId;
     const nextClaim = database.authority.runs.claimNext({ workflow, workerId, now });
     if (nextClaim.state !== "claimed") throw new Error("fixture run was not claimed");
@@ -291,7 +287,6 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
       .toMatchObject({ status: "running", rowRevision: validating.run.version + 1 });
     expect(running.payload.queueSurfaces.find(row => row.runId === next.envelope.runId)?.pipeline)
       .toContainEqual({ id: "searching", label: "Search for person", state: "pending" });
-
     const address = { ts: now, workflow, runId: next.envelope.runId, attempt: next.envelope.attempt, traceId: next.envelope.traceId };
     database.authority.runStateFacts.step(address.runId, claimIdentity, { kind: "step-started", attempt: address.attempt,
       execution: `${address.traceId}/searching#1`, at: IsoInstantSchema.parse(now), name: "searching" });
