@@ -1,6 +1,7 @@
+import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { DatabaseSync, StatementSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { expect, it, vi } from "vitest";
 import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
@@ -26,7 +27,7 @@ import { AuthorityDatabase } from "../../../../support/helpers/synthetic-storage
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { bindFixtureLogFiles, captureLogs } from "../../../../support/helpers/storage/captured-logs.js";
 import { trustWorld } from "../../../../support/helpers/backend/trust-authority-fixture.js";
-import { COPY_OBSERVATION, fixtureProjection, startFixtureTimeline } from "./timeline-projection-fixture.js";
+import { COPY_OBSERVATION, countPositionReads, fixtureProjection, startFixtureTimeline } from "./timeline-projection-fixture.js";
 
 it("persists diagnostic retention failures without private exception text", async () => {
   const f = await trustWorld();
@@ -176,10 +177,8 @@ it("publishes a committed worker note while the timeline read is in flight", asy
 it("replays a count-neutral background task step across a dashboard reconnect", async () => {
   const f = await trustWorld();
   const { database, world: { clock } } = f;
-  const fileLogs = bindFixtureLogFiles(database, f.profile);
-  const projection = fixtureProjection(f);
-  const loggingRepository = database.authority.timelineEvents;
-  const startupCleanups: StartupCleanup[] = [];
+  const fileLogs = bindFixtureLogFiles(database, f.profile), projection = fixtureProjection(f);
+  const loggingRepository = database.authority.timelineEvents, startupCleanups: StartupCleanup[] = [];
   const detected = vi.fn(() => { throw new Error("step-only reconnect created a backfill gap"); });
   const hub = createDashboardStreamHub({ projection, backfillGaps: { detected } });
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
@@ -191,7 +190,7 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     await runtime.settled();
     projection.refreshRun(runId);
     const claim = database.authority.runs.claimNext({ workflow, workerId: f.workerId, now: clock.now().toISOString() });
-    if (claim.state !== "claimed" || claim.run.envelope.runId !== runId) throw new Error("fixture run was not claimed");
+    assert.ok(claim.state === "claimed" && claim.run.envelope.runId === runId, "fixture run was not claimed");
     projection.ingestAuthority();
     const day = searchPartitionDay(clock.now());
     const first = await hub.connect({ day });
@@ -201,8 +200,7 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     const fence = RunClaimTokenSchema.parse({ workerId: f.workerId, claimGeneration: claim.run.claimGeneration });
     database.authority.runStateFacts.step(runId, fence, { kind: "step-started", attempt, execution: `${traceId}/searching#1`,
       at: IsoInstantSchema.parse(clock.now().toISOString()), name: "searching" });
-    writer.emit({ t: "span.started", kind: "task", ts: clock.now().toISOString(), workflow, runId, traceId, attempt,
-      spanPath: `${traceId}/searching#1`, parentSpanPath: traceId, name: "searching" });
+    writer.emit({ t: "span.started", kind: "task", ts: clock.now().toISOString(), workflow, runId, traceId, attempt, spanPath: `${traceId}/searching#1`, parentSpanPath: traceId, name: "searching" });
     vi.advanceTimersByTime(250);
     await runtime.settled();
     const resumed = await hub.connect({ day, lastEventId, lastProjectionGeneration });
@@ -218,6 +216,28 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     vi.advanceTimersByTime(250);
     await runtime.settled();
     expect(publications).toEqual(["snapshot"]);
+    {
+      const next = f.create(827), now = clock.now().toISOString(), workerId = f.workerId;
+      writer.emit(runQueuedSpanEvent({ run: next, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Named lifecycle run" }));
+      const nextClaim = database.authority.runs.claimNext({ workflow, workerId, now });
+      assert.ok(nextClaim.state === "claimed" && nextClaim.run.envelope.runId === next.envelope.runId, "fixture run was not claimed");
+      const claimIdentity = RunClaimTokenSchema.parse({ workerId, claimGeneration: nextClaim.run.claimGeneration }), claimTimes = { workerId, claimedAt: now, heartbeatAt: now };
+      const validating = database.authority.runs.transition({ runId: next.envelope.runId, expectedVersion: nextClaim.run.version, claim: claimIdentity, now, lifecycle: { state: "validating", ...claimTimes } });
+      assert.ok(validating.state === "applied", "fixture run did not enter validation");
+      expect(database.authority.runs.transition({ runId: next.envelope.runId, expectedVersion: validating.run.version, claim: claimIdentity, now,
+        lifecycle: { state: "running", currentNodeId: "searching", ...claimTimes } }).state).toBe("applied");
+      const stored = f.service.read(next.envelope.runId);
+      assert.ok(stored.state === "present", "named lifecycle run was not stored");
+      expect(stored.run.lifecycle).toMatchObject({ state: "running", currentNodeId: "searching" });
+      vi.advanceTimersByTime(250);
+      await runtime.settled();
+      expect(projection.queueSurface(next.envelope.runId)?.pipeline).toContainEqual({ id: "searching", label: "Search for person", state: "active" });
+      const cancelRequested = f.cancel(stored.run, 828);
+      expect(f.service.terminalize({ kind: "cancelled", commandId: randomUUID(), runId: next.envelope.runId,
+        expectedVersion: cancelRequested.version, claim: claimIdentity, endedAt: now }, personLookupDescriptor).state).toBe("applied");
+      vi.advanceTimersByTime(250);
+      await runtime.settled();
+    }
     publications.length = 0;
     const captured = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
     const poll = projection.pollBackground.bind(projection);
@@ -251,12 +271,10 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     expect(detected).not.toHaveBeenCalled();
     const now = clock.now().toISOString(), workerId = f.workerId;
     const nextClaim = database.authority.runs.claimNext({ workflow, workerId, now });
-    if (nextClaim.state !== "claimed") throw new Error("fixture run was not claimed");
-    const claimIdentity = RunClaimTokenSchema.parse({ workerId, claimGeneration: nextClaim.run.claimGeneration });
-    const claimTimes = { workerId, claimedAt: now, heartbeatAt: now };
-    const validating = database.authority.runs.transition({ runId: next.envelope.runId, expectedVersion: nextClaim.run.version, claim: claimIdentity, now,
-      lifecycle: { state: "validating", ...claimTimes } });
-    if (validating.state !== "applied") throw new Error("fixture run did not enter validation");
+    assert.ok(nextClaim.state === "claimed", "fixture run was not claimed");
+    const claimIdentity = RunClaimTokenSchema.parse({ workerId, claimGeneration: nextClaim.run.claimGeneration }), claimTimes = { workerId, claimedAt: now, heartbeatAt: now };
+    const validating = database.authority.runs.transition({ runId: next.envelope.runId, expectedVersion: nextClaim.run.version, claim: claimIdentity, now, lifecycle: { state: "validating", ...claimTimes } });
+    assert.ok(validating.state === "applied", "fixture run did not enter validation");
     const capturedValidation = Promise.withResolvers<void>(), releaseValidation = Promise.withResolvers<void>();
     background.mockImplementationOnce((read, now, changed) => poll(async request => {
       const page = await read(request);
@@ -269,7 +287,7 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     try {
       expect(afterCommand.pending).toBe(1);
       const validation = await afterCommand.next();
-      if (validation?.type !== "snapshot") throw new Error("authority did not publish the validating run");
+      assert.ok(validation?.type === "snapshot", "authority did not publish the validating run");
       expect(validation.payload.queueSurfaces.find(row => row.runId === next.envelope.runId)?.rowRevision).toBe(validating.run.version);
       expect(database.authority.runs.transition({ runId: next.envelope.runId, expectedVersion: validating.run.version, claim: claimIdentity, now,
         lifecycle: { state: "running", ...claimTimes } }).state).toBe("applied");
@@ -278,15 +296,13 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     await runtime.settled();
     expect(afterCommand.pending).toBe(2);
     const patch = await afterCommand.next();
-    if (patch?.type !== "change" || patch.day === undefined) throw new Error("authority did not publish the new run revision");
+    assert.ok(patch?.type === "change" && patch.day !== undefined, "authority did not publish the new run revision");
     expect(patch.day.target.rowRevision).toBe(validating.run.version + 1);
     const running = await afterCommand.next();
     afterCommand.close();
-    if (running?.type !== "snapshot") throw new Error("worker authority did not publish running status");
-    expect(running.payload.queueSurfaces.find(row => row.runId === next.envelope.runId))
-      .toMatchObject({ status: "running", rowRevision: validating.run.version + 1 });
-    expect(running.payload.queueSurfaces.find(row => row.runId === next.envelope.runId)?.pipeline)
-      .toContainEqual({ id: "searching", label: "Search for person", state: "pending" });
+    assert.ok(running?.type === "snapshot", "worker authority did not publish running status");
+    expect(running.payload.queueSurfaces.find(row => row.runId === next.envelope.runId)).toMatchObject({ status: "running", rowRevision: validating.run.version + 1 });
+    expect(running.payload.queueSurfaces.find(row => row.runId === next.envelope.runId)?.pipeline).toContainEqual({ id: "searching", label: "Search for person", state: "pending" });
     const address = { ts: now, workflow, runId: next.envelope.runId, attempt: next.envelope.attempt, traceId: next.envelope.traceId };
     database.authority.runStateFacts.step(address.runId, claimIdentity, { kind: "step-started", attempt: address.attempt,
       execution: `${address.traceId}/searching#1`, at: IsoInstantSchema.parse(now), name: "searching" });
@@ -297,7 +313,7 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     const afterClaim = await hub.connect({ day, lastEventId: running.cursor, lastProjectionGeneration });
     expect(afterClaim.initial.map(event => event.type)).toEqual(["hello", "health", "change", "change"]);
     const replayed = afterClaim.initial[2];
-    if (replayed?.type !== "change" || replayed.day?.operation !== "replace-queue-surface") throw new Error("step replay did not replace the queue surface");
+    assert.ok(replayed?.type === "change" && replayed.day?.operation === "replace-queue-surface", "step replay did not replace the queue surface");
     expect(replayed.day.replacement.pipeline).toContainEqual({ id: "searching", label: "Search for person", state: "active" });
     expect(detected).not.toHaveBeenCalled();
     afterClaim.close();
@@ -408,22 +424,6 @@ it("recovers after a background worker exits and stops cleanly after the replace
     await f.dispose();
   }
 });
-
-function countPositionReads() {
-  const get = vi.spyOn(StatementSync.prototype, "get");
-  return {
-    counts() {
-      const statements = get.mock.contexts.filter(statement => statement instanceof StatementSync).map(statement => statement.sourceSQL);
-      return {
-        data: statements.filter(sql => sql === "PRAGMA data_version").length,
-        cursor: statements.filter(sql => sql === "SELECT seq FROM sqlite_sequence WHERE name=?").length,
-        schema: statements.filter(sql => sql === "PRAGMA schema_version").length,
-      };
-    },
-    reset: () => get.mockClear(),
-    restore: () => get.mockRestore(),
-  };
-}
 
 it("counts timeline position reads through the first idle minute including the safety tick", async () => {
   const f = await trustWorld();

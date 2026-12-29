@@ -167,9 +167,10 @@ try {
     } };
   };
   const spawnUnclaimed = scriptedWorkerSpawner([]);
-  await using _race = fault === "shutdown-note-race"
-    ? { [Symbol.asyncDispose]: installShutdownNoteRace(admission, lifetime, barrier, shutdownAuthoritySnapshot).close }
+  const race = fault === "shutdown-note-race"
+    ? installShutdownNoteRace(admission, lifetime, barrier, shutdownAuthoritySnapshot)
     : undefined;
+  await using _race = race === undefined ? undefined : { [Symbol.asyncDispose]: () => race.close() };
   await startRebuildRuntime({ isolation: rebuildRuntimeIsolation, args: ["dashboard"],
     dashboard: () => composeDashboardApplication({ admission, isolation: rebuildRuntimeIsolation, repoRoot: workspace, lifetimeLock: lifetime,
       backendPortOverride: 0, frontendPortOverride: 0, clock, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners,

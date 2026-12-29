@@ -14,7 +14,7 @@ const PROCESS_LISTING = "/bin/ps";
 const LOOPBACK: ReadonlySet<unknown> = new Set(["localhost", "127.0.0.1", "::1"]);
 const INSTALLED_PORTS: ReadonlySet<unknown> = new Set(Object.values(runtimeProfiles)
   .flatMap(profile => Object.values(profile)).filter(value => typeof value === "number"));
-const REFUSED_KEYCHAIN = `data:text/javascript,${encodeURIComponent('export class Entry { constructor() { throw new Error("interactive-rehearsal-keychain-refused"); } }')}`;
+const REFUSED_KEYCHAIN = new URL("./interactive-keychain-refused.cjs", import.meta.url).href;
 
 class InteractiveWorker extends workerThreads.Worker {
   constructor(filename: string | URL, options: WorkerOptions = {}) {
@@ -116,8 +116,10 @@ function guardCommands(): void {
 }
 
 export function installInteractiveIsolation(): void {
-  registerHooks({ resolve: (specifier, context, next) => specifier === "@napi-rs/keyring"
-    ? { url: REFUSED_KEYCHAIN, shortCircuit: true } : next(specifier, context) });
+  registerHooks({
+    resolve: (specifier, context, next) => specifier === "@napi-rs/keyring"
+      ? { url: REFUSED_KEYCHAIN, format: "commonjs", shortCircuit: true } : next(specifier, context),
+  });
   guardConnections();
   guardCommands();
   Reflect.set(workerThreads, "Worker", InteractiveWorker);

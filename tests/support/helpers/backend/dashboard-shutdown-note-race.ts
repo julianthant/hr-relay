@@ -15,6 +15,27 @@ import { ownWorkerChild } from "../owned-child.js";
 type Child = Parameters<RuntimeLifetimeLock["share"]>[0];
 type Snapshot = (path: string) => { health: string; generation: number; notifications: string; writes: string };
 
+function registryReadBarrier() {
+  return `
+    fs.openSync = function (path, ...args) {
+      if (granted && acquired && !held && path === registry) {
+        held = true;
+        fs.appendFileSync(events, JSON.stringify({ kind: "barrier", parentReadyBeforeSample: true, reading: true }) + "\\n");
+        fs.writeFileSync(marker + ".pending", JSON.stringify({ parentReadyBeforeSample: fs.existsSync(ready), rootSampled: capturedRoot !== undefined,
+          rootUnchangedBeforeHold: capturedRoot === signature(lstat(root, { bigint: true })), machineLockAbsent: !fs.existsSync(lock) }));
+        fs.renameSync(marker + ".pending", marker);
+        const deadline = performance.now() + ${scaledMs(10_000)};
+        while (!fs.existsSync(release)) {
+          if (performance.now() > deadline) throw new Error("registry-barrier-expired");
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+        }
+        fs.writeFileSync(marker + ".resumed", "");
+      }
+      return open.call(this, path, ...args);
+    };
+  `;
+}
+
 function readBarrier(barrier: string, registry: string, lock: string) {
   return `
     import fs from "node:fs";
@@ -47,22 +68,7 @@ function readBarrier(barrier: string, registry: string, lock: string) {
       if (acquired && path === root && options?.bigint === true) capturedRoot = signature(result);
       return result;
     };
-    fs.openSync = function (path, ...args) {
-      if (granted && acquired && !held && path === registry) {
-        held = true;
-        fs.appendFileSync(events, JSON.stringify({ kind: "barrier", parentReadyBeforeSample: true, reading: true }) + "\\n");
-        fs.writeFileSync(marker + ".pending", JSON.stringify({ parentReadyBeforeSample: fs.existsSync(ready), rootSampled: capturedRoot !== undefined,
-          rootUnchangedBeforeHold: capturedRoot === signature(lstat(root, { bigint: true })), machineLockAbsent: !fs.existsSync(lock) }));
-        fs.renameSync(marker + ".pending", marker);
-        const deadline = performance.now() + ${scaledMs(10_000)};
-        while (!fs.existsSync(release)) {
-          if (performance.now() > deadline) throw new Error("registry-barrier-expired");
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
-        }
-        fs.writeFileSync(marker + ".resumed", "");
-      }
-      return open.call(this, path, ...args);
-    };
+    ${registryReadBarrier()}
     syncBuiltinESMExports();
   `;
 }
@@ -141,6 +147,12 @@ function traceMessages(child: Child, profileId: string, trace: {
   });
 }
 
+function closureFailures(result: PromiseSettledResult<void>): unknown[] {
+  if (result.status !== "rejected") return [];
+  const reason: unknown = result.reason;
+  return [reason];
+}
+
 function traceAdmission(lifetime: RuntimeLifetimeLock, barrier: string, snapshot: Snapshot, store: ReturnType<typeof storeOwner>) {
   const children: Child[] = [];
   const stops: (() => Promise<void>)[] = [];
@@ -181,7 +193,7 @@ function traceAdmission(lifetime: RuntimeLifetimeLock, barrier: string, snapshot
     async close() {
       try {
         const closures = await Promise.allSettled(stops.map(stop => stop()));
-        const failures = [...errors, ...closures.flatMap(result => result.status === "rejected" ? [result.reason] : [])];
+        const failures = [...errors, ...closures.flatMap(closureFailures)];
         writeFileSync(join(barrier, "admission-closed"), JSON.stringify({ helpers: children.length, owned, closed, sent, received, ...observation }));
         if (failures.length > 0) throw new AggregateError(failures, "shutdown-note-race-observation-failed");
       } finally {
@@ -190,6 +202,30 @@ function traceAdmission(lifetime: RuntimeLifetimeLock, barrier: string, snapshot
       }
     },
   };
+}
+
+function observeShutdownNote(machine: RuntimeAdmission, barrier: string,
+  context: { control: string; locator: Parameters<typeof profileObservation>[1] }, trace: ReturnType<typeof traceAdmission>) {
+  const { control } = context;
+  trace.record("note", () => {
+    const before = profileObservation(control, context.locator);
+    const members = readdirSync(machine.stateRoot).sort(), metadata = rootMetadata(machine.stateRoot);
+    const noteAbsent = !existsSync(join(machine.stateRoot, "shutdown-backup.pending.json"));
+    setImmediate(() => trace.record("note", () => {
+      const marker = join(barrier, "note-observed");
+      writeFileSync(marker + ".pending", JSON.stringify({
+        rootMembershipChanged: JSON.stringify(readdirSync(machine.stateRoot).sort()) !== JSON.stringify(members),
+        onlyShutdownNoteAdded: noteAbsent && JSON.stringify(readdirSync(machine.stateRoot).sort())
+          === JSON.stringify([...members, "shutdown-backup.pending.json"].sort()),
+        rootMetadataChanged: rootMetadata(machine.stateRoot) !== metadata,
+        registryUnchanged: profileObservation(control, context.locator) === before,
+        publicationAbsent: !existsSync(join(control, "profile-publication.json")),
+        shutdownNotePublished: existsSync(join(machine.stateRoot, "shutdown-backup.pending.json")),
+        reading: existsSync(join(barrier, "registry-reading")) && !existsSync(join(barrier, "registry-reading.resumed")),
+      }));
+      renameSync(marker + ".pending", marker);
+    }));
+  });
 }
 
 export function installShutdownNoteRace(machine: RuntimeAdmission, lifetime: RuntimeLifetimeLock, barrier: string, snapshot: Snapshot) {
@@ -212,25 +248,7 @@ export function installShutdownNoteRace(machine: RuntimeAdmission, lifetime: Run
   process.execArgv[loaderIndex] = loader.href;
   process.once("SIGINT", () => {
     trace.capture();
-    trace.record("note", () => {
-      const before = profileObservation(control, context.locator);
-      const members = readdirSync(machine.stateRoot).sort(), metadata = rootMetadata(machine.stateRoot);
-      const noteAbsent = !existsSync(join(machine.stateRoot, "shutdown-backup.pending.json"));
-      setImmediate(() => trace.record("note", () => {
-        const marker = join(barrier, "note-observed");
-        writeFileSync(marker + ".pending", JSON.stringify({
-          rootMembershipChanged: JSON.stringify(readdirSync(machine.stateRoot).sort()) !== JSON.stringify(members),
-          onlyShutdownNoteAdded: noteAbsent && JSON.stringify(readdirSync(machine.stateRoot).sort())
-            === JSON.stringify([...members, "shutdown-backup.pending.json"].sort()),
-          rootMetadataChanged: rootMetadata(machine.stateRoot) !== metadata,
-          registryUnchanged: profileObservation(control, context.locator) === before,
-          publicationAbsent: !existsSync(join(control, "profile-publication.json")),
-          shutdownNotePublished: existsSync(join(machine.stateRoot, "shutdown-backup.pending.json")),
-          reading: existsSync(join(barrier, "registry-reading")) && !existsSync(join(barrier, "registry-reading.resumed")),
-        }));
-        renameSync(marker + ".pending", marker);
-      }));
-    });
+    observeShutdownNote(machine, barrier, { control, locator: context.locator }, trace);
   });
   return { async close() {
     try { await trace.close(); }

@@ -1,3 +1,5 @@
+import { StatementSync } from "node:sqlite";
+import { vi } from "vitest";
 import { composeDashboardTimeline } from "../../../../../src/backend/app/composition/dashboard/timeline.js";
 import type { StartupCleanup } from "../../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
 import { createDebugEventWriter } from "../../../../../src/backend/logs/debug-events.js";
@@ -24,4 +26,20 @@ export function startFixtureTimeline(f: Fixture, projection: ReturnType<typeof c
   const loggingRepository = database.authority.timelineEvents;
   return composeDashboardTimeline({ database, clock, projection, startupCleanups, admission: f.profile.admission, lifecycle: f.service,
     loggingRepository, debugEvents: createDebugEventWriter({ repository: loggingRepository, clock, build: "test" }), ...options });
+}
+
+export function countPositionReads() {
+  const get = vi.spyOn(StatementSync.prototype, "get");
+  return {
+    counts() {
+      const statements = get.mock.contexts.filter(statement => statement instanceof StatementSync).map(statement => statement.sourceSQL);
+      return {
+        data: statements.filter(sql => sql === "PRAGMA data_version").length,
+        cursor: statements.filter(sql => sql === "SELECT seq FROM sqlite_sequence WHERE name=?").length,
+        schema: statements.filter(sql => sql === "PRAGMA schema_version").length,
+      };
+    },
+    reset: () => get.mockClear(),
+    restore: () => get.mockRestore(),
+  };
 }

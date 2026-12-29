@@ -305,13 +305,26 @@ it.each([
   { label: "publication", fault: "runtime-control: profile-registry-publication-pending", category: "publication-pending", causes: ["runtime-control"] },
   { label: "suffix", fault: "runtime-control: profile-registry-observation-changed synthetic-private-data", category: "other", causes: ["runtime-control"] },
   { label: "non-error", fault: "non-error", category: "other", causes: ["cause-unknowncause"] },
-  { label: "private-text", fault: "Synthetic private text /synthetic/private/path runtime-control: profile-registry-observation-changed",
-    category: "other", causes: ["cause-error"] },
+  { label: "nonreportable-private-text",
+    fault: "synthetic-private-token: Synthetic private text /synthetic/private/path runtime-control: profile-registry-observation-changed",
+    category: "other", causes: ["synthetic-private-token"] },
 ])("masks $label registry read errors as $category without changing its causes", async registry => {
   expect(await stopDuringAdmission("active", "before-stop", registry)).toEqual([
     "custody-unproved", "custody-unproved", "custody-unproved", "authority-source-closure-unproved",
     "witness-write-admission-release-unproved", "witness-write-admission-exited", "health-observation-stopped", "witness-write-exit-code-1",
     "health-active-stop", "witness-admitting", "witness-disconnect-observed", "witness-failed-reply-received", "witness-filtered-1",
     "witness-stage-profile-registry", `witness-registry-${registry.category}`, "witness-reply-before-stop",
+  ]);
+});
+
+it("retains the fixed generic cause for a private-text registry error without exposing its text or forged stack", async () => {
+  expect(await stopDuringAdmission("active", "before-stop", {
+    fault: "Synthetic private text /synthetic/private/path runtime-control: profile-registry-observation-changed",
+    category: "other", causes: ["cause-error"],
+  })).toEqual([
+    "custody-unproved", "custody-unproved", "custody-unproved", "authority-source-closure-unproved",
+    "witness-write-admission-release-unproved", "witness-write-admission-exited", "health-observation-stopped", "witness-write-exit-code-1",
+    "cause-error", "health-active-stop", "witness-admitting", "witness-disconnect-observed", "witness-failed-reply-received",
+    "witness-stage-profile-registry", "witness-registry-other", "witness-reply-before-stop",
   ]);
 });
