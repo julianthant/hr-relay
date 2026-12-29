@@ -15,7 +15,7 @@ import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/mod
 import { DashboardEnvironmentSchema } from "../../../src/models/dashboard/environment.js";
 import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
 import { testProcessImport } from "../../support/compiled-process.js";
-import { interactiveFailure, scenarioProbePath } from "./scenario-probe.js";
+import { interactiveFailure, probeFailure, scenarioProbePath } from "./scenario-probe.js";
 
 const run = promisify(execFile);
 const workflowSources = WorkflowSourcePolicySchema.parse(sources);
@@ -163,4 +163,15 @@ it("reports only process status and the last completed interactive phase on chil
     .toBe("Interactive probe failed: exitCode=null killed=true signal=SIGTERM lastCompleted=emission");
   expect(interactiveFailure({ exitCode: 1, killed: false, signalCode: null }, { stdout: "scenario-phase rename\nscenario-phase cancellation" }).message)
     .toBe("Interactive probe failed: exitCode=1 killed=false signal=null lastCompleted=rename");
+});
+
+it.each(["seed-return", "profile-readback", "shutdown", "emission"])("reports only process status and the completed ordinary probe phase %s", phase => {
+  const failure = { stdout: `scenario-phase ${phase}\nscenario-result private\nscenario-phase private\nscenario-phase rename`, stderr: "private" };
+  expect(probeFailure(false, { exitCode: null, killed: true, signalCode: "SIGTERM" }, failure).message)
+    .toBe(`Ordinary probe failed: exitCode=null killed=true signal=SIGTERM lastCompleted=${phase}`);
+});
+
+it("reports no completed ordinary phase when the seed has not returned", () => {
+  expect(probeFailure(false, { exitCode: 1, killed: false, signalCode: null }, { stdout: "scenario-phase seed-return" }).message)
+    .toBe("Ordinary probe failed: exitCode=1 killed=false signal=null lastCompleted=none");
 });
