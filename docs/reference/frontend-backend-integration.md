@@ -349,8 +349,8 @@ results remain permitted. A change to the visible filters or sort requires a fre
 
 Both formats use the Records population under a bounded read snapshot and include
 every matching row in scope in the selected order, without widening the workflow or result filters.
-XLSX groups that order into one worksheet per matching Pacific day, named
-`YYYY-MM-DD`. CSV uses one table with a Pacific day column. Downloads use a fixed
+XLSX uses one worksheet per matching Pacific day, named `YYYY-MM-DD`, with the newest day
+first and the selected order inside each worksheet. CSV uses one table with a Pacific day column. Downloads use a fixed
 attachment name and `Cache-Control: no-store`. They include the served workflow name, shared
 result and action labels, attempt and timestamps. The Employee column uses the bounded
 label from each visible Records row. Identity indicates when the label is unavailable or the
