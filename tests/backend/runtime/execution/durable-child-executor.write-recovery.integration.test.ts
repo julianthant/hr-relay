@@ -368,7 +368,7 @@ it("refuses an unsupported child preview while planning before storing any run o
   assert.deepEqual(retained.refused, [{ entry: 1, rawInput: f.input, code: "dry-run-unsupported",
     message: 'fixture-child-unsupported-preview-root reaches fixture-child-unsupported-preview-target transaction node "write", '
       + 'which declares dryRun:"unsupported"; start it for real or not at all' }]);
-  assert.deepEqual(plan.refused, [{ entry: 1, rawInput: f.input, code: "dry-run-unsupported",
+  assert.deepEqual(plan.refused, [{ entry: 1, code: "dry-run-unsupported",
     message: 'fixture-child-unsupported-preview-root reaches fixture-child-unsupported-preview-target transaction node "write", '
       + 'which declares dryRun:"unsupported"; start it for real or not at all' }]);
   for (const workflow of [f.descriptor.id, childUnsupportedPreviewTarget.descriptor.id]) {
