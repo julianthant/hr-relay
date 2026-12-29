@@ -372,12 +372,12 @@ function planningWindow(answer: CheckClaim): answer is CheckClaim & { running: s
 
 function onlyParkedTransaction(run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined, nodes: readonly string[], executions: Set<string>) {
   const first = descriptor && descriptorRuntimeNodes(descriptor)[0];
-  if (descriptor?.id !== run.envelope.workflow || first?.kind !== "transaction" || first.id !== run.envelope.startAt
-    || nodes.length !== 1 || nodes[0] !== first.id) return false;
+  if (descriptor?.id !== run.envelope.workflow || first?.kind !== "transaction" || first.id !== run.envelope.startAt || nodes.length !== 1 || nodes[0] !== first.id) return false;
   transactionSteps(executions, run, first.id);
   return !executions.size;
 }
 
+const emptyPrefix = (nodes: readonly string[], events: Walk["events"], executions: Set<string>) => !nodes.length && !events.size && !executions.size;
 function matchesDescriptor(run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined): descriptor is AnyWorkflowDescriptor {
   return descriptor !== undefined && descriptor.id === run.envelope.workflow && descriptor.version === run.envelope.descriptorVersion
     && descriptor.contractFingerprint === run.envelope.contractFingerprint;
@@ -390,7 +390,7 @@ export function provedCheckPrefix(repositories: AuthorityRepositories, run: RunR
   const node = matchesDescriptor(run, descriptor) ? descriptorRuntimeNodes(descriptor).find(candidate => candidate.id === nodes.at(-1)) : undefined;
   const executions = claimExecutions(repositories, run, generation, { node, answer, entered, events: history.events });
   if (!executions) return false;
-  if (!nodes.length && !history.events.size && !executions.size) return true;
+  if (emptyPrefix(nodes, history.events, executions)) return true;
   if (!planningWindow(answer)) return false;
   if (!matchesDescriptor(run, descriptor)) return parked && !history.events.size && onlyParkedTransaction(run, descriptor, nodes, executions);
   const omissions = planStepOmissions(stepOmissionGraphView(descriptor), run.envelope.stepOmissions ?? []);
