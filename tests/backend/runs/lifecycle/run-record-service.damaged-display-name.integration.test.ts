@@ -138,7 +138,8 @@ it.each(DAMAGE)("renames and clears a damaged ending with %s while retaining per
     assert.equal(journalAudit.result.appliedVersion, expected.version);
     assert.deepEqual(journalAudit.result.continuation, previous.envelope.continuation);
     assert.deepEqual(journalAudit.request, journal);
-    assert.equal(harness.kernel.execute(request).state, "already-applied");
+    assert.deepEqual(harness.kernel.execute(request), { state: "already-applied", commandId: request.commandId,
+      affectedTargets: [{ family: "run", runId: WRITE_FIXTURE_RUN_ID }] });
     assert.deepEqual(commandAudits.findByCommand(request.commandId), audit);
     assert.deepEqual(lifecycleJournal.findAuditByCommand(journalId), journalAudit);
     const stale = { ...request, commandId: randomUUID() };
@@ -147,7 +148,9 @@ it.each(DAMAGE)("renames and clears a damaged ending with %s while retaining per
     const row = queueFor(harness).buildDashboardDayWire(harness.clock.todayLocal()).queueSurfaces[0];
     assert.deepEqual(row?.displayName, displayName.trim() === ""
       ? { state: "absent", reason: "the operator has not renamed this run" } : { state: "present", value: displayName });
-    assert.equal(row?.actions.find(action => action.key === "rename")?.expectedVersion, expected.version);
+    const rename = row?.actions.find(action => action.key === "rename");
+    assert.ok(rename?.kind === "command");
+    assert.equal(rename.expectedVersion, expected.version);
     assert.deepEqual(row?.actions.map(action => action.key), ["rename"]);
     assert.equal(row?.status, "blocked");
     assert.equal(row?.cardLine, "Mark as failed record is damaged");
@@ -163,7 +166,8 @@ it.each(DAMAGE)("renames and clears a damaged ending with %s while retaining per
     const audit = commandAudits.findByCommand(request.commandId);
     const journalId = lifecycleCommandId("operator-rename", request.commandId);
     const journalAudit = lifecycleJournal.findAuditByCommand(journalId);
-    assert.equal(harness.kernel.execute(request).state, "already-applied");
+    assert.deepEqual(harness.kernel.execute(request), { state: "already-applied", commandId: request.commandId,
+      affectedTargets: [{ family: "run", runId: WRITE_FIXTURE_RUN_ID }] });
     assert.deepEqual(commandAudits.findByCommand(request.commandId), audit);
     assert.deepEqual(lifecycleJournal.findAuditByCommand(journalId), journalAudit);
     assert.deepEqual(currentRun(harness), cleared);

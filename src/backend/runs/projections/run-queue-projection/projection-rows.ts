@@ -171,7 +171,7 @@ function prepareRow(input: QueueRowInput) {
   const displayName = displayNameOf(run);
   const resumeAwaitsRetries = resumeWaitsForRetries(input);
   const check = checkControl(input);
-  const queuedCheck = check === "held" || check === "resume";
+  const queuedCheck = !damaged && (check === "held" || check === "resume");
   const pauseControl = damaged || check === "held" || review.recordsUnavailable
     ? { state: "unavailable" as const, expectedVersion: run.version } : pauseControlOf(run, descriptor, resumeAwaitsRetries);
   const claim = runClaim(run);

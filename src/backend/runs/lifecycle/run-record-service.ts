@@ -10,6 +10,7 @@ import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js"
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { assertCanonicalRunCommandScope } from "../../storage/sqlite/command-record-row.js";
+import { hasUnreadableEnding } from "../../storage/sqlite/write-answer-authority.js";
 import {
   CanonicalClaimNextRequestSchema, CanonicalCreateRunRequestSchema, type CanonicalFailureTerminalizeRequestSchema,
   type CanonicalPauseRequestSchema, CanonicalRenewClaimRequestSchema, type CanonicalSuccessTerminalizeRequestSchema,
@@ -226,7 +227,8 @@ export class RunRecordService extends RunDelegation {
   #updatePresentation({ repositories, current, journal }: Context,
     request: Exclude<Transition, StateChange | { ocrReviewRevision: unknown }>): RunMutationOutcome {
     if (runClaim(current.run) !== undefined) return refused({ reason: "owned-by-worker" });
-    if (queuedWriteRecheck(repositories, current.run)) return refused({ reason: "policy-refused" });
+    if (queuedWriteRecheck(repositories, current.run)
+      && !("displayName" in request && hasUnreadableEnding(repositories, current.run))) return refused({ reason: "policy-refused" });
     if (current.run.lifecycle.state === "terminal" && !("displayName" in request)) {
       return refused({ reason: "illegal-transition", from: "terminal", to: "terminal", message: TERMINAL_SELF_EDGE_REFUSAL });
     }

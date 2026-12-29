@@ -1085,6 +1085,9 @@ Resume in Queue. Each released claim accounts for one generation since the origi
 Missing or conflicting
 evidence leaves the check queued. Run next and Rename on a queued check return an audited
 policy refusal. Replaying either command returns the same refusal.
+An unreadable Mark as failed ending permits only a display-name edit or clearing that name.
+The edit advances the run version through its command and lifecycle journals. The Queue keeps
+the damaged record blocked, and all execution, save and close refusals remain in force.
 The original attempt and uncertainty remain in place. Recovery neither checks the external
 system nor submits a save.
 
