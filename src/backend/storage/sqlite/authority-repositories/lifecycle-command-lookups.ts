@@ -1,7 +1,14 @@
 import { z } from "zod";
 import { RUN_REFERENCES_TABLE } from "../../../../models/config/authority.js";
 import { PositiveIntSchema } from "../../../../rules/identity/ids.js";
-import type { AuthorityConnection, LifecycleLookupRow } from "./connection.js";
+import { lifecycleCommandId } from "../../../../rules/identity/identifiers.js";
+import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
+import { RunResultRecordSchema, refreshedRunSettlement } from "../../../../models/run/result.js";
+import type { RunRecord } from "../../../../models/run/record.js";
+import { DelegationRetryRequestSchema, DelegationSettlementRequestSchema } from "../delegation-contracts.js";
+import { validateDecodedNativeLifecycleRequest } from "../native-lifecycle-request.js";
+import { runSettlementContext } from "../run-settlement-row.js";
+import type { AuthorityConnection, AuthorityDelegationOperations, AuthorityNativeOperations, LifecycleLookupRow } from "./connection.js";
 
 const LifecycleLookupSchema = z.strictObject({
   commandId: z.string(), operation: z.string(), targetId: z.string().nullable(),
@@ -61,6 +68,7 @@ export type RunResultRead = (query: Readonly<{ columns: string; clause: string; 
 const REVISION_OPERATIONS = JSON.stringify(["worker-transition", "transition", "pause", "resume", "requeue", "recover-crash", "claim-next", "renew-claim", "acknowledge-pause"]);
 const RevisionSchema = z.strictObject({ commandId: z.string(), operation: z.string(), state: z.string().nullable(),
   version: PositiveIntSchema, position: PositiveIntSchema.nullable() });
+const RevisionOutcomeSchema = RevisionSchema.extend({ outcome: z.string().nullable() });
 
 export function* revisionRows(read: RunResultRead, runId: string, version: number) {
   for (let offset = 0; ; offset += 2) {
@@ -73,10 +81,87 @@ export function* revisionRows(read: RunResultRead, runId: string, version: numbe
   }
 }
 
-export function runRevisions(read: RunResultRead, historyOwned: boolean) {
+type SettlementConnection = Pick<AuthorityConnection, "parseNativeRow"> & Readonly<{
+  delegation: Pick<AuthorityDelegationOperations, "authenticateDelegationDependency" | "lifecycleJournal">;
+  nativeOperations: Pick<AuthorityNativeOperations, "readRunSettlementRow">;
+}>;
+
+function settlementCommand(connection: SettlementConnection, row: z.infer<typeof RevisionSchema>, outcome: string | null) {
+  const journal = connection.delegation.lifecycleJournal;
+  const command = journal.getCommand(row.commandId);
+  if (!command || !("kind" in command) || command.kind !== "run-lifecycle" || command.operation !== "delegation-settlement") {
+    throw new Error("delegation-settlement-authority-unavailable");
+  }
+  validateDecodedNativeLifecycleRequest(command);
+  const request = DelegationSettlementRequestSchema.parse(command.request);
+  const audit = journal.findAuditByCommand(row.commandId);
+  if (!audit || !("kind" in audit) || audit.kind !== "run-lifecycle" || String(audit.auditId) !== row.commandId
+    || audit.result.kind !== "run" || audit.result.appliedVersion !== row.version
+    || canonicalJsonStringify(audit) !== outcome || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)) {
+    throw new Error("delegation-settlement-authority-unavailable");
+  }
+  return { command, request, audit, applied: audit.result };
+}
+
+type SettlementProof = ReturnType<typeof settlementCommand> & Readonly<{
+  member: ReturnType<AuthorityDelegationOperations["authenticateDelegationDependency"]>;
+  child: RunRecord;
+  result: z.infer<typeof RunResultRecordSchema>;
+}>;
+
+function matchesSettlementRequest({ command, request, audit, applied, child, result }: SettlementProof) {
+  const settlement = refreshedRunSettlement(child, result);
+  const expectedId = lifecycleCommandId("delegation-settlement", { dependencyId: request.dependencyId,
+    childRunId: request.runId, childAttempt: request.childAttempt, resultDigest: request.resultDigest,
+    ...(settlement === undefined ? {} : { settlement }) });
+  if (request.commandId !== expectedId || command.recordedAt !== request.now || audit.completedAt !== request.now
+    || request.runId !== applied.runId || request.childAttempt !== child.envelope.attempt
+    || request.resultDigest !== result.resultDigest || child.lifecycle.state !== "terminal") return false;
+  const state = child.lifecycle.outcome === "done" ? "satisfied" : child.lifecycle.outcome;
+  return request.state === state && canonicalJsonStringify(request.settlement ?? null) === canonicalJsonStringify(settlement ?? null)
+    && canonicalJsonStringify(applied) === canonicalJsonStringify({ kind: "run", runId: request.runId, appliedVersion: child.version });
+}
+
+function matchesPriorSettlement(connection: SettlementConnection, { request }: SettlementProof) {
+  const retryId = lifecycleCommandId("delegation-retry", { dependencyId: request.dependencyId, previousRunId: request.runId });
+  const command = connection.delegation.lifecycleJournal.getCommand(retryId);
+  if (!command || !("kind" in command) || command.kind !== "run-lifecycle" || command.operation !== "delegation-retry") return false;
+  const retry = DelegationRetryRequestSchema.parse(command.request);
+  return retry.dependencyId === request.dependencyId && retry.previousRunId === request.runId && retry.previousAttempt === request.childAttempt
+    && retry.resultDigest === request.resultDigest && retry.expectedVersion === request.expectedVersion + 1
+    && Date.parse(command.recordedAt) >= Date.parse(request.now);
+}
+
+function matchesSettlementDependency(connection: SettlementConnection, proof: SettlementProof) {
+  const { member, request, child, result } = proof;
+  const index = member.history.indexOf(child.envelope.runId);
+  if (index < 0 || request.expectedVersion !== 1 + 2 * index) return false;
+  if (index !== member.history.length - 1) return matchesPriorSettlement(connection, proof);
+  return member.dependency.state === request.state && member.dependency.version === request.expectedVersion + 1
+    && member.dependency.updatedAt === request.now
+    && canonicalJsonStringify(member.dependency.settlement ?? null) === canonicalJsonStringify(request.settlement ?? null)
+    && member.terminal?.run.version === child.version && member.terminal.result.resultDigest === result.resultDigest;
+}
+
+function authenticateSettlement(connection: SettlementConnection, row: z.infer<typeof RevisionSchema>, outcome: string | null) {
+  const entry = settlementCommand(connection, row, outcome);
+  const member = connection.delegation.authenticateDelegationDependency(entry.request.dependencyId);
+  const stored = connection.nativeOperations.readRunSettlementRow(entry.request.runId, row.version);
+  if (stored === undefined) throw new Error("delegation-settlement-evidence-unavailable");
+  const proof = { ...entry, member, child: runSettlementContext(stored), result: connection.parseNativeRow("run_results", stored, RunResultRecordSchema) };
+  if (!matchesSettlementRequest(proof) || !matchesSettlementDependency(connection, proof)) throw new Error("delegation-settlement-binding-mismatch");
+}
+
+export function runRevisions(read: RunResultRead, historyOwned: boolean, connection: SettlementConnection) {
   return read({ columns: `id AS commandId, json_extract(request_json,'$.operation') AS operation,
     json_extract(request_json,'$.request.lifecycle.state') AS state, json_extract(outcome_json,'$.result.appliedVersion') AS version,
-    ${historyOwned ? "NULL" : "commands.rowid"} AS position`, clause: "ORDER BY version" }).map(row => RevisionSchema.parse(row));
+    ${historyOwned ? "NULL" : "commands.rowid"} AS position,
+    CASE WHEN json_extract(request_json,'$.operation')='delegation-settlement' THEN outcome_json END AS outcome`, clause: "ORDER BY version" }).flatMap(stored => {
+    const { outcome, ...row } = RevisionOutcomeSchema.parse(stored);
+    if (row.operation !== "delegation-settlement") return [row];
+    authenticateSettlement(connection, row, outcome);
+    return [];
+  });
 }
 
 export function createLifecycleCommandLookups(connection: LookupConnection) {

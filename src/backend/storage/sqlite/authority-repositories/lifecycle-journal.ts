@@ -8,11 +8,11 @@ import { sqliteChanges } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { commandFromRow } from "../command-record-row.js";
 import { CanonicalPauseRequestSchema } from "../run-store-contracts.js";
-import type { AuthorityConnection, AuthorityNativeOperations, LifecycleLookupRow } from "./connection.js";
+import type { AuthorityConnection, AuthorityDelegationOperations, AuthorityNativeOperations, LifecycleLookupRow } from "./connection.js";
 type JournalConnection = Pick<AuthorityConnection, "assertCommandIdentity" | "authorityWrite" | "parseNativeRow" | "prepare" | "projectedLifecycleRows"
   | "readDelegationInvocations" | "readProjectedAudit" | "readProjectedCommand" | "readRecord"> & Readonly<{
-  runQueries: Pick<AuthorityConnection["runQueries"], "historyOwned">;
-  nativeOperations: Pick<AuthorityNativeOperations, "insertNativeCommand" | "readDelegationRefreshCommands" | "settleNativeCommand">;
+  runQueries: Pick<AuthorityConnection["runQueries"], "historyOwned">; delegation: Pick<AuthorityDelegationOperations, "authenticateDelegationDependency" | "lifecycleJournal">;
+  nativeOperations: Pick<AuthorityNativeOperations, "insertNativeCommand" | "readDelegationRefreshCommands" | "readRunSettlementRow" | "settleNativeCommand">;
 }>;
 type LifecycleCommand = z.infer<typeof RunLifecycleCommandRecordSchema>;
 type LifecycleAudit = z.infer<typeof RunLifecycleCommandAuditRecordSchema>;
@@ -117,7 +117,7 @@ function findRunOrigin(connection: JournalConnection, runId: string) {
       .sort(lifecycleCommandOrder).slice(0, 2).map(entry => entry.row);
   return onlyCommand(rows, "delegation-root-origin-ambiguous");
 }
-const revisionsOf = (connection: JournalConnection, runId: string) => runRevisions(runResultRows(connection, runId), connection.runQueries.historyOwned());
+const revisionsOf = (connection: JournalConnection, runId: string) => runRevisions(runResultRows(connection, runId), connection.runQueries.historyOwned(), connection);
 function pauseAcknowledgment(connection: JournalConnection, command: LifecycleCommand, row: unknown) {
   const audit = auditOfCommand(connection, command);
   if (!audit || String(audit.auditId) !== command.commandId || audit.result.kind !== "run" || audit.result.terminal
