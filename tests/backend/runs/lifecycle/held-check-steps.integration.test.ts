@@ -141,22 +141,26 @@ async function interruptedProbe(loss: typeof losses[number], pause: boolean) {
   const reopened = await reopen(h, pause ? "operator" : "shutdown");
   const input = { ...h, database: reopened };
   const changes: Parameters<typeof refuseDamagedHistory>[3] = [...damage];
-  if (pause) {
-    const held = reopened.authority.runs.get(runId);
-    assert.ok(held?.pause?.state === "paused");
-    assert.deepEqual(held.pause, released?.pause);
-    const service = testRunService(reopened, clock, descriptor);
-    assert.equal(coldPreflightRecheckPort(service).restoreColdPreflightRechecks([held], descriptor.id), false);
-    assert.deepEqual(reopened.authority.runs.get(runId), held);
-    const changed = { ...held, pause: { ...held.pause, origin: "shutdown" as const } };
-    assert.equal(queuedCheckControl(reopened.authority, changed, descriptor), "held");
-    changes.push(({ lifecycleJournal }) => ({ lifecycleJournal: { ...lifecycleJournal, findRunPause: () => undefined } }));
-    changes.push(({ commands }) => ({ commands: { ...commands, listRunPauses: () => [] } }));
-  }
+  if (pause) changes.push(...reopenedPauseDamage(input, released));
   const beforeRestore = refuseDamagedHistory(input, descriptor, runId, changes);
   recoverInterruptedCheck({ ...input, beforeRestore }, parked, descriptor, loss === "startup" ? "cold" : "held");
   assert.deepEqual(reopened.authority.writeAttempts.listByIntent(original.writeIntentId), attempts);
   assert.deepEqual(world.events, ["probe"]);
+}
+
+function reopenedPauseDamage({ database, clock }: World, released: RunRecord | undefined): Parameters<typeof refuseDamagedHistory>[3] {
+  const held = database.authority.runs.get(runId);
+  assert.ok(held?.pause?.state === "paused");
+  assert.deepEqual(held.pause, released?.pause);
+  const service = testRunService(database, clock, descriptor);
+  assert.equal(coldPreflightRecheckPort(service).restoreColdPreflightRechecks([held], descriptor.id), false);
+  assert.deepEqual(database.authority.runs.get(runId), held);
+  const changed = { ...held, pause: { ...held.pause, origin: "shutdown" as const } };
+  assert.equal(queuedCheckControl(database.authority, changed, descriptor), "held");
+  return [
+    ({ lifecycleJournal }) => ({ lifecycleJournal: { ...lifecycleJournal, findRunPause: () => undefined } }),
+    ({ commands }) => ({ commands: { ...commands, listRunPauses: () => [] } }),
+  ];
 }
 
 function answer(h: World, type: "recheck-write" | "resolve-write-absent") {
