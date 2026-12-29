@@ -20,7 +20,7 @@ export function balanceLandingSessions(files: readonly string[], jobs: number, w
   options: { durations: Readonly<Record<string, number>>; sessions: Readonly<Record<string, number>> }) {
   const { durations, sessions } = options;
   const maximum = Math.ceil(files.filter(file => durations[file] === undefined).length / jobs);
-  const bins = Array.from({ length: jobs }, () => ({ files: [] as string[], load: 0, sessions: 0, unknown: 0 }));
+  const bins = Array.from({ length: jobs }, () => ({ files: [] as string[], load: 0, peak: 0, sessions: 0, unknown: 0 }));
   const byWeight = (a: string, b: string) => weight(b) - weight(a) || a.localeCompare(b);
   const observed = files.filter(file => sessions[file] !== undefined)
     .sort((a, b) => weight(b) - weight(a) || sessions[b] - sessions[a] || a.localeCompare(b));
@@ -28,10 +28,17 @@ export function balanceLandingSessions(files: readonly string[], jobs: number, w
   for (const file of [...observed, ...remaining]) {
     const unmeasured = durations[file] === undefined;
     const eligible = bins.filter(bin => !unmeasured || bin.unknown < maximum);
-    const bin = eligible.reduce((least, next) =>
-      (next.load - least.load || (sessions[file] === undefined ? 0 : next.sessions - least.sessions)) < 0 ? next : least);
+    const preferPeak = jobs === 6 && file === remaining[0];
+    const bin = eligible.reduce((least, next) => {
+      if (preferPeak && next.peak !== least.peak) return next.peak < least.peak ? next : least;
+      const load = next.load - least.load;
+      const counts = sessions[file] === undefined ? 0 : next.sessions - least.sessions;
+      return (load || counts) < 0 ? next : least;
+    });
+    const duration = weight(file);
     bin.files.push(file);
-    bin.load += weight(file);
+    bin.load += duration;
+    bin.peak = Math.max(bin.peak, duration);
     if (sessions[file] !== undefined) bin.sessions += sessions[file];
     bin.unknown += Number(unmeasured);
   }

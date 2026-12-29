@@ -235,8 +235,12 @@ the enclosing job may fail or be cancelled elsewhere. Missing or malformed input
 Counts apply only to matching, already-selected files during final landing distribution.
 Files with counts go first in descending effective duration, breaking ties by higher session
 count then path. Each goes to the eligible shard with the lowest total duration, breaking ties
-by fewer sessions then shard order. Remaining files go longest first to the lightest eligible
-shard, breaking load ties by shard order.
+by fewer sessions then shard order. With six shards, the longest file without a count goes
+to the eligible shard with the lowest peak. The peak is the largest effective duration of
+any file already on the shard, or zero for an empty shard. Ties favor lower total duration,
+then shard order.
+All other files without counts go longest first to the lightest eligible shard, breaking
+load ties by shard order.
 Eligibility preserves the ordinary unknown-file cap throughout both phases. Counts never become
 durations or change admission, `pastCap`, shard count, two-job plans, deadlines or isolation.
 Without applicable counts, distribution keeps the duration balance and cap repair above;
