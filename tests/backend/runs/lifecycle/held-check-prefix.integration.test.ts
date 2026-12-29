@@ -66,7 +66,7 @@ function omissionDamage(runId: string, traceId: string, generation: number): Dam
 }
 
 it.each(["entry", "replay"] as const)("restores Saved only with the planned ordered omission proof at assertion %s", async boundary => {
-  const options = { failure: "save-after" as const, useRunClock: true,
+  const options: NonNullable<Parameters<typeof world.memberFixture>[0]> = { failure: "save-after", useRunClock: true,
     stepOmissions: [{ step: "reference-check", facts: { referenceResult: "Confirmed" } }] };
   const f = await world.memberFixture(options);
   delete options.failure;
