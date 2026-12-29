@@ -1,5 +1,7 @@
 import type { LogScreenshot } from "./log-feed-model.js";
 
+export const captureIdentity = ({ logId, src }: LogScreenshot): string => JSON.stringify([logId, src]);
+
 export type CaptureMode = "width" | "whole" | "actual";
 export function captureKindLabel(kind: LogScreenshot["kind"]): string {
   return kind === "fields" ? "Filled fields" : kind === "form" ? "Full form" : kind === "person" ? "Person record" : kind === "browser" ? "Browser" : "Screenshot";
