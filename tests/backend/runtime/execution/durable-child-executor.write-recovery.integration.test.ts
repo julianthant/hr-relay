@@ -1,3 +1,4 @@
+import { createStartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
 import { recoverInterruptedCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { readDelegationEvidence, readDelegationInvocationEvidence, readDelegationScopeEvidence } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
@@ -18,7 +19,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { absentProbeEvidence, WRITE_FIXTURE_EID, WRITE_FIXTURE_WORKER_ID, WriteFixtureCommit } from "../../../support/fixtures/write-sequencer-contracts.js";
-import { childWriteRecoveryFixture } from "../../../support/helpers/backend/child-write-recovery-fixture.js";
+import { childWriteRecoveryFixture, childWriteRecoveryPlanningFixture } from "../../../support/helpers/backend/child-write-recovery-fixture.js";
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
@@ -339,6 +340,37 @@ it("authenticates a delegated preview through every waiting ancestor on one home
     assert.equal(result.operationLineage, undefined);
   }
   assert.equal(f.driver.events.filter(event => event === "prepare").length, 1);
+  assert.equal(f.driver.events.some(event => event.startsWith("commit-click:")), false);
+});
+
+it("refuses an unsupported child preview while planning before storing any run or write evidence", async () => {
+  const f = await childWriteRecoveryPlanningFixture(world, "unsupported-preview", true);
+  const active = f.database.authority.runtimeConfig.get();
+  assert.ok(active);
+  assert.deepEqual(workflowDryRunSupport(childUnsupportedPreviewTarget.descriptor),
+    { state: "unsupported", reason: "node-declares-unsupported", nodeId: "write" });
+  assert.deepEqual(workflowDryRunSupport(f.descriptor), { state: "unsupported", reason: "descendant-declares-unsupported",
+    workflowId: childUnsupportedPreviewTarget.descriptor.id, nodeId: "write" });
+  const planner = createStartPlanService({ authority: f.database, authorityRead: f.database, descriptors: { resolve: f.resolve },
+    clock: f.clock, ids: { uuid: randomUUID }, planTtlMs: 600_000, plannedBy: "local-operator",
+    configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId });
+  const plan = planner.plan({ workflowId: f.descriptor.id, dryRun: true, submissions: [f.input],
+    selectedStepKeys: f.descriptor.timeline.map(step => step.key) });
+  assert.deepEqual(plan.planned, []);
+  assert.deepEqual(f.database.authority.runs.listPage({ offset: 0, limit: 1 }), []);
+  assert.deepEqual(plan.refused, [{ entry: 1, rawInput: f.input, code: "dry-run-unsupported",
+    message: 'fixture-child-unsupported-preview-root reaches fixture-child-unsupported-preview-target transaction node "write", '
+      + 'which declares dryRun:"unsupported"; start it for real or not at all' }]);
+  for (const workflow of [f.descriptor.id, childUnsupportedPreviewTarget.descriptor.id]) {
+    assert.deepEqual(f.database.authority.runs.listByWorkflow(workflow), []);
+  }
+  for (const settlement of ["settled", "unresolved", "recorded"] as const) {
+    assert.deepEqual(f.database.authority.writeIntents.listBySystem("ucpath", settlement), []);
+  }
+  const date = f.clock.now().toISOString().slice(0, 10);
+  assert.deepEqual(createTransactionHistory(f.database.authority).query({ from: date, to: date }).rows, []);
+  assert.deepEqual(f.driver.events, []);
+  assert.equal(f.driver.events.includes("prepare"), false);
   assert.equal(f.driver.events.some(event => event.startsWith("commit-click:")), false);
 });
 
