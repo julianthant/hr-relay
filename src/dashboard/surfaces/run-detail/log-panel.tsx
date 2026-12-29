@@ -50,9 +50,11 @@ function LogHeader({ title, status, subtitle, notices, refreshing, layoutKey, se
     return () => observer.disconnect();
   }, []);
   return <div className="relative min-w-0 shrink-0">
-    <header className="border-b border-ui-stroke bg-ui-table px-4 py-[7px] min-h-11">
-      <div ref={attachRow} className="flex min-h-6 min-w-0 items-center gap-3">
-        <Tooltip content={title} whenCut variant="wrap"><h2 ref={heading} className="m-0 min-w-16 truncate text-heading">{title}</h2></Tooltip>
+    <header className="@container border-b border-ui-stroke bg-ui-table px-4 py-[7px] min-h-11">
+      <div ref={attachRow} className={cn("flex min-h-6 min-w-0 items-center gap-3", crowded && "log-header-crowded")}>
+        <Tooltip content={title} whenCut variant="wrap">
+          <h2 ref={heading} className="m-0 min-w-16 truncate text-heading before:block before:w-24 before:max-w-full">{title}</h2>
+        </Tooltip>
         {status && <span className="log-status flex shrink-0 items-center gap-2 empty:hidden">{status}</span>}
         <LogHeaderCompact.Provider value={crowded}>
           <span className={cn("relative ml-auto flex shrink-[9999] items-center [&>:not(.log-group-back)]:shrink-0", crowded ? "gap-0.5" : "gap-2")}>
