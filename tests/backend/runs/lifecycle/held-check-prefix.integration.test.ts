@@ -8,7 +8,7 @@ import { IsoInstantSchema, PositiveIntSchema } from "../../../../src/rules/ident
 import { contactSaveMember, createEmergencyContactSaveWorld } from "../../../support/helpers/backend/emergency-contact-save-world.js";
 import { answerParkedSave, parkedSaveOf } from "../../../support/helpers/backend/parked-save-answer.js";
 import { loseCheckAtEntry } from "../../../support/helpers/backend/held-check-renewal.js";
-import { recoverInterruptedCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
+import { recoverInterruptedCheck, resumeCheck } from "../../../support/helpers/backend/held-check-interrupts.js";
 import { refuseDamagedHistory } from "../../../support/helpers/backend/held-check-replays.js";
 import { createOnboardingRunWorld } from "../../../support/helpers/backend/onboarding-run-world.js";
 import { CrmReadHireData } from "../../../../src/models/systems/crm/read-hire-data.js";
@@ -299,7 +299,7 @@ async function pausedAfterPair(release: Release, count: Boundary, choice: Choice
   return { f, ...await pauseCheck(f, count, release, { stepped, choice }) };
 }
 
-async function pauseCheck(f: Fixture, count: Boundary, release: Release, { stepped, choice, resume }: { stepped: boolean; choice: Choice; resume?: boolean }) {
+async function pauseCheck(f: Fixture, count: Boundary, release: Release, { stepped, choice, resume }: { stepped: boolean; choice: Choice; resume?: Parameters<typeof resumeCheck>[3] }) {
   const { database, execution, clock } = f;
   const { runId } = f.run.envelope;
   const answer = () => assert.equal(answerParkedSave({ database, kernel: execution.kernel, clock }, runId, choice).state, "applied");
@@ -307,13 +307,12 @@ async function pauseCheck(f: Fixture, count: Boundary, release: Release, { stepp
   const originalVersion = parked.version;
   answer();
   if (resume) {
-    for (const type of ["pause", "resume"] as const) {
-      const current = database.authority.runs.get(runId);
-      assert.ok(current?.lifecycle.state === "queued");
-      assert.equal(execution.kernel.execute({ commandId: randomUUID(), family: "run", type, source: "dashboard", requestedBy: "local-operator",
-        requestedAt: clock.now().toISOString(), target: { runId, expectedVersion: current.version } }).state, "applied");
-    }
-    assert.ok(database.authority.runs.get(runId)?.envelope.continuation);
+    const queued = database.authority.runs.get(runId);
+    assert.ok(queued?.lifecycle.state === "queued");
+    assert.equal(execution.lifecycle.pause({ commandId: randomUUID(), runId, expectedVersion: queued.version, origin: "shutdown" }).state, "applied");
+    const held = database.authority.runs.get(runId);
+    assert.ok(held?.pause?.state === "paused");
+    assert.ok(resumeCheck(database, clock, held, resume).envelope.continuation);
   }
   const enteredAt = await releaseAfterPair(f, count, release, { stepped, choice });
   if (release === "loss") {
@@ -582,7 +581,7 @@ it.each(resumedHire)("checks the resumed roster skip on $release at $target with
   const f = await parkedHire(asserted);
   const { database, clock, h, hire } = f;
   const entered = asserted && target !== "roster-choice" ? "crm-source" : undefined;
-  const { parked, paused } = await pauseCheck(f, { target, entered }, release, { stepped: true, choice: "recheck-write", resume: true });
+  const { parked, paused } = await pauseCheck(f, { target, entered }, release, { stepped: true, choice: "recheck-write", resume: hire });
   const { runId, traceId } = paused.envelope;
   const ports = database.authority, execution = `${traceId}/roster-choice#${paused.claimGeneration}.1`;
   const pair = ports.runStateFacts.list(runId).filter(row => "execution" in row.fact && row.fact.execution === execution);
