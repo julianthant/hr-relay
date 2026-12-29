@@ -118,7 +118,37 @@
       ],
       "privateImporters": [
         "src/backend/storage/configuration/credential-document.ts",
+        "src/backend/storage/configuration/current-credential-document.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/configuration",
+      "interfaces": [
         "src/backend/storage/configuration/credential-store.ts"
+      ],
+      "private": [
+        "src/backend/storage/configuration/current-credential-document.ts"
+      ],
+      "privateImporters": [
+        "src/backend/storage/configuration/credential-store.ts",
+        "src/backend/storage/configuration/stopped-protected-document.ts",
+        "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts",
+        "tests/support/helpers/predecessor-profile-credentials.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/configuration",
+      "interfaces": [
+        "src/backend/storage/configuration/protected-settings-upgrade.ts"
+      ],
+      "private": [
+        "src/backend/storage/configuration/stopped-protected-document.ts"
+      ],
+      "privateImporters": [
+        "src/backend/storage/configuration/canonical-credential-store.ts",
+        "src/backend/storage/configuration/protected-settings-upgrade.ts"
       ],
       "frozenImports": []
     },

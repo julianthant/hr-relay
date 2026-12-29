@@ -75,7 +75,7 @@ export function createStoppedProtectedSettingsStore(admission: RuntimeAdmission)
   return Object.freeze({
     read: () => owner.readRecord("protected"),
     convert: async (source: CanonicalCredentialRecord, at: string) => {
-      const { convertProtectedSettings } = await import("./protected-settings-upgrade.js");
+      const { convertProtectedSettings } = await import("./stopped-protected-document.js");
       if (typeof source.value !== "object" || source.value === null || Reflect.get(source.value, "schemaVersion") !== 4) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
       const current = owner.readRecord("protected");
       if (current === undefined || canonicalJsonStringify(current) !== canonicalJsonStringify(source)) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
