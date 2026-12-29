@@ -72,7 +72,18 @@ const CANCELLED_MEMBER = queueStoryRow("cancelled", 83, {
 
 const PASSIVE_MEMBER = queueStoryRow("cancelled", 84, { session: SESSION, title: "Synthetic Sam", cancelledBy: "operator", actions: [] });
 
+const COMPLETED_MEMBER = queueStoryRow("done", 85, { session: SESSION, title: "Synthetic Sam" });
+const COMPLETED_BATCH = [
+  COMPLETED_MEMBER,
+  queueStoryRow("done", 86, { session: SESSION, title: "Synthetic Casey", actions: [] }),
+  queueStoryRow("done", 87, { session: SESSION, title: "Synthetic Penny", needsSaveAnswer: true, cardLine: "Save unclear" }),
+  queueStoryRow("failed", 88, { session: SESSION, title: "Synthetic Ivy", cardLine: "Employee not found" }),
+  queueStoryRow("partial", 89, { session: SESSION, title: "Synthetic Max" }),
+];
+
 const INTERACTIONS = {
+  "completed-member": { title: "A completed person with Rerun and Delete run beside other results", render: () =>
+    <QueueStory surfaces={COMPLETED_BATCH} selectedRunId={COMPLETED_MEMBER.runId} openWells={new Set([`batch:${SESSION.sessionId}`])} /> },
   "cancelled-member": { title: "A cancelled person with Rerun and Delete run", render: () =>
     <QueueStory surfaces={[BATCH[0], CANCELLED_MEMBER, PASSIVE_MEMBER]} selectedRunId={CANCELLED_MEMBER.runId} openWells={new Set([`batch:${SESSION.sessionId}`])} /> },
   batch: { title: "An unanswered save beside a running batch member", render: () => <QueueStory surfaces={BATCH} /> },
