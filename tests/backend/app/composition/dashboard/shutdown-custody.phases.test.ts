@@ -161,6 +161,7 @@ it("rejects a witness refusal accompanied by an independent shutdown failure", a
   const wrap = (cause: Error) => new RuntimeCustodyUncertainError([cause]);
   const clean = wrap(wrap(wrap(closure)));
   assert.equal(isShutdownRefusal(clean), true);
-  assert.equal(isShutdownRefusal(new RuntimeCustodyUncertainError([clean, sibling])), false);
+  assert.equal(isShutdownRefusal(new RuntimeCustodyUncertainError([clean.cause, sibling])), false);
+  assert.equal(isShutdownRefusal(wrap(new RuntimeCustodyUncertainError([wrap(closure), sibling]))), false);
   assert.equal(isShutdownRefusal(wrap(wrap(wrap(new AuthoritySourceClosureUnprovedError([release, exit, cancelled, sibling]))))), false);
 });

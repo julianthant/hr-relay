@@ -194,6 +194,15 @@ export function assertShutdownRefusal(barrier: string, exit: unknown, output: st
   const origins = output.split("\n").filter(line => line.startsWith('{"dashboardStopOrigins":'));
   assert.equal(origins.length, 1);
   const stop = z.strictObject({ dashboardStopOrigins: z.array(z.string()) }).parse(json(origins[0] ?? ""));
-  assert.ok(stop.dashboardStopOrigins.includes("witness-registry-observation-changed"));
+  const health = stop.dashboardStopOrigins[8];
+  assert.ok(health === "health-active-stop" || health === "health-prepared-stop");
+  const order = stop.dashboardStopOrigins.at(-1);
+  assert.ok(order === "witness-reply-before-stop" || order === "witness-reply-after-stop");
+  maskedEqual(stop.dashboardStopOrigins, [
+    "custody-unproved", "custody-unproved", "custody-unproved", "authority-source-closure-unproved",
+    "witness-write-admission-release-unproved", "witness-write-admission-exited", "health-observation-stopped", "witness-write-exit-code-1",
+    health, "witness-admitting", "witness-disconnect-observed", "witness-failed-reply-received", "witness-filtered-1",
+    "witness-stage-profile-registry", "witness-registry-observation-changed", order,
+  ]);
   assert.doesNotMatch(output, /unhandled-rejection|uncaught-exception|UnhandledPromiseRejection|"phase":"(?:closing store|backing up|done)"/iu);
 }

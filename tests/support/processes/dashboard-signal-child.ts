@@ -11,7 +11,7 @@ import type { AuthorityRepositories } from "../../../src/backend/storage/sqlite/
 import { mock } from "node:test";
 import { Worker } from "node:worker_threads";
 import { DashboardStreamHub } from "../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
-import { dashboardStopOrigins } from "../helpers/backend/dashboard-stop-origins.js";
+import { dashboardStopOrigins, isShutdownRefusal } from "../helpers/backend/dashboard-stop-origins.js";
 import { installProcessCrashHandlers } from "../../../src/backend/app/bootstrap/process-crash.js";
 import { composeDashboardApplication } from "../../../src/backend/app/composition/dashboard/compose.js";
 import { startRebuildRuntime } from "../../../src/backend/app/composition/runtime-composition.js";
@@ -287,7 +287,7 @@ try {
   });
 } catch (error) {
   if (!(error instanceof RuntimeCustodyUncertainError) || error !== refusal?.get("runtime")
-    || !dashboardStopOrigins(error).includes("witness-registry-observation-changed")) throw error;
+    || !isShutdownRefusal(error)) throw error;
   handled = error;
 } finally {
   try { await lifetime.close(); }
