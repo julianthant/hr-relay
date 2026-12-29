@@ -187,7 +187,7 @@ const RecordsRows = memo(function RecordsRows({ value, stale, onOpenRun }: { val
 function RecordsTable({ model, value, onOpenRun }: { model: DailyRecordsViewModel; value: RecordsValue; onOpenRun?: OpenRun }) {
   const { scrolls, frame } = useSidewaysScroll();
   const progress = model.searching ? <Spinner label="Searching records" className="ml-2 align-middle" />
-    : model.snapshot.loading && <span className="ml-2 inline-flex"><DelayedSpinner label="Updating records" /></span>;
+    : model.snapshot.loading && <span className="ml-2 inline-flex"><DelayedSpinner label="Loading records" /></span>;
   if (value.rows.length === 0) return <div role="status"><EmptyState className="min-h-[60vh]"
     icon={<ClipboardList aria-hidden className="size-6 text-ui-muted" />} title={emptyRecordsTitle(value, model.today, model.shownSearch)} /></div>;
   return <>
