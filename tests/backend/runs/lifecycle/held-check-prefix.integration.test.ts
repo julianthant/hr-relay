@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
+import { lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { queuedCheckControl } from "../../../../src/backend/runs/lifecycle/held-write-recheck.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { IsoInstantSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
@@ -65,6 +66,24 @@ function omissionDamage(runId: string, traceId: string, generation: number): Dam
   });
 }
 
+function conflictingOmissions(runId: string, generation: number): Damage[] {
+  return prerequisites.flatMap(({ nodeId }) => [
+    ({ runCheckpoints }: AuthorityRepositories) => ({ runCheckpoints: { ...runCheckpoints, get: key => {
+        if (key.runId !== runId || key.nodeId !== nodeId) return runCheckpoints.get(key);
+        const rows = runCheckpoints.listByRunAttempt(descriptor.id, key.itemId, runId, key.attempt);
+        const assertion = rows.find(row => row.assertion);
+        assert.ok(assertion);
+        return { ...assertion, nodeId, claimGeneration: generation };
+      } } }),
+    ({ timelineEvents }: AuthorityRepositories) => ({ timelineEvents: { ...timelineEvents, get: (id, owner) => {
+      if (id !== lifecycleCommandId("timeline-checkpoint-replayed", { runId, nodeId, claimGeneration: generation })) return timelineEvents.get(id, owner);
+      const event = timelineEvents.page({ runId, after: 0, limit: 1000 }).find(row => row.payload.kind === "checkpoint-recorded");
+      assert.ok(event);
+      return event;
+    } } }),
+  ]);
+}
+
 it.each(["entry", "replay"] as const)("restores Saved only with the planned ordered omission proof at assertion %s", async boundary => {
   const options: NonNullable<Parameters<typeof world.memberFixture>[0]> = { failure: "save-after", useRunClock: true,
     stepOmissions: [{ step: "reference-check", facts: { referenceResult: "Confirmed" } }] };
@@ -87,7 +106,23 @@ it.each(["entry", "replay"] as const)("restores Saved only with the planned orde
   for (const { nodeId } of prerequisites) {
     assert.deepEqual(database.authority.runCheckpoints.listByAttempt(workflow, itemId, nodeId, attempt), []);
   }
-  const changes = omissionDamage(runId, traceId, parked.claimGeneration);
+  const changes = [...omissionDamage(runId, traceId, parked.claimGeneration), ...conflictingOmissions(runId, parked.claimGeneration)];
+  assert.equal(queuedCheckControl(database.authority, { ...paused, envelope: { ...paused.envelope, stepOmissions: [] } }, descriptor), "held");
+  const first = prerequisites[0], second = prerequisites[1];
+  assert.ok(first && second);
+  changes.push(changePair(runId, `${traceId}/${first.nodeId}#${parked.claimGeneration}.1`, (_start, _finish, rows) => rows.map(row => {
+    if (!("execution" in row.fact)) return row;
+    const execution = row.fact.execution.replace(first.nodeId, "temporary").replace(second.nodeId, first.nodeId).replace("temporary", second.nodeId);
+    const name = row.fact.kind === "step-started" ? row.fact.name === first.name ? second.name : row.fact.name === second.name ? first.name : row.fact.name : undefined;
+    return { ...row, fact: { ...row.fact, execution, ...(name === undefined ? {} : { name }) } };
+  })));
+  changes.push(changePair(runId, `${traceId}/${first.nodeId}#${parked.claimGeneration}.1`, (start, finish, rows) => {
+    const extra = [start, finish].map(row => {
+      assert.ok("execution" in row.fact);
+      return { ...row, fact: { ...row.fact, execution: `${traceId}/unplanned#${parked.claimGeneration}.1` } };
+    });
+    return rows.flatMap(row => row === start ? [...extra, row] : [row]).map((row, index) => ({ ...row, cursor: PositiveIntSchema.parse(index + 1) }));
+  }));
   const beforeRestore = refuseDamagedHistory({ database, clock }, descriptor, runId, changes);
   recoverInterruptedCheck({ ...f, profile: f.authority, beforeRestore }, parked, descriptor, boundary === "entry" ? "cold" : "held");
   assert.equal(f.persistence.submissions.length, 1);
