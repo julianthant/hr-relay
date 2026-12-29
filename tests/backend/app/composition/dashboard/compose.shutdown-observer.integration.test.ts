@@ -179,6 +179,8 @@ it("retains a refusing authorizer result and identity after successful and faile
 
 const controls = ["none", "extra-memory", "extra-read", "attached", "rolled-back", "extra-temp", "second-memory", "foreign-replay",
   "missing-replay", "refused", "refused-open", "extra-generation", "write-restore", "publication", "immediate", "exclusive", "owned-mode-change", "foreign-wal", "foreign-unchanged-wal",
+  "closing", "early-tracking", "late-inspection", "early-closing", "wrong-timeout", "missing-custody",
+  "checkpoint", "bare-checkpoint", "synchronous-off", "prepare-only", "extra-timeout",
   "parent-extra-generation", "parent-write-restore", "parent-publication"] as const;
 type Control = typeof controls[number];
 
@@ -205,9 +207,13 @@ it.each(controls)(
       writeFileSync(join(directory, "admission-closed"), JSON.stringify({ received: ["request-admission", response] }));
       for (const writer of ["helper", "parent"] as const) recordOracleWriter({ directory, writer, control, paths });
       const check = () => assertShutdownNativeEvidence(directory, true, [], paths);
-      if (control === "none" || control === "refused") check();
+      if (control === "none" || control === "refused" || control === "closing") check();
       else if (["extra-memory", "extra-read", "attached", "foreign-replay", "missing-replay", "second-memory"].includes(control)) assert.throws(check, /helper isolated replay/u);
       else if (["rolled-back", "extra-temp", "extra-generation", "write-restore", "publication", "owned-mode-change"].includes(control)) assert.throws(check, /no helper authority mutation/u);
+      else if (["early-tracking", "late-inspection", "early-closing"].includes(control)) assert.throws(check, /helper startup order/u);
+      else if (["checkpoint", "bare-checkpoint", "synchronous-off", "prepare-only", "extra-timeout", "wrong-timeout", "missing-custody"].includes(control)) {
+        assert.throws(check, /no helper authority mutation.*pragma/u);
+      }
       else if (["immediate", "exclusive"].includes(control)) assert.throws(check, /no helper outer write transaction/u);
       else if (control === "refused-open") assert.throws(check, /helper refusal/u);
       else assert.throws(check, side === "helper" ? /helper/u : /exact native parent mutation|exact canonical role-authenticated/u);
@@ -271,12 +277,30 @@ function coldInspection(database: DatabaseSync, control: Control, foreign: strin
       second.exec("SELECT 1");
     }
   }
+  if (control === "late-inspection") database.exec("COMMIT");
   checkSqliteIntegrity(database);
   assertRunReferences(database);
   assert.equal(database.prepare(RUN_SEARCH_FTS_MISMATCH_SQL).get(), undefined);
   database.prepare("SELECT count(*) AS count FROM artifacts f,json_each(f.payload_json,'$.updates') u WHERE f.kind='generated' AND json_extract(u.value,'$.record.state')='pending'").get();
-  database.exec("COMMIT");
-  createRunSearchIndex(database).installTracking();
+  if (control === "early-tracking") createRunSearchIndex(database).installTracking();
+  if (control !== "late-inspection") database.exec("COMMIT");
+  if (control === "early-closing") closingCheckpoint(database);
+  if (control !== "early-tracking") createRunSearchIndex(database).installTracking();
+  if (control === "closing") closingCheckpoint(database);
+}
+
+function closingCheckpoint(database: DatabaseSync) {
+  database.exec("PRAGMA busy_timeout=0; BEGIN");
+  database.prepare("PRAGMA schema_version").get();
+  database.exec("ROLLBACK");
+}
+
+function exercisePragma(database: DatabaseSync, control: Control) {
+  if (control === "checkpoint") database.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+  if (control === "bare-checkpoint") database.exec("PRAGMA wal_checkpoint");
+  if (control === "synchronous-off") database.exec("PRAGMA synchronous=OFF");
+  if (control === "prepare-only") database.prepare("PRAGMA synchronous=OFF");
+  if (control === "extra-timeout") database.exec("PRAGMA busy_timeout=0");
 }
 
 function recordConnection(writer: "parent" | "helper", control: Control, paths: readonly [string, string, string]) {
@@ -287,8 +311,10 @@ function recordConnection(writer: "parent" | "helper", control: Control, paths: 
     database.exec("BEGIN IMMEDIATE");
     database.exec("COMMIT");
   } else {
-    configureWritableConnection(database, 250);
+    configureWritableConnection(database, control === "wrong-timeout" ? 250 : 5000);
+    if (control !== "missing-custody") database.exec("PRAGMA wal_autocheckpoint=0");
     if (!wrongFile && control !== "refused-open") coldInspection(database, control, foreign);
+    exercisePragma(database, control);
     if (control === "rolled-back") database.exec("BEGIN; UPDATE database_states SET authority_generation=1; ROLLBACK");
     if (control === "extra-temp") database.exec("CREATE TEMP TABLE extra(id INTEGER)");
   }
