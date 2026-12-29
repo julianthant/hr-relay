@@ -23,13 +23,13 @@ export function balanceLandingSessions(files: readonly string[], jobs: number, w
   const bins = Array.from({ length: jobs }, () => ({ files: [] as string[], load: 0, sessions: 0, unknown: 0 }));
   const byWeight = (a: string, b: string) => weight(b) - weight(a) || a.localeCompare(b);
   const observed = files.filter(file => sessions[file] !== undefined)
-    .sort((a, b) => sessions[b] - sessions[a] || byWeight(a, b));
+    .sort((a, b) => weight(b) - weight(a) || sessions[b] - sessions[a] || a.localeCompare(b));
   const remaining = files.filter(file => sessions[file] === undefined).sort(byWeight);
   for (const file of [...observed, ...remaining]) {
     const unmeasured = durations[file] === undefined;
     const eligible = bins.filter(bin => !unmeasured || bin.unknown < maximum);
     const bin = eligible.reduce((least, next) =>
-      ((sessions[file] === undefined ? 0 : next.sessions - least.sessions) || next.load - least.load) < 0 ? next : least);
+      (next.load - least.load || (sessions[file] === undefined ? 0 : next.sessions - least.sessions)) < 0 ? next : least);
     bin.files.push(file);
     bin.load += weight(file);
     if (sessions[file] !== undefined) bin.sessions += sessions[file];
