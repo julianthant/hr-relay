@@ -104,7 +104,7 @@ function checkEndedSibling({ authority, stopId }: Evidence, sibling: string, end
   assert.ok(source !== undefined, "later batch Stop command present");
   assert.equal(canonicalJsonStringify(stop.request) === canonicalJsonStringify(source), true, "later batch Stop audited command");
   assert.equal(stop.versionChanges.some(({ target }) => target.family === "run" && target.runId === sibling), false, "ended sibling omitted from later Stop changes");
-  const changed = stop.versionChanges.filter(change => change.after !== change.before);
+  const changed = stop.versionChanges.filter(change => Number(change.after) !== change.before);
   assert.equal(changed.length, 2, "later batch Stop changed revision count");
   const positions = changed.map(({ target }) => {
     assert.ok(target.family === "run", "later batch Stop target family");

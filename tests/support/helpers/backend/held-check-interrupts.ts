@@ -189,7 +189,7 @@ export function checkResumeSources(input: { clock: Clock; path: string; recovery
     const siblings = database.authority.runs.listChildren(run.envelope.parent?.runId ?? runId);
     if (run.pause) assert.equal(queuedCheckControl(database.authority, run, resolve(workflow)), "resume");
     for (const command of commands) {
-      requireResumeSource({ database, service, run, resolve, home, claim, intents, siblings }, command);
+      requireResumeSource({ database, service, run, resolve, home, claim, intents, siblings: [...siblings] }, command);
     }
     if (input.recovery === "held") claim();
     if (input.recovery === "cold") assert.equal(coldPreflightRecheckPort(service).restoreColdPreflightRechecks([run], home), true);
@@ -257,7 +257,7 @@ export function requireTaskProof({ database, clock }: { database: Harness["datab
     const event = timelineEvents.get(id);
     const payload = event?.payload;
     if ((payload?.kind === "checkpoint-recorded" || payload?.kind === "checkpoint-replayed")
-      && payload.claimGeneration === claimGeneration && payload.checkpoint.nodeId === node) return undefined;
+      && Number(payload.claimGeneration) === claimGeneration && payload.checkpoint.nodeId === node) return undefined;
     return event;
   } } }), "held");
   assert.equal(control({ runCheckpoints: { ...runCheckpoints, get: key => key.nodeId === node ? undefined : runCheckpoints.get(key) } }), "held");

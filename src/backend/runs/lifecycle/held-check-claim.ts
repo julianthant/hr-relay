@@ -275,7 +275,7 @@ function rootResume(repositories: AuthorityRepositories, audit: ResumeAudit) {
   if (source.family !== "run" || source.type !== "resume") return undefined;
   const { runId, expectedVersion } = source.target;
   const first = audit.versionChanges[0];
-  if (first?.target.family !== "run" || first.target.runId !== runId || first.before !== expectedVersion) return undefined;
+  if (first?.target.family !== "run" || first.target.runId !== runId || Number(first.before) !== expectedVersion) return undefined;
   const root = repositories.runs.get(runId);
   if (!root || root.envelope.parent || repositories.commands.parentId(source.commandId) !== null || source.source.startsWith("assistant")
     || repositories.assistantAuthorization.actionByCommand(source.commandId) !== undefined) return undefined;

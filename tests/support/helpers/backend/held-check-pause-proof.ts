@@ -3,11 +3,12 @@ import { randomUUID } from "node:crypto";
 import { vi } from "vitest";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
+import { CanonicalPauseRequestSchema } from "../../../../src/backend/storage/sqlite/run-store-contracts.js";
 import { runLifecycleRequestFingerprint } from "../../../../src/backend/storage/sqlite/native-lifecycle-request.js";
 import { lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import type { WriteIntentRecord } from "../../../../src/rules/write-safety/write-safety.js";
-import { IsoInstantSchema, WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
+import { CommandIdSchema, IsoInstantSchema, WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
 import type { testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
 import { WRITE_FIXTURE_RUN_ID as runId } from "../../fixtures/write-sequencer-contracts.js";
 export type Boundary = "quit" | "worker" | "running withdrawal" | "all" | "validating" | "running" | "withdraw" | "released" | "raced" | "overlap";
@@ -38,7 +39,7 @@ export function assertPauseProof(reopened: AuthorityDatabase, lifecycle: ReturnT
   const withdrawals = boundary === "withdraw" || boundary === "released" || boundary === "worker" || boundary === "running withdrawal";
   const extra = withdrawals ? ["missing Resume", "ambiguous Resume", "missing outcome", "stale outcome", "wrong outcome"] : [];
   if (withdrawals || boundary === "quit" || pause.pause.origin === "operator") extra.push("missing Pause audit", "stale Pause audit");
-  const wrongId = lifecycleCommandId("operator-pause", pause.pause.commandId);
+  const wrongId = CommandIdSchema.parse(lifecycleCommandId("operator-pause", pause.pause.commandId));
   const wrongOrigin = pause.pause.origin === "operator" ? "shutdown" : "operator";
   for (const hidden of [...proof.values(), ...extra, ...claimFaults, ...claimFaults.map(key => "park " + key), "first worker", "wrong origin", "duplicate generation"]) {
     const transaction = reopened.withAuthorityTransaction.bind(reopened);
@@ -92,7 +93,7 @@ function claimRevisionProof(reopened: AuthorityDatabase, queued: RunRecord, paus
   }).length, pause.claimGeneration);
   return proof;
 }
-function corruptPauseAudit(audit: ReturnType<AuthorityRepositories["commandAudits"]["findByCommand"]>, hidden: string, wrongId: string) {
+function corruptPauseAudit(audit: ReturnType<AuthorityRepositories["commandAudits"]["findByCommand"]>, hidden: string, wrongId: ReturnType<typeof CommandIdSchema.parse>) {
   if (audit === undefined) return audit;
   if (isPauseCommand(audit.request.type)) {
     if (hidden === "missing Pause audit") return undefined;
@@ -106,7 +107,7 @@ function corruptPauseAudit(audit: ReturnType<AuthorityRepositories["commandAudit
 }
 function pauseRepositories(repositories: AuthorityRepositories,
   { boundary, hidden, wrongId, wrongOrigin, generation }: {
-    boundary: Boundary | undefined; hidden: string; wrongId: string; wrongOrigin: "shutdown" | "operator"; generation: number;
+    boundary: Boundary | undefined; hidden: string; wrongId: ReturnType<typeof CommandIdSchema.parse>; wrongOrigin: "shutdown" | "operator"; generation: number;
   }): AuthorityRepositories {
   return {
     ...repositories,
@@ -131,7 +132,7 @@ function pauseRepositories(repositories: AuthorityRepositories,
       findRunPause: (id, version) => {
         const audit = repositories.lifecycleJournal.findRunPause(id, version);
         if (hidden !== "wrong origin" || !audit) return audit;
-        const request = { commandId: audit.request.commandId, runId, expectedVersion: version - 1, origin: wrongOrigin };
+        const request = CanonicalPauseRequestSchema.parse({ commandId: audit.request.commandId, runId, expectedVersion: version - 1, origin: wrongOrigin });
         return { ...audit, request: { ...audit.request, request, requestFingerprint: runLifecycleRequestFingerprint("pause", request) } };
       },
       findAuditByCommand: id => id === hidden ? undefined : repositories.lifecycleJournal.findAuditByCommand(id) },
