@@ -5,7 +5,7 @@ import type { LogDecision } from "./logs/log-decision-model.js";
 import type { DecisionArrival, LogStep } from "./logs/log-feed-model.js";
 
 export type RunView = "data" | "logs";
-export type RunViewControls = Readonly<{ view: RunView; covered: boolean; onView: (view: RunView) => void; onDecision?: () => void }>;
+export type RunViewControls = Readonly<{ view: RunView; covered: boolean; onView: (view: RunView) => void }>;
 export const OTHER_VIEW = {
   data: { view: "logs", label: "View logs", Icon: ScrollText },
   logs: { view: "data", label: "View data", Icon: ClipboardList },

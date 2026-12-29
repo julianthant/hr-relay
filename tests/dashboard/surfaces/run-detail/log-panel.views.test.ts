@@ -46,6 +46,17 @@ async function openMenu() {
   return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].filter(item => item.textContent?.startsWith("View "));
 }
 
+const headerButtons = () => [...toggle()?.closest("header")?.querySelectorAll("button") ?? []];
+const focusedStep = () => [...logs()?.querySelectorAll("section") ?? []].findIndex(step => step.contains(document.activeElement));
+const nextFrame = () => act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
+
+async function press(control: HTMLElement, input: "mouse" | "keyboard") {
+  await act(async () => {
+    if (input === "keyboard") control.focus();
+    if (input === "mouse" || control.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))) control.click();
+  });
+}
+
 function assertView(expected: "data" | "logs") {
   assert.equal(toggle()?.getAttribute("aria-label"), expected === "data" ? "View logs" : "View data");
   assert.equal(data() !== null, expected === "data");
@@ -63,6 +74,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -72,10 +84,24 @@ describe("the Data and Logs views", () => {
     assertView("data");
     assert.equal(host.querySelector('nav[aria-label="Run timeline"]')?.nextElementSibling?.contains(data()), true);
     assert.equal(toggle()?.closest("header") !== null, true);
-    assert.equal(toggle()?.nextElementSibling === button("Search logs"), true);
     const terms = [...data()?.querySelectorAll("dl > div") ?? []].map(row => [row.querySelector("dt")?.textContent, row.querySelector("dd")?.textContent]);
     assert.deepEqual(terms, [["Document", "T00000001"], ["EID", "10000001"]]);
     assert.doesNotMatch(data()?.textContent ?? "", /Opened the search page/u);
+  });
+
+  it.each<["data" | "logs", string, readonly LogStep[]]>([
+    ["data", "nothing", [LOOKUP]],
+    ["logs", "nothing", [LOOKUP]],
+    ["data", "a decision", [LOOKUP, waiting("save")]],
+    ["logs", "a decision", [LOOKUP, waiting("save")]],
+  ])("orders the header Search, other view, More on %s while %s waits", async (view, _waits, steps) => {
+    await show(steps);
+    if (button(`View ${view}`)) await choose(view);
+    assertView(view);
+    const other = view === "data" ? "View logs" : "View data";
+    assert.deepEqual(headerButtons().map(control => control.getAttribute("aria-label")), ["Search logs", other, "More actions"]);
+    assert.deepEqual(headerButtons().map(control => control.tabIndex), [0, 0, 0]);
+    assert.deepEqual((await openMenu()).map(item => item.textContent), [other]);
   });
 
   it.each([[false, "No data recorded yet"], [true, "No data recorded"]])("says so when a run has recorded nothing, ended %s", async (ended, title) => {
@@ -123,11 +149,64 @@ describe("the Data and Logs views", () => {
     await choose("data");
     await show([LOOKUP, { ...waiting("save") }]);
     assertView("data");
-    const open = button("Open decision");
-    assert.ok(open);
-    await act(async () => open.click());
+    await choose("logs");
     assertView("logs");
-    assert.equal(button("Open decision") === undefined, true);
+  });
+
+  it.each([
+    ["the header button", "mouse"], ["the header button", "keyboard"], ["the run menu", "mouse"], ["the run menu", "keyboard"],
+  ] as const)("brings the waiting step into view from Data through %s with the %s", async (route, input) => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const step = [...logs()?.querySelectorAll("section") ?? []].indexOf(this);
+      return new DOMRect(0, step < 0 ? 0 : step * 500 - (logs()?.scrollTop ?? 0), 0, 0);
+    });
+    await show([LOOKUP, waiting("save"), { ...LOOKUP, id: "later" }]);
+    await nextFrame();
+    const feed = logs();
+    assert.ok(feed);
+    feed.scrollTop = 0;
+    await choose("data");
+    assert.equal(feed.scrollTop, 0);
+    const control = route === "the run menu" ? (await openMenu())[0] : button("View logs");
+    assert.ok(control);
+    await press(control, input);
+    assertView("logs");
+    await act(async () => vi.waitFor(() => {
+      assert.equal(document.querySelector('[role="menu"]') === null, true);
+      assert.equal(focusedStep(), 1);
+    }));
+    await nextFrame();
+    assert.equal(focusedStep(), 1);
+    assert.equal(feed.scrollTop, 500);
+  });
+
+  it("returns to the same place in Logs, with focus on the header button, when nothing waits", async () => {
+    await show([LOOKUP, { ...LOOKUP, id: "second" }]);
+    await choose("logs");
+    const feed = logs();
+    assert.ok(feed);
+    feed.scrollTop = 120;
+    await choose("data");
+    const control = button("View logs");
+    assert.ok(control);
+    await press(control, "keyboard");
+    await nextFrame();
+    assertView("logs");
+    assert.equal(feed.scrollTop, 120);
+    assert.equal(document.activeElement === control, true);
+  });
+
+  it("keeps the keyboard in the search field when a search leaves Data while a decision waits", async () => {
+    await show([LOOKUP, waiting("save")]);
+    await choose("data");
+    const search = button("Search logs");
+    assert.ok(search);
+    await press(search, "keyboard");
+    await nextFrame();
+    assertView("logs");
+    assert.equal(document.activeElement?.getAttribute("aria-label"), "Search logs");
+    assert.equal(document.activeElement?.tagName, "INPUT");
+    assert.deepEqual(headerButtons().slice(-2).map(control => control.getAttribute("aria-label")), ["View data", "More actions"]);
   });
 
   it("opens Logs when a decision arrives, and again for a different one, without losing focus", async () => {
@@ -142,22 +221,28 @@ describe("the Data and Logs views", () => {
     assertView("logs");
   });
 
-  it.each<[string, readonly LogStep[], "data" | "logs"]>([
+  it.each<[string, readonly LogStep[], "data" | "logs", number]>([
     ["is answered elsewhere", [LOOKUP, { ...waiting("save"), entries: [
       { kind: "decision", id: "save", time: TIME, decision: { title: "Termination saved", state: "recorded" } },
-    ] }], "data"],
-    ["is followed by another", [LOOKUP, waiting("save"), waiting("next-save")], "logs"],
-  ])("keeps focus in the run when the decision behind a focused Open decision %s", async (_change, steps, expected) => {
+    ] }], "data", -1],
+    ["is followed by another", [LOOKUP, waiting("save"), waiting("next-save")], "logs", 2],
+  ])("keeps the focused header button when the decision behind Data %s, then returns to what waits now", async (_change, steps, expected, step) => {
     await show([LOOKUP, waiting("save")]);
     await choose("data");
-    const open = button("Open decision");
-    assert.ok(open);
-    open.focus();
-    assert.equal(document.activeElement === open, true);
+    const control = button("View logs");
+    assert.ok(control);
+    control.focus();
     await show(steps);
+    await nextFrame();
     assertView(expected);
-    assert.equal(open.isConnected, false);
-    assert.equal(document.activeElement?.getAttribute("aria-label"), "Selected run logs");
+    assert.equal(toggle() === control, true);
+    assert.equal(document.activeElement === control, true);
+    if (expected === "logs") await choose("data");
+    await press(control, "keyboard");
+    await nextFrame();
+    assertView("logs");
+    assert.equal(focusedStep(), step);
+    assert.equal(document.activeElement === control, step < 0);
   });
 
   it("keeps an unsaved answer while the operator looks at Data", async () => {

@@ -17,7 +17,7 @@ import { inProgress, LiveLogContext, type LogTimelineStage } from "./logs/log-ti
 import { LogTimeline } from "./logs/log-timeline.js";
 import { RunData } from "./data/run-data.js";
 import { NO_SUMMARY, type RunSummary } from "./data/run-data-model.js";
-import { useRunView, type RunViewControls } from "./run-view-model.js";
+import { useRunView, type RunView, type RunViewControls } from "./run-view-model.js";
 import { RunViewSwitch } from "./run-view-switch.js";
 
 type LogHeaderProps = Readonly<{
@@ -110,12 +110,12 @@ const COPY_STATUS = { idle: "", copied: "Copied", failed: "Copy unavailable" } a
 function PanelHead({ title, header, searching, onSearching, tools, views }: PanelHeadProps) {
   const { status, subtitle, notices, refreshing = false, toolbar, linkedRuns, onOpenLinkedRun, rerun, records, exportsBlocked } = header;
   return <LogHeader title={title} status={status} subtitle={subtitle} notices={notices} refreshing={refreshing} searching={searching}
-    layoutKey={[title, status, subtitle, toolbar, linkedRuns, !!tools, !!views?.onDecision]}>
+    layoutKey={[title, status, subtitle, toolbar, linkedRuns, !!tools]}>
     {toolbar}{linkedRuns && <LinkedRunsButton entries={linkedRuns} onOpen={onOpenLinkedRun} />}
     {tools && <>
       <span role="status" className="text-caption text-ui-muted">{COPY_STATUS[tools.copyState]}</span>
-      {views && <RunViewSwitch {...views} />}
       <LogSearch tools={tools} onOpenChange={onSearching} />
+      {views && <RunViewSwitch {...views} />}
     </>}
     <LogActionsMenu tools={tools && exportsBlocked ? { ...tools, canCopy: false } : tools} views={views} rerun={rerun} records={records} />
   </LogHeader>;
@@ -142,9 +142,9 @@ function feedNavigation(head: PanelHeadProps, timeline: readonly LogTimelineStag
       showLogs();
       jump(stepId);
     };
-    const onDecision = view === "logs" || waitingStepId === undefined ? undefined : () => open(waitingStepId);
+    const onView = (next: RunView) => next === "logs" && waitingStepId !== undefined ? open(waitingStepId) : show(next);
     return <>
-      <PanelHead {...head} views={{ view, covered, onView: show, onDecision }} tools={covered ? { ...tools, canCopy: false, total: 0, searchBlocked: true } : toolsShowingLogs(tools, showLogs)} />
+      <PanelHead {...head} views={{ view, covered, onView }} tools={covered ? { ...tools, canCopy: false, total: 0, searchBlocked: true } : toolsShowingLogs(tools, showLogs)} />
       <LogTimeline stages={timeline} covered={covered} onJump={open} />
       {notices}
       {covered && <div data-log-cover className="col-start-1 row-start-3 row-end-5">{cover}</div>}

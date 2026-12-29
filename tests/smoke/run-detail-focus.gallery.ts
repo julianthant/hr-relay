@@ -25,7 +25,48 @@ test("an unclear answer leaves the first Data row in place", async ({ page }) =>
   expect(after).toEqual(before);
 });
 
+for (const route of ["header", "menu"] as const) for (const input of ["mouse", "keyboard"] as const) {
+  test(`View logs in the ${route} brings a waiting decision into view with the ${input}`, async ({ page }) => {
+    await showRun(page, "data/waiting");
+    const logs = page.getByRole("region", { name: "Run logs", exact: true });
+    await logs.evaluate(node => { node.scrollTop = 0; });
+    await page.getByRole("button", { name: "View data", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Run data", exact: true })).toBeVisible();
+    if (route === "menu") await page.getByRole("button", { name: "More actions", exact: true }).click();
+    const control = page.getByRole(route === "menu" ? "menuitem" : "button", { name: "View logs", exact: true });
+    if (input === "mouse") await control.click();
+    else await control.press("Enter");
+    const decision = logs.locator("section", { has: page.locator("[data-decision-state]") });
+    await expect(page.getByRole("menu")).toBeHidden();
+    await expect(decision.locator("[data-decision-state]")).toBeInViewport();
+    await expect.poll(() => decision.evaluate(node => node.contains(document.activeElement))).toBe(true);
+  });
+}
+
 for (const viewport of DESKTOP_VIEWPORTS) {
+  test(`Tab runs Search, the other view, then More in both views at ${viewport.width}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await showRun(page, "data/waiting");
+    const search = page.getByRole("button", { name: "Search logs", exact: true });
+    const more = page.getByRole("button", { name: "More actions", exact: true });
+    const lefts: number[] = [];
+    for (const name of ["View data", "View logs"]) {
+      const other = page.getByRole("button", { name, exact: true });
+      await search.focus();
+      await page.keyboard.press("Tab");
+      await expect(other).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(more).toBeFocused();
+      const boxes = await Promise.all([search, other, more].map(control => control.boundingBox()));
+      lefts.push(...boxes.map(box => box!.x));
+      await other.press("Enter");
+    }
+    const [first, second, third] = lefts;
+    expect(first).toBeLessThan(second);
+    expect(second).toBeLessThan(third);
+    expect(lefts.slice(3)).toEqual([first, second, third]);
+  });
+
   test(`Tab wraps from the transaction answer to the original Jump to latest at ${viewport.width}`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await showRun(page, "found/selected");
