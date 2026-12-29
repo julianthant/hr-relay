@@ -211,7 +211,7 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.equal(onOpenRun.mock.calls.length, 2);
     await chooseRecordFilter(host, 'Result', 'Failed');
     await vi.waitFor(() => assert.match(host.textContent ?? '', /1 record · 1 person/u));
-    assert.doesNotMatch(host.textContent ?? '', /Previous result/u);
+    assert.doesNotMatch(host.textContent ?? '', /Previous result|Updating results|Searching records/u);
     assert.ok(!host.querySelector('thead [role="status"]'));
     await verifyRangeExportAfterStalePage();
     const pendingDownload = Promise.withResolvers<Awaited<ReturnType<typeof exportDailyRecords>>>();

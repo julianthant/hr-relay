@@ -29,7 +29,7 @@ const button = (host: HTMLElement, label: string) => {
   return found;
 };
 const activeSorts = (host: HTMLElement) => sorts(host).filter(entry => !entry.endsWith(" none"));
-const arrows = (host: HTMLElement) => [...host.querySelectorAll("thead th[aria-sort] button svg:not(.invisible)")].map(arrow => arrow.closest("th")?.textContent);
+const arrows = (host: HTMLElement) => [...host.querySelectorAll("thead th[aria-sort] .ds-table-sort > svg:not(.invisible)")].map(arrow => arrow.closest("th")?.textContent);
 const people = (host: HTMLElement) => [...host.querySelectorAll("tbody th")].map(cell => cell.textContent);
 const busy = (host: HTMLElement) => host.querySelector('thead [role="status"]');
 const exportItems = () => [...document.querySelectorAll<HTMLElement>('[role="menu"][aria-label="Export records"] [role="menuitem"]')];
@@ -234,4 +234,5 @@ it("keeps the rows, the open row and the focus while a second page is sorted fro
     assert.ok(document.activeElement === person);
     assert.equal(host.querySelectorAll("tbody button[aria-expanded]").length, 100);
     assert.ok(busy(host) === null);
+    assert.doesNotMatch(host.textContent ?? "", /Previous result/u);
   }));
