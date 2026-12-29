@@ -75,7 +75,7 @@ for (const { width, sidebar } of [{ width: 1024, sidebar: 232 }, { width: 1440, 
     const boxes = await sidebarBoxes(page);
     const { nav, header, search } = boxes;
     expect(nav.width).toBe(sidebar);
-    expect([header.y - nav.y, header.height]).toEqual([0, 44]);
+    expect([header.y - nav.y, header.height]).toEqual([0, 52]);
     expect([search.x - nav.x, search.height, search.y - nav.y]).toEqual([8, 32, 52]);
     expect(nav.right - search.right).toBe(9);
     expect(boxes.content.x).toBe(nav.right);
@@ -86,9 +86,10 @@ for (const { width, sidebar } of [{ width: 1024, sidebar: 232 }, { width: 1440, 
     expect(boxes.groupRows.map((rows, index) => center(rows[0]) - center(boxes.headings[index]))).toEqual([34, 34, 34]);
     expect(boxes.headings.slice(1).map((heading, index) => center(heading) - center(boxes.groupRows[index].at(-1) ?? heading))).toEqual([46, 46]);
     for (const rows of boxes.groupRows) expect(rows.slice(1).map((row, index) => row.y - rows[index].y)).toEqual(rows.slice(1).map(() => 31));
-    expect([boxes.back.x - nav.x, boxes.back.y - nav.y, boxes.back.height]).toEqual([8, 6, 32]);
+    expect([boxes.back.x - nav.x, boxes.back.y - nav.y, boxes.back.height]).toEqual([8, 10, 32]);
+    expect(search.y - boxes.back.bottom).toBe(boxes.back.y - nav.y);
     for (const row of boxes.rows) expect([row.x - nav.x, row.height]).toEqual([8, 30]);
-    expect([boxes.arrow.x + boxes.arrow.width / 2 - nav.x, boxes.arrow.y + boxes.arrow.height / 2 - nav.y]).toEqual([20, 22]);
+    expect([boxes.arrow.x + boxes.arrow.width / 2 - nav.x, boxes.arrow.y + boxes.arrow.height / 2 - nav.y]).toEqual([20, 26]);
     expect([boxes.searchIcon.x + boxes.searchIcon.width / 2 - nav.x, boxes.searchInput.x - nav.x]).toEqual([24, 40]);
     for (const icon of boxes.icons) expect([icon.x - nav.x, icon.width, icon.height]).toEqual([16, 16, 16]);
     for (const label of boxes.labels) expect(label.x - nav.x).toBe(40);
