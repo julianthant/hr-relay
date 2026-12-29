@@ -170,6 +170,17 @@ function maskedDifferent(actual: unknown, expected: unknown) {
 }
 
 export function assertShutdownRefusal(barrier: string, exit: unknown, output: string) {
+  const events = readFileSync(join(barrier, "admission-events"), "utf8").trim().split("\n");
+  const terminal = z.strictObject({
+    phase: z.enum(["monitor-rejection", "monitor-exception", "rejection-event"]),
+    runtimeFailed: z.boolean(), raceFailed: z.boolean(), lifetimeFailed: z.boolean(),
+    sameRuntime: z.boolean(), sameRace: z.boolean(), sameLifetime: z.boolean(),
+  }).safeParse(json(events[events.length - 1] ?? ""));
+  assert.ok(terminal.success, "foreign refusal terminal evidence required");
+  assert.deepEqual(terminal.data, {
+    phase: "monitor-rejection", runtimeFailed: true, raceFailed: false, lifetimeFailed: false,
+    sameRuntime: true, sameRace: false, sameLifetime: false,
+  });
   const value: unknown = json(readFileSync(join(barrier, "admission-closed"), "utf8"));
   maskedEqual(value, {
     helpers: 1, owned: 1, closed: 1, sent: ["lock", "grant"],
