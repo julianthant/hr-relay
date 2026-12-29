@@ -214,7 +214,7 @@ it.each(["direct", "lane"] as const)("pages and exports grouped results in one w
     expect(testRunService(f.db, f.clock).transition({ commandId: id(6200), runId: cancelled, expectedVersion: 1,
       lifecycle: { state: "terminal", outcome: "cancelled", endedAt: f.clock.now().toISOString() } }).state).toBe("applied");
     enqueue(f, 6201, "2026-08-02T18:00:00Z");
-    insertMeasuredSearchRun(f.db, { authorityPath: f.path, seed: 6202, enqueuedAt: "2026-08-03T18:00:00Z" });
+    insertMeasuredSearchRun(f.db, { authorityPath: f.path, seed: 4202, enqueuedAt: "2026-08-03T18:00:00Z" });
     const app: DashboardApp = new Hono();
     const reader = lanes === undefined ? createDailyRecordsReader({
       database: f.db, records: WORKFLOW_RECORDS, sourceIdentity: "synthetic-profile", clock: f.clock, personKey: "f".repeat(64), labels: {},

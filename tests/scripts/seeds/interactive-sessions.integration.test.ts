@@ -9,6 +9,7 @@ import { interactiveSessionFactory } from "../../../scripts/seeds/interactive-se
 import { RunRecordService } from "../../../src/backend/runs/lifecycle/run-record-service.js";
 import { WORK_CONTROL_POLL_MS, runWorkerLoop } from "../../../src/backend/runtime/workers/worker-loop.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
+import { RunResultRecordSchema, terminalEvidenceResult } from "../../../src/models/run/result.js";
 import { PersonLookupResultSchema } from "../../../src/models/workflows/person-lookup/result.js";
 import { lifecycleCommandId } from "../../../src/rules/commands/lifecycle-command-id.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
@@ -143,7 +144,32 @@ it("holds the slow person until the worker acknowledges a stored cancel request"
     assert.equal(app.read(runId).lifecycle.state, "running");
     await app.until(app.ended(runId, "cancelled"));
     assert.equal(app.holds().length, 0);
-    assert.equal(app.database.authority.runResults.get(runId), undefined);
+    const cancelled = app.read(runId);
+    assert.deepEqual(cancelled.lifecycle, { state: "terminal", outcome: "cancelled", endedAt: EXECUTOR_NOW });
+    assert.equal(cancelled.completion, undefined);
+    assert.deepEqual(app.database.authority.failures.listByRun(runId), []);
+    const commandId = lifecycleCommandId("cancel", { runId, generation: held.claimGeneration });
+    const command = app.database.authority.lifecycleJournal.getCommand(commandId);
+    const audit = app.database.authority.lifecycleJournal.findAuditByCommand(commandId);
+    assert.ok(command !== undefined && "kind" in command && command.kind === "run-lifecycle");
+    assert.ok(audit !== undefined && "kind" in audit && audit.kind === "run-lifecycle");
+    assert.equal(command.operation, "terminalize");
+    assert.deepEqual(audit.request, command);
+    assert.deepEqual(audit.result, { kind: "run", runId, appliedVersion: cancelled.version,
+      terminal: { outcome: "cancelled", endedAt: EXECUTOR_NOW } });
+    const stored = RunResultRecordSchema.parse(app.database.authority.runResults.get(runId));
+    assert.deepEqual(terminalEvidenceResult(stored), {
+      kind: "lifecycle-evidence", outcome: "cancelled", commandId, auditId: audit.auditId,
+      requestFingerprint: command.requestFingerprint, appliedVersion: cancelled.version,
+    });
+    const { envelope } = cancelled;
+    assert.deepEqual([stored.runId, stored.attempt, stored.workflowId, stored.descriptorVersion,
+      stored.contractFingerprint, stored.configFingerprint, stored.configSnapshotId, stored.createdAt],
+    [runId, envelope.attempt, envelope.workflow, envelope.descriptorVersion,
+      envelope.contractFingerprint, envelope.configFingerprint, envelope.configSnapshotId, EXECUTOR_NOW]);
+    assert.deepEqual(stored.dependencies, []);
+    assert.equal(PersonLookupResultSchema.safeParse(stored.result.value).success, false);
+    assert.deepEqual(app.database.authority.runResults.getSettlement(runId, cancelled.version), { run: cancelled, result: stored });
 
     const next = app.start("10000001");
     await app.until(app.ended(next, "done"));

@@ -4,6 +4,8 @@ import dns from "node:dns";
 import { registerHooks, syncBuiltinESMExports } from "node:module";
 import { Socket } from "node:net";
 import { isAbsolute } from "node:path";
+import { fileURLToPath } from "node:url";
+import workerThreads, { type WorkerOptions } from "node:worker_threads";
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { INTERACTIVE_PRELOAD, InteractiveRehearsalRefusedError } from "./interactive-launch.js";
 
@@ -13,6 +15,13 @@ const LOOPBACK: ReadonlySet<unknown> = new Set(["localhost", "127.0.0.1", "::1"]
 const INSTALLED_PORTS: ReadonlySet<unknown> = new Set(Object.values(runtimeProfiles)
   .flatMap(profile => Object.values(profile)).filter(value => typeof value === "number"));
 const REFUSED_KEYCHAIN = `data:text/javascript,${encodeURIComponent('export class Entry { constructor() { throw new Error("interactive-rehearsal-keychain-refused"); } }')}`;
+
+class InteractiveWorker extends workerThreads.Worker {
+  constructor(filename: string | URL, options: WorkerOptions = {}) {
+    super(filename, { ...options,
+      execArgv: ["--require", fileURLToPath(INTERACTIVE_PRELOAD), ...(options.execArgv ?? process.execArgv)] });
+  }
+}
 
 let installed = false;
 export const interactiveIsolationInstalled = (): boolean => installed;
@@ -63,15 +72,18 @@ function refuseUnsafeSettings(file: unknown, settings: unknown): void {
 function guardLookup(owner: typeof dns | typeof dns.promises): void {
   const lookup: unknown = Reflect.get(owner, "lookup");
   if (typeof lookup !== "function") throw refusal("network");
-  Reflect.set(owner, "lookup", (name: unknown, ...rest: unknown[]): unknown =>
-    LOOPBACK.has(name) ? Reflect.apply(lookup, owner, [name, ...rest]) : refuseNetwork());
+  Reflect.set(owner, "lookup", (name: unknown, ...rest: unknown[]): unknown => {
+    const result: unknown = LOOPBACK.has(name) ? Reflect.apply(lookup, owner, [name, ...rest]) : refuseNetwork();
+    return result;
+  });
 }
 
 function guardConnections(): void {
   const connect: unknown = Reflect.get(Socket.prototype, "connect");
   if (typeof connect !== "function") throw refusal("network");
   Reflect.set(Socket.prototype, "connect", function (this: Socket, ...args: unknown[]): unknown {
-    return admitsConnection(args) ? Reflect.apply(connect, this, args) : this.destroy(refusal("network"));
+    const result: unknown = admitsConnection(args) ? Reflect.apply(connect, this, args) : this.destroy(refusal("network"));
+    return result;
   });
   for (const owner of [dns, dns.promises, dns.Resolver.prototype, dns.promises.Resolver.prototype]) {
     for (const name of Object.getOwnPropertyNames(owner)) {
@@ -91,12 +103,14 @@ function guardCommands(): void {
   Reflect.set(ChildProcess.prototype, "spawn", function (this: ChildProcess, options: SpawnOptions): unknown {
     const [name, ...args] = options.args ?? [];
     refuseNodeOptions(options.envPairs ?? []);
-    return Reflect.apply(spawn, this, [{ ...options, args: [name, ...guardedArguments(options.file, args)] }]);
+    const result: unknown = Reflect.apply(spawn, this, [{ ...options, args: [name, ...guardedArguments(options.file, args)] }]);
+    return result;
   });
   Reflect.set(childProcess, "spawnSync", (file: unknown, args: unknown, options: unknown): unknown => {
     const listed = Array.isArray(args), settings = listed ? options : args;
     refuseUnsafeSettings(file, settings);
-    return Reflect.apply(spawnSync, childProcess, [file, guardedArguments(file, listed ? args : []), settings]);
+    const result: unknown = Reflect.apply(spawnSync, childProcess, [file, guardedArguments(file, listed ? args : []), settings]);
+    return result;
   });
   for (const name of ["execSync", "execFileSync"]) Reflect.set(childProcess, name, refuseCommand);
 }
@@ -106,6 +120,7 @@ export function installInteractiveIsolation(): void {
     ? { url: REFUSED_KEYCHAIN, shortCircuit: true } : next(specifier, context) });
   guardConnections();
   guardCommands();
+  Reflect.set(workerThreads, "Worker", InteractiveWorker);
   syncBuiltinESMExports();
   installed = true;
 }

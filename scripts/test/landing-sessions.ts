@@ -32,7 +32,7 @@ export function balanceLandingSessions(files: readonly string[], jobs: number, w
       ((sessions[file] === undefined ? 0 : next.sessions - least.sessions) || next.load - least.load) < 0 ? next : least);
     bin.files.push(file);
     bin.load += weight(file);
-    bin.sessions += sessions[file] ?? 0;
+    if (sessions[file] !== undefined) bin.sessions += sessions[file];
     bin.unknown += Number(unmeasured);
   }
   return bins.map(bin => bin.files.sort());

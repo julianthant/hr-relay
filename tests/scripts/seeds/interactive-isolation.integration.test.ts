@@ -71,6 +71,18 @@ it("keeps the refusals in a forked child and a worker thread", async () => {
   assert.equal(result.stdout.trim(), "interactive-rehearsal-network-refused\ninteractive-rehearsal-network-refused", result.stderr);
 });
 
+it("refuses the keychain before fork and worker application code", async () => {
+  const probe = `try { new (require("@napi-rs/keyring").Entry)("relay", "probe"); console.log("allowed"); }
+    catch (error) { console.log(error.message); }`;
+  const result = await evaluate(`import { fork } from "node:child_process";
+    import { once } from "node:events";
+    import { Worker } from "node:worker_threads";
+    const { workerExecArgv } = await import(${at("src/backend/app/host/backend-entry.ts")});
+    await once(fork(${JSON.stringify(temporaryFile("keychain.cjs", probe))}, [], { execArgv: workerExecArgv(), stdio: "inherit" }), "close");
+    await once(new Worker(${JSON.stringify(probe)}, { eval: true, execArgv: workerExecArgv() }), "exit");`);
+  assert.equal(result.stdout.trim(), "interactive-rehearsal-keychain-refused\ninteractive-rehearsal-keychain-refused", result.stderr);
+});
+
 it.each([
   ["reach its own machine", 'require("node:net").connect(9, "127.0.0.1")', "interactive-rehearsal-network-refused"],
   ["look up a name", 'require("node:dns").lookup("localhost", () => {})', "interactive-rehearsal-network-refused"],

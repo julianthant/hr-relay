@@ -44,7 +44,7 @@ it.each([
   ["dashboard", "a home outside temporary storage", DASHBOARD, () => "/rehearsal/store.home"],
   ["worker", "a home outside temporary storage", WORKER, () => "/rehearsal/store.home"],
   ["dashboard", "another store's home", DASHBOARD, () => `${join(temporary, "other")}.home`],
-] as const)("refuses the %s with %s in place of its own", async (_title, _what, entry, home) => {
+] satisfies [string, string, readonly string[], () => string][])("refuses the %s with %s in place of its own", async (_title, _what, entry, home) => {
   markStore("everyday");
   await assert.rejects(start(entry, home()), { stderr: /interactive-rehearsal-home-refused/u });
   assertUntouched();
