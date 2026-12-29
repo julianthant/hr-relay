@@ -59,10 +59,10 @@ export const DailyRecordsSelectionSchema = z.strictObject({
   to: z.iso.date(),
   workflow: WorkflowIdSchema.optional(),
   workflowIds: z.array(WorkflowIdSchema).min(2).refine(values => new Set(values).size === values.length,
-    { message: "Select distinct workflows." }).transform(values => values.sort()).optional(),
+    { message: "Select distinct workflows." }).overwrite(values => values.sort()).optional(),
   outcome: DailyRecordOutcomeSchema.optional(),
   outcomes: z.array(DailyRecordOutcomeSchema).min(2).max(DailyRecordOutcomeSchema.options.length)
-    .refine(values => new Set(values).size === values.length, { message: "Select distinct results." }).transform(values => values.sort()).optional(),
+    .refine(values => new Set(values).size === values.length, { message: "Select distinct results." }).overwrite(values => values.sort()).optional(),
   sort: z.enum(["person-asc", "person-desc", "workflow-asc", "workflow-desc", "result-asc", "result-desc", "time-asc", "time-desc"]).optional(),
 }).refine(orderedDailyRecordsRange, { message: dailyRecordsRangeMessage })
   .refine(distinctDailyRecordsFilters, { message: "Use either one value or multiple values for each filter." })
