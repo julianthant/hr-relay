@@ -23,6 +23,7 @@ import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/author
 import { verifyStoppedBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { BOUND_FIXTURE_SIGN_IN, boundProfileCredentials, registerBoundProfile, unregisterBoundProfile } from "../../../support/helpers/admission-fixture.js";
 import { createProfileSessionWorld } from "../../../support/helpers/backend/profile-session-world.js";
+import { persistRegistry } from "../../../support/helpers/backend/historical-profile.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 
@@ -303,18 +304,21 @@ it("settles converted matching-person debt through real backups and recovers onl
   let lifetime = originalLifetime;
   const ids = new Map<string, string>();
   const at = "2026-10-15T20:00:00.000Z";
-  for (const role of ["signed-out", "eligible", "held"]) {
+  for (const role of ["eligible", "wiped", "held"]) {
     const session = world.open();
     const person = await world.signUp(session, {
       ...BOUND_FIXTURE_SIGN_IN, email: `${role}@ucsd.edu`, firstName: "Fixture", lastName: "Example", createdAt: at,
     });
     ids.set(role, person.profileId);
-    if (role === "signed-out") {
+    if (role === "eligible") {
       const result = await world.logOut(session, person.token, at);
       assert.equal(result.state, "signed-out");
+      const registry = world.machine.readProfileRegistry();
+      assert.equal(registry.activeProfileId, null);
+      assert.deepEqual(registry.profiles.map(row => [row.profileId, row.credentialState]), [[person.profileId, "saved"]]);
     }
     await session.close();
-    if (role !== "held") createProfileRegistry(world.machine).advanceSession(null);
+    if (role === "wiped") createProfileRegistry(world.machine).advanceSession(null);
   }
   const personId = (role: string) => {
     const id = ids.get(role);
@@ -323,10 +327,15 @@ it("settles converted matching-person debt through real backups and recovers onl
   };
   const eligible = personId("eligible");
   const held = personId("held");
-  const signedOut = personId("signed-out");
+  const wiped = personId("wiped");
   const unregistered = "00000000-0000-4000-8000-000000000001";
+  const registered = world.machine.readProfileRegistry();
+  persistRegistry(world.machine, {
+    ...registered,
+    profiles: registered.profiles.map(row => row.profileId === wiped ? { ...row, credentialState: "wiped" } : row),
+  });
   assert.deepEqual(world.machine.readProfileRegistry().profiles.map(row => [row.profileId, row.credentialState]), [
-    [signedOut, "wiped"], [eligible, "saved"], [held, "saved"],
+    [eligible, "saved"], [wiped, "wiped"], [held, "saved"],
   ]);
   const root = (id: string) => join(world.machineRoot, "profiles", id);
   const receipt = (id: string) => join(root(id), ".startup-inspection.json");
@@ -353,7 +362,7 @@ it("settles converted matching-person debt through real backups and recovers onl
   world.machine.release();
   const source = join(workspace, ".tracker", "data", "shutdown-backup.pending.json");
   const target = join(workspace, ".tracker", "control", "shutdown-backup.pending.json");
-  const debt = [eligible, held, signedOut, unregistered];
+  const debt = [eligible, held, wiped, unregistered];
   const bytes = JSON.stringify({ people: debt }) + "\n";
   const finish = (...people: string[]) => finishBackup(workspace, ["storage", "finish-shutdown-backup", workspace, ...people],
     () => lifetime, completePendingShutdownBackup);
@@ -381,6 +390,12 @@ it("settles converted matching-person debt through real backups and recovers onl
     await assertRuntimeLifetimeHeld(lifetime);
     return;
   }
+  assert.equal(isStartupProfileHeld(lifetime, wiped), false);
+  rmSync(receipt(wiped), { force: true });
+  await finish(wiped);
+  assert.equal(readFileSync(target, "utf8"), bytes);
+  assert.deepEqual(backups(wiped), []);
+  assert.equal(existsSync(receipt(wiped)), false);
   const alterHeldRun = (statement: string) => {
     const raw = new DatabaseSync(join(root(held), "state.db"));
     try { raw.exec(statement); } finally { raw.close(); }
@@ -402,10 +417,10 @@ it("settles converted matching-person debt through real backups and recovers onl
     rmSync(receipt(id), { force: true });
   }
   await finish(...debt);
-  assert.deepEqual(readPendingShutdownBackup(workspace), new Set([held, signedOut]));
+  assert.deepEqual(readPendingShutdownBackup(workspace), new Set([held, wiped]));
   assert.equal(backups(eligible).length, 1);
   assert.equal(existsSync(receipt(eligible)), true);
-  for (const id of [held, signedOut, unregistered]) {
+  for (const id of [held, wiped, unregistered]) {
     assert.deepEqual(backups(id), []);
     assert.equal(existsSync(receipt(id)), false);
   }
@@ -426,20 +441,22 @@ it("settles converted matching-person debt through real backups and recovers onl
   await assertRuntimeLifetimeHeld(lifetime);
   addPendingShutdownBackup(workspace, [eligible]);
   await finish(eligible);
-  assert.deepEqual(readPendingShutdownBackup(workspace), new Set([held, signedOut]));
+  assert.deepEqual(readPendingShutdownBackup(workspace), new Set([held, wiped]));
   assert.equal(backups(eligible).length, 2);
   assert.deepEqual(backups(held), []);
   assert.equal(existsSync(receipt(held)), false);
+  assert.equal(existsSync(receipt(wiped)), false);
   alterHeldRun("UPDATE runs SET envelope_json=json_remove(envelope_json,'$.unrecognizedFixtureField')");
   await lifetime.close();
   lifetime = await runtimeLifetimeLock();
   await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null });
   assert.equal(isStartupProfileHeld(lifetime, held), false);
   rmSync(receipt(held), { force: true });
+  rmSync(receipt(wiped), { force: true });
   const eligibleBackups = backups(eligible);
   const eligibleReceipt = readFileSync(receipt(eligible));
   await finish(held);
-  assert.deepEqual(readPendingShutdownBackup(workspace), new Set([signedOut]));
+  assert.deepEqual(readPendingShutdownBackup(workspace), new Set([wiped]));
   assert.equal(backups(held).length, 1);
   assert.equal(existsSync(receipt(held)), true);
   await verifyBackup(held);
@@ -447,11 +464,11 @@ it("settles converted matching-person debt through real backups and recovers onl
   assert.equal(readFileSync(receipt(eligible)).equals(eligibleReceipt), true);
   addPendingShutdownBackup(workspace, [eligible]);
   await finish(unregistered);
-  assert.deepEqual(readPendingShutdownBackup(workspace), new Set([signedOut, eligible]));
+  assert.deepEqual(readPendingShutdownBackup(workspace), new Set([wiped, eligible]));
   assert.deepEqual(backups(eligible), eligibleBackups);
   assert.equal(backups(held).length, 1);
-  assert.deepEqual(backups(signedOut), []);
-  assert.equal(existsSync(receipt(signedOut)), false);
+  assert.deepEqual(backups(wiped), []);
+  assert.equal(existsSync(receipt(wiped)), false);
   assert.equal(existsSync(source), false);
   await assertRuntimeLifetimeHeld(lifetime);
 });
