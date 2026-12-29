@@ -106,6 +106,24 @@ async function checkSelection(dashboard: DashboardPage) {
   await expect(current).toHaveText("Search Smart HR Transactions");
 }
 
+async function checkSettingsWithHiddenSidebar(dashboard: DashboardPage) {
+  const { page } = dashboard;
+  await dashboard.open();
+  const collapse = page.getByRole("button", { name: "Collapse sidebar" });
+  if (await collapse.isVisible()) await collapse.click();
+  const queue = page.locator(".dashboard-queue-column");
+  await expect(queue).toHaveCSS("margin-top", "44px");
+  const main = await page.locator(".dashboard-workspace > main").boundingBox();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const sections = page.getByRole("navigation", { name: "Settings sections" });
+  await expect(sections).toBeVisible();
+  for (const part of [page.locator(".settings-takeover"), sections, page.locator(".settings-content")]) {
+    await expect.poll(async () => (await part.boundingBox())?.y).toBe(main?.y);
+  }
+  await page.getByRole("button", { name: "Close settings" }).click();
+  await expect(queue).toHaveCSS("margin-top", "44px");
+}
+
 for (const viewport of DESKTOP_VIEWPORTS) {
   test.describe(`workflow sidebar at ${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport, scenario: "live-lifecycle" });
@@ -125,21 +143,8 @@ for (const viewport of DESKTOP_VIEWPORTS) {
       await expect(dashboard.workflows).toBeHidden();
     });
 
-    test("Settings starts at the top edge while the sidebar is hidden, and the Queue keeps its row", async ({ dashboard, page }) => {
-      await dashboard.open();
-      const collapse = page.getByRole("button", { name: "Collapse sidebar" });
-      if (await collapse.isVisible()) await collapse.click();
-      const queue = page.locator(".dashboard-queue-column");
-      await expect(queue).toHaveCSS("margin-top", "44px");
-      const main = await page.locator(".dashboard-workspace > main").boundingBox();
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
-      const sections = page.getByRole("navigation", { name: "Settings sections" });
-      await expect(sections).toBeVisible();
-      for (const part of [page.locator(".settings-takeover"), sections, page.locator(".settings-content")]) {
-        await expect.poll(async () => (await part.boundingBox())?.y).toBe(main?.y);
-      }
-      await page.getByRole("button", { name: "Close settings" }).click();
-      await expect(queue).toHaveCSS("margin-top", "44px");
+    test("Settings starts at the top edge while the sidebar is hidden, and the Queue keeps its row", async ({ dashboard }) => {
+      await checkSettingsWithHiddenSidebar(dashboard);
     });
 
     test("everything clickable shows the hand and everything else the arrow", async ({ dashboard, page }) => {
