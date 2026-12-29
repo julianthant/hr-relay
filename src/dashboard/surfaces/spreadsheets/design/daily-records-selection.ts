@@ -2,9 +2,9 @@ import { useCallback, useContext, useMemo, useRef, useState } from "react";
 import { DailyRecordsViewSchema, type DailyRecordsQuery } from "../../../../models/dashboard/daily-records.js";
 import { PACIFIC_TIME_ZONE } from "../../../../models/dashboard/search-calendar.js";
 import { systemClock } from "../../../../rules/time/clock.js";
-import { useViewState } from "../../../app/navigation/view-route-model.js";
+import { useViewState, type ViewRoute } from "../../../app/navigation/view-route-model.js";
 import { formatLocalDay } from "../../../lib/date-format.js";
-import type { DashboardClient } from "../../../client/index.js";
+import { sameDailyRecordsSelection, type DashboardClient } from "../../../client/index.js";
 import { createPause } from "../../../state/row-wait.js";
 import { ServedClockContext, useClockView } from "../../../state/served-clock.js";
 
@@ -40,15 +40,34 @@ function useRecordsSearch(client: DashboardClient, fresh: boolean) {
   return { text, type, committed: search, pending: text.trim() !== search.text ? waitForSearch : undefined };
 }
 
+type RecordsSelection = NonNullable<ViewRoute["dailyRecords"]>;
+const ANY_WORKFLOW = { workflow: undefined, workflowIds: undefined };
+const ANY_RESULT = { outcome: undefined, outcomes: undefined };
+
+function useKeptSelection({ month, from, to, workflow, workflowIds, outcome, outcomes, sort }: RecordsSelection): RecordsSelection {
+  const next = { month, from, to, workflow, workflowIds, outcome, outcomes, sort };
+  const kept = useRef<RecordsSelection>(next);
+  if (kept.current.month !== month || !sameDailyRecordsSelection(kept.current, next)) kept.current = next;
+  return kept.current;
+}
+
+function patched(selection: RecordsSelection, patch: Partial<RecordsSelection>): RecordsSelection {
+  return {
+    ...selection,
+    ...("workflow" in patch || "workflowIds" in patch ? ANY_WORKFLOW : {}),
+    ...("outcome" in patch || "outcomes" in patch ? ANY_RESULT : {}),
+    ...patch,
+  };
+}
+
 export function useRecordsQuery(client: DashboardClient) {
   const clock = useContext(ServedClockContext);
   const today = useClockView(clock, systemClock.now().toISOString(), pacificDay);
   const [selection, setSaved] = useViewState("dailyRecords", undefined, "replace");
-  const [initial] = useState<NonNullable<typeof selection>>(() => ({ month: today.slice(0, 7), from: today, to: today }));
+  const [initial] = useState<RecordsSelection>(() => ({ month: today.slice(0, 7), from: today, to: today }));
   const [opened] = useState(() => selection === undefined ? initial.from : undefined);
   const { text, type, committed, pending } = useRecordsSearch(client, opened !== undefined);
-  const { month, from, to, workflow, outcome } = selection ?? initial;
-  const saved = useMemo(() => ({ month, from, to, workflow, outcome }), [month, from, to, workflow, outcome]);
+  const saved = useKeptSelection(selection ?? initial);
   const resetSearch = useRef(opened !== undefined);
   const saveDefault = useCallback(() => {
     if (resetSearch.current) {
@@ -59,17 +78,14 @@ export function useRecordsQuery(client: DashboardClient) {
   }, [client, initial, setSaved]);
   const [local, setLocal] = useState<{ saved: typeof saved; committed: typeof committed; query: DailyRecordsQuery }>();
   const draft: DailyRecordsQuery = local?.saved === saved ? local.query : saved;
+  const filters = useKeptSelection(draft);
   const paged = local?.committed === committed;
   const search = committed.text || undefined;
   const offset = paged ? draft.offset : undefined;
   const selectionDigest = paged ? draft.selectionDigest : undefined;
-  const query = useMemo<DailyRecordsQuery>(() => ({
-    month: draft.month, from: draft.from, to: draft.to, workflow: draft.workflow, outcome: draft.outcome,
-    search, offset, selectionDigest,
-  }), [draft.month, draft.from, draft.to, draft.workflow, draft.outcome, search, offset, selectionDigest]);
-  const change = (patch: Partial<typeof saved>) => {
-    const { offset: _offset, selectionDigest: _digest, search: _search, ...selection } = query;
-    const next = { ...selection, ...patch };
+  const query = useMemo<DailyRecordsQuery>(() => ({ ...filters, search, offset, selectionDigest }), [filters, search, offset, selectionDigest]);
+  const change = (patch: Partial<RecordsSelection>) => {
+    const next = patched(filters, patch);
     const parsed = DailyRecordsViewSchema.safeParse(next);
     setLocal({ saved, committed, query: parsed.success ? parsed.data : next });
     if (parsed.success) setSaved(parsed.data);

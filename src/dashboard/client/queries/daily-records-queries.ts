@@ -15,8 +15,12 @@ export interface DailyRecordsQueries {
   exportDailyRecords(request: DailyRecordsExportRequest, signal?: AbortSignal): Promise<SelectionDownload>;
 }
 
+const sameValues = (first: readonly string[] = [], second: readonly string[] = []) => first.join() === second.join();
+
 export function sameDailyRecordsSelection(first: DailyRecordsWire["selection"], second: DailyRecordsWire["selection"]): boolean {
-  return first.from === second.from && first.to === second.to && first.workflow === second.workflow && first.outcome === second.outcome;
+  return first.from === second.from && first.to === second.to && first.sort === second.sort
+    && first.workflow === second.workflow && sameValues(first.workflowIds, second.workflowIds)
+    && first.outcome === second.outcome && sameValues(first.outcomes, second.outcomes);
 }
 
 function matches(query: DailyRecordsQuery, result: DailyRecordsWire): boolean {
@@ -35,7 +39,9 @@ function matches(query: DailyRecordsQuery, result: DailyRecordsWire): boolean {
     && result.rows.every(row => row.day >= selection.from && row.day <= selection.to
       && row.link.runId === row.runId
       && (selection.workflow === undefined || row.workflowId === selection.workflow)
-      && (selection.outcome === undefined || row.outcome === selection.outcome));
+      && (selection.workflowIds === undefined || selection.workflowIds.includes(row.workflowId))
+      && (selection.outcome === undefined || row.outcome === selection.outcome)
+      && (selection.outcomes === undefined || selection.outcomes.includes(row.outcome)));
 }
 
 export function createDailyRecordsQueries(transport: DashboardTransport): DailyRecordsQueries {
@@ -48,7 +54,7 @@ export function createDailyRecordsQueries(transport: DashboardTransport): DailyR
         return result;
       };
       const read = { retry: true, visibleOnly: true };
-      if (query.search !== undefined) {
+      if (query.search !== undefined || query.workflowIds !== undefined || query.outcomes !== undefined) {
         return answered(await transport.requestJson(SEARCH_PATH, { method: "POST", body: JSON.stringify(query), signal }, read));
       }
       const parameters = new URLSearchParams();
