@@ -1,11 +1,39 @@
-import { ChoicePicker, DateInput } from "../../ds/ui.js";
-import type { useDateRangeChoice } from "./date-range-choice-model.js";
+import { useRef } from "react";
+import { ChevronDown } from "lucide-react";
+import {
+  Button, DateInput, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+  Popover, PopoverAnchor, PopoverContent,
+} from "../../ds/ui.js";
+import { focusReturn } from "../../ds/primitives/primitives-date-entry.js";
+import { dsIcon } from "../../ds/theme/tokens.js";
+import { datesLabel, focusTurnedMonth, type useDateRangeChoice } from "./date-range-choice-model.js";
 import "./date-range-choice.css";
 
 type DateRangeChoiceModel = ReturnType<typeof useDateRangeChoice>;
 
-export function DateRangePicker({ dates: { value, options, choose } }: { dates: Pick<DateRangeChoiceModel, "value" | "options" | "choose"> }) {
-  return <ChoicePicker hideLabel label="Dates" className="min-w-[136px]" value={value} options={options} onChange={choose} />;
+export function DateRangePicker({ dates, problem }: { dates: DateRangeChoiceModel; problem: string | undefined }) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const { value, options, choose, editing, close } = dates;
+  const label = datesLabel(dates);
+  return <Popover open={editing} onOpenChange={open => { if (!open) close(true); }}>
+    <PopoverAnchor asChild><span className="inline-flex"><DropdownMenu>
+      <DropdownMenuTrigger asChild><Button ref={trigger} aria-label={`${label} Dates`} className="ds-menu-trigger min-w-[148px] justify-between"
+        iconAfter={<ChevronDown aria-hidden className={dsIcon.md} />}>{label}</Button></DropdownMenuTrigger>
+      <DropdownMenuContent aria-label="Dates" finalFocus={editing ? false : undefined}><DropdownMenuGroup><DropdownMenuRadioGroup value={value ?? ""} onValueChange={choose}>
+        {options.map(option => <DropdownMenuRadioItem closeOnClick key={option.value} value={option.value} aria-label={option.label}>{option.label}</DropdownMenuRadioItem>)}
+      </DropdownMenuRadioGroup></DropdownMenuGroup></DropdownMenuContent>
+    </DropdownMenu></span></PopoverAnchor>
+    <PopoverContent title="Custom date" hideTitle hideClose align="start" className="!w-auto" onCloseAutoFocus={focusReturn(trigger)}
+      onEscapeKeyDown={event => {
+        event.preventDefault();
+        close(false);
+      }}>
+      {editing && <div className="flex flex-col gap-2 p-2 [--ds-row-control-h:32px]" onClickCapture={focusTurnedMonth}>
+        <DateRangeFields dates={dates} inline />
+        <DateRangeProblem dates={dates} problem={problem} />
+      </div>}
+    </PopoverContent>
+  </Popover>;
 }
 
 export function DateRangeFields({ dates: { draft, range, edit, finish }, inline = false }: { dates: DateRangeChoiceModel; inline?: boolean }) {
