@@ -1,4 +1,3 @@
-import { shutdownPhase, shutdownRace } from "../helpers/backend/shutdown-signal-observer.js";
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
@@ -27,17 +26,21 @@ import { capturedInstantClock, systemClock } from "../../../src/rules/time/clock
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
 import { fixtureWorkerLaunch } from "../helpers/backend/dashboard-child-world.js";
 import { scriptedWorkerSpawner } from "../helpers/backend/fake-worker-port.js";
+import { shutdownPhase, verifyShutdownConnection } from "../helpers/backend/shutdown-signal-observer.js";
 import { installFailedUpdateHold } from "../helpers/backend/shutdown-update-hold.js";
 import { installShutdownNoteRace } from "../helpers/backend/dashboard-shutdown-note-race.js";
 
 const [workspace, barrier, fault, capturedAt] = process.argv.slice(2);
 if (workspace === undefined || barrier === undefined) throw new Error("dashboard-signal-child requires <workspace> <barrier>");
+const shutdownRace = fault?.startsWith("shutdown-note-") === true;
 const observed: { lastAuthority?: AuthorityDatabase } = {};
 using _updateHold = fault === "shutdown-note-held" ? installFailedUpdateHold(barrier, () => observed.lastAuthority) : undefined;
 if (shutdownRace) {
   assert.ok(DatabaseSync === sqlite.DatabaseSync, "shutdown-observer-named-constructor-required");
-  using fresh = new DatabaseSync(":memory:");
-  fresh.exec("SELECT 1");
+  verifyShutdownConnection(() => {
+    using fresh = new DatabaseSync(":memory:");
+    fresh.exec("SELECT 1");
+  });
 }
 if (fault === "fail-run-insert") {
   const prepare = Object.getOwnPropertyDescriptors(DatabaseSync.prototype).prepare.value;
