@@ -4,7 +4,7 @@ export async function primeSettings(surface: string, page: Page, control: Locato
   if (surface === "warm Settings") {
     await control.click();
     await expect(content).toBeVisible();
-    await page.getByRole("button", { name: /^(Back to dashboard|Close settings)$/ }).click();
+    await page.getByRole("button", { name: /^(Back to dashboard|Back to app, Close settings)$/ }).click();
     await expect(content).toBeHidden();
   }
 }

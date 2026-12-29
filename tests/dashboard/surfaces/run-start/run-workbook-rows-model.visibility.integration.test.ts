@@ -222,7 +222,7 @@ async function openSettings(dialog: Dialog) {
   await dialog.press("Settings");
   assert.ok(!document.querySelector(".launch-dialog"));
   assert.match(dialog.text(), /Keyboard/u);
-  assert.equal(dialog.disabled("Close settings"), false);
+  assert.equal(dialog.disabled("Back to app, Close settings"), false);
 }
 
 async function resumeRead() {
@@ -231,7 +231,7 @@ async function resumeRead() {
   await h.chooseReference("first");
   await openSettings(dialog);
   assert.equal(reads[0].signal.aborted, true);
-  await dialog.press("Close settings");
+  await dialog.press("Back to app, Close settings");
   assert.deepEqual(reads.map(read => read.id), [a, a]);
   await act(async () => reads[0].reply.resolve(await reads[0].served));
   assert.equal(dialog.disabled("Next"), true);
@@ -252,7 +252,7 @@ it("keeps ready rows, Next and unsaved choices through Settings on Input and cus
   assert.ok(mode);
   await act(async () => mode.click());
   await openSettings(dialog);
-  await dialog.press("Close settings");
+  await dialog.press("Back to app, Close settings");
   assert.equal(dialog.disabled("Next"), false);
   assert.ok(document.querySelector('input[value="rehire"]:checked'));
   await dialog.press("Next");
@@ -261,7 +261,7 @@ it("keeps ready rows, Next and unsaved choices through Settings on Input and cus
   await dialog.press("Next");
   assert.equal(dialog.stage(), "Steps");
   await openSettings(dialog);
-  await dialog.press("Close settings");
+  await dialog.press("Back to app, Close settings");
   assert.equal(dialog.stage(), "Steps");
   assert.equal(dialog.disabled("Start live run"), false);
   await dialog.press("2 Start");
@@ -291,11 +291,11 @@ it("keeps the held Start plan and its visible row refusal across consecutive Set
     planned: [], refused: [{ entry: 1, code: "active-run-exists", message: "Duplicate email refused" }],
   })));
   const refusal = /People · Row 2: first@example\.test already has a run in progress/u;
-  await dialog.press("Close settings");
+  await dialog.press("Back to app, Close settings");
   assert.equal(dialog.stage(), "Start");
   assert.match(dialog.text(), refusal);
   await openSettings(dialog);
-  await dialog.press("Close settings");
+  await dialog.press("Back to app, Close settings");
   assert.match(dialog.text(), refusal);
   assert.equal(dialog.disabled("Start live run"), true);
   assert.deepEqual(reads.map(read => read.id), [a, a]);
@@ -314,7 +314,7 @@ it("preserves a settled row failure through Settings and replaces it only for th
   const failed = /Could not read first\. The data sent was not in the expected form/u;
   assert.match(dialog.text(), failed);
   await openSettings(dialog);
-  await dialog.press("Close settings");
+  await dialog.press("Back to app, Close settings");
   assert.match(dialog.text(), failed);
   assert.equal(dialog.disabled("Retry"), false);
   assert.equal(dialog.disabled("Next"), true);
@@ -323,7 +323,7 @@ it("preserves a settled row failure through Settings and replaces it only for th
   await openSettings(dialog);
   assert.equal(reads[2].signal.aborted, true);
   await act(async () => reads[2].reply.resolve(await reads[2].served));
-  await dialog.press("Close settings");
+  await dialog.press("Back to app, Close settings");
   assert.equal(dialog.disabled("Next"), true);
   assert.doesNotMatch(dialog.text(), /second@example\.test/u);
   await act(async () => reads[3].reply.resolve(await reads[3].served));

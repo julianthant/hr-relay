@@ -109,13 +109,13 @@ it.each([250, 299, 300])("keeps the General opening delay when Settings code arr
     }
     generalLoading(host, false);
     generalDestination(host, opening.href);
-    await click(host, '[aria-label="Close settings"]');
+    await click(host, '[aria-label="Back to app, Close settings"]');
     await advance(100);
     assert.equal(host.querySelectorAll(form).length, 0);
     await click(host, "#settings-gear");
     generalLoading(host, true);
     await advance(250);
-    await click(host, '[aria-label="Close settings"]');
+    await click(host, '[aria-label="Back to app, Close settings"]');
     await click(host, "#settings-gear");
     await advance(50);
     generalLoading(host, true);
@@ -132,7 +132,7 @@ it.each([250, 299, 300])("keeps the General opening delay when Settings code arr
     generalDestination(host, opening.href);
     await advance(1);
     assert.equal(host.querySelectorAll(form + " " + leaf).length, 0);
-    await click(host, '[aria-label="Close settings"]');
+    await click(host, '[aria-label="Back to app, Close settings"]');
     await click(host, "#settings-gear");
     assert.ok(host.querySelector("form.settings-compact-form"));
     assert.equal(requests, 4);

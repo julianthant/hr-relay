@@ -255,7 +255,7 @@ it("closes an outstanding Settings read opened from Assistant and loads a fresh 
   });
   await activate(await openFromAssistant());
   await vi.waitFor(() => assert.equal(reads.length, 1));
-  const close = document.querySelector<HTMLElement>('[aria-label="Close settings"]');
+  const close = document.querySelector<HTMLElement>('[aria-label="Back to app, Close settings"]');
   assert.ok(close);
   await activate(close);
   assert.equal(document.querySelector("#dashboard-settings-content") === null, true);
