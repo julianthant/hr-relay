@@ -133,6 +133,7 @@ function shallowEqual(left: object, right: object): boolean {
 function ownsRun(props: QueueRowProps, id: string): boolean {
   return Boolean(String(props.surface.runId) === id || props.itemGroup?.attempts.some(attempt => String(attempt.runId) === id)
     || props.members?.some(member => String(member.runId) === id)
+    || props.itemGroup?.startedTogether?.people.some(item => item.attempts.some(attempt => String(attempt.runId) === id))
     || props.batch?.items.some(item => item.attempts.some(attempt => attempt.runId === id)));
 }
 
@@ -160,6 +161,12 @@ function sameBatch(before: QueueBatch | undefined, after: QueueBatch | undefined
   return before.key === after.key && sameRows(before.members, after.members) && sameRows(before.history, after.history);
 }
 
+function sameItem(before: QueueItemGroup | undefined, after: QueueItemGroup | undefined): boolean {
+  const started = (item: QueueItemGroup | undefined) => item?.startedTogether?.people.flatMap(person => person.attempts);
+  return sameRows(before?.attempts, after?.attempts) && before?.startedTogether?.filtered === after?.startedTogether?.filtered
+    && sameRows(started(before), started(after));
+}
+
 function samePeople(before: QueueRowProps, after: QueueRowProps): boolean {
   if (!sameRows(before.members, after.members)) return false;
   const people = new Set(after.members);
@@ -177,7 +184,7 @@ export function queueRowPropsEqual(before: QueueRowProps, after: QueueRowProps):
   const { selectedRunId: beforeSelected, kept: beforeKept, ...beforeView } = beforeState;
   const { selectedRunId: afterSelected, kept: afterKept, ...afterView } = afterState;
   if (!shallowEqual(beforeProps, afterProps) || !shallowEqual(beforeHandlers, afterHandlers) || !shallowEqual(beforeView, afterView)) return false;
-  if (!sameBatch(beforeBatch, afterBatch) || !sameRows(beforeItem?.attempts, afterItem?.attempts) || !samePeople(before, after)) return false;
+  if (!sameBatch(beforeBatch, afterBatch) || !sameItem(beforeItem, afterItem) || !samePeople(before, after)) return false;
   if (beforeKept !== afterKept && (after.batch !== undefined || after.surface.surfaceKind === "operation")) return false;
   if (beforeSelected === afterSelected) return true;
   return !rowBelongsTo(after, beforeSelected) && !rowBelongsTo(after, afterSelected);

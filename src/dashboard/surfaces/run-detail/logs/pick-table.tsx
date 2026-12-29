@@ -24,7 +24,7 @@ const SOURCE = "relative @min-[421px]:pl-6";
 function CapturedRow({ id, comparison, index }: { id: string; comparison: RosterComparison; index: number }) {
   const { label } = comparison.sources[index];
   return <div id={id} className="flex min-w-0 flex-col gap-2">
-    <p className="m-0 text-body text-ui-secondary">{label}</p>
+    <p className="m-0 text-body text-ui-secondary [overflow-wrap:anywhere]">{label}</p>
     <Table label={label} kind="compare" on="panel" density="tight">
       <THead className="sr-only"><TR><TH>Field</TH><TH>Value</TH></TR></THead>
       <TBody>{comparison.fields.map(field => <TR key={field.id}>
@@ -51,11 +51,11 @@ export function RosterComparisonTable({ comparison, table, chosen, onChoose, tex
           <TR><TH scope="row">Row</TH>{sources.map(({ id, label }) => <TD key={id} className={cn(SOURCE, "*:col-span-2")}>{radio(id, label)}</TD>)}</TR>
           {differingFields(comparison).map(field => <TR key={field.id}>
             <TH scope="row">{field.label}</TH>
-            {sources.map(({ id, label }, index) => <TD key={id} data-label={label} tone={field.differs ? "attention" : undefined} className={SOURCE}>
+            {sources.map(({ id, cellLabel }, index) => <TD key={id} data-label={cellLabel} tone={field.differs ? "attention" : undefined} className={SOURCE}>
               {field.differs ? <TableDiffers>{field.values[index]}</TableDiffers> : field.values[index]}
             </TD>)}
           </TR>)}
-          <TR><TH scope="row">Full row</TH>{sources.map(({ id, label }) => <TD key={id} data-label={label} className={SOURCE}>
+          <TR><TH scope="row">Full row</TH>{sources.map(({ id, label, cellLabel }) => <TD key={id} data-label={cellLabel} className={SOURCE}>
             <Button type="button" variant="ghost" size="sm" className="-ml-1.5 justify-self-start" aria-label={`${opened === id ? "Hide" : "Show"} ${label}`} aria-expanded={opened === id}
               aria-controls={opened === id ? detailId : undefined} onClick={() => setOpened(opened === id ? undefined : id)}>{opened === id ? "Hide" : "Show"}</Button>
           </TD>)}</TR>

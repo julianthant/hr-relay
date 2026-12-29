@@ -130,7 +130,7 @@ describe("Onboarding captured roster admission and row choice", () => {
     const command = f.choice(parked);
     f.edit(workbook => { workbook.name = "Changed.xlsx"; });
     assert.deepEqual(f.section(parked).referenceChoices?.[0]?.resolution,
-      { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] });
+      { state: "unavailable", code: "WORKBOOK_ROSTER_CHANGED", candidates: [] });
     assert.equal(f.kernel.execute(command).state, "rejected");
   });
   it("refuses an ambiguous Onboarding result before an authenticated roster gate choice", async () => {

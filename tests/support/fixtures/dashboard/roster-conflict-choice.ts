@@ -9,7 +9,7 @@ const LIBRARY_ID = "20000000-0000-4000-8000-000000000002";
 const EVENT_ID = "30000000-0000-4000-8000-000000000003";
 const SAVED = { email: "sample.hire@example.test", sheet: "People" };
 
-type RosterRow = Readonly<{ digest: string; version: number; rowId: string; label: string; rowNumber: number;
+type RosterRow = Readonly<{ digest: string; version: number; rowId: string; label: string; rowNumber?: number;
   legalName: string; livedName?: string; eid?: string; transactionNumber?: string }>;
 export const ROSTER_A: RosterRow = { digest: "a".repeat(64), version: 3, rowId: "person", label: '"Roster A" · People · Row 12', rowNumber: 12,
   legalName: "Sample hire, first spelling", livedName: "Sample lived name" };
@@ -40,11 +40,16 @@ export function rosterConflictChoice(decide: Decide, rows: readonly RosterRow[] 
 const COLUMNS = [["row", "Row"], ["email", "Email"], ["fullName", "Legal name"], ["livedName", "Lived name"], ["eid", "Employee ID"], ["transactionNumber", "Transaction Number"]]
   .map(([id, label]) => ({ id, label }));
 
+const TYPED = { label: "Enter row number", placeholder: "Row number", pattern: "^[1-9]\\d*$" };
+const numbered = (picks: ReturnType<typeof rosterPicks>) => picks.every(({ rowNumber }, index) =>
+  rowNumber !== undefined && picks.findIndex(pick => pick.rowNumber === rowNumber) === index);
+
 const serve: Decide = (title, action, picks) => projectDecision("pick-row", [{ id: "confirm", send: { via: "action", actionKey: action.key },
   input: { kind: "candidate", table: { title, columns: COLUMNS,
-    rows: picks.map(({ referenceDigest, sheetId, rowId, label, rowNumber, values }) => ({ id: `${referenceDigest}/${sheetId}/${rowId}`, name: label, sheetId, rowId, rowNumber,
+    rows: picks.map(({ referenceDigest, sheetId, rowId, label, rowNumber, values }) => ({ id: `${referenceDigest}/${sheetId}/${rowId}`, name: label, sheetId, rowId,
+      ...(rowNumber === undefined ? {} : { rowNumber }),
       cells: [{ columnId: "row", value: label }, ...values.map(({ fieldId, value }) => ({ columnId: fieldId, value: value ?? "" }))] })),
-    typed: { label: "Enter row number", placeholder: "Row number", pattern: "^[1-9]\\d*$" } } } }],
-  { title: "Which row should Relay use?", context: "2 rows match this person." });
+    ...(numbered(picks) ? { typed: TYPED } : {}) } } }],
+  { title: "Which row should Relay use?", context: `${String(picks.length)} rows match this person.` });
 
 export const servedRosterConflict = (rows?: readonly RosterRow[], saved?: typeof SAVED) => rosterConflictChoice(serve, rows, undefined, saved);

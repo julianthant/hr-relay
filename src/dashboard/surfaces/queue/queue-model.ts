@@ -10,11 +10,17 @@ export type QueueSurfaceWire = z.infer<typeof QueueSurfaceWireSchema>;
 export type OperationSurfaceWire = Extract<QueueSurfaceWire, { surfaceKind: "operation" }>;
 export type LinkedRunWire = QueueSurfaceWire["linkedRuns"][number];
 
+interface StartedTogether {
+  readonly people: readonly QueueItemGroup[];
+  readonly filtered: boolean;
+}
+
 export interface QueueItemGroup {
   readonly key: string;
   readonly attempts: readonly QueueSurfaceWire[];
   readonly representative: QueueSurfaceWire;
   readonly dayNumberByRunId: ReadonlyMap<string, number>;
+  readonly startedTogether?: StartedTogether;
 }
 
 interface RowInfoFact {

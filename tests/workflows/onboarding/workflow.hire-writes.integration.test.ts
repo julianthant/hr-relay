@@ -326,7 +326,7 @@ describe("public onboarding write execution", () => {
     h.edit(workbook => { workbook.sheets[1].rows[1].cells[1].value = "Renamed Hire"; });
     assert.equal(h.kernel.execute(outdated).state, "rejected");
     const resolution = h.section(root).referenceChoices?.[0]?.resolution;
-    assert.deepEqual(resolution, { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] });
+    assert.deepEqual(resolution, { state: "unavailable", code: "WORKBOOK_ROSTER_CHANGED", candidates: [] });
     assert.equal(h.database.authority.gateResults.listByRun(root.envelope.runId).length, 0);
     assert.equal(h.database.authority.runs.get(root.envelope.runId)?.lifecycle.state, "parked-gate");
     assert.deepEqual(h.library.read(h.id).workbook.sheets.map(sheet => sheet.rows[1].cells.slice(1).map(cell => cell.value)),

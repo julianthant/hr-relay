@@ -3,6 +3,7 @@ import { dsText } from "../../ds/theme/tokens.js";
 import { Tooltip } from "../../ds/ui.js";
 import { StartedByLine } from "../run-detail/run-state-chips.js";
 import { OutcomeActionButton } from "../shared/actions/actions.js";
+import { ReviewCount } from "./queue-chips.js";
 import { GroupMemberList, SoloWord } from "./queue-members.js";
 import { RowFacts } from "./queue-row-header.js";
 import type { RowView } from "./queue-row-model.js";
@@ -35,6 +36,7 @@ function StatusLine({ row, derived }: { row: QueueRowProps; derived: RowDerived 
     <SoloWord line={derived.solo} />
     <Sentence sentence={derived.sentence} />
     {steps !== undefined && <span data-queue-step-count className="ml-auto shrink-0 tabular-nums text-[color:var(--ds-fg-muted)]">{steps.count}</span>}
+    {derived.review !== undefined && <ReviewCount review={derived.review} />}
     <OutcomeActionButton
       actions={derived.actions}
       target={{ runId: surface.runId, expectedVersion: surface.rowRevision }}

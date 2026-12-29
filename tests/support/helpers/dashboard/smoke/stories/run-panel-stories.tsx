@@ -31,7 +31,7 @@ import {
   COMPARISONS, HIRE_REVIEW, LONG_PICK, ONE_PICK, REVIEW_CARDS, INTERRUPTED_STEPS, RUN_DECISIONS, captureImage, captureOf, captureStep, decisionSteps, exampleDecision, exampleScenario,
 } from "../../../../fixtures/dashboard/run-panel-story-fixtures.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
-import { DECISION_READY, duoPanel, noop, panel, READY, rosterPanel } from "./run-panel-host.js";
+import { DECISION_READY, duoPanel, noop, panel, READY, ROSTER_PICKS } from "./run-panel-host.js";
 import { FOUND } from "./run-found-stories.js";
 import { MEMBER } from "./run-member-stories.js";
 import { StoryFrame } from "./story-frame.js";
@@ -111,7 +111,7 @@ const DECISION: Record<RunDecisionType, Story> = {
 };
 const PICK = {
   "long-values": decisionStory("Several people with long names to pick from", LONG_PICK), "one-candidate": decisionStory("One person to pick", ONE_PICK),
-  "roster-conflict": rosterPanel("An Onboarding run waiting on two roster rows that disagree"),
+  ...ROSTER_PICKS,
   "hire-review": decisionStory("Unconfirmed matches to pick from before a hire", HIRE_REVIEW),
 } satisfies Record<string, Story>;
 const COMPARE = {

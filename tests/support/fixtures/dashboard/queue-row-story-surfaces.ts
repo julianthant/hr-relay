@@ -76,6 +76,24 @@ export function queueStoryRow(status: QueueStatus, seed: number, overrides: Reco
   });
 }
 
+const ONBOARDING_START = {
+  workflowId: "onboarding",
+  subtitle: { state: "absent", reason: "a hire has no second identifier" },
+  pipeline: [{ id: "crm-data", label: "Read and validate hire data", state: "active" }],
+  session: { state: "present", itemScope: "workflow", sessionId: uuid(90),
+    presentation: { layout: "items", groupInQueue: true, version: 1, startedAt: "2026-08-14T16:38:00.000Z" } },
+};
+const hire = (status: QueueStatus, seed: number, minute: number, overrides: Record<string, unknown>) =>
+  queueStoryRow(status, seed, { ...ONBOARDING_START, startedAt: `2026-08-14T16:${String(minute)}:00.000Z`, ...overrides });
+
+export const QUEUE_STORY_FAILED_HIRE = hire("failed", 95, 37, { title: "Avery Stone", itemId: uuid(5093), cardLine: "CRM record not found" });
+export const QUEUE_STORY_HIRES: readonly QueueSurfaceWire[] = [
+  hire("awaiting-approval", 91, 38, { title: "Morgan Bailey", cardLine: "Review the hire" }),
+  hire("running", 92, 39, { title: "Casey Taylor", liveMessage: { state: "present", value: "Reading hire data" } }),
+  hire("awaiting-approval", 93, 40, { title: "Avery Stone", attempt: 2, cardLine: "Review the hire" }),
+  hire("queued", 94, 41, { title: "Jamie Lane" }),
+];
+
 const GROUP_SEED = 40;
 const MEMBERS: readonly { seed: number; status: QueueStatus; title: string }[] = [
   { seed: 41, status: "done", title: "Alvarez, Maria" },

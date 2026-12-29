@@ -9,10 +9,14 @@ import type { LogDecisionAnswer } from "../../../../src/dashboard/surfaces/run-d
 import { ROSTER_CONFLICT_RUN } from "./roster-conflict-run.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
-const ROW_A = "Roster A · Hires · Row 12";
-const ROW_B = "Roster B · Hires · Row 8";
+const ROW_A = '"Onboarding_hires_academic_personnel_2026" · Hires · Row 12';
+const ROW_B = '"Roster B" · Hires · Row 8';
 let root: Root | undefined;
-afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); });
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = undefined;
+  document.body.replaceChildren();
+});
 
 async function drawDecision() {
   const answers: LogDecisionAnswer[] = [];

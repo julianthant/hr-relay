@@ -7,15 +7,17 @@ import { ROSTER_A, ROSTER_B, servedRosterConflict } from "./roster-conflict-choi
 
 const EMAIL = "casey.hire@example.test";
 const SHEET = "Hires";
+const LONG_WORKBOOK = "Onboarding_hires_academic_personnel_2026";
 const WAITING_SINCE = "2026-01-01T09:31:03.000Z";
 const GATE_RECORD_ID = "40000000-0000-4000-8000-000000000004";
 const GATE_LABEL = "Choose roster row";
 const REFERENCE_STAGE = "reference-check";
 
 const ROWS = [
-  { ...ROSTER_A, label: `Roster A · ${SHEET} · Row 12`, legalName: "Casey", livedName: "Cas" },
-  { ...ROSTER_B, label: `Roster B · ${SHEET} · Row 8`, legalName: "Kasey", livedName: "Cas" },
+  { ...ROSTER_A, label: `"${LONG_WORKBOOK}" · ${SHEET} · Row 12`, legalName: "Casey", livedName: "Cas" },
+  { ...ROSTER_B, label: `"Roster B" · ${SHEET} · Row 8`, legalName: "Kasey", livedName: "Cas" },
 ];
+const SHARED_NUMBER_ROWS = [ROWS[0], { ...ROWS[1], label: `"Roster B" · ${SHEET} · Row 12`, rowNumber: 12 }];
 
 function onboardingStages() {
   const workflow = WorkflowExplorerWireSchema.parse(wireJson).workflows.find(({ id }) => String(id) === "onboarding");
@@ -29,8 +31,8 @@ function onboardingStages() {
   }));
 }
 
-function waitingRun() {
-  const { choice, resolution: { target } } = servedRosterConflict(ROWS, { email: EMAIL, sheet: SHEET });
+function waitingRun(rows: typeof ROWS) {
+  const { choice, resolution: { target } } = servedRosterConflict(rows, { email: EMAIL, sheet: SHEET });
   const { native } = choice;
   const { runId, attempt, traceId } = native;
   const steps = onboardingStages();
@@ -50,4 +52,5 @@ function waitingRun() {
   return projectRunLogs({ detail, logs: logs.payload, sections: [workbooks], unavailableEvidence: [] }, { artifactUrl: () => "unused" });
 }
 
-export const ROSTER_CONFLICT_RUN = { name: EMAIL, ...waitingRun() };
+export const ROSTER_CONFLICT_RUN = { name: EMAIL, ...waitingRun(ROWS) };
+export const ROSTER_SHARED_NUMBER_RUN = { name: EMAIL, ...waitingRun(SHARED_NUMBER_ROWS) };

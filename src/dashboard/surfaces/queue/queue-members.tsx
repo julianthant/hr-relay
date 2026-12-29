@@ -15,6 +15,7 @@ import {
 } from "./queue-members-model.js";
 import { queueRowTitle, type OperationSurfaceWire, type QueueSurfaceWire } from "./queue-model.js";
 import type { QueueBatch } from "./queue-batches-model.js";
+import { holdsSelection } from "./queue-review-model.js";
 import { QueueButtons } from "./queue-row-actions.js";
 import { linkedRunLinks, rowFacts, type RunLink } from "./queue-row-model.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
@@ -145,8 +146,7 @@ type MemberGroup = Readonly<{ key: string; fold: MembersFold }>;
 function memberSelected(line: QueueMemberLine, state: QueueViewState): boolean {
   const { kept } = state;
   if (kept !== undefined && (line.kind === "record" ? kept.has(line.key) : line.item.attempts.some(attempt => kept.has(String(attempt.runId))))) return true;
-  if (line.kind === "record") return state.selectedMember !== undefined && queueMemberKey(state.selectedMember) === line.key;
-  return line.item.attempts.some(attempt => String(attempt.runId) === state.selectedRunId);
+  return holdsSelection(line, state);
 }
 
 function LoadedNote({ loaded, total }: Readonly<{ loaded: number; total: number }>) {

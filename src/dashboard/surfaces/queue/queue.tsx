@@ -16,6 +16,7 @@ import { queueItemLayout, type QueueBatch } from "./queue-batches-model.js";
 import { heldBands, keptSelection, queueBands, queueLines, rowHolds, useHeldPlaces, type KeptSelection, type StartFailure } from "./queue-lines-model.js";
 import { QueueLineList, type QueueLineContext } from "./queue-lines.js";
 import type { LinkedRunWire, QueueSurfaceWire } from "./queue-model.js";
+import { withStartedTogether } from "./queue-review-model.js";
 
 export interface QueueViewState {
   selectedRunId?: string;
@@ -101,6 +102,7 @@ export const QueuePanel = memo(function QueuePanel({
   const selection = [...(selectedRunId === undefined ? [] : [selectedRunId]), ...(selectedMember === undefined ? [] : [queueMemberKey(selectedMember)])];
   const bands = heldBands(queueBands(displayTop, membersOf, { sort, ...(order === undefined ? {} : { order }), ...(drawnGroup === undefined ? {} : { group: drawnGroup }), nowIso: sortNowIso }), held);
   const lines = queueLines(bands, { open: doneOpen, folds: filter === undefined }, row => [...selection, ...(kept ?? [])].some(id => rowHolds(row, id, itemByRunId, membersOf)), failedStarts);
+  const listedItems = withStartedTogether(itemByRunId, bands.flatMap(band => band.rows), { sort, order, group: drawnGroup, nowIso: sortNowIso, filter });
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const list = useRef<VirtuosoHandle>(null);
   useEffect(() => {
@@ -110,7 +112,7 @@ export const QueuePanel = memo(function QueuePanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new selection scrolls; live reorders must not pull the view back
   }, [selectedRunId]);
   const ctx: QueueLineContext = { onToggleDone: () => { setDoneOpen(open => !open); },
-    state: { ...state, ...(kept === undefined ? {} : { kept }) }, handlers, actionsOf, workflowLabelOf, outcomes, itemByRunId, membersOf };
+    state: { ...state, ...(kept === undefined ? {} : { kept }) }, handlers, actionsOf, workflowLabelOf, outcomes, itemByRunId: listedItems, membersOf };
   const body = (
     <div ref={setScroller} data-queue-scroll className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-3"
       onPointerEnter={() => { hold(bands, drawnGroup); }}

@@ -403,6 +403,13 @@ Before the first choice, Relay checks that the run's workflow version, contract 
 input match the registered workflow. On a mismatch the picker is unavailable and the choice is refused. Both use the `WORKBOOK_RUN_OUTDATED`
 text, which tells the operator to cancel the run and start it again.
 
+While an Onboarding hire waits for a roster row, `readRosterSources` in `src/backend/runs/workbook-operations.ts` checks each captured
+roster in one read, both for the picker and for the reason it is unavailable. `WORKBOOK_ROSTER_CHANGED` needs a saved revision newer
+than the one the run captured, every other captured roster readable, and distinct row labels in the current rosters. It tells the
+operator to check the rosters, cancel only this hire if Cancel run is offered and start a new run. No matching row, a removed or
+missing roster and identical row labels keep `WORKBOOK_ROW_CHOICE_UNAVAILABLE`. Corrupt content fails the read. The code changes no
+refusal, starts nothing and cancels nothing.
+
 Candidate projection, operator resolution and execution authentication use the same registration. Resolution checks the retained source digest, workbook type and current
 revision before recording an operator selection. Historical choices retain their recorded evidence.
 

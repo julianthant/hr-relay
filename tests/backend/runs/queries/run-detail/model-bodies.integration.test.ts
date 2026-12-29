@@ -175,7 +175,7 @@ async function workbookEdit() {
   assert.equal(before.candidates.length, 2);
   const command = f.choice(run);
   f.edit(book => { book.sheets[0].rows[1].cells[0].value = "other@example.test"; });
-  assert.deepEqual(choice(), { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] });
+  assert.deepEqual(choice(), { state: "unavailable", code: "WORKBOOK_ROSTER_CHANGED", candidates: [] });
   assert.ok(f.library.read(f.id).version > before.target.workbookVersion);
   assert.equal(f.kernel.execute(command).state, "rejected");
 }

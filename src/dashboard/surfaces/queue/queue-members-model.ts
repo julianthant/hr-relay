@@ -120,17 +120,19 @@ function byTier(a: QueueMemberLine, b: QueueMemberLine): number {
   return MEMBER_TIER[dsStatusOf(memberLineStatus(a))] - MEMBER_TIER[dsStatusOf(memberLineStatus(b))];
 }
 
-export function queueMemberLines(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): readonly QueueMemberLine[] {
-  if ("kind" in surface) return surface.items.map(item => ({ kind: "run" as const, key: item.key, item })).sort(byTier);
+export function servedMemberLines(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): readonly QueueMemberLine[] {
+  if ("kind" in surface) return surface.items.map(item => ({ kind: "run" as const, key: item.key, item }));
   const open = members.filter(member => !surface.recordMembers?.runIds.includes(member.runId));
   const runs: QueueMemberLine[] = groupQueueAttempts(open.filter(member => member.surfaceKind !== "operation")).map(item => ({ kind: "run", key: item.key, item }));
-  const nested = open.flatMap(member => member.surfaceKind === "operation" ? queueMemberLines(member, membersOf?.get(member.runId) ?? [], membersOf) : []);
+  const nested = open.flatMap(member => member.surfaceKind === "operation" ? servedMemberLines(member, membersOf?.get(member.runId) ?? [], membersOf) : []);
   const pending = surface.recordMembers && new Set(members.filter(run => run.needsSaveAnswer).map(run => run.runId));
   const records: QueueMemberLine[] = (surface.recordMembers?.members ?? []).map(member => ({
     kind: "record", key: queueMemberKey(queueMemberSelection(member)), member, needsSaveAnswer: pending?.has(member.target.runId),
   }));
-  return [...new Map([...runs, ...nested, ...records].map(line => [line.key, line])).values()].sort(byTier);
+  return [...new Map([...runs, ...nested, ...records].map(line => [line.key, line])).values()];
 }
+
+export const queueMemberLines = (...args: Parameters<typeof servedMemberLines>): readonly QueueMemberLine[] => servedMemberLines(...args).toSorted(byTier);
 
 function accessibleName(name: string, workflow: string, status: string): string {
   return `${name}, ${workflow}, ${status.toLowerCase()}`;

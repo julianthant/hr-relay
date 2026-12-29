@@ -271,6 +271,24 @@ approval”. The status icon’s tooltip and screen-reader text say “Needs Duo
 of the row and its open button include “Needs Duo” during that wait or “Starting” during startup.
 A batch has a group label and an expand control instead of a row open button.
 
+A review count opens the next person who waits for a review (`surfaces/queue/queue-review-model.ts`). A group
+or batch counts its own people. Separate cards of one start, such as Onboarding hires started together, share
+one count on the first waiting card shown.
+
+- It counts runs and records in `awaiting-approval`. It leaves out Duo waits, unanswered saves, unconfirmed
+  writes, Ready records, unavailable workflows and unreadable records.
+- People in a group open in served order. Hires open in the order the cards are drawn, including the chosen
+  sort, Group by and held places. The search starts after the open person and wraps to the first.
+  An answered hire that leaves Needs you keeps its turn by start time. Hires queued at the same instant keep
+  served order.
+- A person opens at the latest attempt. A record opens at the run it waits on and counts as open only while
+  that exact run is selected.
+- Under a status filter, a start counts only the hires shown and the count says "shown". A record whose
+  waiting run is not loaded, or a group member that is not loaded, is not offered; the count says "loaded"
+  and its label gives the number missing. A start has no served total, so hires on another day are not counted.
+- The count selects through the same handlers as a card or a person line. It sends no command and confirms
+  nothing. A kept day has no count.
+
 The focus toolbar sorts and filters the same row population. In Options, the Status menu lists Interrupted under Failed with its own count.
 Focus mode and expanded wells are view coordinates; the queue has no bulk selection.
 A Queue row can carry up to three [workflow facts](workflow-model.md):

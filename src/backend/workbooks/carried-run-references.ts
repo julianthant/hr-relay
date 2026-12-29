@@ -5,7 +5,7 @@ import type { z } from "zod";
 import { WorkbookReferenceReadRequestSchema, WorkbookReferenceReadSchema, encodeWorkbookReference } from "../../models/processing/workbooks/read-reference.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
-import { projectCarriedKeyedReference, readReferenceRows } from "./reference-rows.js";
+import { projectCarriedKeyedReference, readReferenceRows, readWorkbookAtRevision } from "./reference-rows.js";
 import { WorkbookLibraryError } from "./workbook-library-error.js";
 import { verifyCurrentWorkbookReference, type WorkbookLibraryRepository } from "./workbook-library-service.js";
 
@@ -37,6 +37,14 @@ function liveReference(repository: WorkbookLibraryRepository, bound: SchemaBound
 export function liveRunWorkbookReference(repository: WorkbookLibraryRepository, bound: SchemaBoundCanonicalValue) {
   const reference = liveReference(repository, bound);
   return { reference, ...verifyCurrentWorkbookReference(repository, reference) };
+}
+
+export function readRunWorkbookSource(repository: WorkbookLibraryRepository, bound: SchemaBoundCanonicalValue) {
+  const reference = liveReference(repository, bound), { request, snapshot } = reference;
+  if ("mode" in request || !("sheetId" in request) || snapshot.type.keyFieldId === null) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+  const { current, changed } = readWorkbookAtRevision(repository, snapshot.libraryId, snapshot.version);
+  if (!changed) readReferenceRows({ workbook: current.workbook, request, snapshot, mode: "current", normalizeKey: key => key });
+  return { reference, current, changed };
 }
 
 export function retainedRunWorkbookRows(repository: WorkbookLibraryRepository, bound: SchemaBoundCanonicalValue, options: RowOptions = {}) {

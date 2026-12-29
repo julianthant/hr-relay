@@ -8,7 +8,7 @@ import { LogPanel } from "../../../../../../src/dashboard/surfaces/run-detail/lo
 import type { LogStep } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import type { LogTimelineStage } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
 import { OperatorLabelContext } from "../../../../../../src/dashboard/state/operator-label.js";
-import { ROSTER_CONFLICT_RUN } from "../../../../fixtures/dashboard/roster-conflict-run.js";
+import { ROSTER_CONFLICT_RUN, ROSTER_SHARED_NUMBER_RUN } from "../../../../fixtures/dashboard/roster-conflict-run.js";
 import { withInlineCaptures } from "../../../../fixtures/dashboard/run-panel-story-fixtures.js";
 import type { Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
@@ -75,7 +75,12 @@ export function duoPanel(timeline: readonly LogTimelineStage[], nowIso: string):
   return panel("A run waiting for the Duo sign-in", { ...view, status: <RunStateChips row={row} /> });
 }
 
-export function rosterPanel(title: string): Story {
-  const row = queueStoryRow("awaiting-approval", 45, { workflowId: "onboarding", title: ROSTER_CONFLICT_RUN.name });
-  return panel(title, { ...ROSTER_CONFLICT_RUN, status: <RunStateChips row={row} /> }, DECISION_READY);
+function rosterPanel(title: string, run: typeof ROSTER_CONFLICT_RUN): Story {
+  const row = queueStoryRow("awaiting-approval", 45, { workflowId: "onboarding", title: run.name });
+  return panel(title, { ...run, status: <RunStateChips row={row} /> }, DECISION_READY);
 }
+
+export const ROSTER_PICKS = {
+  "roster-conflict": rosterPanel("An Onboarding run waiting on two roster rows that disagree", ROSTER_CONFLICT_RUN),
+  "roster-shared-number": rosterPanel("An Onboarding run waiting on two roster rows with the same row number", ROSTER_SHARED_NUMBER_RUN),
+} satisfies Record<string, Story>;

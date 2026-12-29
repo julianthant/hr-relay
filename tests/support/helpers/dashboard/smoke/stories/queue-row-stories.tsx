@@ -1,10 +1,10 @@
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { DashboardAccessContext } from "../../../../../../src/dashboard/state/client-context-model.js";
 import type { z } from "zod";
 import type { QueueBusinessOutcome, QueueStatusSchema, QueueSurfaceWireSchema } from "../../../../../../src/models/dashboard/projection.js";
 import { QueuePanel, type QueueFilterScope } from "../../../../../../src/dashboard/surfaces/queue/queue.js";
 import {
-  QUEUE_STORY_GROUP, QUEUE_STORY_MEMBERS, QUEUE_STORY_NOW, QUEUE_STORY_WORKFLOW_LABEL, queueStoryRow,
+  QUEUE_STORY_FAILED_HIRE, QUEUE_STORY_GROUP, QUEUE_STORY_HIRES, QUEUE_STORY_MEMBERS, QUEUE_STORY_NOW, QUEUE_STORY_WORKFLOW_LABEL, queueStoryRow,
 } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
 import { filterQueueSurfaces } from "../../../../../../src/dashboard/surfaces/queue/queue-filter-model.js";
 import { queueItemKey } from "../../../../../../src/dashboard/surfaces/queue/queue-items-model.js";
@@ -18,19 +18,29 @@ type OutcomeTone = QueueBusinessOutcome["tone"];
 const NO_WELLS: ReadonlySet<string> = new Set();
 const GROUP_WELL: ReadonlySet<string> = new Set([queueItemKey(QUEUE_STORY_GROUP)]);
 const select = () => undefined;
+type Handlers = ComponentProps<typeof QueuePanel>["handlers"];
+const HANDLERS: Handlers = { onSelect: select, onRenameTitle: select };
+const LOOKUP = { id: "person-lookup", label: QUEUE_STORY_WORKFLOW_LABEL };
+const ONBOARDING = { id: "onboarding", label: "Onboarding" };
 
-function QueueStory({ surfaces, selectedRunId, openWells = NO_WELLS, filter, listing }: {
+function QueueStory({ surfaces, selectedRunId, openWells = NO_WELLS, filter, listing, workflow = LOOKUP, handlers = HANDLERS }: {
+  workflow?: typeof LOOKUP; handlers?: Handlers;
   listing?: ComponentProps<typeof QueuePanel>["listing"]; filter?: QueueFilterScope; surfaces: readonly QueueSurfaceWire[]; selectedRunId?: string; openWells?: ReadonlySet<string> }) {
   const outcomes = new Map(surfaces.flatMap(surface => surface.outcome === undefined ? [] : [[String(surface.runId), surface.outcome] as const]));
   return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column">
-      <h1 className="sr-only">{QUEUE_STORY_WORKFLOW_LABEL} queue</h1>
-      <QueuePanel surfaces={surfaces} outcomes={outcomes} panel={{ panelLabel: QUEUE_STORY_WORKFLOW_LABEL, onStartRun: select }} listing={filter ? { filter } : listing}
-        state={{ openWells, nowIso: QUEUE_STORY_NOW, panelWorkflowId: "person-lookup", ...(selectedRunId === undefined ? {} : { selectedRunId }) }}
-        handlers={{ onSelect: select, onRenameTitle: select }} actionsOf={surface => surface.actions} workflowLabelOf={() => QUEUE_STORY_WORKFLOW_LABEL} />
+      <h1 className="sr-only">{workflow.label} queue</h1>
+      <QueuePanel surfaces={surfaces} outcomes={outcomes} panel={{ panelLabel: workflow.label, onStartRun: select }} listing={filter ? { filter } : listing}
+        state={{ openWells, nowIso: QUEUE_STORY_NOW, panelWorkflowId: workflow.id, ...(selectedRunId === undefined ? {} : { selectedRunId }) }}
+        handlers={handlers} actionsOf={surface => surface.actions} workflowLabelOf={() => workflow.label} />
     </div>
     <div className="dashboard-log-column" />
   </div></main></StoryFrame>;
+}
+
+function ReviewStory({ selectedRunId, ...story }: Omit<ComponentProps<typeof QueueStory>, "handlers">) {
+  const [open, setOpen] = useState(selectedRunId);
+  return <QueueStory {...story} selectedRunId={open} handlers={{ onSelect: setOpen, onAction: select }} />;
 }
 
 const row = (title: string, surface: QueueSurfaceWire): Story => ({ title, render: () => <QueueStory surfaces={[surface]} /> });
@@ -175,4 +185,20 @@ const ROW = {
   paused: row("A paused run, its current step still", queueStoryRow("running", 15, { pauseControl: { state: "paused", expectedVersion: 15, command: "resume" } })),
 } satisfies Record<"failed-unloaded" | "partial-pair" | "group" | "member" | "buttons" | "long-title-dry-run" | "paused" | "assistant-started" | "assistant-started-live", Story>;
 
-export const QUEUE_ROW_STORIES = defineSurface("queue", { interaction: INTERACTIONS, status: STATUS, outcome: OUTCOME, row: ROW });
+const REVIEW = {
+  start: { title: "Four hires started together, two waiting for review", render: () => <ReviewStory surfaces={QUEUE_STORY_HIRES} workflow={ONBOARDING} />,
+    ready: '[data-queue-review][aria-label="2 need review, open Avery Stone"]' },
+  next: { title: "The first waiting hire open after pressing the count", render: () => <ReviewStory surfaces={QUEUE_STORY_HIRES} workflow={ONBOARDING} />,
+    play: page => page.locator("[data-queue-review]").click(), ready: '[data-queue-review][aria-label="2 need review, open Morgan Bailey"]' },
+  open: { title: "The only waiting hire already open",
+    render: () => <ReviewStory surfaces={QUEUE_STORY_HIRES.slice(1)} workflow={ONBOARDING} selectedRunId={QUEUE_STORY_HIRES[2]?.runId} />,
+    ready: '[data-queue-review][aria-disabled="true"]' },
+  filtered: { title: "A waiting hire under a filter that hides another", render: () => <ReviewStory workflow={ONBOARDING} filter={{ kind: "status", word: "failed" }}
+    surfaces={filterQueueSurfaces([QUEUE_STORY_FAILED_HIRE, ...QUEUE_STORY_HIRES], ["failed"]).surfaces} />,
+    ready: '[data-queue-review][aria-label="1 shown needs review, open Avery Stone"]' },
+  unloaded: { title: "A group with people not loaded, one waiting", render: () =>
+    <ReviewStory surfaces={[QUEUE_STORY_GROUP, { ...QUEUE_STORY_MEMBERS[1], status: "awaiting-approval" }]} />,
+    ready: '[data-queue-review][aria-label="1 loaded needs review, open Okafor, Chinedu, 3 people not loaded"]' },
+} satisfies Record<"start" | "next" | "open" | "filtered" | "unloaded", Story>;
+
+export const QUEUE_ROW_STORIES = defineSurface("queue", { review: REVIEW, interaction: INTERACTIONS, status: STATUS, outcome: OUTCOME, row: ROW });

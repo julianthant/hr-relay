@@ -17,7 +17,7 @@ import { ONBOARDING_ROSTER_GATE_ID } from "../../models/workflows/onboarding/ros
 import { batchReferenceRows, isBatchReferenceWorkflow } from "./workbook-references.js";
 import { onboardingReference, pendingReferenceNative, queuedReferenceNative } from "./workbook-events.js";
 import { authenticateOnboardingRosterExecution, authenticateBatchReferenceExecution, batchReferenceSelections } from "./workbook-audit.js";
-import { referenceOfOperation, rowAnswer, operationEventId, capturedOperations, resolvingEntry, liveRosterSources, liveOperationCandidates, expectedSourceChange } from "./workbook-operations.js";
+import { referenceOfOperation, rowAnswer, operationEventId, capturedOperations, resolvingEntry, readRosterSources, liveOperationCandidates, expectedSourceChange } from "./workbook-operations.js";
 import { resolveReference, resolve, liveBatchCandidates, batchCandidateWire } from "./workbook-resolution.js";
 import { write, writeCopies } from "./workbook-writes.js";
 import { read, readReferenceFields, type RunWorkbookServiceDeps } from "./workbook-reads.js";
@@ -99,7 +99,9 @@ function rosterPicks(repositories: AuthorityRepositories, { group, binding, refe
   let picks: PickCandidate[];
   let anchorVersion: number | undefined;
   try {
-    picks = liveRosterSources(repositories, group, binding.rowKey.email).flatMap(({ member, live }) => {
+    const read = readRosterSources(repositories, group, binding.rowKey.email);
+    if (read.state === "changed") return { state: "unavailable" as const, code: "WORKBOOK_ROSTER_CHANGED" as const, candidates: [] };
+    picks = read.sources.flatMap(({ member, live }) => {
       if (member.digest === reference.digest) anchorVersion = live.version;
       return live.candidates.map(match => ({ sheetId: match.sheetId, rowId: match.rowId,
           label: match.label,
@@ -109,7 +111,7 @@ function rosterPicks(repositories: AuthorityRepositories, { group, binding, refe
     });
   } catch (cause) {
     if (!expectedSourceChange(cause)) throw cause;
-    return { state: "unavailable" as const };
+    return { state: "unavailable" as const, code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE" as const, candidates: [] };
   }
   return { state: "current" as const, picks, anchorVersion };
 }
@@ -129,7 +131,7 @@ function buildReferenceChoices(repositories: AuthorityRepositories, run: RunReco
     return [{ ...base, native, resolution: unavailableChoice(run, ONBOARDING_ROSTER_GATE_ID, answerable) }];
   }
   const available = rosterPicks(repositories, onboarding);
-  if (available.state === "unavailable") return [{ ...base, native, resolution: { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] } }];
+  if (available.state === "unavailable") return [{ ...base, native, resolution: available }];
   const { picks, anchorVersion } = available;
   const candidates = picks.map(({ rowNumber: _rowNumber, ...candidate }) => candidate);
   if (candidates.length === 0 || anchorVersion === undefined) return [{ ...base, native, resolution: { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] } }];

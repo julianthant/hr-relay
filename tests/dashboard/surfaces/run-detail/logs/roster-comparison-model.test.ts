@@ -5,18 +5,31 @@ import { ROSTER_A, ROSTER_B, servedRosterConflict } from "../../../../support/fi
 import { onboardingRosterChoice, workbookReferenceChoice } from "../../../../support/fixtures/workbook-reference-choice.js";
 
 const { choice, resolution } = onboardingRosterChoice();
+const SHARED_B = { ...ROSTER_B, rowNumber: 12, label: '"Roster B" · People · Row 12' };
+const UNNUMBERED_A = { ...ROSTER_A, rowNumber: undefined, label: '"Roster A" · People' };
+const UNNUMBERED_B = { ...ROSTER_B, rowNumber: undefined, label: '"Roster B" · People' };
+const WITHOUT_OWN_NUMBERS: readonly (readonly [string, readonly (typeof ROSTER_A)[]])[] = [
+  ["two rows share a number", [ROSTER_A, SHARED_B]],
+  ["two of three rows share a number", [ROSTER_A, SHARED_B, { ...ROSTER_B, rowId: "other" }]],
+  ["one row has no number", [ROSTER_A, UNNUMBERED_B]],
+  ["no row has a number", [UNNUMBERED_A, UNNUMBERED_B]],
+];
 
 describe("the roster rows an Onboarding run compares", () => {
   it("shows the gallery the same decision the backend serves", () => {
     assert.deepEqual(servedRosterConflict(), onboardingRosterChoice());
   });
 
+  it.each(WITHOUT_OWN_NUMBERS)("shows the gallery the same decision the backend serves when %s", (_case, rows) => {
+    assert.deepEqual(servedRosterConflict(rows), onboardingRosterChoice(rows));
+  });
+
   it("keeps each source's served row ID and marks only the values that differ", () => {
     const comparison = rosterComparison(choice);
     assert.ok(comparison);
     assert.deepEqual(comparison.sources, [
-      { id: `${ROSTER_A.digest}/people/person`, label: '"Roster A" · People · Row 12' },
-      { id: `${ROSTER_B.digest}/people/person`, label: '"Roster B" · People · Row 8' },
+      { id: `${ROSTER_A.digest}/people/person`, label: '"Roster A" · People · Row 12', cellLabel: "Row 12" },
+      { id: `${ROSTER_B.digest}/people/person`, label: '"Roster B" · People · Row 8', cellLabel: "Row 8" },
     ]);
     assert.deepEqual(comparison.fields.map(({ label, values, differs }) => [label, values, differs]), [
       ["Email", ["sample.hire@example.test", "sample.hire@example.test"], false],
@@ -25,6 +38,17 @@ describe("the roster rows an Onboarding run compares", () => {
       ["Employee ID", ["", ""], false],
       ["Transaction Number", ["", ""], false],
     ]);
+  });
+
+  it("labels the values by served row number, not by the workbook's name or the row's position", () => {
+    const named = { ...ROSTER_B, label: '"Row 99" · People · Row 8' };
+    const comparison = rosterComparison(onboardingRosterChoice([named, ROSTER_A]).choice);
+    assert.deepEqual(comparison?.sources.map(({ label, cellLabel }) => [label, cellLabel]), [[named.label, "Row 8"], [ROSTER_A.label, "Row 12"]]);
+  });
+
+  it.each(WITHOUT_OWN_NUMBERS)("labels every value with its full source name when %s", (_case, rows) => {
+    const sources = rosterComparison(onboardingRosterChoice(rows).choice)?.sources;
+    assert.deepEqual(sources?.map(({ cellLabel }) => cellLabel), rows.map(({ label }) => label));
   });
 
   it("joins by identity when the candidates and the served rows arrive in different orders", () => {
@@ -43,7 +67,9 @@ describe("the roster rows an Onboarding run compares", () => {
   it("tells sources with the same name and row number apart by position and keeps every candidate", () => {
     const same = { label: "Roster · People · Row 12", rowNumber: 12 };
     const comparison = rosterComparison(onboardingRosterChoice([{ ...ROSTER_A, ...same }, { ...ROSTER_B, ...same }, { ...ROSTER_B, rowId: "other" }]).choice);
-    assert.deepEqual(comparison?.sources.map(({ label }) => label), ["Roster · People · Row 12 · Choice 1", "Roster · People · Row 12 · Choice 2", ROSTER_B.label]);
+    const names = ["Roster · People · Row 12 · Choice 1", "Roster · People · Row 12 · Choice 2", ROSTER_B.label];
+    assert.deepEqual(comparison?.sources.map(({ label }) => label), names);
+    assert.deepEqual(comparison?.sources.map(({ cellLabel }) => cellLabel), names);
     assert.equal(new Set(comparison?.sources.map(({ id }) => id)).size, 3);
   });
 

@@ -158,7 +158,7 @@ function stateText({ cancelledBy = "operator" }: QueueSurfaceWire, status: Propo
 }
 
 function needLine(surface: QueueSurfaceWire, status: ProposedStatus, need: MemberNeed, outcome: QueueBusinessOutcome | undefined): readonly CardText[] {
-  if (need.count > 0) return stated(`${plural(need.count, "person", "people")} to check`);
+  if (need.count > 0) return stated(`${plural(need.count, "person", "people")} to check`).map(text => need.counted ? { ...text, card: "" } : text);
   const person = need.person === undefined ? [] : statusLine(need.person, status, {});
   return [...person, ...stated(outcome?.label), ...warningLine(warningChip(surface, status, undefined))];
 }

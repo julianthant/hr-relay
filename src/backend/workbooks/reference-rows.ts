@@ -3,6 +3,7 @@ import { encodeWorkbookCellValue, RunWorkbookReferenceSchema, type RunWorkbookRe
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { workbookKey } from "./master-changes.js";
 import { WorkbookLibraryError } from "./workbook-library-error.js";
+import type { WorkbookLibraryRepository } from "./workbook-library-service.js";
 
 type Sheet = SavedWorkbook["workbook"]["sheets"][number];
 type Match = { sheet: Sheet; row: Sheet["rows"][number]; rowNumber: number };
@@ -94,4 +95,11 @@ export function readReferenceRows({ workbook, request, snapshot, mode, normalize
   if (mode === "retained") assertRetainedMatches(snapshot, byId, columns.has(keyField), projectMatch);
   else if (canonicalJsonStringify(readRows(request.keys)) !== canonicalJsonStringify(snapshot.rows)) corrupt();
   return { readRows, matchesFor };
+}
+
+export function readWorkbookAtRevision(repository: WorkbookLibraryRepository, libraryId: string, revision: number) {
+  const current = repository.read(libraryId);
+  if (current === undefined || repository.libraryState(libraryId).removed) throw new WorkbookLibraryError("WORKBOOK_NOT_FOUND");
+  if (current.version < revision) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+  return { current, changed: current.version > revision };
 }

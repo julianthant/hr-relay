@@ -11,6 +11,7 @@ import {
   NO_ACTIONS, NO_MEMBERS, queueMemberKey, queueMemberRollup, type QueueActionsOf, type QueueMemberLine,
 } from "./queue-members-model.js";
 import { useAttentionAnnounce, useQueueRowName, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
+import { groupReview, startReview, type QueueReview } from "./queue-review-model.js";
 import { CutTitleButton } from "./queue-focus.js";
 import { RowMembers, RowProgress, RowText } from "./queue-row-details.js";
 import { RowHeading } from "./queue-row-header.js";
@@ -40,6 +41,7 @@ export interface RowDerived {
   readonly damage: string;
   readonly sentence: CardSentence;
   readonly group?: Readonly<{ key: string; fold: MembersFold }>;
+  readonly review?: QueueReview;
   readonly title: string;
   readonly view: RowView;
 }
@@ -98,6 +100,11 @@ function rowSentence(row: QueueRowProps, view: RowView, { line, rollup }: RowLin
   return cardSentence({ lead: [elsewhereLabel(row, workflowLabel), line === "" ? working : line], line: view.line, full: view.full, ...(rollup === undefined ? {} : { rollup }) });
 }
 
+function rowNeed({ surface, batch, membersOf }: QueueRowProps, members: readonly QueueSurfaceWire[], review: QueueReview | undefined) {
+  const need = batch === undefined ? memberNeed(surface, members, membersOf) : undefined;
+  return need === undefined ? undefined : { ...need, counted: review?.count === need.count };
+}
+
 function deriveRow(row: QueueRowProps): RowDerived {
   const { surface, batch, itemGroup } = row;
   const members = row.members ?? NO_MEMBERS;
@@ -105,17 +112,19 @@ function deriveRow(row: QueueRowProps): RowDerived {
   const actions = batch === undefined ? actionsOf(surface) : [];
   const workflowLabel = row.workflowLabelOf(surface.workflowId);
   const solo = batch === undefined && surface.surfaceKind === "operation" ? soloMember(surface, members, row.membersOf) : undefined;
+  const group = rowGroup(row, solo);
+  const inGroup = groupReview(row, group !== undefined);
   const view = rowPresentation(surface, {
     batch,
     facts: batch === undefined ? rowFacts(surface, solo?.kind === "run" ? solo.item.representative : undefined) : [],
     ...(row.outcome === undefined ? {} : { outcome: row.outcome }),
-    ...(batch === undefined ? { need: memberNeed(surface, members, row.membersOf) } : {}),
+    need: rowNeed(row, members, inGroup),
     ...(itemGroup === undefined ? {} : { bandStatus: itemGroup.representative.status }),
   });
   const title = batch === undefined ? cardTitle(surface, solo, row.state.selectedRunId) : workflowLabel;
   const sentence = rowSentence(row, view, rowLine(row, members, solo, view), workflowLabel);
   const damage = !view.pending && hasDamagedFiling(solo) ? DAMAGED_ENDING : "";
-  return { members, actionsOf, actions, view, title, solo, damage, sentence, selected: rowSelected(row, solo), group: rowGroup(row, solo) };
+  return { members, actionsOf, actions, view, title, solo, damage, sentence, selected: rowSelected(row, solo), group, review: inGroup ?? startReview(row) };
 }
 
 function rowGroup({ surface, batch, itemGroup, state: { openWells } }: QueueRowProps, solo: QueueMemberLine | undefined): RowDerived["group"] {

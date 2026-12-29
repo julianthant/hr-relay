@@ -55,6 +55,17 @@ describe("workbook reference row-choice wire", () => {
       referenceChoices: [{ ...choice, resolution: changed }] }).success, false);
   });
 
+  it("admits a changed roster only as a held choice with no rows or action", () => {
+    const resolution = { state: "unavailable", code: "WORKBOOK_ROSTER_CHANGED", candidates: [] };
+    const parse = (changed: object) => RunWorkbookWritesWireSchema.safeParse({ ...section,
+      referenceChoices: [{ ...choice, resolution: changed }] }).success;
+    assert.equal(parse(resolution), true);
+    for (const changed of [
+      { ...resolution, candidates: [candidate] }, { ...resolution, action }, { ...resolution, target },
+      { ...resolution, source: target.libraryId }, { ...resolution, code: "WORKBOOK_VERSION_CONFLICT" },
+    ]) assert.equal(parse(changed), false);
+  });
+
   it("binds every choice to its run, type, key, reference and exact served action", () => {
     for (const changed of [
       { ...target, runId: UUID_3 }, { ...target, libraryId: UUID_3 },

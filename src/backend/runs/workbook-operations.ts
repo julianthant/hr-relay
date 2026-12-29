@@ -10,7 +10,7 @@ import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js
 import { sha256Hex } from "../../rules/validation/sha256.js";
 import { localDatePart } from "../../rules/time/clock.js";
 import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
-import { liveRunWorkbookReference } from "../workbooks/carried-run-references.js";
+import { liveRunWorkbookReference, readRunWorkbookSource } from "../workbooks/carried-run-references.js";
 import { workbookMatches } from "../workbooks/master-changes.js";
 import { references, type Reference } from "./workbook-references.js";
 
@@ -83,6 +83,14 @@ export function resolvingEntry(entries: readonly WorkbookOperationRecord[], entr
     && candidate.operation.change.kind === "patch" && candidate.operation.change.resolves?.operationId === entry.operation.operationId);
 }
 
+function rowLabel(sheetName: string, rowNumber: number) {
+  return `${sheetName} · Row ${rowNumber}`;
+}
+
+function sourceLabel(workbookName: string, label: string) {
+  return `${JSON.stringify(workbookName)} · ${label}`;
+}
+
 function worksheetCandidates(reference: Reference, key: string, record: SavedWorkbook) {
   const capturedSheet = reference.snapshot.worksheets[0];
   const workbook = encodeSavedWorkbook(record).workbook;
@@ -101,7 +109,7 @@ function worksheetCandidates(reference: Reference, key: string, record: SavedWor
       const column = sheet.columnBindings?.findIndex(binding => binding.fieldId === field) ?? -1;
       return [field, match.row.cells[column]?.value ?? null];
     }));
-    return { sheetId: sheet.id, rowId: match.rowId, values, label: `${sheet.name} · Row ${rowNumber}`, rowNumber };
+    return { sheetId: sheet.id, rowId: match.rowId, values, label: rowLabel(sheet.name, rowNumber), rowNumber };
   });
   return { version: record.version, workbookName: workbook.name, candidates };
 }
@@ -111,16 +119,32 @@ function liveCandidates(repositories: AuthorityRepositories, reference: Readonly
   return worksheetCandidates(live, key, current);
 }
 
-export function liveRosterSources(repositories: AuthorityRepositories, group: ReturnType<typeof references>, key: string) {
-  const sources = group.map(member => {
-    const live = liveCandidates(repositories, member, key);
-    return { member, live: { ...live, candidates: live.candidates.map(candidate => ({ ...candidate,
-      label: group.length > 1 ? `${JSON.stringify(live.workbookName)} · ${candidate.label}` : candidate.label,
-    })) } };
-  });
-  const labels = sources.flatMap(({ live }) => live.candidates.map(candidate => candidate.label));
+function labelledSource(live: ReturnType<typeof worksheetCandidates>, several: boolean) {
+  return { ...live, candidates: live.candidates.map(candidate => ({ ...candidate,
+    label: several ? sourceLabel(live.workbookName, candidate.label) : candidate.label })) };
+}
+
+function requireDistinctLabels(labels: readonly string[]) {
   if (new Set(labels).size !== labels.length) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+}
+
+export function liveRosterSources(repositories: AuthorityRepositories, group: ReturnType<typeof references>, key: string) {
+  const sources = group.map(member => ({ member, live: labelledSource(liveCandidates(repositories, member, key), group.length > 1) }));
+  requireDistinctLabels(sources.flatMap(({ live }) => live.candidates.map(candidate => candidate.label)));
   return sources;
+}
+
+export function readRosterSources(repositories: AuthorityRepositories, group: ReturnType<typeof references>, key: string) {
+  const reads = group.map(member => {
+    const { reference, current, changed } = readRunWorkbookSource(repositories.workbooks, member.bound);
+    const live = labelledSource(worksheetCandidates(reference, key, current), group.length > 1);
+    return { source: changed ? undefined : { member, live }, labels: live.candidates.map(candidate => candidate.label) };
+  });
+  const labels = reads.flatMap(read => read.labels);
+  if (labels.length === 0) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+  requireDistinctLabels(labels);
+  const sources = reads.flatMap(({ source }) => source === undefined ? [] : [source]);
+  return sources.length === reads.length ? { state: "current" as const, sources } : { state: "changed" as const };
 }
 
 export function liveOperationCandidates(repositories: AuthorityRepositories, reference: Readonly<{ bound: SchemaBoundCanonicalValue }>, entry: WorkbookOperationRecord, key: string) {

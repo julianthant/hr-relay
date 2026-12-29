@@ -66,6 +66,21 @@ for (const state of ['unavailable', 'available', 'resolved'] as const) it(`place
   if (state !== 'unavailable') assert.equal(projected.timeline.find(stage => stage.id === 'roster-reference')?.stepId, id);
 });
 
+it('explains a changed roster in Logs with the next step and no control', () => {
+  const original = snapshot('unavailable'), section = original.sections[0];
+  if (section.section !== 'workbook-writes') throw new Error('fixture missing');
+  const [choice] = section.payload.referenceChoices ?? [];
+  const payload = RunWorkbookWritesWireSchema.parse({ ...section.payload, referenceChoices: [{ ...choice,
+    resolution: { state: 'unavailable', code: 'WORKBOOK_ROSTER_CHANGED', candidates: [] } }] });
+  const projected = projectRunLogs({ ...original, sections: [{ ...section, payload }] }, client);
+  const entry = projected.steps.find(step => step.id === workbookReferenceChoiceId(choice))?.entries[0];
+  assert.ok(entry?.kind === 'decision');
+  assert.equal(entry.decision.state, 'failed');
+  assert.equal(entry.decision.message, 'A roster changed after this run started, so its row choice cannot be reused. Check the rosters. '
+    + 'If Cancel run is offered, cancel only this hire and start a new run to review it again.');
+  assert.equal(entry.decision.served, undefined);
+});
+
 it('refuses foreign, conflicting, future-attempt and wrong-gate native joins', () => {
   const original = snapshot('available');
   const section = original.sections[0]; if (section.section !== 'workbook-writes') throw new Error('fixture missing');

@@ -13,7 +13,11 @@ import { onboardingRosterChoice, workbookReferenceChoice } from "../../../../sup
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 type Choice = Parameters<typeof workbookReferenceLogDecision>[0];
 let root: Root | undefined;
-afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); });
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = undefined;
+  document.body.replaceChildren();
+});
 
 async function draw(choice: Choice, onAnswer?: DecisionAnswerHandler) {
   root ??= createRoot(document.body.appendChild(document.createElement("div")));
@@ -32,6 +36,9 @@ const click = (name: string) => act(async () => { button(name).click(); });
 const lines = (table: string) => [...document.querySelectorAll("table")].filter(node => node.getAttribute("aria-label") === table).flatMap(node => [...node.querySelectorAll("tbody tr")])
   .map(row => [...row.querySelectorAll("th, td")].map(cell => cell.textContent));
 const compared = () => lines("Roster rows compared");
+const narrowLabels = () => [...document.querySelectorAll('table[aria-label="Roster rows compared"] tbody tr')]
+  .map(row => [...row.querySelectorAll("td")].map(cell => cell.getAttribute("data-label")));
+const columnHeaders = () => [...document.querySelectorAll('table[aria-label="Roster rows compared"] thead th')].map(cell => cell.textContent);
 
 describe("two saved roster rows that disagree about one person", () => {
   it("sets the sources side by side with only the values that differ and picks neither", async () => {
@@ -49,6 +56,27 @@ describe("two saved roster rows that disagree about one person", () => {
     assert.deepEqual(answers, [], "choosing a row sends nothing");
     await click("Confirm");
     assert.deepEqual(answers, [{ candidate: `${ROSTER_B.digest}/people/person` }]);
+  });
+
+  it("names each narrow value by row number and keeps the full name on every choice, column and opened row", async () => {
+    await draw(onboardingRosterChoice().choice, accept);
+    assert.deepEqual(narrowLabels(), [[null, null], ["Row 12", "Row 8"], ["Row 12", "Row 8"]]);
+    assert.deepEqual(radios().map(radio => [radio.getAttribute("aria-label"), radio.textContent]),
+      [[ROSTER_A.label, ROSTER_A.label], [ROSTER_B.label, ROSTER_B.label], ["Enter row number", "Enter row number"]]);
+    assert.deepEqual(columnHeaders(), ["Field", ROSTER_A.label, ROSTER_B.label]);
+    await click(`Show ${ROSTER_B.label}`);
+    assert.equal(lines(ROSTER_B.label).length, 5);
+    assert.equal(button(`Hide ${ROSTER_B.label}`).textContent, "Hide");
+    assert.equal(button(`Show ${ROSTER_A.label}`).textContent, "Show");
+  });
+
+  it.each([
+    ["the rows share a number", { ...ROSTER_B, rowNumber: 12, label: '"Roster B" · People · Row 12' }],
+    ["a row has no number", { ...ROSTER_B, rowNumber: undefined, label: '"Roster B" · People' }],
+  ])("keeps the full name beside each narrow value when %s", async (_case, second) => {
+    await draw(onboardingRosterChoice([ROSTER_A, second]).choice, accept);
+    const full = [ROSTER_A.label, second.label];
+    assert.deepEqual(narrowLabels(), [[null, null], full, full]);
   });
 
   it("opens each captured row in place and keeps the pick", async () => {

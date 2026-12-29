@@ -22,6 +22,28 @@ const lines = (table: string) => [...card()?.querySelectorAll("table") ?? []].fi
   .map(line => [...line.querySelectorAll("th, td")].map(cell => cell.textContent));
 const chosen = () => [...card()?.querySelectorAll('[role="radio"][aria-checked="true"]') ?? []].map(radio => radio.getAttribute("aria-label"));
 const shownRun = () => new URLSearchParams(window.location.search).get("run");
+const confirmButton = () => buttonsIn(card() ?? document).find(button => button.textContent === "Confirm");
+const reviewCounts = () => [...document.querySelectorAll<HTMLButtonElement>('section[aria-label="Queue"] button[data-queue-review]')];
+type Relay = Awaited<ReturnType<typeof world.open>>;
+
+async function pressReviewCount(relay: Relay, runId: string) {
+  const { title } = await relay.queueRow(runId);
+  const name = `2 need review, open ${title}`;
+  const count = await relay.waitFor(() => reviewCounts().find(button => button.getAttribute("aria-label") === name), `the Queue review count "${name}"`);
+  assert.equal(count.textContent, "2 need review");
+  assert.equal(reviewCounts().length, 1, "hires started together share one count");
+  await act(async () => { count.click(); });
+  await relay.waitFor(() => shownRun() === runId ? true : undefined, `${title} to open from the Queue review count`);
+}
+
+async function showsNextHireUnanswered(relay: Relay, runId: string) {
+  await relay.waitFor(() => card()?.textContent?.includes("Nest Hire") === true ? true : undefined, "the next hire's own rows");
+  assert.deepEqual(chosen(), [], "the last hire's pick does not carry over");
+  assert.equal(confirmButton()?.disabled, true);
+  assert.deepEqual(relay.stored.gateAnswers(runId), []);
+  assert.equal(relay.stored.writeIntents(), 0);
+  assert.deepEqual(relay.stored.writeAttempts(), []);
+}
 
 it("compares one hire's two roster rows, stores the exact row picked and moves to the next hire in the group", async () => {
   const relay = await world.open();
@@ -43,7 +65,7 @@ it("compares one hire's two roster rows, stores the exact row picked and moves t
     ["Full row", "Show", "Show"],
   ]);
   assert.deepEqual(chosen(), []);
-  assert.equal(buttonsIn(card() ?? document).find(button => button.textContent === "Confirm")?.disabled, true);
+  assert.equal(confirmButton()?.disabled, true);
 
   await relay.pick(card, SECOND);
   await relay.press(card, new RegExp(`^Show ${FIRST}$`, "u"));
@@ -60,13 +82,15 @@ it("compares one hire's two roster rows, stores the exact row picked and moves t
   assert.deepEqual([binding.workbookId, binding.workbookVersion, binding.sheetId, binding.rowId, binding.rowKey.email, references.legalName],
     [second.libraryId, second.expectedVersion, second.sheetId, "row-8", JOURNEY_HIRE_EMAIL, "Fixture Maria Hire"]);
 
+  await pressReviewCount(relay, nextRunId);
+  await showsNextHireUnanswered(relay, nextRunId);
+  await pressReviewCount(relay, runId);
+  await relay.waitFor(reviewCard, "the first hire's review to open again");
+
   await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true, cancelable: true })); });
   await relay.waitFor(() => shownRun() === nextRunId ? true : undefined, "the next hire in the group");
-  await relay.waitFor(() => card()?.textContent?.includes("Nest Hire") === true ? true : undefined, "the next hire's own rows");
-  assert.deepEqual(chosen(), [], "the last hire's pick does not carry over");
-  assert.deepEqual(relay.stored.gateAnswers(nextRunId), []);
-  assert.equal(relay.stored.writeIntents(), 0);
-  assert.deepEqual(relay.stored.writeAttempts(), []);
+  await showsNextHireUnanswered(relay, nextRunId);
+  assert.deepEqual(relay.stored.gateAnswers(runId), [answer], "moving between hires stores no other answer");
   assert.deepEqual(await relay.spreadsheetRows(first.libraryId), ROSTER_A);
   assert.deepEqual(await relay.spreadsheetRows(second.libraryId), ROSTER_B);
 }, 180_000);

@@ -3,13 +3,14 @@ import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../ds/primitives/dropdown-menu.js";
 import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from "../../ds/primitives/dropdown-menu-selection.js";
 import { BareButton, Tooltip } from "../../ds/ui.js";
-import { dsFocus } from "../../ds/theme/tokens.js";
+import { dsFocus, dsMotion, dsSize, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { UNAVAILABLE_WORKFLOW_LABEL, type QueueMemberSelection } from "../../../models/dashboard/projection.js";
 import { StatusBadge } from "../shared/status/status.js";
-import { dsStatusOf } from "../shared/status/status-model.js";
+import { dsStatusOf, PROPOSED_STATUS } from "../shared/status/status-model.js";
 import { groupQueueAttempts } from "./queue-items-model.js";
 import { type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
+import type { QueueReview } from "./queue-review-model.js";
 import type { RunLink } from "./queue-row-model.js";
 
 export function TitleIconButton({ className, ...props }: ComponentProps<typeof BareButton>) {
@@ -35,6 +36,18 @@ export function RunLinks({ links }: { links: readonly RunLink[] }) {
       {links.map(link => <DropdownMenuItem key={link.key} onSelect={link.onOpen}>{link.name}</DropdownMenuItem>)}
     </DropdownMenuContent>
   </DropdownMenu>;
+}
+
+export function ReviewCount({ review: { text, name, onOpen } }: { review: QueueReview }) {
+  return <Tooltip content={name} variant="wrap"><BareButton type="button" data-queue-review aria-label={name} aria-disabled={onOpen === undefined || undefined}
+    onClick={event => {
+      event.stopPropagation();
+      onOpen?.();
+    }}
+    className={cn(dsText.meta, dsSize.hSm, dsFocus, dsMotion.fast, PROPOSED_STATUS.waiting.soloTone,
+      "ml-auto inline-flex shrink-0 cursor-pointer items-center whitespace-nowrap rounded-sm hover:text-[color:var(--ds-fg)] aria-disabled:cursor-default aria-disabled:text-[color:var(--ds-fg-muted)]")}>
+    {text}
+  </BareButton></Tooltip>;
 }
 
 export function QueueAttemptSelector({ title, surface, item, selectedRunId, onSelect }: {

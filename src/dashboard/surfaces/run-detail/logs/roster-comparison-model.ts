@@ -12,7 +12,7 @@ type TableRow = CandidateTableWire["rows"][number];
 export type RosterField = Readonly<{ id: string; label: string; values: readonly string[]; differs: boolean }>;
 export type RosterComparison = Readonly<{
   revision: string;
-  sources: readonly Readonly<{ id: string; label: string }>[];
+  sources: readonly Readonly<{ id: string; label: string; cellLabel: string }>[];
   fields: readonly RosterField[];
 }>;
 
@@ -32,6 +32,15 @@ function sourceLabel(row: TableRow, index: number, rows: readonly TableRow[]): s
   return rows.filter(({ name }) => name === row.name).length > 1 ? `${row.name} · Choice ${String(index + 1)}` : row.name;
 }
 
+function comparedSources(rows: readonly TableRow[]): RosterComparison["sources"] {
+  const numbers = new Set(rows.flatMap(({ rowNumber }) => rowNumber === undefined ? [] : [rowNumber]));
+  const numbered = numbers.size === rows.length;
+  return rows.map((row, index) => {
+    const label = sourceLabel(row, index, rows);
+    return { id: row.id, label, cellLabel: numbered ? `Row ${String(row.rowNumber)}` : label };
+  });
+}
+
 function comparedField({ id, label }: CandidateTableWire["columns"][number], rows: readonly TableRow[]): RosterField {
   const served = rows.map(row => row.cells.find(cell => cell.columnId === id)?.value ?? "");
   const shown = SHOWN_FIELDS.some(field => field === id);
@@ -45,7 +54,7 @@ export function rosterComparison({ typeId, resolution }: RunWorkbookReferenceCho
   const { target, candidates } = resolution;
   return {
     revision: JSON.stringify([target, candidates.map(candidate => [servedRowId(candidate), candidate.workbookVersion])]),
-    sources: table.rows.map((row, index) => ({ id: row.id, label: sourceLabel(row, index, table.rows) })),
+    sources: comparedSources(table.rows),
     fields: table.columns.filter(({ id }) => id !== SOURCE_COLUMN).map(column => comparedField(column, table.rows)),
   };
 }

@@ -9,7 +9,7 @@ import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js
 import { WorkbookLibraryError } from "./workbook-library-error.js";
 import { copyColumnMapping, prepareLinkedWorkbookColumns } from "../../rules/spreadsheets/column-mapping.js";
 import { referenceCapture } from "./reference-capture.js";
-import { readReferenceRows } from "./reference-rows.js";
+import { readReferenceRows, readWorkbookAtRevision } from "./reference-rows.js";
 import { projectWorkbookCompatibility, WorkbookActiveSnapshotRequestSchema, WorkbookLibraryActionSchema, WorkbookLibraryActionStatusSchema, type WorkbookCompatibilitySource, type WorkflowWorkbookSelectionRecord, type WorkbookLibraryActionRecord, type WorkbookLibraryActionResult, type WorkbookLibraryEntry, type WorkbookLibraryState, type WorkbookLibrarySyncRecord, type WorkbookLibraryOriginSchema, type WorkflowWorkbookRequirementInput } from "../../models/dashboard/workbook-library.js";
 import { WorkbookCloneRequestSchema, WorkbookLocalImportRequestSchema, WorkbookSharePointImportRequestSchema, workbookLocalImportLibraryId } from "../../models/dashboard/workbook-library.js";
 import { preparedSheetLayoutsMatch, same } from "./captured-key-sync.js";
@@ -56,9 +56,8 @@ export function snapshotWorkbookReference(repository: WorkbookLibraryRepository,
 }
 
 export function currentWorkbookAtRevision(repository: WorkbookLibraryRepository, libraryId: string, revision: number) {
-  const current = repository.read(libraryId);
-  if (current === undefined || repository.libraryState(libraryId).removed) throw new WorkbookLibraryError("WORKBOOK_NOT_FOUND");
-  if (current.version !== revision) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
+  const { current, changed } = readWorkbookAtRevision(repository, libraryId, revision);
+  if (changed) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
   return current;
 }
 
