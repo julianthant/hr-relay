@@ -68,9 +68,13 @@ async function seedAndRead(name: string, interactive = false) {
   const directory = join(temporary, "store");
   mkdirSync(directory, { mode: 0o700 });
   try {
-    const { stdout } = await run(process.execPath, ["--conditions=development", "--import", testProcessImport(),
+    const probe = run(process.execPath, ["--conditions=development", "--import", testProcessImport(),
       scenarioProbePath, name, directory, ...(interactive ? ["interactive"] : [])], {
       env: { ...process.env, TMPDIR: temporary, TMP: temporary, TEMP: temporary, [RUNTIME_PROFILE_ENV]: "development" }, timeout: 25_000,
+    });
+    const { stdout } = await probe.catch((error: unknown) => {
+      if (interactive) throw interactiveFailure(probe.child, error);
+      throw error;
     });
     const result = stdout.split("\n").find(line => line.startsWith("scenario-result "));
     if (result === undefined) throw new Error("scenario probe produced no dashboard readback");
