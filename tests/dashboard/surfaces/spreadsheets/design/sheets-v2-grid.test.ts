@@ -132,6 +132,7 @@ it('copies the selected filtered cells and clears their selection when the searc
     assert.ok(clear);
     await act(async () => clear.click());
     expect([...host.querySelectorAll('tbody tr')].map(row => row.textContent)).toEqual(['1OakO-1Other row', '2MapleM-2Unselected cell']);
+    expect.soft([...host.querySelectorAll('button')].map(button => button.textContent?.trim())).not.toContain('Copy');
     expect.soft(host.querySelector('[data-selected="true"]')).toBeNull();
 
     const firstCell = host.querySelector('tbody td:nth-child(2)');
