@@ -149,7 +149,9 @@ it.each(["entry", "replay"] as const)("restores Saved only with the planned orde
 type Fixture = Awaited<ReturnType<typeof world.memberFixture>>;
 type Release = "pause" | "loss";
 
-async function releaseAfterPair(f: Fixture, count: number, release: Release, stepped: boolean) {
+type Choice = "Saved" | "resolve-write-absent" | "recheck-write";
+
+async function releaseAfterPair(f: Fixture, count: number, release: Release, { stepped, choice }: { stepped: boolean; choice: Choice }) {
   const { database, execution, clock } = f;
   const { runId, traceId } = f.run.envelope;
   const transact = database.withAuthorityTransaction.bind(database);
@@ -164,7 +166,7 @@ async function releaseAfterPair(f: Fixture, count: number, release: Release, ste
     if (last?.kind !== "step-finished" || last.execution !== `${traceId}/${prerequisites[count - 1]?.nodeId}#${run.claimGeneration}.1`) return result;
     reached = true;
     if (!stepped) clock.advanceWall(2);
-    assert.equal(run.lifecycle.currentNodeId, undefined);
+    assert.equal(run.lifecycle.currentNodeId, choice === "resolve-write-absent" && count > 2 ? "map-contact" : undefined);
     if (release === "pause") {
       const pause = execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "pause", source: "dashboard", requestedBy: "local-operator",
         requestedAt: clock.now().toISOString(), target: { runId, expectedVersion: run.version } });
@@ -205,22 +207,45 @@ function prefixDamage(runId: string, traceId: string, generation: number, count:
   return changes.concat(conflictingOmissions(runId, generation).slice(0, count * 2));
 }
 
-function ordinaryCheck({ commands, commandAudits }: AuthorityRepositories, runId: string, version: number) {
+function readDamage(runId: string, traceId: string, generation: number): Damage[] {
+  const pair = (id: string, change: Parameters<typeof changePair>[2]) => changePair(runId, `${traceId}/${id}#${generation}.1`, change);
+  return [
+    ...["approved-record", "map-contact"].flatMap(id => [
+      pair(id, (start, finish, rows) => rows.filter(row => row !== start && row !== finish)),
+      pair(id, (start, _finish, rows) => {
+        const prior = rows[rows.indexOf(start) - 1]?.fact;
+        assert.ok(prior?.kind === "step-finished" && start.fact.kind === "step-started" && prior.at < start.fact.at);
+        const at = IsoInstantSchema.parse(new Date(Date.parse(prior.at) - 1).toISOString());
+        return rows.map(row => row === start && row.fact.kind === "step-started" ? { ...row, fact: { ...row.fact, at } } : row);
+      }),
+    ]),
+    pair("reference-fields-map-contact", (start, finish, rows) => {
+      const prior = rows[rows.indexOf(start) - 1]?.fact;
+      assert.ok(prior?.kind === "step-finished" && start.fact.kind === "step-started" && prior.at < start.fact.at);
+      const at = IsoInstantSchema.parse(new Date(Date.parse(prior.at) - 1).toISOString());
+      return rows.map(row => (row === start || row === finish) && "execution" in row.fact ? { ...row, fact: { ...row.fact, at } } : row);
+    }),
+  ];
+}
+
+function conflictingCommand({ commands, commandAudits }: AuthorityRepositories, runId: string, version: number, saved: boolean) {
   const answers = commands.listRunWriteAnswers(runId);
   const first = answers.find(command => command.family === "run" && command.type === "recheck-write" && command.target.expectedVersion === version);
-  assert.ok(first?.family === "run" && first.type === "recheck-write" && first.payload.operatorConfirmedSaved);
+  assert.ok(first?.family === "run" && first.type === "recheck-write");
+  assert.equal(first.payload.operatorConfirmedSaved, saved ? true : undefined);
   const audit = commandAudits.findByCommand(first.commandId);
   assert.ok(audit);
-  const request = { ...first, payload: { occurrenceKeyDigest: first.payload.occurrenceKeyDigest } };
+  assert.deepEqual(audit.request, first);
+  const request = { ...first, payload: { occurrenceKeyDigest: first.payload.occurrenceKeyDigest,
+    ...(first.payload.operatorConfirmedSaved ? {} : { operatorConfirmedSaved: true as const }) } };
   const changed: Partial<AuthorityRepositories> = {
     commands: { ...commands, get: id => id === first.commandId ? request : commands.get(id),
       listRunWriteAnswers: id => id === runId ? answers.map(command => command === first ? request : command) : commands.listRunWriteAnswers(id) },
-    commandAudits: { ...commandAudits, findByCommand: id => id === first.commandId ? { ...audit, request } : commandAudits.findByCommand(id) },
   };
   return changed;
 }
 
-async function pausedAfterPair(release: Release, count: number, choice: "Saved" | "resolve-write-absent", stepped = false) {
+async function pausedAfterPair(release: Release, count: number, choice: Choice, stepped = false) {
   const options: NonNullable<Parameters<typeof world.memberFixture>[0]> = { failure: choice === "Saved" ? "save-after" : "save-before", useRunClock: true,
     stepOmissions: [{ step: "reference-check", facts: { referenceResult: "Confirmed" } }] };
   const f = await world.memberFixture(options);
@@ -231,7 +256,7 @@ async function pausedAfterPair(release: Release, count: number, choice: "Saved" 
   let parked = parkedSaveOf(database, runId).run;
   const originalVersion = parked.version;
   answer();
-  await releaseAfterPair(f, count, release, stepped);
+  await releaseAfterPair(f, count, release, { stepped, choice });
   if (release === "loss") {
     parked = parkedSaveOf(database, runId).run;
     answer();
@@ -244,60 +269,65 @@ async function pausedAfterPair(release: Release, count: number, choice: "Saved" 
   return { f, parked, paused, originalVersion };
 }
 
-it.each([
+const boundaries = [
   ["pause", 1], ["pause", 2], ["pause", 3], ["pause", 4],
   ["loss", 1], ["loss", 2], ["loss", 3], ["loss", 4],
-] as const)("restores Saved on %s after exactly %i omission pairs before assertion entry", async (release, count) => {
-  const { f, parked, paused, originalVersion } = await pausedAfterPair(release, count, "Saved");
+] as const;
+
+it.each(boundaries.flatMap(([release, count]) => (["Saved", "recheck-write", "resolve-write-absent"] as const)
+  .map(choice => ({ release, count, choice }))))("restores $choice on $release after exactly $count omission pairs", async ({ release, count, choice }) => {
+  const absent = choice === "resolve-write-absent";
+  const { f, parked, paused, originalVersion } = await pausedAfterPair(release, count, choice, choice !== "Saved");
   const { database } = f;
   const { runId, traceId } = paused.envelope;
   const generation = paused.claimGeneration;
   const { runStateFacts, timelineEvents } = database.authority;
   const rows = runStateFacts.list(runId);
-  assert.equal(rows.at(-1 - count * 2)?.fact.kind, "claimed");
-  assert.deepEqual(rows.slice(-count * 2).map(({ fact }) => {
-    assert.ok("execution" in fact);
-    return [fact.execution, fact.kind === "step-started" ? fact.name : fact.notRunReason];
-  }), prerequisites.slice(0, count).flatMap(({ nodeId, name }) => {
+  const reads = count > 2 ? ["approved-record", "map-contact"] : [];
+  const fresh = absent && reads.length > 0;
+  const expected = prerequisites.slice(0, count).flatMap(({ nodeId, name }) => {
     const execution = `${traceId}/${nodeId}#${generation}.1`;
     return [[execution, name], [execution, "step-omitted"]];
-  }));
-  const replays = timelineEvents.page({ runId, after: 0, limit: 1000 }).flatMap(({ payload }) =>
-    payload.kind === "checkpoint-replayed" && payload.claimGeneration === generation ? [payload.checkpoint.nodeId] : []);
-  assert.deepEqual(replays, count > 2 ? ["approved-record", "map-contact"] : []);
+  });
+  if (fresh) {
+    for (const nodeId of reads.toReversed()) {
+      const execution = `${traceId}/${nodeId}#${generation}.1`;
+      expected.splice(4, 0, [execution, nodeId === "map-contact" ? "Map approved contact fields" : "Authenticate OCR release"], [execution, "done"]);
+    }
+  }
+  assert.equal(rows.at(-1 - expected.length)?.fact.kind, "claimed");
+  assert.deepEqual(rows.slice(-expected.length).map(({ fact }) => {
+    assert.ok("execution" in fact);
+    return [fact.execution, fact.kind === "step-started" ? fact.name : fact.notRunReason ?? fact.outcome];
+  }), expected);
+  const events = timelineEvents.page({ runId, after: 0, limit: 1000 }).flatMap(({ payload }) =>
+    (payload.kind === "checkpoint-replayed" || payload.kind === "checkpoint-recorded") && payload.claimGeneration === generation
+      ? [[payload.kind, payload.checkpoint.nodeId]] : []);
+  assert.deepEqual(events, reads.map(id => [absent ? "checkpoint-recorded" : "checkpoint-replayed", id]));
   assert.equal(queuedCheckControl(database.authority, paused, descriptor), "resume");
   const spaced = { ...runStateFacts, list: (id: string) => runStateFacts.list(id).map(row => ({ ...row, cursor: PositiveIntSchema.parse(row.cursor * 3) })) };
   assert.equal(queuedCheckControl({ ...database.authority, runStateFacts: spaced }, paused, descriptor), "resume");
-  assert.equal(queuedCheckControl({ ...database.authority, ...ordinaryCheck(database.authority, runId, originalVersion) }, paused, descriptor), "held");
+  if (!absent) {
+    const conflict = conflictingCommand(database.authority, runId, originalVersion, choice === "Saved");
+    assert.equal(queuedCheckControl({ ...database.authority, ...conflict }, paused, descriptor), "held");
+  }
   assert.equal(queuedCheckControl(database.authority, { ...paused, envelope: { ...paused.envelope, stepOmissions: [] } }, descriptor), "held");
   if (count === 1) {
     const empty = { ...runStateFacts, list: (id: string) => id === runId ? rows.slice(0, -2) : runStateFacts.list(id) };
     assert.equal(queuedCheckControl({ ...database.authority, runStateFacts: empty }, paused, descriptor), "resume");
   }
-  for (const nodeId of replays) {
+  for (const nodeId of reads) {
     const page: typeof timelineEvents.page = request => timelineEvents.page(request).filter(({ payload }) =>
-      payload.kind !== "checkpoint-replayed" || payload.claimGeneration !== generation || payload.checkpoint.nodeId !== nodeId);
+      (payload.kind !== "checkpoint-replayed" && payload.kind !== "checkpoint-recorded") || payload.claimGeneration !== generation || payload.checkpoint.nodeId !== nodeId);
     assert.equal(queuedCheckControl({ ...database.authority, timelineEvents: { ...timelineEvents, page } }, paused, descriptor), "held");
   }
-  for (const damage of prefixDamage(runId, traceId, generation, count)) {
+  const changes = prefixDamage(runId, traceId, generation, count);
+  if (fresh) changes.push(...readDamage(runId, traceId, generation));
+  for (const damage of changes) {
     assert.equal(queuedCheckControl({ ...database.authority, ...damage(database.authority) }, paused, descriptor), "held");
   }
   recoverInterruptedCheck({ ...f, profile: f.authority }, parked, descriptor, release === "pause" ? "cold" : "held");
-  assert.equal(f.persistence.submissions.length, 1);
-  assert.deepEqual(f.children(), []);
-  assert.equal(f.filing.imports(), 0);
-});
-
-it.each(["pause", "loss"] as const)("restores Not saved after %s at the first complete omission only", async release => {
-  const { f, parked, paused } = await pausedAfterPair(release, 1, "resolve-write-absent", true);
-  const { runId, traceId } = paused.envelope;
-  const ports = f.database.authority;
-  const execution = `${traceId}/reference-fields-start#${paused.claimGeneration}.1`;
-  const split = splitFinish(runId, execution);
-  assert.equal(queuedCheckControl(ports, paused, descriptor), "resume");
-  assert.equal(queuedCheckControl({ ...ports, ...split(ports) }, paused, descriptor), "held");
-  recoverInterruptedCheck({ ...f, profile: f.authority }, parked, descriptor, release === "pause" ? "cold" : "held");
-  assert.equal(f.persistence.submissions.length, 0);
+  assert.equal(f.persistence.submissions.length, choice === "Saved" ? 1 : 0);
   assert.deepEqual(f.children(), []);
   assert.equal(f.filing.imports(), 0);
 });
