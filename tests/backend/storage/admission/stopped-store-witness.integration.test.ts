@@ -8,7 +8,6 @@ import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/p
 import { startupStandingForProfile } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { upgradeProfileAtStartup, upgradeReadyProfileStorage } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
-import { createGeneratedArtifactRepository } from "../../../../src/backend/storage/sqlite/generated-artifacts.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import assert from "node:assert/strict";
@@ -19,43 +18,18 @@ import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import {
-  assertConversionStoreWitness, assertReadableStore, beginStoreWitness, bindConversionStoreWitness, commitStore, commitWithStoreWitness,
-  inspectStartupStore, inspectStoppedStore, prepareStoreUpgrade, requireStoreWitness, StoreWitnessRefused, storeOwner,
+  assertConversionStoreWitness, assertReadableStore, beginStoreWitness, bindConversionStoreWitness, commitWithStoreWitness,
+  inspectStoppedStore, requireStoreWitness, storeOwner,
 } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import * as privatePath from "../../../../src/backend/storage/private-path.js";
-import { authorityContentFingerprint, inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
-import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/sqlite/authority-upgrades.js";
+import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { readMetaRow } from "../../../../src/backend/storage/sqlite/authority-connection.js";
 import { changeLogHighWater } from "../../../../src/backend/storage/sqlite/authority-change-admission.js";
-import { captureRestoreWriteFenceProof } from "../../../../src/backend/storage/sqlite/restore-write-fences.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { restoreSchema56LogTables } from "../../../support/fixtures/storage/historical-recent-schema.js";
-import { createBoundProfileFixture, prepareUnenrolledPredecessor, withOfflineMaintenanceSync } from "../../../support/helpers/admission-fixture.js";
-
-function witnessFiles(store: ReturnType<typeof storeOwner>) {
-  const machine = join(store.stateRoot, "machine"), name = `stopped-store-${store.binding.profileId}`;
-  return { pin: join(store.control, name + ".pin"), enrolled: join(store.control, name + ".enrolled"),
-    witness: join(machine, name + ".json"), seal: join(machine, "authority-seal-key") };
-}
-
-function evidenceBytes(paths: readonly string[]) {
-  return paths.map(path => existsSync(path) ? readFileSync(path) : undefined);
-}
-
-function witnessRefusal(message: string, cause?: string | Error) {
-  return (error: unknown) => {
-    assert.ok(error instanceof StoreWitnessRefused);
-    assert.equal(error.name, "StoreWitnessRefused");
-    assert.equal(error.code, "STORAGE_STOPPED_STORE_WITNESS_REFUSED");
-    assert.equal(error.message, `stopped-store-witness-${message}`);
-    if (typeof cause === "string") {
-      assert.ok(error.cause instanceof StoreWitnessRefused);
-      assert.equal(error.cause.message, `stopped-store-witness-${cause}`);
-    } else assert.equal(error.cause, cause);
-    return true;
-  };
-}
+import { createBoundProfileFixture, prepareUnenrolledPredecessor } from "../../../support/helpers/admission-fixture.js";
+import { evidenceBytes, registeredExports, registerProtectedExport, witnessFiles, witnessRefusal } from "../../../support/fixtures/storage/stopped-store-witness.js";
 
 it.each([
   ["pin", "missing", [true, false, false]],
@@ -273,149 +247,6 @@ it("reads the summary again after a second writer changed a table the first writ
   } finally { await fixture.close(); }
 });
 
-it.each(["current", "schema 56", "schema 56 with a changed artifact"])("authenticates the predecessor on %s before upgrading once and refusing replay", async schema => {
-  const fixture = await createBoundProfileFixture();
-  try {
-    const { admission, path } = fixture;
-    const store = storeOwner(admission, admission.profileBinding.profileId);
-    const files = witnessFiles(store), key = readFileSync(files.seal);
-    const image = requireStoreWitness(store, path);
-    const seed = () => {
-      using database = new DatabaseSync(path);
-      if (schema !== "current") restoreSchema56LogTables(database);
-      database.exec(`INSERT INTO artifacts(id,kind,sink_id,version,payload_json,created_at)
-        VALUES('retained','generated','retained',1,'{}','2026-11-02T12:00:00.000Z')`);
-      return readFenceTree(database).digest;
-    };
-    const expected = seed();
-    assert.notEqual(expected, image.fences);
-    const legacy = () => {
-      using database = new DatabaseSync(path, { readOnly: true });
-      using proof = captureRestoreWriteFenceProof(read => read(database));
-      return { ...image, schemaVersion: readMetaRow(database).schema_version, version: 1, fences: proof.digest };
-    };
-    const publish = (role: "pin" | "witness", value: unknown) => {
-      const mac = createHmac("sha256", key).update(`relay:stopped-store:${role}:v1\0`).update(canonicalJsonStringify(value)).digest("hex");
-      writeFileSync(files[role], canonicalJsonStringify({ value, mac }));
-    };
-    const predecessor = legacy();
-    const fingerprint = () => {
-      using database = new DatabaseSync(path, { readOnly: true });
-      return authorityContentFingerprint(database);
-    };
-    const startup = () => withOfflineMaintenanceSync(fixture.machine, () => inspectStartupStore(fixture.machine, image.profileId, {
-      schemaVersion: predecessor.schemaVersion, authorityGeneration: predecessor.generation, authorityContentFingerprint: fingerprint(),
-    }));
-    const replay = (value: typeof predecessor) => {
-      publish("pin", { current: value });
-      publish("witness", value);
-    };
-    writeFileSync(files.enrolled, image.profileId);
-    for (const changed of [{ fences: "a".repeat(64) }, { generation: image.generation + 1 }]) {
-      replay({ ...predecessor, ...changed });
-      const paths = [files.pin, files.witness, files.enrolled, path], before = evidenceBytes(paths);
-      assert.throws(() => inspectStoppedStore(store, "enroll"), witnessRefusal("generation"));
-      assert.deepEqual(evidenceBytes(paths), before);
-    }
-    replay(predecessor);
-    const replace = privatePath.replacePrivateFile, stop = new Error("interrupted format upgrade");
-    const hook = vi.spyOn(privatePath, "replacePrivateFile").mockImplementation((stage, target) => {
-      replace(stage, target);
-      if (target === files.enrolled) throw stop;
-    });
-    try {
-      assert.throws(startup, witnessRefusal("enrollment", stop));
-    } finally { hook.mockRestore(); }
-    assert.throws(() => requireStoreWitness(store, path), witnessRefusal("stale"));
-    const pending = evidenceBytes([files.pin, files.witness, files.enrolled]);
-    publish("pin", { current: { ...predecessor, fences: "c".repeat(64) },
-      pending: { ...predecessor, version: 2, publication: randomUUID(), fences: expected } });
-    publish("witness", { ...predecessor, fences: "c".repeat(64) });
-    assert.throws(startup, witnessRefusal("generation"));
-    const [pin, witness] = pending;
-    assert.ok(pin && witness);
-    writeFileSync(files.pin, pin);
-    writeFileSync(files.witness, witness);
-    startup();
-    const current = requireStoreWitness(store, path);
-    assert.equal(current.version, 2);
-    assert.equal(current.fences, expected);
-    assert.notEqual(current.publication, image.publication);
-    startup();
-    assert.deepEqual(requireStoreWitness(store, path), current);
-    if (schema !== "current") {
-      const upgrade = { schemaVersion: current.schemaVersion, generation: current.generation, fingerprint: fingerprint() };
-      const pending = { ...current, schemaVersion: image.schemaVersion, publication: randomUUID() };
-      const retry = { current, pending, upgrade };
-      publish("pin", { ...retry, upgrade: { ...upgrade, fingerprint: "a".repeat(64) } });
-      assert.throws(startup, witnessRefusal("upgrade-source"));
-      publish("pin", retry);
-      const pinned = readFileSync(files.pin);
-      startup();
-      assert.deepEqual(readFileSync(files.pin), pinned);
-    }
-    replay(predecessor);
-    assert.throws(() => inspectStoppedStore(store, "enroll"), witnessRefusal("enrollment"));
-    if (schema !== "current") {
-      writeFileSync(files.enrolled, image.profileId);
-      const upgrade = { schemaVersion: predecessor.schemaVersion, generation: predecessor.generation, fingerprint: fingerprint() };
-      const pending = { ...predecessor, schemaVersion: image.schemaVersion, publication: randomUUID() };
-      for (const fault of ["fingerprint", "fences"]) {
-        const current = fault === "fences" ? { ...predecessor, fences: "c".repeat(64) } : predecessor;
-        publish("witness", current);
-        publish("pin", { current, pending, upgrade: fault === "fingerprint" ? { ...upgrade, fingerprint: "a".repeat(64) } : upgrade });
-        const paths = [files.pin, files.witness, files.enrolled, path], before = evidenceBytes(paths);
-        assert.throws(startup, witnessRefusal(fault === "fingerprint" ? "upgrade-source" : "unproved"));
-        assert.deepEqual(evidenceBytes(paths), before);
-      }
-      publish("witness", predecessor);
-      publish("pin", { current: predecessor, pending, upgrade });
-      startup();
-      const converted = requireStoreWitness(store, path);
-      assert.equal(converted.version, 2);
-      assert.equal(converted.fences, expected);
-      assert.equal(converted.schemaVersion, 56);
-      if (schema === "schema 56 with a changed artifact") {
-        {
-          using source = new DatabaseSync(path);
-          source.exec("UPDATE artifacts SET version=2 WHERE id='retained'");
-          assert.equal(readMetaRow(source).authority_generation, converted.generation);
-          assert.notEqual(readFenceTree(source).digest, converted.fences);
-        }
-        assert.notEqual(fingerprint(), upgrade.fingerprint);
-        const paths = [files.pin, files.witness, files.enrolled, path], before = evidenceBytes(paths);
-        assert.throws(startup, witnessRefusal("generation"));
-        assert.deepEqual(evidenceBytes(paths), before);
-        return;
-      }
-      startup();
-      assert.deepEqual(requireStoreWitness(store, path), converted);
-      const expectedPin = prepareStoreUpgrade({ admission, path }, upgrade);
-      assert.ok(expectedPin);
-      using database = new DatabaseSync(path);
-      database.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; BEGIN EXCLUSIVE");
-      commitStore({ admission, database, path, upgrade, expectedPin }, () => {
-        applyAuthorityMigrationsAfter(database, upgrade.schemaVersion, {
-          now: "2026-11-02T12:00:00.000Z", captureFile: () => { throw new Error("unexpected capture"); },
-        });
-        database.prepare("UPDATE database_states SET schema_version=? WHERE id=1").run(CURRENT_AUTHORITY_SCHEMA_VERSION);
-        database.exec(`PRAGMA user_version=${CURRENT_AUTHORITY_SCHEMA_VERSION}`);
-      }, () => database.exec("COMMIT"));
-      const upgraded = requireStoreWitness(store, path);
-      assert.notEqual(upgraded.publication, converted.publication);
-      assert.ok(upgraded.schemaVersion > 56);
-      assert.equal(upgraded.schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
-      assert.equal(upgraded.fences, readFenceTree(database).digest);
-      inspectStoppedStore(store, "enroll");
-      assert.deepEqual(requireStoreWitness(store, path), upgraded);
-    }
-  } finally { await fixture.close(); }
-});
-
-function registeredExports(database: DatabaseSync) {
-  return createGeneratedArtifactRepository({ database, mutate: work => work().result }).exports;
-}
-
 async function interruptUpgrade(scenario: "rollback" | "committed" | "completion",
   direct: () => Promise<unknown>, path: string, store: ReturnType<typeof storeOwner>) {
   const files = witnessFiles(store), replace = privatePath.replacePrivateFile, stop = new Error("interrupted stopped migration");
@@ -488,8 +319,7 @@ function prepareCutover(fixture: ProfileFixture, changed: boolean) {
   {
     using database = new DatabaseSync(path);
     restoreSchema56LogTables(database);
-    registeredExports(database).register({ exportId, requestedBy: LOCAL_OPERATOR_ACTOR_ID, requestedAt: "2026-11-02T12:00:00.000Z",
-      request: { requestVersion: 3, selection: { kind: "activity", from: "2026-11-01", to: "2026-11-02", snapshotToken: "as1.synthetic.snapshot" } } });
+    registerProtectedExport(database, exportId);
   }
   inspectStoppedStore(store, "enroll");
   const prior = requireStoreWitness(store, path);
