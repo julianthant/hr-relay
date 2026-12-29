@@ -6,7 +6,7 @@ import { readOfflineMaintenanceArtifactRoot } from "../admission/installation.js
 import { CONTROL } from "../admission/installation-recovery.js";
 import { offlineMaintenanceWorkspace, type OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
 import { noSymlinkAncestry, readPrivateFile, removeExactPath, statDirectory } from "../configuration/credential-safe-file.js";
-import { sameDirectory, type DirectoryIdentity } from "../file-identity.js";
+import { fileChanged, fileModified, sameDirectory, type DirectoryIdentity } from "../file-identity.js";
 import { fsyncPath, privatePathRejects, replacePrivateFile, writePrivateStage } from "../private-path.js";
 import { fixedLayoutUnfinished, readFixedLayoutIntent } from "./fixed-layout.js";
 
@@ -103,36 +103,42 @@ function writePending(context: Context, input: Pending): void {
   assertUnchanged(context, context.pending, "pending", staged);
 }
 
-function remove(context: Context, path: string, kind: "pending" | "stop"): boolean {
+function remove(context: Context, path: string, kind: "pending" | "stop", expected?: MarkerFile): boolean {
   assertReady(context);
   const file = read(context, path, kind);
   if (file === undefined) return false;
+  if (expected !== undefined && (!sameDirectory(expected.identity, file.identity) || !expected.bytes.equals(file.bytes)
+    || fileChanged(expected.stat) !== fileChanged(file.stat) || fileModified(expected.stat) !== fileModified(file.stat)
+    || expected.stat.birthtimeMs !== file.stat.birthtimeMs)) throw new Error("shutdown-marker-record-changed");
   context.assertHeld();
-  removeExactPath(path, file.identity, false, "shutdown-marker-record-changed");
+  removeExactPath(path, expected?.identity ?? file.identity, false, "shutdown-marker-record-changed");
   context.assertHeld();
   fsyncPath(context.control);
   context.assertHeld();
   return true;
 }
 
-function noteStop(context: Context): boolean {
+function noteStop(context: Context): MarkerFile | undefined {
   assertReady(context);
-  if (read(context, context.stop, "stop") !== undefined) return false;
+  if (read(context, context.stop, "stop") !== undefined) return;
   try { writePrivateStage(context.stop, Buffer.alloc(0)); }
   catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
     if (read(context, context.stop, "stop") === undefined) throw error;
-    return false;
+    return;
   }
+  const file = read(context, context.stop, "stop");
+  if (file === undefined) throw new Error("shutdown-marker-stop-missing");
   context.assertHeld();
   fsyncPath(context.control);
-  context.assertHeld();
-  return true;
+  assertUnchanged(context, context.stop, "stop", file);
+  return file;
 }
 
 export function openShutdownMarkers(workspace: string) {
   const context = capture(workspace);
   assertReady(context);
+  let stop: MarkerFile | false | undefined;
   return Object.freeze({
     readPending(): Pending | undefined {
       assertReady(context);
@@ -141,8 +147,19 @@ export function openShutdownMarkers(workspace: string) {
     },
     writePending: (value: Pending): void => writePending(context, value),
     removePending: (): void => { remove(context, context.pending, "pending"); },
-    noteStop: (): boolean => noteStop(context),
-    consumeStop: (): boolean => remove(context, context.stop, "stop"),
+    noteStop(): boolean {
+      const published = noteStop(context);
+      if (published === undefined) return false;
+      stop = published;
+      return true;
+    },
+    consumeStop(): boolean {
+      assertReady(context);
+      if (stop === false) return false;
+      const removed = remove(context, context.stop, "stop", stop);
+      stop = false;
+      return removed;
+    },
   });
 }
 

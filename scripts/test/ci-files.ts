@@ -7,6 +7,7 @@ export const NATIVE_FILES: readonly string[] = [
   "tests/electron/forced-stop.integration.test.ts",
   "tests/electron/main.integration.test.ts",
   "tests/workflows/emergency-contact/workflow.member-retry.crash.integration.test.ts",
+  "tests/backend/app/bootstrap/secure-env-bootstrap.markers.integration.test.ts",
   "tests/backend/app/composition/dashboard/profile-session-routes.duo-reenrol.macos-native.integration.test.ts",
   "tests/backend/app/composition/dashboard/profile-session-routes.restart.integration.test.ts",
   "tests/backend/app/composition/storage-compose.predecessor-logout.integration.test.ts",

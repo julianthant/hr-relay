@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
-import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { RuntimeAlreadyRunningError, RuntimeLifetimeLock, RuntimeLifetimeLockReleasedError } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { addPendingShutdownBackup, hasPendingShutdownBackup, readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { noteWorkspaceStop, reportWorkspaceStop } from "../../../../src/backend/app/bootstrap/workspace-stop.js";
 import { finishBackup, upgradeStoppedShutdownMarkers } from "../../../../src/backend/app/bootstrap/startup-maintenance.js";
@@ -102,10 +102,12 @@ it("retains a malformed current stop marker and refuses startup reporting", asyn
 });
 
 it.each(["backend", "launcher"] as const)("retains predecessor debt until both inherited owners close with %s first", async first => {
-  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "shutdown-publisher-order-")));
-  const lifetime = await RuntimeLifetimeLock.acquire(0);
-  const initial = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
-  initial.release();
+  const world = await createProfileSessionWorld("exclusive");
+  const context = world.machine.readInstallationContext();
+  assert.ok(context);
+  const { workspace } = context;
+  const lifetime = world.machine.lifetime;
+  assert.ok(lifetime instanceof RuntimeLifetimeLock);
   const children: ChildProcess[] = [];
   const closures: Promise<unknown[]>[] = [];
   const { launch } = createAdmissionChildFixtures(children);
@@ -113,7 +115,14 @@ it.each(["backend", "launcher"] as const)("retains predecessor debt until both i
   const oldStop = join(workspace, ".tracker", "data", "stop-incomplete");
   const target = join(workspace, ".tracker", "control", "shutdown-backup.pending.json");
   const stop = join(workspace, ".tracker", "control", "stop-incomplete");
-  const person = "00000000-0000-4000-8000-000000000001";
+  const session = world.open();
+  const registered = await world.signUp(session, {
+    ...BOUND_FIXTURE_SIGN_IN, firstName: "Fixture", lastName: "Example", createdAt: "2026-10-15T20:00:00.000Z",
+  });
+  await session.close();
+  createProfileRegistry(world.machine).advanceSession(null);
+  world.machine.release();
+  const person = registered.profileId;
   const latePerson = "00000000-0000-4000-8000-000000000002";
   const bytes = JSON.stringify({ people: [person] }) + "\n";
   const args = (id: string) => ["storage", "finish-shutdown-backup", workspace, id];
@@ -128,7 +137,15 @@ it.each(["backend", "launcher"] as const)("retains predecessor debt until both i
     });
     process.send({ state: "held" });
   `;
+  const profileRoot = join(world.machineRoot, "profiles", person);
+  const receipt = join(profileRoot, ".startup-inspection.json");
+  const backupRoot = join(profileRoot, "backups", "authority");
+  const manifests = () => existsSync(backupRoot)
+    ? readdirSync(backupRoot).filter(name => name.endsWith(".shutdown.sqlite.manifest.json")).sort() : [];
+  let successor: ReturnType<typeof launch> | undefined;
+  let successorLifetime: RuntimeLifetimeLock | undefined;
   try {
+    rmSync(receipt, { force: true });
     const publishers = new Map<string, { child: ChildProcess; closed: Promise<unknown[]> }>();
     for (const name of ["backend", "launcher"]) {
       const peer = launch(childSource, String(lifetime.port));
@@ -149,7 +166,43 @@ it.each(["backend", "launcher"] as const)("retains predecessor debt until both i
       assert.equal(readFileSync(oldStop, "utf8"), "");
       assert.equal(existsSync(target), false);
       assert.equal(existsSync(stop), false);
+      assert.deepEqual(manifests(), []);
+      assert.equal(existsSync(receipt), false);
     };
+    const successorSource = `
+      import assert from "node:assert/strict";
+      import { once } from "node:events";
+      import { RuntimeAlreadyRunningError, RuntimeLifetimeLock } from "./src/backend/storage/admission/lifetime-lock.ts";
+      import { finishBackup } from "./src/backend/app/bootstrap/startup-maintenance.ts";
+      import { completePendingShutdownBackup } from "./src/backend/app/bootstrap/secure-env-bootstrap.ts";
+      import { StorageMaintenanceCustodyUnavailableError } from "./src/backend/storage/maintenance/custody-availability.ts";
+      const { port, workspace, person } = JSON.parse(process.argv[1]);
+      await assert.rejects(RuntimeLifetimeLock.acquire(port), RuntimeAlreadyRunningError);
+      process.send({ state: "blocked" });
+      assert.equal((await once(process, "message"))[0], "finish");
+      const lifetime = await RuntimeLifetimeLock.acquire(port);
+      assert.equal(lifetime.port, port);
+      const args = ["storage", "finish-shutdown-backup", workspace, person];
+      const finish = () => finishBackup(workspace, args, () => lifetime, completePendingShutdownBackup);
+      if (process.platform === "win32") {
+        await assert.rejects(finish(), StorageMaintenanceCustodyUnavailableError);
+        process.send({ state: "custody-refused" });
+      } else {
+        await finish();
+        process.send({ state: "finished" });
+        assert.equal((await once(process, "message"))[0], "late");
+        await finishBackup(workspace, args, () => assert.fail("matching late finisher reached backup custody"), completePendingShutdownBackup);
+        lifetime.assertHeld();
+        process.send({ state: "late-finished" });
+      }
+      assert.equal((await once(process, "message"))[0], "close");
+      await lifetime.close();
+      process.exit(0);
+    `;
+    successor = launch(successorSource, JSON.stringify({ port: lifetime.port, workspace, person }));
+    const successorClosed = once(successor.child, "close");
+    closures.push(successorClosed);
+    assert.deepEqual(await successor.next(), { state: "blocked" });
     await refused();
     const order = [first, first === "backend" ? "launcher" : "backend"];
     for (const [index, name] of order.entries()) {
@@ -179,11 +232,63 @@ it.each(["backend", "launcher"] as const)("retains predecessor debt until both i
       assert.deepEqual(readPendingShutdownBackup(workspace), new Set([person]));
       current.assertLive();
     } finally { current.release(); }
+    assert.deepEqual(manifests(), []);
+    assert.equal(existsSync(receipt), false);
+    await lifetime.close();
+    assert.throws(() => lifetime.assertHeld(), RuntimeLifetimeLockReleasedError);
+    successor.child.send("finish");
+    if (process.platform === "win32") {
+      assert.deepEqual(await successor.next(), { state: "custody-refused" });
+      assert.equal(readFileSync(target, "utf8"), bytes);
+      assert.equal(statSync(target, { bigint: true }).ino, identity.ino);
+      assert.deepEqual(manifests(), []);
+      assert.equal(existsSync(receipt), false);
+    } else {
+      assert.deepEqual(await successor.next(), { state: "finished" });
+      assert.equal(readPendingShutdownBackup(workspace), undefined);
+      const [manifest] = manifests();
+      assert.ok(manifest);
+      assert.equal(manifests().length, 1);
+      const manifestBytes = readFileSync(join(backupRoot, manifest));
+      const receiptBytes = readFileSync(receipt);
+      const receiptIdentity = statSync(receipt, { bigint: true });
+      successor.child.send("late");
+      assert.deepEqual(await successor.next(), { state: "late-finished" });
+      assert.equal(readPendingShutdownBackup(workspace), undefined);
+      assert.deepEqual(manifests(), [manifest]);
+      assert.equal(readFileSync(join(backupRoot, manifest)).equals(manifestBytes), true);
+      assert.equal(readFileSync(receipt).equals(receiptBytes), true);
+      assert.equal(statSync(receipt, { bigint: true }).ino, receiptIdentity.ino);
+    }
+    await assert.rejects(async () => {
+      const competing = await RuntimeLifetimeLock.acquire(lifetime.port);
+      try { assert.fail("successor must retain the same kernel listener"); }
+      finally { await competing.close(); }
+    }, RuntimeAlreadyRunningError);
+    assert.equal(readFileSync(stop, "utf8"), "");
+    assert.equal(existsSync(source), false);
+    assert.equal(existsSync(oldStop), false);
+    successor.child.send("close");
+    assert.deepEqual(await successorClosed, [0, null]);
+    successorLifetime = await RuntimeLifetimeLock.acquire(lifetime.port);
+    await assertRuntimeLifetimeHeld(successorLifetime);
+    if (process.platform !== "win32") {
+      await withStoppedMachineStorage(workspace, successorLifetime, async (machine, owned) => {
+        const admission = machine.profiles.admitStoppedProfileRepair(person, machine.machine.maintenanceOperation());
+        owned.push(admission);
+        const [manifest] = manifests();
+        assert.ok(manifest);
+        const verified = verifyStoppedBackupManifestAtPath(admission, join(backupRoot, manifest));
+        assert.equal(verified.manifest.profileId, person);
+      });
+    }
   } finally {
     lifetime.terminateOwnedChildren();
+    if (successor?.child.exitCode === null && successor.child.signalCode === null) successor.child.kill("SIGKILL");
     await Promise.all(closures);
+    await successorLifetime?.close();
     await lifetime.close();
-    rmSync(workspace, { recursive: true, force: true });
+    await world.close();
   }
 });
 

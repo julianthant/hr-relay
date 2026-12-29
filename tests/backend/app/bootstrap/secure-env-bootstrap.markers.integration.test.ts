@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, it, vi } from "vitest";
-import { runSecureEnvironmentBootstrap } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
+import { initializeDashboard, runSecureEnvironmentBootstrap } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import * as isolation from "../../../../src/backend/app/config/runtime-isolation.js";
 import * as display from "../../../../src/backend/app/host/primary-display.js";
-import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { RuntimeLifetimeLock, RuntimeLifetimeLockReleasedError } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
+import { openShutdownMarkers } from "../../../../src/backend/storage/maintenance/shutdown-markers.js";
 import { FlatStartCleanIntentSchema } from "../../../../src/backend/storage/maintenance/flat-start-clean.js";
 import { file, retainedStorageBackup, StorageBackupSchema } from "../../../../src/backend/storage/maintenance/existing-data-backup-files.js";
 import { HOST_PRIMARY_DISPLAY_ENV } from "../../../../src/models/config/host-display.js";
@@ -100,6 +102,106 @@ it("boots a genuinely fresh workspace without an unfinished shutdown backup warn
   } finally {
     process.argv.splice(0, process.argv.length, ...argv);
     await lifetime.close();
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+it("dispatches the explicit stopped marker command through preparation without settling pending people", async () => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "shutdown-dispatch-")));
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  const initial = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
+  const registry = initial.readProfileRegistry();
+  initial.release();
+  const data = join(workspace, ".tracker", "data");
+  const control = join(workspace, ".tracker", "control");
+  const bytes = '{"people":["00000000-0000-4000-8000-000000000001"],"stopping":true}\n';
+  writeFileSync(join(data, "shutdown-backup.pending.json"), bytes, { mode: 0o600 });
+  writeFileSync(join(data, "stop-incomplete"), "", { mode: 0o600 });
+  const stderr = selectWorkspace(workspace);
+  const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  const runCli = vi.fn(async () => undefined);
+  const argv = [...process.argv];
+  const exitCode = process.exitCode;
+  try {
+    process.exitCode = undefined;
+    await runSecureEnvironmentBootstrap([
+      "cli", "storage", "upgrade", "--shutdown-markers", "--confirm-backend-and-launchers-stopped",
+    ], { acquireLifetimeLock: async () => lifetime, runCli });
+    assert.equal(runCli.mock.calls.length, 0);
+    assert.deepEqual(stdout.mock.calls, [[
+      "storage upgrade: shutdown markers current; backend and launcher closure was operator-confirmed\n",
+    ]]);
+    assert.deepEqual(stderr.mock.calls, []);
+    assert.equal(process.exitCode, undefined);
+    assert.equal(readFileSync(join(control, "shutdown-backup.pending.json"), "utf8"), bytes);
+    assert.equal(readFileSync(join(control, "stop-incomplete"), "utf8"), "");
+    assert.equal(existsSync(join(data, "shutdown-backup.pending.json")), false);
+    assert.equal(existsSync(join(data, "stop-incomplete")), false);
+    assert.throws(() => lifetime.assertHeld(), RuntimeLifetimeLockReleasedError);
+    const successor = await RuntimeLifetimeLock.acquire(0);
+    try {
+      const current = acquireEntrypointAdmission(workspace, "shared", successor);
+      try {
+        assert.deepEqual(current.readProfileRegistry(), registry);
+        assert.deepEqual(openShutdownMarkers(workspace).readPending(), JSON.parse(bytes));
+      } finally { current.release(); }
+    } finally { await successor.close(); }
+  } finally {
+    process.argv.splice(0, process.argv.length, ...argv);
+    process.exitCode = exitCode;
+    await lifetime.close();
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+it.each(["released", "invalid"] as const)("refuses a %s startup root before consuming stop evidence", async kind => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "shutdown-invalid-root-")));
+  const lock = await RuntimeLifetimeLock.acquire(0);
+  const admission = acquireEntrypointAdmission(workspace, "exclusive", lock);
+  admission.release();
+  const marker = join(workspace, ".tracker", "control", "stop-incomplete");
+  const stderr = selectWorkspace(workspace);
+  try {
+    writeFileSync(marker, "", { mode: 0o600 });
+    await lock.close();
+    const root = () => kind === "released" ? lock : {} as RuntimeLifetimeLock;
+    const host = vi.fn(async () => { throw new Error("startup must not reach host probing"); });
+    await assert.rejects(initializeDashboard(workspace, root, host), error => kind === "released"
+      ? error instanceof RuntimeLifetimeLockReleasedError : error instanceof Error && error.message === "exclusive-root-lifetime-required");
+    assert.equal(readFileSync(marker, "utf8"), "");
+    assert.deepEqual(stderr.mock.calls, []);
+    assert.deepEqual(host.mock.calls, []);
+  } finally {
+    await lock.close();
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+it("keeps the current owner's stop when it arrives at the startup consumption boundary", async () => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "shutdown-owner-startup-")));
+  const lock = await RuntimeLifetimeLock.acquire(0);
+  const admission = acquireEntrypointAdmission(workspace, "exclusive", lock);
+  admission.release();
+  const marker = join(workspace, ".tracker", "control", "stop-incomplete");
+  const stderr = selectWorkspace(workspace);
+  const controller = new AbortController();
+  const failure = new Error("synthetic startup boundary");
+  let checkedStop = false;
+  try {
+    const root = () => {
+      openShutdownMarkers(workspace).noteStop();
+      controller.abort();
+      return lock;
+    };
+    await assert.rejects(initializeDashboard(workspace, root, async () => { throw failure; }, () => {
+      checkedStop = true;
+      return controller.signal.aborted;
+    }), error => error === failure);
+    assert.equal(checkedStop, true);
+    assert.equal(readFileSync(marker, "utf8"), "");
+    assert.deepEqual(stderr.mock.calls, []);
+  } finally {
+    await lock.close();
     rmSync(workspace, { recursive: true, force: true });
   }
 });

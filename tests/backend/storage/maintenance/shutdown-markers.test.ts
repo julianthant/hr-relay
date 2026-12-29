@@ -7,6 +7,7 @@ import { openShutdownMarkers, shutdownBackupPendingBeforeLock, upgradeShutdownMa
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { readOfflineMaintenanceArtifactRoot } from "../../../../src/backend/storage/admission/installation.js";
+import * as safeFiles from "../../../../src/backend/storage/configuration/credential-safe-file.js";
 import * as privatePaths from "../../../../src/backend/storage/private-path.js";
 
 it("refuses a relative workspace even when the pre-lock probe finds no pending debt", () => {
@@ -38,6 +39,39 @@ it("publishes and consumes shutdown obligations without changing either ordinary
     await lifetime.close();
     rmSync(workspace, { recursive: true, force: true });
   }
+});
+
+it.each(["absent", "replacement", "reused identity"])("binds stop cleanup to its publication with %s", async kind => {
+  await stoppedWorkspace(({ workspace, control }) => {
+    const stop = join(control, "stop-incomplete");
+    const owner = openShutdownMarkers(workspace);
+    assert.equal(owner.noteStop(), true);
+    const original = safeFiles.readPrivateFile(stop, { label: "lock", maxBytes: 1 });
+    assert.ok(original);
+    assert.equal(openShutdownMarkers(workspace).consumeStop(), true);
+    if (kind === "absent") assert.equal(owner.consumeStop(), false);
+    const successor = openShutdownMarkers(workspace);
+    assert.equal(successor.noteStop(), true);
+    if (kind === "reused identity") {
+      const read = safeFiles.readPrivateFile;
+      vi.spyOn(safeFiles, "readPrivateFile").mockImplementation((path, options) => {
+        const file = read(path, options);
+        return path !== stop || file === undefined ? file : { ...file, identity: original.identity,
+          stat: Object.assign(file.stat, { ctimeNs: "ctimeNs" in original.stat ? original.stat.ctimeNs + 1n : 1n }) };
+      });
+    }
+    assert.equal(owner.noteStop(), false);
+    if (kind === "absent") assert.equal(owner.consumeStop(), false);
+    else assert.throws(() => owner.consumeStop(), /record-changed/u);
+    assert.equal(readFileSync(stop, "utf8"), "");
+    vi.restoreAllMocks();
+    assert.equal(successor.consumeStop(), true);
+    assert.equal(successor.consumeStop(), false);
+    assert.equal(owner.consumeStop(), false);
+    assert.equal(openShutdownMarkers(workspace).noteStop(), true);
+    assert.equal(successor.consumeStop(), false);
+    assert.equal(readFileSync(stop, "utf8"), "");
+  });
 });
 
 async function stoppedWorkspace(body: (fixture: Readonly<{

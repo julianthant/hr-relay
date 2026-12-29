@@ -1,7 +1,8 @@
 import { ZodError } from "zod";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -10,12 +11,16 @@ import { createLedger } from "../../../scripts/bench/dashboard-checkpoint-captur
 import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
 import { walkLaunch, type LaunchInput } from "../../../scripts/bench/dashboard-checkpoint-launch.js";
 import { CHECKPOINT_FINISHER_FILE } from "../../../scripts/bench/dashboard-checkpoint-serve.js";
+import { pendingShutdownFixture } from "../../support/fixtures/release/stopped-control.js";
 
 const builds = vi.hoisted(() => [] as { pins?: readonly number[]; lockPort?: number }[]);
 const failedWalk = vi.hoisted(() => vi.fn<(input: { probeSocket: string }) => Promise<never>>());
+const pending = vi.hoisted(() => vi.fn<(workspace: string) => boolean>(() => false));
 
 vi.mock("../../../scripts/bench/clone-browser.js", () => ({ withBenchBrowser: failedWalk }));
-vi.mock("../../../src/backend/storage/maintenance/shutdown-markers.js", () => ({ shutdownBackupPendingBeforeLock: () => false }));
+vi.mock("../../../src/backend/storage/maintenance/shutdown-markers.js", async original => ({
+  ...await original<typeof import("../../../src/backend/storage/maintenance/shutdown-markers.js")>(), shutdownBackupPendingBeforeLock: pending,
+}));
 
 vi.mock("../../../scripts/build/backend.js", () => ({
   buildRelay: (options: { pins?: readonly number[]; lockPort?: number }) => { builds.push(options); return Promise.resolve("generation"); },
@@ -25,7 +30,59 @@ vi.mock("../../../scripts/build/backend.js", () => ({
 const held: Server[] = [];
 afterEach(async () => {
   builds.length = 0;
+  pending.mockReset();
   await Promise.all(held.splice(0).map(server => new Promise(resolve => { server.close(resolve); })));
+});
+
+it.each(["settled", "pending"])("verifies real %s markers before cleaning a failed checkpoint launch", async state => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "checkpoint-marker-test-")));
+  const fixture = await pendingShutdownFixture(workspace);
+  const child = spawn(process.execPath, ["-e", "process.stdin.resume()"], { stdio: ["pipe", "ignore", "ignore"] });
+  const closed = once(child, "close");
+  const probed = Promise.withResolvers<void>();
+  const retainClone = vi.fn();
+  const walkError = new Error("screen-walk-failed");
+  let directory: string | undefined;
+  pending.mockImplementation(target => {
+    expect(target).toBe(workspace);
+    const result = fixture.probe();
+    probed.resolve();
+    return result;
+  });
+  failedWalk.mockImplementationOnce(({ probeSocket }) => {
+    directory = probeSocket;
+    writeFileSync(join(probeSocket, "finisher.pid"), String(child.pid));
+    writeFileSync(join(probeSocket, CHECKPOINT_FINISHER_FILE), JSON.stringify({ pid: child.pid, endEpochMs: 1, code: 0 }));
+    return Promise.reject(walkError);
+  });
+  const failed = walkLaunch({ ...launchInput, workspace, signal: AbortSignal.timeout(5_000), retainClone }).catch((error: unknown) => error);
+  try {
+    await probed.promise;
+    fixture.assertPending();
+    expect(existsSync(directory ?? "")).toBe(true);
+    expect(retainClone).not.toHaveBeenCalled();
+    if (state === "settled") await fixture.settle();
+    child.stdin.end();
+    await closed;
+    const error: unknown = await failed;
+    if (state === "settled") {
+      expect(error).toBe(walkError);
+      expect(retainClone).not.toHaveBeenCalled();
+      expect(existsSync(directory ?? "")).toBe(false);
+    } else {
+      expect(error).toMatchObject({ errors: [walkError, expect.objectContaining({ message: "checkpoint-finisher-backup-pending" })] });
+      expect(retainClone).toHaveBeenCalledOnce();
+      expect(existsSync(directory ?? "")).toBe(true);
+      fixture.assertPending();
+    }
+  } finally {
+    child.stdin.end();
+    await closed;
+    await failed;
+    await fixture.lifetime.close();
+    if (directory !== undefined) rmSync(directory, { recursive: true, force: true });
+    rmSync(workspace, { recursive: true, force: true });
+  }
 });
 
 async function occupy(port: number): Promise<void> {

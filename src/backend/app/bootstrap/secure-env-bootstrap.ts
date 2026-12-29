@@ -162,28 +162,34 @@ function writeStopNotice(message: string): void {
 function dashboardStop(lock: RuntimeLifetimeLock, controller: AbortController, exit: (status: number) => never) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let clearMarker: (() => void) | undefined;
+  let retired = false;
+  let disposed = false;
+  const retire = () => {
+    if (retired) return;
+    lock.assertHeld();
+    retired = true;
+    clearMarker?.();
+  };
+  lock.onBeforeListenerClose(retire);
   const begin = () => {
-    if (timer !== undefined) return;
+    if (disposed || timer !== undefined) return;
     timer = setTimeout(() => {
       try { lock.terminateOwnedChildren(); }
       finally { exit(STOP_TIMEOUT_EXIT); }
     }, BACKEND_STOP_MS);
-    clearMarker = noteWorkspaceStop(applicationDataWorkspace(), writeStopNotice);
+    if (!retired) clearMarker = noteWorkspaceStop(applicationDataWorkspace(), writeStopNotice);
   };
   const dispose = processShutdownSignals(undefined).subscribe(() => {
     begin();
     controller.abort(new Error("dashboard-stop-requested"));
   });
   const unregister = registerDashboardStopSignal(controller.signal, begin);
-  return () => {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      timer = undefined;
-      clearMarker?.();
-    }
+  return { retire, dispose: () => {
+    disposed = true;
+    if (timer !== undefined) clearTimeout(timer);
     unregister();
     dispose();
-  };
+  } };
 }
 
 async function runRoot(args: readonly string[], dependencies: SecureEnvironmentBootstrapDependencies,
@@ -200,14 +206,14 @@ async function runRoot(args: readonly string[], dependencies: SecureEnvironmentB
       const survivors = await lock.abandonUnexitedChildren(error);
       if (survivors.length > 0) {
         process.stderr.write(`${JSON.stringify({ code: "WORKER_EXIT_UNOBSERVED", survivors })}\n`);
-        stop?.();
+        stop?.retire();
         return exit(1);
       }
     }
     if (dashboard && retain) {
       process.stderr.write(`${JSON.stringify({ code: "RUNTIME_CUSTODY_UNCERTAIN",
         causes: dashboardStopCauses(error) })}\n`);
-      stop?.();
+      stop?.retire();
       return exit(1);
     }
     throw error;
@@ -215,7 +221,10 @@ async function runRoot(args: readonly string[], dependencies: SecureEnvironmentB
     try {
       if (!retain) await lock.close();
       if (dashboard) await new Promise<void>(resolve => setImmediate(resolve));
-    } finally { stop?.(); }
+    } finally {
+      try { stop?.retire(); }
+      finally { stop?.dispose(); }
+    }
   }
 }
 
@@ -233,9 +242,12 @@ function lifetimeReaders(lifetime: RuntimeLifetime) {
   return { workerLifetime, rootLifetime };
 }
 
-export async function initializeDashboard(workspace: string, rootLifetime: () => RuntimeLifetimeLock, hostFacts: () => Promise<HostConfigFacts>, stopping = false) {
+export async function initializeDashboard(workspace: string, rootLifetime: () => RuntimeLifetimeLock, hostFacts: () => Promise<HostConfigFacts>, stopping = () => false) {
+  const lock = rootLifetime();
+  if (!(lock instanceof RuntimeLifetimeLock)) throw new Error("exclusive-root-lifetime-required");
+  lock.assertHeld();
   assertShutdownMarkersCurrent(workspace);
-  if (!stopping) reportWorkspaceStop(workspace, writeStopNotice);
+  if (!stopping()) reportWorkspaceStop(workspace, writeStopNotice);
   const { initializeRegisteredPersonStores } = await import("../composition/startup-person-stores.js");
   await initializeRegisteredPersonStores(workspace, rootLifetime(), await hostFacts());
   const control = resolve(workspace, ".tracker", "control");
@@ -293,7 +305,7 @@ async function runAdmittedEnvironmentBootstrap(
   }
   if (dependencies.acquireAdmission === undefined) assertShutdownMarkersCurrent(workspace);
   if (entrypoint === "cli" && entrypointArgs[0] === "dashboard" && dependencies.acquireAdmission === undefined) {
-    await initializeDashboard(workspace, rootLifetime, hostFacts, lifetime.parentSignal.aborted);
+    await initializeDashboard(workspace, rootLifetime, hostFacts, () => lifetime.parentSignal.aborted);
   }
   if (isStorage(args, "cancel-queued-runs")) {
     const { runOfflineQueuedRunCancellation } = await import("../../storage/maintenance/cancel-queued-runs.js");

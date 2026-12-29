@@ -9,6 +9,40 @@ import { assertShutdownMarkersCurrent, openShutdownMarkers } from "../../../../s
 import * as privatePaths from "../../../../src/backend/storage/private-path.js";
 import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import { parseShutdownMarkerUpgrade, upgradeStoppedShutdownMarkers } from "../../../../src/backend/app/bootstrap/startup-maintenance.js";
+import { runSecureEnvironmentBootstrap } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
+
+it.each([
+  ["--shutdown-markers"],
+  ["--shutdown-markers", "--confirm-backend-stopped"],
+  ["--confirm-backend-and-launchers-stopped"],
+].map(flags => ({ flags })))("refuses stopped marker dispatch with missing or wrong attestation $flags before acquiring custody", async ({ flags }) => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "shutdown-dispatch-refusal-")));
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  const initial = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
+  initial.release();
+  const source = join(workspace, ".tracker", "data", "shutdown-backup.pending.json");
+  const stop = join(workspace, ".tracker", "data", "stop-incomplete");
+  const bytes = '{"people":["00000000-0000-4000-8000-000000000001"],"stopping":true}\n';
+  writeFileSync(source, bytes, { mode: 0o600 });
+  writeFileSync(stop, "", { mode: 0o600 });
+  const acquire = vi.fn(async () => lifetime);
+  const runCli = vi.fn(async () => undefined);
+  try {
+    await assert.rejects(runSecureEnvironmentBootstrap(["cli", "storage", "upgrade", ...flags], {
+      acquireLifetimeLock: acquire, runCli,
+    }), /shutdown-marker-upgrade-arguments/u);
+    assert.equal(acquire.mock.calls.length, 0);
+    assert.equal(runCli.mock.calls.length, 0);
+    lifetime.assertHeld();
+    assert.equal(readFileSync(source, "utf8"), bytes);
+    assert.equal(readFileSync(stop, "utf8"), "");
+    assert.equal(existsSync(join(workspace, ".tracker", "control", "shutdown-backup.pending.json")), false);
+    assert.equal(existsSync(join(workspace, ".tracker", "control", "stop-incomplete")), false);
+  } finally {
+    await lifetime.close();
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
 
 it.each([
   ["upgrade", "--shutdown-markers"],

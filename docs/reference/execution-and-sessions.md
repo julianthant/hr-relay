@@ -521,8 +521,17 @@ during startup gets its full limit when the launcher delivers it to the ready ba
 At the limit each process ends only its own remaining children and reports failure. In an installed
 workspace the backend records a stop as soon as it begins. Both the backend and the launchers
 skip the notice during a layout migration or while `state.db` sits directly in the state root.
-The backend clears its own notice when the stop finishes, even if it refused a clean close. The command-line
-launchers also record the notice before forcing a live backend to exit. The next start reports
+The backend clears its own notice when the stop finishes, even if it refused a clean close.
+The root retires notice publication and clears its captured notice synchronously immediately before
+closing its listener, after maintenance and actual child closure. Abandonment uses the same retirement
+boundary before releasing the controller handle while surviving children retain their inherited handles.
+A refusal that keeps the root held clears the notice under that custody before exit. No retired root
+publishes or cleans a notice again. Signal handlers and the original deadline remain active through
+listener settlement and signal drainage. Startup checks the genuine held root before consuming a notice
+and skips consumption when that owner has already received a stop. Pending backup evidence is independent.
+This ordering covers participating Relay lifetime owners; it does not exclude arbitrary same-owner file
+writers or change the independent forced-stop launcher.
+The command-line launchers also record the notice before forcing a live backend to exit. The next start reports
 “The last stop did not finish.” The Mac app can miss this notice if synchronous work prevents the
 backend from reading the stop request before the app ends it. An unclear save stays with normal
 startup recovery. Closing a terminal also runs cleanup for copy sign-in and the seeded dashboard,
