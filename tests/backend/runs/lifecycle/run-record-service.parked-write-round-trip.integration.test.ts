@@ -415,6 +415,41 @@ it.each(["saved", "check"] as const)("refuses an older Not saved answer restored
   assert.deepEqual(world.events, events);
 });
 
+it("keeps Not saved paused across restart when only the later Saved transition remains", async () => {
+  const { harness, first, second } = await secondAnswer("saved");
+  const { database, clock, world } = harness;
+  assert.ok(second.recheck);
+  const { commandId } = second.recheck;
+  const transitionId = lifecycleCommandId("write-recheck", commandId);
+  const transition = database.authority.lifecycleJournal.findAuditByCommand(transitionId);
+  assert.ok(transition && "kind" in transition && transition.kind === "run-lifecycle" && transition.request.operation === "transition");
+  const paused = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.equal(paused?.pause?.state, "paused");
+  const attempts = database.authority.writeAttempts.listByIntent(first.writeIntentId);
+  {
+    using raw = new DatabaseSync(harness.profile.path);
+    editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [commandId]);
+    editStoredProof(raw, undefined, "DELETE FROM commands WHERE id=?", [commandId]);
+    editStoredProof(raw, undefined, "UPDATE write_intents SET payload_json=?, updated_at=? WHERE id=?", [JSON.stringify(first), first.updatedAt, first.writeIntentId]);
+  }
+  world.events.length = 0;
+  assert.deepEqual(parkedIntent(database), first);
+  assert.deepEqual(database.authority.lifecycleJournal.findAuditByCommand(transitionId), transition);
+  assert.throws(() => assertShutdownResourcesClosed(database.custody.readProfileResourceCustody()), /profile-shutdown-custody-unproved/u);
+  const restarted = harness.restart();
+  const { authority } = restarted.database;
+  resumeSystemPausedRuns(restarted.database, testRunService(restarted.database, clock));
+  assert.equal(authority.runs.get(WRITE_FIXTURE_RUN_ID)?.pause?.state, "paused");
+  assert.deepEqual((await restarted.resume()).outcomes, []);
+  assert.deepEqual(world.events, []);
+  assert.deepEqual(authority.runs.get(WRITE_FIXTURE_RUN_ID), paused);
+  assert.deepEqual(parkedIntent(restarted.database), first);
+  assert.deepEqual(authority.writeAttempts.listByIntent(first.writeIntentId), attempts);
+  assert.deepEqual(authority.lifecycleJournal.findAuditByCommand(transitionId), transition);
+  assert.equal(authority.commands.get(commandId), undefined);
+  assert.equal(authority.commandAudits.findByCommand(commandId), undefined);
+});
+
 it("resumes the later Saved answer after an unclear Not saved read", async () => {
   const { harness, second } = await secondAnswer("saved");
   const { database, clock, world } = harness;
