@@ -112,7 +112,8 @@ describe("two saved roster rows that disagree about one person", () => {
 
   it("takes a typed row number while a captured row is open and refuses one that is not a number", async () => {
     const answers: LogDecisionAnswer[] = [];
-    await draw(onboardingRosterChoice().choice, (_option, answer) => { answers.push(answer); });
+    const fourteenth = { ...ROSTER_B, label: '"Roster B" · People · Row 14', rowNumber: 14 };
+    await draw(onboardingRosterChoice([ROSTER_A, fourteenth]).choice, (_option, answer) => { answers.push(answer); });
     await click(`Details for ${ROSTER_A.label}`);
     await type("x");
     assert.deepEqual(checked(), ["Enter row number"]);
