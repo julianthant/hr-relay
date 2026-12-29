@@ -2,17 +2,11 @@ import { useMemo } from "react";
 import { ClipboardList } from "lucide-react";
 import { EmptyState } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
-import { DASHBOARD_LOGS_REGION_ID } from "../../settings/settings-model.js";
 import { FieldRow, FieldRows } from "../../shared/steps/field-row.js";
 import { PageCard } from "../../shared/steps/page-card.js";
 import type { LogStep } from "../logs/log-feed-model.js";
+import { keepPanelFocus } from "../run-view-model.js";
 import { runDataGroups, type RunSummary } from "./run-data-model.js";
-
-function keepPanelFocus(node: HTMLDivElement) {
-  return () => {
-    if (node.contains(document.activeElement)) node.closest<HTMLElement>(`#${DASHBOARD_LOGS_REGION_ID}`)?.focus({ preventScroll: true });
-  };
-}
 
 export function RunData({ steps, covered, summary: { facts, ended } }: { steps: readonly LogStep[]; covered: boolean; summary: RunSummary }) {
   const groups = useMemo(() => runDataGroups(steps), [steps]);

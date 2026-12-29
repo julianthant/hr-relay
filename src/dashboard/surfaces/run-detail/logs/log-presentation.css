@@ -99,8 +99,8 @@
   .log-search-row [data-slot="search-field-search-icon"] { display: none; }
 }
 .log-status .ds-table-dot > [role="img"] { width: 6px; height: 6px; }
-nav:has(> .log-strip):has(+ div + [data-log-notices]) { padding-bottom: 0; }
-nav:has(> .log-strip) + div + [data-log-notices] + div > :is([aria-label="Run logs"], [aria-label="Run data"]) { padding-top: 3px; }
+nav:has(> .log-strip):has(+ [data-log-notices]) { padding-bottom: 0; }
+nav:has(> .log-strip) + [data-log-notices] + div > :is([aria-label="Run logs"], [aria-label="Run data"]) { padding-top: 3px; }
 .log-strip {
   position: relative;
   display: grid;

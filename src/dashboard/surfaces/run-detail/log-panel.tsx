@@ -17,7 +17,7 @@ import { inProgress, LiveLogContext, type LogTimelineStage } from "./logs/log-ti
 import { LogTimeline } from "./logs/log-timeline.js";
 import { RunData } from "./data/run-data.js";
 import { NO_SUMMARY, type RunSummary } from "./data/run-data-model.js";
-import { useRunView } from "./run-view-model.js";
+import { useRunView, type RunViewControls } from "./run-view-model.js";
 import { RunViewSwitch } from "./run-view-switch.js";
 
 type LogHeaderProps = Readonly<{
@@ -102,20 +102,22 @@ type PanelHeadProps = Readonly<{
   searching: boolean;
   onSearching: (searching: boolean) => void;
   tools?: LogTools;
+  views?: RunViewControls;
 }>;
 
 const COPY_STATUS = { idle: "", copied: "Copied", failed: "Copy unavailable" } as const;
 
-function PanelHead({ title, header, searching, onSearching, tools }: PanelHeadProps) {
+function PanelHead({ title, header, searching, onSearching, tools, views }: PanelHeadProps) {
   const { status, subtitle, notices, refreshing = false, toolbar, linkedRuns, onOpenLinkedRun, rerun, records, exportsBlocked } = header;
   return <LogHeader title={title} status={status} subtitle={subtitle} notices={notices} refreshing={refreshing} searching={searching}
-    layoutKey={[title, status, subtitle, toolbar, linkedRuns, !!tools]}>
+    layoutKey={[title, status, subtitle, toolbar, linkedRuns, !!tools, !!views?.onDecision]}>
     {toolbar}{linkedRuns && <LinkedRunsButton entries={linkedRuns} onOpen={onOpenLinkedRun} />}
     {tools && <>
       <span role="status" className="text-caption text-ui-muted">{COPY_STATUS[tools.copyState]}</span>
+      {views && <RunViewSwitch {...views} />}
       <LogSearch tools={tools} onOpenChange={onSearching} />
     </>}
-    <LogActionsMenu tools={tools && exportsBlocked ? { ...tools, canCopy: false } : tools} rerun={rerun} records={records} />
+    <LogActionsMenu tools={tools && exportsBlocked ? { ...tools, canCopy: false } : tools} views={views} rerun={rerun} records={records} />
   </LogHeader>;
 }
 
@@ -140,12 +142,12 @@ function feedNavigation(head: PanelHeadProps, timeline: readonly LogTimelineStag
       showLogs();
       jump(stepId);
     };
+    const onDecision = view === "logs" || waitingStepId === undefined ? undefined : () => open(waitingStepId);
     return <>
-      <PanelHead {...head} tools={covered ? { ...tools, canCopy: false, total: 0, searchBlocked: true } : toolsShowingLogs(tools, showLogs)} />
+      <PanelHead {...head} views={{ view, covered, onView: show, onDecision }} tools={covered ? { ...tools, canCopy: false, total: 0, searchBlocked: true } : toolsShowingLogs(tools, showLogs)} />
       <LogTimeline stages={timeline} covered={covered} onJump={open} />
-      <RunViewSwitch covered={covered} view={view} onView={show} onDecision={waitingStepId === undefined ? undefined : () => open(waitingStepId)} />
       {notices}
-      {covered && <div data-log-cover className="col-start-1 row-start-3 row-end-6">{cover}</div>}
+      {covered && <div data-log-cover className="col-start-1 row-start-3 row-end-5">{cover}</div>}
     </>;
   };
 }
@@ -173,7 +175,9 @@ export const LogPanel = memo(function LogPanel({ title, steps, timeline, live = 
   return <section ref={regionRef} id={DASHBOARD_LOGS_REGION_ID} tabIndex={-1} aria-label="Selected run logs" className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel font-ui text-ui-primary [--ds-control-bg:var(--ui-fill)] [--ds-control-fg:var(--ui-primary)] [--ds-control-bg-hover:var(--ui-hover)] [--ds-border-strong:var(--ui-stroke-control)] [--ds-focus-ring:var(--ui-info)]", regionRef && dsFocus)}>
     <LiveLogContext.Provider value={live && timeline.some(stage => inProgress(stage.state))}>
       {content ? <><PanelHead {...head} />{notices}{content}</> : <LogFeed steps={steps} afterStep={afterStep}
-        area={{ trailingContent, covered, arrival: run.arrival, data: run.view === "data" ? <RunData covered={covered} steps={steps} summary={summary} /> : undefined }} initialStepId={initialStepId} openingReady={openingReady} onDecision={onDecision} onCancelRun={onCancelRun}
+        area={{ trailingContent, covered, arrival: run.arrival,
+          data: run.view === "data" ? <RunData covered={covered} steps={steps} summary={summary} /> : undefined }}
+        initialStepId={initialStepId} openingReady={openingReady} onDecision={onDecision} onCancelRun={onCancelRun}
         searchNotes={searchNotes} navigation={feedNavigation(head, timeline, { notices, cover }, run)} />}
     </LiveLogContext.Provider>
   </section>;

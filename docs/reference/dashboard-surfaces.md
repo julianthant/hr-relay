@@ -432,7 +432,7 @@ when a later producer introduces paging.
 
 ## Logs and timeline
 
-A Data / Logs switch sits directly below the run timeline. A run opens on Data, which lists the Queue key facts and then the fields each step recorded, from the same redacted steps the feed renders. Notes, clicks and computed values stay in Logs. A run with nothing recorded says so. Logs opens instead for a linked step, a timeline step, a log search or an unresolved decision, including one that arrives while Data is showing. An operator's own pause does not count. The chosen view then stays through updates and answered decisions until another run is selected. While Data shows, the feed stays mounted and hidden, so drafts, scroll and streaming continue, and Open decision returns to a waiting decision. A failed refresh covers both views.
+The run header has a View logs button to the left of Search while Data shows, and a View data button while Logs shows. More starts with the same action. Both are disabled while a failed refresh covers the run. A run opens on Data, which lists the Queue key facts and then the fields each step recorded, from the same redacted steps the feed renders. Notes, clicks and computed values stay in Logs. A run with nothing recorded says so. Logs opens instead for a linked step, a timeline step, a log search or an unresolved decision, including one that arrives while Data is showing. An operator's own pause does not count. The chosen view then stays through updates and answered decisions until another run is selected. While Data shows, the feed stays mounted and hidden, so drafts, scroll and streaming continue, and Open decision in the header returns to a waiting decision. A failed refresh covers both views.
 
 In live Logs, the latest Running note for each active node in the current attempt and the timeline card’s active or cancelling substeps spin. Earlier starts keep their text and still rings, even when the same node restarts in one attempt. Logs kept during a refresh or after a refusal stay still until current detail arrives. Waiting, paused and past runs keep still icons. Reduced motion and Animations off stop both spinners.
 
@@ -453,11 +453,11 @@ A failed search shows Could not load logs. The served branch mounts `LogSample`,
 sections through the dashboard client. Failed served reads retain their unavailable or refused state.
 
 `LogPanel` receives selected-run header data, ordered `LogStep[]`, timeline stages, status,
-and decision callbacks. The header shows the row’s status, navigation, search and More.
-More offers log exports and, when available, opens Rerun or Records. Opening either dialog leaves the run unchanged.
+and decision callbacks. The header shows the row’s status, navigation, the view button, search and More.
+More offers the other view, log exports and, when available, opens Rerun or Records. Opening either dialog leaves the run unchanged.
 The header also holds member Pause and Stop and Retry. An answer that is pending or refused says so beside the buttons
 of its own decision card, and the header holds a pending answer whose card is gone. An unconfirmed answer says "Answer
-not confirmed yet" with the repeat icon "Send the same answer again" in the row between the Data / Logs switch and
+not confirmed yet" with the repeat icon "Send the same answer again" in the row between the timeline strip and
 the content, which stays in view while the content scrolls and leaves its first line in place. While the replay is being sent, that row says "Pending" without a button. Every refusal is also a toast. A finished check says what it found,
 or "Checked. Still unclear." when it could not tell. A screenshot that cannot be read is said on its log line, and in the card
 of an identity review that offers no answers because of it.

@@ -1,9 +1,21 @@
 import { useState } from "react";
+import { ClipboardList, ScrollText } from "lucide-react";
+import { DASHBOARD_LOGS_REGION_ID } from "../settings/settings-model.js";
 import type { LogDecision } from "./logs/log-decision-model.js";
 import type { DecisionArrival, LogStep } from "./logs/log-feed-model.js";
 
 export type RunView = "data" | "logs";
-export const RUN_VIEWS: readonly { value: RunView; label: string }[] = [{ value: "data", label: "Data" }, { value: "logs", label: "Logs" }];
+export type RunViewControls = Readonly<{ view: RunView; covered: boolean; onView: (view: RunView) => void; onDecision?: () => void }>;
+export const OTHER_VIEW = {
+  data: { view: "logs", label: "View logs", Icon: ScrollText },
+  logs: { view: "data", label: "View data", Icon: ClipboardList },
+} as const;
+
+export function keepPanelFocus(node: HTMLElement | null) {
+  return () => {
+    if (node?.contains(document.activeElement)) node.closest<HTMLElement>(`#${DASHBOARD_LOGS_REGION_ID}`)?.focus({ preventScroll: true });
+  };
+}
 
 const UNRESOLVED: ReadonlySet<LogDecision["state"]> = new Set(["parked", "review", "unconfirmed"]);
 

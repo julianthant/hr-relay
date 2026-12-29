@@ -1,10 +1,12 @@
-import { Button, SegmentedChoice } from "../../ds/ui.js";
-import { cn } from "../../lib/class-names.js";
-import { RUN_VIEWS, type RunView } from "./run-view-model.js";
+import { CircleAlert } from "lucide-react";
+import { IconButton } from "../../ds/ui.js";
+import { LogActionButton } from "./logs/log-action-button.js";
+import { keepPanelFocus, OTHER_VIEW, type RunViewControls } from "./run-view-model.js";
 
-export function RunViewSwitch({ view, covered, onView, onDecision }: { view: RunView; covered: boolean; onView: (view: RunView) => void; onDecision?: () => void }) {
-  return <div className={cn("flex shrink-0 items-center justify-between gap-3 border-b border-ui-stroke px-4 py-1.5", covered && "invisible col-start-1 row-start-4")}>
-    <SegmentedChoice label="Run view" hideLabel value={view} options={RUN_VIEWS} onChange={onView} />
-    {view === "data" && onDecision && <Button size="sm" variant="ghost" onClick={onDecision}>Open decision</Button>}
-  </div>;
+export function RunViewSwitch({ view, covered, onView, onDecision }: RunViewControls) {
+  const { view: other, label, Icon } = OTHER_VIEW[view];
+  return <>
+    {onDecision && <LogActionButton ref={keepPanelFocus} variant="ghost" label="Open decision" disabled={covered} icon={<CircleAlert aria-hidden className="size-4" />} onClick={onDecision} />}
+    <IconButton size="md" label={label} disabled={covered} icon={<Icon aria-hidden className="size-4" />} onClick={() => onView(other)} />
+  </>;
 }

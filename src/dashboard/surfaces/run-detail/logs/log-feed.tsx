@@ -123,12 +123,12 @@ export function LogFeed({ onCancelRun, steps, afterStep, area, navigation, onDec
   const ctx: FeedContext = [feed, starts, windowed ? undefined : near, search, afterStep, canSkip];
   const covered = area?.covered;
   return <ServedDraftsContext.Provider value={drafts}><div className={cn("min-h-0 min-w-0 flex-1 bg-ui-panel font-ui text-body text-ui-primary",
-    covered ? "grid grid-cols-1 grid-rows-[auto_auto_auto_auto_minmax(0,1fr)]" : "flex flex-col")}>
+    covered ? "grid grid-cols-1 grid-rows-[auto_auto_auto_minmax(0,1fr)]" : "flex flex-col")}>
     {navigation?.((step, entry) => {
       setBrowsing(step);
       scroll.jump(step, entry);
     }, tools)}
-    <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", covered && "invisible col-start-1 row-start-5", area?.data !== undefined && "invisible")}>
+    <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", covered && "invisible col-start-1 row-start-4", area?.data !== undefined && "invisible")}>
     {area?.data}
     {!scroll.atEnd && visual.length > 0 && <div className="order-last flex flex-none justify-center border-t border-ui-stroke px-4 py-1.5">
       <Button size="sm" variant="ghost" icon={<ArrowDownToLine aria-hidden className="size-4" />} onClick={scroll.goLatest}>Jump to latest</Button>
