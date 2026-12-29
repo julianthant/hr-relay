@@ -1,6 +1,6 @@
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 for (const viewport of DESKTOP_VIEWPORTS) {
   test(`opening Logs shows the pending decision without focusing its actions at ${viewport.width}`, async ({ mount, page }) => {
@@ -73,6 +73,95 @@ for (const [query, presses] of [["employ", 8], ["09/01", 1], ["UCPath", 6]] as c
       await expect.poll(() => painted(page)).toEqual({ current: 1, total, inView: true });
       await input.press("Enter");
     }
+  });
+}
+
+const CHILD_RUN = {
+  story: "search-child", status: "Running",
+  controls: ["Back to Emergency Contact batch", "Linked runs (1)", "Pause Alex Morgan", "Stop Alex Morgan", "Search logs", "View data", "More actions"],
+} as const;
+const FLOATING_SEARCHES = [
+  { size: "1024 beside an open sidebar", width: 1024, queueColumn: "568px", story: "default", status: "Done", controls: ["Search logs", "View data", "More actions"] },
+  { size: "1024", width: 1024, queueColumn: undefined, ...CHILD_RUN },
+  { size: "1280", width: 1280, queueColumn: undefined, ...CHILD_RUN },
+  { size: "1600", width: 1600, queueColumn: undefined, ...CHILD_RUN },
+] as const;
+
+const boxOf = async (target: Locator) => {
+  const box = await target.boundingBox();
+  if (box === null) throw new Error(`${String(target)} is not drawn`);
+  return box;
+};
+
+async function panelLayout(panel: Locator, status: string, controls: readonly string[]) {
+  const header = panel.locator("header").first();
+  const parts: Record<string, Locator> = {
+    header,
+    title: header.getByRole("heading", { level: 2 }),
+    status: header.getByText(status, { exact: true }),
+    timeline: panel.getByRole("navigation", { name: "Run timeline" }),
+  };
+  for (const name of controls) parts[name] = header.getByRole("button", { name, exact: true });
+  const boxes: Record<string, Awaited<ReturnType<typeof boxOf>>> = {};
+  for (const [name, part] of Object.entries(parts)) boxes[name] = await boxOf(part);
+  const { x, y, width } = await boxOf(panel.getByRole("region", { name: "Run logs", exact: true }));
+  return { boxes, logs: { x, y, width } };
+}
+
+async function expectSearchOverTimeline(panel: Locator) {
+  const search = panel.page().getByRole("search");
+  const input = search.getByRole("searchbox", { name: "Search logs" });
+  const close = search.getByRole("button", { name: "Close search" });
+  const edge = await boxOf(panel);
+  const header = await boxOf(panel.locator("header").first());
+  const timeline = await boxOf(panel.getByRole("navigation", { name: "Run timeline" }));
+  for (const control of [input, close]) {
+    const box = await boxOf(control);
+    expect(box.x, "inside the panel's left edge").toBeGreaterThanOrEqual(edge.x);
+    expect(box.x + box.width, "inside the panel's right edge").toBeLessThanOrEqual(edge.x + edge.width);
+    expect(box.y, "below the toolbar").toBeGreaterThanOrEqual(header.y + header.height);
+    expect(box.y, "over the upper half of the timeline").toBeLessThan(timeline.y + timeline.height / 2);
+    await control.click({ trial: true });
+  }
+  const field = await boxOf(input);
+  const end = await boxOf(close);
+  const left = field.x - edge.x;
+  const right = edge.x + edge.width - end.x - end.width;
+  expect(right, "nearer the right edge than the left").toBeLessThan(left);
+  return { left, panelWidth: edge.width };
+}
+
+for (const { size, width, queueColumn, story, status, controls } of FLOATING_SEARCHES) {
+  test(`search floats over the timeline and moves nothing at ${size}`, async ({ mount, page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await mount(`run-panel/log-header/${story}`);
+    const panel = page.getByRole("region", { name: "Selected run logs" });
+    if (queueColumn !== undefined) {
+      await page.evaluate(value => { document.documentElement.style.setProperty("--ds-w-queue-column", value); }, queueColumn);
+      await expect.poll(async () => (await boxOf(panel)).width).toBeLessThanOrEqual(420);
+    }
+    const before = await panelLayout(panel, status, controls);
+    const trigger = panel.getByRole("button", { name: "Search logs", exact: true });
+    const search = page.getByRole("search");
+    const input = search.getByRole("searchbox", { name: "Search logs" });
+    await trigger.click();
+    await expect(input).toBeFocused();
+    expect(await panelLayout(panel, status, controls), "opening search moves nothing").toEqual(before);
+    await input.fill("employment");
+    await expect(search.getByRole("status")).toHaveText(/^1 of \d+$/u);
+    const { left, panelWidth } = await expectSearchOverTimeline(panel);
+    if (queueColumn === undefined) expect(left, "the timeline's left side stays in view").toBeGreaterThan(panelWidth / 4);
+    expect(await input.evaluate(node => node.scrollWidth <= node.clientWidth), "the query shows in full").toBe(true);
+    expect(await panelLayout(panel, status, controls), "typing a query moves nothing").toEqual(before);
+    await input.press("Escape");
+    await expect(search).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await expect(input).toBeFocused();
+    await search.getByRole("button", { name: "Close search" }).press("Enter");
+    await expect(search).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    expect(await panelLayout(panel, status, controls), "closing search moves nothing").toEqual(before);
   });
 }
 
