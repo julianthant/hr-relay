@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, type RefObject } from "react";
 import { ChevronDown } from "lucide-react";
 import {
   Button, DateInput, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
@@ -11,18 +11,23 @@ import "./date-range-choice.css";
 
 type DateRangeChoiceModel = ReturnType<typeof useDateRangeChoice>;
 
+function DateRangeMenu({ dates, trigger }: { dates: DateRangeChoiceModel; trigger: RefObject<HTMLButtonElement | null> }) {
+  const { value, options, choose, editing } = dates;
+  const label = datesLabel(dates);
+  return <DropdownMenu>
+    <DropdownMenuTrigger asChild><Button ref={trigger} aria-label={`${label} Dates`} className="ds-menu-trigger min-w-[148px] justify-between"
+      iconAfter={<ChevronDown aria-hidden className={dsIcon.md} />}>{label}</Button></DropdownMenuTrigger>
+    <DropdownMenuContent aria-label="Dates" finalFocus={editing ? false : undefined}><DropdownMenuGroup><DropdownMenuRadioGroup value={value ?? ""} onValueChange={choose}>
+      {options.map(option => <DropdownMenuRadioItem closeOnClick key={option.value} value={option.value} aria-label={option.label}>{option.label}</DropdownMenuRadioItem>)}
+    </DropdownMenuRadioGroup></DropdownMenuGroup></DropdownMenuContent>
+  </DropdownMenu>;
+}
+
 export function DateRangePicker({ dates, problem }: { dates: DateRangeChoiceModel; problem: string | undefined }) {
   const trigger = useRef<HTMLButtonElement>(null);
-  const { value, options, choose, editing, close } = dates;
-  const label = datesLabel(dates);
+  const { editing, close } = dates;
   return <Popover open={editing} onOpenChange={open => { if (!open) close(true); }}>
-    <PopoverAnchor asChild><span className="inline-flex"><DropdownMenu>
-      <DropdownMenuTrigger asChild><Button ref={trigger} aria-label={`${label} Dates`} className="ds-menu-trigger min-w-[148px] justify-between"
-        iconAfter={<ChevronDown aria-hidden className={dsIcon.md} />}>{label}</Button></DropdownMenuTrigger>
-      <DropdownMenuContent aria-label="Dates" finalFocus={editing ? false : undefined}><DropdownMenuGroup><DropdownMenuRadioGroup value={value ?? ""} onValueChange={choose}>
-        {options.map(option => <DropdownMenuRadioItem closeOnClick key={option.value} value={option.value} aria-label={option.label}>{option.label}</DropdownMenuRadioItem>)}
-      </DropdownMenuRadioGroup></DropdownMenuGroup></DropdownMenuContent>
-    </DropdownMenu></span></PopoverAnchor>
+    <PopoverAnchor asChild><span className="inline-flex"><DateRangeMenu dates={dates} trigger={trigger} /></span></PopoverAnchor>
     <PopoverContent title="Custom date" hideTitle hideClose align="start" className="!w-auto" onCloseAutoFocus={focusReturn(trigger)}
       onEscapeKeyDown={event => {
         event.preventDefault();
