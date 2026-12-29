@@ -172,6 +172,19 @@ for (const { width, panelWidth, story, status, controls } of FLOATING_SEARCHES) 
   });
 }
 
+for (const { width, buttonWidth } of [{ width: 1024, buttonWidth: 24 }, { width: 1280, buttonWidth: 28 }, { width: 1600, buttonWidth: 28 }]) {
+  test(`the grouped run actions are ${buttonWidth}px wide at ${width}`, async ({ mount, page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await mount("run-panel/log-header/search-child");
+    const header = page.getByRole("region", { name: "Selected run logs" }).locator("header").first();
+    const actions = header.getByRole("group", { name: "Run actions", exact: true }).getByRole("button");
+    await expect(actions).toHaveCount(2);
+    for (const action of await actions.all()) await expect(action).toHaveCSS("width", `${buttonWidth}px`);
+    if (buttonWidth > 24) return;
+    for (const name of CHILD_RUN.controls) await expect(header.getByRole("button", { name, exact: true })).toHaveCSS("width", "24px");
+  });
+}
+
 for (const width of [1024, 1280, 1600]) {
   test(`search on a running dry-run child run keeps every header control inside the panel at ${width}`, async ({ mount, page }) => {
     await page.setViewportSize({ width, height: 720 });
