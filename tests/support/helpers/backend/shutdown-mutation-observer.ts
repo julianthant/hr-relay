@@ -6,32 +6,40 @@ import type { DatabaseSync, StatementSync, SQLTagStore } from "node:sqlite";
 type SQLite = typeof import("node:sqlite");
 type Mutation = { action: number; table: string | null; column: string | null; database: string | null };
 type Phase = { id: number; phase: "start" | "finish"; status: "pending" | "returned" | "threw" };
-type SqlDetails = { kind: "sql"; sql: string; database: string | null; connection: number; mutations: Mutation[];
+type Authorization = { mutations: Mutation[]; transactions: Mutation[] };
+type Method = "exec" | "prepare" | "get" | "all" | "run" | "iterate" | "tag-get" | "tag-all" | "tag-run" | "tag-iterate";
+type SqlDetails = Authorization & { kind: "sql"; method: Method; sql: string; database: string | null; connection: number;
   wal?: { before: string; after?: string } };
 type FileDetails = { kind: "file"; operation: "open" | "write" | "replace"; path: string; bytes?: string };
 type Details = SqlDetails | FileDetails;
 export type ShutdownMutationEvent = { kind: "installed" | "finalized" }
-  | { kind: "connection"; connection: number; database: string | null; journalMode: string } | (Phase & Details);
+  | { kind: "connection"; connection: number; literalMemory: boolean; database: string | null; journalMode: string } | (Phase & Details);
 type Authorizer = Parameters<DatabaseSync["setAuthorizer"]>[0];
 type State = { sqlite: SQLite; record(event: ShutdownMutationEvent): void; restores: (() => void)[]; sequence: number;
-  statements: WeakMap<StatementSync, { database: DatabaseSync; mutations: Mutation[] }>; descriptors: Map<number, string>;
+  statements: WeakMap<StatementSync, Authorization & { database: DatabaseSync }>; descriptors: Map<number, string>;
   authorizers: WeakMap<DatabaseSync, Authorizer>; connections: WeakMap<DatabaseSync, number>;
   authorize: DatabaseSync["setAuthorizer"]; readMode(database: DatabaseSync): string };
 
-function observeAuthorization<Result>(state: State, database: DatabaseSync, run: () => Result, mutations: Mutation[]): Result {
+function readPragma(name: string | null, value: string | null) {
+  if (name === "quick_check" && value === "1") return true;
+  return value === null && ["application_id", "user_version", "schema_version", "journal_mode", "data_version", "foreign_keys",
+    "foreign_key_check", "synchronous", "busy_timeout", "page_count", "page_size", "freelist_count", "query_only", "wal_autocheckpoint"].includes(name ?? "");
+}
+
+function observeAuthorization<Result>(state: State, database: DatabaseSync, run: () => Result, { mutations, transactions }: Authorization): Result {
   const { constants } = state.sqlite;
   const previous = state.authorizers.get(database) ?? null;
-  state.authorize.call(database, (...args: Parameters<NonNullable<Authorizer>>) => {
-    const [action, table, column, source] = args;
-    const read = [constants.SQLITE_READ, constants.SQLITE_SELECT, constants.SQLITE_FUNCTION,
-      constants.SQLITE_RECURSIVE, constants.SQLITE_TRANSACTION, constants.SQLITE_SAVEPOINT].includes(action);
-    if (!read && action !== constants.SQLITE_PRAGMA) mutations.push({ action, table, column, database: source });
-    if (action === constants.SQLITE_PRAGMA && column !== null
-      && ["application_id", "user_version", "schema_version", "journal_mode", "auto_vacuum", "writable_schema"].includes(table ?? "")) {
-      mutations.push({ action, table, column, database: source });
-    }
-    return previous === null ? constants.SQLITE_OK : previous(...args);
-  });
+  const authorize: NonNullable<Authorizer> = previous ?? (() => constants.SQLITE_OK);
+  state.authorize.call(database, new Proxy(authorize, {
+    apply(target, _receiver: unknown, args: Parameters<typeof authorize>) {
+      const [action, table, column, source] = args;
+      const read = [constants.SQLITE_READ, constants.SQLITE_SELECT, constants.SQLITE_FUNCTION,
+        constants.SQLITE_RECURSIVE, constants.SQLITE_TRANSACTION, constants.SQLITE_SAVEPOINT].includes(action);
+      if (action === constants.SQLITE_TRANSACTION || action === constants.SQLITE_SAVEPOINT) transactions.push({ action, table, column, database: source });
+      if (!read && (action !== constants.SQLITE_PRAGMA || !readPragma(table, column))) mutations.push({ action, table, column, database: source });
+      return target(...args);
+    },
+  }));
   try { return run(); }
   finally { state.authorize.call(database, previous); }
 }
@@ -45,7 +53,7 @@ function installConnections(state: State) {
       const database = Reflect.construct(target, args, receiver);
       const connection = ++sequence;
       state.connections.set(database, connection);
-      state.record({ kind: "connection", connection, database: database.location(), journalMode: state.readMode(database) });
+      state.record({ kind: "connection", connection, literalMemory: args[0] === ":memory:", database: database.location(), journalMode: state.readMode(database) });
       return database;
     },
   }));
@@ -83,7 +91,8 @@ function patch(state: State, target: object, name: string, replacement: unknown)
 
 function attempt<Result>(state: State, event: Details, work: () => Result): Result {
   const id = ++state.sequence;
-  state.record({ ...event, id, phase: "start", status: "pending" });
+  const start = event.kind === "sql" ? { ...event, mutations: [...event.mutations], transactions: [...event.transactions] } : event;
+  state.record({ ...start, id, phase: "start", status: "pending" });
   try {
     const result = work();
     state.record({ ...event, id, phase: "finish", status: "returned" });
@@ -122,15 +131,19 @@ function installSqlPreparation(state: State) {
   const prepare = DatabaseSync.prototype.prepare;
   patch(state, DatabaseSync.prototype, "prepare", function(this: DatabaseSync, ...args: Parameters<typeof prepare>) {
     connectionOf(state, this);
-    const mutations: Mutation[] = [];
+    const proof: Authorization = { mutations: [], transactions: [] };
     try {
-      const statement = observeAuthorization(state, this, () => Reflect.apply(prepare, this, args), mutations);
-      state.statements.set(statement, { database: this, mutations });
+      const statement = observeAuthorization(state, this, () => Reflect.apply(prepare, this, args), proof);
+      state.statements.set(statement, { database: this, ...proof });
+      if (proof.mutations.some(item => item.action === state.sqlite.constants.SQLITE_PRAGMA)) {
+        return attempt(state, { kind: "sql", method: "prepare", sql: statement.sourceSQL, database: this.location(),
+          connection: connectionOf(state, this), ...proof }, () => statement);
+      }
       return statement;
     } catch (error) {
       const sql = args[0];
       if (typeof sql !== "string") throw new Error("shutdown-observer-sql-required", { cause: error });
-      return attempt(state, { kind: "sql", sql, database: this.location(), connection: connectionOf(state, this), mutations }, () => { throw error; });
+      return attempt(state, { kind: "sql", method: "prepare", sql, database: this.location(), connection: connectionOf(state, this), ...proof }, () => { throw error; });
     }
   });
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
@@ -138,11 +151,11 @@ function installSqlPreparation(state: State) {
   patch(state, DatabaseSync.prototype, "exec", function(this: DatabaseSync, ...args: Parameters<typeof exec>) {
     const sql = args[0];
     if (typeof sql !== "string") throw new Error("shutdown-observer-sql-required");
-    const mutations: Mutation[] = [];
-    const event: SqlDetails = { kind: "sql", sql, database: this.location(), connection: connectionOf(state, this), mutations };
+    const proof: Authorization = { mutations: [], transactions: [] };
+    const event: SqlDetails = { kind: "sql", method: "exec", sql, database: this.location(), connection: connectionOf(state, this), ...proof };
     return attempt(state, event, () => {
       if (sql.replace(/\s+/gu, " ").trim() === "PRAGMA journal_mode = WAL") event.wal = { before: state.readMode(this) };
-      const result: unknown = observeAuthorization(state, this, () => Reflect.apply(exec, this, args), mutations);
+      const result: unknown = observeAuthorization(state, this, () => Reflect.apply(exec, this, args), proof);
       if (event.wal !== undefined) event.wal.after = state.readMode(this);
       return result;
     });
@@ -156,8 +169,8 @@ function installStatementExecution(state: State) {
     patch(state, StatementSync.prototype, method, function(this: StatementSync, ...args: unknown[]) {
       const proof = state.statements.get(this);
       if (proof === undefined) throw new Error("shutdown-observer-unobserved-statement");
-      const event = { kind: "sql" as const, sql: this.sourceSQL, database: proof.database.location(),
-        connection: connectionOf(state, proof.database), mutations: proof.mutations };
+      const event: SqlDetails = { ...proof, kind: "sql", method, sql: this.sourceSQL, database: proof.database.location(),
+        connection: connectionOf(state, proof.database) };
       const run = (): unknown => Reflect.apply(execute, this, args);
       return method === "iterate" ? iterateAttempt(state, event, run) : attempt(state, event, run);
     });
@@ -181,7 +194,7 @@ function installTaggedExecution(state: State) {
       const sql = template.join("?");
       const statement = this.db.prepare(sql), proof = state.statements.get(statement);
       if (proof === undefined) throw new Error("shutdown-observer-unobserved-tag-statement");
-      const event = { kind: "sql" as const, sql, database: this.db.location(), connection: connectionOf(state, this.db), mutations: proof.mutations };
+      const event: SqlDetails = { ...proof, kind: "sql", method: `tag-${method}`, sql, database: this.db.location(), connection: connectionOf(state, this.db) };
       const run = (): unknown => Reflect.apply(execute, this, args);
       return method === "iterate" ? iterateAttempt(state, event, run) : attempt(state, event, run);
     });

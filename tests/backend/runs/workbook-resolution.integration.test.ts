@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { afterAll, afterEach, it, vi } from "vitest";
+import type { z } from "zod";
+import type { RunCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { ONBOARDING_ROSTER_GATE_ID, OnboardingRosterChoiceSchema } from "../../../src/models/workflows/onboarding/roster.js";
 import { readTimelineRecords } from "../../../src/backend/storage/events/timeline-reader.js";
 import { createOnboardingRunWorld } from "../../support/helpers/backend/onboarding-run-world.js";
+
+type ReferenceChoiceInput = Extract<z.input<typeof RunCommandRequestSchema>, { type: "resolve-workbook-reference-row" }>;
 
 const world = createOnboardingRunWorld();
 afterAll(world.close);
@@ -95,11 +99,12 @@ it("binds the anchor version independently of B and preserves valid choice, repl
     { ...command.payload, sheetId: "archive" },
     { ...command.payload, rowId: "missing-row" },
   ]) {
-    const attempt = { ...command, commandId: world.nextCommandId(), payload };
+    const commandId = world.nextCommandId();
+    const attempt: ReferenceChoiceInput = { ...command, commandId, payload };
     const result = f.kernel.execute(attempt);
     assert.ok(result.state === "rejected" && result.code === "invalid-state");
-    assert.deepEqual(f.database.authority.commands.get(attempt.commandId), attempt);
-    assert.deepEqual(f.database.authority.commandAudits.findByCommand(attempt.commandId)?.result, result);
+    assert.deepEqual(f.database.authority.commands.get(commandId), attempt);
+    assert.deepEqual(f.database.authority.commandAudits.findByCommand(commandId)?.result, result);
   }
   assert.deepEqual(f.database.authority.runs.get(run.envelope.runId), run);
   assert.deepEqual(f.database.authority.gateResults.listByRun(run.envelope.runId), []);
