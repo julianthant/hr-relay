@@ -1,4 +1,4 @@
-import { act, createElement } from "react";
+import { act, createElement, type FunctionComponent } from "react";
 import { createRoot } from "react-dom/client";
 import { Hono } from "hono";
 import { vi } from "vitest";
@@ -13,7 +13,7 @@ import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.
 import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { createServedClock, ServedClockContext } from "../../../../src/dashboard/state/served-clock.js";
-import { ViewNavigationContext, type ViewRoute } from "../../../../src/dashboard/app/navigation/view-route-model.js";
+import { ViewNavigationContext, ViewRouteCoordinatesSchema, type ViewRoute } from "../../../../src/dashboard/app/navigation/view-route-model.js";
 import { DailyRecords } from "../../../../src/dashboard/surfaces/spreadsheets/design/daily-records.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
@@ -26,8 +26,10 @@ type StoredRecord = { number: number; at: string; worker: string; workerName: st
 type SearchWorld = {
   host: HTMLElement; downloads: Blob[]; arrive: () => void; exchanges: Exchange[]; view: () => ViewRoute;
   type: (text: string) => Promise<void>; press: (key: string) => Promise<void>; leave: () => Promise<void>; open: () => Promise<void>;
-  hold: () => () => Promise<void>;
+  hold: () => () => Promise<void>; visit: (patch: Partial<ViewRoute>) => Promise<void>;
 };
+type RecordsFixture = Awaited<ReturnType<typeof summaryFixture>>;
+type WorldOptions = { page?: FunctionComponent; view?: ViewRoute; prepare?: (fixture: RecordsFixture) => void };
 
 const LABELS = { "made-up-filing": "Made-up filing", "made-up-transfer": "Made-up transfer" };
 const WORKFLOWS = Object.keys(LABELS).map(workflow => WorkflowIdSchema.parse(workflow));
@@ -43,7 +45,7 @@ const EARLIER_RECORDS: readonly StoredRecord[] = [
   { number: 5903, at: "2026-08-01T18:00:01.000Z", ...OTHER },
 ];
 
-function storeRecord({ db, run }: Awaited<ReturnType<typeof summaryFixture>>, { number, at, workflow = WORKFLOWS[0], ...value }: StoredRecord) {
+function storeRecord({ db, run }: RecordsFixture, { number, at, workflow = WORKFLOWS[0], ...value }: StoredRecord) {
   const runId = id(number);
   db.authority.runs.enqueue(RunRecordSchema.parse({ ...run,
     envelope: { ...run.envelope, workflow, runId, itemId: runId, enqueuedAt: at, traceId: `pl-110000-${number}` },
@@ -62,7 +64,7 @@ async function storedPeople() {
   return fixture;
 }
 
-function recordsApp({ db }: Awaited<ReturnType<typeof storedPeople>>): DashboardApp {
+function recordsApp({ db }: RecordsFixture): DashboardApp {
   const app: DashboardApp = new Hono();
   const records = createWorkflowRecords(WORKFLOWS.map(workflow => ({ definition: { id: workflow }, records: { subject: run => {
     const { worker, workerName } = stored.parse(run.input.parsed.value);
@@ -130,26 +132,29 @@ function catchDownloads() {
   return { downloads, restore: () => click.mockRestore() };
 }
 
-export async function withSearchableRecords(run: (world: SearchWorld) => Promise<void>) {
+export async function withSearchableRecords(run: (world: SearchWorld) => Promise<void>, { page = DailyRecords, view: linked = {}, prepare }: WorldOptions = {}) {
   const fixture = await storedPeople();
+  prepare?.(fixture);
   const { exchanges, fetchImpl, hold } = heldTransport(recordsApp(fixture));
   const client = createDashboardClient({ baseUrl: "http://localhost", fetchImpl });
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   const clock = createServedClock("2026-08-03T20:00:00Z");
-  let view: ViewRoute = {};
+  let view = linked;
+  const update = (patch: Partial<ViewRoute>) => {
+    view = ViewRouteCoordinatesSchema.parse(JSON.parse(JSON.stringify({ ...view, ...patch })));
+    draw(true);
+  };
   const draw = (shown: boolean) => root.render(createElement(DashboardClientProvider, { client,
     children: createElement(ServedClockContext.Provider, { value: clock }, createElement(DashboardAccessContext.Provider, { value: "installed" },
-      createElement(ViewNavigationContext.Provider, { value: { view, start: false, setStart: () => undefined, update: patch => {
-        view = { ...view, ...patch };
-        draw(true);
-      } } }, createElement(ToastProvider, null, createElement(TooltipProvider, null, shown ? createElement(DailyRecords) : null))))) }));
+      createElement(ViewNavigationContext.Provider, { value: { view, start: false, setStart: () => undefined, update } },
+        createElement(ToastProvider, null, createElement(TooltipProvider, null, shown ? createElement(page) : null))))) }));
   stubRecordsDom();
   const { downloads, restore } = catchDownloads();
   const arrive = () => storeRecord(fixture, { number: 5950, at: "2026-08-03T19:00:00.000Z", worker: madeUpId(949), workerName: "Example, Person 950" });
   try {
     await act(async () => draw(true));
-    await run({ host, downloads, arrive, exchanges, hold, view: () => view, ...searchControls(host),
+    await run({ host, downloads, arrive, exchanges, hold, view: () => view, visit: patch => act(async () => update(patch)), ...searchControls(host),
       leave: () => act(async () => draw(false)), open: () => act(async () => draw(true)) });
   } finally {
     await act(async () => root.unmount());

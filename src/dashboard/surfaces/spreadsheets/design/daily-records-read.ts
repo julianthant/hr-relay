@@ -44,9 +44,10 @@ function saveDownload(result: SelectionDownload) {
 
 async function downloadRecords(owner: RecordsOwner, shown: { value: DailyRecordsWire; search: DailyRecordsQuery["search"] }, choice: ExportChoice, signal: AbortSignal) {
   const { value: { month, selectionDigest, selection }, search } = shown;
-  if (!selection.workflow) return;
+  const { workflow, workflowIds, ...filters } = selection;
+  if (!workflow || workflowIds) return;
   const result = await owner.client.exportDailyRecords({
-    ...choice, selection: { ...selection, workflow: selection.workflow, month, search, selectionDigest },
+    ...choice, selection: { ...filters, workflow, month, search, selectionDigest },
   }, signal);
   if (!signal.aborted) saveDownload(result);
 }

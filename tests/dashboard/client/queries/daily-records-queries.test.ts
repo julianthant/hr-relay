@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
-import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
-import { DailyRecordsQuerySchema } from "../../../../src/models/dashboard/daily-records.js";
+import { FingerprintSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
+import { DailyRecordsQuerySchema, type DailyRecordsQuery } from "../../../../src/models/dashboard/daily-records.js";
 import { OPERATOR_XLSX_MEDIA_TYPE } from "../../../../src/models/dashboard/xlsx-documents.js";
 import { dailyRecordsFixture, RECORD_DIGEST, RECORD_TOTALS, RECORD_WORKFLOW } from "../../../support/fixtures/dashboard/daily-records-fixture.js";
 
 const query = DailyRecordsQuerySchema.parse({ month: "2026-12", from: "2026-12-21", to: "2026-12-21", workflow: RECORD_WORKFLOW, offset: 100, selectionDigest: RECORD_DIGEST });
+const day = { month: query.month, from: query.from, to: query.to };
+const SEPARATIONS = WorkflowIdSchema.parse("separations");
 
 function exportResponse(format: "csv" | "xlsx", overrides?: Record<string, string>) {
   const body = "synthetic";
@@ -39,6 +41,45 @@ describe("daily records client", () => {
     expect(url).toBe("http://fixture.test/api/v1/records/daily/search");
     expect(options?.method).toBe("POST");
     expect(await new Response(options?.body).json()).toEqual({ ...query, search: "synthetic" });
+  });
+
+  it.each<{ name: string; method: string; filters: Partial<DailyRecordsQuery>; sent: object }>([
+    { name: "a chosen sort", method: "GET", filters: { workflow: RECORD_WORKFLOW, sort: "result-asc" }, sent: { workflow: RECORD_WORKFLOW, sort: "result-asc" } },
+    { name: "the default sort", method: "GET", filters: { outcome: "completed", sort: "time-desc" }, sent: { outcome: "completed" } },
+    { name: "several workflows", method: "POST", filters: { workflowIds: [SEPARATIONS, RECORD_WORKFLOW], outcome: "completed", sort: "person-desc" },
+      sent: { workflowIds: [RECORD_WORKFLOW, SEPARATIONS], outcome: "completed", sort: "person-desc" } },
+    { name: "several results", method: "POST", filters: { workflow: RECORD_WORKFLOW, outcomes: ["failed", "completed"] },
+      sent: { workflow: RECORD_WORKFLOW, outcomes: ["completed", "failed"] } },
+  ])("reads $name with one canonical $method selection", async ({ method, filters, sent }) => {
+    const input = { ...day, ...filters };
+    const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(dailyRecordsFixture(input)));
+    const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl });
+    expect((await client.dailyRecords(input)).selection).toEqual({ from: day.from, to: day.to, ...sent });
+    const [address, options] = fetchImpl.mock.calls[0] ?? [];
+    const { pathname, searchParams } = new URL(address ?? "");
+    expect(options?.method ?? "GET").toBe(method);
+    expect(pathname).toBe(method === "POST" ? "/api/v1/records/daily/search" : "/api/v1/records/daily");
+    expect(Object.fromEntries(searchParams)).toEqual(method === "POST" ? {} : { ...day, ...sent });
+    if (method === "POST") expect(await new Response(options?.body).json()).toEqual({ ...day, ...sent });
+  });
+
+  it.each([
+    { name: "an echoed sort", selection: { sort: "person-desc" } },
+    { name: "a missing sort", selection: { sort: undefined } },
+    { name: "another workflow group", selection: { workflowIds: [RECORD_WORKFLOW, "work-study"] } },
+    { name: "one workflow for the group", selection: { workflowIds: undefined, workflow: RECORD_WORKFLOW } },
+    { name: "a wider result group", selection: { outcomes: ["cancelled", "completed", "failed"] } },
+    { name: "a row from another workflow", row: { workflowId: "work-study" } },
+    { name: "a row with another result", row: { outcome: "cancelled" } },
+  ])("accepts the grouped answer and rejects $name", async ({ selection, row }) => {
+    const asked: DailyRecordsQuery = { ...day, workflowIds: [RECORD_WORKFLOW, SEPARATIONS], outcomes: ["completed", "failed"], sort: "person-asc" };
+    const wire = dailyRecordsFixture(asked);
+    const [first, ...others] = wire.rows;
+    const wrong = { ...wire, selection: { ...wire.selection, ...selection }, rows: [{ ...first, ...row }, ...others] };
+    const fetchImpl = vi.fn(async () => Response.json(wrong)).mockResolvedValueOnce(Response.json(wire));
+    const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl });
+    expect((await client.dailyRecords(asked)).rows).toHaveLength(100);
+    await expect(client.dailyRecords(asked)).rejects.toMatchObject({ kind: "protocol" });
   });
 
   it.each(["scope", "digest", "offset", "month", "rows", "totals", "people", "extra"] as const)("rejects a mismatched %s response", async kind => {
@@ -88,6 +129,18 @@ describe("daily records client", () => {
       await expect(client.exportDailyRecords({ selection: invalid, scope: "day", format: "csv" })).rejects.toMatchObject({ name: "ZodError" });
     }
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("exports one workflow with its result group and sort and refuses several workflows before transport", async () => {
+    const selection = { ...day, workflow: RECORD_WORKFLOW, selectionDigest: FingerprintSchema.parse(RECORD_DIGEST) };
+    const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => exportResponse("csv"));
+    const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl });
+    await client.exportDailyRecords({ selection: { ...selection, outcomes: ["pending", "completed"], sort: "workflow-asc" }, scope: "day", format: "csv" });
+    const sent: unknown = await new Response(fetchImpl.mock.calls[0]?.[1]?.body).json();
+    expect(sent).toEqual({ selection: { ...selection, outcomes: ["completed", "pending"], sort: "workflow-asc" }, scope: "day", format: "csv" });
+    const several = { ...selection, workflowIds: [RECORD_WORKFLOW, SEPARATIONS] };
+    await expect(Reflect.apply(client.exportDailyRecords, client, [{ selection: several, scope: "day", format: "csv" }])).rejects.toMatchObject({ name: "ZodError" });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("propagates an export refusal without retrying the POST", async () => {

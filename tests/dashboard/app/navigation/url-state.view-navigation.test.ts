@@ -73,6 +73,19 @@ afterEach(resetNavigationHarness);
     assert.equal(parseRoute("?view=%7B").viewInvalid, true);
     assert.deepEqual(parseViewRoute(null), {});
   });
+  it("writes one link for the same grouped Records filters and refuses mixed, single-value and typed-text selections", () => {
+    const day = { month: "2026-12", from: "2026-12-21", to: "2026-12-21" };
+    const saved = { ...day, workflowIds: ["person-lookup", "separations"], outcomes: ["cancelled", "pending"], sort: "person-asc" };
+    const read = (dailyRecords: object) => parseViewRoute(JSON.stringify({ dailyRecords }));
+    const link = (dailyRecords: object) => routeToSearch({ start: false, settings: "records", view: read(dailyRecords) ?? {} });
+    const reversed = { ...saved, workflowIds: saved.workflowIds.toReversed(), outcomes: saved.outcomes.toReversed() };
+    assert.deepEqual(parseRoute(link(reversed)), { start: false, settings: "records", view: { dailyRecords: saved } });
+    assert.equal(link(reversed), link(saved));
+    assert.deepEqual(read({ ...day, sort: "time-desc" }), { dailyRecords: day });
+    const refused = [{ workflow: "person-lookup" }, { outcome: "pending" }, { workflowIds: ["separations"] }, { outcomes: [] },
+      { outcomes: ["pending", "pending"] }, { sort: "person" }, { search: "Synthetic person" }];
+    for (const change of refused) assert.equal(read({ ...saved, ...change }), null);
+  });
   it("batches one gesture into one history entry, restores views, and retains private edits", async () => {
     await mount(); const push = vi.spyOn(window.history, "pushState");
     await click("Next"); assert.equal(push.mock.calls.length, 1);
