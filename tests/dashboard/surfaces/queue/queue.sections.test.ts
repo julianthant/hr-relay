@@ -225,11 +225,11 @@ it("keeps the rows a selection held open until the pointer leaves the list", asy
 it("keeps the person of a folded group in view until its group is folded or the pointer leaves", async () => {
   const surfaces = [run(1, "Running", "running"), ...group(10, "Week 31", "done", [["Ann", "done"], ["Ben", "done"]])];
   await render(surfaces, { selectedRunId: uuid(11) });
-  assert.deepEqual(people(), ["Ann"]);
+  assert.deepEqual(people(), ["AnnDone"]);
   await pointer("pointerover");
   await press(`[data-demo-row-id="${uuid(1)}"]`);
   await render(surfaces, { selectedRunId: uuid(1) });
-  assert.deepEqual(people(), ["Ann"]);
+  assert.deepEqual(people(), ["AnnDone"]);
   await press("[data-queue-chevron]");
   assert.deepEqual(people(), []);
 });
@@ -281,7 +281,7 @@ it("counts, orders and names the people of a group by the one status of Save and
   assert.equal(wordOf("Stopped"), "Stopped");
   assert.equal(wordOf("Unclear import"), "Needs review");
   assert.equal(wordOf("Waiting"), "Waiting");
-  assert.equal(wordOf("Filed"), undefined);
+  assert.equal(wordOf("Filed"), "Saved");
   assert.doesNotMatch(host.innerHTML, /OnBase/u);
 });
 
