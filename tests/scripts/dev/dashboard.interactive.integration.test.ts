@@ -74,6 +74,7 @@ it("stops cleanly while a lookup is held, with its worker gone before the launch
   assert.equal(relay.launcher.send("stop"), true);
   assert.deepEqual(await launcherExit(relay), { code: 0, signal: null }, relay.output());
   assert.deepEqual([backend, worker].map(pidAlive), [false, false]);
+  assert.deepEqual(relay.stored.failures().filter(failure => failure.runId === runId), [], relay.output());
   assert.deepEqual(relay.started(), [{ runId, state: "queued", outcome: null }]);
   relay.assertNoNewWrites();
 }, 180_000);
