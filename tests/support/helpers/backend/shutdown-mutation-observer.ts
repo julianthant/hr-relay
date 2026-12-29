@@ -36,8 +36,8 @@ function observeAuthorization<Result>(state: State, database: DatabaseSync, run:
 function installConnections(state: State) {
   let sequence = 0;
   patch(state, sqlite, "DatabaseSync", new Proxy(DatabaseSync, {
-    construct(target, args, receiver) {
-      const database: DatabaseSync = Reflect.construct(target, args, receiver);
+    construct(target, args: ConstructorParameters<typeof DatabaseSync>, receiver: typeof DatabaseSync) {
+      const database = Reflect.construct(target, args, receiver);
       const connection = ++sequence;
       state.connections.set(database, connection);
       state.record({ kind: "connection", connection, database: database.location(), journalMode: state.readMode(database) });
@@ -114,7 +114,7 @@ function iterateAttempt(state: State, event: SqlDetails, work: () => unknown) {
 function installSqlPreparation(state: State) {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const prepare = DatabaseSync.prototype.prepare;
-  patch(state, DatabaseSync.prototype, "prepare", function(this: DatabaseSync, ...args: unknown[]) {
+  patch(state, DatabaseSync.prototype, "prepare", function(this: DatabaseSync, ...args: Parameters<typeof prepare>) {
     connectionOf(state, this);
     const mutations: Mutation[] = [];
     try {
@@ -129,7 +129,7 @@ function installSqlPreparation(state: State) {
   });
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const exec = DatabaseSync.prototype.exec;
-  patch(state, DatabaseSync.prototype, "exec", function(this: DatabaseSync, ...args: unknown[]) {
+  patch(state, DatabaseSync.prototype, "exec", function(this: DatabaseSync, ...args: Parameters<typeof exec>) {
     const sql = args[0];
     if (typeof sql !== "string") throw new Error("shutdown-observer-sql-required");
     const mutations: Mutation[] = [];
@@ -145,7 +145,6 @@ function installSqlPreparation(state: State) {
 
 function installStatementExecution(state: State) {
   for (const method of ["run", "get", "all", "iterate"] as const) {
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
     const execute = StatementSync.prototype[method];
     patch(state, StatementSync.prototype, method, function(this: StatementSync, ...args: unknown[]) {
       const proof = state.statements.get(this);
@@ -167,7 +166,6 @@ function installTaggedExecution(state: State) {
   const prototype: unknown = Reflect.getPrototypeOf(probe.createTagStore());
   if (!tagStore(prototype)) throw new Error("shutdown-observer-tag-prototype-required");
   for (const method of ["run", "get", "all", "iterate"] as const) {
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
     const execute = prototype[method];
     patch(state, prototype, method, function(this: SQLTagStore, ...args: unknown[]) {
       const template = args[0];
@@ -184,11 +182,11 @@ function installTaggedExecution(state: State) {
 
 function installFileDescriptors(state: State) {
   const { openSync, closeSync } = fs;
-  patch(state, fs, "openSync", function(...args: unknown[]) {
+  patch(state, fs, "openSync", function(...args: Parameters<typeof openSync>) {
     const [path, flags] = args;
     const write = typeof flags === "string" ? /[wa+]/u.test(flags) : typeof flags === "number" && (flags & 3) !== 0;
     const open = () => {
-      const descriptor: number = Reflect.apply(openSync, fs, args);
+      const descriptor = Reflect.apply(openSync, fs, args);
       if (witnessPath(path)) state.descriptors.set(descriptor, path);
       return descriptor;
     };

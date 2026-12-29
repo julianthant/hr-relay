@@ -32,9 +32,9 @@ import { installShutdownNoteRace } from "../helpers/backend/dashboard-shutdown-n
 const [workspace, barrier, fault, capturedAt] = process.argv.slice(2);
 if (workspace === undefined || barrier === undefined) throw new Error("dashboard-signal-child requires <workspace> <barrier>");
 let observingShutdown = false;
-let lastAuthority: AuthorityDatabase | undefined;
+const observed: { lastAuthority?: AuthorityDatabase } = {};
 const shutdownRace = fault?.startsWith("shutdown-note-") === true;
-using _updateHold = fault === "shutdown-note-held" ? installFailedUpdateHold(barrier, () => lastAuthority) : undefined;
+using _updateHold = fault === "shutdown-note-held" ? installFailedUpdateHold(barrier, () => observed.lastAuthority) : undefined;
 const mutationObserver = shutdownRace ? installShutdownMutationObserver(event => {
   if (observingShutdown || event.kind === "installed" || event.kind === "finalized") {
     appendFileSync(join(barrier, "parent-native-events"), JSON.stringify(event) + "\n");
@@ -113,7 +113,7 @@ function observeShutdownParentTransactions<Image>(capture: () => Image) {
   const original = AuthorityDatabase.prototype.withAuthorityTransaction;
   mock.method(AuthorityDatabase.prototype, "withAuthorityTransaction", function<Result>(this: AuthorityDatabase,
     work: (repositories: AuthorityRepositories) => Result): Result {
-    lastAuthority = this;
+    observed.lastAuthority = this;
     const run: AuthorityDatabase["withAuthorityTransaction"] = original.bind(this);
     if (!active || this.hasOpenTransaction()) return run(work);
     const transaction: typeof transactions[number] = { before: capture() };
