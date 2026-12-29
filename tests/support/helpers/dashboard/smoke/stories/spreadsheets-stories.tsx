@@ -154,13 +154,15 @@ const showRecords = async (page: Page): Promise<void> => {
 
 const chooseFailed = async (page: Page): Promise<void> => {
   await click("All results Result")(page);
-  await page.getByRole("menuitemradio", { name: "Failed" }).press("Enter");
+  await page.getByRole("menuitemcheckbox", { name: "Failed" }).press("Enter");
+  await page.keyboard.press("Escape");
 };
 
 const chooseWorkbook = async (page: Page): Promise<void> => {
   await page.getByText(/\d+ records? ·|Could not load records/).first().waitFor();
   await page.getByRole("button", { name: "All workflows Workflow" }).press("Enter");
-  await page.getByRole("menuitemradio", { name: "Person Lookup" }).press("Enter");
+  await page.getByRole("menuitemcheckbox", { name: "Person Lookup" }).press("Enter");
+  await page.keyboard.press("Escape");
 };
 
 function recordsScene(state: RecordsState, ready: string, advance?: (page: Page) => Promise<void>): Story {
