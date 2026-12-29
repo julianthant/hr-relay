@@ -128,6 +128,21 @@ describe("Settings > Account details rows", () => {
     assert.equal(dialog()?.querySelector('[role="alert"]') === null, true);
   });
 
+  it("starts the timekeeper initials dialog at its field and makes room for a reason only while there is one", async () => {
+    await mount(async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" } satisfies ProfileDetailsChangeResult));
+    await click("Edit timekeeper initials");
+    const parts = () => [...dialog()?.querySelector('[data-slot="dialog-body"]')?.children ?? []]
+      .map(part => part.querySelector("input") ? "field" : part.textContent);
+    assert.deepEqual(parts(), ["field"]);
+    assert.equal(document.activeElement === input("Timekeeper initials"), true);
+    await typeInto("Timekeeper initials", "!!");
+    await press("Save");
+    await settle();
+    assert.deepEqual(parts(), [ERROR_CATALOG.PROFILE_INITIALS_REFUSED.text.replace(/\.$/u, ""), "field"]);
+    await typeInto("Timekeeper initials", "AB");
+    assert.deepEqual(parts(), ["field"]);
+  });
+
   it("keeps a reopened name draft when the previous save returns", async () => {
     const reply = Promise.withResolvers<ProfileDetailsChangeResult>();
     await mount(() => reply.promise);
