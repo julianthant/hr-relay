@@ -54,15 +54,13 @@ export function resultsOnly(outcomes: readonly DailyRecord["outcome"][]): string
 }
 
 export function sortDirection(column: SortColumn, sort: RecordSort): SortDirection {
-  const [active, way] = (sort ?? "time-desc").split("-");
+  const [active, way] = sort?.split("-") ?? [];
   if (active !== column) return "none";
   return way === "asc" ? "ascending" : "descending";
 }
 
-export const sortFalls = (column: SortColumn, direction: SortDirection) => direction === "none" ? column === "time" : direction === "descending";
-
-export function sortPatch(column: SortColumn, sort: RecordSort): FilterPatch {
+export function nextSort(column: SortColumn, sort: RecordSort): RecordSort {
   const direction = sortDirection(column, sort);
-  if (sortFalls(column, direction) !== (direction === "none")) return { sort: `${column}-asc` };
-  return { sort: column === "time" ? undefined : `${column}-desc` };
+  if (direction === "none") return `${column}-desc`;
+  return direction === "descending" ? `${column}-asc` : undefined;
 }

@@ -1133,7 +1133,8 @@ Records is a read-only page of its own in Settings, under Spreadsheets. `app/das
 keeps the server's order, newest first unless a column name sorts it, and names the person on every row.
 Custom date opens Start and End in a popover at the dates menu, which shows the range when closed. A live region
 announces record and person counts. While earlier rows remain on screen, the Result header shows
-a spinner named “Searching records” for a search or “Previous result” for a page change or refresh.
+a spinner named “Searching records” for a search. For a sort, page change or refresh, a spinner named
+“Updating records” appears after 300 ms.
 When records are not fully identified, the info button beside
 Person names the affected count for screen readers and opens the breakdown by reason. After an export,
 Refresh for changed records or Open Logs for an unreadable run replaces the live counts. Other export
@@ -1161,7 +1162,9 @@ search starts at the first page. An export sends the search text in its request 
 Changing the trimmed search cancels pending reads and downloads immediately. Paging and Export stay
 disabled until the new results arrive. Export also stays disabled while custom dates differ from the
 loaded dates. Changing Records filters or the sort invalidates paging and downloads.
-A sort keeps the old rows until the answer arrives. Choosing one workflow removes the Workflow column and a sort on it.
+A column name sorts descending first, then ascending, then returns to the server's order with no active sort.
+Another column starts descending. A sort keeps the old rows and their sort arrow until the answer arrives, also through
+quick clicks. Time descending is the server's order, so the request and the URL omit it, and only the open page remembers its arrow. Choosing one workflow removes the Workflow column and a sort on it.
 Export covers exactly one workflow. With none or several chosen, its menu asks for one first and keeps the chosen results. Settings search leaves them intact. A failed read or
 a stale digest hides the previous results and disables exports until the operator reads again. A failed
 export keeps them. An unreadable run message includes the workflow when available and omits the run ID.

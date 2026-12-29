@@ -792,7 +792,8 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
 - Records has one toolbar row, 32px high: the dates at the left, the search over the free width, then workflow, result and Export,
   always last, at the right edge of the table. The search shrinks first, to 160px; when the row is still too narrow, the right group
   moves below the dates and the search as a whole. The old rows stay while a search is pending. The Result header shows
-  a spinner named “Searching records” during a search and “Previous result” during paging or refresh. Export and paging stay disabled
+  a spinner named “Searching records” during a search. During a sort, paging or refresh a spinner named “Updating records”
+  appears there after 300 ms. Export and paging stay disabled
   until the answer arrives. An edit to the search cancels any pending download. Export also stays disabled when custom dates differ
   from the loaded dates. An empty search result says "No records found" in the middle. An empty page shows one icon and one line in
   the middle: "No records today", "No records in this period", "No records match these filters" or "No records yet"; with no records
@@ -803,9 +804,10 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
   first and clear the others. The closed menu names one choice and counts more ("2 workflows"); its width does not change.
   Choices in one menu widen the result, and the two menus narrow each other. One workflow hides the Workflow column. With several
   workflows Export asks which of them to export.
-  Person, Workflow, Result and Time are sort buttons in the column names. The active one shows an arrow in its direction and sets
-  `aria-sort`; the others show theirs on hover and focus. A name sorts A to Z first and Time newest first. Another press
-  reverses it. Sorting starts at the first page and keeps the old rows and the focus until the answer arrives.
+  Person, Workflow, Result and Time are sort buttons in the column names. Only the active one shows an arrow, in its
+  direction, and sets `aria-sort` to it. The first press sorts descending, the second ascending, and the third returns to newest
+  first with no arrow. Another column starts descending. Sorting starts at the first page and keeps the old rows, their arrow and
+  the focus until the answer arrives.
   When some records are not fully identified, a neutral info button beside Person opens the breakdown by reason.
   Its accessible name includes the number of affected records. The arrow comes first, then Person, at least 168px wide and broken between words. The rows of all
   workflows stand newest first unless a column is sorted, and every row names its person. The columns keep their widths from loading to the rows and to a
