@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { Server } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { readMetaRow } from "../../../src/backend/storage/sqlite/authority-connection.js";
 import { mock } from "node:test";
 import { Worker } from "node:worker_threads";
 import { DashboardStreamHub } from "../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
@@ -21,6 +22,7 @@ import { capturedInstantClock, systemClock } from "../../../src/rules/time/clock
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
 import { fixtureWorkerLaunch } from "../helpers/backend/dashboard-child-world.js";
 import { scriptedWorkerSpawner } from "../helpers/backend/fake-worker-port.js";
+import { installShutdownNoteRace } from "../helpers/backend/dashboard-shutdown-note-race.js";
 
 const [workspace, barrier, fault, capturedAt] = process.argv.slice(2);
 if (workspace === undefined || barrier === undefined) throw new Error("dashboard-signal-child requires <workspace> <barrier>");
@@ -67,6 +69,12 @@ if (fault === "journey") {
     }
     return prepare.apply(this, args);
   };
+}
+function shutdownAuthoritySnapshot(path: string) {
+  using database = new DatabaseSync(path, { readOnly: true });
+  const rows = (table: string) => JSON.stringify(database.prepare(`SELECT * FROM ${table} ORDER BY id`).all());
+  return { health: rows("notification_states"), generation: readMetaRow(database).authority_generation,
+    notifications: rows("notifications"), writes: [rows("write_intents"), rows("write_attempts")].join("\n") };
 }
 const QUIET_ACTIVE_MS = 5, QUIET_SAMPLES = 5, MAX_QUIET_SAMPLES = 300;
 function announceWhenQuiet(worker: Worker): void {
@@ -159,6 +167,9 @@ try {
     } };
   };
   const spawnUnclaimed = scriptedWorkerSpawner([]);
+  await using _race = fault === "shutdown-note-race"
+    ? { [Symbol.asyncDispose]: installShutdownNoteRace(admission, lifetime, barrier, shutdownAuthoritySnapshot).close }
+    : undefined;
   await startRebuildRuntime({ isolation: rebuildRuntimeIsolation, args: ["dashboard"],
     dashboard: () => composeDashboardApplication({ admission, isolation: rebuildRuntimeIsolation, repoRoot: workspace, lifetimeLock: lifetime,
       backendPortOverride: 0, frontendPortOverride: 0, clock, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners,

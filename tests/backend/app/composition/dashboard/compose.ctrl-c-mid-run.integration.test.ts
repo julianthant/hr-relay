@@ -51,7 +51,7 @@ function pidAlive(pid: number): boolean {
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ESRCH") return false; throw error; }
 }
 
-type DashboardFixtureMode = "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop" | "unclaimed-worker" | "read-lane-stuck" | "queue-day-get-overtaken";
+type DashboardFixtureMode = "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop" | "unclaimed-worker" | "read-lane-stuck" | "queue-day-get-overtaken" | "shutdown-note-race";
 
 async function startDashboard(expectedExit: 0 | 1 | "SIGKILL" = 0, fault?: DashboardFixtureMode, maxWorkers?: number, capturedAt?: string) {
   const f = await createBoundProfileFixture();
@@ -106,7 +106,13 @@ async function launchDashboard(f: Awaited<ReturnType<typeof createBoundProfileFi
     try { return raw.prepare("SELECT lifecycle_json AS lifecycle FROM runs").all().map(row => String(row.lifecycle)); } finally { raw.close(); }
   };
   const spool = join(f.workspace, ".tracker", "data", "logs", "boot.jsonl");
-  const diagnostics = () => JSON.stringify({ forcedLanes: output.match(/dashboard read lane [^"\n]+/gu), output, spool: existsSync(spool) ? readFileSync(spool, "utf8") : undefined, markers: markers(), exitCode: child.exitCode, lifecycles: history() });
+  const diagnostics = () => JSON.stringify({
+    forcedLanes: output.match(/dashboard read lane [^"\n]+/gu), output,
+    spool: existsSync(spool) ? readFileSync(spool, "utf8") : undefined, markers: markers(),
+    admissionEvents: fault === "shutdown-note-race" && existsSync(join(barrier, "admission-events"))
+      ? readFileSync(join(barrier, "admission-events"), "utf8") : undefined,
+    exitCode: child.exitCode, lifecycles: history(),
+  });
   const port = Number(await until(() => /dashboard BFF listening on 127\.0\.0\.1:(\d+)/u.exec(output)?.[1], "the dashboard listener", diagnostics));
   const lockPort = Number(/LIFETIME LOCK (\d+)/u.exec(output)?.[1]);
   for (const owned of [port, lockPort]) assert.ok(Number.isInteger(owned) && owned > 0 && !RESERVED_PORTS.includes(owned), diagnostics());
@@ -118,6 +124,7 @@ async function launchDashboard(f: Awaited<ReturnType<typeof createBoundProfileFi
   const signedIn = PublicProfileStateSchema.parse(await signIn.json());
   assert.equal(signedIn.state, "active", JSON.stringify(signedIn));
   const credential = signIn.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
+  if (fault === "shutdown-note-race") writeFileSync(join(barrier, "parent-ready"), "");
   return { f, barrier, child, exited, markers, diagnostics, post, origin, credential, port, lockPort, output: () => output };
 }
 
@@ -519,3 +526,49 @@ it("Ctrl+C refuses store release and backup when the stream close rejects before
   const backups = join(f.stateRoot, "backups", "authority");
   assert.ok(!existsSync(backups) || !readdirSync(backups).some(name => name.endsWith(".shutdown.sqlite.manifest.json")));
 });
+
+it("Ctrl+C cancels health admission cleanly when its real shutdown note changes root membership during the registry read", async () => {
+  const { barrier, child, exited, output, diagnostics, lockPort } = await startDashboard(0, "shutdown-note-race");
+  using _release = { [Symbol.dispose]() { writeFileSync(join(barrier, "registry-release"), ""); } };
+  await until(() => existsSync(join(barrier, "registry-reading")) || undefined, "the after-grant registry read", diagnostics, 10_000);
+  assert.deepEqual(readFileSync(join(barrier, "admission-events"), "utf8").trim().split("\n").map(line => JSON.parse(line)), [
+    { kind: "sent", category: "lock" }, { kind: "sent", category: "grant" },
+    { kind: "received", category: "request-admission" },
+    { kind: "barrier", parentReadyBeforeSample: true, reading: true },
+  ], diagnostics());
+  assert.deepEqual(JSON.parse(readFileSync(join(barrier, "registry-reading"), "utf8")), {
+    parentReadyBeforeSample: true, rootSampled: true, rootUnchangedBeforeHold: true, machineLockAbsent: true,
+  }, diagnostics());
+  assert.equal(child.kill("SIGINT"), true);
+  await until(() => existsSync(join(barrier, "note-observed")) || undefined, "the real shutdown note publication", diagnostics, 10_000);
+  assert.deepEqual(JSON.parse(readFileSync(join(barrier, "note-observed"), "utf8")), {
+    rootMembershipChanged: process.platform !== "win32", onlyShutdownNoteAdded: process.platform !== "win32",
+    rootMetadataChanged: process.platform !== "win32", registryUnchanged: true,
+    publicationAbsent: true, shutdownNotePublished: process.platform !== "win32", reading: true,
+  }, diagnostics());
+  writeFileSync(join(barrier, "registry-release"), "");
+  let exit: Awaited<typeof exited> | undefined;
+  void exited.then(result => { exit = result; });
+  await until(() => exit, "dashboard exit after the registry observation", diagnostics, 90_000);
+  assert.ok(existsSync(join(barrier, "admission-closed")), diagnostics());
+  assert.deepEqual(JSON.parse(readFileSync(join(barrier, "admission-closed"), "utf8")), {
+    helpers: 1, owned: 1, closed: 1, sent: ["lock", "grant", "cancel"], received: ["request-admission", "ready"],
+    exit: { code: 0, signal: null }, healthUnchanged: true, generationUnchanged: true, notificationsUnchanged: true,
+    writesUnchanged: true, witnessUnchanged: true, pinAndImageUnchanged: true, witnessLockAbsent: true,
+  }, diagnostics());
+  assert.deepEqual(readFileSync(join(barrier, "admission-events"), "utf8").trim().split("\n").map(line => JSON.parse(line)), [
+    { kind: "sent", category: "lock" }, { kind: "sent", category: "grant" },
+    { kind: "received", category: "request-admission" },
+    { kind: "barrier", parentReadyBeforeSample: true, reading: true }, { kind: "sent", category: "cancel" },
+    { kind: "received", category: "ready" },
+    { kind: "close", cleanExit: true, noSignal: true, snapshotCompared: true,
+      healthUnchanged: true, generationUnchanged: true, notificationsUnchanged: true, writesUnchanged: true,
+      witnessUnchanged: true, pinAndImageUnchanged: true, witnessLockAbsent: true },
+  ], diagnostics());
+  assert.deepEqual(exit, { code: 0, signal: null }, diagnostics());
+  assert.doesNotMatch(output(), /dashboardStopOrigins|unhandled-rejection|uncaught-exception|UnhandledPromiseRejection/iu);
+  assert.doesNotMatch(output(), CUSTODY_FAULTS);
+  assert.match(output(), /"phase":"done"/u);
+  const released = await RuntimeLifetimeLock.acquire(lockPort);
+  await released.close();
+}, 180_000);
