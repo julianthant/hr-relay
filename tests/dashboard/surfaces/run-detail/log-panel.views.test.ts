@@ -109,6 +109,24 @@ describe("the Data and Logs switch", () => {
     assertView("logs");
   });
 
+  it.each<[string, readonly LogStep[], "data" | "logs"]>([
+    ["is answered elsewhere", [LOOKUP, { ...waiting("save"), entries: [
+      { kind: "decision", id: "save", time: TIME, decision: { title: "Termination saved", state: "recorded" } },
+    ] }], "data"],
+    ["is followed by another", [LOOKUP, waiting("save"), waiting("next-save")], "logs"],
+  ])("keeps focus in the run when the decision behind a focused Open decision %s", async (_change, steps, expected) => {
+    await show([LOOKUP, waiting("save")]);
+    await choose("data");
+    const open = button("Open decision");
+    assert.ok(open);
+    open.focus();
+    assert.equal(document.activeElement === open, true);
+    await show(steps);
+    assertView(expected);
+    assert.equal(open.isConnected, false);
+    assert.equal(document.activeElement?.getAttribute("aria-label"), "Selected run logs");
+  });
+
   it("keeps an unsaved answer while the operator looks at Data", async () => {
     await show([LOOKUP, { ...waiting("row"), entries: [{ kind: "decision", id: "row", time: TIME, decision: RUN_DECISIONS["correct-value"] }] }]);
     const field = logs()?.querySelector<HTMLInputElement>('input:not([type="radio"]), textarea');
