@@ -119,7 +119,7 @@ describe("a task that throws", () => {
     const failure = database.authority.failures.listByRun(claimed.run.envelope.runId)[0];
     assert.ok(failure);
     assert.equal(failure.code, "PERSON_LOOKUP_UCPATH_SEARCH_FAILED");
-    assert.equal(failure.summary, "UCPath search stopped");
+    assert.equal(failure.summary, "[ucpath/search-person-org] PERSON_LOOKUP_UCPATH_SEARCH_FAILED: UCPath search stopped");
 
     const { runId, itemId: _item, traceId: _trace, attempt: _attempt, enqueuedAt: _enqueued, buildId: _build,
       contractFingerprint, configFingerprint, configSnapshotId, ...start } = claimed.run.envelope;
