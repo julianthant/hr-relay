@@ -199,11 +199,13 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   (`surfaces/shell/workflow-rail-model.ts`).
 - The Settings sidebar is `--ds-settings-sidebar-width` wide: 280px, and the rail's 232px below 1200px
   window width. It starts with a 44px row holding Back to app, then a 32px outlined search pill 8px
-  below. The first group heading sits 16px under the search, groups are 16px apart and the first row
-  is 4px under its heading. Rows are 30px high with 1px between them, 8px from the sidebar edge, with
-  8px padding, a 16px icon and an 8px gap. Headings and rows are regular 14px text. Row icons and
-  headings start at 16px, the Back to app arrow is centered at 20px, and every label and the search
-  text start at 40px (`surfaces/settings/hub-settings.css`).
+  below. The pill has no fill and does not change under the pointer. The first group heading sits 16px
+  under the search, groups are 21px apart and the first row is 9px under its heading: 34px from a
+  heading's center to its first row's, 31px between rows and 46px from the last row to the next
+  heading. The sidebar scrolls when the window is short. Rows are 30px high with 1px between them, 8px
+  from the sidebar edge, with 8px padding, a 16px icon and an 8px gap. Headings and rows are regular
+  14px text. Row icons and headings start at 16px, the Back to app arrow is centered at 20px, and
+  every label and the search text start at 40px (`surfaces/settings/hub-settings.css`).
 - The queue column is `--ds-w-queue-column`: 360px, where a name, its tag and
   its time fit one line, and 336px below 1100px window width. Logs takes the rest
   (`surfaces/shell/permanent-shell.css`).
@@ -451,7 +453,7 @@ two and four rows respectively. The code and data waits share the same 300ms del
 
 - Every search field is `SearchInput`. Outside the search window it is a 32px full-radius pill with a thin
   border, a 14px magnifier and 13px text. A caller sets only its width; the look lives in the `ds-search-field`
-  rules in `ds/theme/tokens.css`.
+  rules in `ds/theme/tokens.css`. The Settings sidebar's search has no fill at rest or under the pointer.
 - Keyboard focus adds the separate blue outline around the field or its group, except in the search window.
   Pointer entry keeps the caret and the quiet edge. The Assistant message field uses the same keyboard outline.
 - A `SegmentedChoice` has no track: the selected option is a soft pill (`--ds-segment-thumb`) and

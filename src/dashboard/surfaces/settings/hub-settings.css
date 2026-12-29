@@ -5,12 +5,12 @@
 .settings-nav-header .settings-nav-back { width:auto;gap:12px;padding:0 8px 0 4px;background:transparent; }
 .settings-nav-group a { height:30px;gap:8px;padding:0 8px; }
 :is(.settings-nav-back,.settings-nav-group a) :is(span[aria-hidden],svg) { width:16px;height:16px; }
-.settings-panel-nav .settings-nav-search { --field:transparent;--field-hover:var(--ds-surface-3);--field-focus:transparent;width:100%;margin:8px 0 16px; }
+.settings-panel-nav .settings-nav-search { --field:transparent;--field-hover:transparent;--field-focus:transparent;width:100%;margin:8px 0 16px; }
 .settings-panel-nav .settings-nav-search [data-slot="search-field-group"] { gap:9px;padding-inline-start:8px; }
 .settings-panel-nav .settings-nav-search [data-slot="search-field-input"] { font-size:var(--ds-text-title);line-height:var(--ds-lh-title); }
 .settings-nav-group { display:flex;flex-direction:column;gap:1px; }
-.settings-nav-group + .settings-nav-group { margin-top:16px; }
-.settings-nav-group > span { margin-bottom:3px;padding:0 8px;color:var(--ui-muted);font-size:var(--ds-text-title);font-weight:400;line-height:var(--ds-lh-title); }
+.settings-nav-group + .settings-nav-group { margin-top:21px; }
+.settings-nav-group > span { margin-bottom:8px;padding:0 8px;color:var(--ui-muted);font-size:var(--ds-text-title);font-weight:400;line-height:var(--ds-lh-title); }
 .settings-search-results { display:flex;min-width:0;flex-direction:column;gap:var(--ds-space-hair); }
 .settings-search-result { display:flex;align-items:flex-start;min-height:52px;gap:8px;padding:8px;border-radius:8px;color:var(--ui-primary);font-size:var(--ds-text-title); }
 .settings-search-result > svg { width:16px;height:16px;margin-top:2px;flex-shrink:0;color:var(--ui-secondary); }
