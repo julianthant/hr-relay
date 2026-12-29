@@ -15,7 +15,7 @@ import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/mod
 import { DashboardEnvironmentSchema } from "../../../src/models/dashboard/environment.js";
 import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
 import { testProcessImport } from "../../support/compiled-process.js";
-import { scenarioProbePath } from "./scenario-probe.js";
+import { interactiveFailure, scenarioProbePath } from "./scenario-probe.js";
 
 const run = promisify(execFile);
 const workflowSources = WorkflowSourcePolicySchema.parse(sources);
@@ -151,4 +151,12 @@ it("refuses native roster mutations before effects and preserves operator-create
   expect(result.rosterEvents).toEqual(["run.queued", "run.claimed", "gate.opened"]);
   expect(result.rosterChoices).toEqual([{ status: "awaiting-approval", reason: "row-ambiguous", rows: [
     '"Sample Onboarding Roster A.xlsx" · Hires · Row 12', '"Sample Onboarding Roster B.xlsx" · Hires · Row 8'] }]);
+});
+
+it("reports only process status and the last completed interactive phase on child failure", () => {
+  const failure = { stdout: "scenario-phase shutdown\nscenario-result private\nscenario-phase emission\nscenario-phase private\n", stderr: "private" };
+  expect(interactiveFailure({ exitCode: null, killed: true, signalCode: "SIGTERM" }, failure).message)
+    .toBe("Interactive probe failed: exitCode=null killed=true signal=SIGTERM lastCompleted=emission");
+  expect(interactiveFailure({ exitCode: 1, killed: false, signalCode: null }, { stdout: "scenario-phase rename\nscenario-phase cancellation" }).message)
+    .toBe("Interactive probe failed: exitCode=1 killed=false signal=null lastCompleted=rename");
 });
