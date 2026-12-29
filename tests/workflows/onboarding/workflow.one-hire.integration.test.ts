@@ -34,13 +34,24 @@ describe("one hire Submit per person", () => {
 
   it("submits a normal first hire exactly once", async () => {
     const h = await world.harness({}, {});
+    const planNode = descriptorRuntimeNodes(h.descriptor).find(node => node.id === "write-plan");
+    assert.ok(planNode?.kind === "task");
+    assert.deepEqual(planNode.dependsOn, ["hire-input"]);
     const run = await h.run();
+    assert.deepEqual(failureCodes(h, run), []);
+    assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
+    const [source] = h.database.authority.runCheckpoints.listByRunNodeAttempt({ workflowId: run.envelope.workflow,
+      itemId: run.envelope.itemId, runId: run.envelope.runId, attempt: run.envelope.attempt, nodeId: "hire-input" });
+    assert.ok(source);
+    assert.ok(source.provenance.length > 0);
+    assert.ok(source.provenance.every(fact => fact.source === "live"));
     const checkpoints = h.database.authority.runCheckpoints.listByRunNodeAttempt({ workflowId: run.envelope.workflow,
       itemId: run.envelope.itemId, runId: run.envelope.runId, attempt: run.envelope.attempt, nodeId: "write-plan" });
     assert.equal(checkpoints.length, 1);
     const [checkpoint] = checkpoints;
     assert.ok(checkpoint);
     const plan = OnboardingReadWritePlan.output.parse(checkpoint.output.value);
+    assert.ok(checkpoint.provenance.every(fact => fact.source === "derived"));
     assert.equal(plan.hire.employee.email, h.example.email);
     assert.equal(plan.hire.employee.effectiveDate, h.example.startDate);
     assert.deepEqual(h.driver.events, []);
