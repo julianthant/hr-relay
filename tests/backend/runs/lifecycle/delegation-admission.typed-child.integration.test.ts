@@ -106,8 +106,7 @@ async function harness(nested = false, finishManual?: StepManualDeclaration) {
     useAdmissionDescriptors: (manual: StepManualDeclaration, exposeChild: boolean) => {
       const updated = workflows(nested, false, manual, exposeChild);
       assert.equal(updated.parent.descriptor.contractFingerprint, parent.descriptor.contractFingerprint);
-      resolve = id => id === parent.descriptor.id && exposeChild ? parent.descriptor
-        : updated.modules.find(module => module.descriptor.id === id)?.descriptor;
+      resolve = id => updated.modules.find(module => module.descriptor.id === id)?.descriptor;
     },
   };
 }
