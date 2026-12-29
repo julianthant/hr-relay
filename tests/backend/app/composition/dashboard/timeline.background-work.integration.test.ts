@@ -276,7 +276,7 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
       if (validation?.type !== "snapshot") throw new Error("authority did not publish the validating run");
       expect(validation.payload.queueSurfaces.find(row => row.runId === next.envelope.runId)?.rowRevision).toBe(validating.run.version);
       expect(database.authority.runs.transition({ runId: next.envelope.runId, expectedVersion: validating.run.version, claim: claimIdentity, now,
-        lifecycle: { state: "running", currentNodeId: "searching", ...claimTimes } }).state).toBe("applied");
+        lifecycle: { state: "running", ...claimTimes } }).state).toBe("applied");
       vi.advanceTimersByTime(250);
     } finally { releaseValidation.resolve(); }
     await runtime.settled();
@@ -289,6 +289,8 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     if (running?.type !== "snapshot") throw new Error("worker authority did not publish running status");
     expect(running.payload.queueSurfaces.find(row => row.runId === next.envelope.runId))
       .toMatchObject({ status: "running", rowRevision: validating.run.version + 1 });
+    expect(running.payload.queueSurfaces.find(row => row.runId === next.envelope.runId)?.pipeline)
+      .toContainEqual({ id: "searching", label: "Search for person", state: "pending" });
 
     const address = { ts: now, workflow, runId: next.envelope.runId, attempt: next.envelope.attempt, traceId: next.envelope.traceId };
     database.authority.runStateFacts.step(address.runId, claimIdentity, { kind: "step-started", attempt: address.attempt,
@@ -299,6 +301,9 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     await runtime.settled();
     const afterClaim = await hub.connect({ day, lastEventId: running.cursor, lastProjectionGeneration });
     expect(afterClaim.initial.map(event => event.type)).toEqual(["hello", "health", "change", "change"]);
+    const replayed = afterClaim.initial[2];
+    if (replayed?.type !== "change" || replayed.day?.operation !== "replace-queue-surface") throw new Error("step replay did not replace the queue surface");
+    expect(replayed.day.replacement.pipeline).toContainEqual({ id: "searching", label: "Search for person", state: "active" });
     expect(detected).not.toHaveBeenCalled();
     afterClaim.close();
   } finally {
