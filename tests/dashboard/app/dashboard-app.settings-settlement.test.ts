@@ -204,7 +204,8 @@ describe("real mounted dashboard through the typed mock transport", () => {
   });
 
   it("shows a queued preference edit that lost to a newer value as one toast that goes away", async () => {
-    const authority = await syntheticSettingsAuthority(); disposers.push(authority.close);
+    const authority = await syntheticSettingsAuthority();
+    disposers.push(authority.close);
     const preferences = createPersonPreferences("person");
     let commands = 0;
     const h = await mount({ preferences, settingsRead: authority.read, command: body => {
@@ -222,13 +223,19 @@ describe("real mounted dashboard through the typed mock transport", () => {
     await settle();
     assert.equal(commands, 1, "the second edit waits for the first save");
     assert.equal(authority.apply({ [search]: { set: ["Meta+u"] } }).state, "applied");
-    await act(async () => { h.settingsRow(authority.read()); await saving; });
+    await act(async () => {
+      h.settingsRow(authority.read());
+      await saving;
+    });
     const sentence = "Preference changed before your edit was saved";
     const toasts = () => liveToasts().filter(node => node.textContent === sentence);
     const rows = () => [...document.querySelectorAll("[data-notice]")].map(row => row.textContent);
     assert.deepEqual(toasts().map(node => [node.getAttribute("data-type"), node.getAttribute("role")]), [["warning", "status"]]);
     assert.deepEqual(rows().filter(text => text === sentence || text?.includes("another window")), []);
-    await vi.waitFor(async () => { await settle(); assert.equal(toasts().length, 0); }, { timeout: 8000, interval: 50 });
+    await vi.waitFor(async () => {
+      await settle();
+      assert.equal(toasts().length, 0);
+    }, { timeout: 8000, interval: 50 });
     const press = async (selector: string) => {
       const button = h.host.querySelector<HTMLButtonElement>(selector);
       assert.ok(button, selector);
