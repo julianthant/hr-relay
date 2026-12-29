@@ -137,8 +137,6 @@ const endings = [
   ["emergency-contact", "done", [["Not recorded", false]]],
   ["oath-signature", "done", [["Partly recorded", true]]],
   ["oath-upload", "done", [["Not recorded", false], ["Not recorded", false]]],
-  ["person-lookup", "cancelled", [["Not reached", false]]],
-  ["person-lookup", "interrupted", [["Upcoming", false], ["Upcoming", false]]],
 ] as const;
 
 function openStage(cell: Element) {
@@ -152,7 +150,7 @@ async function assertEndedTimelines(base: string, sample: SampleReader) {
     const ended = await sample(workflow, status);
     await withTimeline(base, statusStages(ended), host => {
       const stages = Array.from(host.querySelectorAll('nav [data-stage="pending"]'), openStage);
-      assert.deepEqual(stages, expected.map(([label, timed]) => ({ status: label, visible: label === "Upcoming" ? undefined : label, timed })), `${workflow} ${status}`);
+      assert.deepEqual(stages, expected.map(([label, timed]) => ({ status: label, visible: label, timed })), `${workflow} ${status}`);
     });
   }
   const hire = await sample("onboarding", "done");
@@ -164,6 +162,60 @@ async function assertEndedTimelines(base: string, sample: SampleReader) {
     assert.match(card?.querySelector(".log-step-card-meta")?.textContent ?? "", /^Not recorded · /u);
     const unrecorded = Array.from(card?.querySelectorAll(".log-step-card-rows li") ?? []).filter(row => row.querySelector("svg.lucide-circle") !== null);
     assert.deepEqual(unrecorded.map(row => row.querySelector("span:last-child")?.textContent), ["Not recorded", "Not recorded", "Not recorded"]);
+  });
+}
+
+const lookupStages: readonly (readonly [label: string, actions: readonly string[]])[] = [
+  ["Search for person", ["searching", "search-identity"]],
+  ["Cross-check identity", ["cross-verify", "crm-identity", "crm-selected-record"]],
+  ["Read employment status", ["active-status"]],
+  ["Read CRM dates", ["crm-dates"]],
+];
+
+const stoppedLookups = [
+  { status: "cancelled", outcome: "cancelled", recorded: "cancelled", substep: "cancelled", shown: "Cancelled", later: "Not reached", visible: "Not reached" },
+  { status: "interrupted", outcome: "absent", recorded: "blocked", substep: "waiting", shown: "Interrupted", later: "Upcoming", visible: undefined },
+] as const;
+type StoppedLookup = typeof stoppedLookups[number];
+
+function recordedStop({ header, outcome, timeline }: RunLogSnapshot["detail"], { status, outcome: ending, recorded }: StoppedLookup) {
+  assert.equal(header.status, status);
+  assert.equal(outcome.state === "terminal" ? outcome.result : outcome.state, ending, status);
+  const events = timeline.events.toSorted((left, right) => left.sequence - right.sequence);
+  const last = events.at(-1);
+  assert.ok(last, status);
+  const unfinished = events.filter(event => event.state !== "done" && event.state !== "skipped");
+  assert.deepEqual(unfinished.map(event => [event.sequence, event.state]), [[last.sequence, recorded]], status);
+  const action = last.native?.nodeId;
+  const index = lookupStages.findIndex(([, actions]) => actions.some(id => id === action));
+  assert.ok(index >= 0 && index < lookupStages.length - 1, `${status} at ${String(action)} leaves a later stage`);
+  return { action, index };
+}
+
+function lookupCell(cell: Element) {
+  const { visible, timed } = openStage(cell);
+  return { label: cell.querySelector("[data-one-line]")?.textContent, name: cell.querySelector("[aria-label]")?.getAttribute("aria-label"), visible, timed };
+}
+
+async function assertStoppedLookup(base: string, sample: SampleReader, expected: StoppedLookup) {
+  const { status, substep, shown, later, visible } = expected;
+  const ended = await sample("person-lookup", status);
+  const { action, index } = recordedStop(ended.snapshot.detail, expected);
+  const unreached = lookupStages.slice(index + 1);
+  assert.deepEqual(ended.timeline.map(stage => stage.substeps.filter(step => step.state === substep).map(step => step.id)),
+    lookupStages.map((_, position) => position === index ? [action] : []), status);
+  for (const stage of ended.timeline.slice(index + 1)) {
+    assert.deepEqual([stage.time, stage.durationLabel], [undefined, undefined], `${status} ${stage.label}`);
+    assert.ok(stage.substeps.length > 0 && stage.substeps.every(step => step.state === "pending" && step.statusLabel === visible), `${status} ${stage.label}`);
+  }
+  await withTimeline(base, statusStages(ended), host => {
+    assert.deepEqual(stageStates(host), [...lookupStages.slice(0, index).map(() => "completed"), status, ...unreached.map(() => "pending")], status);
+    const cells = Array.from(host.querySelectorAll("nav [data-stage]"), lookupCell);
+    assert.deepEqual(cells.map(cell => cell.label), lookupStages.map(([label]) => label), status);
+    const stopped = cells[index];
+    assert.ok(stopped.name?.startsWith(`${lookupStages[index][0]} · ${shown} · `), `${status} ${String(stopped.name)}`);
+    assert.deepEqual([stopped.visible, stopped.timed], [shown, true], status);
+    assert.deepEqual(cells.slice(index + 1), unreached.map(([label]) => ({ label, name: `${label} · ${later}`, visible, timed: false })), status);
   });
 }
 
@@ -189,4 +241,5 @@ export async function assertSeededTimelines(base: string, sample: SampleReader) 
   await assertStoppedBranches(sample);
   await assertOpenReview(base, sample);
   await assertEndedTimelines(base, sample);
+  for (const expected of stoppedLookups) await assertStoppedLookup(base, sample, expected);
 }
