@@ -98,13 +98,6 @@
     "commit": "1721f85a26dee1d633ab14dddeaab3eee92da34a"
   },
   {
-    "file": "tests/dashboard/surfaces/settings/providers/protected-pencil-row.integration.test.ts",
-    "blob": "09da43660f1281b728c0b27dbdd5a57f8a640576",
-    "weight": 11.7,
-    "source": "https://github.com/julianthant/hr-relay/actions/runs/52345043765/job/161898499130",
-    "commit": "6dc6f8762ace783080e668e74a588bf713b8646c"
-  },
-  {
     "file": "tests/dashboard/surfaces/settings/providers/protected-pencil-row.journey.integration.test.ts",
     "blob": "d93fed13a338abae75ba8a2c82ef1e56417f0535",
     "weight": 59.7,
@@ -130,6 +123,13 @@
     "blob": "1032c56733514e6e0afaf4d84da1637b5d30ae2f",
     "weight": 180.6,
     "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459493",
+    "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
+  },
+  {
+    "file": "tests/dashboard/surfaces/shell/assistant-panel.retention-identity.integration.test.ts",
+    "blob": "adf4da3a5b5a5bb417dd3fea5d334e70f386264e",
+    "weight": 157.9,
+    "source": "https://github.com/julianthant/hr-relay/actions/runs/52378827730/job/162014459734",
     "commit": "877dbc1831330914e538239fa904c9c6e34817e3"
   },
   {

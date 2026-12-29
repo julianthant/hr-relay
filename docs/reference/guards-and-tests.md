@@ -219,7 +219,9 @@ positive integration times, or one second if none exist.
 Landing runs use the 300-second target to choose up to six shards for the files that fit.
 Each shard gets at most its rounded-up share of files without a time.
 For final landing redistribution only, `scripts/test/landing-weights.json` supplies reviewed
-successful-job observations for files absent from the ordinary timing map. Each row records
+estimates for files absent from the ordinary timing map. All come from successful jobs except
+`assistant-panel.retention-identity.integration.test.ts`. Its estimate sums the durations of all
+20 passing cases, excluding file setup. The job failed elsewhere. Each row records
 the repository-relative file, exact Git blob, existing duration unit, source job URL and
 source commit. Only a blob matching the planned head applies; ordinary timings take precedence.
 The input accepts at most 33 rows and rejects malformed or duplicate rows. It performs no artifact lookup.
