@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { Server } from "node:http";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import sqlite, { DatabaseSync } from "node:sqlite";
 import { readMetaRow } from "../../../src/backend/storage/sqlite/authority-connection.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
 import { changeLogHighWater } from "../../../src/backend/storage/sqlite/authority-change-admission.js";
@@ -35,7 +35,7 @@ let observingShutdown = false;
 const observed: { lastAuthority?: AuthorityDatabase } = {};
 const shutdownRace = fault?.startsWith("shutdown-note-") === true;
 using _updateHold = fault === "shutdown-note-held" ? installFailedUpdateHold(barrier, () => observed.lastAuthority) : undefined;
-const mutationObserver = shutdownRace ? installShutdownMutationObserver(event => {
+const mutationObserver = shutdownRace ? installShutdownMutationObserver(sqlite, event => {
   if (observingShutdown || event.kind === "installed" || event.kind === "finalized") {
     appendFileSync(join(barrier, "parent-native-events"), JSON.stringify(event) + "\n");
   }

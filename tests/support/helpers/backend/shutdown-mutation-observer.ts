@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { basename } from "node:path";
-import sqlite, { constants, DatabaseSync, StatementSync, type SQLTagStore } from "node:sqlite";
+import type { DatabaseSync, StatementSync, SQLTagStore } from "node:sqlite";
 
+type SQLite = typeof import("node:sqlite");
 type Mutation = { action: number; table: string | null; column: string | null; database: string | null };
 type Phase = { id: number; phase: "start" | "finish"; status: "pending" | "returned" | "threw" };
 type SqlDetails = { kind: "sql"; sql: string; database: string | null; connection: number; mutations: Mutation[];
@@ -12,12 +13,13 @@ type Details = SqlDetails | FileDetails;
 export type ShutdownMutationEvent = { kind: "installed" | "finalized" }
   | { kind: "connection"; connection: number; database: string | null; journalMode: string } | (Phase & Details);
 type Authorizer = Parameters<DatabaseSync["setAuthorizer"]>[0];
-type State = { record(event: ShutdownMutationEvent): void; restores: (() => void)[]; sequence: number;
+type State = { sqlite: SQLite; record(event: ShutdownMutationEvent): void; restores: (() => void)[]; sequence: number;
   statements: WeakMap<StatementSync, { database: DatabaseSync; mutations: Mutation[] }>; descriptors: Map<number, string>;
   authorizers: WeakMap<DatabaseSync, Authorizer>; connections: WeakMap<DatabaseSync, number>;
   authorize: DatabaseSync["setAuthorizer"]; readMode(database: DatabaseSync): string };
 
 function observeAuthorization<Result>(state: State, database: DatabaseSync, run: () => Result, mutations: Mutation[]): Result {
+  const { constants } = state.sqlite;
   const previous = state.authorizers.get(database) ?? null;
   state.authorize.call(database, (...args: Parameters<NonNullable<Authorizer>>) => {
     const [action, table, column, source] = args;
@@ -35,6 +37,8 @@ function observeAuthorization<Result>(state: State, database: DatabaseSync, run:
 }
 
 function installConnections(state: State) {
+  const { sqlite } = state;
+  const { DatabaseSync } = sqlite;
   let sequence = 0;
   patch(state, sqlite, "DatabaseSync", new Proxy(DatabaseSync, {
     construct(target, args: ConstructorParameters<typeof DatabaseSync>, receiver: typeof DatabaseSync) {
@@ -113,6 +117,7 @@ function iterateAttempt(state: State, event: SqlDetails, work: () => unknown) {
 }
 
 function installSqlPreparation(state: State) {
+  const { DatabaseSync } = state.sqlite;
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const prepare = DatabaseSync.prototype.prepare;
   patch(state, DatabaseSync.prototype, "prepare", function(this: DatabaseSync, ...args: Parameters<typeof prepare>) {
@@ -145,6 +150,7 @@ function installSqlPreparation(state: State) {
 }
 
 function installStatementExecution(state: State) {
+  const { StatementSync } = state.sqlite;
   for (const method of ["run", "get", "all", "iterate"] as const) {
     const execute = StatementSync.prototype[method];
     patch(state, StatementSync.prototype, method, function(this: StatementSync, ...args: unknown[]) {
@@ -163,6 +169,7 @@ function tagStore(value: unknown): value is SQLTagStore {
 }
 
 function installTaggedExecution(state: State) {
+  const { DatabaseSync } = state.sqlite;
   using probe = new DatabaseSync(":memory:");
   const prototype: unknown = Reflect.getPrototypeOf(probe.createTagStore());
   if (!tagStore(prototype)) throw new Error("shutdown-observer-tag-prototype-required");
@@ -219,12 +226,13 @@ function installFilePublications(state: State) {
   });
 }
 
-export function installShutdownMutationObserver(record: (event: ShutdownMutationEvent) => void) {
+export function installShutdownMutationObserver(sqlite: SQLite, record: (event: ShutdownMutationEvent) => void) {
+  const { DatabaseSync, StatementSync } = sqlite;
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const { prepare, setAuthorizer } = DatabaseSync.prototype;
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
   const { get } = StatementSync.prototype;
-  const state: State = { record, restores: [], sequence: 0, statements: new WeakMap(), descriptors: new Map(),
+  const state: State = { sqlite, record, restores: [], sequence: 0, statements: new WeakMap(), descriptors: new Map(),
     authorizers: new WeakMap(), connections: new WeakMap(), authorize: setAuthorizer, readMode(database) {
       const statement: StatementSync = Reflect.apply(prepare, database, ["PRAGMA journal_mode"]);
       const row: ReturnType<StatementSync["get"]> = Reflect.apply(get, statement, []);

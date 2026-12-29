@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { constants, DatabaseSync } from "node:sqlite";
+import sqlite, { constants, DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { installShutdownMutationObserver, type ShutdownMutationEvent } from "../../../../support/helpers/backend/shutdown-mutation-observer.js";
 import { installShutdownHelperObserver } from "../../../../support/helpers/backend/shutdown-helper-loader.js";
@@ -21,7 +21,7 @@ vi.mock("node:sqlite", async importOriginal => {
 it("records construction before first access and refuses connections opened before installation", () => {
   using existing = new DatabaseSync(":memory:");
   const events: ShutdownMutationEvent[] = [];
-  using _observer = installShutdownMutationObserver(event => events.push(event));
+  using _observer = installShutdownMutationObserver(sqlite, event => events.push(event));
   assert.throws(() => existing.prepare("SELECT 1"), /shutdown-observer-install-before-connections-required/u);
   assert.throws(() => existing.exec("CREATE TABLE missed(id INTEGER)"), /shutdown-observer-install-before-connections-required/u);
   assert.throws(() => existing.setAuthorizer(null), /shutdown-observer-install-before-connections-required/u);
@@ -33,7 +33,7 @@ it("records construction before first access and refuses connections opened befo
 
 it("observes cached native executions, returning writes, rollback and failed writes without counting preparation as execution", () => {
   const events: ShutdownMutationEvent[] = [];
-  using _observer = installShutdownMutationObserver(event => events.push(event));
+  using _observer = installShutdownMutationObserver(sqlite, event => events.push(event));
   using database = new DatabaseSync(":memory:");
   database.exec("CREATE TABLE proof(id INTEGER PRIMARY KEY,value TEXT NOT NULL)");
   const prepared = events.length;
@@ -61,7 +61,7 @@ it("observes direct write-and-restore, extra generation and witness stage and re
   const directory = mkdtempSync(join(tmpdir(), "relay-shutdown-observer-"));
   try {
     const events: ShutdownMutationEvent[] = [];
-    using _observer = installShutdownMutationObserver(event => events.push(event));
+    using _observer = installShutdownMutationObserver(sqlite, event => events.push(event));
     using database = new DatabaseSync(":memory:");
     database.exec("CREATE TABLE database_states(authority_generation INTEGER); INSERT INTO database_states VALUES(0)");
     const start = events.length;
@@ -86,7 +86,7 @@ it("observes direct write-and-restore, extra generation and witness stage and re
 it("detects real parent and witness helper health commits and helper publications before entry through process exit", async () => {
   const directory = mkdtempSync(join(tmpdir(), "relay-shutdown-helper-control-"));
   const events: ShutdownMutationEvent[] = [];
-  using _observer = installShutdownMutationObserver(event => events.push(event));
+  using _observer = installShutdownMutationObserver(sqlite, event => events.push(event));
   const fixture = await openBoundDatabaseFixture("shutdown-observer", systemClock, {
     profileFixture: () => createBoundProfileFixture({ sharedMachine: true }),
   });
@@ -126,7 +126,7 @@ it("detects real parent and witness helper health commits and helper publication
 });
 
 it("preserves authentic view read dependencies while observing native executions", async () => {
-  using _observer = installShutdownMutationObserver(() => undefined);
+  using _observer = installShutdownMutationObserver(sqlite, () => undefined);
   const fixture = await openBoundDatabaseFixture("shutdown-reader-observer");
   try {
     const result = fixture.database.withAuthorityReadSnapshot(() => observeView({ database: fixture.database, history: fixture.database },
@@ -140,7 +140,7 @@ it("preserves authentic view read dependencies while observing native executions
 it("retains a refusing authorizer result and identity after successful and failed observation", () => {
   const authorization = vi.spyOn(DatabaseSync.prototype, "setAuthorizer");
   try {
-    using _observer = installShutdownMutationObserver(() => undefined);
+    using _observer = installShutdownMutationObserver(sqlite, () => undefined);
     using database = new DatabaseSync(":memory:");
     database.exec("CREATE TABLE proof(id INTEGER)");
     const calls: number[] = [];
@@ -194,7 +194,7 @@ it.each(["none", "extra-generation", "write-restore", "publication", "immediate"
 
 it("observes repeated cached SQL tags through get, all, iterate and run without treating preparation as execution", () => {
   const events: ShutdownMutationEvent[] = [];
-  using _observer = installShutdownMutationObserver(event => events.push(event));
+  using _observer = installShutdownMutationObserver(sqlite, event => events.push(event));
   using database = new DatabaseSync(":memory:");
   database.exec("CREATE TABLE proof(id INTEGER PRIMARY KEY,value TEXT NOT NULL)");
   const tags = database.createTagStore();
@@ -216,7 +216,7 @@ function recordOracleWriter({ directory, writer, control, paths }: {
 }) {
   const events: (ShutdownMutationEvent | { kind: "interval-open" | "interval-closed" })[] = [];
   {
-    using _observer = installShutdownMutationObserver(event => events.push(event));
+    using _observer = installShutdownMutationObserver(sqlite, event => events.push(event));
     if (writer === "parent") events.push({ kind: "interval-open" });
     using database = new DatabaseSync(writer === "helper" && control.startsWith("foreign") ? join(directory, "foreign.db") : paths[2]);
     if (writer === "parent") {
