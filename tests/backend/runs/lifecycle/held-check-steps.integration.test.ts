@@ -391,26 +391,29 @@ it.each(aborts.flatMap(abort => (["exit", "startup"] as const).flatMap(loss => r
     const clicks = () => world.events.filter(event => event.startsWith("commit-click:")).length;
     const before = clicks();
     const worker = new AbortController();
+    const failure = abort === "log channel" ? new WorkerLogChannelError(new Error("Synthetic channel loss")) : new Error("SIGTERM");
     const beforeFence = async () => {
       if (worker.signal.aborted) return;
-      const failure = abort === "log channel" ? new WorkerLogChannelError(new Error("Synthetic channel loss")) : new Error("SIGTERM");
       worker.abort(failure);
       if (abort === "signal and Pause") interrupt(h, "Pause");
       if (abort === "signal and Stop") interrupt(h, "Stop");
       if (abort === "log channel") throw failure;
     };
     const stopped = h.resume(undefined, undefined, beforeFence, worker.signal);
-    if (abort === "log channel") await assert.rejects(stopped);
-    else await stopped;
     const controlled = abort.startsWith("signal and");
-    const last = database.authority.runStateFacts.list(runId).at(-1)?.fact;
-    assert.ok(last?.kind === "step-finished" && last.execution.endsWith("/commit#2"));
-    assert.equal(last.outcome, controlled ? "cancelled" : "failed");
-    const run = database.authority.runs.get(runId);
-    if (run?.lifecycle.state === "running") {
-      if (loss === "startup") startAfterCrash(h);
-      else reconcileExitedWorker({ ...crashInput(h), workerId: run.lifecycle.workerId });
-    } else assert.ok(controlled);
+    try {
+      if (abort === "log channel") await assert.rejects(stopped, (error: unknown) => error === failure);
+      else await stopped;
+      const last = database.authority.runStateFacts.list(runId).at(-1)?.fact;
+      assert.ok(last?.kind === "step-finished" && last.execution.endsWith("/commit#2"));
+      assert.equal(last.outcome, controlled ? "cancelled" : "failed");
+    } finally {
+      const run = database.authority.runs.get(runId);
+      if (run?.lifecycle.state === "running") {
+        if (loss === "startup") startAfterCrash(h);
+        else reconcileExitedWorker({ ...crashInput(h), workerId: run.lifecycle.workerId });
+      } else assert.ok(controlled);
+    }
     const released = database.authority.runs.get(runId);
     assert.ok(released);
     if (!controlled) {
