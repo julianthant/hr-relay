@@ -142,7 +142,7 @@ async function stopDuringAdmission(phase: string, outcome: Outcome,
   const { observer } = createTestTrustNotifications({ admission, database: f.db, clock: f.clock,
     ids: sequentialIdFactory("health"), reader: f.reader, stateRoot: f.root });
   const marker = join(f.root, "before-ready");
-  using _loader = holdReady(marker, outcome, registry?.fault, join(admission.lifetime.workspace, ".tracker", "data", "machine", "profiles.json"));
+  using _loader = holdReady(marker, outcome, registry?.fault, join(store.stateRoot, "machine", "profiles.json"));
   using owned = vi.spyOn(RuntimeLifetimeLock.prototype, "observeOwnedChildClosure");
   using closed = vi.spyOn(RuntimeLifetimeLock.prototype, "assertOwnedChildClosed");
   using write = vi.spyOn(f.db.dashboard, "writeNotificationHealth");
