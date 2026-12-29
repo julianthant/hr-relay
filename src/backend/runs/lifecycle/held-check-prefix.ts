@@ -299,12 +299,13 @@ function omissionSource(walk: Walk, nodes: readonly RuntimeFlowNode[], step: str
 }
 
 function trailingOmissions(walk: Walk, nodes: readonly RuntimeFlowNode[], lastEntry: string | undefined) {
-  const stepFor = (node?: RuntimeFlowNode) => node && (walk.omissions.manual.get(node.id) ?? walk.omissions.omitted.get(node.id));
+  const readBoundary = (next?: RuntimeFlowNode) => next && (walk.omissions.manual.has(next.id) || walk.omissions.omitted.has(next.id)
+    || walk.run.envelope.stepOmissions?.length && next.kind === "task" && !next.when && next.replay === "always-rerun");
   const afterRead = lastEntry !== undefined && walk.fresh.has(lastEntry);
-  if (!walk.executions.size) return !afterRead || !stepFor(nodes[0]) || noLaterStep(walk, walk.lastEvidence);
+  if (!walk.executions.size) return !afterRead || !readBoundary(nodes[0]) || noLaterStep(walk, walk.lastEvidence);
   if (lastEntry !== undefined && !afterRead || !omissionRelease(walk)) return false;
   for (const node of nodes) {
-    const step = stepFor(node);
+    const step = walk.omissions.manual.get(node.id) ?? walk.omissions.omitted.get(node.id);
     if (!step || !omissionSource(walk, nodes, step) || !omittedNode(walk, node)) return false;
     if (!walk.executions.size) return noLaterStep(walk, walk.lastEvidence);
   }
@@ -312,8 +313,7 @@ function trailingOmissions(walk: Walk, nodes: readonly RuntimeFlowNode[], lastEn
 }
 
 function checkPrefix(walk: Walk, observed: readonly string[]) {
-  const nodes = descriptorRuntimeNodes(walk.descriptor);
-  const target = nodes.findIndex(node => node.id === walk.run.envelope.startAt && node.kind === "transaction");
+  const nodes = descriptorRuntimeNodes(walk.descriptor), target = nodes.findIndex(node => node.id === walk.run.envelope.startAt && node.kind === "transaction");
   if (target < 0) return false;
   const skipped = new Set<string>(), ancestors = nodes.slice(0, target);
   if (!orderedEvents(walk, ancestors)) return false;
