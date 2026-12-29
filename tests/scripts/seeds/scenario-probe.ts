@@ -12,6 +12,8 @@ import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { createCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
+import { readTimelineRecords } from "../../../src/backend/storage/events/timeline-reader.js";
+import { openTimelineLogReader } from "../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { withOperationProof } from "../../../src/backend/storage/configuration/credential-safe-file.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
@@ -43,12 +45,17 @@ async function readProfile(origin: string, profileId: string) {
   const casey = rows.find(row => row.workflowId === "person-lookup" && row.status === "awaiting-approval"
     && row.displayName.state === "present" && row.displayName.value === "Synthetic Casey");
   const referenceGate = casey === undefined ? null : (await client.runDetail(casey.runId)).gate;
+  const robin = rows.find(row => row.workflowId === "onboarding" && row.displayName.state === "present" && row.displayName.value === "Synthetic Robin");
+  const roster = robin === undefined ? undefined : await client.runSection(robin.runId, "workbook-writes");
+  assert.ok(roster === undefined || roster.section === "workbook-writes");
+  const rosterChoices = (roster?.payload.referenceChoices ?? []).map(({ reason, resolution }) => ({ status: robin?.status, reason,
+    rows: resolution.state === "available" ? resolution.candidates.map(candidate => candidate.label) : [] }));
   const lookup = rows.find(row => row.workflowId === "person-lookup" && row.status === "done");
   const logs = lookup === undefined ? null : await client.runSection(lookup.runId, "logs");
   assert.ok(logs === null || logs.section === "logs");
   const lookupFields = (logs?.payload.rows ?? []).flatMap(row => row.kind === "observed" ? row.displayFields ?? [] : [])
     .flatMap(field => "value" in field ? [{ label: field.label, value: field.value }] : []);
-  return { rows, workbooks, messages, notices, environment, search, referenceGate, lookupFields };
+  return { rows, workbooks, messages, notices, environment, search, referenceGate, rosterChoices, lookupFields };
 }
 
 function storeSaves(path: string): number {
@@ -60,7 +67,15 @@ function storeSaves(path: string): number {
   } finally { database.close(); }
 }
 
-const emptyReadback = { loginCleared: null, saves: null, rows: [], workbooks: [], messages: [], notices: [], search: [], referenceGate: null, lookupFields: [],
+function onboardingEvents({ stateRoot, profileBinding }: Readonly<{ stateRoot: string; profileBinding: Parameters<typeof openTimelineLogReader>[1] }>): string[] {
+  const log = openTimelineLogReader(stateRoot, profileBinding, 500);
+  try {
+    return readTimelineRecords(log).records.filter(record => record.workflow === "onboarding")
+      .map(({ payload }) => payload.kind === "span" ? payload.event.t : payload.kind);
+  } finally { log.close(); }
+}
+
+const emptyReadback = { loginCleared: null, saves: null, rosterEvents: [], rows: [], workbooks: [], messages: [], notices: [], search: [], referenceGate: null, rosterChoices: [], lookupFields: [],
   environment: { kind: "installed" as const, profile: "development" as const } };
 
 async function readDashboard(directory: string) {
@@ -79,9 +94,10 @@ async function readDashboard(directory: string) {
       assert.equal(row.registration.onboardingCompletion, undefined);
       assert.deepEqual(machine.machine.readProfileOperations(), []);
       const profile = machine.profiles.admitProfile(profileId);
-      let loginCleared: boolean, saves: number;
+      let loginCleared: boolean, saves: number, rosterEvents: string[];
       try {
         saves = storeSaves(join(profile.stateRoot, "state.db"));
+        rosterEvents = onboardingEvents(profile);
         loginCleared = withOperationProof(() => {
           const { entries } = createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }).read();
           return entries.ucpathUserId === undefined && entries.ucpathPassword === undefined;
@@ -94,7 +110,7 @@ async function readDashboard(directory: string) {
         workerProcess: { spawn() { throw new Error("scenario tried to start a worker"); } } });
       try {
         const origin = `http://127.0.0.1:${String(app.port)}`;
-        return { ...await readProfile(origin, profileId), loginCleared, saves };
+        return { ...await readProfile(origin, profileId), loginCleared, saves, rosterEvents };
       } finally { await app.stop(); }
     } finally { machine.release(); }
   } finally { await lifetime.close(); }
@@ -106,11 +122,11 @@ if (isDirectExecution(import.meta.url)) {
   if (seed === undefined || directory === undefined) throw new Error("scenario probe requires a scenario and directory");
   await seed(name, directory, now);
   const marker = readFileSync(join(directory, SEEDED_FOLDER_MARKERS.store), "utf8");
-  const { rows, workbooks, messages, notices, environment, search, referenceGate, lookupFields, loginCleared, saves } = await readDashboard(directory);
+  const { rows, workbooks, messages, notices, environment, search, referenceGate, rosterChoices, rosterEvents, lookupFields, loginCleared, saves } = await readDashboard(directory);
   process.stdout.write(`scenario-result ${JSON.stringify({
     rows: rows.map(({ runId, workflowId, status, displayName }) => ({ runId, workflowId, status, displayName })),
     workbooks: workbooks.map(book => book.name),
     messageKinds: messages.map(row => row.kind),
-    notices, marker, environment, search, referenceGate, lookupFields, loginCleared, saves,
+    notices, marker, environment, search, referenceGate, rosterChoices, rosterEvents, lookupFields, loginCleared, saves,
   })}\n`);
 }

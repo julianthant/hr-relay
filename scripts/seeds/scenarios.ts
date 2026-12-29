@@ -18,6 +18,7 @@ import type { RunExistence } from "../../src/models/config/authority.js";
 import type { SeedScenario } from "../../src/models/dashboard/environment.js";
 import { isDirectExecution } from "../test/scope-files.js";
 import { everydayHistory, seedDemoContent } from "./everyday.js";
+import { seedRosterChoice } from "./everyday-roster-choice.js";
 import { openSeedWorkspace, withSeedDatabase } from "./seed-profile.js";
 
 type Populate = Parameters<typeof withSeedDatabase>[2];
@@ -25,7 +26,7 @@ type Content = Readonly<{
   signedOut?: true;
   populate?(database: Parameters<Populate>[0], seed: Readonly<{ now: Date; profileId: string }>): void;
   history?: typeof everydayHistory;
-  afterHistory?(database: Parameters<Populate>[0], seed: Readonly<{ now: Date; profileId: string }>): void;
+  afterHistory?(database: Parameters<Populate>[0], seed: Readonly<{ now: Date; profileId: string; storage: Parameters<typeof seedRosterChoice>[1]["storage"] }>): void;
 }>;
 
 function seedScenario(content: Content) {
@@ -34,7 +35,10 @@ function seedScenario(content: Content) {
 
 export const seedScenarios = Object.freeze({
   empty: seedScenario({}),
-  everyday: seedScenario({ history: everydayHistory, populate: seedDemoContent, afterHistory: seedLiveNotifications }),
+  everyday: seedScenario({ history: everydayHistory, populate: seedDemoContent, afterHistory: (database, seed) => {
+    seedRosterChoice(database, seed);
+    seedLiveNotifications(database, seed);
+  } }),
   "needs-you": seedScenario({ history: needsYouHistory, populate: seedStorageNotice, afterHistory: (database, seed) => seedLiveNotifications(database, seed, ["run-failed", "write-parked"]) }),
   "signed-out": seedScenario({ signedOut: true }),
 } satisfies Record<SeedScenario, unknown>);
@@ -115,7 +119,8 @@ async function seedPersonStore(machine: RuntimeAdmission, directory: string, now
   const profileId = openSeedWorkspace(machine, now.toISOString());
   const admission = machine.profiles.admitProfile(profileId);
   try {
-    const seed = { now, profileId, epoch: machine.readProfileRegistry().sessionGeneration };
+    const { stateRoot, artifactRoot } = admission;
+    const seed = { now, profileId, epoch: machine.readProfileRegistry().sessionGeneration, storage: { stateRoot, artifactRoot } };
     withOperationProof(() => withSeedDatabase(admission, seed, database => content.populate?.(database, seed)));
     if (content.history !== undefined) {
       const history = content.history(now, profileId);

@@ -24,12 +24,13 @@ const DisplayNameSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("present"), value: z.string() }),
   z.strictObject({ state: z.literal("absent"), reason: z.string() }),
 ]);
-const seedSaves = new Map<string, number | null>([["empty", 0], ["everyday", 8], ["needs-you", 2], ["signed-out", null]]);
+const seedSaves = new Map<string, number | null>([["empty", 0], ["everyday", 9], ["needs-you", 2], ["signed-out", null]]);
 const ReadbackSchema = z.strictObject({
   rows: z.array(z.strictObject({ runId: z.string(), workflowId: z.string(), status: z.string(), displayName: DisplayNameSchema })),
   workbooks: z.array(z.string()), messageKinds: z.array(z.string()), notices: z.array(z.unknown()),
   search: z.array(z.strictObject({ runId: z.string(), workflowId: z.string(), dryRun: z.boolean(), subject: z.string() })),
   loginCleared: z.boolean().nullable(), saves: z.number().int().nullable(), marker: z.string(), environment: DashboardEnvironmentSchema, referenceGate: GateDecisionWireSchema.nullable(),
+  rosterEvents: z.array(z.string()), rosterChoices: z.array(z.strictObject({ status: z.string(), reason: z.string(), rows: z.array(z.string()) })),
   lookupFields: z.array(z.strictObject({ label: z.string(), value: z.string() })),
 });
 
@@ -57,13 +58,16 @@ async function seedAndRead(name: string) {
 
 it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through the dashboard backend", async name => {
   expect(Object.keys(seedScenarios).sort()).toEqual(["empty", "everyday", "needs-you", "signed-out"]);
-  const { rows, workbooks, messageKinds, notices, search, marker, environment, referenceGate, lookupFields, loginCleared, saves, compiledAgain } = await seedAndRead(name);
+  const { rows, workbooks, messageKinds, notices, search, marker, environment, referenceGate, rosterChoices, rosterEvents, lookupFields, loginCleared, saves, compiledAgain } = await seedAndRead(name);
   expect(compiledAgain).toBe(0);
   expect(saves).toBe(seedSaves.get(name));
   expect(loginCleared).toBe(name === "signed-out" ? null : true);
   expect(marker).toBe(name);
   expect(environment).toEqual({ kind: "installed", profile: "development" });
   expect(NotificationWireSchema.array().parse(notices)).not.toContainEqual(expect.objectContaining({ trigger: "verified-done" }));
+  expect(rosterEvents).toEqual(name === "everyday" ? ["run.queued", "run.claimed", "gate.opened"] : []);
+  expect(rosterChoices).toEqual(name !== "everyday" ? [] : [{ status: "awaiting-approval", reason: "row-ambiguous", rows: [
+    '"Sample Onboarding Roster A.xlsx" · Hires · Row 12', '"Sample Onboarding Roster B.xlsx" · Hires · Row 8'] }]);
   if (name === "empty" || name === "signed-out") {
     expect({ rows, workbooks, messageKinds, notices }).toEqual({ rows: [], workbooks: [], messageKinds: [], notices: [] });
     expect({ search, referenceGate }).toEqual({ search: [], referenceGate: null });
@@ -81,7 +85,8 @@ it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through 
         expect(names.every(name => name.state === "present" && /^Synthetic [A-Z][a-z]+$/u.test(name.value)), workflowId).toBe(true);
       }
     }
-    expect(workbooks).toHaveLength(7);
+    expect(workbooks).toHaveLength(9);
+    expect(workbooks).toEqual(expect.arrayContaining(["Sample Onboarding Roster A.xlsx", "Sample Onboarding Roster B.xlsx"]));
     expect(referenceGate).toMatchObject({ state: "open", decision: {
       title: "Legal name differs from the spreadsheet",
       spreadsheetDifferences: [{ source: "Sample reference roster › Spring 2026, row 14", rows: [{ label: "Legal name", run: "Synthetic Casey", spreadsheet: "Synthetic Taylor" }] }],

@@ -2,10 +2,14 @@ import { afterEach, expect, it } from "vitest";
 import { demoPeople } from "../../../scripts/seeds/everyday-runs.js";
 import { demoRunInput } from "../../../scripts/seeds/everyday-inputs.js";
 import { everydayHistory, seedDemoContent } from "../../../scripts/seeds/everyday.js";
+import { seedRosterChoice } from "../../../scripts/seeds/everyday-roster-choice.js";
 import { planCopySeed } from "../../../scripts/profiles/seed-copy.js";
 import { createAssistantActivityQuery } from "../../../src/backend/assistant/activity.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
+import { buildRunWorkbookSection } from "../../../src/backend/runs/workbooks.js";
+import { readTimelineRecords } from "../../../src/backend/storage/events/timeline-reader.js";
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
+import { openTimelineLogReader } from "../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
 import { SavedWorkbookSchema } from "../../../src/models/dashboard/workbooks.js";
 import { OnboardingCanonicalValueSchema } from "../../../src/models/workflows/onboarding/input.js";
@@ -33,7 +37,15 @@ async function openDemo() {
   };
   const activity = (now: Date) => createAssistantActivityQuery({ database: fixture.database, clock: manualClock(now), assertCurrent: () => undefined,
     workflowLabel: id => WORKFLOW_MODULES.find(({ descriptor }) => descriptor.id === id)?.descriptor.label }).read();
-  return { authority, profileId, chat, seed, activity };
+  const seedRoster = () => {
+    const { stateRoot, artifactRoot } = fixture.profile.admission;
+    return seedRosterChoice(fixture.database, { now: nextDay, storage: { stateRoot, artifactRoot } });
+  };
+  const loggedEvents = (runId: string) => {
+    const { stateRoot, profileBinding } = fixture.profile.admission, log = openTimelineLogReader(stateRoot, profileBinding, 500);
+    try { return readTimelineRecords(log, 0, runId).records; } finally { log.close(); }
+  };
+  return { database: fixture.database, authority, profileId, chat, seed, seedRoster, loggedEvents, activity };
 }
 
 it("replaces the workbooks and chat an earlier demo seed left", async () => {
@@ -95,6 +107,58 @@ it("links every Onboarding run to its hire's row in the saved tracker", async ()
     expect(Date.parse(binding.capturedAt)).toBeLessThanOrEqual(Date.parse(run.envelope.enqueuedAt));
     expect(Date.parse(tracker?.savedAt ?? "")).toBeLessThan(Date.parse(binding.capturedAt));
   }
+});
+
+it("leaves one Onboarding run waiting on two saved rosters that name the same hire differently", async () => {
+  const { authority, seed, seedRoster } = await openDemo(), email = "robin.synthetic@example.test";
+  seed(nextDay);
+  const earlier = authority.workbooks.catalog().map(book => book.libraryId);
+
+  const { runId } = seedRoster().envelope;
+
+  const run = authority.runs.get(runId);
+  if (run === undefined) throw new Error("sample roster run missing");
+  expect(run).toMatchObject({ displayName: "Synthetic Robin", envelope: { workflow: "onboarding", enqueuedAt: nextDay.toISOString() },
+    lifecycle: { state: "parked-gate", gateId: "roster-choice", resumeAt: "roster-choice" } });
+  expect(OnboardingCanonicalValueSchema.parse(run.input.parsed.value)).toMatchObject({ email,
+    roster: { state: "resolve-required", reason: "row-ambiguous", binding: { rowKey: { email } } } });
+
+  const added = authority.workbooks.catalog().filter(book => !earlier.includes(book.libraryId));
+  expect(authority.workbooks.catalog()).toHaveLength(earlier.length + 2);
+  const hires = added.map(book => {
+    const rows = authority.workbooks.read(book.libraryId)?.workbook.sheets[0]?.rows.map(row => row.cells.map(cell => cell.value)) ?? [];
+    return { name: book.name, found: rows.flatMap((cells, index) => cells.includes(email) ? [{ row: index + 1, cells }] : []) };
+  }).toSorted((left, right) => left.name.localeCompare(right.name));
+  expect(hires).toEqual([
+    { name: "Sample Onboarding Roster A.xlsx", found: [{ row: 12, cells: ["Robin", "Rob", null, email, null] }] },
+    { name: "Sample Onboarding Roster B.xlsx", found: [{ row: 8, cells: ["Robyn", "Rob", null, email, null] }] },
+  ]);
+
+  const [choice, ...others] = buildRunWorkbookSection(authority, run).referenceChoices ?? [];
+  expect(others).toEqual([]);
+  if (choice?.resolution.state !== "available") throw new Error("sample roster choice unavailable");
+  expect(choice).toMatchObject({ key: email, reason: "row-ambiguous" });
+  expect(choice.resolution.candidates.map(candidate => candidate.label)).toEqual([
+    '"Sample Onboarding Roster A.xlsx" · Hires · Row 12', '"Sample Onboarding Roster B.xlsx" · Hires · Row 8']);
+  expect(new Set(choice.resolution.candidates.map(candidate => candidate.referenceDigest)).size).toBe(2);
+  expect(authority.gateResults.listByRun(runId)).toEqual([]);
+  expect(authority.runCheckpoints.listByItem("onboarding", run.envelope.itemId, runId)).toEqual([]);
+  expect(authority.writeIntents.listByRun(runId)).toEqual([]);
+  expect(authority.workerSlots.active("onboarding")).toEqual([]);
+});
+
+it("keeps the waiting roster run's queue, claim and gate events in the saved timeline log", async () => {
+  const { database, authority, seedRoster, loggedEvents } = await openDemo();
+
+  const { runId } = seedRoster().envelope;
+
+  const logged = loggedEvents(runId);
+  expect(logged.map(({ payload }) => payload.kind === "span" ? payload.event.t : payload.kind)).toEqual(["run.queued", "run.claimed", "gate.opened"]);
+  expect(logged[1]?.payload).toMatchObject({ event: { workerId: "onboarding-worker-1", claimGeneration: 1, runId } });
+  expect(logged[2]?.payload).toMatchObject({ event: { gate: "roster-choice", runId } });
+  expect(authority.timelineEvents.get(logged[2]?.eventId ?? "", runId)?.payload).toEqual(logged[2]?.payload);
+  const release = database.bindLogPublisher(() => { throw new Error("unexpected log event"); });
+  release();
 });
 
 it("tells the sample chat in order, titled by its first question, about a document no run holds", async () => {
