@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -10,7 +11,7 @@ import { createBoundProfileFixture, openBoundDatabaseFixture } from "../../../..
 import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { replacePrivateFile, writePrivateStage } from "../../../../../src/backend/storage/private-path.js";
 import { observeView } from "../../../../../src/backend/storage/sqlite/read-model/recorded-reads.js";
-import { configureWritableConnection } from "../../../../../src/backend/storage/sqlite/authority-connection.js";
+import { configureWritableConnection, readMetaRow } from "../../../../../src/backend/storage/sqlite/authority-connection.js";
 import { assertRunReferences } from "../../../../../src/backend/storage/sqlite/authority-stored-rows.js";
 import { checkSqliteIntegrity, normalizedNativeSchema } from "../../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS } from "../../../../../src/backend/storage/sqlite/migrations.js";
@@ -32,7 +33,7 @@ it("records construction before first access and refuses connections opened befo
   assert.throws(() => existing.exec("CREATE TABLE missed(id INTEGER)"), /shutdown-observer-install-before-connections-required/u);
   assert.throws(() => existing.setAuthorizer(null), /shutdown-observer-install-before-connections-required/u);
   using fresh = new DatabaseSync(":memory:");
-  assert.deepEqual(events, [{ kind: "installed" }, { kind: "connection", connection: 1, literalMemory: true, database: null, journalMode: "memory" }]);
+  assert.deepEqual(events, [{ kind: "installed" }, { kind: "connection", connection: 1, readOnly: false, literalMemory: true, database: null, journalMode: "memory" }]);
   fresh.exec("CREATE TABLE observed(id INTEGER)");
   assert.ok(events[2]?.kind === "sql" && events[2].phase === "start" && events[2].connection === 1);
 });
@@ -180,6 +181,8 @@ it("retains a refusing authorizer result and identity after successful and faile
 const controls = ["none", "extra-memory", "extra-read", "extra-read-only-open", "attached", "rolled-back", "extra-temp", "second-memory", "foreign-replay",
   "missing-replay", "refused", "refused-open", "extra-generation", "write-restore", "publication", "immediate", "exclusive", "owned-mode-change", "foreign-wal", "foreign-unchanged-wal",
   "closing", "early-tracking", "late-inspection", "early-closing", "wrong-timeout", "missing-custody",
+  "admission-missing", "admission-empty", "admission-altered", "admission-writable", "admission-extra", "admission-transaction",
+  "admission-late", "admission-late-close", "admission-no-close", "admission-wrong-close", "admission-reused-id",
   "checkpoint", "bare-checkpoint", "synchronous-off", "prepare-only", "extra-timeout",
   "parent-extra-generation", "parent-write-restore", "parent-publication"] as const;
 type Control = typeof controls[number];
@@ -197,7 +200,7 @@ it.each(controls)(
         migrate(seed);
         seed.exec(`PRAGMA user_version = ${String(CURRENT_AUTHORITY_SCHEMA_VERSION)}; COMMIT`);
         seed.prepare("INSERT INTO database_states VALUES(1,?,0,?,NULL,'unbuilt',?,?)")
-          .run(CURRENT_AUTHORITY_SCHEMA_VERSION, systemClock.now().toISOString(), "0".repeat(36), "1".repeat(36));
+          .run(CURRENT_AUTHORITY_SCHEMA_VERSION, systemClock.now().toISOString(), randomUUID(), randomUUID());
         using foreignSeed = new DatabaseSync(foreign);
         if (control === "foreign-unchanged-wal") foreignSeed.exec("PRAGMA journal_mode = WAL");
       }
@@ -208,6 +211,7 @@ it.each(controls)(
       for (const writer of ["helper", "parent"] as const) recordOracleWriter({ directory, writer, control, paths });
       const check = () => assertShutdownNativeEvidence(directory, true, [], paths);
       if (["none", "refused", "closing"].includes(control)) check();
+      else if (control.startsWith("admission-")) assert.throws(check, /helper admission/u);
       else if (control === "extra-read-only-open") {
         assert.throws(check, {
           message: "helper isolated replay requires exactly one owned WAL and one literal memory open"
@@ -253,10 +257,23 @@ function recordOracleWriter({ directory, writer, control, paths }: {
   {
     using _observer = installShutdownMutationObserver(sqlite, event => events.push(event));
     if (writer === "parent") events.push({ kind: "interval-open" });
+    if (writer === "helper" && !["admission-missing", "admission-late", "refused", "refused-open"].includes(control)) recordAdmission(paths[2], control);
     if (writer === "parent" || control !== "refused") recordConnection(writer, control, paths);
     if (writer === "parent") events.push({ kind: "interval-closed" });
   }
+  if (writer === "helper") alterAdmissionProof(events, control);
   writeFileSync(join(directory, writer + "-native-events"), events.map(event => JSON.stringify(event)).join("\n"));
+}
+
+function alterAdmissionProof(events: (ShutdownMutationEvent | { kind: "interval-open" | "interval-closed" })[], control: Control) {
+  if (!control.startsWith("admission-")) return;
+  const close = events.findIndex(event => event.kind === "close");
+  if (control === "admission-no-close") events.splice(close, 1);
+  if (control === "admission-late-close") events.splice(close + 1, 0, ...events.splice(close, 1));
+  if (control === "admission-wrong-close") events[close] = { kind: "close", connection: 2 };
+  if (control === "admission-reused-id") {
+    for (const event of events) if ("connection" in event && event.connection === 2) event.connection = 1;
+  }
 }
 
 function migrate(database: DatabaseSync) {
@@ -309,6 +326,22 @@ function exercisePragma(database: DatabaseSync, control: Control) {
   if (control === "extra-timeout") database.exec("PRAGMA busy_timeout=0");
 }
 
+function recordAdmission(path: string, control: Control) {
+  const reader = new DatabaseSync(path, { readOnly: control !== "admission-writable" });
+  try {
+    if (control === "admission-empty") return;
+    if (control === "admission-altered") {
+      reader.prepare("PRAGMA user_version").get();
+      reader.prepare("SELECT schema_version,authority_generation,updated_at FROM database_states WHERE id=1").get();
+      return;
+    }
+    if (control === "admission-transaction") reader.exec("BEGIN");
+    readMetaRow(reader);
+    if (control === "admission-transaction") reader.exec("COMMIT");
+    if (control === "admission-extra") reader.prepare("SELECT 1").get();
+  } finally { reader.close(); }
+}
+
 function recordConnection(writer: "parent" | "helper", control: Control, paths: readonly [string, string, string]) {
   if (writer === "helper" && control === "extra-read-only-open") {
     using _reader = new DatabaseSync(paths[2], { readOnly: true });
@@ -320,6 +353,7 @@ function recordConnection(writer: "parent" | "helper", control: Control, paths: 
     database.exec("BEGIN IMMEDIATE");
     database.exec("COMMIT");
   } else {
+    if (control === "admission-late") recordAdmission(paths[2], control);
     configureWritableConnection(database, control === "wrong-timeout" ? 250 : 5000);
     if (control !== "missing-custody") database.exec("PRAGMA wal_autocheckpoint=0");
     if (!wrongFile && control !== "refused-open") coldInspection(database, control, foreign);
