@@ -160,13 +160,31 @@ describe("two saved roster rows that disagree about one person", () => {
     assert.deepEqual(options(), [optionA, ['"Roster B" · People · Row 12', optionB[1]], optionB]);
     assert.ok(document.querySelector("input") === null);
   });
+
+  it("lists four saved rows the same way and sends the fourth", async () => {
+    const answers: LogDecisionAnswer[] = [];
+    const third = { ...ROSTER_B, digest: "c".repeat(64), label: '"Roster C" · People · Row 21', rowNumber: 21, legalName: "Sample hire, third spelling" };
+    const fourth = { ...ROSTER_B, digest: "d".repeat(64), label: '"Roster D" · People · Row 3', rowNumber: 3, legalName: "Sample hire, fourth spelling" };
+    await draw(onboardingRosterChoice([ROSTER_A, ROSTER_B, third, fourth]).choice, (_option, answer) => { answers.push(answer); });
+    assert.deepEqual(options(), [
+      optionA, optionB,
+      [third.label, ["Legal name Sample hire, third spelling (differs)"]],
+      [fourth.label, ["Legal name Sample hire, fourth spelling (differs)"]],
+      TYPED,
+    ]);
+    assert.equal(document.querySelectorAll("table").length, 0);
+    await click(fourth.label);
+    await click("Confirm");
+    assert.deepEqual(answers, [{ candidate: `${fourth.digest}/people/person` }]);
+  });
 });
 
 it("lists Onboarding's rows only and leaves another type's rows in the pick table", async () => {
   await draw(onboardingRosterChoice().choice, accept);
-  assert.equal(options().length, 3);
-  assert.equal(tableRows("Roster rows"), 0);
+  assert.deepEqual(options(), [optionA, optionB, TYPED]);
+  assert.equal(document.querySelectorAll("table").length, 0);
   await draw(workbookReferenceChoice().choice, accept);
+  assert.deepEqual(options(), [["July 6 · Row 2", []], ["August 2 · Row 3", []]]);
   assert.equal(document.querySelectorAll('[aria-label^="Details for"]').length, 0);
   assert.equal(tableRows("Roster rows"), 2);
 });
