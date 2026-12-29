@@ -165,10 +165,14 @@ function startupControl() {
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
+function databaseLocation(database: string | null, owned: string) {
+  return database === owned ? "owned" : database === null ? "unlocated" : "foreign";
+}
+
 function counts(events: SqlEvent[], owned: string) {
   const totals = new Map<string, number>();
   for (const event of events) {
-    const location = event.database === owned ? "owned" : event.database === null ? "unlocated" : "foreign";
+    const location = databaseLocation(event.database, owned);
     for (const item of [...event.mutations, ...event.transactions]) {
       const schema = item.database === "main" || item.database === "temp" ? item.database : item.database === null ? "none" : "other";
       const action = [constants.SQLITE_INSERT, constants.SQLITE_UPDATE, constants.SQLITE_DELETE, constants.SQLITE_PRAGMA,
@@ -196,12 +200,19 @@ function assertHelperTrace(barrier: string, owned: string) {
   assertColdOpen(helper, owned);
 }
 
+function maskedOpens(opens: z.infer<typeof Connection>[], owned: string) {
+  return opens.map(({ database, literalMemory, journalMode }, index) => {
+    const mode = ["wal", "memory", "delete", "truncate", "persist", "off"].includes(journalMode) ? journalMode : "other";
+    return [index + 1, databaseLocation(database, owned), literalMemory, mode].join("/");
+  }).join(" ");
+}
+
 function assertColdOpen(helper: Trace, owned: string) {
   const opens = helper.filter(event => event.kind === "connection");
   const [authority, memory] = opens;
-  assert.ok(opens.length === 2 && authority?.database === owned && !authority.literalMemory && authority.journalMode === "wal"
-    && memory?.literalMemory && memory.database === null && memory.journalMode === "memory" && memory.connection !== authority.connection,
-  "helper isolated replay requires exactly one owned WAL and one literal memory open");
+  const valid = opens.length === 2 && authority?.database === owned && !authority.literalMemory && authority.journalMode === "wal"
+    && memory?.literalMemory && memory.database === null && memory.journalMode === "memory" && memory.connection !== authority.connection;
+  assert.ok(valid, valid ? undefined : "helper isolated replay requires exactly one owned WAL and one literal memory open " + maskedOpens(opens, owned));
   const sql = helper.filter(event => event.kind === "sql");
   const replay = sql.filter(event => event.connection === memory.connection);
   const file = sql.filter(event => event.connection === authority.connection);

@@ -177,7 +177,7 @@ it("retains a refusing authorizer result and identity after successful and faile
   } finally { authorization.mockRestore(); }
 });
 
-const controls = ["none", "extra-memory", "extra-read", "attached", "rolled-back", "extra-temp", "second-memory", "foreign-replay",
+const controls = ["none", "extra-memory", "extra-read", "extra-read-only-open", "attached", "rolled-back", "extra-temp", "second-memory", "foreign-replay",
   "missing-replay", "refused", "refused-open", "extra-generation", "write-restore", "publication", "immediate", "exclusive", "owned-mode-change", "foreign-wal", "foreign-unchanged-wal",
   "closing", "early-tracking", "late-inspection", "early-closing", "wrong-timeout", "missing-custody",
   "checkpoint", "bare-checkpoint", "synchronous-off", "prepare-only", "extra-timeout",
@@ -208,6 +208,12 @@ it.each(controls)(
       for (const writer of ["helper", "parent"] as const) recordOracleWriter({ directory, writer, control, paths });
       const check = () => assertShutdownNativeEvidence(directory, true, [], paths);
       if (control === "none" || control === "refused" || control === "closing") check();
+      else if (control === "extra-read-only-open") {
+        assert.throws(check, {
+          message: "helper isolated replay requires exactly one owned WAL and one literal memory open"
+            + " 1/owned/false/wal 2/owned/false/wal 3/unlocated/true/memory",
+        });
+      }
       else if (["extra-memory", "extra-read", "attached", "foreign-replay", "missing-replay", "second-memory"].includes(control)) assert.throws(check, /helper isolated replay/u);
       else if (["rolled-back", "extra-temp", "extra-generation", "write-restore", "publication", "owned-mode-change"].includes(control)) assert.throws(check, /no helper authority mutation/u);
       else if (["early-tracking", "late-inspection", "early-closing"].includes(control)) assert.throws(check, /helper startup order/u);
@@ -304,6 +310,9 @@ function exercisePragma(database: DatabaseSync, control: Control) {
 }
 
 function recordConnection(writer: "parent" | "helper", control: Control, paths: readonly [string, string, string]) {
+  if (writer === "helper" && control === "extra-read-only-open") {
+    using _reader = new DatabaseSync(paths[2], { readOnly: true });
+  }
   const foreign = join(dirname(paths[2]), "foreign.db");
   const wrongFile = control === "foreign-wal" || control === "foreign-unchanged-wal";
   using database = new DatabaseSync(writer === "helper" && wrongFile ? foreign : paths[2]);
