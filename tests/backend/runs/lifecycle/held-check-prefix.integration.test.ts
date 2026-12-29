@@ -228,6 +228,19 @@ function readDamage(runId: string, traceId: string, generation: number): Damage[
   ];
 }
 
+function lateRecording(runId: string, generation: number, nodeId: string): Damage {
+  return ({ timelineEvents }) => {
+    const event = timelineEvents.page({ runId, after: 0, limit: 1000 }).find(({ payload }) =>
+      payload.kind === "checkpoint-recorded" && payload.claimGeneration === generation && payload.checkpoint.nodeId === nodeId);
+    assert.ok(event);
+    const late = { ...event, recordedAt: IsoInstantSchema.parse(new Date(Date.parse(event.recordedAt) + 1).toISOString()) };
+    return { timelineEvents: { ...timelineEvents,
+      get: (id, owner) => id === event.eventId ? late : timelineEvents.get(id, owner),
+      page: request => timelineEvents.page(request).map(row => row.eventId === event.eventId ? late : row),
+    } };
+  };
+}
+
 function conflictingCommand({ commands, commandAudits }: AuthorityRepositories, runId: string, version: number, saved: boolean) {
   const answers = commands.listRunWriteAnswers(runId);
   const first = answers.find(command => command.family === "run" && command.type === "recheck-write" && command.target.expectedVersion === version);
@@ -281,7 +294,7 @@ it.each(boundaries.flatMap(([release, count]) => (["Saved", "recheck-write", "re
   const { database } = f;
   const { runId, traceId } = paused.envelope;
   const generation = paused.claimGeneration;
-  const { runStateFacts, timelineEvents } = database.authority;
+  const { runStateFacts, timelineEvents, writeAttempts, lifecycleJournal } = database.authority;
   const rows = runStateFacts.list(runId);
   const reads = count > 2 ? ["approved-record", "map-contact"] : [];
   const fresh = absent && reads.length > 0;
@@ -322,7 +335,12 @@ it.each(boundaries.flatMap(([release, count]) => (["Saved", "recheck-write", "re
     assert.equal(queuedCheckControl({ ...database.authority, timelineEvents: { ...timelineEvents, page } }, paused, descriptor), "held");
   }
   const changes = prefixDamage(runId, traceId, generation, count);
-  if (fresh) changes.push(...readDamage(runId, traceId, generation));
+  changes.push(
+    () => ({ writeAttempts: { ...writeAttempts, listByIntent: () => [] } }),
+    () => ({ lifecycleJournal: { ...lifecycleJournal, findRunRevision: (id, version, pausedEdit) =>
+      id === runId && version === originalVersion + 1 ? undefined : lifecycleJournal.findRunRevision(id, version, pausedEdit) } }),
+  );
+  if (fresh) changes.push(...readDamage(runId, traceId, generation), ...reads.map(id => lateRecording(runId, generation, id)));
   for (const damage of changes) {
     assert.equal(queuedCheckControl({ ...database.authority, ...damage(database.authority) }, paused, descriptor), "held");
   }
