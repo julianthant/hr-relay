@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, vi } from "vitest";
@@ -122,6 +122,152 @@ it.each(["rename", "control flush", "data flush"] as const)("resumes exact debt 
     upgradeShutdownMarkers(input);
     assert.deepEqual(openShutdownMarkers(workspace).readPending(), JSON.parse(bytes));
   });
+});
+
+it.each([
+  ["rename", false], ["control flush", false], ["data flush", false],
+  ["rename", true], ["control flush", true], ["data flush", true],
+] as const)("retains stop evidence interrupted at %s with earlier pending move=%s", async (boundary, withPending) => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "shutdown-stop-interruption-")));
+  let lifetime = await RuntimeLifetimeLock.acquire(0);
+  const port = lifetime.port;
+  const admission = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
+  admission.release();
+  let operation = lifetime.beginOfflineMaintenance(workspace);
+  const data = join(workspace, ".tracker", "data");
+  const control = join(workspace, ".tracker", "control");
+  const oldStop = join(data, "stop-incomplete");
+  const stop = join(control, "stop-incomplete");
+  const oldPending = join(data, "shutdown-backup.pending.json");
+  const pending = join(control, "shutdown-backup.pending.json");
+  const bytes = '{"people":["00000000-0000-4000-8000-000000000001"],"stopping":true}\n';
+  const identity = (path: string) => {
+    const { dev, ino } = lstatSync(path, { bigint: true });
+    return { dev, ino };
+  };
+  try {
+    const retained = openShutdownMarkers(workspace);
+    writeFileSync(oldStop, "", { mode: 0o600 });
+    if (withPending) writeFileSync(oldPending, bytes, { mode: 0o600 });
+    const stopIdentity = identity(oldStop);
+    const pendingIdentity = withPending ? identity(oldPending) : undefined;
+    const assertPending = () => {
+      assert.equal(existsSync(oldPending), false);
+      assert.equal(existsSync(pending), withPending);
+      if (withPending) {
+        assert.equal(readFileSync(pending, "utf8"), bytes);
+        assert.deepEqual(identity(pending), pendingIdentity);
+      }
+    };
+    const assertRefused = () => {
+      assert.throws(() => openShutdownMarkers(workspace), /stopped-upgrade-required/u);
+      assert.throws(() => retained.readPending(), /stopped-upgrade-required/u);
+      assert.throws(() => retained.removePending(), /stopped-upgrade-required/u);
+      assert.throws(() => retained.noteStop(), /stopped-upgrade-required/u);
+      assert.throws(() => retained.consumeStop(), /stopped-upgrade-required/u);
+      assert.throws(() => retained.writePending({ people: ["00000000-0000-4000-8000-000000000002"] }), /stopped-upgrade-required/u);
+    };
+    assertRefused();
+    const moves: string[][] = [];
+    const stopFlushes: string[] = [];
+    const replace = privatePaths.replacePrivateFile;
+    const flush = privatePaths.fsyncPath;
+    let stopMoved = false;
+    vi.spyOn(privatePaths, "replacePrivateFile").mockImplementation((source, destination) => {
+      if (source === oldStop) {
+        assert.equal(destination, stop);
+        assert.equal(existsSync(stop), false);
+        assertPending();
+        assertRefused();
+      }
+      replace(source, destination);
+      moves.push([source, destination]);
+      if (source !== oldStop) return;
+      stopMoved = true;
+      if (boundary === "rename") throw new Error("synthetic-stop-interruption");
+    });
+    vi.spyOn(privatePaths, "fsyncPath").mockImplementation(path => {
+      flush(path);
+      if (!stopMoved) return;
+      stopFlushes.push(path);
+      assertPending();
+      assert.equal(readFileSync(stop, "utf8"), "");
+      assert.deepEqual(identity(stop), stopIdentity);
+      if (path === (boundary === "control flush" ? control : data)) throw new Error("synthetic-stop-interruption");
+    });
+    let closureChecks = 0;
+    const assertPublishersClosed = () => {
+      operation.assertHeld();
+      lifetime.assertHeld();
+      closureChecks++;
+    };
+    assert.throws(() => upgradeShutdownMarkers({ operation, assertPublishersClosed }), /synthetic-stop-interruption/u);
+    assert.ok(closureChecks > 0);
+    operation.assertHeld();
+    lifetime.assertHeld();
+    assert.equal(existsSync(oldStop), false);
+    assert.equal(readFileSync(stop, "utf8"), "");
+    assert.deepEqual(identity(stop), stopIdentity);
+    assertPending();
+    assert.deepEqual(moves, withPending ? [[oldPending, pending], [oldStop, stop]] : [[oldStop, stop]]);
+    assert.deepEqual(stopFlushes, boundary === "rename" ? [] : boundary === "control flush" ? [control] : [control, data]);
+    vi.restoreAllMocks();
+    const retryMove = vi.spyOn(privatePaths, "replacePrivateFile");
+    for (const stage of [oldPending + ".stage", pending + ".stage"]) {
+      writeFileSync(stage, bytes, { mode: 0o600 });
+      assertRefused();
+      assert.throws(() => upgradeShutdownMarkers({ operation, assertPublishersClosed }), /stage-unresolved/u);
+      assert.equal(readFileSync(stage, "utf8"), bytes);
+      assertPending();
+      assert.equal(readFileSync(stop, "utf8"), "");
+      assert.deepEqual(identity(stop), stopIdentity);
+      operation.assertHeld();
+      lifetime.assertHeld();
+      rmSync(stage);
+    }
+    writeFileSync(oldStop, "", { mode: 0o600 });
+    const conflictIdentity = identity(oldStop);
+    assertRefused();
+    assert.throws(() => upgradeShutdownMarkers({ operation, assertPublishersClosed }), /upgrade-conflict/u);
+    assert.equal(readFileSync(oldStop, "utf8"), "");
+    assert.deepEqual(identity(oldStop), conflictIdentity);
+    assert.equal(readFileSync(stop, "utf8"), "");
+    assert.deepEqual(identity(stop), stopIdentity);
+    assertPending();
+    operation.assertHeld();
+    lifetime.assertHeld();
+    assert.equal(retryMove.mock.calls.length, 0);
+    rmSync(oldStop);
+    const released = operation;
+    operation.release();
+    await lifetime.close();
+    lifetime = await RuntimeLifetimeLock.acquire(port);
+    acquireEntrypointAdmission(workspace, "exclusive", lifetime).release();
+    operation = lifetime.beginOfflineMaintenance(workspace);
+    const beforeRetry = closureChecks;
+    assert.throws(() => upgradeShutdownMarkers({ operation: released, assertPublishersClosed }), /offline-maintenance-unissued/u);
+    assert.equal(closureChecks, beforeRetry);
+    upgradeShutdownMarkers({ operation, assertPublishersClosed });
+    upgradeShutdownMarkers({ operation, assertPublishersClosed });
+    assert.ok(closureChecks > beforeRetry);
+    assert.equal(retryMove.mock.calls.length, 0);
+    assertPending();
+    assert.equal(readFileSync(stop, "utf8"), "");
+    assert.deepEqual(identity(stop), stopIdentity);
+    const markers = openShutdownMarkers(workspace);
+    assert.deepEqual(markers.readPending(), withPending ? JSON.parse(bytes) : undefined);
+    assert.equal(shutdownBackupPendingBeforeLock(workspace), false);
+    assert.equal(markers.noteStop(), false);
+    assert.deepEqual(identity(stop), stopIdentity);
+    assert.equal(markers.consumeStop(), true);
+    assert.equal(markers.consumeStop(), false);
+    assertPending();
+  } finally {
+    vi.restoreAllMocks();
+    operation.release();
+    await lifetime.close();
+    rmSync(workspace, { recursive: true, force: true });
+  }
 });
 
 it.each(["both", "old stage", "current stage", "malformed", "extra field", "nonempty stop", "hard link", "directory"] as const)(
