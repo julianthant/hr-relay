@@ -161,7 +161,7 @@ function transactionInput(findings: LogDecision["findings"], command: LogDecisio
 
 function answerChoice(label: string | undefined, disabled: boolean, [choices, option, , select]: ReturnType<typeof useServedDraft>, findings: LogDecision["findings"]) {
   if (!label || choices.length === 0 || choices.length === 1 && option !== undefined) return null;
-  return <DecisionChoice label={label} selected={option} disabled={disabled} onChange={disabled && findings ? undefined : select}
+  return <DecisionChoice label={label} selected={option} disabled={disabled} onChange={disabled && (findings || option === undefined) ? undefined : select}
     options={choices.map(candidate => ({ value: candidate.id, label: candidate.label, description: candidate.hint }))} />;
 }
 

@@ -119,6 +119,28 @@ describe("Found UCPath transactions", () => {
     await choose("Check again", "Saved in UCPath");
   });
 
+  it.each([undefined, { state: "unavailable" }, { state: "checking" }] as const)(
+    "lists the served choices of a read-only save with no recommendation and selects none (%j)", async findings => {
+      const { served, ...parked } = exampleDecision("parked");
+      assert.ok(served);
+      const cancel = DecisionOptionWireSchema.parse({ id: "cancel-run", label: "Cancel run", send: { via: "row-action", actionKey: "cancel" } });
+      const options = [...served.options.map(({ recommended: _recommended, ...option }) => option), cancel];
+      const decision = { ...parked, screenshots: undefined, findings, served: { ...served, options } };
+      const card = (onAnswer?: () => void) => createElement(TooltipProvider, null, createElement(LogDecisionBlock, { decision, onAnswer }));
+      const root = await mount(card());
+      const list = document.querySelector('form ul[aria-label="Answer"]');
+      assert.deepEqual([...list?.querySelectorAll("li") ?? []].map(item => [...item.children].map(line => line.textContent)),
+        served.options.map(option => [option.label, option.hint].filter(text => text !== undefined)));
+      assert.match(document.querySelector("form")?.textContent ?? "", /AnswerNone selected/u);
+      assert.equal(document.querySelectorAll('form button:enabled, form input, form [aria-checked="true"]').length, 0);
+      assert.equal(document.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled, true);
+      if (findings?.state === "checking") return;
+      await act(async () => root.render(card(() => undefined)));
+      assert.equal(document.querySelectorAll("form ul").length, 0);
+      assert.equal(document.querySelector<HTMLButtonElement>('button[aria-label="Answer"]')?.disabled, false);
+      assert.equal(document.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled, true);
+    });
+
   it("requires a fresh number after Check again replaces the check", async () => {
     const send = vi.fn(), card = question(send);
     const root = await mount(card(FOUND_TRANSACTIONS));
