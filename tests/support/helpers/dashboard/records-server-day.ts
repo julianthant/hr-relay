@@ -8,11 +8,11 @@ import { DailyRecords } from "../../../../src/dashboard/surfaces/spreadsheets/de
 import type { DailyRecordsQuery } from "../../../../src/models/dashboard/daily-records.js";
 import { dailyRecordsFixture, futureRecords } from "../../fixtures/dashboard/daily-records-fixture.js";
 import { sheetsStoryServer } from "../../fixtures/dashboard/spreadsheets-story-fixtures.js";
-import { chooseRecordDates } from "./records-dates.js";
+import { chooseRecordDates, datesPopover } from "./records-dates.js";
 
-export const recordDateValue = (host: HTMLElement, field: "from" | "to") => host.querySelector<HTMLInputElement>(`input[name="${field}"]`)?.value;
+export const recordDateValue = (field: "from" | "to") => document.querySelector<HTMLInputElement>(`input[name="${field}"]`)?.value;
 
-export const datesStatus = (host: HTMLElement) => host.querySelector('[data-records-line] > [role="status"]:not(.sr-only)')?.textContent;
+export const datesStatus = () => datesPopover()?.querySelector('[role="status"]:not(.sr-only)')?.textContent;
 
 export const alertText = (host: HTMLElement) => host.querySelector('[role="alert"]')?.textContent;
 

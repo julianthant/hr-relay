@@ -72,6 +72,7 @@ it("marks the first shortcut that matches and leaves out one that ends before th
 it.each([
   ["No records yet", null, {}],
   ["No records match these filters", "2026-10-01", { outcome: "failed" as const }],
+  ["No records match these filters", "2026-10-01", { outcomes: ["completed" as const, "failed" as const] }],
   ["No records today", "2026-10-01", {}],
   ["No records in this period", "2026-10-01", { from: "2026-12-20" }],
 ])("says %s on an empty page", (title, firstDay, selection) => {
@@ -88,4 +89,12 @@ it("names a search without a result before the other filters", () => {
 it("labels a recorded finish time Done", () => {
   const row = firstRow();
   expect(recordEvidence({ ...row, finishedAt: row.queuedAt }).map(item => item.key)).toContain("Done");
+});
+
+it.each([
+  [["completed", "failed"], "Done and Failed only"],
+  [["completed", "failed", "pending"], "3 results only"],
+] as const)("names the checked results %j on every export", (outcomes, only) => {
+  const labels = exportGroups({ ...QUERY, outcomes: [...outcomes] }, undefined).map(({ label }) => label);
+  expect(labels).toEqual([`Dec 21, 2026 · ${only}`, `Workbook · all dates · ${only}`]);
 });

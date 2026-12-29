@@ -3,6 +3,7 @@ import { DailyRecordsQuerySchema, type DailyRecord, type DailyRecordsWire } from
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/queue-fields.js";
 import { sameDailyRecordsSelection } from "../../../client/index.js";
 import { useDashboardClient, useDashboardCommandBinding, useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
+import { sortPatch, type SortColumn } from "./daily-records-filters.js";
 import { createRecordsRead, type Snapshot } from "./daily-records-read.js";
 import { useRecordsQuery } from "./daily-records-selection.js";
 import { useRecordsToday } from "./daily-records-today.js";
@@ -28,6 +29,12 @@ function useRecordsSnapshot(store: ReturnType<typeof createRecordsRead>, { query
   return { snapshot, typing: pending !== undefined, searchField: { text: searchField.text, type } };
 }
 
+function showFirstRow(section: HTMLElement | null, paged: boolean) {
+  const frame = section?.querySelector(".records-frame");
+  if (frame) Object.assign(frame, { scrollTop: 0, scrollLeft: 0 });
+  if (paged) section?.scrollIntoView({ block: "start", behavior: "instant" });
+}
+
 export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   const client = useDashboardClient();
   const authority = useDashboardCommandBinding()?.authority.epoch;
@@ -46,8 +53,10 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
     clockDay, served: metadata, opened, query, select: day => change({ month: day.slice(0, 7), from: day, to: day }),
   });
   const turned = useRef<number>(undefined);
+  const resorted = metadata !== undefined && metadata.selection.sort !== query.sort;
   onSettled.current = result => {
-    if (turned.current !== undefined && turned.current === query.offset) section.current?.scrollIntoView({ block: "start", behavior: "instant" });
+    const paged = turned.current !== undefined && turned.current === query.offset;
+    if (paged || resorted) showFirstRow(section.current, paged);
     turned.current = undefined;
     settled(result);
   };
@@ -57,11 +66,12 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
       setPage(offset, snapshot.value.selectionDigest);
     }
   };
-  const retained = metadata && metadata.month === query.month && (searching || metadata.selectionDigest === query.selectionDigest)
-    && sameDailyRecordsSelection(metadata.selection, query);
+  const retained = metadata && metadata.month === query.month && (searching || resorted || metadata.selectionDigest === query.selectionDigest)
+    && sameDailyRecordsSelection({ ...metadata.selection, sort: query.sort }, query);
   const shown = valid && retained && snapshot.loading && !snapshot.retrying && !snapshot.value ? { ...snapshot, value: metadata } : snapshot;
   const presentation: Snapshot = shown.loading && shown.value?.rows.length === 0 ? { loading: true } : shown;
   const retry = () => {
+    section.current?.focus();
     if (query.selectionDigest !== undefined) change({});
     else store.read();
   };
@@ -69,8 +79,9 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
     forget();
     change(patch);
   };
+  const sortBy = (column: SortColumn) => edit(sortPatch(column, query.sort));
   return {
-    query, searchField, shownSearch, searching, today, valid, snapshot: presentation, metadata, change: edit, page, retry,
+    query, searchField, shownSearch, searching, today, valid, snapshot: presentation, metadata, change: edit, sortBy, page, retry,
     showToday: () => showToday(store.read), download: store.download, readOnly,
   };
 }

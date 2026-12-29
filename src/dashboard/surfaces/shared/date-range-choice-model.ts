@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
+import { formatDay, formatMonthDay } from "../../lib/date-format.js";
 
 export type DateRange = Readonly<{ from: string; to: string }>;
 export type FinishedDates = DateRange & Readonly<{ day: string }>;
@@ -26,6 +27,24 @@ export function customDatesProblem(dates: DateRange, today: string): string | un
   return undefined;
 }
 
+export function datesLabel({ value, shown: { from, to }, range: { max } }: { value: string | undefined; shown: DateRange; range: { max: string } }): string {
+  if (value !== CUSTOM_DATES || !ISO_DAY.test(from) || !ISO_DAY.test(to)) return value ?? CUSTOM_DATES;
+  const thisYear = [from, to].every(day => day.slice(0, 4) === max.slice(0, 4));
+  const name = (day: string) => thisYear ? formatMonthDay(`${day}T00:00:00Z`, "UTC", "short") : formatDay(`${day}T00:00:00Z`, "UTC");
+  return from === to ? name(from) : `${name(from)} – ${name(to)}`;
+}
+
+export function focusTurnedMonth({ target, detail }: MouseEvent) {
+  const button = detail > 0 && target instanceof Element && target.closest('[data-slot="calendar-nav-button"]');
+  const grid = button && button.closest(".ds-calendar")?.querySelector('[role="grid"]');
+  if (!grid) return;
+  const observer = new MutationObserver(() => {
+    observer.disconnect();
+    if (document.activeElement === button) grid.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
+  });
+  observer.observe(grid, { attributeFilter: ["aria-label"] });
+}
+
 export function useDateRangeChoice({ range: { from, to }, today, shortcuts, problemOf, onRange, onShortcut = onRange }: DateRangeChoiceInput) {
   const [custom, setCustom] = useState<{ draft: DateRange; finished: FinishedDates }>();
   const [seen, setSeen] = useState({ from, to });
@@ -46,8 +65,13 @@ export function useDateRangeChoice({ range: { from, to }, today, shortcuts, prob
     setCustom({ draft: next, finished: { ...next, day: today } });
     if ((next.from !== from || next.to !== to) && problemOf(next, today) === undefined) onRange(next);
   };
+  const close = (keep: boolean) => {
+    const changed = draft && (draft.from !== from || draft.to !== to);
+    if (keep && changed && problemOf(draft, today) === undefined) onRange(draft);
+    setCustom(undefined);
+  };
   return {
-    draft, finished, choose, edit, finish, range: { max: today },
+    draft, finished, choose, edit, finish, close, editing: custom !== undefined, shown: { from, to }, range: { max: today },
     value: draft ? CUSTOM_DATES : active?.label,
     options: [...shortcuts.map(({ label }) => ({ value: label, label })), { value: CUSTOM_DATES, label: CUSTOM_DATES }],
   };

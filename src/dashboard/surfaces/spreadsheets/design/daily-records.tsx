@@ -1,52 +1,64 @@
 import { toastSentence } from "../../../ds/primitives/toast-model.js";
 import { Fragment, memo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { ArrowUpRight, ChevronDown, ClipboardList, Info } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpRight, ChevronDown, ClipboardList, Info } from "lucide-react";
 import {
-  Button, ChoicePicker, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState,
+  Button, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState,
   FailureNotice, IconButton, KeyValueList, Notice, PageHeading, PageTop, Popover, PopoverContent, PopoverTrigger, SearchInput, Spinner,
   Table, TableDetails, TableOpener, TableScroll, TableStatus, TBody, TD, TH, THead, Tooltip, TR,
 } from "../../../ds/ui.js";
-import { dsFocus, dsIcon } from "../../../ds/theme/tokens.js";
+import { DropdownMenuCheckboxItem } from "../../../ds/primitives/dropdown-menu-selection.js";
+import { dsFocus, dsIcon, dsMotion } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
-import { DAILY_RECORD_RESULT_LABELS, DailyRecordSchema, DAILY_RECORDS_PAGE_SIZE, DAILY_RECORDS_SEARCH_MAX, type DailyRecord } from "../../../../models/dashboard/daily-records.js";
+import { DAILY_RECORD_RESULT_LABELS, DAILY_RECORDS_PAGE_SIZE, DAILY_RECORDS_SEARCH_MAX, type DailyRecord } from "../../../../models/dashboard/daily-records.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/queue-fields.js";
-import { WorkflowIdSchema } from "../../../../rules/identity/ids.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
-import { DateRangeFields, DateRangePicker, DateRangeProblem } from "../../shared/date-range-choice.js";
+import { DateRangePicker } from "../../shared/date-range-choice.js";
 import { LoadingRegion, SkeletonText } from "../../shared/loading/loading.js";
 import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { READ_ONLY_REASONS } from "../../../state/dashboard-access-model.js";
 import { canExportRecords, failureText } from "./daily-records-read.js";
+import { chosen, filterSummary, resultPatch, RESULTS, SORT_LABELS, sortDirection, sortFalls, workflowOptions, workflowPatch,
+  type FilterOption, type SortColumn, type Sorting } from "./daily-records-filters.js";
 import { useDailyRecords, useSidewaysScroll, useUnreadableRun, type DailyRecordsViewModel } from "./daily-records-model.js";
-import { emptyRecordsTitle, evidenceNames, exportGroups, exportUnavailable, identityExceptions,
-  recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordTime, useRecordDates } from "./daily-records-presentation.js";
+import { emptyRecordsTitle, evidenceNames, EXPORT_FORMATS, exportGroups, exportUnavailable, identityExceptions,
+  recordCounts, recordEvidence, recordTitle, isStale, RESULT_STATUS, recordTime, useRecordDates } from "./daily-records-presentation.js";
 import "../spreadsheet-library.css";
-const FAILURE_HEIGHT = "min-h-[calc(100vh-14rem)]";
+const FAILURE_HEIGHT = "min-h-[calc(100vh-15rem)]";
 type OpenRun = (runId: string, day?: string) => void;
 type RecordDates = ReturnType<typeof useRecordDates>;
 type RecordsValue = NonNullable<DailyRecordsViewModel["snapshot"]["value"]>;
 type RecordsSelection = RecordsValue["selection"];
 
+function RecordFilter<T extends string>({ label, plural, options, values, className, onChange }: {
+  label: string; plural: string; options: readonly FilterOption<T>[]; values: readonly T[]; className: string; onChange: (values: readonly T[]) => void;
+}) {
+  const all = `All ${plural}`;
+  const summary = filterSummary(options, values, plural) ?? all;
+  const toggle = (value: T, on: boolean) => onChange(on ? [...values, value] : values.filter(other => other !== value));
+  return <DropdownMenu>
+    <Tooltip content={summary} whenCut><DropdownMenuTrigger asChild><Button aria-label={`${summary} ${label}`} className={cn("ds-menu-trigger justify-between", className)}>
+      <span className="min-w-0 flex-1 truncate text-left">{summary}</span><ChevronDown aria-hidden data-icon="inline-end" className={cn(dsIcon.md, "shrink-0")} />
+    </Button></DropdownMenuTrigger></Tooltip>
+    <DropdownMenuContent aria-label={label}><DropdownMenuGroup>
+      <DropdownMenuCheckboxItem checked={values.length === 0} onCheckedChange={() => { if (values.length > 0) onChange([]); }}>{all}</DropdownMenuCheckboxItem>
+      {options.map(option => <DropdownMenuCheckboxItem key={option.value} checked={values.includes(option.value)}
+        onCheckedChange={on => toggle(option.value, on)}>{option.label}</DropdownMenuCheckboxItem>)}
+    </DropdownMenuGroup></DropdownMenuContent>
+  </DropdownMenu>;
+}
+
 function RecordsToolbar({ model, dates }: { model: DailyRecordsViewModel; dates: RecordDates }) {
   const { query, metadata, change, searchField } = model;
   const bootstrap = useDashboardCommandBinding()?.authority.epoch.bootstrap.workflows;
-  const workflows = metadata?.workflows ?? [];
-  const options = [{ value: "", label: "All workflows" }, ...workflows.map(workflow => ({ value: workflow.workflowId, label: workflow.label }))];
-  if (query.workflow && !workflows.some(workflow => workflow.workflowId === query.workflow)) {
-    const label = metadata ? UNAVAILABLE_WORKFLOW_LABEL
-      : bootstrap?.find(workflow => workflow.id === query.workflow)?.label ?? "Selected workflow";
-    options.push({ value: query.workflow, label });
-  }
-  const { text, type } = searchField;
-  return <div className="ds-toolbar-row flex flex-wrap items-end gap-2 [--ds-row-control-h:32px]">
-    <DateRangePicker dates={dates} />
+  return <div className="ds-toolbar-row mb-3 flex flex-wrap items-end gap-2 [--ds-row-control-h:32px]">
+    <DateRangePicker dates={dates} problem={dates.problem} />
     <SearchInput aria-label="Search records" placeholder="Search" className="min-w-[160px] flex-1" maxLength={DAILY_RECORDS_SEARCH_MAX} autoComplete="off" spellCheck={false}
-      value={text} onChange={event => type(event.target.value)} onClear={() => type("")} />
+      value={searchField.text} onChange={event => searchField.type(event.target.value)} onClear={() => searchField.type("")} />
     <div className="ml-auto flex flex-wrap items-end justify-end gap-2">
-      <ChoicePicker hideLabel label="Workflow" value={query.workflow ?? ""} options={options}
-        onChange={value => change({ workflow: value === "" ? undefined : WorkflowIdSchema.parse(value) })} />
-      <ChoicePicker hideLabel label="Result" value={query.outcome ?? ""} options={RESULTS}
-        onChange={value => change({ outcome: value === "" ? undefined : DailyRecordSchema.shape.outcome.parse(value) })} />
+      <RecordFilter label="Workflow" plural="workflows" className="w-[144px]" options={workflowOptions(query, metadata, bootstrap)}
+        values={chosen(query.workflow, query.workflowIds)} onChange={values => change(workflowPatch(values, query.sort))} />
+      <RecordFilter label="Result" plural="results" className="w-[132px]" options={RESULTS}
+        values={chosen(query.outcome, query.outcomes)} onChange={values => change(resultPatch(values))} />
       <RecordExport model={model} draft={dates.draft} />
     </div>
   </div>;
@@ -55,13 +67,13 @@ function RecordsToolbar({ model, dates }: { model: DailyRecordsViewModel; dates:
 function ExportChoices({ model }: { model: DailyRecordsViewModel }) {
   const { snapshot, query, change, download } = model;
   if (!query.workflow) return <DropdownMenuGroup><DropdownMenuLabel>Export which workflow?</DropdownMenuLabel>
-    {snapshot.value?.workflows.map(({ workflowId, label }) => <DropdownMenuItem key={workflowId} closeOnClick={false} onSelect={() => change({ workflow: workflowId })}>{label}</DropdownMenuItem>)}
+    {snapshot.value?.workflows.filter(({ workflowId }) => query.workflowIds?.includes(workflowId) ?? true).map(({ workflowId, label }) =>
+      <DropdownMenuItem key={workflowId} closeOnClick={false} onSelect={() => change(workflowPatch([workflowId], query.sort))}>{label}</DropdownMenuItem>)}
   </DropdownMenuGroup>;
   return exportGroups(query, snapshot.value).map(({ scope, label }) => {
     const disabled = !canExportRecords(snapshot, scope);
     return <DropdownMenuGroup key={scope}><DropdownMenuLabel>{label}</DropdownMenuLabel>
-      <DropdownMenuItem disabled={disabled} onSelect={() => download({ scope, format: "xlsx" })}>Excel (.xlsx)</DropdownMenuItem>
-      <DropdownMenuItem disabled={disabled} onSelect={() => download({ scope, format: "csv" })}>CSV (.csv)</DropdownMenuItem>
+      {EXPORT_FORMATS.map(({ format, name }) => <DropdownMenuItem key={format} disabled={disabled} onSelect={() => download({ scope, format })}>{name}</DropdownMenuItem>)}
     </DropdownMenuGroup>;
   });
 }
@@ -145,23 +157,31 @@ function RecordsPager({ model, value }: { model: DailyRecordsViewModel; value: R
     <Button size="sm" className="aria-disabled:opacity-45" aria-disabled={locked || nextOffset === null} onClick={turn(nextOffset)}>Next</Button>
   </nav>;
 }
-function RecordsTableFrame({ selection: { from, to, workflow }, totals, progress, label, children, ...frame }:
-  Omit<ComponentProps<typeof TableScroll>, "on"> & { selection: RecordsSelection; totals?: RecordsValue["totals"]; progress?: ReactNode; label: string }) {
+function SortHead({ column, sorting, children, ...cell }: Omit<ComponentProps<typeof TH>, "sort" | "onSort"> & { column: SortColumn; sorting?: Sorting }) {
+  const label = SORT_LABELS[column];
+  if (!sorting) return <TH {...cell}>{label}{children}</TH>;
+  const sort = sortDirection(column, sorting.sort);
+  const Arrow = sortFalls(column, sort) ? ArrowDown : ArrowUp;
+  return <TH {...cell} sort={sort}><span className={cn("flex h-[1lh] items-center gap-1", cell.align === "right" && "justify-end")}>
+    <button type="button" className={cn("ds-table-sort", dsFocus, dsMotion.fast)} onClick={() => sorting.choose(column)}>{label}<Arrow aria-hidden /></button>{children}
+  </span></TH>;
+}
+function RecordsTableFrame({ selection: { from, to, workflow }, totals, sorting, progress, label, children, ...frame }:
+  Omit<ComponentProps<typeof TableScroll>, "on"> & { selection: RecordsSelection; totals?: RecordsValue["totals"]; sorting?: Sorting; progress?: ReactNode; label: string }) {
   const columns = cn("records-frame", workflow === undefined && "records-workflows", from !== to && "records-days", frame.className);
   return <TableScroll {...frame} className={columns}><Table label={label} on="page" layout="fixed" opens>
     <THead><TR><TH className="ds-table-mark ds-table-held"><span className="sr-only">Evidence</span></TH>
-      <TH className="ds-table-held"><span className="flex h-[1lh] items-center gap-1">Person{totals && <IdentityDetails totals={totals} />}</span></TH>
-      {workflow === undefined && <TH className="records-workflow">Workflow</TH>}
-      <TH className="records-result">Result{progress}</TH>
-      <TH align="right" className="records-time">Time</TH></TR></THead>
+      <SortHead column="person" sorting={sorting} className="ds-table-held">{totals && <IdentityDetails totals={totals} />}</SortHead>
+      {workflow === undefined && <SortHead column="workflow" sorting={sorting} className="records-workflow" />}
+      <SortHead column="result" sorting={sorting} className="records-result">{progress}</SortHead>
+      <SortHead column="time" sorting={sorting} align="right" className="records-time" /></TR></THead>
     <TBody>{children}</TBody>
   </Table></TableScroll>;
 }
 const RecordsRows = memo(function RecordsRows({ value, stale, onOpenRun }: { value: RecordsValue; stale: boolean; onOpenRun?: OpenRun }) {
   const { selection, workflows, rows } = value;
   const names = evidenceNames(rows);
-  const evidence = { stale, onOpenRun };
-  return rows.map(row => <RecordRow key={row.id} row={row} name={names.get(row.id)} time={recordTime(row, selection)} evidence={evidence}
+  return rows.map(row => <RecordRow key={row.id} row={row} name={names.get(row.id)} time={recordTime(row, selection)} evidence={{ stale, onOpenRun }}
     workflow={selection.workflow ? undefined : workflows.find(workflow => workflow.workflowId === row.workflowId)?.label ?? UNAVAILABLE_WORKFLOW_LABEL} />);
 });
 function RecordsTable({ model, value, onOpenRun }: { model: DailyRecordsViewModel; value: RecordsValue; onOpenRun?: OpenRun }) {
@@ -171,7 +191,7 @@ function RecordsTable({ model, value, onOpenRun }: { model: DailyRecordsViewMode
   if (value.rows.length === 0) return <div role="status"><EmptyState className="min-h-[60vh]"
     icon={<ClipboardList aria-hidden className="size-6 text-ui-muted" />} title={emptyRecordsTitle(value, model.today, model.shownSearch)} /></div>;
   return <>
-    <RecordsTableFrame key={value.offset} ref={frame} selection={value.selection} totals={value.totals} progress={progress}
+    <RecordsTableFrame ref={frame} selection={value.selection} totals={value.totals} sorting={{ sort: value.selection.sort, choose: model.sortBy }} progress={progress}
       label="Daily record worksheet" region={scrolls ? "Record rows" : undefined}
       className={scrolls ? `max-h-[min(70vh,640px)] overflow-y-auto ${dsFocus}` : "overflow-visible"}>
       <RecordsRows value={value} stale={isStale(model.snapshot)} onOpenRun={onOpenRun} />
@@ -211,37 +231,17 @@ function RecordsStatus({ model, failureProps }: { model: DailyRecordsViewModel; 
   const exportProblem = exportFailure && <RecordsFailure failure={exportFailure} {...failureProps} exporting />;
   if (exportFailure?.kind === "stale" || exportFailure?.kind === "unreadable") return exportProblem;
   if (failure || !value) return null;
-  const { totals } = value;
-  return <>{value.rows.length > 0 && <span role="status" className="sr-only">
-    {totals.records} {totals.records === 1 ? "record" : "records"} · {totals.distinctPeople} {totals.distinctPeople === 1 ? "person" : "people"}
-  </span>}{exportProblem}</>;
+  return <>{value.rows.length > 0 && <span role="status" className="sr-only">{recordCounts(value.totals)}</span>}{exportProblem}</>;
 }
 export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
   const section = useRef<HTMLElement>(null);
   const model = useDailyRecords(section);
   const dates = useRecordDates(model);
   const { snapshot, metadata } = model;
-  const retry = () => {
-    section.current?.focus();
-    model.retry();
-  };
-  const failureProps = { metadata, retry, onOpenRun };
+  const failureProps = { metadata, retry: model.retry, onOpenRun };
   return <div className="hub-sheets-library settings-compact-page min-w-0"><PageTop><PageHeading title="Records" /></PageTop><section data-daily-records ref={section} tabIndex={-1}
-    aria-label="Daily records" className="settings-compact-page ds-table-list !gap-2 min-w-0 scroll-mt-4">
+    aria-label="Daily records" className="settings-compact-page ds-table-list min-w-0 scroll-mt-4">
     <RecordsToolbar model={model} dates={dates} />
-    {dates.draft && <div data-records-line className="flex h-8 items-center gap-3 [--ds-row-control-h:32px]" onClickCapture={({ target, detail }) => {
-      const button = detail > 0 && target instanceof Element && target.closest('[data-slot="calendar-nav-button"]');
-      const grid = button && button.closest(".ds-calendar")?.querySelector('[role="grid"]');
-      if (!grid) return;
-      const observer = new MutationObserver(() => {
-        observer.disconnect();
-        if (document.activeElement === button) grid.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
-      });
-      observer.observe(grid, { attributeFilter: ["aria-label"] });
-    }}>
-      <DateRangeFields dates={dates} inline />
-      <DateRangeProblem dates={dates} problem={dates.problem} />
-    </div>}
     <RecordsStatus model={model} failureProps={failureProps} />
     {snapshot.failure && <RecordsFailure failure={snapshot.failure} {...failureProps} />}
     {snapshot.exporting && <p role="status" className="sr-only">Preparing download…</p>}

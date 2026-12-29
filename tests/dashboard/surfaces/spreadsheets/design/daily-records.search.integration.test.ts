@@ -3,6 +3,8 @@ import readXlsxFile from "read-excel-file/node";
 import { act } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import * as presentation from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records-presentation.js";
+import { chooseRecordFilter } from "../../../../support/helpers/dashboard/records-filters.js";
+import { datesStatus } from "../../../../support/helpers/dashboard/records-server-day.js";
 import { chooseRecordDates, typeRecordDate } from "../../../../support/helpers/dashboard/records-dates.js";
 import { RECORDS_ON_FILE, withSearchableRecords } from "../../../../support/helpers/dashboard/records-search-world.js";
 
@@ -22,10 +24,7 @@ const pressButton = (host: HTMLElement, label: string) => act(async () => {
   [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === label)?.click();
 });
 
-async function chooseFiling(host: HTMLElement) {
-  await act(async () => host.querySelector<HTMLElement>('[aria-label="All workflows Workflow"]')?.click());
-  await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="Made-up filing"]')?.click());
-}
+const chooseFiling = (host: HTMLElement) => chooseRecordFilter(host, "Workflow", "Made-up filing");
 
 async function chooseExport(host: HTMLElement, item: number) {
   await vi.waitFor(() => expect(host.querySelector("button.ds-menu-trigger[disabled]")).toBeNull());
@@ -153,7 +152,7 @@ it("keeps Export off when the custom dates differ from the loaded days", () =>
     await chooseRecordDates(host, "Custom date");
     expect(exportButton(host)?.disabled).toBe(false);
     await typeRecordDate(host, 4, ["0", "4"]);
-    expect(text(host)).toContain("End is after today");
+    expect(datesStatus()).toBe("End is after today");
     expect(exportButton(host)?.disabled).toBe(true);
     await pressButton(host, "Export");
     expect(document.querySelector('[aria-label="Export records"]')).toBeNull();
