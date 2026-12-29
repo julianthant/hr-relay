@@ -2,7 +2,7 @@ import { toastSentence } from "../../../ds/primitives/toast-model.js";
 import { Fragment, memo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ArrowUpRight, ChevronDown, ClipboardList, Info } from "lucide-react";
 import {
-  Button, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState,
+  Button, DelayedSpinner, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState,
   FailureNotice, IconButton, KeyValueList, Notice, PageHeading, PageTop, Popover, PopoverContent, PopoverTrigger, SearchInput, Spinner,
   Table, TableDetails, TableOpener, TableScroll, TableStatus, TBody, TD, TH, THead, Tooltip, TR,
 } from "../../../ds/ui.js";
@@ -17,7 +17,7 @@ import { LoadingRegion, SkeletonText } from "../../shared/loading/loading.js";
 import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { READ_ONLY_REASONS } from "../../../state/dashboard-access-model.js";
 import { canExportRecords, failureText } from "./daily-records-read.js";
-import { chosen, filterSummary, resultPatch, RESULTS, SORT_LABELS, sortDirection, sortFalls, workflowOptions, workflowPatch,
+import { chosen, filterSummary, resultPatch, RESULTS, SORT_LABELS, sortDirection, workflowOptions, workflowPatch,
   type FilterOption, type SortColumn, type Sorting } from "./daily-records-filters.js";
 import { useDailyRecords, useSidewaysScroll, useUnreadableRun, type DailyRecordsViewModel } from "./daily-records-model.js";
 import { emptyRecordsTitle, evidenceNames, EXPORT_FORMATS, exportGroups, exportUnavailable, identityExceptions,
@@ -161,9 +161,9 @@ function SortHead({ column, sorting, children, ...cell }: Omit<ComponentProps<ty
   const label = SORT_LABELS[column];
   if (!sorting) return <TH {...cell}>{label}{children}</TH>;
   const sort = sortDirection(column, sorting.sort);
-  const Arrow = sortFalls(column, sort) ? ArrowDown : ArrowUp;
+  const Arrow = sort === "ascending" ? ArrowUp : ArrowDown;
   return <TH {...cell} sort={sort}><span className={cn("flex h-[1lh] items-center gap-1", cell.align === "right" && "justify-end")}>
-    <button type="button" className={cn("ds-table-sort", dsFocus, dsMotion.fast)} onClick={() => sorting.choose(column)}>{label}<Arrow aria-hidden /></button>{children}
+    <button type="button" className={cn("ds-table-sort", dsFocus, dsMotion.fast)} onClick={() => sorting.choose(column)}>{label}<Arrow aria-hidden className={cn(sort === "none" && "invisible")} /></button>{children}
   </span></TH>;
 }
 function RecordsTableFrame({ selection: { from, to, workflow }, totals, sorting, progress, label, children, ...frame }:
@@ -187,11 +187,11 @@ const RecordsRows = memo(function RecordsRows({ value, stale, onOpenRun }: { val
 function RecordsTable({ model, value, onOpenRun }: { model: DailyRecordsViewModel; value: RecordsValue; onOpenRun?: OpenRun }) {
   const { scrolls, frame } = useSidewaysScroll();
   const progress = model.searching ? <Spinner label="Searching records" className="ml-2 align-middle" />
-    : model.snapshot.loading && <span role="status" className="ml-2 text-ui-warning">Previous result</span>;
+    : model.snapshot.loading && <span className="ml-2 inline-flex"><DelayedSpinner label="Updating records" /></span>;
   if (value.rows.length === 0) return <div role="status"><EmptyState className="min-h-[60vh]"
     icon={<ClipboardList aria-hidden className="size-6 text-ui-muted" />} title={emptyRecordsTitle(value, model.today, model.shownSearch)} /></div>;
   return <>
-    <RecordsTableFrame ref={frame} selection={value.selection} totals={value.totals} sorting={{ sort: value.selection.sort, choose: model.sortBy }} progress={progress}
+    <RecordsTableFrame ref={frame} selection={value.selection} totals={value.totals} sorting={{ sort: model.shownSort, choose: model.sortBy }} progress={progress}
       label="Daily record worksheet" region={scrolls ? "Record rows" : undefined}
       className={scrolls ? `max-h-[min(70vh,640px)] overflow-y-auto ${dsFocus}` : "overflow-visible"}>
       <RecordsRows value={value} stale={isStale(model.snapshot)} onOpenRun={onOpenRun} />

@@ -668,7 +668,8 @@ Every manual choice or input is one `DecisionCard` (`surfaces/run-detail/logs/de
   - A status that needs attention (On leave) takes the warning colour. The column that can warn (HR status, UCPath check) comes directly after the name.
   - Only the hire review keeps its own title ("Review before writing") and one quiet line under it, because its unconfirmed matches are shown nowhere else. Its title stays the same whichever next step is chosen. Confirm stays disabled until a row is chosen.
 - The last row of every pick is a fill row for the operator's own value. There is no "None of these" row: typing a value selects the fill row and clears any picked row, and picking a row clears the typed value. Confirm stays disabled until a typed value is valid.
-- A match to approve shows a Request and UCPath table: no filled header, quiet column names, muted labels that start under the title, and the two values side by side in equal columns, at most 640px wide with full-width hairlines. A different value has a ≠ sign before it, is semibold in the warning colour and has a "differs" name for screen readers. A narrow log stacks the two values under their label. Saved roster rows are labelled "Row 12" there when every compared row has its own row number. Otherwise the full source name stays, wraps and keeps clear of the ≠ sign. Each choice always shows the full name. Data shows the same table inside its step's card without the choices and the Full row line, between the step's fields and its screenshots, with a divider between each. Four or more rows stack there instead of scrolling sideways.
+- A match to approve shows a Request and UCPath table: no filled header, quiet column names, muted labels that start under the title, and the two values side by side in equal columns, at most 640px wide with full-width hairlines. A different value has a ≠ sign before it, is semibold in the warning colour and has a "differs" name for screen readers. A narrow log stacks the two values under their label. Data compares saved roster rows in the same table inside its step's card, with no controls, between the step's fields and its screenshots, with a divider between each. When stacked, its values are labelled "Row 12" if every compared row has its own row number. Otherwise the full source name stays, wraps and keeps clear of the ≠ sign. Four or more rows stack there instead of scrolling sideways.
+- Conflicting Onboarding roster rows are a list of choices in Logs, not a table. Each saved row is one full-width choice: the legal name, then every other value that differs with its label, then the full source name. A value that differs is in medium weight and has a "differs" name for screen readers, with no ≠ sign or warning colour. Details at the right of a choice opens the whole row under it, one row at a time, and keeps the pick. When every row has its own row number, the last choice is a row number field beside its label.
 - A difference from a reference spreadsheet uses the same table with the columns Run and Spreadsheet and one row for each differing value. An empty spreadsheet value reads "Blank". The quiet line under the title names the workbook, worksheet and row. Values from another worksheet row stand in their own table under their own line. The buttons are the served answer ("Continue anyway", primary) and Cancel run.
 - A value to correct is the card's input, prefilled with what Relay read or typed.
 - A failure uses the same anatomy. The question is the failure title in the danger colour (the card keeps the normal border; only the title is red), and the note is the catalog sentence plus the write outcome. The action is Retry step when nothing was written. There is no Add note action. A recorded field stands in the tight table under the note with the columns Field, Value and Outcome. The last completed action stays in the step timeline and is not repeated on the card.
@@ -792,7 +793,8 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
 - Records has one toolbar row, 32px high: the dates at the left, the search over the free width, then workflow, result and Export,
   always last, at the right edge of the table. The search shrinks first, to 160px; when the row is still too narrow, the right group
   moves below the dates and the search as a whole. The old rows stay while a search is pending. The Result header shows
-  a spinner named “Searching records” during a search and “Previous result” during paging or refresh. Export and paging stay disabled
+  a spinner named “Searching records” during a search. During a sort, paging or refresh a spinner named “Updating records”
+  appears there after 300 ms. Export and paging stay disabled
   until the answer arrives. An edit to the search cancels any pending download. Export also stays disabled when custom dates differ
   from the loaded dates. An empty search result says "No records found" in the middle. An empty page shows one icon and one line in
   the middle: "No records today", "No records in this period", "No records match these filters" or "No records yet"; with no records
@@ -803,9 +805,10 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
   first and clear the others. The closed menu names one choice and counts more ("2 workflows"); its width does not change.
   Choices in one menu widen the result, and the two menus narrow each other. One workflow hides the Workflow column. With several
   workflows Export asks which of them to export.
-  Person, Workflow, Result and Time are sort buttons in the column names. The active one shows an arrow in its direction and sets
-  `aria-sort`; the others show theirs on hover and focus. A name sorts A to Z first and Time newest first. Another press
-  reverses it. Sorting starts at the first page and keeps the old rows and the focus until the answer arrives.
+  Person, Workflow, Result and Time are sort buttons in the column names. Only the active one shows an arrow, in its
+  direction, and sets `aria-sort` to it. The first press sorts descending, the second ascending, and the third returns to newest
+  first with no arrow. Another column starts descending. Sorting starts at the first page and keeps the old rows, their arrow and
+  the focus until the answer arrives.
   When some records are not fully identified, a neutral info button beside Person opens the breakdown by reason.
   Its accessible name includes the number of affected records. The arrow comes first, then Person, at least 168px wide and broken between words. The rows of all
   workflows stand newest first unless a column is sorted, and every row names its person. The columns keep their widths from loading to the rows and to a

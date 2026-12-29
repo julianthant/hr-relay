@@ -33,22 +33,28 @@ const button = (name: string) => {
   return found;
 };
 const click = (name: string) => act(async () => { button(name).click(); });
-const lines = (table: string) => [...document.querySelectorAll("table")].filter(node => node.getAttribute("aria-label") === table).flatMap(node => [...node.querySelectorAll("tbody tr")])
-  .map(row => [...row.querySelectorAll("th, td")].map(cell => cell.textContent));
-const compared = () => lines("Roster rows compared");
-const narrowLabels = () => [...document.querySelectorAll('table[aria-label="Roster rows compared"] tbody tr')]
-  .map(row => [...row.querySelectorAll("td")].map(cell => cell.getAttribute("data-label")));
-const columnHeaders = () => [...document.querySelectorAll('table[aria-label="Roster rows compared"] thead th')].map(cell => cell.textContent);
+const texts = (nodes: Iterable<Element> = []) => [...nodes].map(node => node.textContent);
+const comparedValues = (radio: Element) => texts(document.getElementById(radio.getAttribute("aria-describedby") ?? "")?.children);
+const options = () => radios().map(radio => [radio.getAttribute("aria-label"), comparedValues(radio)]);
+const detailsOf = (label: string) => [...document.querySelectorAll('[role="group"]')].find(node => node.getAttribute("aria-label") === label);
+const details = (label: string) => [...detailsOf(label)?.querySelectorAll("dt") ?? []].map(term => texts([term, ...term.nextElementSibling ? [term.nextElementSibling] : []]));
+const tableRows = (table: string) => document.querySelectorAll(`table[aria-label="${table}"] tbody tr`).length;
+const type = (text: string) => act(async () => {
+  const input = document.querySelector("input");
+  assert.ok(input);
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, text);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+});
+const TYPED = ["Enter row number", []];
+const optionA = [ROSTER_A.label, ["Legal name Sample hire, first spelling (differs)"]];
+const optionB = [ROSTER_B.label, ["Legal name Sample hire, second spelling (differs)"]];
 
 describe("two saved roster rows that disagree about one person", () => {
-  it("sets the sources side by side with only the values that differ and picks neither", async () => {
+  it("lists each saved row once with the values that differ and picks neither", async () => {
     const answers: LogDecisionAnswer[] = [];
     await draw(onboardingRosterChoice().choice, (_option, answer) => { answers.push(answer); });
-    assert.deepEqual(compared(), [
-      ["Row", ROSTER_A.label, ROSTER_B.label],
-      ["Legal name", "Sample hire, first spelling (differs)", "Sample hire, second spelling (differs)"],
-      ["Full row", "Show", "Show"],
-    ]);
+    assert.deepEqual(options(), [optionA, optionB, TYPED]);
+    assert.equal(document.querySelectorAll("table").length, 0, "the choices are a list, not a table");
     assert.deepEqual(checked(), []);
     assert.equal(button("Confirm").disabled, true);
     await click(ROSTER_B.label);
@@ -58,53 +64,69 @@ describe("two saved roster rows that disagree about one person", () => {
     assert.deepEqual(answers, [{ candidate: `${ROSTER_B.digest}/people/person` }]);
   });
 
-  it("names each narrow value by row number and keeps the full name on every choice, column and opened row", async () => {
+  it("shows the full file, sheet and row on every choice and names its details after it", async () => {
     await draw(onboardingRosterChoice().choice, accept);
-    assert.deepEqual(narrowLabels(), [[null, null], ["Row 12", "Row 8"], ["Row 12", "Row 8"]]);
-    assert.deepEqual(radios().map(radio => [radio.getAttribute("aria-label"), radio.textContent]),
-      [[ROSTER_A.label, ROSTER_A.label], [ROSTER_B.label, ROSTER_B.label], ["Enter row number", "Enter row number"]]);
-    assert.deepEqual(columnHeaders(), ["Field", ROSTER_A.label, ROSTER_B.label]);
-    await click(`Show ${ROSTER_B.label}`);
-    assert.equal(lines(ROSTER_B.label).length, 5);
-    assert.equal(button(`Hide ${ROSTER_B.label}`).textContent, "Hide");
-    assert.equal(button(`Show ${ROSTER_A.label}`).textContent, "Show");
+    for (const [index, { label }] of [ROSTER_A, ROSTER_B].entries()) {
+      assert.equal(radios()[index].textContent?.split(label).length, 2, "the source stands once on its choice");
+      assert.equal(button(`Details for ${label}`).textContent, "Details");
+      assert.equal(button(`Details for ${label}`).getAttribute("aria-expanded"), "false");
+    }
+    assert.equal(radios()[2].textContent, "Enter row number");
   });
 
-  it.each([
-    ["the rows share a number", { ...ROSTER_B, rowNumber: 12, label: '"Roster B" · People · Row 12' }],
-    ["a row has no number", { ...ROSTER_B, rowNumber: undefined, label: '"Roster B" · People' }],
-  ])("keeps the full name beside each narrow value when %s", async (_case, second) => {
-    await draw(onboardingRosterChoice([ROSTER_A, second]).choice, accept);
-    const full = [ROSTER_A.label, second.label];
-    assert.deepEqual(narrowLabels(), [[null, null], full, full]);
+  it("keeps a name that matches unmarked and labels the other values that differ", async () => {
+    const same = { ...ROSTER_B, legalName: ROSTER_A.legalName, livedName: undefined, eid: "10800001" };
+    await draw(onboardingRosterChoice([ROSTER_A, same]).choice, accept);
+    assert.deepEqual(options(), [
+      [ROSTER_A.label, ["Legal name Sample hire, first spelling", "Lived name Sample lived name (differs)", "Employee ID —No value (differs)"]],
+      [ROSTER_B.label, ["Legal name Sample hire, first spelling", "Lived name —No value (differs)", "Employee ID Filled (differs)"]],
+      TYPED,
+    ]);
+    assert.doesNotMatch(document.body.textContent ?? "", /10800001/u);
   });
 
-  it("opens each captured row in place and keeps the pick", async () => {
+  it("opens each captured row under its own choice and keeps the pick", async () => {
     await draw(onboardingRosterChoice([{ ...ROSTER_A, eid: "10800001" }, ROSTER_B]).choice, accept);
     await click(ROSTER_B.label);
-    await click(`Show ${ROSTER_A.label}`);
-    assert.deepEqual(lines(ROSTER_A.label), [
+    await click(`Details for ${ROSTER_A.label}`);
+    assert.deepEqual(details(ROSTER_A.label), [
       ["Email", "sample.hire@example.test"], ["Legal name", "Sample hire, first spelling"], ["Lived name", "Sample lived name"],
       ["Employee ID", "Filled"], ["Transaction Number", "—No value"],
     ]);
-    const toggle = button(`Hide ${ROSTER_A.label}`);
+    const toggle = button(`Details for ${ROSTER_A.label}`);
+    const opened = detailsOf(ROSTER_A.label);
     assert.equal(toggle.getAttribute("aria-expanded"), "true");
-    assert.match(document.getElementById(toggle.getAttribute("aria-controls") ?? "")?.textContent ?? "", /"Roster A" · People · Row 12/u);
-    await click(`Show ${ROSTER_B.label}`);
-    assert.deepEqual(lines(ROSTER_A.label), [], "one captured row is open at a time");
-    assert.equal(lines(ROSTER_B.label).length, 5);
-    await click(`Hide ${ROSTER_B.label}`);
-    assert.deepEqual(lines(ROSTER_B.label), []);
+    assert.equal(opened?.id, toggle.getAttribute("aria-controls"));
+    assert.ok(toggle.nextElementSibling === opened, "the details follow their own choice");
+    assert.doesNotMatch(opened?.textContent ?? "", /Roster A/u, "the source is not repeated as a heading");
+    await click(`Details for ${ROSTER_B.label}`);
+    assert.deepEqual(details(ROSTER_A.label), [], "one captured row is open at a time");
+    assert.equal(details(ROSTER_B.label).length, 5);
+    await click(`Details for ${ROSTER_B.label}`);
+    assert.deepEqual(details(ROSTER_B.label), []);
     assert.deepEqual(checked(), [ROSTER_B.label]);
     assert.doesNotMatch(document.body.textContent ?? "", /10800001/u);
     assert.doesNotMatch(document.body.innerHTML, new RegExp(ROSTER_A.digest, "u"));
+  });
+
+  it("takes a typed row number while a captured row is open and refuses one that is not a number", async () => {
+    const answers: LogDecisionAnswer[] = [];
+    await draw(onboardingRosterChoice().choice, (_option, answer) => { answers.push(answer); });
+    await click(`Details for ${ROSTER_A.label}`);
+    await type("x");
+    assert.deepEqual(checked(), ["Enter row number"]);
+    assert.equal(button("Confirm").disabled, true);
+    await type("14");
+    assert.equal(details(ROSTER_A.label).length, 5);
+    await click("Confirm");
+    assert.deepEqual(answers, [{ typed: "14" }]);
   });
 
   it.each([["ArrowRight", 0, 1], ["ArrowDown", 1, 2], ["ArrowLeft", 0, 2], ["ArrowRight", 2, 0]] as const)(
     "moves between compared rows with %s from option %i to option %i",
     async (key, start, end) => {
     await draw(onboardingRosterChoice().choice, accept);
-    assert.deepEqual(compared()[0], ["Row", ROSTER_A.label, ROSTER_B.label]);
+    assert.deepEqual(options(), [optionA, optionB, TYPED]);
     assert.deepEqual(radios().map(radio => radio.tabIndex), [0, -1, -1]);
     radios()[start].focus();
     await act(async () => { radios()[start].dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
@@ -117,8 +139,8 @@ describe("two saved roster rows that disagree about one person", () => {
     await draw(onboardingRosterChoice().choice);
     assert.equal(radios().every(radio => radio.disabled), true);
     assert.equal(button("Confirm").disabled, true);
-    await click(`Show ${ROSTER_A.label}`);
-    assert.equal(lines(ROSTER_A.label).length, 5);
+    await click(`Details for ${ROSTER_A.label}`);
+    assert.equal(details(ROSTER_A.label).length, 5);
   });
 
   it("drops the pick when a source moves on although its values read the same", async () => {
@@ -135,16 +157,34 @@ describe("two saved roster rows that disagree about one person", () => {
 
   it("compares every candidate and takes no typed row number when two sources share one", async () => {
     await draw(onboardingRosterChoice([ROSTER_A, { ...ROSTER_B, rowNumber: 12, label: '"Roster B" · People · Row 12' }, { ...ROSTER_B, rowId: "other" }]).choice, accept);
-    assert.deepEqual(radios().map(radio => radio.getAttribute("aria-label")), [ROSTER_A.label, '"Roster B" · People · Row 12', ROSTER_B.label]);
-    assert.deepEqual(compared()[0], ["Row", ROSTER_A.label, '"Roster B" · People · Row 12', ROSTER_B.label]);
+    assert.deepEqual(options(), [optionA, ['"Roster B" · People · Row 12', optionB[1]], optionB]);
     assert.ok(document.querySelector("input") === null);
+  });
+
+  it("lists four saved rows the same way and sends the fourth", async () => {
+    const answers: LogDecisionAnswer[] = [];
+    const third = { ...ROSTER_B, digest: "c".repeat(64), label: '"Roster C" · People · Row 21', rowNumber: 21, legalName: "Sample hire, third spelling" };
+    const fourth = { ...ROSTER_B, digest: "d".repeat(64), label: '"Roster D" · People · Row 3', rowNumber: 3, legalName: "Sample hire, fourth spelling" };
+    await draw(onboardingRosterChoice([ROSTER_A, ROSTER_B, third, fourth]).choice, (_option, answer) => { answers.push(answer); });
+    assert.deepEqual(options(), [
+      optionA, optionB,
+      [third.label, ["Legal name Sample hire, third spelling (differs)"]],
+      [fourth.label, ["Legal name Sample hire, fourth spelling (differs)"]],
+      TYPED,
+    ]);
+    assert.equal(document.querySelectorAll("table").length, 0);
+    await click(fourth.label);
+    await click("Confirm");
+    assert.deepEqual(answers, [{ candidate: `${fourth.digest}/people/person` }]);
   });
 });
 
-it("compares Onboarding's rows only and leaves another type's rows in the pick table", async () => {
+it("lists Onboarding's rows only and leaves another type's rows in the pick table", async () => {
   await draw(onboardingRosterChoice().choice, accept);
-  assert.equal(compared().length, 3);
+  assert.deepEqual(options(), [optionA, optionB, TYPED]);
+  assert.equal(document.querySelectorAll("table").length, 0);
   await draw(workbookReferenceChoice().choice, accept);
-  assert.deepEqual(compared(), []);
-  assert.equal(lines("Roster rows").length, 2);
+  assert.deepEqual(options(), [["July 6 · Row 2", []], ["August 2 · Row 3", []]]);
+  assert.equal(document.querySelectorAll('[aria-label^="Details for"]').length, 0);
+  assert.equal(tableRows("Roster rows"), 2);
 });

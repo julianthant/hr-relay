@@ -335,6 +335,14 @@ describe("saved roster rows in the Data view", () => {
     assert.equal(data().querySelectorAll("table :is(button, input, a, [role], [tabindex])").length, 0);
   });
 
+  it.each([
+    ["the rows share a number", { ...ROSTER_B, rowNumber: 12, label: '"Roster B" · People · Row 12' }],
+    ["a row has no number", { ...ROSTER_B, rowNumber: undefined, label: '"Roster B" · People' }],
+  ])("keeps the full name beside each narrow value when %s", async (_case, second) => {
+    await showBehindChoice([choiceStep(onboardingRosterChoice([ROSTER_A, second]).choice)]);
+    assert.deepEqual([...data().querySelectorAll("td[data-label]")].map(cell => cell.getAttribute("data-label")), [ROSTER_A.label, second.label]);
+  });
+
   it("follows the saved rows when a source changes, then says nothing is recorded once no comparison is served", async () => {
     await showBehindChoice([choiceStep(onboardingRosterChoice().choice)]);
     const { choice } = onboardingRosterChoice([ROSTER_A, { ...ROSTER_B, version: 8, legalName: "Sample hire, third spelling" }]);

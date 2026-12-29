@@ -3,16 +3,30 @@ import { DailyRecordsQuerySchema, type DailyRecord, type DailyRecordsQuery, type
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/queue-fields.js";
 import { sameDailyRecordsSelection } from "../../../client/index.js";
 import { useDashboardClient, useDashboardCommandBinding, useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
-import { sortPatch, type SortColumn } from "./daily-records-filters.js";
+import { nextSort, type RecordSort, type SortColumn } from "./daily-records-filters.js";
 import { createRecordsRead, type Snapshot } from "./daily-records-read.js";
 import { useRecordsQuery } from "./daily-records-selection.js";
 import { useRecordsToday } from "./daily-records-today.js";
 
-function useServedRecords(storeOwner: object, search: string | undefined, value: DailyRecordsWire | undefined) {
-  const served = useRef<{ storeOwner: object; shownSearch: string | undefined; metadata: DailyRecordsWire }>(undefined);
+function useServedRecords(storeOwner: object, search: string | undefined, sort: RecordSort, value: DailyRecordsWire | undefined) {
+  const served = useRef<{ storeOwner: object; shownSearch: string | undefined; shownSort: RecordSort; metadata: DailyRecordsWire }>(undefined);
   if (served.current?.storeOwner !== storeOwner) served.current = undefined;
-  if (value) served.current = { storeOwner, shownSearch: search, metadata: value };
-  return { metadata: served.current?.metadata, shownSearch: served.current?.shownSearch };
+  if (value) served.current = { storeOwner, shownSearch: search, shownSort: sort, metadata: value };
+  return { metadata: served.current?.metadata, shownSearch: served.current?.shownSearch, shownSort: served.current?.shownSort };
+}
+
+function useRecordsSort({ sort: sent, offset }: DailyRecordsQuery) {
+  const [newestFirst, setNewestFirst] = useState(false);
+  const [sorting, setSorting] = useState(false);
+  const sort: RecordSort = sent ?? (newestFirst ? "time-desc" : undefined);
+  const choose = (column: SortColumn) => {
+    const next = nextSort(column, sort);
+    const patch = { sort: next === "time-desc" ? undefined : next };
+    setNewestFirst(next === "time-desc");
+    if (patch.sort !== sent || offset !== undefined) setSorting(true);
+    return patch;
+  };
+  return { sort, sorting, choose, sorted: () => setSorting(false) };
 }
 
 function useRecordsSnapshot(store: ReturnType<typeof createRecordsRead>, { query, pending, searchField, saveDefault }: ReturnType<typeof useRecordsQuery>) {
@@ -54,17 +68,19 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   const store = useMemo(() => createRecordsRead(owner, valid ? query : undefined, result => onSettled.current?.(result)),
     [owner, query, valid]);
   const { snapshot, typing, searchField } = useRecordsSnapshot(store, selection);
-  const { metadata, shownSearch } = useServedRecords(owner, query.search, snapshot.value);
+  const { sort, sorting, choose, sorted } = useRecordsSort(query);
+  const { metadata, shownSearch, shownSort } = useServedRecords(owner, query.search, sort, snapshot.value);
   const searching = typing || shownSearch !== query.search;
   const { today, settled, showToday, forget } = useRecordsToday({
     clockDay, served: metadata, opened, query, select: day => change({ month: day.slice(0, 7), from: day, to: day }),
   });
   const turned = useRef<number>(undefined);
-  const resorted = metadata !== undefined && metadata.selection.sort !== query.sort;
+  const resorted = sorting || (metadata !== undefined && metadata.selection.sort !== query.sort);
   onSettled.current = result => {
     const paged = turned.current !== undefined && turned.current === query.offset;
     if (paged || resorted) showFirstRow(section.current, paged);
     turned.current = undefined;
+    sorted();
     settled(result);
   };
   const page = (offset: number) => {
@@ -83,9 +99,9 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
     forget();
     change(patch);
   };
-  const sortBy = (column: SortColumn) => edit(sortPatch(column, query.sort));
+  const sortBy = (column: SortColumn) => edit(choose(column));
   return {
-    query, searchField, shownSearch, searching, today, valid, snapshot: presentation, metadata, change: edit, sortBy, page, retry,
+    query, searchField, shownSearch, shownSort, searching, today, valid, snapshot: presentation, metadata, change: edit, sortBy, page, retry,
     showToday: () => showToday(store.read), download: store.download, readOnly,
   };
 }

@@ -33,8 +33,9 @@ const click = async (name: string) => {
   assert.ok(found, name);
   await act(async () => { found.click(); });
 };
-const lines = (label: string) => [...document.querySelectorAll("table")].filter(node => node.getAttribute("aria-label") === label)
-  .flatMap(node => [...node.querySelectorAll("tbody tr")]).map(row => [...row.querySelectorAll("th, td")].map(cell => cell.textContent));
+const described = (radio: Element) => document.getElementById(radio.getAttribute("aria-describedby") ?? "")?.textContent;
+const details = (label: string) => [...document.querySelectorAll('[role="group"]')].filter(node => node.getAttribute("aria-label") === label)
+  .flatMap(node => [...node.querySelectorAll("dt")]).map(term => [term.textContent, term.nextElementSibling?.textContent]);
 
 describe("the gallery run that waits on two roster rows", () => {
   it("waits in the first Onboarding stage and has run nothing after it", () => {
@@ -57,14 +58,12 @@ describe("the gallery run that waits on two roster rows", () => {
 
   it("compares the two saved rows, opens one in place and selects the other", async () => {
     const answers = await drawDecision();
-    assert.deepEqual(lines("Roster rows compared"), [
-      ["Row", ROW_A, ROW_B],
-      ["Legal name", "Casey (differs)", "Kasey (differs)"],
-      ["Full row", "Show", "Show"],
+    assert.deepEqual(radios().map(radio => [radio.getAttribute("aria-label"), described(radio)]), [
+      [ROW_A, "Legal name Casey (differs)"], [ROW_B, "Legal name Kasey (differs)"], ["Enter row number", undefined],
     ]);
     assert.deepEqual(radios().map(radio => radio.getAttribute("aria-checked")).filter(value => value === "true"), []);
-    await click(`Show ${ROW_A}`);
-    assert.deepEqual(lines(ROW_A).slice(0, 3), [
+    await click(`Details for ${ROW_A}`);
+    assert.deepEqual(details(ROW_A).slice(0, 3), [
       ["Email", "casey.hire@example.test"], ["Legal name", "Casey"], ["Lived name", "Cas"],
     ]);
     await click(ROW_B);
