@@ -58,5 +58,11 @@
     "title": "reuses inbox projections across a pool change and refreshes them after a notification update",
     "line": "expect(unchanged.collections).toBe(first.collections);",
     "ruling": "https://github.com/julianthant/hr-relay/issues/3831#issuecomment-8084636991"
+  },
+  {
+    "path": "tests/dashboard/surfaces/spreadsheets/design/sheets-v2-grid.test.ts",
+    "title": "copies the selected filtered cells and clears their selection when the search is cleared",
+    "line": "expect.soft(copy.isConnected).toBe(false);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3392#issuecomment-8193091617"
   }
 ]
