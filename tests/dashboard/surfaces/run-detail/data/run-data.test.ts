@@ -283,7 +283,8 @@ describe("Logs screenshots while Data shows", () => {
     const late = Promise.withResolvers<{ url: string; release: () => void }>();
     fetchAuthenticatedResource.mockReturnValueOnce(late.promise);
     await click(button("View logs"));
-    const signal: AbortSignal = fetchAuthenticatedResource.mock.calls[1][1];
+    const signal: unknown = fetchAuthenticatedResource.mock.calls[1][1];
+    assert.ok(signal instanceof AbortSignal);
     assert.equal(signal.aborted, false);
     await click(button("View data"));
     assert.equal(signal.aborted, true);
