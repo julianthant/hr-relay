@@ -12,51 +12,10 @@ import { execMigrationStatement } from "../../../../../src/backend/storage/sqlit
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { readTrace, Sql } from "./compose.shutdown-native-trace.js";
 
-const Phase = { id: z.number().int().positive(), phase: z.enum(["start", "finish"]), status: z.enum(["pending", "returned", "threw"]) };
-const Actions = z.array(z.strictObject({ action: z.number().int(), table: z.string().nullable(), column: z.string().nullable(), database: z.string().nullable() }));
-const Sql = z.strictObject({ ...Phase, kind: z.literal("sql"), sql: z.string(), database: z.string().nullable(),
-  connection: z.number().int().positive(), wal: z.strictObject({ before: z.string(), after: z.string().optional() }).optional(),
-  method: z.enum(["exec", "prepare", "get", "all", "run", "iterate", "tag-get", "tag-all", "tag-run", "tag-iterate"]),
-  mutations: Actions, transactions: Actions });
 type SqlEvent = z.infer<typeof Sql>;
-const File = z.strictObject({ ...Phase, kind: z.literal("file"), operation: z.enum(["open", "write", "replace"]), path: z.string(), bytes: z.string().optional() });
-const Connection = z.strictObject({ kind: z.literal("connection"), connection: z.number().int().positive(),
-  literalMemory: z.boolean(), database: z.string().nullable(), journalMode: z.string() });
-const Event = z.union([Sql, File, Connection, z.strictObject({ kind: z.enum(["installed", "finalized", "interval-open", "interval-closed"]) })]);
 const normalize = (sql: string) => sql.replace(/\s+/gu, " ").trim();
-
-function readTrace(barrier: string, writer: "parent" | "helper") {
-  const lines = readFileSync(join(barrier, writer + "-native-events"), "utf8").trim().split("\n");
-  const parsed = z.array(Event).safeParse(lines.map((line): unknown => JSON.parse(line)));
-  assert.ok(parsed.success, "validated native shutdown trace");
-  const events = parsed.data;
-  assert.equal(events[0]?.kind, "installed", "observer installed before entry");
-  assert.equal(events.at(-1)?.kind, "finalized", "observer retained through exit listeners");
-  let sequence = 0;
-  const starts = new Map<number, z.infer<typeof Sql> | z.infer<typeof File>>();
-  for (const event of events) {
-    if (!("phase" in event)) continue;
-    if (event.phase === "start") {
-      assert.equal(event.status, "pending");
-      assert.ok(event.id > sequence, "ordered native attempts");
-      sequence = event.id;
-      assert.ok(!starts.has(event.id), "unique native attempt");
-      starts.set(event.id, event);
-    } else {
-      const start = starts.get(event.id);
-      assert.ok(start !== undefined, "native completion has an observed attempt");
-      starts.delete(event.id);
-      const stable = (value: z.infer<typeof Sql> | z.infer<typeof File>) => value.kind === "sql"
-        ? { kind: value.kind, method: value.method, sql: value.sql, database: value.database, connection: value.connection }
-        : { kind: value.kind, operation: value.operation, path: value.path, bytes: value.bytes };
-      assert.ok(isDeepStrictEqual(stable(start), stable(event)), "native completion matches its attempt");
-      assert.equal(event.status, "returned", "no failed native execution or publication attempt");
-    }
-  }
-  assert.equal(starts.size, 0, "no unfinished native attempts");
-  return events;
-}
 
 export function assertShutdownNativeEvidence(barrier: string, held: boolean, publications: string[], paths: readonly [string, string, string]) {
   assertHelperTrace(barrier, paths[2]);
@@ -197,28 +156,60 @@ function assertHelperTrace(barrier: string, owned: string) {
     assert.equal(helper.length, 2, "helper refusal precedes all native opens and attempts");
     return;
   }
-  assertColdOpen(helper, owned);
+  assertColdOpen(afterAdmission(helper, owned), owned);
 }
 
-function maskedOpens(opens: z.infer<typeof Connection>[], owned: string) {
+function afterAdmission(helper: Trace, owned: string) {
+  const [, reader, version, versionEnd, metadata, metadataEnd, close, ...startup] = helper;
+  assert.ok(reader?.kind === "connection" && reader.readOnly && reader.database === owned && !reader.literalMemory
+    && reader.journalMode === "wal", "helper admission requires an owned read-only WAL");
+  const lookup = "SELECT schema_version,authority_generation,updated_at,installation_id,profile_id FROM database_states WHERE id=1";
+  const reads = [version, versionEnd, metadata, metadataEnd];
+  assert.ok(reads.every((event, index) => event?.kind === "sql" && event.connection === reader.connection && event.database === owned
+    && event.method === "get" && event.phase === (index % 2 === 0 ? "start" : "finish")
+    && event.sql === (index < 2 ? "PRAGMA user_version" : lookup) && event.wal === undefined
+    && !event.mutations.length && !event.transactions.length), "helper admission requires exactly the two metadata reads");
+  assert.ok(close?.kind === "close" && close.connection === reader.connection
+    && startup.every(event => !("connection" in event) || event.connection !== reader.connection),
+  "helper admission reader closes before startup and retains a distinct ID");
+  return startup;
+}
+
+function assertStartupLifetime(startup: Trace) {
+  const active = new Set<number>();
+  for (const event of startup) {
+    if (event.kind === "connection") active.add(event.connection);
+    else if (event.kind === "close") assert.ok(active.delete(event.connection), "helper close requires an open connection");
+    else if (event.kind === "sql") assert.ok(active.has(event.connection), "helper execution requires an open connection");
+    else assert.ok(event.kind === "finalized" && event === startup.at(-1), "helper startup trace ends at exit");
+  }
+}
+
+function maskedOpens(opens: Extract<Trace[number], { kind: "connection" }>[], owned: string) {
   return opens.map(({ database, literalMemory, journalMode }, index) => {
     const mode = ["wal", "memory", "delete", "truncate", "persist", "off"].includes(journalMode) ? journalMode : "other";
     return [index + 1, databaseLocation(database, owned), literalMemory, mode].join("/");
   }).join(" ");
 }
 
-function assertColdOpen(helper: Trace, owned: string) {
+function startupConnections(helper: Trace, owned: string) {
   const opens = helper.filter(event => event.kind === "connection");
   const [authority, memory] = opens;
-  const valid = opens.length === 2 && authority?.database === owned && !authority.literalMemory && authority.journalMode === "wal"
-    && memory?.literalMemory && memory.database === null && memory.journalMode === "memory" && memory.connection !== authority.connection;
+  const valid = opens.length === 2 && authority?.database === owned && !authority.readOnly && !authority.literalMemory && authority.journalMode === "wal"
+    && memory?.literalMemory && !memory.readOnly && memory.database === null && memory.journalMode === "memory" && memory.connection !== authority.connection;
   assert.ok(valid, valid ? undefined : "helper isolated replay requires exactly one owned WAL and one literal memory open " + maskedOpens(opens, owned));
+  return { authority, memory };
+}
+
+function assertColdOpen(helper: Trace, owned: string) {
+  const { authority, memory } = startupConnections(helper, owned);
   const sql = helper.filter(event => event.kind === "sql");
   const replay = sql.filter(event => event.connection === memory.connection);
   const file = sql.filter(event => event.connection === authority.connection);
   assert.ok(file.length + replay.length === sql.length && file.every(event => event.database === owned)
     && replay.every(event => event.database === null), "helper native operations belong to observed opens");
-  assert.ok(helper[1] === authority, "helper authority opens before execution");
+  assert.ok(helper[0] === authority, "helper authority opens before execution");
+  assertStartupLifetime(helper);
   const expected = startupControl();
   const span = assertReplay(helper, replay, owned, expected.replay);
   assertOwnedStartup(file, owned, expected, span);
