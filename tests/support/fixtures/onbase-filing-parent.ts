@@ -20,7 +20,7 @@ export const onbaseFilingParent = compileWorkflow(defineWorkflow({
   id: "synthetic-onbase-filing-parent", version: 1, code: "sof", label: "Synthetic OnBase filing parent", icon: "Upload", category: "documents",
   summary: "Test-only parent for focused OnBase executor coverage with the unchanged Emergency Contact filing delegate.",
   requiredWorkbookFields: [], workbookCheck: { id: "reference-check", keyFieldId: "eid" }, input: EmergencyContactMemberInputSchema, canonicalInput: EmergencyContactMemberCanonicalInput,
-  surface: { shape: "operation-member" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {}, details: [],
+  inputSubject: "eid", surface: { shape: "operation-member" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {}, details: [],
   role: defineWorkflowRole({ kind: "composition" }),
   identity: { matchKey: input => `${input.approval.sourceRunId}:${input.record.recordId}` },
   presentation: { title: () => "Synthetic OnBase filing" }, scenarios: ["synthetic-onbase-filing/executor"],
@@ -32,7 +32,7 @@ export const onbaseFilingParent = compileWorkflow(defineWorkflow({
     { key: "import-document", label: "Import document", members: [{ workflow: "onbase", step: "import-document" }],
       target: { workflow: "onbase", step: "import-document" } },
   ],
-  steps: author => ({ steps: [filingGroup], result: author.result(z.strictObject({ state: z.literal("settled") }), [filing], () => ({ state: "settled" })) }),
+  steps: author => ({ steps: [filingGroup], result: author.result(z.strictObject({ state: z.literal("settled") }), [filing], (): { state: "settled" } => ({ state: "settled" })) }),
 }));
 
 export function syntheticOnbaseFilingInput(input: ReturnType<typeof OnbaseInputSchema.parse>) {

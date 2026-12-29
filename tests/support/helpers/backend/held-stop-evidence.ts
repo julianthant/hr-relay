@@ -52,7 +52,7 @@ function checkWaitingOmission({ authority, stopId, withChanges }: Evidence, sibl
   const audit = authority.commandAudits.findByCommand(stopId);
   assert.ok(audit?.result.state === "applied");
   const remaining = audit.versionChanges.filter(({ target }) => target.family !== "run" || target.runId !== sibling);
-  const positions = remaining.filter(change => change.before !== change.after).map(({ target }) => {
+  const positions = remaining.filter(change => Number(change.after) !== change.before).map(({ target }) => {
     assert.ok(target.family === "run");
     const id = lifecycleCommandId("operator-cancel", { commandId: stopId, runId: target.runId });
     const row = journal.runRevisions(target.runId).find(entry => entry.commandId === id);
