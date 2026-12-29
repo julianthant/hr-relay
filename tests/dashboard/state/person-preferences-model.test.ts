@@ -54,9 +54,10 @@ function world() {
     if (streamed) { const saved = people.get(id) ?? { settings: {}, revision: 1 }; stream.rows.apply([{ model: "settings", key: "editable", value: { state: "available", value: fixtureSettingsDocument(saved.settings, saved.revision) } }]); }
     const binding = () => ({ scope, executor, authority: { epoch, now: () => FIXTURE_BOOTSTRAP.serverClock.now,
       ...(streamed ? { dayState: { request: scope.dayRequest, day: LOADING, ...stream, queueRowRevision: () => undefined, subscribeQueueRows: () => () => undefined, subscribePublications: () => () => undefined, refresh: () => undefined } } : {}) } });
-    const close = owner.connect(client, binding(), binding);
+    const onConflict = vi.fn();
+    const close = owner.connect(client, binding(), binding, onConflict);
     const editor = settingsReadResource<EditableSettingsWire>(client, epoch, canonicalJsonStringify([scope.actorId, epoch.bootstrap.descriptorHash]), "editor");
-    return { owner, close, stream, editor, unresolved: () => executor.retainedAttempts().some(attempt => attempt.state === "pending" || attempt.outcome?.kind === "uncertain") };
+    return { owner, close, stream, editor, conflicts: () => onConflict.mock.calls.length, unresolved: () => executor.retainedAttempts().some(attempt => attempt.state === "pending" || attempt.outcome?.kind === "uncertain") };
   }
   return { select, people, writes: () => writes, read: (value: typeof readOverride) => { readOverride = value; }, write: (value: typeof writeOverride) => { writeOverride = value; } };
 }
@@ -261,6 +262,7 @@ it("keeps a competing preference while another save waits for its row", async ()
   assert.equal(await second, false);
   assert.equal(w.writes(), 1);
   assert.equal(a.owner.snapshot().value.sendShortcut, "mod-enter");
-  assert.equal(a.owner.snapshot().problem, "Settings changed in another window");
+  assert.equal(a.conflicts(), 1, "the rejected edit is reported once");
+  assert.equal(a.owner.snapshot().problem, undefined, "a settled rejection leaves no standing problem");
   a.close();
 });
