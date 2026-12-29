@@ -24,6 +24,25 @@ import { manualClock } from "../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../support/fixtures/preflight-seams.js";
 export const scenarioProbePath = fileURLToPath(import.meta.url);
 
+const phases = [
+  "profile-readback", "roster-refusals", "resume", "control-readback",
+  "stale-rename", "stale-rename-readback", "stale-cancel", "stale-cancel-readback",
+  "mixed-control-first", "mixed-roster-first", "mixed-missing", "rename", "rename-readback",
+  "cancellation", "final-readback", "shutdown", "emission",
+] as const;
+
+function completed(phase: typeof phases[number]) {
+  process.stdout.write(`scenario-phase ${phase}\n`);
+}
+
+export function interactiveFailure(child: { exitCode: number | null; killed: boolean; signalCode: NodeJS.Signals | null }, error: unknown) {
+  const stdout = typeof error === "object" && error !== null && "stdout" in error && typeof error.stdout === "string" ? error.stdout : "";
+  const lines = stdout.split("\n").slice(0, -1);
+  const last = lines.reverse().find(line => phases.some(phase => line === `scenario-phase ${phase}`));
+  const phase = last?.slice("scenario-phase ".length) ?? "none";
+  return new Error(`Interactive probe failed: exitCode=${String(child.exitCode)} killed=${String(child.killed)} signal=${String(child.signalCode)} lastCompleted=${phase}`);
+}
+
 const now = new Date("2026-11-24T20:00:00.000Z");
 
 async function readProfile(origin: string, profileId: string) {
@@ -104,7 +123,9 @@ async function exerciseLookupControls(client: ReturnType<typeof createDashboardC
       target: { runId: control.runId, expectedVersion: current.rowRevision } });
     assert.equal(result.state, "applied");
   }
+  completed("resume");
   const controlDetail = await client.runDetail(control.runId);
+  completed("control-readback");
   const controlTarget = { runId: control.runId, expectedVersion: controlDetail.rowRevision };
   for (const type of ["rename", "cancel"] as const) {
     const staleBefore = mutationRecords(path);
@@ -112,13 +133,15 @@ async function exerciseLookupControls(client: ReturnType<typeof createDashboardC
       target: { ...controlTarget, expectedVersion: controlTarget.expectedVersion - 1 },
       ...(type === "rename" ? { payload: { displayName: "Stale lookup" } } : {}) });
     assert.equal(stale.state, "conflict");
+    completed(`stale-${type}`);
     assert.deepEqual(mutationRecords(path).slice(0, 6), staleBefore.slice(0, 6));
     assert.deepEqual(await client.runDetail(control.runId), controlDetail);
+    completed(`stale-${type}-readback`);
   }
   return { control, controlDetail, controlTarget };
 }
 
-async function interactiveJourney(origin: string, path: string, spawns: () => number) {
+async function checkRosterRefusals(origin: string, path: string, spawns: () => number) {
   const client = createDashboardClient({ baseUrl: origin });
   await client.readProfileSession();
   const rows = (await client.dashboardDay(searchPartitionDay(now))).queueSurfaces;
@@ -141,26 +164,40 @@ async function interactiveJourney(origin: string, path: string, spawns: () => nu
   assert.ok(missing.state === "rejected" && missing.code === "SAMPLE_RUN_REFUSED");
   assert.deepEqual(mutationRecords(path), before);
   assert.equal(spawns(), 0);
+  return { client, roster, detail, target };
+}
+
+async function interactiveJourney(origin: string, path: string, spawns: () => number) {
+  const { client, roster, detail, target } = await checkRosterRefusals(origin, path, spawns);
+  completed("roster-refusals");
   const { control, controlDetail, controlTarget } = await exerciseLookupControls(client, path);
   const mixedBefore = mutationRecords(path);
   const spawnCount = spawns();
-  for (const targets of [[controlTarget, target], [target, controlTarget],
-    [controlTarget, { runId: randomUUID(), expectedVersion: 1 }]]) {
+  for (const [phase, targets] of [
+    ["mixed-control-first", [controlTarget, target]],
+    ["mixed-roster-first", [target, controlTarget]],
+    ["mixed-missing", [controlTarget, { runId: randomUUID(), expectedVersion: 1 }]],
+  ] as const) {
     await assert.rejects(client.executeBulkCommand({ ...envelope(), family: "run", type: "cancel",
       bulkCommandId: randomUUID(), targets, mode: "best-effort" }), /Sample run: nothing runs/u);
     assert.deepEqual(mutationRecords(path), mixedBefore);
     assert.equal(spawns(), spawnCount);
+    completed(phase);
   }
   const renamed = await client.executeCommand({ ...envelope(), family: "run", type: "rename", target: controlTarget,
     payload: { displayName: "Operator lookup" } });
   assert.equal(renamed.state, "applied");
+  completed("rename");
   const changed = await client.runDetail(control.runId);
   assert.ok(changed.rowRevision > controlDetail.rowRevision);
+  completed("rename-readback");
   const cancelled = await client.executeBulkCommand({ ...envelope(), family: "run", type: "cancel", bulkCommandId: randomUUID(),
     targets: [{ runId: control.runId, expectedVersion: changed.rowRevision }], mode: "best-effort" });
   assert.equal(cancelled.state, "vector");
   assert.ok(cancelled.state === "vector" && cancelled.results.every(result => result.outcome === "applied"));
+  completed("cancellation");
   assert.deepEqual(await client.runDetail(roster.runId), detail);
+  completed("final-readback");
   return true;
 }
 
@@ -207,6 +244,7 @@ async function readDashboard(directory: string, interactive: boolean) {
       try {
         const origin = `http://127.0.0.1:${String(app.port)}`;
         const readback = await readProfile(origin, profileId);
+        if (interactive) completed("profile-readback");
         const interactiveIsolation = interactive ? await interactiveJourney(origin, statePath, () => spawnAttempts) : false;
         return { ...readback, loginCleared, saves, rosterEvents, interactiveIsolation };
       } finally { await app.stop(); }
@@ -222,10 +260,12 @@ if (isDirectExecution(import.meta.url)) {
   const marker = readFileSync(join(directory, SEEDED_FOLDER_MARKERS.store), "utf8");
   const { rows, workbooks, messages, notices, environment, search, referenceGate, rosterChoices, rosterEvents,
     lookupFields, loginCleared, saves, interactiveIsolation } = await readDashboard(directory, mode === "interactive");
+  if (mode === "interactive") completed("shutdown");
   process.stdout.write(`scenario-result ${JSON.stringify({
     rows: rows.map(({ runId, workflowId, status, displayName }) => ({ runId, workflowId, status, displayName })),
     workbooks: workbooks.map(book => book.name),
     messageKinds: messages.map(row => row.kind),
     notices, marker, environment, search, referenceGate, rosterChoices, rosterEvents, lookupFields, loginCleared, saves, interactiveIsolation,
   })}\n`);
+  if (mode === "interactive") completed("emission");
 }

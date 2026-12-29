@@ -15,7 +15,7 @@ import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/mod
 import { DashboardEnvironmentSchema } from "../../../src/models/dashboard/environment.js";
 import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
 import { testProcessImport } from "../../support/compiled-process.js";
-import { scenarioProbePath } from "./scenario-probe.js";
+import { interactiveFailure, scenarioProbePath } from "./scenario-probe.js";
 
 const run = promisify(execFile);
 const workflowSources = WorkflowSourcePolicySchema.parse(sources);
@@ -68,9 +68,13 @@ async function seedAndRead(name: string, interactive = false) {
   const directory = join(temporary, "store");
   mkdirSync(directory, { mode: 0o700 });
   try {
-    const { stdout } = await run(process.execPath, ["--conditions=development", "--import", testProcessImport(),
+    const probe = run(process.execPath, ["--conditions=development", "--import", testProcessImport(),
       scenarioProbePath, name, directory, ...(interactive ? ["interactive"] : [])], {
       env: { ...process.env, TMPDIR: temporary, TMP: temporary, TEMP: temporary, [RUNTIME_PROFILE_ENV]: "development" }, timeout: 25_000,
+    });
+    const { stdout } = await probe.catch((error: unknown) => {
+      if (interactive) throw interactiveFailure(probe.child, error);
+      throw error;
     });
     const result = stdout.split("\n").find(line => line.startsWith("scenario-result "));
     if (result === undefined) throw new Error("scenario probe produced no dashboard readback");
@@ -151,4 +155,12 @@ it("refuses native roster mutations before effects and preserves operator-create
   expect(result.rosterEvents).toEqual(["run.queued", "run.claimed", "gate.opened"]);
   expect(result.rosterChoices).toEqual([{ status: "awaiting-approval", reason: "row-ambiguous", rows: [
     '"Sample Onboarding Roster A.xlsx" · Hires · Row 12', '"Sample Onboarding Roster B.xlsx" · Hires · Row 8'] }]);
+});
+
+it("reports only process status and the last completed interactive phase on child failure", () => {
+  const failure = { stdout: "scenario-phase shutdown\nscenario-result private\nscenario-phase emission\nscenario-phase private\n", stderr: "private" };
+  expect(interactiveFailure({ exitCode: null, killed: true, signalCode: "SIGTERM" }, failure).message)
+    .toBe("Interactive probe failed: exitCode=null killed=true signal=SIGTERM lastCompleted=emission");
+  expect(interactiveFailure({ exitCode: 1, killed: false, signalCode: null }, { stdout: "scenario-phase rename\nscenario-phase cancellation" }).message)
+    .toBe("Interactive probe failed: exitCode=1 killed=false signal=null lastCompleted=rename");
 });
