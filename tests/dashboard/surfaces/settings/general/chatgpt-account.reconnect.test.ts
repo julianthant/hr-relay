@@ -51,6 +51,13 @@ function heldPort(held: ChatGptAccountView): ChatGptAccountPort {
   return { ...createPreviewChatGptAccountPort(), getSnapshot: () => snapshot };
 }
 
+it("shows one status, then only Reconnect and Disconnect, when this copy cannot renew the session", async () => {
+  await mount(heldPort({ state: "expired" }));
+  assert.equal(row()?.textContent, "ChatGPTSession expiredReconnect");
+  assert.deepEqual([...row()?.querySelectorAll("a, button") ?? []].map(nameOf), ["Reconnect", "Disconnect"]);
+  assert.equal(row()?.querySelector('[role="alert"]') === null, true);
+});
+
 it("disconnects once, starts one sign-in and leaves the account signed out when that sign-in is cancelled", async () => {
   const signOut = Promise.withResolvers<Awaited<ReturnType<ChatGptAccountQueries["signOutChatGpt"]>>>();
   let served: ChatGptAccountStatus = refused, signOuts = 0;

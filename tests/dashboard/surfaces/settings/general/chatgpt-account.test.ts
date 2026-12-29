@@ -122,18 +122,17 @@ it("recovers through Continue after an initial read failure without restarting a
   } finally { port.dispose(); }
 });
 
-for (const [code, status, actions] of [
-  ["CHATGPT_ACCOUNT_EXPIRED", "Session expired", ["Reconnect"]],
-  ["CHATGPT_RENEWAL_REFUSED", "Session expired", ["Reconnect", "Disconnect"]],
-  ["CHATGPT_AUTH_UNAVAILABLE", "ChatGPT unavailable", ["Retry"]],
+for (const [code, status, action] of [
+  ["CHATGPT_ACCOUNT_EXPIRED", "Session expired", "Reconnect"],
+  ["CHATGPT_AUTH_UNAVAILABLE", "ChatGPT unavailable", "Retry"],
 ] as const)
-  it(`shows one status and only ${actions.join(" and ")} for ${code} on an expired account`, async () => {
+  it(`shows one status and only ${action} for ${code} on an expired account`, async () => {
     const port = controlledPort({ state: "unavailable", code, message: ERROR_CATALOG[code].text, account: { state: "expired" } });
     host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     await act(async () => root?.render(createElement(ChatGptAccountSettings, { port })));
     const row = host.querySelector('[data-settings-path="chatgpt.account"]'); assert.ok(row);
-    assert.equal(row.textContent, "ChatGPT" + status + (actions[0] === "Reconnect" ? "Reconnect" : ""));
-    assert.deepEqual([...row.querySelectorAll("a, button")].map(nameOf), actions);
+    assert.equal(row.textContent, "ChatGPT" + status + (action === "Reconnect" ? action : ""));
+    assert.deepEqual([...row.querySelectorAll("a, button")].map(nameOf), [action]);
   });
 for (const [snapshot, status, action] of [[{ state: "signed-out" }, "", "Connect"], [{ state: "expired" }, "Session expired", "Reconnect"]] as const)
   it(`shows the one ${snapshot.state} row with ${action}`, async () => {
