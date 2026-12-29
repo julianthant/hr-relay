@@ -23,7 +23,10 @@ import {
 } from "./stop-limit.js";
 import { noteWorkspaceStop, reportWorkspaceStop } from "./workspace-stop.js";
 import { assertShutdownMarkersCurrent, shutdownBackupPendingBeforeLock } from "../../storage/maintenance/shutdown-markers.js";
-import { assertShutdownMarkerLayoutPreparation, backendListening, finishBackup, hostConfigFactsOnce, parseShutdownMarkerUpgrade, prepareLayout, upgradeControl, upgradeShutdownMarkerCommand, validateBundle } from "./startup-maintenance.js";
+import {
+  assertShutdownMarkerLayoutPreparation, backendListening, completePendingShutdownBackup, finishBackup, hostConfigFactsOnce,
+  parseShutdownMarkerUpgrade, prepareLayout, upgradeControl, upgradeShutdownMarkerCommand, validateBundle,
+} from "./startup-maintenance.js";
 
 export type SecureEnvironmentEntrypoint = "cli" | "test-target-document-number";
 
@@ -55,7 +58,7 @@ export function secureEnvironmentEntrypoint(
   );
 }
 
-export { SHUTDOWN_BACKUP_WAIT_MS, WORKER_ORPHAN_EXIT_MS };
+export { completePendingShutdownBackup, SHUTDOWN_BACKUP_WAIT_MS, WORKER_ORPHAN_EXIT_MS };
 
 export interface ShutdownBackupLockWait {
   readonly acquire: (port: number) => Promise<RuntimeLifetimeLock>;
@@ -77,20 +80,6 @@ export async function acquireLifetimeLockAfterShutdownBackup(port: number, wait:
     if (!announced) { announced = true; wait.onWait(); }
     await wait.sleep(1000);
   }
-}
-
-export async function completePendingShutdownBackup(deps: Readonly<{ read: () => ReadonlySet<string> | undefined; backup: (people: ReadonlySet<string>) => Promise<ReadonlySet<string>>;
-  remove: () => void; write: (people: readonly string[]) => void; only?: ReadonlySet<string>; warn?: (error: unknown) => void }>): Promise<void> {
-  try {
-    const record = deps.read();
-    if (record === undefined) return;
-    const people = new Set([...record].filter(person => deps.only?.has(person) ?? true));
-    if (people.size === 0) return;
-    const settled = await deps.backup(people);
-    if (settled.size === 0) return;
-    const remaining = [...record].filter(person => !settled.has(person));
-    if (remaining.length === 0) deps.remove(); else deps.write(remaining);
-  } catch (error) { if (deps.warn === undefined || hasUnprovedSourceClosure(error)) throw error; deps.warn(error); }
 }
 
 function validateLaunch(selector: string | undefined, entrypointArgs: readonly string[], dependencies: SecureEnvironmentBootstrapDependencies) {
@@ -282,6 +271,10 @@ function isMachineControlUpgrade(args: readonly string[]) {
   return isStorage(args, "upgrade") && args.includes("--machine-control");
 }
 
+function needsLayoutPreparation(repoRoot: string, workspace: string, dependencies: SecureEnvironmentBootstrapDependencies, lifetime: RuntimeLifetime) {
+  return repoRoot !== workspace && dependencies.acquireAdmission === undefined && !(lifetime.lock instanceof WorkerRuntimeLifetimeLock);
+}
+
 async function runAdmittedEnvironmentBootstrap(
   args: readonly string[], dependencies: SecureEnvironmentBootstrapDependencies, lifetime: RuntimeLifetime,
   hostFacts: () => Promise<HostConfigFacts>,
@@ -295,7 +288,7 @@ async function runAdmittedEnvironmentBootstrap(
   if (isStorage(args, FINISH_SHUTDOWN_BACKUP)) return finishBackup(workspace, entrypointArgs, rootLifetime, completePendingShutdownBackup);
   if (isMachineControlUpgrade(args) && entrypointArgs.includes("--plan")) return upgradeControl(workspace, rootLifetime, entrypointArgs);
   const markerUpgrade = parseShutdownMarkerUpgrade(args);
-  if (repoRoot !== workspace && dependencies.acquireAdmission === undefined && !(lifetime.lock instanceof WorkerRuntimeLifetimeLock)) {
+  if (needsLayoutPreparation(repoRoot, workspace, dependencies, lifetime)) {
     assertShutdownMarkerLayoutPreparation(runtimeProfile === "production" ? repoRoot : workspace, workspace, markerUpgrade);
     await prepareLayout(repoRoot, workspace, rootLifetime, hostFacts);
   }
@@ -303,9 +296,11 @@ async function runAdmittedEnvironmentBootstrap(
     await upgradeShutdownMarkerCommand(workspace, rootLifetime(), markerUpgrade);
     return writeStorageOutcome({ output: "storage upgrade: shutdown markers current; backend and launcher closure was operator-confirmed", exitCode: 0 });
   }
-  if (dependencies.acquireAdmission === undefined) assertShutdownMarkersCurrent(workspace);
-  if (entrypoint === "cli" && entrypointArgs[0] === "dashboard" && dependencies.acquireAdmission === undefined) {
-    await initializeDashboard(workspace, rootLifetime, hostFacts, () => lifetime.parentSignal.aborted);
+  if (dependencies.acquireAdmission === undefined) {
+    assertShutdownMarkersCurrent(workspace);
+    if (entrypoint === "cli" && entrypointArgs[0] === "dashboard") {
+      await initializeDashboard(workspace, rootLifetime, hostFacts, () => lifetime.parentSignal.aborted);
+    }
   }
   if (isStorage(args, "cancel-queued-runs")) {
     const { runOfflineQueuedRunCancellation } = await import("../../storage/maintenance/cancel-queued-runs.js");

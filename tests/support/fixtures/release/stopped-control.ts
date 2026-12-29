@@ -3,8 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join } from "node:path";
 import { expect, onTestFinished, vi, type Mock } from "vitest";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
-import { finishBackup } from "../../../../src/backend/app/bootstrap/startup-maintenance.js";
-import { completePendingShutdownBackup } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
+import { completePendingShutdownBackup, finishBackup } from "../../../../src/backend/app/bootstrap/startup-maintenance.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { BrowserRootsSchema } from "../../../../src/backend/storage/browser-root-contract.js";
 import { fileIdentityObservation } from "../../../../src/backend/storage/file-identity.js";
