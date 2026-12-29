@@ -6,7 +6,7 @@ import { installShutdownMutationObserver, type ShutdownMutationEvent } from "./s
 export const shutdownPhase = { active: false, install: installShutdownSignalObserver };
 let probe: ShutdownMutationEvent[] | undefined;
 
-function installShutdownSignalObserver(sqlite: typeof import("node:sqlite"), barrier: string) {
+function installShutdownSignalObserver(sqlite: Parameters<typeof installShutdownMutationObserver>[0], barrier: string) {
   using existing = new sqlite.DatabaseSync(":memory:");
   installShutdownMutationObserver(sqlite, event => {
     probe?.push(event);
