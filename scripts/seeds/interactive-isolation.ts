@@ -63,15 +63,18 @@ function refuseUnsafeSettings(file: unknown, settings: unknown): void {
 function guardLookup(owner: typeof dns | typeof dns.promises): void {
   const lookup: unknown = Reflect.get(owner, "lookup");
   if (typeof lookup !== "function") throw refusal("network");
-  Reflect.set(owner, "lookup", (name: unknown, ...rest: unknown[]): unknown =>
-    LOOPBACK.has(name) ? Reflect.apply(lookup, owner, [name, ...rest]) : refuseNetwork());
+  Reflect.set(owner, "lookup", (name: unknown, ...rest: unknown[]): unknown => {
+    const result: unknown = LOOPBACK.has(name) ? Reflect.apply(lookup, owner, [name, ...rest]) : refuseNetwork();
+    return result;
+  });
 }
 
 function guardConnections(): void {
   const connect: unknown = Reflect.get(Socket.prototype, "connect");
   if (typeof connect !== "function") throw refusal("network");
   Reflect.set(Socket.prototype, "connect", function (this: Socket, ...args: unknown[]): unknown {
-    return admitsConnection(args) ? Reflect.apply(connect, this, args) : this.destroy(refusal("network"));
+    const result: unknown = admitsConnection(args) ? Reflect.apply(connect, this, args) : this.destroy(refusal("network"));
+    return result;
   });
   for (const owner of [dns, dns.promises, dns.Resolver.prototype, dns.promises.Resolver.prototype]) {
     for (const name of Object.getOwnPropertyNames(owner)) {
@@ -91,12 +94,14 @@ function guardCommands(): void {
   Reflect.set(ChildProcess.prototype, "spawn", function (this: ChildProcess, options: SpawnOptions): unknown {
     const [name, ...args] = options.args ?? [];
     refuseNodeOptions(options.envPairs ?? []);
-    return Reflect.apply(spawn, this, [{ ...options, args: [name, ...guardedArguments(options.file, args)] }]);
+    const result: unknown = Reflect.apply(spawn, this, [{ ...options, args: [name, ...guardedArguments(options.file, args)] }]);
+    return result;
   });
   Reflect.set(childProcess, "spawnSync", (file: unknown, args: unknown, options: unknown): unknown => {
     const listed = Array.isArray(args), settings = listed ? options : args;
     refuseUnsafeSettings(file, settings);
-    return Reflect.apply(spawnSync, childProcess, [file, guardedArguments(file, listed ? args : []), settings]);
+    const result: unknown = Reflect.apply(spawnSync, childProcess, [file, guardedArguments(file, listed ? args : []), settings]);
+    return result;
   });
   for (const name of ["execSync", "execFileSync"]) Reflect.set(childProcess, name, refuseCommand);
 }
