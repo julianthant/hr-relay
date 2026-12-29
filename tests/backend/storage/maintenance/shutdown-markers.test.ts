@@ -352,7 +352,7 @@ it("refuses a replaced private control parent retained by an open marker store",
 });
 
 it("preserves pending debt while the flat start-clean owner still has its intent", async () => {
-  await stoppedWorkspace(({ workspace, data, control, operation }) => {
+  await stoppedWorkspace(({ data, control, operation }) => {
     const source = join(data, "shutdown-backup.pending.json");
     const bytes = '{"people":["00000000-0000-4000-8000-000000000001"]}';
     writeFileSync(source, bytes, { mode: 0o600 });
