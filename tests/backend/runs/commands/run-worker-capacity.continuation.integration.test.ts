@@ -459,7 +459,30 @@ it.each(["generic error", "aborted starts", "worker starts polling"] as const)("
   assert.deepEqual(reopened.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
 }, 15_000);
 
-it.each(["paused slot", "pause during Preflight", "stopped during Preflight", "stop after refusal", "paused idle exit", "real claim", "shutdown hold"] as const)(
+const ownershipModes = ["paused slot", "pause during Preflight", "stopped during Preflight", "stop after refusal", "paused idle exit", "real claim", "shutdown hold"] as const;
+
+async function startOwnershipWorker(cold: ReturnType<typeof coldPool>, mode: typeof ownershipModes[number],
+  { slot, spare, workerSlots, now, runId }: {
+    slot: Parameters<typeof workerPoolMember>[0]; spare: Parameters<typeof workerPoolMember>[0];
+    workerSlots: ControlHarness["database"]["authority"]["workerSlots"]; now: string; runId: typeof WRITE_FIXTURE_RUN_ID;
+  }) {
+  const workflow = slot.workflow;
+  if (["real claim", "shutdown hold"].includes(mode)) {
+    await cold.workers.pool.start(workerPoolMember(spare));
+    assert.equal(cold.workers.running(workflow), true);
+    workerSlots.setPaused({ workerId: spare.workerId, paused: true, now });
+    assert.equal(cold.workers.running(workflow), false);
+  } else {
+    await cold.workers.pool.start(workerPoolMember(slot));
+    if (["paused slot", "paused idle exit"].includes(mode)) workerSlots.setPaused({ workerId: slot.workerId, paused: true, now });
+    if (mode === "paused idle exit") await cold.workers.seam.direct(slot.workerId, "pause");
+    if (["pause during Preflight", "stopped during Preflight", "stop after refusal"].includes(mode)) {
+      cold.children[0]?.emit({ kind: "worker-activity", activity: { state: "busy", runId } });
+    }
+  }
+}
+
+it.each(ownershipModes)(
   "checks worker ownership around refused Preflight with a %s", async mode => {
   const f = await writes.roundTrip(writeFixtureDescriptor, undefined, writeFixtureDescriptor);
   await f.park(true);
@@ -499,19 +522,7 @@ it.each(["paused slot", "pause during Preflight", "stopped during Preflight", "s
       throw refusal;
     }, assertReady: () => assert.fail("refused Preflight cannot be ready") } } });
   try {
-    if (mode === "real claim" || mode === "shutdown hold") {
-      await cold.workers.pool.start(workerPoolMember(spare));
-      assert.equal(cold.workers.running(workflow), true);
-      workerSlots.setPaused({ workerId: spare.workerId, paused: true, now });
-      assert.equal(cold.workers.running(workflow), false);
-    } else {
-      await cold.workers.pool.start(workerPoolMember(slot));
-      if (mode === "paused slot" || mode === "paused idle exit") workerSlots.setPaused({ workerId: slot.workerId, paused: true, now });
-      if (mode === "paused idle exit") await cold.workers.seam.direct(slot.workerId, "pause");
-      if (mode === "pause during Preflight" || mode === "stopped during Preflight" || mode === "stop after refusal") {
-        cold.children[0]?.emit({ kind: "worker-activity", activity: { state: "busy", runId } });
-      }
-    }
+    await startOwnershipWorker(cold, mode, { slot, spare, workerSlots, now, runId });
     if (mode === "paused idle exit") {
       await cold.expire([slot]);
       await vi.waitFor(() => assert.equal(cold.failures.length, 1));
@@ -531,7 +542,7 @@ it.each(["paused slot", "pause during Preflight", "stopped during Preflight", "s
     }
     const after = runs.get(runId);
     const restoreId = lifecycleCommandId("held-write-recheck", { runId, version: queued.version });
-    if (mode === "real claim" || mode === "shutdown hold") {
+    if (["real claim", "shutdown hold"].includes(mode)) {
       assert.equal(after?.lifecycle.state, mode === "real claim" ? "claimed" : "queued");
       assert.deepEqual(writes.parkedIntent(database), requested);
       assert.equal(lifecycleJournal.getCommand(restoreId), undefined);

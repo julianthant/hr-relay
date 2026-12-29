@@ -348,7 +348,7 @@ it("restores a retry paused before resubmission with the earlier run's replayed 
 it.each(["cold", "held"] as const)("replays the fresh predecessor after Resume and restores through %s", recovery => freshPredecessor(recovery, false));
 it.each(["cold", "held"] as const)("restores Not saved after an unknown probe parks the same attempt through %s", recovery => freshPredecessor(recovery, true));
 
-async function freshPredecessor(recovery: "cold" | "held", repark: boolean) {
+async function resumedPredecessor(repark: boolean) {
   const binding = interruptedBinding();
   const { h, request, descriptor } = await prerequisiteWorld("always-rerun", binding);
   const runId = WRITE_FIXTURE_RUN_ID;
@@ -371,6 +371,11 @@ async function freshPredecessor(recovery: "cold" | "held", repark: boolean) {
     const next = parkedIntent(h.database);
     assert.ok(next.status === "parked" && !next.recheck && next.currentAttemptId === pending.currentAttemptId);
   }
+  return { binding, h, request, descriptor, runId, parked, first, selected, checkCommandId: pending.recheck.commandId };
+}
+
+async function freshPredecessor(recovery: "cold" | "held", repark: boolean) {
+  const { binding, h, request, descriptor, runId, parked, first, selected, checkCommandId } = await resumedPredecessor(repark);
   const latest = repark ? h.database.authority.runs.get(runId) : parked;
   assert.ok(latest?.lifecycle.state === "parked-write");
   if (repark) request("resolve-write-absent");
@@ -389,7 +394,7 @@ async function freshPredecessor(recovery: "cold" | "held", repark: boolean) {
     rejectCheckDamage({ database, clock: h.clock }, descriptor, runId, { runCheckpoints: damaged });
   }
   const beforeRestore = repark ? refuseDamagedHistory({ database, clock: h.clock }, descriptor, runId,
-    earlierAnswerDamage(pending.recheck.commandId, latest.claimGeneration)) : undefined;
+    earlierAnswerDamage(checkCommandId, latest.claimGeneration)) : undefined;
   h.clock.advanceWall(30_001);
   recoverInterruptedCheck({ ...h, database, beforeRestore }, latest, descriptor, recovery);
   assert.deepEqual(h.world.events, repark ? [] : ["read:absent"]);
