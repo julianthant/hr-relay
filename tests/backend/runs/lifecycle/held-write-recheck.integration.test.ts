@@ -1,7 +1,7 @@
 import { runLifecycleRequestFingerprint } from "../../../../src/backend/storage/sqlite/native-lifecycle-request.js";
 import assert from "node:assert/strict";
 import { CommandIdSchema } from "../../../../src/rules/identity/ids.js";
-import { CommandAuditRecordSchema } from "../../../../src/rules/commands/command-records.js";
+import { CommandAuditRecordSchema } from "../../../../src/rules/commands/commands.js";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createOperatorQueueProjection } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";

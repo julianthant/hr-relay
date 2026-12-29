@@ -1,4 +1,3 @@
-import { revisionRows, runRevisions, type RunResultRead } from "./lifecycle-command-lookups.js";
 import { z } from "zod";
 import { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, CommandIdReusedError, RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema } from "../../../../rules/commands/commands.js";
 import { lifecycleCommandId } from "../../../../rules/identity/identifiers.js";
@@ -8,9 +7,9 @@ import { sqliteChanges } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { commandFromRow } from "../command-record-row.js";
 import { CanonicalPauseRequestSchema } from "../run-store-contracts.js";
-import type { AuthorityConnection, AuthorityDelegationOperations, AuthorityNativeOperations, LifecycleLookupRow } from "./connection.js";
+import type { AuthorityConnection, AuthorityDelegationOperations, AuthorityNativeOperations, LifecycleLookupRow, RunResultRead } from "./connection.js";
 type JournalConnection = Pick<AuthorityConnection, "assertCommandIdentity" | "authorityWrite" | "parseNativeRow" | "prepare" | "projectedLifecycleRows"
-  | "readDelegationInvocations" | "readProjectedAudit" | "readProjectedCommand" | "readRecord"> & Readonly<{
+  | "readDelegationInvocations" | "readProjectedAudit" | "readProjectedCommand" | "readRecord" | "revisionRows" | "runRevisions"> & Readonly<{
   runQueries: Pick<AuthorityConnection["runQueries"], "historyOwned">; delegation: Pick<AuthorityDelegationOperations, "authenticateDelegationDependency" | "lifecycleJournal">;
   nativeOperations: Pick<AuthorityNativeOperations, "insertNativeCommand" | "readDelegationRefreshCommands" | "readRunSettlementRow" | "settleNativeCommand">;
 }>;
@@ -117,7 +116,7 @@ function findRunOrigin(connection: JournalConnection, runId: string) {
       .sort(lifecycleCommandOrder).slice(0, 2).map(entry => entry.row);
   return onlyCommand(rows, "delegation-root-origin-ambiguous");
 }
-const revisionsOf = (connection: JournalConnection, runId: string) => runRevisions(runResultRows(connection, runId), connection.runQueries.historyOwned(), connection);
+const revisionsOf = (connection: JournalConnection, runId: string) => connection.runRevisions(runResultRows(connection, runId), connection.runQueries.historyOwned(), connection);
 function pauseAcknowledgment(connection: JournalConnection, command: LifecycleCommand, row: unknown) {
   const audit = auditOfCommand(connection, command);
   if (!audit || String(audit.auditId) !== command.commandId || audit.result.kind !== "run" || audit.result.terminal
@@ -134,7 +133,7 @@ function ownsRevision(command: LifecycleCommand, version: number) {
 }
 function findRunRevision(connection: JournalConnection, runId: string, version: number, pausedBefore?: boolean) {
   let owner: LifecycleCommand | undefined, acknowledged: string | undefined;
-  for (const row of revisionRows(runResultRows(connection, runId), runId, version)) {
+  for (const row of connection.revisionRows(runResultRows(connection, runId), runId, version)) {
     const command = lifecycleCommandFromRow(row);
     if (ownsRevision(command, version)) {
       if (owner !== undefined) return undefined;

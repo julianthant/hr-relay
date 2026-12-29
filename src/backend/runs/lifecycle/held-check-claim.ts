@@ -1,7 +1,7 @@
 import type { ClaimPark, CheckClaim } from "./held-check-replays.js";
 import { provedCheckPrefix, type CheckAnswer } from "./held-check-prefix.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { captureDelegationResume, delegationResumeCommandId } from "../../storage/sqlite/delegation-retry-lineage.js";
+import { expectedResumeCommandId } from "./delegation-invocation.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { descendantPauseCommandId, stopPauseCommandId } from "../../../rules/commands/lifecycle-command-id.js";
@@ -279,8 +279,8 @@ function rootResume(repositories: AuthorityRepositories, audit: ResumeAudit) {
   if (!root || root.envelope.parent || repositories.commands.parentId(source.commandId) !== null || source.source.startsWith("assistant")
     || repositories.assistantAuthorization.actionByCommand(source.commandId) !== undefined) return undefined;
   const pause = currentPause(repositories, runId, expectedVersion);
-  const evidence = captureDelegationResume(repositories, runId);
-  if (!pause || !evidence || resumedMember(repositories, root, pause, first.after) !== delegationResumeCommandId(source.commandId, evidence)) return undefined;
+  const expected = expectedResumeCommandId(repositories, runId, source.commandId);
+  if (!pause || expected === undefined || resumedMember(repositories, root, pause, first.after) !== expected) return undefined;
   return { root, pauseId: pause.request.commandId };
 }
 
@@ -329,7 +329,7 @@ export function provedResume(repositories: AuthorityRepositories, run: RunRecord
   }
   if (source.family !== "run" || source.type !== "resume") return false;
   if (audit.versionChanges.length > 1) return treeResume(repositories, audit, pause, edit);
-  const evidence = captureDelegationResume(repositories, runId);
+  const expected = expectedResumeCommandId(repositories, runId, source.commandId);
   return source.target.runId === runId && source.target.expectedVersion === edit.request.expectedVersion
-    && evidence !== undefined && commandId === delegationResumeCommandId(source.commandId, evidence);
+    && expected !== undefined && commandId === expected;
 }

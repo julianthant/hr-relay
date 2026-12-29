@@ -8,7 +8,7 @@ import type { RunRecord } from "../../../../models/run/record.js";
 import { DelegationRetryRequestSchema, DelegationSettlementRequestSchema } from "../delegation-contracts.js";
 import { validateDecodedNativeLifecycleRequest } from "../native-lifecycle-request.js";
 import { runSettlementContext } from "../run-settlement-row.js";
-import type { AuthorityConnection, AuthorityDelegationOperations, AuthorityNativeOperations, LifecycleLookupRow } from "./connection.js";
+import type { AuthorityConnection, AuthorityDelegationOperations, LifecycleLookupRow, RunResultRead, SettlementConnection } from "./connection.js";
 
 const LifecycleLookupSchema = z.strictObject({
   commandId: z.string(), operation: z.string(), targetId: z.string().nullable(),
@@ -64,7 +64,6 @@ function readRows(connection: LookupConnection, order: LookupOrder, index: Looku
   });
 }
 
-export type RunResultRead = (query: Readonly<{ columns: string; clause: string; values?: readonly (string | number)[] }>) => readonly unknown[];
 const REVISION_OPERATIONS = JSON.stringify(["worker-transition", "transition", "pause", "resume", "requeue", "recover-crash", "claim-next", "renew-claim", "acknowledge-pause"]);
 const RevisionSchema = z.strictObject({ commandId: z.string(), operation: z.string(), state: z.string().nullable(),
   version: PositiveIntSchema, position: PositiveIntSchema.nullable() });
@@ -80,11 +79,6 @@ export function* revisionRows(read: RunResultRead, runId: string, version: numbe
     if (rows.length < 2) return;
   }
 }
-
-type SettlementConnection = Pick<AuthorityConnection, "parseNativeRow"> & Readonly<{
-  delegation: Pick<AuthorityDelegationOperations, "authenticateDelegationDependency" | "lifecycleJournal">;
-  nativeOperations: Pick<AuthorityNativeOperations, "readRunSettlementRow">;
-}>;
 
 function settlementCommand(connection: SettlementConnection, row: z.infer<typeof RevisionSchema>, outcome: string | null) {
   const journal = connection.delegation.lifecycleJournal;
