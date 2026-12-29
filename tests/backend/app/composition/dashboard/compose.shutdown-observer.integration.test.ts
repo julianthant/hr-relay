@@ -13,6 +13,11 @@ import { observeView } from "../../../../../src/backend/storage/sqlite/read-mode
 import { configureWritableConnection } from "../../../../../src/backend/storage/sqlite/authority-connection.js";
 import { assertShutdownNativeEvidence } from "./compose.shutdown-native-evidence.js";
 
+vi.mock("node:sqlite", async importOriginal => {
+  const actual = await importOriginal<{ default: typeof import("node:sqlite") }>();
+  return { ...actual, get DatabaseSync() { return actual.default.DatabaseSync; } };
+});
+
 it("records construction before first access and refuses connections opened before installation", () => {
   using existing = new DatabaseSync(":memory:");
   const events: ShutdownMutationEvent[] = [];
