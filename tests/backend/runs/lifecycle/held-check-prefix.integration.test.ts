@@ -404,7 +404,7 @@ it.each([["pause", 1], ["pause", 2], ["loss", 1], ["loss", 2]] as const)(
     const stepOmissions = [{ step: "reference-check", facts: { referenceResult: "Not checked" } }];
     const run = h.start({ ...h.request, selectedStepKeys: hire.timeline.map(step => step.key).filter(key => key !== "reference-check"), stepOmissions });
     const { runId, traceId } = run.envelope;
-    assert.deepEqual(run.envelope.stepOmissions, stepOmissions);
+    assert.deepEqual(run.envelope.stepOmissions, [{ ...stepOmissions[0], labels: { referenceResult: "Reference spreadsheet result" } }]);
     assert.deepEqual(descriptorRuntimeNodes(hire).slice(0, 2).map(node => node.id), prerequisites.slice(0, 2).map(node => node.nodeId));
     assert.deepEqual(hire.stepOmissions.find(spec => spec.step === "reference-check")?.produces, {});
     await h.execution.execute(run, world.SIGNAL);
