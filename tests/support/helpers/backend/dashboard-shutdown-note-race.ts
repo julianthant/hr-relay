@@ -5,7 +5,7 @@ import { mock } from "node:test";
 import { z } from "zod";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import type { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
-import { profileObservation } from "../../../../src/backend/storage/admission/installation/registry-file-witness.js";
+import { captureProfileRegistryCheck, type RuntimeLocator } from "../../../../src/backend/storage/admission/installation.js";
 import { storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import { WitnessFailureStageSchema, WitnessRegistryRefusalSchema } from "../../../../src/backend/storage/sqlite/witness-write-client.js";
 import { storeSnapshot, shutdownPublications, type ShutdownSnapshot as Snapshot } from "./shutdown-store-image.js";
@@ -213,10 +213,10 @@ function stageAbsent(path: string) {
 }
 
 function observeShutdownNote(machine: RuntimeAdmission, barrier: string,
-  context: { control: string; profileId: string; locator: Parameters<typeof profileObservation>[1] }, trace: ReturnType<typeof traceAdmission>) {
+  context: { control: string; profileId: string; locator: RuntimeLocator }, trace: ReturnType<typeof traceAdmission>) {
   const { control } = context;
   trace.record("note", () => {
-    const before = profileObservation(control, context.locator);
+    const registryUnchanged = captureProfileRegistryCheck(control, context.locator);
     const root = shutdownRootObservation(machine.stateRoot);
     const note = join(control, "shutdown-backup.pending.json"), noteAbsent = !existsSync(note);
     const historical = [machine.stateRoot, join(machine.stateRoot, "profiles", context.profileId)]
@@ -233,7 +233,7 @@ function observeShutdownNote(machine: RuntimeAdmission, barrier: string,
         historicalRootNoteAbsent: absent[0] && !existsSync(historical[0]),
         historicalProfileNoteAbsent: absent[1] && !existsSync(historical[1]),
         pendingStageAbsent: [note, ...historical].every(stageAbsent),
-        registryUnchanged: profileObservation(control, context.locator) === before,
+        registryUnchanged: registryUnchanged(),
         publicationAbsent: !existsSync(join(control, "profile-publication.json")),
         shutdownNotePublished: noteAbsent && file?.isFile() === true && (process.platform === "win32" || (file.mode & 0o777) === 0o600)
           && z.strictObject({ people: z.tuple([z.literal(context.profileId)]), stopping: z.literal(true) })
