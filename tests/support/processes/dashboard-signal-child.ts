@@ -21,6 +21,7 @@ import { capturedInstantClock, systemClock } from "../../../src/rules/time/clock
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
 import { fixtureWorkerLaunch } from "../helpers/backend/dashboard-child-world.js";
 import { scriptedWorkerSpawner } from "../helpers/backend/fake-worker-port.js";
+import { installShutdownNoteRace } from "../helpers/backend/dashboard-shutdown-note-race.js";
 
 const [workspace, barrier, fault, capturedAt] = process.argv.slice(2);
 if (workspace === undefined || barrier === undefined) throw new Error("dashboard-signal-child requires <workspace> <barrier>");
@@ -159,6 +160,9 @@ try {
     } };
   };
   const spawnUnclaimed = scriptedWorkerSpawner([]);
+  await using _race = fault === "shutdown-note-race"
+    ? { [Symbol.asyncDispose]: installShutdownNoteRace(admission, lifetime, barrier).close }
+    : undefined;
   await startRebuildRuntime({ isolation: rebuildRuntimeIsolation, args: ["dashboard"],
     dashboard: () => composeDashboardApplication({ admission, isolation: rebuildRuntimeIsolation, repoRoot: workspace, lifetimeLock: lifetime,
       backendPortOverride: 0, frontendPortOverride: 0, clock, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners,
