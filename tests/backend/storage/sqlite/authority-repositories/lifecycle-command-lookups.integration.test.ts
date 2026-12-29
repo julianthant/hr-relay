@@ -7,6 +7,7 @@ import { createDelegationExecutionWorld } from "../../../../support/helpers/back
 import { DelegationSettlementRequestSchema } from "../../../../../src/backend/storage/sqlite/delegation-contracts.js";
 import { lifecycleCommandId } from "../../../../../src/rules/commands/lifecycle-command-id.js";
 import { runLifecycleRequestFingerprint } from "../../../../../src/backend/storage/sqlite/native-lifecycle-request.js";
+import { editStoredProof } from "../../../../support/helpers/backend/stored-proof-edit.js";
 
 const world = createDelegationExecutionWorld({ root, modules });
 afterEach(world.cleanup);
@@ -82,16 +83,31 @@ it.each(["missing audit", "wrong version", "wrong audit identity", "extra settle
         result: { kind: "run", runId: f.child.envelope.runId, appliedVersion: 3 }, completedAt: request.now });
     });
     using raw = new DatabaseSync(f.path);
-    if (defect === "missing audit") raw.prepare("DELETE FROM command_audits WHERE command_id=?").run(f.settlementId);
+    const protectedDamage = [
+      ["missing audit", "command_audits_retained", /retained-evidence-required/u,
+        "DELETE FROM command_audits WHERE command_id=?", [f.settlementId]],
+      ["wrong audit identity", "command_audits_immutable", /retained-evidence-immutable/u,
+        "UPDATE command_audits SET payload_json=json_set(payload_json,'$.auditId',?) WHERE command_id=?", [randomUUID(), f.settlementId]],
+      ["missing terminal settlement", "run_results_owner_delete", /owner-deletion-required/u,
+        "DELETE FROM run_results WHERE run_id=?", [f.child.envelope.runId]],
+    ] as const;
+    const damage = protectedDamage.find(([name]) => name === defect);
+    if (damage) {
+      const [, trigger, error, sql, values] = damage;
+      const guard = raw.prepare("SELECT sql FROM sqlite_schema WHERE name=?").get(trigger)?.sql;
+      assert.ok(typeof guard === "string");
+      assert.throws(() => raw.prepare(sql).run(...values), error);
+      assert.equal(f.database.authority.lifecycleJournal.runRevisions(f.child.envelope.runId).length, 3);
+      editStoredProof(raw, trigger, sql, [...values]);
+      assert.equal(raw.prepare("SELECT sql FROM sqlite_schema WHERE name=?").get(trigger)?.sql, guard);
+    }
     if (defect === "ambiguous audit") raw.prepare(`INSERT INTO command_audits (id,command_id,code,payload_json,created_at)
       SELECT ?,command_id,code,json_set(payload_json,'$.auditId',?),created_at FROM command_audits WHERE command_id=?`)
       .run(randomUUID(), randomUUID(), f.settlementId);
     if (defect === "wrong version") raw.prepare("UPDATE commands SET outcome_json=json_set(outcome_json,'$.result.appliedVersion',4) WHERE id=?").run(f.settlementId);
-    if (defect === "wrong audit identity") raw.prepare("UPDATE command_audits SET payload_json=json_set(payload_json,'$.auditId',?) WHERE command_id=?").run(randomUUID(), f.settlementId);
     if (defect === "orphan dependency") raw.prepare("DELETE FROM delegation_dependencies WHERE id=?").run(f.dependency.dependencyId);
     if (defect === "wrong fingerprint") raw.prepare("UPDATE commands SET request_json=json_set(request_json,'$.requestFingerprint',?) WHERE id=?").run("0".repeat(64), f.settlementId);
     if (defect === "wrong fence") raw.prepare("UPDATE commands SET request_json=json_set(request_json,'$.fence.expectedVersion',99) WHERE id=?").run(f.settlementId);
-    if (defect === "missing terminal settlement") raw.prepare("DELETE FROM run_results WHERE run_id=?").run(f.child.envelope.runId);
     if (defect === "wrong dependency version") raw.prepare("UPDATE delegation_dependencies SET payload_json=json_set(payload_json,'$.version',99) WHERE id=?").run(f.dependency.dependencyId);
     if (defect === "wrong child attempt") raw.prepare("UPDATE commands SET request_json=json_set(request_json,'$.request.childAttempt',99) WHERE id=?").run(f.settlementId);
     assert.throws(() => f.database.authority.lifecycleJournal.runRevisions(f.child.envelope.runId));
