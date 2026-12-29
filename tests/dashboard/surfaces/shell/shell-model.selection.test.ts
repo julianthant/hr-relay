@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { CommandExecutor, type CommandExecutionScope } from "../../../../src/dashboard/app/commands/command-executor.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { CommandResultSchema, SettingsCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
@@ -7,7 +8,6 @@ import { fixtureSettingsDocument } from "../../../support/fixtures/dashboard/fix
 import { FIXTURE_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-bootstrap.js";
 import { createPersonPreferences } from "../../../../src/dashboard/state/person-preferences-model.js";
 import { PersonPreferencesContext } from "../../../../src/dashboard/lib/person-preferences.js";
-// @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
