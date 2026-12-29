@@ -60,6 +60,9 @@ function checkedRows(source: Pick<SelectionSource, "sourceIdentity" | "generatio
   population: readonly DailyRecord[]) {
   const { month, search, offset: _offset, selectionDigest: _digest, ...filters } = query;
   const selection = DailyRecordsSelectionSchema.parse(filters);
+  for (const key of ["workflow", "workflowIds", "outcome", "outcomes", "sort"] as const) {
+    if (selection[key] === undefined) delete selection[key];
+  }
   const rows = selectDailyRecordRows(population, query, source.label);
   const selectionDigest = createHmac("sha256", source.personKey).update(canonicalJsonStringify({
     domain: "daily-records-v1", sourceIdentity: source.sourceIdentity, generation: source.generation, month, selection, ...(search === undefined ? {} : { search }), rows,
