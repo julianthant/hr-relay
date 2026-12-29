@@ -457,8 +457,8 @@ and decision callbacks. The header shows the row’s status, navigation, search 
 More offers log exports and, when available, opens Rerun or Records. Opening either dialog leaves the run unchanged.
 The header also holds member Pause and Stop and Retry. An answer that is pending or refused says so beside the buttons
 of its own decision card, and the header holds a pending answer whose card is gone. An unconfirmed answer says "Answer
-not confirmed yet" with the repeat icon "Send the same answer again" in the row between the timeline strip and the log
-lines, which stays in view while the lines scroll. While the replay is being sent, that row says "Pending" without a button. Every refusal is also a toast. A finished check says what it found,
+not confirmed yet" with the repeat icon "Send the same answer again" in the row between the Data / Logs switch and
+the content, which stays in view while the content scrolls and leaves its first line in place. While the replay is being sent, that row says "Pending" without a button. Every refusal is also a toast. A finished check says what it found,
 or "Checked. Still unclear." when it could not tell. A screenshot that cannot be read is said on its log line, and in the card
 of an identity review that offers no answers because of it.
 A run that cannot start says why under its title.
