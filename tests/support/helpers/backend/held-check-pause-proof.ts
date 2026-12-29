@@ -8,7 +8,7 @@ import { runLifecycleRequestFingerprint } from "../../../../src/backend/storage/
 import { lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import type { WriteIntentRecord } from "../../../../src/rules/write-safety/write-safety.js";
-import { CommandIdSchema, IsoInstantSchema, WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
+import { CommandIdSchema, FingerprintSchema, IsoInstantSchema, WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
 import type { testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
 import { WRITE_FIXTURE_RUN_ID as runId } from "../../fixtures/write-sequencer-contracts.js";
 export type Boundary = "quit" | "worker" | "running withdrawal" | "all" | "validating" | "running" | "withdraw" | "released" | "raced" | "overlap";
@@ -133,7 +133,8 @@ function pauseRepositories(repositories: AuthorityRepositories,
         const audit = repositories.lifecycleJournal.findRunPause(id, version);
         if (hidden !== "wrong origin" || !audit) return audit;
         const request = CanonicalPauseRequestSchema.parse({ commandId: audit.request.commandId, runId, expectedVersion: version - 1, origin: wrongOrigin });
-        return { ...audit, request: { ...audit.request, request, requestFingerprint: runLifecycleRequestFingerprint("pause", request) } };
+        const requestFingerprint = FingerprintSchema.parse(runLifecycleRequestFingerprint("pause", request));
+        return { ...audit, request: { ...audit.request, request, requestFingerprint } };
       },
       findAuditByCommand: id => id === hidden ? undefined : repositories.lifecycleJournal.findAuditByCommand(id) },
   };
