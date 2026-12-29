@@ -327,10 +327,8 @@ async function pauseCheck(f: Fixture, count: Boundary, release: Release, { stepp
   return { parked, paused, originalVersion, enteredAt };
 }
 
-const boundaries = [
-  ["pause", 1], ["pause", 2], ["pause", 3], ["pause", 4],
-  ["loss", 1], ["loss", 2], ["loss", 3], ["loss", 4],
-] as const;
+const boundaries = [["pause", 1], ["pause", 2], ["pause", 3], ["pause", 4],
+  ["loss", 1], ["loss", 2], ["loss", 3], ["loss", 4]] as const;
 
 it.each(boundaries.flatMap(([release, count]) => (["Saved", "recheck-write", "resolve-write-absent"] as const)
   .map(choice => ({ release, count, choice }))))("restores $choice on $release after exactly $count omission pairs", async ({ release, count, choice }) => {
@@ -389,8 +387,9 @@ it.each(boundaries.flatMap(([release, count]) => (["Saved", "recheck-write", "re
       id === runId && version === originalVersion + 1 ? undefined : lifecycleJournal.findRunRevision(id, version, pausedEdit) } }),
   );
   if (fresh) changes.push(...readDamage(runId, traceId, generation), ...reads.map(id => lateRecording(runId, generation, id)));
+  const damagePorts: AuthorityRepositories = { ...database.authority, runStateFacts: { ...runStateFacts, list: id => id === runId ? rows : runStateFacts.list(id) } };
   for (const damage of changes) {
-    assert.equal(queuedCheckControl({ ...database.authority, ...damage(database.authority) }, paused, descriptor), "held");
+    assert.equal(queuedCheckControl({ ...database.authority, ...damage(damagePorts) }, paused, descriptor), "held");
   }
   recoverInterruptedCheck({ ...f, profile: f.authority }, parked, descriptor, release === "pause" ? "cold" : "held");
   assert.equal(f.persistence.submissions.length, choice === "Saved" ? 1 : 0);
@@ -445,8 +444,9 @@ it.each(boundaries.filter(([, count]) => count <= 2).flatMap(([release, count]) 
     assert.equal(rows.at(-2 * count - 1)?.fact.kind, "claimed");
     assert.equal(queuedCheckControl(ports, paused, hire), "resume");
     assert.equal(queuedCheckControl(ports, { ...paused, envelope: { ...paused.envelope, stepOmissions: [] } }, hire), "held");
+    const damagePorts: AuthorityRepositories = { ...ports, runStateFacts: { ...ports.runStateFacts, list: id => id === runId ? rows : ports.runStateFacts.list(id) } };
     for (const damage of prefixDamage(runId, traceId, paused.claimGeneration, count)) {
-      assert.equal(queuedCheckControl({ ...ports, ...damage(ports) }, paused, hire), "held");
+      assert.equal(queuedCheckControl({ ...ports, ...damage(damagePorts) }, paused, hire), "held");
     }
     recoverInterruptedCheck({ database, clock, profile: h.profile }, parked, hire, release === "pause" ? "cold" : "held");
     assert.deepEqual(h.hire.events.filter(event => event === "commit:hire"), ["commit:hire"]);
