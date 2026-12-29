@@ -104,8 +104,7 @@ describe("daily records client", () => {
   ] as const;
 
   it.each(exports)("downloads an explicit $scope export as $format through authenticated transport", async ({ scope, format }) => {
-    const { offset: _offset, ...visible } = query;
-    const selection = { ...visible, ...(scope === "range" ? { to: "2026-12-22" } : {}), workflow: RECORD_WORKFLOW,
+    const selection = { ...day, ...(scope === "range" ? { to: "2026-12-22" } : {}), workflow: RECORD_WORKFLOW,
       selectionDigest: FingerprintSchema.parse(RECORD_DIGEST) };
     const request = { selection, scope, format };
     const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => exportResponse(format));
@@ -163,8 +162,7 @@ describe("daily records client", () => {
     { name: "wrong content length", header: "content-length", value: "1" },
     { name: "wrong media type", header: "content-type", value: OPERATOR_XLSX_MEDIA_TYPE },
   ])("refuses a download with $name", async ({ header, value }) => {
-    const { offset: _offset, ...visible } = query;
-    const selection = { ...visible, workflow: RECORD_WORKFLOW, selectionDigest: FingerprintSchema.parse(RECORD_DIGEST) };
+    const selection = { ...day, workflow: RECORD_WORKFLOW, selectionDigest: FingerprintSchema.parse(RECORD_DIGEST) };
     const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => exportResponse("csv", { [header]: value }) });
     await expect(client.exportDailyRecords({ selection, scope: "day", format: "csv" })).rejects.toMatchObject({ kind: "schema" });
   });
