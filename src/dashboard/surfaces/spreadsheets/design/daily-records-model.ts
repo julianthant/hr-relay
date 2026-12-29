@@ -31,7 +31,7 @@ function useRecordsSnapshot(store: ReturnType<typeof createRecordsRead>, { query
 
 function showFirstRow(section: HTMLElement | null, paged: boolean) {
   const frame = section?.querySelector(".records-frame");
-  if (frame) Object.assign(frame, { scrollTop: 0, scrollLeft: 0 });
+  if (frame) Object.assign(frame, paged ? { scrollTop: 0, scrollLeft: 0 } : { scrollTop: 0 });
   if (paged) section?.scrollIntoView({ block: "start", behavior: "instant" });
 }
 
