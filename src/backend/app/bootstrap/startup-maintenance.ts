@@ -32,12 +32,29 @@ export function validateBundle(root: string) {
 
 type Root = () => RuntimeLifetimeLock;
 
-export async function finishBackup(workspace: string, entrypointArgs: readonly string[], rootLifetime: Root, completePendingShutdownBackup: typeof import("./secure-env-bootstrap.js").completePendingShutdownBackup) {
+export async function completePendingShutdownBackup(deps: Readonly<{ read: () => ReadonlySet<string> | undefined; backup: (people: ReadonlySet<string>) => Promise<ReadonlySet<string>>;
+  remove: () => void; write: (people: readonly string[]) => void; only?: ReadonlySet<string>; warn?: (error: unknown) => void }>): Promise<void> {
+  try {
+    const record = deps.read();
+    if (record === undefined) return;
+    const people = new Set([...record].filter(person => deps.only?.has(person) ?? true));
+    if (people.size === 0) return;
+    const settled = await deps.backup(people);
+    if (settled.size === 0) return;
+    const remaining = [...record].filter(person => !settled.has(person));
+    if (remaining.length === 0) deps.remove(); else deps.write(remaining);
+  } catch (error) {
+    if (deps.warn === undefined || hasUnprovedSourceClosure(error)) throw error;
+    deps.warn(error);
+  }
+}
+
+export async function finishBackup(workspace: string, entrypointArgs: readonly string[], rootLifetime: Root, complete: typeof completePendingShutdownBackup) {
   const [target, ...people] = entrypointArgs.slice(2);
   if (target !== workspace) throw new Error("shutdown-backup-workspace-mismatch");
   const { backupRegisteredPeopleAtCleanShutdown } = await import("../composition/shutdown-backup.js");
   const only = new Set(z.array(z.uuid()).min(1).parse(people));
-  await completePendingShutdownBackup({ read: () => readPendingShutdownBackup(workspace), only, remove: () => { removePendingShutdownBackup(workspace); },
+  await complete({ read: () => readPendingShutdownBackup(workspace), only, remove: () => { removePendingShutdownBackup(workspace); },
     write: remaining => { writePendingShutdownBackup(workspace, remaining); },
     backup: people => backupRegisteredPeopleAtCleanShutdown(workspace, rootLifetime(), systemClock, people) });
 }
@@ -66,7 +83,7 @@ export function parseShutdownMarkerUpgrade(args: readonly string[]): boolean {
 export function upgradeStoppedShutdownMarkers(workspace: string, lifetime: RuntimeLifetimeLock, publishersConfirmedStopped: boolean): void {
   if (!publishersConfirmedStopped) throw new Error("shutdown-marker-publishers-unconfirmed");
   const operation = lifetime.beginOfflineMaintenance(workspace);
-  let retainCustody = false;
+  let custody: "release" | "retain" = "release";
   try {
     upgradeShutdownMarkers({ operation, assertPublishersClosed: () => {
       if (!publishersConfirmedStopped) throw new Error("shutdown-marker-publishers-unconfirmed");
@@ -74,12 +91,12 @@ export function upgradeStoppedShutdownMarkers(workspace: string, lifetime: Runti
     } });
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) {
-      retainCustody = true;
+      custody = "retain";
       lifetime.retainSourceClosure(error);
       throw retainAuthoritySourceClosure([error], { restore: operation });
     }
     throw error;
-  } finally { if (!retainCustody) operation.release(); }
+  } finally { if (custody === "release") operation.release(); }
 }
 
 export function assertShutdownMarkerLayoutPreparation(repoRoot: string, workspace: string, publishersConfirmedStopped: boolean): void {
