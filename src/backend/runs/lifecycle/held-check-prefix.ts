@@ -267,9 +267,10 @@ function omittedNode(walk: Walk, node: RuntimeFlowNode) {
   return finishedControl(walk, node, "step-omitted");
 }
 
-function advanceEvent(walk: Walk, id: string) {
-  const event = walk.events.get(id);
+function advanceEvent(walk: Walk, node: RuntimeFlowNode) {
+  const event = walk.events.get(node.id);
   if (!event) return true;
+  if (node.kind !== "task" && node.kind !== "transaction") return false;
   walk.pending--;
   if (event.payload.kind !== "checkpoint-replayed" || !walk.run.envelope.stepOmissions?.length) return true;
   const prior = walk.lastEvidence;
@@ -284,29 +285,28 @@ function advancePrefixNode(walk: Walk, node: RuntimeFlowNode, remaining: string[
     if (!skipped.has(node.id) && (walk.omissions.manual.has(node.id) || walk.omissions.omitted.has(node.id)) && !omittedNode(walk, node)) return "invalid";
     return "skipped";
   }
-  if (!advanceEvent(walk, node.id)) return "invalid";
+  if (!advanceEvent(walk, node)) return "invalid";
   if (!walk.pending && remaining.length === 1 && remaining[0] === node.id && interruptedEntry(walk, node, needed)) return "interrupted";
   return matchesNode(walk, node, remaining, plan) ? "matched" : "invalid";
 }
 
-function omissionSource(walk: Walk, nodes: readonly RuntimeFlowNode[], step: string) {
-  const producer = nodes.find(node => walk.omissions.asserted.get(node.id)?.step === step);
-  if (step !== "reference-check") return producer !== undefined;
-  if (producer) return producer.kind === "task" && assertionRecord(walk, producer, step) !== undefined;
+function omissionSource(walk: Walk, step: string) {
   const spec = walk.descriptor.stepOmissions.find(item => item.step === step);
-  return walk.descriptor.id === "onboarding" && walk.entered === undefined && !walk.events.size
-    && spec !== undefined && Object.keys(spec.produces).length === 0;
+  return spec && Object.keys(spec.produces).every(id => {
+    const producer = descriptorRuntimeNodes(walk.descriptor).find(node => node.id === id);
+    return producer?.kind === "task" && walk.omissions.asserted.get(id)?.step === step && assertionRecord(walk, producer, step) !== undefined;
+  });
 }
 
 function trailingOmissions(walk: Walk, nodes: readonly RuntimeFlowNode[], lastEntry: string | undefined) {
-  const readBoundary = (next?: RuntimeFlowNode) => next && (walk.omissions.manual.has(next.id) || walk.omissions.omitted.has(next.id)
-    || walk.run.envelope.stepOmissions?.length && next.kind === "task" && !next.when && next.replay === "always-rerun");
   const afterRead = lastEntry !== undefined && walk.fresh.has(lastEntry);
-  if (!walk.executions.size) return !afterRead || !readBoundary(nodes[0]) || noLaterStep(walk, walk.lastEvidence);
-  if (lastEntry !== undefined && !afterRead || !omissionRelease(walk)) return false;
+  const boundary = (next?: RuntimeFlowNode) => next && (walk.omissions.manual.has(next.id) || walk.omissions.omitted.has(next.id)
+    || afterRead && walk.run.envelope.stepOmissions?.length && next.kind === "task" && !next.when && next.replay === "always-rerun");
+  if (!walk.executions.size) return !boundary(nodes[0]) || noLaterStep(walk, walk.lastEvidence);
+  if (!omissionRelease(walk) || walk.entered && Date.parse(walk.entered) > walk.lastEvidence) return false;
   for (const node of nodes) {
     const step = walk.omissions.manual.get(node.id) ?? walk.omissions.omitted.get(node.id);
-    if (!step || !omissionSource(walk, nodes, step) || !omittedNode(walk, node)) return false;
+    if (!step || !omissionSource(walk, step) || !omittedNode(walk, node)) return false;
     if (!walk.executions.size) return noLaterStep(walk, walk.lastEvidence);
   }
   return false;
