@@ -149,7 +149,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
     event.preventDefault();
     void copyCells();
   }}>
-    <ColumnsLayout search={{ query, onQuery: updateQuery, onCopy: onMap && box ? () => void copyCells() : undefined }} invalid={headerReview?.invalid} worksheets={worksheets}
+    <ColumnsLayout search={{ query, onQuery: updateQuery }} invalid={headerReview?.invalid} worksheets={worksheets}
       panel={{ fields, dataset, field, copy, notice, saving: draft?.saving !== undefined, competing: headerReview?.competing,
         bindings,
         onMap: onMap && ((key, header) => {
@@ -240,7 +240,7 @@ function ColumnsLayout({ search, invalid, worksheets, panel, children }: {
   const picker = worksheets && worksheets.items.length > 1 && <WorksheetPicker {...worksheets} total={fields.length} />;
   return <>
     <SheetToolbar {...search} tracks={TOOLBAR_TRACKS[readOnly ? 'readOnly' : 'panel'][picker ? 1 : 0]}>
-      {readOnly ? <ReadOnlyColumns fields={fields} existing={additionalMappedFields(fields, Object.keys(mapping))} mapping={mapping} picker={picker} /> : picker}
+      {readOnly ? <ReadOnlyColumns fields={fields} existing={additionalMappedFields(fields, Object.keys(mapping))} mapping={mapping} picker={picker} notice={notice} /> : picker}
     </SheetToolbar>
     {invalid && <p role="status" className="mb-2 ds-text-body text-[color:var(--warning)]">{invalid}</p>}
     <div className={readOnly ? undefined : 'grid grid-cols-[minmax(0,1fr)_304px] items-start gap-3'}>

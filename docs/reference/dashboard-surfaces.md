@@ -1128,7 +1128,7 @@ Origin-wide browser preferences are never read or adopted.
 
 ## Spreadsheets
 
-Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the region around the grid describes the reason to screen readers. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
+Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the Columns popover states the reason, and the region around the grid describes it to screen readers. With write access, the popover also points to importing the worksheet as a CSV file, which has neither. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 Records is a read-only page of its own in Settings, under Spreadsheets. `app/dashboard-takeovers.tsx` loads it from
 `surfaces/spreadsheets/design/daily-records.tsx`. Choose any workflows and results and one day or range of up to
 31 Pacific days through today. The workflow choice includes declared workflows in every month. The page
@@ -1201,9 +1201,10 @@ or selects cells with the pointer.
 
 Selection follows the worksheet preview that Reload accepts. Keeping a selection does not
 confirm the save, and clearing it does not prevent later edits to the accepted version.
+With write access and no unconfirmed save, Ctrl+C or Command+C copies the selected cells.
 Pointer selection stays in place through failed reads, same-revision refreshes and confirmed
 mapping saves when the selected cells retain their positions in the filtered preview. A reload
-clears selection and Copy when it moves, removes or replaces a selected cell, or when Relay
+clears the selection when it moves, removes or replaces a selected cell, or when Relay
 cannot establish continuity with the new revision. The worksheet viewport stays mounted.
 
 The preview preserves source header text. An unmapped column with a competing field match is

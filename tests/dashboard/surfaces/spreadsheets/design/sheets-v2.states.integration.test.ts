@@ -467,14 +467,13 @@ it('bounds a large preview while reaching, finding, mapping and copying rows out
   try {
     const [contact, note] = table.querySelectorAll('tbody td:not(:first-child)');
     assert.ok(contact && note);
-    await act(async () => {
-      contact.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    });
+    await act(async () => contact.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
     await act(async () => {
       note.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, shiftKey: true }));
       window.dispatchEvent(new MouseEvent('mouseup'));
     });
-    await click(button('Copy'));
+    assert.equal(button('Copy') === undefined, true);
+    await act(async () => note.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true })));
     assert.equal(write.mock.calls.length, 1);
     assert.equal(await write.mock.calls[0][0][0].formats['text/plain'].text(), 'Contact 3000\tLast result');
   } finally {
