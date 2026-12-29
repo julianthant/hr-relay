@@ -42,6 +42,27 @@ function needsYouSentences(notices: readonly unknown[]) {
   return projected.state.items.filter(item => item.standing === true || (item.priority === true && item.read === false));
 }
 
+function expectEverydayNotices(rows: z.infer<typeof ReadbackSchema>["rows"], notices: readonly unknown[]) {
+  const roster = rows.find(row => row.workflowId === "onboarding" && row.status === "awaiting-approval"
+    && row.displayName.state === "present" && row.displayName.value === "Synthetic Robin");
+  expect(roster).toBeDefined();
+  const runNotices = NotificationWireSchema.array().parse(notices).flatMap(notice =>
+    notice.kind === "notification" && (notice.link?.kind === "run" || notice.link?.kind === "failure")
+      ? [{ trigger: notice.trigger, link: notice.link, sourceEvent: notice.sourceEvent, occurredAt: notice.occurredAt }] : []);
+  const now = "2026-11-24T20:00:00.000Z";
+  expect(runNotices.filter(notice => notice.link.runId === roster?.runId)).toEqual([{
+    trigger: "gate-waiting", link: { kind: "run", runId: roster?.runId }, sourceEvent: { state: "available", kind: "gate-opened" }, occurredAt: now,
+  }]);
+  const history = runNotices.filter(notice => notice.link.runId !== roster?.runId);
+  expect(history).toHaveLength(3);
+  expect(history.map(({ trigger, link, sourceEvent }) => ({ trigger, link: link.kind, sourceEvent }))).toEqual(expect.arrayContaining([
+    { trigger: "gate-waiting", link: "run", sourceEvent: { state: "available", kind: "gate-opened" } },
+    { trigger: "failed", link: "failure", sourceEvent: { state: "available", kind: "run-failed" } },
+    { trigger: "write-parked", link: "run", sourceEvent: { state: "available", kind: "write-parked" } },
+  ]));
+  expect(history.every(notice => Date.parse(notice.occurredAt) < Date.parse(now))).toBe(true);
+}
+
 async function seedAndRead(name: string, interactive = false) {
   const temporary = realpathSync(mkdtempSync(join(tmpdir(), "relay-scenario-")));
   const directory = join(temporary, "store");
@@ -102,13 +123,7 @@ it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through 
     expect(search.length).toBeGreaterThan(0);
     expect(search.every(row => row.workflowId === "person-lookup" && row.dryRun === false && row.subject.includes("Morgan"))).toBe(true);
     expect(JSON.stringify(notices)).not.toContain("Synthetic example");
-    const runNotices = NotificationWireSchema.array().parse(notices)
-      .filter(notice => notice.kind === "notification" && (notice.link?.kind === "run" || notice.link?.kind === "failure"));
-    expect(runNotices).toHaveLength(3);
-    expect(runNotices.map(notice => notice.sourceEvent)).toEqual(expect.arrayContaining(
-      ["gate-opened", "run-failed", "write-parked"].map(kind => ({ state: "available", kind })),
-    ));
-    expect(runNotices.every(notice => Date.parse(notice.occurredAt) < Date.parse("2026-11-24T20:00:00.000Z"))).toBe(true);
+    expectEverydayNotices(rows, notices);
     expect(needsYouSentences(notices)).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: "run", tone: "warning", detail: "A write is parked." }),
     ]));
