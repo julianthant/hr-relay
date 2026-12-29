@@ -167,9 +167,7 @@ export const ONBOARDING_SCRIPT: ScriptedWorkflow = {
             const run = world.run();
             const nodeId = run.heldNode();
             const start = i9.events.length;
-            try {
-              return await i9.createRemote(capability);
-            } finally {
+            try { return await i9.createRemote(capability); } finally {
               for (const event of i9.events.slice(start)) {
                 if (event === "commit:remote") world.record({ runId: run.runId, nodeId, eid: run.subject });
               }
