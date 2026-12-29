@@ -3,12 +3,13 @@ import { it } from "vitest";
 import { refuseInteractiveRequest } from "../../../scripts/seeds/interactive-requests.js";
 import { BulkRunCommandRequestSchema, DashboardCommandRequestSchema, CommandResultSchema } from "../../../src/rules/commands/commands.js";
 
-import { createInteractiveCommandRefusal } from "../../../src/backend/app/composition/dashboard/copy-samples.js";
+import { createCopySamples, createInteractiveCommandRefusal, sampleWorkerId } from "../../../src/backend/app/composition/dashboard/copy-samples.js";
 import { Hono } from "hono";
 import { registerCommandsRoutes } from "../../../src/backend/transports/http/routes/commands.js";
 import { operatorMutationIngressGuard } from "../../../src/backend/transports/http/routes/operator-mutation-ingress.js";
 import { createSoloRequestIdentityCheckpoint, type RequestIdentityCheckpoint } from "../../../src/backend/transports/http/request-identity.js";
 import { failureStatus } from "../../../src/backend/transports/http/routes/failure-status.js";
+import { WireErrorSchema } from "../../../src/models/dashboard/primitives.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
 
@@ -23,6 +24,14 @@ const start = (workflowId: string) => ({ ...envelope, family: "start", type: "st
 const plan = { workflowId: "person-lookup", submissions: [{ query: "10000001" }], dryRun: false };
 const pool = (workflowId: string) => ({ ...envelope, family: "worker-browser", type: "plan-worker-count",
   target: { workflowId, expectedVersion: 0 }, payload: { desiredWorkers: 1 } });
+
+function sampleTarget(state: "idle" | "stopped") {
+  const payload = { workflow: "onboarding", ordinal: 9001, state, startedAt: envelope.requestedAt, browsers: [] };
+  const workerId = sampleWorkerId(payload);
+  const [view] = createCopySamples({ stored: { runIds: [], sessions: [{ workerId, payload }] },
+    realSlots: () => [], changed: () => assert.fail("unexpected sample mutation") }).views();
+  return { workerId, workflowId: view.member.workflowId, lifetimeId: view.lifetimeId, expectedVersion: view.version };
+}
 
 const send = (path: string, body: unknown, method = "POST") => refuseInteractiveRequest(new Request(`http://127.0.0.1:4100${path}`,
   { method, headers: { "content-type": "application/json" }, ...(method === "GET" ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }) }));
@@ -49,9 +58,9 @@ it.each([
   ["a notification", "/api/v1/commands", { ...envelope, family: "notification", type: "notification-read",
     target: { notificationId: commandId, actorId: "local-operator", expectedVersion: 1 } }, "POST"],
   ["a sample card stop", "/api/v1/commands", { ...envelope, family: "worker-browser", type: "stop-worker",
-    target: { workerId: runId, workflowId: "onboarding", lifetimeId: commandId, expectedVersion: 1 } }, "POST"],
+    target: sampleTarget("idle") }, "POST"],
   ["a sample card removal", "/api/v1/commands", { ...envelope, family: "worker-browser", type: "remove-worker",
-    target: { workerId: runId, workflowId: "onboarding", lifetimeId: commandId, expectedVersion: 1 } }, "POST"],
+    target: sampleTarget("stopped") }, "POST"],
   ["a Person Lookup worker count", "/api/v1/commands", pool("person-lookup"), "POST"],
 ])("admits %s", async (_title, path, body, method) => {
   assert.equal(await send(path, body, method), undefined);
@@ -149,7 +158,7 @@ it.each(["/api/v1/commands", "/api/v1/commands/bulk"])("refuses untrusted ingres
     assert.equal(await refuseInteractiveRequest(request), undefined);
     const response = await app.fetch(request);
     assert.equal(response.status, status);
-    assert.equal((await response.json()).code, code);
+    assert.equal(WireErrorSchema.parse(await response.json()).code, code);
     assert.deepEqual(observations, []);
     assert.deepEqual(effects, []);
   }
