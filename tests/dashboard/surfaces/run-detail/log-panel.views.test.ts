@@ -190,6 +190,26 @@ describe("the Data and Logs views", () => {
     assertView("logs");
   });
 
+  it("opens Logs once when the dry-run preview is all a run has", async () => {
+    await show([]);
+    assertView("data");
+    await show([], { trailingContent: "Dry-run preview" });
+    assertView("logs");
+    await choose("data");
+    await show([], { trailingContent: "Dry-run preview", summary: { facts: [], ended: true } });
+    assertView("data");
+    await show([], { trailingContent: "Dry-run preview" }, "next");
+    assertView("logs");
+  });
+
+  it.each<[string, readonly LogStep[], LogPanelBody["summary"]]>([
+    ["key facts", [], { facts: [{ label: "Document", value: "T00000001" }], ended: true }],
+    ["recorded steps", [LOOKUP], undefined],
+  ])("stays on Data when a dry-run preview comes with %s", async (_content, steps, summary) => {
+    await show(steps, { trailingContent: "Dry-run preview", summary });
+    assertView("data");
+  });
+
   it("disables the view controls and hides the values under a failed refresh without dropping them", async () => {
     await show([LOOKUP]);
     const shown = data();

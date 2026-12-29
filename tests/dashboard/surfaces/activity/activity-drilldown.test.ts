@@ -104,6 +104,28 @@ afterEach_m0(_afterEachFixture1);
     }
   });
 
+  it_m0.each([
+    ['completed', 'completed', 'No data recorded'], ['failed', 'failed', 'No data recorded'],
+    ['outstanding', 'running', 'No data recorded yet'], ['outstanding', 'waiting', 'No data recorded yet'],
+  ] as const)('opens a %s run with status %s and no values on "%s", with its logs one press away', async (metric, status, title) => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot_m0(host);
+    const value = report();
+    const run = value.runs.find(row => row.status === status);
+    assert_m0(run);
+    const runs = value.runs.map(row => row === run ? { ...row, steps: [], timeline: [] } : row);
+    try {
+      await act_m0(async () => root.render(createElement_m0(ActivityDrilldown_m0, {
+        report: { ...value, runs }, selection: { metric, page: 0, run: run.id }, onSelection() {}, children: null })));
+      assert_m0.equal(host.querySelector('[aria-label="Run data"]')?.textContent, title);
+      const open = host.querySelector<HTMLButtonElement>('button[aria-label="View logs"]');
+      assert_m0(open);
+      await act_m0(async () => open.click());
+      assert_m0.equal(host.querySelector('[aria-label="Run data"]') === null, true);
+      assert_m0.equal(host.querySelector('button[aria-label="View data"]') === open, true);
+    } finally { await act_m0(async () => root.unmount()); host.remove(); }
+  });
+
   it_m0('names the chosen workflow and only repeats facts that vary within the selected scope', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot_m0(host);
